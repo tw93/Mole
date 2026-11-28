@@ -230,6 +230,25 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [ -d "$HOME/www/app/node_modules/.cache/data" ]
 }
 
+@test "mo purge --paths names a default folder that exists and no listed folder covers" {
+    mkdir -p "$HOME/work/client" "$HOME/dev" "$HOME/Projects/app" "$HOME/.config/mole"
+    printf '%s\n' '~/work' '~/Projects' > "$HOME/.config/mole/purge_paths"
+    purge_run 'show_paths < /dev/null'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"~/work"* ]]
+    [[ "$output" == *"~/dev, not in your config"* ]]
+    # A default the config lists, and one that does not exist, get no note.
+    [[ "$output" != *"Projects, not in your config"* ]]
+    [[ "$output" != *"~/www"* ]]
+}
+
+@test "mo purge --paths adds no note while the folders are found automatically" {
+    mkdir -p "$HOME/dev"
+    purge_run 'show_paths < /dev/null'
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"not in your config"* ]]
+}
+
 @test "mo purge: outside a terminal it needs --yes or --dry-run" {
     make_node_project "$HOME/www/app"
     run bash "$REPO/mole" purge < /dev/null

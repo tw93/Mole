@@ -107,6 +107,25 @@ show_paths() {
     for root in "${roots[@]}"; do
         echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $(mole_display_path "$root")"
     done
+    # With a config the defaults are not scanned, so a default folder that
+    # exists (an agent's worktrees folder a later version added) stays unknown
+    # to the user: each one no listed folder equals or contains gets one quiet
+    # line, as mo purge --paths does on macOS (tw93/Mole#2135).
+    if [[ "$MOLE_PURGE_ROOTS_FROM_CONFIG" == true ]]; then
+        local default_root default_real covered
+        while IFS= read -r default_root; do
+            default_real=$(readlink -e -- "$default_root" 2> /dev/null) || continue
+            [[ -d "$default_real" ]] || continue
+            covered=false
+            for root in "${roots[@]+"${roots[@]}"}"; do
+                if [[ "$default_real" == "$root" || "$default_real" == "${root%/}/"* ]]; then
+                    covered=true
+                    break
+                fi
+            done
+            [[ "$covered" == true ]] || echo -e "  ${GRAY}- $(mole_display_path "$default_real"), not in your config${NC}"
+        done < <(mole_purge_default_roots)
+    fi
     echo ""
     local editor="${VISUAL:-${EDITOR:-}}"
     if [[ ! -t 0 || ! -t 1 || -z "$editor" ]]; then
