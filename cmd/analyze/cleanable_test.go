@@ -40,6 +40,20 @@ func TestIsCleanableDirAcceptsBuildToolCacheDirTag(t *testing.T) {
 	}
 }
 
+func TestIsCleanableDirRejectsBackupToolCacheDirTag(t *testing.T) {
+	// restic, borg and Kopia users tag a Downloads or VM folder to leave it
+	// out of backups; the tag alone does not make it rebuildable (#2152).
+	dir := filepath.Join(t.TempDir(), "Virtual Machines")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatalf("create tagged directory: %v", err)
+	}
+	writeCacheDirTag(t, dir, cacheDirTagSignature+"\n# This file is a cache directory tag.\n# For information about cache directory tags, see:\n#\thttp://www.brynosaurus.com/cachedir/\n")
+
+	if isCleanableDir(dir) {
+		t.Fatalf("expected a backup tool's CACHEDIR.TAG to leave the directory non-cleanable")
+	}
+}
+
 func TestIsCleanableDirRejectsInvalidCacheDirTag(t *testing.T) {
 	tests := map[string]string{
 		"wrong signature": "Signature: invalid\n# This file is a cache directory tag created by cargo.\n",
