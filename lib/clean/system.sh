@@ -1008,6 +1008,30 @@ time_machine_candidate_still_eligible() {
     [[ "$current_identity" == "$expected_identity" ]]
 }
 
+# Print the file system type the mount table lists for the volume mounted at
+# $1, or "unknown" when the table cannot be read or has no entry for it. BSD
+# df takes -T as a list of types to select, and its type column needs -Y,
+# which macOS 12 and 13 do not have, so the mount table is the source every
+# supported release has. The options are the last parenthesized group, as in
+# mole_network_volume_mounted, so a volume name that looks like options cannot
+# answer for another volume. Timeouts and signals return their status.
+time_machine_volume_fs_type() {
+    local volume="$1" table="" rc=0 line="" options="" fs_type="unknown"
+    table=$(_mole_mount_table) || rc=$?
+    if mole_rc_timeout_or_signal "$rc"; then
+        return "$rc"
+    fi
+    if [[ $rc -eq 0 ]]; then
+        while IFS= read -r line; do
+            [[ "$line" == *" ("*")" ]] || continue
+            [[ "${line% (*}" == *" on $volume" ]] || continue
+            options="${line##* (}"
+            fs_type="${options%%[,)]*}"
+        done <<< "$table"
+    fi
+    printf '%s\n' "${fs_type:-unknown}"
+}
+
 # Incomplete Time Machine backups.
 clean_time_machine_failed_backups() {
     local tm_cleaned=0
@@ -1112,10 +1136,9 @@ clean_time_machine_failed_backups() {
             tm_scan_timed_out=true
             break
         fi
-        local fs_type="unknown"
-        local fs_probe=""
+        local fs_type=""
         local fs_probe_rc=0
-        fs_probe=$(run_with_timeout 1 /bin/df -T "$volume" 2> /dev/null) || fs_probe_rc=$? # 1s: volume FS-type probe, see lib/core/timeouts.sh
+        fs_type=$(time_machine_volume_fs_type "$volume") || fs_probe_rc=$?
         if [[ $fs_probe_rc -ge 128 ]]; then
             tm_interrupt_rc=$fs_probe_rc
             break
@@ -1123,8 +1146,6 @@ clean_time_machine_failed_backups() {
             tm_scan_incomplete=true
             tm_scan_timed_out=true
             break
-        elif [[ $fs_probe_rc -eq 0 ]]; then
-            fs_type=$(printf '%s\n' "$fs_probe" | tail -1 | awk '{print $2}')
         fi
         case "$fs_type" in
             nfs | smbfs | afpfs | cifs | webdav | unknown) continue ;;
