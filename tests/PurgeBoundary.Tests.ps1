@@ -174,6 +174,30 @@ Describe 'Purge search paths' {
 
         @(Get-SearchPaths) | Should -Be @($TestDrive)
     }
+
+    It 'names an existing default that no configured folder covers' {
+        $work = Join-Path $TestDrive 'work'
+        $dev = Join-Path $TestDrive 'dev'
+        $projects = Join-Path $TestDrive 'Projects'
+        $null = New-Item -ItemType Directory -Force -Path $work, $dev, (Join-Path $projects 'app')
+        $saved = $script:DefaultSearchPaths
+        try {
+            $script:DefaultSearchPaths = @($dev, (Join-Path $projects 'app'), (Join-Path $TestDrive 'absent'))
+            $script:ConfigFile = Join-Path $TestDrive 'custom-config'
+            Set-Content -Path $script:ConfigFile -Value @($work, $projects)
+            @(Get-UncoveredDefaultSearchPaths) | Should -Be @($dev)
+
+            # The defaults themselves, a missing config and an unreadable one add no note.
+            Set-Content -Path $script:ConfigFile -Value @('# nothing listed')
+            @(Get-UncoveredDefaultSearchPaths).Count | Should -Be 0
+            $script:ConfigFile = Join-Path $TestDrive 'missing-config'
+            @(Get-UncoveredDefaultSearchPaths).Count | Should -Be 0
+            $script:ConfigFile = Join-Path $TestDrive 'unreadable-config'
+            $null = New-Item -ItemType Directory -Path $script:ConfigFile -Force
+            @(Get-UncoveredDefaultSearchPaths).Count | Should -Be 0
+        }
+        finally { $script:DefaultSearchPaths = $saved }
+    }
 }
 
 Describe 'Purge project labels' {

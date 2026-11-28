@@ -95,8 +95,12 @@ function Show-PurgeHelp {
     Write-Host "  --help       Show this help message"
     Write-Host ""
     Write-Host "$esc[33mDefault Search Paths:$esc[0m"
+    $uncovered = @(Get-UncoveredDefaultSearchPaths)
     foreach ($path in $script:DefaultSearchPaths) {
-        if (Test-Path $path) {
+        if ($uncovered -contains $path) {
+            Write-Host "  $esc[32m+$esc[0m $path$esc[90m, not in your config$esc[0m"
+        }
+        elseif (Test-Path $path) {
             Write-Host "  $esc[32m+$esc[0m $path"
         }
         else {
@@ -151,6 +155,36 @@ function Get-SearchPaths {
     }
 
     return $paths
+}
+
+# With a custom list the defaults are not scanned, so a default folder that
+# exists stays unknown to the user. These are the existing defaults no listed
+# folder equals or contains, which the help marks, as mo purge --paths does on
+# macOS (tw93/Mole#2135). Nothing while the defaults are in use, or when the
+# config cannot be read.
+function Get-UncoveredDefaultSearchPaths {
+    if (-not (Test-Path $script:ConfigFile)) { return @() }
+    try { $active = @(Get-SearchPaths) } catch { return @() }
+    $defaults = @($script:DefaultSearchPaths | Where-Object { Test-Path $_ })
+    if (@($active).Count -eq 0) { return @() }
+    $fromDefaults = $true
+    foreach ($path in $active) { if ($defaults -notcontains $path) { $fromDefaults = $false } }
+    if ($fromDefaults -and @($active).Count -eq @($defaults).Count) { return @() }
+    $result = @()
+    foreach ($default in $defaults) {
+        $covered = $false
+        $candidate = $default.TrimEnd('\')
+        foreach ($path in $active) {
+            $root = "$path".TrimEnd('\')
+            if ([string]::Equals($candidate, $root, [StringComparison]::OrdinalIgnoreCase) -or
+                $candidate.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                $covered = $true
+                break
+            }
+        }
+        if (-not $covered) { $result += $default }
+    }
+    return $result
 }
 
 function Edit-SearchPaths {
