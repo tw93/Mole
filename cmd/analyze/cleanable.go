@@ -12,6 +12,9 @@ import (
 const (
 	cacheDirTagFileName  = "CACHEDIR.TAG"
 	cacheDirTagSignature = "Signature: 8a477f597d28d172789f06886806bc55"
+	// A writer names itself in the comment under the signature, well within
+	// this bounded read, as in mo purge.
+	cacheDirTagReadLimit = 1024
 )
 
 // isCleanableDir marks paths safe to delete manually (not handled by mo clean).
@@ -27,8 +30,10 @@ func isCleanableDir(path string) bool {
 
 	baseName := filepath.Base(path)
 
-	// CACHEDIR.TAG marks the whole directory tree as regenerable cache.
-	if hasValidCacheDirTag(path) {
+	// A CACHEDIR.TAG says "leave this out of backups", not "this can be
+	// rebuilt": restic, borg and Kopia users tag a Downloads or VM folder with
+	// it. Only the tag a build tool wrote counts, as in mo purge.
+	if hasBuildToolCacheDirTag(path) {
 		return true
 	}
 
@@ -40,7 +45,10 @@ func isCleanableDir(path string) bool {
 	return false
 }
 
-func hasValidCacheDirTag(path string) bool {
+// hasBuildToolCacheDirTag reports a regular CACHEDIR.TAG that starts with the
+// signature and names Cargo or Swift Package Manager as its writer, the rule
+// mole_cachedir_tag_proves_build_output applies in lib/clean/purge_shared.sh.
+func hasBuildToolCacheDirTag(path string) bool {
 	tagPath := filepath.Join(path, cacheDirTagFileName)
 	info, err := os.Lstat(tagPath)
 	if err != nil || !info.Mode().IsRegular() {
@@ -55,12 +63,16 @@ func hasValidCacheDirTag(path string) bool {
 		_ = file.Close()
 	}()
 
-	buf := make([]byte, len(cacheDirTagSignature))
-	if _, err := io.ReadFull(file, buf); err != nil {
+	head, err := io.ReadAll(io.LimitReader(file, cacheDirTagReadLimit))
+	if err != nil {
+		return false
+	}
+	tag := string(head)
+	if !strings.HasPrefix(tag, cacheDirTagSignature) {
 		return false
 	}
 
-	return string(buf) == cacheDirTagSignature
+	return strings.Contains(tag, "created by cargo") || strings.Contains(tag, "Swift Package Manager")
 }
 
 // isHandledByMoClean checks if a path is cleaned by mo clean.
