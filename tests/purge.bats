@@ -307,6 +307,32 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [ -d "$HOME/www/app/node_modules" ]
 }
 
+@test "purge final recheck sees a file opened after the batch snapshot" {
+    make_node_project "$HOME/www/first"
+    make_node_project "$HOME/www/later"
+    purge_run '
+        _MOLE_PROC_ROOT="$HOME/proc"
+        mkdir -p "$_MOLE_PROC_ROOT/self" "$_MOLE_PROC_ROOT/900001/fd"
+        uid=$(id -u)
+        printf "Uid:\t%s\t%s\t%s\t%s\nPPid:\t1\n" "$uid" "$uid" "$uid" "$uid" > "$_MOLE_PROC_ROOT/900001/status"
+        : > "$_MOLE_PROC_ROOT/900001/maps"
+        P_PATH=("$HOME/www/first/node_modules" "$HOME/www/later/node_modules")
+        P_ROOT=("$HOME/www" "$HOME/www")
+        P_STATE=(old old)
+        mole_purge_proc_snapshot || exit 2
+        recheck 0 || exit 3
+        echo "first=eligible"
+        ln -s "${P_PATH[1]}/left-pad/index.js" "$_MOLE_PROC_ROOT/900001/fd/3"
+        reason=$(recheck 1) && exit 4
+        echo "later=$reason"
+        _MOLE_PROC_ROOT="$HOME/unavailable-proc"
+        reason=$(recheck 0) && exit 5
+        echo "unavailable=$reason"
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'first=eligible\nlater=in use\nunavailable=in use' ]]
+}
+
 @test "a process elsewhere holding one file of a project keeps the project busy" {
     mkdir -p "$HOME/www/held/dist" "$HOME/www/idle/dist" "$HOME/elsewhere"
     : > "$HOME/www/held/dist/server.log"

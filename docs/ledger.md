@@ -58,6 +58,8 @@ All are published with `--latest=false`; `releases/latest` stays a macOS tag. Re
 - **Bun batch size accounting, tw93/Mole#2124** (2026-11-27, Ubuntu 24.04.2 on WSL2): the 276-case Bats suite passed with one skip. Go tests and ShellCheck passed. A batch `du` that prints no total row now falls back to per-path sizing with a debug line instead of reading as 0 and dropping the rule without a trace; a total printed with exit 1 was already used and still is. Children that could not be removed are measured in one batch too, so a hardlink two of them share is subtracted once. Size accounting only: the list handed to the sink is unchanged. Rechecked on the devbox as user mole before the merge. Released in V0.8.0-linux.
 - Not yet on real hardware: per-process GPU memory on a real GPU, AMD GPU sysfs names, every battery driver's fields.
 
+- **Purge process recheck** (2026-11-29, isolated Ubuntu ARM64): a file opened after the initial snapshot now keeps a later artifact, and an unavailable refresh keeps the current artifact. The regression failed on `57270402`; all 30 purge Bats tests pass with the change. A Debian ARM64 fixture with 24 candidates, 40 synthetic processes and 480 descriptors took a median 0.294 s before and 0.608 s after across three runs. Release pending.
+
 ## Measurements (2026-11-01)
 
 - A fresh Omarchy install has little system junk: pacman cache 421 MB with one version per package (so `paccache -rk2` finds nothing), journald 225 MB, `~/.cache` 114 MB. The real space is in developer folders, mise (654 MB) and project build output, so Mole is not described as freeing tens of GB of system junk.

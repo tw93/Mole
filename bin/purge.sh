@@ -255,16 +255,18 @@ recheck() {
         echo "${reason:-could not be checked}"
         return 1
     }
-    if mole_purge_project_busy "${P_PATH[i]%/*}" "${P_ROOT[i]}"; then
-        echo "in use"
-        return 1
-    fi
     if [[ "${P_STATE[i]}" != recent ]]; then
         state=$(mole_purge_activity "${P_PATH[i]}")
         if [[ "$state" != old ]]; then
             echo "changed since the scan"
             return 1
         fi
+    fi
+    # Reuse the complete holder probe for each selected artifact, after the
+    # filesystem checks, so an earlier removal cannot age this snapshot.
+    if ! mole_purge_proc_snapshot || mole_purge_project_busy "${P_PATH[i]%/*}" "${P_ROOT[i]}"; then
+        echo "in use"
+        return 1
     fi
     return 0
 }
@@ -351,9 +353,6 @@ main() {
         exit 0
     fi
 
-    # A snapshot that fails leaves MOLE_PURGE_PROC_OK false: every project then
-    # counts as in use and nothing goes.
-    mole_purge_proc_snapshot || true
     local removed_kb=0 removed=0 rotate_kb=0 failed=0 reason size
     for i in "${PICKED[@]}"; do
         size=$(bytes_to_human_kb "${P_KB[i]:-0}")
