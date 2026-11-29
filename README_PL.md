@@ -16,7 +16,7 @@
   <img src="./docs/img/big-mole.png" alt="Wyniki czyszczenia Mole" width="1000" />
 </p>
 
-> 💡 To repozytorium zawiera darmowe CLI open source (`mo`). Wolisz natywną aplikację? [Mole for Mac](https://mole.fit/) to osobna aplikacja do pobrania: czyszczenie z podglądem przed usunięciem, sprawdzone pozostałości dla ponad 900 aplikacji, konserwacja, szczegółowa analiza dysku, bieżący stan systemu i sterowanie wentylatorami na obsługiwanych Macach. Na Windowsie natywną aplikacją jest [Mole for Windows](https://mole.fit/windows). `brew install mole` instaluje tylko CLI.
+> 💡 To repozytorium to darmowe CLI open source (`mo`), a `brew install mole` instaluje tylko CLI. Natywną [aplikację Mole na Maca i Windows](https://mole.fit/), z większą liczbą funkcji i łatwiejszą w obsłudze, pobierzesz osobno (teraz na Black Friday taniej o 20%).
 
 ## Funkcje
 
