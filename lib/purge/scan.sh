@@ -283,8 +283,8 @@ mole_purge_has_authored() {
 }
 
 # node_modules a package manager can put back: a lockfile beside it and the
-# manager's own install record inside, with no file changed after that record
-# (a patched package, a local edit). Anything else is kept. 0 = keep.
+# manager's own install record inside, with no package edits after that record.
+# Ignore Finder view metadata when checking those edits. 0 = keep.
 mole_purge_node_modules_kept() {
     local path="$1" project="${1%/*}" pair lock record marker="" out rc=0
     for pair in package-lock.json:.package-lock.json npm-shrinkwrap.json:.package-lock.json \
@@ -301,7 +301,7 @@ mole_purge_node_modules_kept() {
     local pattern
     pattern=$(printf '%s' "$path/.cache" | sed 's/[][*?\\]/\\&/g')
     out=$(mole_c timeout "$MOLE_PURGE_PROBE_TIMEOUT" find "$path" -path "$pattern" -prune -o \
-        -type f -newer "$marker" -print -quit 2> /dev/null) || rc=$?
+        -type f ! -name '.DS_Store' -newer "$marker" -print -quit 2> /dev/null) || rc=$?
     [[ $rc -eq 0 ]] || return 0
     [[ -n "$out" ]]
 }
@@ -565,8 +565,8 @@ mole_purge_project_busy() {
     return 1
 }
 
-# Activity: prints recent, old or unknown. Recent when the folder or any file
-# in it changed within the last seven days.
+# Activity: prints recent, old or unknown. Use the last seven days of changes
+# to the folder and its contents, excluding timestamps on Finder metadata files.
 mole_purge_activity() {
     local path="$1" mtime now out rc=0
     mtime=$(stat -c %Y -- "$path" 2> /dev/null) || { echo unknown; return; }
@@ -575,7 +575,8 @@ mole_purge_activity() {
         echo recent
         return
     fi
-    out=$(mole_c timeout "$MOLE_PURGE_PROBE_TIMEOUT" find "$path" -mtime "-$MOLE_PURGE_MIN_AGE_DAYS" -print -quit 2> /dev/null) || rc=$?
+    out=$(mole_c timeout "$MOLE_PURGE_PROBE_TIMEOUT" find "$path" \
+        ! \( -type f -name '.DS_Store' \) -mtime "-$MOLE_PURGE_MIN_AGE_DAYS" -print -quit 2> /dev/null) || rc=$?
     if [[ $rc -ne 0 ]]; then
         echo unknown
     elif [[ -n "$out" ]]; then

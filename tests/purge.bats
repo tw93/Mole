@@ -88,6 +88,28 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" == *"patched=no lockfile record, or changed after install"* ]]
 }
 
+@test "node_modules ignores Finder metadata timestamps and protects tracked files (#2157)" {
+    make_node_project "$HOME/www/app"
+    touch "$HOME/www/app/node_modules/left-pad/.DS_Store"
+    age "$HOME/www/app"
+    git -C "$HOME/www/app" init -q
+    purge_run '
+        project="$HOME/www/app"
+        artifact="$project/node_modules"
+        metadata="$artifact/left-pad/.DS_Store"
+        source_file="$artifact/left-pad/index.js"
+        touch "$metadata"
+        echo "finder-only=$(mole_purge_refusal "$artifact")"
+        touch "$source_file"
+        echo "package-edit=$(mole_purge_refusal "$artifact")"
+        touch -d "31 days ago" "$source_file"
+        git -C "$project" add -f node_modules/left-pad/.DS_Store
+        echo "tracked=$(mole_purge_refusal "$artifact")"
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'finder-only=ok\npackage-edit=no lockfile record, or changed after install\ntracked=holds tracked or authored files' ]] || { echo "$output"; return 1; }
+}
+
 @test "activity: one file changed this week makes the folder recent" {
     make_node_project "$HOME/www/old"
     make_node_project "$HOME/www/new"
@@ -95,6 +117,22 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     purge_run 'echo "old=$(mole_purge_activity "$HOME/www/old/node_modules")"; echo "new=$(mole_purge_activity "$HOME/www/new/node_modules")"'
     [[ "$output" == *"old=old"* ]]
     [[ "$output" == *"new=recent"* ]]
+}
+
+@test "activity ignores regular Finder metadata files and counts directory changes (#2157)" {
+    make_node_project "$HOME/www/app"
+    touch "$HOME/www/app/node_modules/left-pad/.DS_Store"
+    mkdir "$HOME/www/app/node_modules/.DS_Store"
+    age "$HOME/www/app/node_modules"
+    purge_run '
+        artifact="$HOME/www/app/node_modules"
+        touch "$artifact/left-pad/.DS_Store"
+        echo "finder-only=$(mole_purge_activity "$artifact")"
+        touch "$artifact/.DS_Store"
+        echo "directory=$(mole_purge_activity "$artifact")"
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'finder-only=old\ndirectory=recent' ]] || { echo "$output"; return 1; }
 }
 
 @test "a process working in the project marks it busy; Mole's own shells do not" {
