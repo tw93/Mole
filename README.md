@@ -16,7 +16,7 @@
   <img src="./docs/img/big-mole.png" alt="Mole cleanup results" width="1000" />
 </p>
 
-> 💡 This repo is the free open-source CLI (`mo`). Prefer a native app? [Mole for Mac](https://mole.fit/) is a separate download with review-before-delete cleanup, tested leftovers for 900+ apps, maintenance, disk drill-downs, live status, and fan controls on supported Macs. On Windows, the native app is [Mole for Windows](https://mole.fit/windows). `brew install mole` installs the CLI only.
+> 💡 This repo is the free open-source CLI (`mo`), and `brew install mole` installs only the CLI. The native [Mole app for Mac and Windows](https://mole.fit/) has more features, is easier to use, and is a separate download (now 20% off for Black Friday).
 
 ## Features
 

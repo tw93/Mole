@@ -16,7 +16,7 @@
   <img src="./docs/img/big-mole.png" alt="Résultats du nettoyage avec Mole" width="1000" />
 </p>
 
-> 💡 Ce dépôt contient la CLI open source gratuite (`mo`). Vous préférez une app native ? [Mole for Mac](https://mole.fit/) se télécharge séparément : vérification avant suppression, nettoyage des résidus testé sur plus de 900 apps, maintenance, exploration détaillée du disque, état en direct et contrôle des ventilateurs sur les Mac compatibles. Sous Windows, l'app native est [Mole for Windows](https://mole.fit/fr/windows). `brew install mole` installe uniquement la CLI.
+> 💡 Ce dépôt est la CLI open source et gratuite (`mo`), et `brew install mole` n'installe que la CLI. L'[app native Mole pour Mac et Windows](https://mole.fit/fr) offre plus de fonctions et une prise en main plus simple, et se télécharge séparément (-20 % en ce moment pour le Black Friday).
 
 ## Fonctionnalités
 
