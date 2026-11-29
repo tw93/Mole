@@ -135,6 +135,52 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" == $'finder-only=old\ndirectory=recent' ]] || { echo "$output"; return 1; }
 }
 
+@test "an activity timeout keeps node_modules with only recent Finder metadata (#2157)" {
+    make_node_project "$HOME/www/app"
+    local artifact="$HOME/www/app/node_modules"
+    touch "$artifact/left-pad/.DS_Store"
+    age "$artifact"
+    touch "$artifact/left-pad/.DS_Store"
+    mkdir -p "$HOME/proc/self"
+
+    export REAL_TIMEOUT
+    REAL_TIMEOUT=$(command -v timeout)
+    fake_command timeout '
+        if [[ "${TIME_OUT_ACTIVITY:-}" == yes && "$2" == find && "$3" == "$HOME/www/app/node_modules" ]]; then
+            for arg in "$@"; do
+                if [[ "$arg" == -mtime ]]; then
+                    printf "activity timeout\n" >> "$HOME/probe.log"
+                    exit 124
+                fi
+            done
+        fi
+        exec "$REAL_TIMEOUT" "$@"
+    '
+
+    purge_run '
+        _MOLE_PROC_ROOT="$HOME/proc"
+        mole_purge_proc_snapshot || exit 2
+        P_PATH=("$HOME/www/app/node_modules")
+        P_ROOT=("$HOME/www")
+        P_STATE=("$(mole_purge_activity "${P_PATH[0]}")")
+        echo "before=${P_STATE[0]}"
+        recheck 0 || exit 2
+        export TIME_OUT_ACTIVITY=yes
+        echo "timed-out=$(mole_purge_activity "${P_PATH[0]}")"
+        recheck 0
+    '
+    [ "$status" -eq 1 ] || {
+        echo "$output"
+        return 1
+    }
+    [[ "$output" == $'before=old\ntimed-out=unknown\nchanged since the scan' ]] || {
+        echo "$output"
+        return 1
+    }
+    [[ $(cat "$HOME/probe.log") == $'activity timeout\nactivity timeout' ]]
+    [ -f "$artifact/left-pad/.DS_Store" ]
+}
+
 @test "a process working in the project marks it busy; Mole's own shells do not" {
     make_node_project "$HOME/www/busy"
     make_node_project "$HOME/www/idle"
