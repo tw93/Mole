@@ -562,3 +562,9 @@ Rows the apps' records left Pending for the CLIs, read and closed on 2026-11-28.
 | Uninstall data selection: does Mole CLI (Windows) keep an app's own AppData by default | Not applicable (Mole CLI (Windows)): it has no data review and never touches AppData, ProgramData or the registry; the only leftover is the registered install folder | `bin/uninstall.ps1` |
 
 Still on hold, both waiting on a device another session holds: the Full Disk Access comparison on the test Mac (row of `157296a6` above) and the WhatsApp format mark on the Windows VM (row of I-104 above).
+
+## 2026-11-29 By-name uninstall matching
+
+| Change | Destinations | Evidence and next check |
+| --- | --- | --- |
+| `mo uninstall <words>` takes apps whose name holds the joined words before matching each word, and drops blank words (I-130) | Implemented (Mole CLI (macOS), `c837c0b1`); Not applicable (Mole Mac: `SoftwareSearchMatcher` already requires every word to hit one app, and search only filters, the user ticks each app; Mole CLI (Windows): `Test-AppNameMatchesSearch` in `bin/uninstall.ps1` already requires every word; Mole CLI (Linux): no by-name uninstall) | Both tests in `tests/uninstall.bats` fail on the previous code. No next check. |
