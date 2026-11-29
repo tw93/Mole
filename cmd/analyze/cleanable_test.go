@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -22,8 +23,9 @@ const swiftPMCacheDirTag = cacheDirTagSignature + "\n# This file is a cache dire
 
 func TestIsCleanableDirAcceptsBuildToolCacheDirTag(t *testing.T) {
 	tests := map[string]string{
-		"cargo":   cargoCacheDirTag,
-		"swiftpm": swiftPMCacheDirTag,
+		"cargo":             cargoCacheDirTag,
+		"swiftpm":           swiftPMCacheDirTag,
+		"swiftpm with CRLF": strings.ReplaceAll(swiftPMCacheDirTag, "\n", "\r\n"),
 	}
 
 	for name, content := range tests {
@@ -54,8 +56,12 @@ func TestIsCleanableDirRejectsBackupToolCacheDirTag(t *testing.T) {
 
 func TestIsCleanableDirRejectsInvalidCacheDirTag(t *testing.T) {
 	tests := map[string]string{
-		"wrong signature": "Signature: invalid\n# This file is a cache directory tag created by cargo.\n",
-		"short file":      cacheDirTagSignature[:len(cacheDirTagSignature)-1],
+		"wrong signature":         "Signature: invalid\n# This file is a cache directory tag created by cargo.\n",
+		"short file":              cacheDirTagSignature[:len(cacheDirTagSignature)-1],
+		"backup mentions SwiftPM": cacheDirTagSignature + "\n# Local snapshots for projects that use Swift Package Manager.\n",
+		"backup mentions Cargo":   cacheDirTagSignature + "\n# Preserve the artifacts created by cargo for comparison.\n",
+		"writer line with suffix": strings.Replace(cargoCacheDirTag, "created by cargo.", "created by cargo. Keep these backups.", 1),
+		"incomplete writer line":  strings.Split(swiftPMCacheDirTag, "\n# For information")[0],
 	}
 
 	for name, content := range tests {

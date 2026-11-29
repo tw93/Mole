@@ -65,12 +65,19 @@ func hasBuildToolCacheDirTag(path string) bool {
 	if err != nil {
 		return false
 	}
-	tag := string(head)
-	if !strings.HasPrefix(tag, cacheDirTagSignature) {
+	// Both tools put their writer comment immediately after the signature.
+	// Require its newline so a truncated read cannot match a partial line.
+	signature, comments, ok := strings.Cut(string(head), "\n")
+	if !ok || strings.TrimSuffix(signature, "\r") != cacheDirTagSignature {
 		return false
 	}
-
-	return strings.Contains(tag, "created by cargo") || strings.Contains(tag, "Swift Package Manager")
+	writer, _, ok := strings.Cut(comments, "\n")
+	if !ok {
+		return false
+	}
+	writer = strings.TrimSuffix(writer, "\r")
+	return writer == "# This file is a cache directory tag created by cargo." ||
+		writer == "# This file is a cache directory tag created by (Swift Package Manager)."
 }
 
 // isHandledByMoClean checks if a path is cleaned by mo clean.
