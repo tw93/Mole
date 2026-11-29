@@ -16,99 +16,6 @@ teardown_file() {
     mole_test_teardown_home
 }
 
-make_fusion_version_dir() {
-    local version_dir="$1"
-    local version="$2"
-    local bundle_id="${3:-com.autodesk.fusion360}"
-    local app_name="${4:-Autodesk Fusion.app}"
-    local info_plist="$version_dir/$app_name/Contents/Info.plist"
-    mkdir -p "$(dirname "$info_plist")" "$version_dir/$app_name/Contents/MacOS"
-    /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $bundle_id" \
-        -c "Add :CFBundleVersion string $version" \
-        -c "Add :CFBundleExecutable string Autodesk Fusion" \
-        "$info_plist" > /dev/null
-    touch "$version_dir/$app_name/Contents/MacOS/Autodesk Fusion"
-    chmod +x "$version_dir/$app_name/Contents/MacOS/Autodesk Fusion"
-}
-
-assert_cache_final_owner_guard() {
-    run env HOME="$BATS_TEST_TMPDIR/cache-home" PROJECT_ROOT="$PROJECT_ROOT" \
-        scenario="$1" family="$2" /bin/bash --noprofile --norc <<'EOF'
-set -euo pipefail
-mkdir -p "$HOME"
-source "$PROJECT_ROOT/bin/clean.sh"
-DRY_RUN=false
-if [[ "$family" == shared ]]; then
-    fixture_entry="$HOME/Library/Application Support/CodeBuddyExtension/Cache/entry"
-else
-    fixture_entry="$HOME/Library/Application Support/discord/Cache/entry"
-fi
-mkdir -p "${fixture_entry%/*}"
-printf payload > "$fixture_entry"
-mkdir -p "$HOME/authored"
-printf keep > "$HOME/authored/entry"
-pgrep() {
-    printf '%s %s\n' "$1" "${2:-}" >> "$HOME/probes"
-    [[ "$scenario" != initial-running ]] || return 0
-    if [[ -f "$HOME/final-stage" || "$scenario" == post-size-swap ]]; then
-        case "$scenario" in
-            final-swap|post-size-swap)
-                if [[ ! -L "${fixture_entry%/*}" ]]; then
-                    mv "${fixture_entry%/*}" "${fixture_entry%/*}.old"
-                    ln -s "$HOME/authored" "${fixture_entry%/*}"
-                fi
-                return 1 ;;
-            final-running|outer-start) return 0 ;;
-            final-unknown) return 2 ;;
-        esac
-    fi
-    return 1
-}
-note_activity() { :; }
-get_cleanup_path_size_kb() { printf '1\n'; }
-clean_editor_obsolete_extensions() { :; }
-eval "$(declare -f validate_path_for_deletion | sed '1s/validate_path_for_deletion/_original_validate/')"
-validate_path_for_deletion() {
-    _original_validate "$@" || return $?
-    [[ "$scenario" == outer-* ]] || touch "$HOME/final-stage"
-}
-outer_guard() {
-    printf 'outer\n' >> "$HOME/outer-calls"
-    case "$scenario" in
-        outer-deny) return 1 ;;
-        outer-signal) return 130 ;;
-        outer-start) touch "$HOME/final-stage" ;;
-    esac
-    return 0
-}
-_MOLE_SAFE_REMOVE_FINAL_GUARD=outer_guard
-rc=0
-if [[ "$family" == shared ]]; then
-    clean_code_editors || rc=$?
-else
-    mole_safe_clean_app_cache Discord "$fixture_entry" 'Discord cache' || rc=$?
-fi
-[[ "$_MOLE_SAFE_REMOVE_FINAL_GUARD" == outer_guard ]] || exit 1
-case "$scenario" in
-    idle) [[ ! -e "$fixture_entry" ]] || exit 1 ;;
-    *) [[ -f "$fixture_entry" ]] || exit 1 ;;
-esac
-if [[ "$scenario" == outer-* || "$scenario" == idle ]]; then
-    [[ -s "$HOME/outer-calls" ]] || exit 1
-fi
-if [[ "$scenario" == final-swap || "$scenario" == post-size-swap ]]; then
-    [[ -f "$HOME/authored/entry" && -f "${fixture_entry%/*}.old/entry" ]] || exit 1
-fi
-if [[ "$scenario" == outer-signal ]]; then
-    [[ "$rc" == 130 && "${MOLE_CLEAN_CANCEL_STATUS:-0}" == 130 ]] || exit 1
-fi
-printf 'PASS\n'
-EOF
-    [ "$status" -eq 0 ] || return 1
-    [[ "$output" == *PASS* ]]
-}
-
-
 assert_futu_cef_cache_cleanup() {
     local scenario="$1" dry_run="$2"
     local status output
@@ -234,6 +141,99 @@ EOF
         [ "$(printf '%s\n' "$output" | grep -c 'Futu CEF cache')" -eq 1 ] || { echo "$output"; return 1; }
     fi
 }
+
+make_fusion_version_dir() {
+    local version_dir="$1"
+    local version="$2"
+    local bundle_id="${3:-com.autodesk.fusion360}"
+    local app_name="${4:-Autodesk Fusion.app}"
+    local info_plist="$version_dir/$app_name/Contents/Info.plist"
+    mkdir -p "$(dirname "$info_plist")" "$version_dir/$app_name/Contents/MacOS"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $bundle_id" \
+        -c "Add :CFBundleVersion string $version" \
+        -c "Add :CFBundleExecutable string Autodesk Fusion" \
+        "$info_plist" > /dev/null
+    touch "$version_dir/$app_name/Contents/MacOS/Autodesk Fusion"
+    chmod +x "$version_dir/$app_name/Contents/MacOS/Autodesk Fusion"
+}
+
+assert_cache_final_owner_guard() {
+    run env HOME="$BATS_TEST_TMPDIR/cache-home" PROJECT_ROOT="$PROJECT_ROOT" \
+        scenario="$1" family="$2" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=false
+if [[ "$family" == shared ]]; then
+    fixture_entry="$HOME/Library/Application Support/CodeBuddyExtension/Cache/entry"
+else
+    fixture_entry="$HOME/Library/Application Support/discord/Cache/entry"
+fi
+mkdir -p "${fixture_entry%/*}"
+printf payload > "$fixture_entry"
+mkdir -p "$HOME/authored"
+printf keep > "$HOME/authored/entry"
+pgrep() {
+    printf '%s %s\n' "$1" "${2:-}" >> "$HOME/probes"
+    [[ "$scenario" != initial-running ]] || return 0
+    if [[ -f "$HOME/final-stage" || "$scenario" == post-size-swap ]]; then
+        case "$scenario" in
+            final-swap|post-size-swap)
+                if [[ ! -L "${fixture_entry%/*}" ]]; then
+                    mv "${fixture_entry%/*}" "${fixture_entry%/*}.old"
+                    ln -s "$HOME/authored" "${fixture_entry%/*}"
+                fi
+                return 1 ;;
+            final-running|outer-start) return 0 ;;
+            final-unknown) return 2 ;;
+        esac
+    fi
+    return 1
+}
+note_activity() { :; }
+get_cleanup_path_size_kb() { printf '1\n'; }
+clean_editor_obsolete_extensions() { :; }
+eval "$(declare -f validate_path_for_deletion | sed '1s/validate_path_for_deletion/_original_validate/')"
+validate_path_for_deletion() {
+    _original_validate "$@" || return $?
+    [[ "$scenario" == outer-* ]] || touch "$HOME/final-stage"
+}
+outer_guard() {
+    printf 'outer\n' >> "$HOME/outer-calls"
+    case "$scenario" in
+        outer-deny) return 1 ;;
+        outer-signal) return 130 ;;
+        outer-start) touch "$HOME/final-stage" ;;
+    esac
+    return 0
+}
+_MOLE_SAFE_REMOVE_FINAL_GUARD=outer_guard
+rc=0
+if [[ "$family" == shared ]]; then
+    clean_code_editors || rc=$?
+else
+    mole_safe_clean_app_cache Discord "$fixture_entry" 'Discord cache' || rc=$?
+fi
+[[ "$_MOLE_SAFE_REMOVE_FINAL_GUARD" == outer_guard ]] || exit 1
+case "$scenario" in
+    idle) [[ ! -e "$fixture_entry" ]] || exit 1 ;;
+    *) [[ -f "$fixture_entry" ]] || exit 1 ;;
+esac
+if [[ "$scenario" == outer-* || "$scenario" == idle ]]; then
+    [[ -s "$HOME/outer-calls" ]] || exit 1
+fi
+if [[ "$scenario" == final-swap || "$scenario" == post-size-swap ]]; then
+    [[ -f "$HOME/authored/entry" && -f "${fixture_entry%/*}.old/entry" ]] || exit 1
+fi
+if [[ "$scenario" == outer-signal ]]; then
+    [[ "$rc" == 130 && "${MOLE_CLEAN_CANCEL_STATUS:-0}" == 130 ]] || exit 1
+fi
+printf 'PASS\n'
+EOF
+    [ "$status" -eq 0 ] || return 1
+    [[ "$output" == *PASS* ]]
+}
+
 
 @test "clean_xcode_tools skips derived data when Xcode running" {
     local fixture_home="$HOME/xcode-running-derived-data"
