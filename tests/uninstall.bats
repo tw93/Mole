@@ -6514,6 +6514,67 @@ EOF
     [[ "$output" != *"Foo Bar"* ]] || return 1
 }
 
+@test "match_apps_by_name takes the app whose name holds the joined words before matching each word" {
+    # zsh cannot pass "T3 Code (Beta)" unquoted, so `mo uninstall T3 Code`
+    # arrives as two words; "Code" alone also matched Xcode and CrommaCode.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+selected_apps=()
+apps_data=(
+	"1000|/Applications/T3 Code (Beta).app|T3 Code (Beta)|com.t3tools.t3code|584.3 MB|1000000|570572"
+	"1001|/Applications/Xcode.app|Xcode|com.apple.dt.Xcode|5.32 GB|1000001|5195312"
+	"1002|/Applications/CrommaCode.app|CrommaCode|ai.cromma.bees|132.6 MB|1000002|129492"
+)
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+match_apps_by_name "T3" "Code"
+echo "count=${#selected_apps[@]}"
+printf 'sel=%s\n' "${selected_apps[@]}"
+EOF
+
+    [ "$status" -eq 0 ] || {
+        echo "$output"
+        return 1
+    }
+    [[ "$output" == *"count=1"* ]] || return 1
+    [[ "$output" == *"|T3 Code (Beta)|"* ]] || return 1
+    [[ "$output" != *"|Xcode|"* ]] || return 1
+    [[ "$output" != *"|CrommaCode|"* ]] || return 1
+}
+
+@test "match_apps_by_name selects nothing for blank words" {
+    # A blank word is a substring of every name: `mo uninstall ""` put every
+    # installed app into one confirmation, and " " every name with a space.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+apps_data=(
+	"1000|/Applications/T3 Code (Beta).app|T3 Code (Beta)|com.t3tools.t3code|584.3 MB|1000000|570572"
+	"1001|/Applications/Xcode.app|Xcode|com.apple.dt.Xcode|5.32 GB|1000001|5195312"
+)
+selected_apps=()
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+match_apps_by_name ""
+echo "empty=${#selected_apps[@]}"
+match_apps_by_name " "
+echo "space=${#selected_apps[@]}"
+match_apps_by_name "" ""
+echo "two_empty=${#selected_apps[@]}"
+match_apps_by_name "" "Xcode"
+echo "with_name=${#selected_apps[@]}"
+printf 'sel=%s\n' "${selected_apps[@]}"
+EOF
+
+    [ "$status" -eq 0 ] || {
+        echo "$output"
+        return 1
+    }
+    [[ "$output" == *"empty=0"* ]] || return 1
+    [[ "$output" == *"space=0"* ]] || return 1
+    [[ "$output" == *"two_empty=0"* ]] || return 1
+    [[ "$output" == *"with_name=1"* ]] || return 1
+    [[ "$output" == *"|Xcode|"* ]] || return 1
+    [[ "$output" != *"|T3 Code (Beta)|"* ]] || return 1
+}
+
 @test "batch uninstall reports an inconclusive Homebrew scan before any removal (#1579, #1580)" {
     run env HOME="$HOME/batch-brew-failure" PROJECT_ROOT="$PROJECT_ROOT" \
         /bin/bash --noprofile --norc <<'INNER'
