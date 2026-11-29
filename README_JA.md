@@ -16,7 +16,7 @@
   <img src="./docs/img/big-mole.png" alt="Mole クリーンアップ結果" width="1000" />
 </p>
 
-> 💡 このリポジトリは無料のオープンソースCLI（`mo`）です。ネイティブアプリがよければ、[Mole for Mac](https://mole.fit/) を別途ダウンロードできます。削除前の項目別確認、900以上のアプリで検証済みの残留ファイル削除、メンテナンス、ディスクの階層分析、リアルタイムのステータス表示、対応Macでのファン制御を備えています。Windowsのネイティブアプリは [Mole for Windows](https://mole.fit/ja/windows) です。`brew install mole` でインストールされるのはCLIのみです。
+> 💡 このリポジトリは無料のオープンソース CLI（`mo`）で、`brew install mole` でインストールされるのは CLI だけです。ネイティブアプリは [Mac 版と Windows 版](https://mole.fit/ja) を別途ダウンロードでき、機能が多くより使いやすく、現在ブラックフライデーで 20% オフです。
 
 ## 機能
 
