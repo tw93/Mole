@@ -3,7 +3,14 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+)
+
+const (
+	cargoCacheDirTag  = cacheDirTagSignature + "\n# This file is a cache directory tag created by cargo.\n"
+	swiftCacheDirTag  = cacheDirTagSignature + "\n# This file is a cache directory tag created by (Swift Package Manager).\n"
+	backupCacheDirTag = cacheDirTagSignature + "\n# This file is a cache directory tag.\n"
 )
 
 func TestCleanableHintRequiresCacheEvidence(t *testing.T) {
@@ -19,12 +26,36 @@ func TestCleanableHintRequiresCacheEvidence(t *testing.T) {
 			t.Errorf("unverified directory %s was marked cleanable", name)
 		}
 	}
-	dir := "."
-	if err := os.WriteFile(filepath.Join(dir, cacheDirTagFileName), []byte(cacheDirTagSignature), 0644); err != nil {
-		t.Fatal(err)
+}
+
+func TestCleanableHintRequiresBuildToolCacheTag(t *testing.T) {
+	// A relative path keeps the temporary directory's own mo-clean policy out
+	// of the classifier test.
+	t.Chdir(t.TempDir())
+	tests := []struct {
+		name string
+		tag  string
+		want bool
+	}{
+		{name: "Cargo", tag: cargoCacheDirTag, want: true},
+		{name: "Swift Package Manager", tag: swiftCacheDirTag, want: true},
+		{name: "Virtual Machines", tag: backupCacheDirTag},
+		{name: "signature only", tag: cacheDirTagSignature},
+		{name: "invalid signature", tag: "Signature: invalid\n# This file was created by cargo.\n"},
+		{name: "late writer", tag: cacheDirTagSignature + "\n# " + strings.Repeat(" ", 1024) + "created by cargo"},
 	}
-	if !isCleanableDir(dir) {
-		t.Fatal("valid cache tag should retain its hint")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := os.Mkdir(tt.name, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(tt.name, cacheDirTagFileName), []byte(tt.tag), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got := isCleanableDir(tt.name); got != tt.want {
+				t.Errorf("isCleanableDir(%q) = %t, want %t", tt.name, got, tt.want)
+			}
+		})
 	}
 }
 

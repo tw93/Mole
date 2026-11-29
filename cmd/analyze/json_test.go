@@ -147,25 +147,37 @@ func TestJSONEntriesFromDirEntriesIncludesMetadata(t *testing.T) {
 	// A relative path, so the host temporary directory, which mo clean
 	// already covers on Windows, does not hide the cache evidence.
 	t.Chdir(t.TempDir())
-	cacheDir := "cache"
-	if err := os.Mkdir(cacheDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	tag := "Signature: 8a477f597d28d172789f06886806bc55\n"
-	if err := os.WriteFile(filepath.Join(cacheDir, "CACHEDIR.TAG"), []byte(tag), 0o644); err != nil {
-		t.Fatal(err)
+	for dir, tag := range map[string]string{"cache": cargoCacheDirTag, "Virtual Machines": backupCacheDirTag} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, cacheDirTagFileName), []byte(tag), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	entries := jsonEntriesFromDirEntries([]dirEntry{
 		{Name: "old.bin", Path: `C:\fixture\old.bin`, Size: 42, LastAccess: oldAccess},
-		{Name: "cache", Path: cacheDir, Size: 128, IsDir: true},
+		{Name: "cache", Path: "cache", Size: 128, IsDir: true},
+		{Name: "Virtual Machines", Path: "Virtual Machines", Size: 256, IsDir: true},
 	}, false, nil)
 
 	if entries[0].LastAccess != oldAccess.UTC().Format(time.RFC3339) {
 		t.Fatalf("expected RFC3339 UTC last_access, got %q", entries[0].LastAccess)
 	}
-	if !entries[1].Cleanable {
-		t.Fatal("expected the tagged cache folder to be marked cleanable")
+	data, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded []map[string]any
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if got := decoded[1]["cleanable"]; got != true {
+		t.Errorf("Cargo cache cleanable = %v, want true", got)
+	}
+	if got, ok := decoded[2]["cleanable"]; ok {
+		t.Errorf("backup-tagged directory cleanable = %v, want field omitted", got)
 	}
 }
 

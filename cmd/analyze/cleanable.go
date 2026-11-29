@@ -10,6 +10,7 @@ import (
 const (
 	cacheDirTagFileName  = "CACHEDIR.TAG"
 	cacheDirTagSignature = "Signature: 8a477f597d28d172789f06886806bc55"
+	cacheDirTagReadLimit = 1024
 )
 
 // isCleanableDir marks paths safe to delete manually (not handled by mo clean).
@@ -23,12 +24,12 @@ func isCleanableDir(path string) bool {
 		return false
 	}
 
-	// A name is not evidence: even build outputs and dependency folders may
-	// contain authored or tracked files. Only the owner's cache tag opts in.
-	return hasValidCacheDirTag(path)
+	// Directory names and generic backup-exclusion tags can both describe
+	// authored data. Require a cache tag that names a recognized build tool.
+	return hasBuildToolCacheDirTag(path)
 }
 
-func hasValidCacheDirTag(path string) bool {
+func hasBuildToolCacheDirTag(path string) bool {
 	tagPath := filepath.Join(path, cacheDirTagFileName)
 	info, err := os.Lstat(tagPath)
 	if err != nil || !info.Mode().IsRegular() {
@@ -43,12 +44,15 @@ func hasValidCacheDirTag(path string) bool {
 		_ = file.Close()
 	}()
 
-	buf := make([]byte, len(cacheDirTagSignature))
-	if _, err := io.ReadFull(file, buf); err != nil {
+	head, err := io.ReadAll(io.LimitReader(file, cacheDirTagReadLimit))
+	if err != nil {
 		return false
 	}
-
-	return string(buf) == cacheDirTagSignature
+	tag := string(head)
+	if !strings.HasPrefix(tag, cacheDirTagSignature) {
+		return false
+	}
+	return strings.Contains(tag, "created by cargo") || strings.Contains(tag, "Swift Package Manager")
 }
 
 // isHandledByMoClean checks if a path is cleaned by mo clean.
