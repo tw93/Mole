@@ -3911,11 +3911,23 @@ _mole_materialize_bounded_sudo_find() {
 _mole_bounded_sudo() {
     shift
     if [[ "$*" == "-n true" ]]; then return 0; fi
-    [[ "$#" -eq 5 && "$1" == -n && "$2" == /usr/libexec/PlistBuddy &&
-        "$3" == -c && "$5" == "$registration" ]] || return 99
-    local plist_rc=0
-    /usr/libexec/PlistBuddy -c "$4" "$registration" || plist_rc=$?
-    if [[ "$RECHECK_CASE" == during-read && "$4" == "Print :Program" && ! -e "$fixture/rewritten" ]]; then
+    [[ "${1:-}" == -n && "${2:-}" == /usr/libexec/PlistBuddy ]] || return 99
+    shift 2
+    [[ "$#" -ge 3 && "${!#}" == "$registration" ]] || return 99
+    local reads_program=false plist_rc=0
+    # Rewrite after the executable has been read, whether the caller reads
+    # the Program key or a full XML snapshot of this registration.
+    case "$#:$1:$2" in
+        "3:-c:Print :ProgramArguments:0") ;;
+        "3:-c:Print :Program") reads_program=true ;;
+        "4:-x:-c")
+            [[ "$3" == Print ]] || return 99
+            reads_program=true
+            ;;
+        *) return 99 ;;
+    esac
+    /usr/libexec/PlistBuddy "$@" || plist_rc=$?
+    if [[ "$RECHECK_CASE" == during-read && "$reads_program" == true && ! -e "$fixture/rewritten" ]]; then
         write_registration b 1790000000.1
         : > "$fixture/rewritten"
     fi
