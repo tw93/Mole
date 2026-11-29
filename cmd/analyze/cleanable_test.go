@@ -39,7 +39,12 @@ func TestCleanableHintRequiresBuildToolCacheTag(t *testing.T) {
 	}{
 		{name: "Cargo", tag: cargoCacheDirTag, want: true},
 		{name: "Swift Package Manager", tag: swiftCacheDirTag, want: true},
+		{name: "Swift Package Manager with CRLF", tag: strings.ReplaceAll(swiftCacheDirTag, "\n", "\r\n"), want: true},
 		{name: "Virtual Machines", tag: backupCacheDirTag},
+		{name: "backup mentions SwiftPM", tag: cacheDirTagSignature + "\n# Local snapshots for projects that use Swift Package Manager.\n"},
+		{name: "backup mentions Cargo", tag: cacheDirTagSignature + "\n# Preserve the artifacts created by cargo for comparison.\n"},
+		{name: "writer line with suffix", tag: strings.Replace(cargoCacheDirTag, "created by cargo.", "created by cargo. Keep these backups.", 1)},
+		{name: "incomplete writer line", tag: strings.TrimSuffix(swiftCacheDirTag, "\n")},
 		{name: "signature only", tag: cacheDirTagSignature},
 		{name: "invalid signature", tag: "Signature: invalid\n# This file was created by cargo.\n"},
 		{name: "late writer", tag: cacheDirTagSignature + "\n# " + strings.Repeat(" ", 1024) + "created by cargo"},
