@@ -1789,8 +1789,16 @@ trap 'cleanup 143' TERM
 # Performs case-insensitive substring matching on app display names.
 # Returns matched entries from apps_data in selected_apps.
 match_apps_by_name() {
-    local -a search_terms=("$@")
+    # A blank word is a substring of every name, so it would select every app.
+    local -a search_terms=()
+    local raw_term
+    for raw_term in "$@"; do
+        if [[ -n "${raw_term//[[:space:]]/}" ]]; then
+            search_terms+=("$raw_term")
+        fi
+    done
     selected_apps=()
+    [[ ${#search_terms[@]} -gt 0 ]] || return 0
     local -a matched_indices=()
 
     # Lowercase every display name and bundle directory name in one tr pass,
@@ -1837,7 +1845,10 @@ match_apps_by_name() {
     # name, that is the query, UNLESS every word already exactly names its
     # own installed app: with Foo.app, Bar.app, and "Foo Bar.app" all
     # present, `mo uninstall Foo Bar` keeps its original two-app meaning
-    # rather than silently collapsing into the third.
+    # rather than silently collapsing into the third. Without an exact
+    # name, apps whose name holds the joined words are the query: zsh
+    # cannot pass "T3 Code (Beta)" unquoted, and "Code" alone also took
+    # Xcode and CrommaCode.
     if [[ ${#search_terms[@]} -gt 1 ]]; then
         local every_word_exact=true
         local word word_lower word_hit word_idx
@@ -1859,7 +1870,7 @@ match_apps_by_name() {
         done
         if [[ "$every_word_exact" == "false" ]]; then
             local joined_lower joined_app joined_idx=0
-            joined_lower=$(echo "$*" | /usr/bin/tr '[:upper:]' '[:lower:]')
+            joined_lower=$(echo "${search_terms[*]}" | /usr/bin/tr '[:upper:]' '[:lower:]')
             for joined_app in "${apps_data[@]}"; do
                 if [[ "${app_names_lower[$joined_idx]}" == "$joined_lower" || "${app_dirs_lower[$joined_idx]}" == "$joined_lower" ]]; then
                     selected_apps=("$joined_app")
@@ -1867,6 +1878,14 @@ match_apps_by_name() {
                 fi
                 joined_idx=$((joined_idx + 1))
             done
+            joined_idx=0
+            for joined_app in "${apps_data[@]}"; do
+                if [[ "${app_names_lower[$joined_idx]}" == *"$joined_lower"* || "${app_dirs_lower[$joined_idx]}" == *"$joined_lower"* ]]; then
+                    selected_apps+=("$joined_app")
+                fi
+                joined_idx=$((joined_idx + 1))
+            done
+            [[ ${#selected_apps[@]} -eq 0 ]] || return 0
         fi
     fi
 
