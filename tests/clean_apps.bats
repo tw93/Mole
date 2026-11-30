@@ -2500,6 +2500,57 @@ EOF
     [[ "$output" != *"Would remove orphaned service"* ]] || return 1
 }
 
+@test "orphan service program lookup reads Program before ProgramArguments (#2148)" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
+        DRY_RUN=true MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+debug_log() { :; }
+_privileged_helper_root_exists() { return 1; }
+_mole_materialize_bounded_sudo_find() { : > "$1"; }
+sudo() {
+    [[ "${1:-}" == "-n" ]] && shift
+    case "$1" in
+        true) return 0 ;;
+        /usr/libexec/PlistBuddy) command "$@" ;;
+        *) return 99 ;;
+    esac
+}
+
+fixture=$(mktemp -d)
+make_plist() {
+    local name="$1"
+    shift
+    local entry
+    for entry in "$@"; do
+        /usr/libexec/PlistBuddy -c "Add $entry" "$fixture/$name.plist" > /dev/null
+    done
+}
+make_plist both ":Program string /fixture/program" ":ProgramArguments array" ":ProgramArguments:0 string /fixture/argument"
+make_plist arguments ":ProgramArguments array" ":ProgramArguments:0 string /fixture/argument"
+make_plist relative ":Program string relative" ":ProgramArguments array" ":ProgramArguments:0 string /fixture/argument"
+
+# Defines the nested probes; the inventory is empty, so nothing is removed.
+clean_orphaned_system_services
+service_cleanup_deadline=$((SECONDS + 15))
+for name in both arguments relative; do
+    rc=0
+    result=$(_plist_binary_path "$fixture/$name.plist") || rc=$?
+    printf '%s=[%s:%s]\n' "$name" "$rc" "$result"
+done
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"both=[0:/fixture/program]"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"arguments=[0:/fixture/argument]"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"relative=[2:]"* ]] || { echo "$output"; return 1; }
+}
+
 @test "clean_orphaned_system_services keeps earlier candidates when a later privileged inventory times out" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
         DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'

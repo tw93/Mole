@@ -1595,24 +1595,27 @@ clean_orphaned_system_services() {
         [[ $plist_probe_rc -eq 0 ]] || return 1
 
         [[ -z "$value" ]] && return 1
-        [[ "$value" != /* ]] && return 1
+        [[ "$value" != /* ]] && return 2
 
         printf '%s\n' "$value"
     }
 
-    # Read the program binary from a plist (Program or ProgramArguments[0]).
+    # Read the program binary from a plist. launchd runs Program when it is
+    # present and uses ProgramArguments[0] only without it, so a Program that
+    # is not an absolute path returns 2 instead of falling back to argv[0].
     # Prints the path; returns 1 if no usable absolute Program key found.
     _plist_binary_path() {
         local plist="$1"
         local binary=""
         local binary_probe_rc=0
-        binary=$(_plist_program_value "$plist" "ProgramArguments:0") || binary_probe_rc=$?
+        binary=$(_plist_program_value "$plist" "Program") || binary_probe_rc=$?
         if mole_rc_timeout_or_signal "$binary_probe_rc"; then
             return "$binary_probe_rc"
         fi
+        [[ $binary_probe_rc -eq 2 ]] && return 2
         if [[ -z "$binary" ]]; then
             binary_probe_rc=0
-            binary=$(_plist_program_value "$plist" "Program") || binary_probe_rc=$?
+            binary=$(_plist_program_value "$plist" "ProgramArguments:0") || binary_probe_rc=$?
             if mole_rc_timeout_or_signal "$binary_probe_rc"; then
                 return "$binary_probe_rc"
             fi
