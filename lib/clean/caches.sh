@@ -543,7 +543,7 @@ scan_project_cache_root_with_fallback() {
     local deadline=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))
     local rc=0
     scan_project_cache_root "$root" "$output_file" || rc=$?
-    [[ "$rc" -eq 124 ]] || return "$rc"
+    mole_rc_timeout "$rc" || return "$rc"
     # A subsecond caller budget is an explicit fast scan. Another timeout's
     # termination grace can exceed that caller's entire budget several times.
     [[ ! "${MOLE_PROJECT_CACHE_SCAN_TIMEOUT:-}" =~ ^0+\.[0-9]*[1-9][0-9]*$ ]] || return "$rc"
