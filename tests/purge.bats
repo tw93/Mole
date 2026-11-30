@@ -265,6 +265,41 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "purge node_modules ignores Finder metadata as a package edit (#2157)" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+purge_artifact_in_use() { return 1; }
+purge_node_project_running() { return 1; }
+
+project="$HOME/www/finder-metadata"
+artifact="$project/node_modules"
+mkdir -p "$artifact/pkg"
+git init -q "$project"
+touch "$project/package.json" "$project/package-lock.json"
+touch -t 202001010000 "$artifact/pkg/index.js" "$artifact/pkg/.DS_Store"
+touch -t 202001020000 "$artifact/.package-lock.json"
+
+report_protection() {
+    local rc=0
+    is_protected_purge_artifact "$artifact" || rc=$?
+    printf '%s=%s\n' "$1" "$rc"
+}
+
+report_protection baseline
+touch "$artifact/pkg/.DS_Store"
+report_protection finder-only
+touch "$artifact/pkg/index.js"
+report_protection package-edit
+touch -t 202001010000 "$artifact/pkg/index.js"
+git -C "$project" add -f -- node_modules/pkg/.DS_Store
+report_protection tracked-finder-file
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'baseline=1\nfinder-only=1\npackage-edit=0\ntracked-finder-file=0' ]] || { echo "$output"; return 1; }
+}
+
 @test "mole_purge_is_cloud_synced_path matches only exact cloud roots and descendants" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -1842,6 +1877,33 @@ is_recently_modified "$HOME/www/active-project/node_modules"
 EOF
 
 	[ "$status" -eq 0 ]
+}
+
+@test "purge activity ignores contained Finder metadata timestamps (#2157)" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+artifact="$HOME/www/finder-activity/target"
+mkdir -p "$artifact/debug"
+touch -t 202001010000 "$artifact/debug/.DS_Store" "$artifact/debug/.DS_Store.backup" "$artifact"
+
+report_activity() {
+    classify_purge_activity "$artifact"
+    printf '%s=%s\n' "$1" "$_PURGE_ACTIVITY_STATE"
+}
+
+report_activity baseline
+touch "$artifact/debug/.DS_Store"
+report_activity finder-only
+touch "$artifact/debug/.DS_Store.backup"
+report_activity other-file
+touch -t 202001010000 "$artifact/debug/.DS_Store.backup"
+touch "$artifact"
+report_activity directory
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'baseline=old\nfinder-only=old\nother-file=recent\ndirectory=recent' ]] || { echo "$output"; return 1; }
 }
 
 @test "is_recently_modified: marks old projects correctly" {
