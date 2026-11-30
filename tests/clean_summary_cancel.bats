@@ -349,6 +349,83 @@ EOF
     [[ "$output" != *"Cleanup cancelled"* ]]
 }
 
+# A df on PATH that reports one volume of $1 1K blocks with $2 available, the
+# columns `df -Pk` prints. clean reads the Free space line from the same df.
+use_fake_df() {
+    local fake_bin="$BATS_TEST_TMPDIR/fake-df-bin"
+    mkdir -p "$fake_bin"
+    cat > "$fake_bin/df" << EOF
+#!/bin/bash
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk1s1 $1 1 $2 0% /System/Volumes/Data"
+EOF
+    chmod +x "$fake_bin/df"
+    export PATH="$fake_bin:$PATH"
+    export NO_COLOR=1
+}
+
+@test "a run that leaves the disk critical points at mo analyze below the summary" {
+    # 234GB volume with 15.6GB free: 93% used and under 30GB free.
+    use_fake_df 245366784 16375808
+    MOLE_DRY_RUN=0 run_perform_cleanup_with 0
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local hint="⊙ Disk still 93% full, run mo analyze to see the biggest folders"
+    [[ "$output" == *"Free space: "*$'\n'"======"*$'\n\n'"$hint"* ]] || { echo "$output"; return 1; }
+    [[ "$(grep -cF 'mo analyze' <<< "$output")" -eq 1 ]] || { echo "$output"; return 1; }
+}
+
+@test "the mo analyze hint needs both 90% used and under 30GB free, as mo status does" {
+    # 2TB volume at 95% used still has 100GB free.
+    use_fake_df 1953125000 97656250
+    MOLE_DRY_RUN=0 run_perform_cleanup_with 0
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Cleanup complete"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"mo analyze"* ]] || { echo "$output"; return 1; }
+
+    # 128GB volume with 20GB free is 84% used.
+    use_fake_df 125000000 19531250
+    MOLE_DRY_RUN=0 run_perform_cleanup_with 0
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"mo analyze"* ]] || { echo "$output"; return 1; }
+
+    # A df that fails prints nothing and keeps the run successful.
+    use_fake_df 245366784 16375808
+    printf '#!/bin/bash\nexit 1\n' > "$BATS_TEST_TMPDIR/fake-df-bin/df"
+    MOLE_DRY_RUN=0 run_perform_cleanup_with 0
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"mo analyze"* ]] || { echo "$output"; return 1; }
+}
+
+@test "dry runs, cancelled runs and external volumes leave out the mo analyze hint" {
+    use_fake_df 245366784 16375808
+
+    MOLE_DRY_RUN=1 run_perform_cleanup_with 0
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Dry run complete"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"mo analyze"* ]] || { echo "$output"; return 1; }
+
+    MOLE_DRY_RUN=0 run_perform_cleanup_with 124
+    [ "$status" -eq 124 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Cleanup cancelled"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"mo analyze"* ]] || { echo "$output"; return 1; }
+
+    # `mo clean --external` cleans another volume; the critical one is still
+    # the system volume, which that run did not touch.
+    mkdir -p "$HOME/External"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=0 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+EXTERNAL_VOLUME_TARGET="$HOME/External"
+clean_external_volume_target() { return 0; }
+perform_cleanup
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Cleanup complete"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"mo analyze"* ]]
+}
+
 @test "real-run summary colors the tracked cleanup size by unit" {
     # MOLE_TEST_MODE would stop perform_cleanup before the summary;
     # MOLE_TEST_NO_AUTH alone keeps ANSI colors on without a terminal.
