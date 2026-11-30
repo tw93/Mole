@@ -2122,6 +2122,24 @@ find_app_files() {
         done
     fi
 
+    # Google Antigravity stores caches and user data under the product name
+    # "Antigravity", not the display name "Google Antigravity" or the bundle
+    # id com.google.antigravity. Generic name variants therefore miss
+    # Caches/antigravity, Caches/antigravity-updater, Application
+    # Support/Antigravity, and the ~/.antigravity extension directory
+    # (top-level dotdirs also require an explicit product rule). Issue #2165.
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == "com.google.antigravity" ]]; then
+        local antigravity_leftover
+        for antigravity_leftover in \
+            "$HOME/Library/Caches/antigravity-updater" \
+            "$HOME/Library/Caches/antigravity" \
+            "$HOME/Library/HTTPStorages/com.google.antigravity" \
+            "$HOME/Library/Application Support/Antigravity" \
+            "$HOME/.antigravity"; do
+            [[ -d "$antigravity_leftover" && ! -L "$antigravity_leftover" ]] && files_to_clean+=("$antigravity_leftover")
+        done
+    fi
+
     # 7. Raycast
     if [[ "$bundle_id" == "com.raycast.macos" ]]; then
         # Standard user directories

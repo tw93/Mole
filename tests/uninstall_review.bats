@@ -429,6 +429,58 @@ SH
     [[ "$output" == *"Personal data to remove"* && "$output" == *"Personal data kept"* ]] || { echo "$output"; return 1; }
 }
 
+@test "Antigravity caches and HTTP storage are removed by default while user data stays optional (#2165)" {
+    run env HOME="$HOME/antigravity-review" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/ui/menu_paginated.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+id="com.google.antigravity"
+lib="$HOME/Library"
+app="$HOME/Applications/Antigravity.app"
+updater="$lib/Caches/antigravity-updater"
+cache="$lib/Caches/antigravity"
+http="$lib/HTTPStorages/$id"
+support="$lib/Application Support/Antigravity"
+dotdir="$HOME/.antigravity"
+mkdir -p "$app" "$updater" "$cache" "$http" "$support" "$dotdir"
+_uninstall_disposable_leftover "$updater" || { echo "updater should be disposable"; exit 1; }
+_uninstall_disposable_leftover "$cache" || { echo "cache should be disposable"; exit 1; }
+! _uninstall_disposable_leftover "$http" || { echo "http storage should be personal"; exit 1; }
+! _uninstall_disposable_leftover "$support" || { echo "application support should be personal"; exit 1; }
+! _uninstall_disposable_leftover "$dotdir" || { echo "dotdir should be personal"; exit 1; }
+_uninstall_own_identifier_data "$http" "$id" "" || { echo "http storage should be own-identifier"; exit 1; }
+! _uninstall_own_identifier_data "$support" "$id" "" || { echo "application support should stay optional"; exit 1; }
+! _uninstall_own_identifier_data "$dotdir" "$id" "" || { echo "dotdir should stay optional"; exit 1; }
+
+encoded=$(printf '%s\n' "$updater" "$cache" "$http" "$support" "$dotdir" | base64 | tr -d '\n')
+app_details=("Antigravity|$app|$id|12|$encoded||true|false|false|||||none||||")
+running_apps=() sudo_apps=() brew_cask_apps=() leftover_notes=()
+total_estimated_size=12
+get_path_size_kb() { printf '10\n'; }
+calculate_total_size() { if [[ -n "$1" ]]; then printf '1\n'; else printf '0\n'; fi; }
+drain_pending_input() { :; }
+paginated_multi_select() { return 9; }
+MOLE_UNINSTALL_WITH_DATA=own MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< ''
+IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
+files=$(decode_file_list "$result" Antigravity)
+for path in "$updater" "$cache" "$http"; do
+    grep -Fxq -- "$path" <<< "$files" || { echo "not selected: $path"; exit 1; }
+done
+for path in "$support" "$dotdir"; do
+    ! grep -Fxq -- "$path" <<< "$files" || { echo "selected: $path"; exit 1; }
+done
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local plain
+    plain=$(printf '%s' "$output" | sed $'s/\033\\[[0-9;]*m//g')
+    [[ "$plain" == *"Personal data to remove"* ]] || { echo "$output"; return 1; }
+    [[ "$plain" == *"Personal data kept"* ]] || { echo "$output"; return 1; }
+    [[ "$plain" == *"HTTPStorages/com.google.antigravity"* ]] || { echo "$output"; return 1; }
+    [[ "$plain" == *"Application Support/Antigravity"* ]] || { echo "$output"; return 1; }
+    [[ "$plain" == *"/.antigravity"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--with-data preselects every app's personal data but holds back browser profiles and App Groups" {
     run env HOME="$HOME/with-data-review" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
