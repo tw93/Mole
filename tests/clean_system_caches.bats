@@ -2542,8 +2542,8 @@ process_project_cache_matches() { cat "$1"; }
 clean_project_caches
 BASH
     [ "$status" -eq 0 ]
-    [[ "$output" == *"$HOME/Projects/good/__pycache__"* ]]
-    [[ "$output" != *"$HOME/Projects/slow/__pycache__"* ]]
-    [[ "$output" != *"node_modules"* ]]
+    [[ "$output" == *"$HOME/Projects/good/__pycache__"* ]] || return 1
+    [[ "$output" != *"$HOME/Projects/slow/__pycache__"* ]] || return 1
+    [[ "$output" != *"node_modules"* ]] || return 1
     [[ "$output" == *"Project caches · partial coverage in 1 root scan"* ]]
 }
