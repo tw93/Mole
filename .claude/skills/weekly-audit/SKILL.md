@@ -183,8 +183,10 @@ up before it is trusted on new code.
   so PowerShell that has never run on Windows is not pushed for CI to judge:
   run both hosts on the VM, or on the ThinkPad when the VM's host is leased
   (the route is in the `windows` branch's `docs/development-pitfalls.md`),
-  then push. Linux: the complete `bats tests/`, the Go tests and shellcheck on
-  the devbox as the user `mole` before pushing `linux`. When the test reaches into a
+  then push. Linux: push the fix to a scratch branch, run
+  `gh workflow run test.yml --ref <branch>` and push `linux` only after its
+  `arch` and `aarch64` jobs pass, then delete the branch; the devbox is only
+  for what that workflow cannot run (maintainer 2026-11-30). When the test reaches into a
   helper the fix introduced (Pester extracting a function from the script),
   restoring the old file fails the whole test file at discovery, which proves
   nothing; break only the judged condition in the new code instead and check
