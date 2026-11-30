@@ -120,7 +120,7 @@ EOT2
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"Build artifacts"* ]] || return 1
-    [[ "$output" == *"5+ dirs, 2.00MB+"* ]] || return 1
+    [[ "$output" == *"5+ dirs, 2.00MB in 2 sampled dirs"* ]] || return 1
     [[ "$output" == *"mo purge"* ]] || return 1
 }
 
@@ -219,6 +219,7 @@ EOTPARTIAL
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"Build artifacts"* ]] || return 1
+    [[ "$output" == *"20KB in 1 sampled dir"* ]] || return 1
 }
 
 @test "show_project_artifact_hint_notice reports skipped slow project artifact scans (#1053)" {
@@ -512,4 +513,24 @@ EOT7
     [[ "$output" == *"SPIN:Scanning project artifacts...
 PROBE
 SPIN-STOP"* ]]
+}
+
+@test "artifact review attempts at most three size probes even when they fail" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/hints.sh"
+hint_get_path_size_kb_with_timeout() {
+    printf '%s\n' probe >> "$HOME/probe-count"
+    return 1
+}
+PROJECT_ARTIFACT_HINT_COUNT=0
+PROJECT_ARTIFACT_HINT_EXAMPLES=()
+PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES=0
+PROJECT_ARTIFACT_HINT_ESTIMATED_KB=0
+PROJECT_ARTIFACT_HINT_ESTIMATE_PARTIAL=false
+for n in 1 2 3 4 5; do record_project_artifact_hint "$HOME/project$n/dist"; done
+[[ "$PROJECT_ARTIFACT_HINT_COUNT" -eq 5 ]] || exit 1
+[[ "$(wc -l < "$HOME/probe-count" | tr -d ' ')" -eq 3 ]] || exit 1
+BASH
+    [ "$status" -eq 0 ]
 }

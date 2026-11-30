@@ -662,61 +662,108 @@ _purge_other_process_matches() {
     _purge_outside_process_among "$matched_pids" "$deadline"
 }
 
-# The open-file listing the in-use probes read, left in _PURGE_OPEN_LISTING.
-# A filter pass's snapshot wins. Otherwise a complete listing that finished
-# within the current wall-clock second answers again, so the delete loop and
-# its final guard ask lsof once per second for a whole batch instead of twice
-# per folder each (four machine-wide lsof per folder before, about 15 s for
-# twenty folders). The window matches Mole Mac's sink: anything opened after
-# the listing returned stays unseen for under a second. SECONDS ticks with the
-# wall clock, so an equal stamp, taken when lsof returned, is younger than one
-# second; bash 3.2 has no cheaper monotonic clock, so a clock stepped back by
-# k seconds mid-run can stretch that to k+1. A failed, empty or
-# warning-carrying listing is never kept. Same statuses as the probes:
-# 0 listed, 2 unknown, >128 signal.
+# Darwin lsof reports failed mount stat calls with a three-line diagnostic,
+# then falls back to the mount table's device ID. Recognize only that complete
+# SMB warning. Other warnings can affect local process or file visibility.
+_purge_lsof_smb_warnings() {
+    LC_ALL=C /usr/bin/awk '
+        NR % 3 == 1 {
+            prefix = "lsof: WARNING: can\047t stat() smbfs file system "
+            if (index($0, prefix) != 1) exit 2
+            path = substr($0, length(prefix) + 1)
+            if (path !~ /^\/Volumes\/.+/ || path ~ /[[:cntrl:]]/) exit 2
+        }
+        NR % 3 == 2 && $0 != "      Output information may be incomplete." { exit 2 }
+        NR % 3 == 0 {
+            if ($0 !~ /^      assuming "dev=[[:xdigit:]]+" from mount table$/) exit 2
+            id = $0
+            sub(/^      assuming "dev=/, "", id)
+            sub(/" from mount table$/, "", id)
+            if (length(id) > 8 || id ~ /^0+$/) exit 2
+            printf "%s\t%s\n", id, path
+        }
+        END { if (NR % 3 != 0) exit 2 }
+    ' "$1"
+}
+
+# Only the startup APFS Data device is admitted with mount warnings. Verify
+# that the physical target neither contains nor lives under any warned mount.
+# An unverified, remote or different-device artifact keeps the old fail-closed
+# behavior, even if another candidate used the same cached listing.
+_purge_lsof_scope_complete() {
+    local target="$1" warnings="$2"
+    [[ -n "$warnings" ]] || return 0
+    local target_real home_real target_dev local_dev warned_dev mount_path
+    [[ "$target" == /* ]] || return 2
+    target_real=$(cd -P -- "$target" && pwd -P) || return 2
+    home_real=$(cd -P -- "$HOME" && pwd -P) || return 2
+    [[ "$target_real" == "$home_real/"* ]] || return 2
+    target_dev=$("$STAT_BSD" -f '%d' "$target_real" 2> /dev/null) || return 2
+    local_dev=$("$STAT_BSD" -f '%d' /System/Volumes/Data 2> /dev/null) || return 2
+    [[ "$target_dev" =~ ^[0-9]+$ && "$target_dev" == "$local_dev" ]] || return 2
+
+    while IFS=$'\t' read -r warned_dev mount_path; do
+        [[ -n "$warned_dev" && -n "$mount_path" ]] || return 2
+        [[ "$target_dev" != "$((16#$warned_dev))" ]] || return 2
+        case "$target_real/" in
+            "$mount_path/"*) return 2 ;;
+        esac
+        case "$mount_path/" in
+            "$target_real/"*) return 2 ;;
+        esac
+    done <<< "$warnings"
+}
+
 _PURGE_OPEN_LISTING=""
+_PURGE_OPEN_WARNINGS=""
 _PURGE_SINK_LISTING=""
+_PURGE_SINK_WARNINGS=""
 _PURGE_SINK_LISTING_SECOND=""
-_purge_open_listing() {
-    local deadline="${1:-}" probe_timeout listing rc=0
+
+# Preserve stderr separately so it cannot be parsed as an lsof name record.
+_purge_read_open_listing() {
+    local probe_timeout="$1" error_file rc=0
     _PURGE_OPEN_LISTING=""
-    if [[ -n "${_PURGE_OPEN_SNAPSHOT:-}" ]]; then
-        _PURGE_OPEN_LISTING="$_PURGE_OPEN_SNAPSHOT"
-        return 0
-    fi
-    if [[ -n "$_PURGE_SINK_LISTING" && "$_PURGE_SINK_LISTING_SECOND" == "$SECONDS" ]]; then
-        _PURGE_OPEN_LISTING="$_PURGE_SINK_LISTING"
-        return 0
-    fi
-    _PURGE_SINK_LISTING=""
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
-    local error_file="" returned_second
-    # Removed below on every path; the temp root prunes it if Mole dies first.
+    _PURGE_OPEN_WARNINGS=""
     error_file=$(mktemp "$(mole_temp_path_template mole-purge-lsof)" 2> /dev/null) || return 2
-    # From /, so lsof and its wrappers never list themselves in the project.
-    # stderr stays apart: merged into a pipe it can split a name line in two.
-    listing=$(cd / && run_with_timeout "$probe_timeout" /usr/sbin/lsof -nP -a -u "$(id -u)" -Fn 2> "$error_file") || rc=$?
-    returned_second="$SECONDS"
-    if [[ -s "$error_file" ]]; then
-        rm -f "$error_file" # SAFE: mktemp file this function created
-        [[ $rc -le 128 ]] || return "$rc"
-        return 2 # A warning means some processes went unseen.
+    _PURGE_OPEN_LISTING=$(cd / && run_with_timeout "$probe_timeout" /usr/sbin/lsof -nP -a -u "$(id -u)" -Fn 2> "$error_file") || rc=$?
+    if [[ $rc -eq 0 && -n "$_PURGE_OPEN_LISTING" && -s "$error_file" ]]; then
+        _PURGE_OPEN_WARNINGS=$(_purge_lsof_smb_warnings "$error_file") || rc=2
     fi
     rm -f "$error_file" # SAFE: mktemp file this function created
     [[ $rc -le 128 ]] || return "$rc"
-    [[ $rc -eq 0 && -n "$listing" ]] || return 2
-    _PURGE_OPEN_LISTING="$listing"
-    if ! LC_ALL=C /usr/bin/grep -q '^[^pfn]' <<< "$listing"; then
-        _PURGE_SINK_LISTING="$listing"
-        _PURGE_SINK_LISTING_SECOND="$returned_second"
+    [[ $rc -eq 0 && -n "$_PURGE_OPEN_LISTING" ]] || return 2
+}
+
+# Prefer the filter pass's snapshot. The final guard uses at most a one-second
+# cached listing. Warning scope is validated independently for every target.
+_purge_open_listing() {
+    local deadline="${1:-}" target="${2:-}" probe_timeout
+    if [[ -n "${_PURGE_OPEN_SNAPSHOT:-}" ]]; then
+        _PURGE_OPEN_LISTING="$_PURGE_OPEN_SNAPSHOT"
+        _purge_lsof_scope_complete "$target" "${_PURGE_OPEN_SNAPSHOT_WARNINGS:-}"
+        return $?
     fi
-    return 0
+    if [[ -n "$_PURGE_SINK_LISTING" && "$_PURGE_SINK_LISTING_SECOND" == "$SECONDS" ]]; then
+        _PURGE_OPEN_LISTING="$_PURGE_SINK_LISTING"
+        _purge_lsof_scope_complete "$target" "$_PURGE_SINK_WARNINGS"
+        return $?
+    fi
+    _PURGE_SINK_LISTING=""
+    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
+    _purge_read_open_listing "$probe_timeout" || return $?
+    if ! LC_ALL=C /usr/bin/grep -q '^[^pfn]' <<< "$_PURGE_OPEN_LISTING"; then
+        _PURGE_SINK_LISTING="$_PURGE_OPEN_LISTING"
+        _PURGE_SINK_WARNINGS="$_PURGE_OPEN_WARNINGS"
+        _PURGE_SINK_LISTING_SECOND="$SECONDS"
+    fi
+    _purge_lsof_scope_complete "$target" "$_PURGE_OPEN_WARNINGS"
 }
 
 purge_node_project_running() {
     local project="$1" deadline="${2:-}" evidence rc=0 line saw_cwd=false
     [[ "$project" == /* && ! "$project" =~ [[:cntrl:]] ]] || return 2
-    _purge_open_listing "$deadline" || rc=$?
+    _purge_open_listing "$deadline" "$project" || rc=$?
     [[ $rc -le 128 ]] || return "$rc"
     [[ $rc -eq 0 ]] || return 2
     evidence=$(LC_ALL=C /usr/bin/awk '
@@ -781,7 +828,7 @@ purge_node_modules_is_protected() {
 purge_artifact_in_use() {
     local artifact="${1%/}" deadline="${2:-}" rc=0
     [[ "$artifact" == /* && ! "$artifact" =~ [[:cntrl:]] ]] || return 2
-    _purge_open_listing "$deadline" || rc=$?
+    _purge_open_listing "$deadline" "$artifact" || rc=$?
     [[ $rc -le 128 ]] || return "$rc"
     [[ $rc -eq 0 ]] || return 2
 
@@ -820,9 +867,12 @@ purge_artifact_in_use() {
 # it every candidate pays a whole-system lsof. A failed listing leaves the
 # probes to ask live and report for themselves.
 _purge_take_lsof_snapshots() {
-    local deadline="${1:-}" probe_timeout listing
+    local deadline="${1:-}" probe_timeout
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 0
-    listing=$(cd / && run_with_timeout "$probe_timeout" /usr/sbin/lsof -nP -a -u "$(id -u)" -Fn 2>&1) && _PURGE_OPEN_SNAPSHOT="$listing"
+    if _purge_read_open_listing "$probe_timeout"; then
+        _PURGE_OPEN_SNAPSHOT="$_PURGE_OPEN_LISTING"
+        _PURGE_OPEN_SNAPSHOT_WARNINGS="$_PURGE_OPEN_WARNINGS"
+    fi
     return 0
 }
 
@@ -1792,7 +1842,7 @@ filter_protected_artifacts() {
         results=$(mktemp_file "mole-purge-probes") || return 1
     fi
 
-    local _PURGE_OPEN_SNAPSHOT=""
+    local _PURGE_OPEN_SNAPSHOT="" _PURGE_OPEN_SNAPSHOT_WARNINGS=""
     _purge_take_lsof_snapshots "$deadline"
     local _PURGE_LAUNCH_AGENT_DIRECT_SNAPSHOT=""
     local _PURGE_LAUNCH_AGENT_PROJECT_SNAPSHOT=""

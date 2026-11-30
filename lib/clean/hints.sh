@@ -164,7 +164,7 @@ record_project_artifact_hint() {
     fi
 
     local sample_max=3
-    if [[ $PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES -ge $sample_max ]]; then
+    if [[ $PROJECT_ARTIFACT_HINT_COUNT -gt $sample_max ]]; then
         PROJECT_ARTIFACT_HINT_ESTIMATE_PARTIAL=true
         return 0
     fi
@@ -442,7 +442,12 @@ show_project_artifact_hint_notice() {
     [[ "$PROJECT_ARTIFACT_HINT_TRUNCATED" == "true" ]] && hint_count_label="${hint_count_label}+"
 
     local review_command="mo purge"
-    if [[ $PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES -gt 0 && $PROJECT_ARTIFACT_HINT_ESTIMATED_KB -eq 0 ]]; then
+    local estimate_is_partial="$PROJECT_ARTIFACT_HINT_ESTIMATE_PARTIAL"
+    if [[ "$PROJECT_ARTIFACT_HINT_TRUNCATED" == "true" || "${PROJECT_ARTIFACT_HINT_SCAN_SKIPPED:-false}" == "true" ]] ||
+        [[ $PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES -lt $PROJECT_ARTIFACT_HINT_COUNT ]]; then
+        estimate_is_partial=true
+    fi
+    if [[ "$estimate_is_partial" == "false" && $PROJECT_ARTIFACT_HINT_ESTIMATED_KB -eq 0 ]]; then
         review_command="mo purge --include-empty"
     fi
 
@@ -460,28 +465,21 @@ show_project_artifact_hint_notice() {
     if [[ $PROJECT_ARTIFACT_HINT_ESTIMATED_KB -gt 0 ]] &&
         [[ $PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES -gt 0 ]] &&
         [[ $PROJECT_ARTIFACT_HINT_ESTIMATED_KB -lt $min_kb ]] &&
-        [[ "$PROJECT_ARTIFACT_HINT_TRUNCATED" != "true" ]] &&
-        [[ "$PROJECT_ARTIFACT_HINT_ESTIMATE_PARTIAL" != "true" ]] &&
-        [[ $PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES -ge $PROJECT_ARTIFACT_HINT_COUNT ]]; then
+        [[ "$estimate_is_partial" == "false" ]]; then
         return 0
     fi
 
-    # One compact row: "Build artifacts · 15+ dirs, 985.6MB+ · mo purge".
     local detail="${hint_count_label} dirs"
     if [[ $PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES -gt 0 ]]; then
         local estimate_human
         estimate_human=$(bytes_to_human "$((PROJECT_ARTIFACT_HINT_ESTIMATED_KB * 1024))")
-
-        local estimate_is_partial="$PROJECT_ARTIFACT_HINT_ESTIMATE_PARTIAL"
-        if [[ "$PROJECT_ARTIFACT_HINT_TRUNCATED" == "true" ]] || [[ $PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES -lt $PROJECT_ARTIFACT_HINT_COUNT ]]; then
-            estimate_is_partial=true
-        fi
-
         if [[ "$estimate_is_partial" == "true" ]]; then
-            detail+=", ${estimate_human}+"
+            detail+=", ${estimate_human} in $(mole_count_label "$PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES" "sampled dir")"
         else
             detail+=", ${estimate_human}"
         fi
+    else
+        detail+=", size unmeasured"
     fi
 
     local partial_note=""

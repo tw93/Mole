@@ -264,6 +264,13 @@ macos_installer_candidate_still_eligible() {
 }
 
 # System caches, logs, and temp files.
+# Darwin's temp tree is root/prefix/user/T. At depth three the other
+# directories contain caches and per-user state unrelated to idleassetsd.
+_materialize_idleassetsd_temp_dirs() {
+    local output="$1" timeout="$2" root="${3:-/private/var/folders}"
+    _mole_materialize_bounded_sudo_find "$output" "$timeout" "$root" -maxdepth 5 \( -depth 3 ! -name T \) -prune -o -type d -name "com.apple.idleassetsd" -path "*/T/*" -print0 -prune
+}
+
 clean_deep_system() {
     stop_section_spinner
     # Keep the section bounded as a whole as well as at each inner scan. A
@@ -755,9 +762,7 @@ clean_deep_system() {
         local idle_scan_timeout=""
         idle_scan_timeout=$(_mole_timeout_with_deadline 8 "$system_cleanup_deadline") || idle_tmp_status=$?
         if [[ $idle_tmp_status -eq 0 ]]; then
-            _mole_materialize_bounded_sudo_find "$idle_scan_file" "$idle_scan_timeout" \
-                /private/var/folders -maxdepth 5 -type d -name "com.apple.idleassetsd" \
-                -path "*/T/*" -print0 || idle_tmp_status=$?
+            _materialize_idleassetsd_temp_dirs "$idle_scan_file" "$idle_scan_timeout" || idle_tmp_status=$?
         fi
         if [[ $idle_tmp_status -eq 0 ]]; then
             while IFS= read -r -d '' idle_tmp_dir; do

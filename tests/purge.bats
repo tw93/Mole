@@ -6813,3 +6813,41 @@ SCRIPT
     [ "$status" -eq 0 ] || return 1
     [[ "$output" == *"referenced by a LaunchAgent"* ]] || { echo "$output"; return 1; }
 }
+
+@test "SMB-only lsof mount warnings keep local purge evidence and refuse uncertain devices" {
+    mkdir -p "$HOME/Projects/demo/dist"
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/project.sh"
+target="$HOME/Projects/demo/dist"
+warn="$HOME/lsof-warning"
+cat > "$warn" <<'WARNING'
+lsof: WARNING: can't stat() smbfs file system /Volumes/.timemachine/Test Backup
+      Output information may be incomplete.
+      assuming "dev=3600001e" from mount table
+WARNING
+warnings=$(_purge_lsof_smb_warnings "$warn")
+[[ "$warnings" == $'3600001e\t/Volumes/.timemachine/Test Backup' ]] || exit 1
+STAT_BSD=stat_device
+fixture_device=16777230
+stat_device() {
+    if [[ "$3" == /System/Volumes/Data ]]; then
+        printf '%s\n' 16777230
+    else
+        printf '%s\n' "$fixture_device"
+    fi
+}
+_purge_lsof_scope_complete "$target" "$warnings" || exit 1
+fixture_device=16777231
+rc=0
+_purge_lsof_scope_complete "$target" "$warnings" || rc=$?
+[[ "$rc" -eq 2 ]] || exit 1
+fixture_device=16777230
+rc=0
+_purge_lsof_scope_complete "$target" $'100000e\t/Volumes/SMB' || rc=$?
+[[ "$rc" -eq 2 ]] || exit 1
+printf 'lsof: WARNING: local process visibility is incomplete\n' >> "$warn"
+if _purge_lsof_smb_warnings "$warn" > /dev/null; then exit 1; fi
+BASH
+    [ "$status" -eq 0 ]
+}
