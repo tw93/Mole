@@ -202,3 +202,13 @@ EOF
     [ "$status" -eq 0 ]
     [ "$output" = '~|~/a|/home/tester/a|/opt/home/test|~|~/a|/etc/hosts||/etc/hosts|' ]
 }
+
+@test "bytes_to_human steps up a unit when rounding reaches 1000 of the smaller one" {
+    mole_run core '
+        for b in 999499 999500 999999 999949999 999950000 999999999 1000000000; do
+            printf "%s|" "$(bytes_to_human "$b")"
+        done
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = '999KB|1.0MB|1.0MB|999.9MB|1.00GB|1.00GB|1.00GB|' ]
+}

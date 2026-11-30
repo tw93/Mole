@@ -90,9 +90,18 @@ bytes_to_human() {
         printf "%d.%02dGB\n" $((scaled / 100)) $((scaled % 100))
     elif ((bytes >= 1000000)); then
         local scaled=$(((bytes * 10 + 500000) / 1000000))
-        printf "%d.%01dMB\n" $((scaled / 10)) $((scaled % 10))
+        if ((scaled >= 10000)); then
+            printf "1.00GB\n"
+        else
+            printf "%d.%01dMB\n" $((scaled / 10)) $((scaled % 10))
+        fi
     elif ((bytes >= 1000)); then
-        printf "%dKB\n" $(((bytes + 500) / 1000))
+        local kb=$(((bytes + 500) / 1000))
+        if ((kb >= 1000)); then
+            printf "1.0MB\n"
+        else
+            printf "%dKB\n" "$kb"
+        fi
     else
         printf "%dB\n" "$bytes"
     fi
