@@ -429,6 +429,38 @@ SH
     [[ "$output" == *"Personal data to remove"* && "$output" == *"Personal data kept"* ]] || { echo "$output"; return 1; }
 }
 
+@test "the Antigravity extension directory is offered as personal data, not removed by default (#2165)" {
+    run env HOME="$HOME/antigravity-review" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/ui/menu_paginated.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+id="com.google.antigravity"
+app="$HOME/Applications/Antigravity.app"
+cache="$HOME/Library/Caches/antigravity-updater"
+dotdir="$HOME/.antigravity"
+mkdir -p "$app" "$cache" "$dotdir"
+
+encoded=$(printf '%s\n' "$cache" "$dotdir" | base64 | tr -d '\n')
+app_details=("Antigravity|$app|$id|12|$encoded||true|false|false|||||none||||")
+running_apps=() sudo_apps=() brew_cask_apps=() leftover_notes=()
+total_estimated_size=12
+get_path_size_kb() { printf '10\n'; }
+calculate_total_size() { if [[ -n "$1" ]]; then printf '1\n'; else printf '0\n'; fi; }
+drain_pending_input() { :; }
+paginated_multi_select() { return 9; }
+MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< ''
+IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
+files=$(decode_file_list "$result" Antigravity)
+grep -Fxq -- "$cache" <<< "$files" || { echo "not selected: $cache"; exit 1; }
+! grep -Fxq -- "$dotdir" <<< "$files" || { echo "selected: $dotdir"; exit 1; }
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local plain
+    plain=$(printf '%s' "$output" | sed $'s/\033\\[[0-9;]*m//g')
+    [[ "$plain" == *"Personal data kept"* && "$plain" == *"/.antigravity"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--with-data preselects every app's personal data but holds back browser profiles and App Groups" {
     run env HOME="$HOME/with-data-review" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail

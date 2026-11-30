@@ -2122,6 +2122,13 @@ find_app_files() {
         done
     fi
 
+    # Antigravity keeps its extensions in ~/.antigravity. The name patterns
+    # already reach its Library folders, but a top-level dotdir needs an exact
+    # product rule, as ~/.vscode does above. Issue #2165.
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == "com.google.antigravity" ]]; then
+        [[ -d "$HOME/.antigravity" && ! -L "$HOME/.antigravity" ]] && files_to_clean+=("$HOME/.antigravity")
+    fi
+
     # 7. Raycast
     if [[ "$bundle_id" == "com.raycast.macos" ]]; then
         # Standard user directories
