@@ -1570,75 +1570,64 @@ clean_orphaned_system_services() {
         return 1
     }
 
-    # Resolve the executable from one read of the system registration.
-    # Status 1 means a readable dictionary without an executable field.
-    # Status 2 means the registration or its executable is not understood.
-    _plist_binary_path() {
+    # Read a launchd program path from a system plist.
+    # The plist itself was discovered with sudo, so read it with sudo too (the
+    # caller already cleared a `sudo -n true` probe, so keep it non-interactive):
+    # unreadable root-owned plists make PlistBuddy print a non-path "File Doesn't
+    # Exist, Will Create..." message on stdout, which must never be treated as a
+    # missing binary path.
+    _plist_program_value() {
         local plist="$1"
-        local xml=""
+        local key="$2"
+        local value=""
         local plist_probe_rc=0
         local plist_probe_timeout=""
         plist_probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
             "$service_cleanup_deadline") || plist_probe_rc=$?
         if [[ $plist_probe_rc -eq 0 ]]; then
-            xml=$(_mole_bounded_sudo "$plist_probe_timeout" \
-                -n /usr/libexec/PlistBuddy -x -c "Print" "$plist" < /dev/null 2> /dev/null) || plist_probe_rc=$?
+            value=$(_mole_bounded_sudo "$plist_probe_timeout" \
+                -n /usr/libexec/PlistBuddy -c "Print :$key" "$plist" < /dev/null 2> /dev/null) || plist_probe_rc=$?
         fi
+
         if mole_rc_timeout_or_signal "$plist_probe_rc"; then
             return "$plist_probe_rc"
         fi
-        [[ $plist_probe_rc -eq 0 && "$xml" == '<?xml '* ]] || return 2
+        [[ $plist_probe_rc -eq 0 ]] || return 1
 
-        # launchd uses Program when present, even when argv[0] is different.
-        # Inspect only root keys in the normalized XML. A present field of
-        # the wrong type is unknown and cannot authorize the fallback.
-        local key=""
-        key=$(LC_ALL=C /usr/bin/awk '
-            {
-                sub(/^[[:space:]]+/, "")
-                if (depth == 0 && ($0 == "<dict>" || $0 == "<dict/>")) dictionary = 1
-                if ($0 == "<dict>" || $0 == "<array>") { ++depth; next }
-                if ($0 == "</dict>" || $0 == "</array>") { --depth; next }
-                if (depth != 1) next
-                if ($0 == "<key>Program</key>") program = 1
-                if ($0 == "<key>BundleProgram</key>") bundle = 1
-                if ($0 == "<key>ProgramArguments</key>") arguments = 1
-            }
-            END {
-                if (!dictionary || depth != 0) exit 2
-                if (program) print "Program"
-                else if (bundle) exit 2
-                else if (arguments) print "ProgramArguments.0"
-                else exit 1
-            }
-        ' <<< "$xml") || return $?
+        [[ -z "$value" ]] && return 1
+        [[ "$value" != /* ]] && return 2
 
-        if [[ "$key" == "ProgramArguments.0" ]]; then
-            /usr/bin/plutil -type ProgramArguments -expect array -- - \
-                <<< "$xml" > /dev/null 2>&1 || plist_probe_rc=$?
-            if mole_rc_timeout_or_signal "$plist_probe_rc"; then
-                return "$plist_probe_rc"
-            fi
-            [[ $plist_probe_rc -eq 0 ]] || return 2
-        fi
+        printf '%s\n' "$value"
+    }
+
+    # Read the program binary from a plist. launchd runs Program when it is
+    # present and uses ProgramArguments[0] only without it, so a Program that
+    # is not an absolute path returns 2 instead of falling back to argv[0].
+    # Prints the path; returns 1 if no usable absolute Program key found.
+    _plist_binary_path() {
+        local plist="$1"
         local binary=""
-        # Keep an actual trailing newline in the value so the control-byte
-        # check sees the original string rather than a trimmed path.
-        binary=$({
-            /usr/bin/plutil -extract "$key" raw -expect string -n -o - -- - 2> /dev/null &&
-                printf '.'
-        } <<< "$xml") || plist_probe_rc=$?
-        if mole_rc_timeout_or_signal "$plist_probe_rc"; then
-            return "$plist_probe_rc"
+        local binary_probe_rc=0
+        binary=$(_plist_program_value "$plist" "Program") || binary_probe_rc=$?
+        if mole_rc_timeout_or_signal "$binary_probe_rc"; then
+            return "$binary_probe_rc"
         fi
-        [[ $plist_probe_rc -eq 0 ]] || return 2
-        binary=${binary%.}
-        [[ "$binary" == /* && ! "$binary" =~ [[:cntrl:]] ]] || return 2
+        [[ $binary_probe_rc -eq 2 ]] && return 2
+        if [[ -z "$binary" ]]; then
+            binary_probe_rc=0
+            binary=$(_plist_program_value "$plist" "ProgramArguments:0") || binary_probe_rc=$?
+            if mole_rc_timeout_or_signal "$binary_probe_rc"; then
+                return "$binary_probe_rc"
+            fi
+        fi
+        [[ -z "$binary" ]] && return 1
         printf '%s\n' "$binary"
     }
 
-    # Confirm an inconclusive registration can be opened before re-reading
-    # it in the helper reference scan.
+    # Confirm that a plist can be parsed at all. `_plist_binary_path` returns 1
+    # both for a valid plist with no usable Program key and for an ordinary
+    # PlistBuddy read failure, which is sufficient for discovery but not for a
+    # sink-time proof that no registration references a helper.
     _plist_document_is_readable() {
         local plist="$1"
         local plist_probe_timeout=""
@@ -1929,14 +1918,9 @@ clean_orphaned_system_services() {
         orphaned_count=$((orphaned_count + 1))
     }
 
-    # What each registration names as its program, remembered for this run
-    # under the plist's path and identity (device, inode, mtime, size). Every
-    # helper asks about every registration, at listing and again before
-    # removal, and each answer is two or more sudo PlistBuddy reads: three
-    # Adobe helpers on a Mac with many registrations ran the whole step to its
-    # 60 second limit and removed nothing (#2130). A registration that is new,
-    # replaced or rewritten has another identity and is read again, so the
-    # scan still sees every change; only conclusive answers are remembered.
+    # Every helper asks about every registration at preview and removal.
+    # Re-reading each unchanged plist repeatedly exhausted the section's
+    # 60-second budget (#2130), so memoize conclusive, stable reads per run.
     _ORPHAN_REFERENCE_MEMO_KEYS=()
     _ORPHAN_REFERENCE_MEMO_VALUES=()
 
@@ -1949,6 +1933,11 @@ clean_orphaned_system_services() {
         local deadline="$2"
         local service_cleanup_deadline="$deadline"
         local reference_scan_file=""
+        local helper_identity=""
+        # A same-size rewrite can keep the same whole-second mtime. A
+        # symlink's metadata does not describe what PlistBuddy reads.
+        local registration_stat_format='%d:%i:%Fm:%Fc:%z:%HT'
+        local regular_registration_identity='^[0-9]+:[0-9]+:-?[0-9]+\.[0-9]{9}:-?[0-9]+\.[0-9]{9}:[0-9]+:Regular File$'
 
         if ! reference_scan_file=$(create_temp_file 2> /dev/null); then
             return 2
@@ -1989,8 +1978,10 @@ clean_orphaned_system_services() {
                 local referenced_binary=""
                 local binary_rc=0
                 local memo_key="" memo_identity="" memo_index=0 memo_hit=false
-                memo_identity=$(/usr/bin/stat -f '%d:%i:%m:%z' "$plist" 2> /dev/null) || memo_identity=""
-                if [[ -n "$memo_identity" ]]; then
+                memo_identity=$(LC_ALL=C "$STAT_BSD" -f "$registration_stat_format" "$plist" 2> /dev/null) || memo_identity=""
+                # Only reuse a regular file with a subsecond change time.
+                if [[ "$memo_identity" =~ $regular_registration_identity &&
+                    ! "$memo_identity" =~ \.000000000:[0-9]+:Regular\ File$ ]]; then
                     memo_key="$plist|$memo_identity"
                     for ((memo_index = 0; memo_index < ${#_ORPHAN_REFERENCE_MEMO_KEYS[@]}; memo_index++)); do
                         if [[ "${_ORPHAN_REFERENCE_MEMO_KEYS[memo_index]}" == "$memo_key" ]]; then
@@ -2001,7 +1992,6 @@ clean_orphaned_system_services() {
                     done
                 fi
                 if [[ "$memo_hit" == "true" ]]; then
-                    # Remembered as naming no absolute program.
                     [[ -n "$referenced_binary" ]] || continue
                 else
                     referenced_binary=$(_plist_binary_path "$plist") || binary_rc=$?
@@ -2011,10 +2001,8 @@ clean_orphaned_system_services() {
                     break
                 fi
                 if [[ $binary_rc -ne 0 ]]; then
-                    # Distinguish a valid plist with no absolute Program from a
-                    # read failure. Re-read the key after proving the document
-                    # parses so a transient failed probe cannot become absence
-                    # evidence. Any still-inconclusive document keeps helpers.
+                    # A readable plist can lack an absolute program. Retry
+                    # the keys after proving the document can be read.
                     local readable_rc=0
                     _plist_document_is_readable "$plist" || readable_rc=$?
                     if mole_rc_timeout_or_signal "$readable_rc"; then
@@ -2033,24 +2021,30 @@ clean_orphaned_system_services() {
                     elif [[ $binary_rc -ne 0 && $binary_rc -ne 1 ]]; then
                         reference_scan_rc=2
                         break
-                    elif [[ $binary_rc -eq 1 ]]; then
-                        if [[ -n "$memo_key" ]]; then
-                            _ORPHAN_REFERENCE_MEMO_KEYS+=("$memo_key")
-                            _ORPHAN_REFERENCE_MEMO_VALUES+=("")
-                        fi
-                        continue
                     fi
                 fi
-                if [[ "$memo_hit" != "true" && -n "$memo_key" && -n "$referenced_binary" ]]; then
+                if [[ "$memo_hit" != "true" && -n "$memo_key" ]]; then
+                    local confirmed_identity=""
+                    confirmed_identity=$(LC_ALL=C "$STAT_BSD" -f "$registration_stat_format" "$plist" 2> /dev/null) || confirmed_identity=""
+                    if [[ "$confirmed_identity" != "$memo_identity" ]]; then
+                        reference_scan_rc=2
+                        break
+                    fi
                     _ORPHAN_REFERENCE_MEMO_KEYS+=("$memo_key")
                     _ORPHAN_REFERENCE_MEMO_VALUES+=("$referenced_binary")
                 fi
 
-                if [[ "$referenced_binary" == "$helper" ]] ||
-                    [[ "$(mole_path_identity "$referenced_binary")" == "$(mole_path_identity "$helper")" ]]; then
-                    reference_scan_rc=1
-                    break
+                [[ -n "$referenced_binary" ]] || continue
+                if [[ "$referenced_binary" != "$helper" ]]; then
+                    # Share a confirmed inode within this scan. Retry a path
+                    # fallback so a later alias can still match the helper.
+                    if [[ "$helper_identity" != inode:* ]]; then
+                        helper_identity=$(mole_path_identity "$helper")
+                    fi
+                    [[ "$(mole_path_identity "$referenced_binary")" == "$helper_identity" ]] || continue
                 fi
+                reference_scan_rc=1
+                break
             done < "$reference_scan_file"
 
             [[ $reference_scan_rc -eq 0 ]] || break

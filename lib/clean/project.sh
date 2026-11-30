@@ -765,8 +765,10 @@ purge_node_modules_is_protected() {
     done
     [[ -n "$marker" ]] || return 0
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
+    # Ignore Finder view metadata when checking for post-install package edits.
     evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-        -type d -path "$path/.cache" -prune -o -type f -newer "$marker" -print -quit 2> /dev/null) || rc=$?
+        -type d -path "$path/.cache" -prune -o -type f ! -name '.DS_Store' \
+        -newer "$marker" -print -quit 2> /dev/null) || rc=$?
     [[ $rc -le 128 ]] || return "$rc"
     [[ $rc -eq 0 ]] || return 2
     [[ -z "$evidence" ]] || return 0
@@ -1973,8 +1975,9 @@ classify_purge_activity() {
 
     local recent_file=""
     local probe_status=0
+    # Ignore Finder view metadata when looking for recent changes inside the artifact.
     recent_file=$(run_with_timeout "$probe_timeout" \
-        find "$path" -type f -mtime "-$age_days" -print -quit 2> /dev/null) || probe_status=$?
+        find "$path" -type f ! -name '.DS_Store' -mtime "-$age_days" -print -quit 2> /dev/null) || probe_status=$?
 
     if [[ $probe_status -ne 0 ]]; then
         debug_log "Purge activity scan failed closed (exit $probe_status): $path"

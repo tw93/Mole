@@ -896,6 +896,50 @@ EOF
         { echo "the unparsed line was not logged"; echo "$output"; return 1; }
 }
 
+@test "time_machine_volume_fs_type reads the type from the volume's own mount table entry" {
+    # BSD df -T selects types instead of printing them, so the Time Machine
+    # sweep read every volume's type as empty and never skipped a share.
+    run /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/system.sh"
+
+TABLE='/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
+/dev/disk5s2 on /Volumes/Backup (hfs, local, nodev, nosuid, journaled, noowners)
+/dev/disk6s1 on /Volumes/Backup 2 (apfs, local, nodev, nosuid, journaled)
+//me@nas/share on /Volumes/share (smbfs, nodev, nosuid, mounted by me)
+//me@nas/trap on /Volumes/trap (hfs, local) (smbfs, nodev, nosuid, mounted by me)
+nas:/export on /Volumes/export (nfs, asynchronous)'
+TABLE_RC=0
+_mole_mount_table() { printf '%s\n' "$TABLE"; return "$TABLE_RC"; }
+type_of() {
+    local rc=0 fs_type=""
+    fs_type=$(time_machine_volume_fs_type "$2") || rc=$?
+    echo "$1=$fs_type:$rc"
+}
+type_of backup /Volumes/Backup
+type_of backup2 "/Volumes/Backup 2"
+type_of share /Volumes/share
+type_of trap "/Volumes/trap (hfs, local)"
+type_of trapprefix /Volumes/trap
+type_of export /Volumes/export
+type_of missing /Volumes/Gone
+TABLE_RC=1
+type_of unreadable /Volumes/Backup
+TABLE_RC=124
+type_of timeout /Volumes/Backup
+TABLE_RC=130
+type_of signal /Volumes/Backup
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local expected
+    for expected in backup=hfs:0 backup2=apfs:0 share=smbfs:0 trap=smbfs:0 trapprefix=unknown:0 \
+        export=nfs:0 missing=unknown:0 unreadable=unknown:0 timeout=:124 signal=:130; do
+        [[ "$output" == *"$expected"* ]] || { echo "missing $expected"; echo "$output"; return 1; }
+    done
+}
+
 @test "clean_local_snapshots runs no tmutil while a network share is mounted" {
     run /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail

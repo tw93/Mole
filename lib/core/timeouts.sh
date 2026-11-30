@@ -32,7 +32,7 @@
 # Intentionally NOT in this table (values that appear hardcoded in lib/):
 #
 #   1s    Volume/filesystem type probes that should be near-instant on a
-#         healthy disk: `df -T`, `diskutil info`, `find -maxdepth 1`. A
+#         healthy disk: `diskutil info`, `find -maxdepth 1`. A
 #         wedge here usually means the volume itself is sick; failing fast
 #         is the right behavior.
 #   8s    External tool calls that are too slow for MEDIUM_PROBE (5s) but

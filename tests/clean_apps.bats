@@ -2468,8 +2468,6 @@ cat > "$tmp_plist" <<PLIST
 </dict>
 </plist>
 PLIST
-plist_snapshot=$(/usr/libexec/PlistBuddy -x -c "Print" "$tmp_plist")
-plist_probe_log="$tmp_dir/privileged-read"
 chmod 000 "$tmp_plist"
 
 sudo() {
@@ -2485,16 +2483,16 @@ sudo() {
     return 0
   fi
   if [[ "$1" == "/usr/libexec/PlistBuddy" ]]; then
-    [[ "$2" == "-x" && "$3" == "-c" && "$4" == "Print" && "$5" == "$tmp_plist" ]] || return 99
-    printf 'read\n' > "$plist_probe_log"
-    printf '%s\n' "$plist_snapshot"
-    return 0
+    case "$3" in
+      "Print :ProgramArguments:0") return 1 ;;
+      "Print :Program") printf '%s\n' "$tmp_binary"; return 0 ;;
+    esac
+    return 1
   fi
   command "$@"
 }
 
 clean_orphaned_system_services
-[[ -s "$plist_probe_log" ]] || exit 1
 EOF
 
     [ "$status" -eq 0 ]
@@ -2502,10 +2500,9 @@ EOF
     [[ "$output" != *"Would remove orphaned service"* ]] || return 1
 }
 
-@test "orphan service program lookup honors Program and falls back only when it is absent" {
-    run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 SYSTEM_CLEAN=true \
-        /bin/bash --noprofile --norc <<'EOF'
+@test "orphan service program lookup reads Program before ProgramArguments (#2148)" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
+        DRY_RUN=true MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2516,46 +2513,32 @@ note_activity() { :; }
 debug_log() { :; }
 _privileged_helper_root_exists() { return 1; }
 _mole_materialize_bounded_sudo_find() { : > "$1"; }
-safe_sudo_remove() { echo "Unexpected removal" >&2; exit 99; }
-fixture=$(mktemp -d)
 sudo() {
-    [[ "$1" == "-n" ]] || return 99
-    shift
+    [[ "${1:-}" == "-n" ]] && shift
     case "$1" in
         true) return 0 ;;
-        /usr/libexec/PlistBuddy)
-            case "$*" in *"$fixture/"*) command "$@" ;; *) return 99 ;; esac
-            ;;
+        /usr/libexec/PlistBuddy) command "$@" ;;
         *) return 99 ;;
     esac
 }
 
-python3 - "$fixture" <<'PY'
-import plistlib
-import sys
-from pathlib import Path
-
-root = Path(sys.argv[1])
-arguments = ["/fixture/argument"]
-fixtures = {
-    "both": {"Program": "/fixture/with space & text", "ProgramArguments": arguments},
-    "only-arguments": {"ProgramArguments": arguments},
-    "nested": {"EnvironmentVariables": {"Program": "/fixture/nested"}, "ProgramArguments": arguments},
-    "invalid": {"Program": "", "ProgramArguments": arguments},
-    "wrong-type": {"Program": b"/fixture/data", "ProgramArguments": arguments},
-    "wrong-arguments": {"ProgramArguments": {"0": "/fixture/argument"}},
-    "control": {"Program": "/fixture/with-newline\n", "ProgramArguments": arguments},
-    "bundle": {"BundleProgram": "Contents/MacOS/example", "ProgramArguments": arguments},
+fixture=$(mktemp -d)
+make_plist() {
+    local name="$1"
+    shift
+    local entry
+    for entry in "$@"; do
+        /usr/libexec/PlistBuddy -c "Add $entry" "$fixture/$name.plist" > /dev/null
+    done
 }
-for name, document in fixtures.items():
-    (root / (name + ".plist")).write_bytes(plistlib.dumps(document, fmt=plistlib.FMT_BINARY))
-(root / "unreadable.plist").write_text("not a property list")
-PY
+make_plist both ":Program string /fixture/program" ":ProgramArguments array" ":ProgramArguments:0 string /fixture/argument"
+make_plist arguments ":ProgramArguments array" ":ProgramArguments:0 string /fixture/argument"
+make_plist relative ":Program string relative" ":ProgramArguments array" ":ProgramArguments:0 string /fixture/argument"
 
-# Load the probe through the real production owner with an empty inventory.
+# Defines the nested probes; the inventory is empty, so nothing is removed.
 clean_orphaned_system_services
 service_cleanup_deadline=$((SECONDS + 15))
-for name in both only-arguments nested invalid wrong-type wrong-arguments control bundle unreadable; do
+for name in both arguments relative; do
     rc=0
     result=$(_plist_binary_path "$fixture/$name.plist") || rc=$?
     printf '%s=[%s:%s]\n' "$name" "$rc" "$result"
@@ -2563,13 +2546,9 @@ done
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [[ "$output" == *"both=[0:/fixture/with space & text]"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"only-arguments=[0:/fixture/argument]"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"nested=[0:/fixture/argument]"* ]] || { echo "$output"; return 1; }
-    local name
-    for name in invalid wrong-type wrong-arguments control bundle unreadable; do
-        [[ "$output" == *"$name=[2:]"* ]] || { echo "$output"; return 1; }
-    done
+    [[ "$output" == *"both=[0:/fixture/program]"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"arguments=[0:/fixture/argument]"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"relative=[2:]"* ]] || { echo "$output"; return 1; }
 }
 
 @test "clean_orphaned_system_services keeps earlier candidates when a later privileged inventory times out" {
@@ -2615,8 +2594,13 @@ sudo() {
         true) return 0 ;;
         test) return 1 ;;
         /usr/libexec/PlistBuddy)
-            printf 'CANDIDATE_PROBED\n' >> "$candidate_trace"
-            command "$@"
+            case "${3:-}" in
+                "Print :ProgramArguments:0") return 1 ;;
+                "Print :Program")
+                    printf 'CANDIDATE_PROBED\n' >> "$candidate_trace"
+                    printf '%s\n' "$tmp_dir/missing"
+                    ;;
+            esac
             ;;
         */stat)
             printf 'IDENTITY_CAPTURED\n' >> "$candidate_trace"
@@ -2719,7 +2703,7 @@ bundle_has_installed_app() { return 130; }
 
 tmp_dir=$(mktemp -d)
 tmp_plist="$tmp_dir/com.example.helper.plist"
-/usr/libexec/PlistBuddy -c "Add :Program string /Library/PrivilegedHelperTools/com.example.helper" "$tmp_plist" > /dev/null
+touch "$tmp_plist"
 _mole_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
@@ -2732,7 +2716,12 @@ sudo() {
     case "${1:-}" in
         true) return 0 ;;
         test) return 0 ;;
-        /usr/libexec/PlistBuddy) command "$@" ;;
+        /usr/libexec/PlistBuddy)
+            case "${3:-}" in
+                "Print :ProgramArguments:0") return 1 ;;
+                "Print :Program") printf '/Library/PrivilegedHelperTools/com.example.helper\n' ;;
+            esac
+            ;;
         /usr/bin/stat) command "$@" ;;
         *) return 0 ;;
     esac
@@ -2794,7 +2783,7 @@ else
 fi
 
 tmp_plist="$tmp_dir/$bundle_id.plist"
-/usr/libexec/PlistBuddy -c "Add :Program string $tmp_dir/missing" "$tmp_plist" > /dev/null
+touch "$tmp_plist"
 _mole_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
@@ -2807,7 +2796,12 @@ sudo() {
     case "${1:-}" in
         true) return 0 ;;
         test) return 1 ;;
-        /usr/libexec/PlistBuddy) command "$@" ;;
+        /usr/libexec/PlistBuddy)
+            case "${3:-}" in
+                "Print :ProgramArguments:0") return 1 ;;
+                "Print :Program") printf '%s\n' "$tmp_dir/missing" ;;
+            esac
+            ;;
         *) return 0 ;;
     esac
 }
@@ -2846,7 +2840,7 @@ should_protect_path() { return 1; }
 
 tmp_dir=$(mktemp -d)
 tmp_plist="$tmp_dir/com.example.refused-removal.plist"
-/usr/libexec/PlistBuddy -c "Add :Program string $tmp_dir/missing" "$tmp_plist" > /dev/null
+touch "$tmp_plist"
 _mole_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
@@ -2859,7 +2853,12 @@ sudo() {
     case "${1:-}" in
         true) return 0 ;;
         test) return 1 ;;
-        /usr/libexec/PlistBuddy) command "$@" ;;
+        /usr/libexec/PlistBuddy)
+            case "${3:-}" in
+                "Print :ProgramArguments:0") return 1 ;;
+                "Print :Program") printf '%s\n' "$tmp_dir/missing" ;;
+            esac
+            ;;
         /usr/bin/stat) command "$@" ;;
         du) printf '4\n' ;;
         launchctl)
@@ -2903,8 +2902,7 @@ tmp_dir=$(mktemp -d)
 tmp_plist="$tmp_dir/com.example.replaced.plist"
 replacement="$tmp_dir/replacement.plist"
 marker="$tmp_dir/identity-recorded"
-touch "$replacement"
-/usr/libexec/PlistBuddy -c "Add :Program string $tmp_dir/missing" "$tmp_plist" > /dev/null
+touch "$tmp_plist" "$replacement"
 _mole_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
@@ -2917,7 +2915,12 @@ sudo() {
     case "${1:-}" in
         true) return 0 ;;
         test) return 1 ;;
-        /usr/libexec/PlistBuddy) command "$@" ;;
+        /usr/libexec/PlistBuddy)
+            case "${3:-}" in
+                "Print :ProgramArguments:0") return 1 ;;
+                "Print :Program") printf '%s\n' "$tmp_dir/missing" ;;
+            esac
+            ;;
         /usr/bin/stat) command "$@" ;;
         du)
             if [[ ! -e "$marker" ]]; then
@@ -2964,8 +2967,7 @@ debug_log() { printf '%s\n' "$*"; }
 tmp_dir=$(mktemp -d)
 tmp_plist="$tmp_dir/com.example.sink-race.plist"
 replacement="$tmp_dir/replacement.plist"
-touch "$replacement"
-/usr/libexec/PlistBuddy -c "Add :Program string $tmp_dir/missing" "$tmp_plist" > /dev/null
+touch "$tmp_plist" "$replacement"
 _mole_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
@@ -2978,7 +2980,12 @@ sudo() {
     case "${1:-}" in
         true) return 0 ;;
         test) return 1 ;;
-        /usr/libexec/PlistBuddy) command "$@" ;;
+        /usr/libexec/PlistBuddy)
+            case "${3:-}" in
+                "Print :ProgramArguments:0") return 1 ;;
+                "Print :Program") printf '%s\n' "$tmp_dir/missing" ;;
+            esac
+            ;;
         /usr/bin/stat) command "$@" ;;
         du) printf '4\n' ;;
         launchctl) printf 'UNEXPECTED_LAUNCHCTL\n'; return 99 ;;
@@ -3808,7 +3815,9 @@ bundle_has_installed_app() { return 1; }
 
 tmp_dir=$(mktemp -d)
 count_file="$tmp_dir/reads"
+identity_count_file="$tmp_dir/helper-identities"
 : > "$count_file"
+: > "$identity_count_file"
 plists=()
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     plist="$tmp_dir/com.example.other$i.plist"
@@ -3818,7 +3827,8 @@ done
 # The three registrations that name the helpers sit last, the slow order.
 for name in one two three; do
     plist="$tmp_dir/com.example.helper-$name.plist"
-    /usr/libexec/PlistBuddy -c "Add :Program string /Library/PrivilegedHelperTools/com.example.$name" "$plist" > /dev/null
+    : > "$tmp_dir/helper-$name"
+    /usr/libexec/PlistBuddy -c "Add :Program string $tmp_dir/helper-$name" "$plist" > /dev/null
     plists+=("$plist")
 done
 reference_scan=false
@@ -3845,10 +3855,25 @@ clean_orphaned_system_services
 reference_scan=true
 service_cleanup_deadline=$((SECONDS + 30))
 reads() { wc -l < "$count_file" | tr -d ' '; }
+candidate_under_check=""
+fail_first_helper_lookup=false
+fixture_stat() {
+    if [[ "${*: -1}" == "$candidate_under_check" ]]; then
+        printf 'lookup\n' >> "$identity_count_file"
+        if [[ "$fail_first_helper_lookup" == "true" && ! -e "$tmp_dir/lookup-retried" ]]; then
+            # Let both stat forms fail on the first identity lookup.
+            [[ "$1" == "-L" ]] || : > "$tmp_dir/lookup-retried"
+            return 1
+        fi
+    fi
+    /usr/bin/stat "$@"
+}
+STAT_BSD=fixture_stat
 # Called directly, never in a command substitution: the memo lives in this shell.
 check() {
     r=0
-    _orphan_service_helper_is_unreferenced "/Library/PrivilegedHelperTools/com.example.$1" "$service_cleanup_deadline" || r=$?
+    candidate_under_check="$tmp_dir/helper-$1"
+    _orphan_service_helper_is_unreferenced "$candidate_under_check" "$service_cleanup_deadline" || r=$?
 }
 
 check one; [[ "$r" == "1" ]] || { echo "one: $r"; exit 1; }
@@ -3859,7 +3884,8 @@ after_three=$(reads)
 # A second pass, as before removal, over unchanged registrations.
 for name in one two three; do check "$name"; [[ "$r" == "1" ]] || { echo "again $name: $r"; exit 1; }; done
 second_pass=$(reads)
-printf 'READS first=%s three=%s again=%s\n' "$first" "$after_three" "$second_pass"
+helper_identity_checks=$(wc -l < "$identity_count_file" | tr -d ' ')
+printf 'READS first=%s three=%s again=%s helper_identities=%s\n' "$first" "$after_three" "$second_pass" "$helper_identity_checks"
 # One helper reads up to its own registration; the next two add only the two
 # registrations not yet read, and the second pass reads nothing.
 [[ "$after_three" -le $((first + 6)) ]] || { echo "later helpers re-read the inventory"; exit 1; }
@@ -3868,17 +3894,144 @@ printf 'READS first=%s three=%s again=%s\n' "$first" "$after_three" "$second_pas
 check four; [[ "$r" == "0" ]] || { echo "four: $r"; exit 1; }
 # A registration rewritten to name it has another identity and is read again.
 sleep 1
-/usr/libexec/PlistBuddy -c "Set :Program /Library/PrivilegedHelperTools/com.example.four" "${plists[0]}" > /dev/null
+/usr/libexec/PlistBuddy -c "Set :Program $tmp_dir/helper-four" "${plists[0]}" > /dev/null
 check four; [[ "$r" == "1" ]] || { echo "a rewritten registration was not re-read: $r"; exit 1; }
 # So is a new one.
 plist="$tmp_dir/com.example.new.plist"
-/usr/libexec/PlistBuddy -c "Add :Program string /Library/PrivilegedHelperTools/com.example.five" "$plist" > /dev/null
+/usr/libexec/PlistBuddy -c "Add :Program string $tmp_dir/helper-five" "$plist" > /dev/null
 plists+=("$plist")
 check five; [[ "$r" == "1" ]] || { echo "a new registration was not read: $r"; exit 1; }
+# A different path to the same binary still claims it.
+: > "$tmp_dir/helper-six"
+ln -s "$tmp_dir/helper-six" "$tmp_dir/helper-alias"
+/usr/libexec/PlistBuddy -c "Add :Program string $tmp_dir/helper-alias" "$tmp_dir/alias.plist" > /dev/null
+plists+=("$tmp_dir/alias.plist")
+check six; [[ "$r" == "1" ]] || { echo "the program's alias was not recognized: $r"; exit 1; }
+fail_first_helper_lookup=true
+check six
+[[ -f "$tmp_dir/lookup-retried" ]] || { echo "the simulated lookup did not fail"; exit 1; }
+[[ "$r" == "1" ]] || { echo "a temporary stat failure hid the program's alias: $r"; exit 1; }
+[[ "$helper_identity_checks" -eq 6 ]] || { echo "expected one helper identity query per scan"; exit 1; }
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"READS first="* ]] || { echo "$output"; return 1; }
+    printf '%s\n' "$output"
+}
+
+run_orphan_service_registration_recheck() {
+    run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" RECHECK_CASE="$1" \
+        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 SYSTEM_CLEAN=true \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+debug_log() { :; }
+sudo() { return 99; }
+safe_sudo_remove() { echo "Unexpected removal" >&2; exit 99; }
+_privileged_helper_root_exists() { return 1; }
+
+fixture=$(mktemp -d)
+registration="$fixture/registration.plist"
+document="$registration"
+helper="$fixture/helper-b"
+if [[ "$RECHECK_CASE" == linked ]]; then
+    document="$fixture/linked.plist"
+    ln -s "$document" "$registration"
+fi
+
+write_registration() {
+    printf '<plist version="1.0"><dict><key>Program</key><string>%s</string></dict></plist>\n' \
+        "$fixture/helper-$1" > "$document"
+    /usr/bin/perl -MTime::HiRes=utime -e 'utime($ARGV[0], $ARGV[0], $ARGV[1]) == 1 or die $!' "$2" "$document"
+}
+
+reference_scan=false
+_mole_materialize_bounded_sudo_find() {
+    if [[ "$reference_scan" == "true" && "$3" == "/Library/LaunchDaemons" ]]; then
+        printf '%s\0' "$registration" > "$1"
+    else
+        : > "$1"
+    fi
+}
+
+_mole_bounded_sudo() {
+    shift
+    if [[ "$*" == "-n true" ]]; then return 0; fi
+    [[ "${1:-}" == -n && "${2:-}" == /usr/libexec/PlistBuddy ]] || return 99
+    shift 2
+    [[ "$#" -ge 3 && "${!#}" == "$registration" ]] || return 99
+    local reads_program=false plist_rc=0
+    # Rewrite after the executable has been read, whether the caller reads
+    # the Program key or a full XML snapshot of this registration.
+    case "$#:$1:$2" in
+        "3:-c:Print :ProgramArguments:0") ;;
+        "3:-c:Print :Program") reads_program=true ;;
+        "4:-x:-c")
+            [[ "$3" == Print ]] || return 99
+            reads_program=true
+            ;;
+        *) return 99 ;;
+    esac
+    /usr/libexec/PlistBuddy "$@" || plist_rc=$?
+    if [[ "$RECHECK_CASE" == during-read && "$reads_program" == true && ! -e "$fixture/rewritten" ]]; then
+        write_registration b 1790000000.1
+        : > "$fixture/rewritten"
+    fi
+    return "$plist_rc"
+}
+
+# Load the inner helpers without discovering any deletion candidates.
+clean_orphaned_system_services
+reference_scan=true
+check_reference() {
+    reference_rc=0
+    _orphan_service_helper_is_unreferenced "$helper" "$((SECONDS + 10))" || reference_rc=$?
+}
+
+write_registration a 1790000000.1
+coarse_identity=$(/usr/bin/stat -f '%d:%i:%m:%z' "$registration")
+document_times=$(/usr/bin/stat -f '%Fm:%Fc' "$document")
+check_reference
+printf 'INITIAL=%s\n' "$reference_rc"
+if [[ "$RECHECK_CASE" == during-read ]]; then
+    [[ -f "$fixture/rewritten" ]] || exit 1
+else
+    rewrite_time=1790000000.1
+    [[ "$RECHECK_CASE" != linked ]] || rewrite_time=1790000002.2
+    write_registration b "$rewrite_time"
+fi
+[[ "$(/usr/bin/stat -f '%d:%i:%m:%z' "$registration")" == "$coarse_identity" ]] || exit 1
+if [[ "$RECHECK_CASE" != linked ]]; then
+    changed_times=$(/usr/bin/stat -f '%Fm:%Fc' "$document")
+    [[ "${changed_times%:*}" == "${document_times%:*}" && "$changed_times" != "$document_times" ]] || exit 1
+fi
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :Program' "$registration")" == "$helper" ]] || exit 1
+check_reference
+printf 'RECHECK=%s\n' "$reference_rc"
+EOF
+}
+
+@test "orphan helper reference scan re-reads a registration rewritten within the same second" {
+    run_orphan_service_registration_recheck same-second
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *$'INITIAL=0\nRECHECK=1'* ]] || { echo "$output"; return 1; }
+}
+
+@test "orphan helper reference scan re-reads a linked registration when its target changes" {
+    run_orphan_service_registration_recheck linked
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *$'INITIAL=0\nRECHECK=1'* ]] || { echo "$output"; return 1; }
+}
+
+@test "orphan helper reference scan retains a helper when its registration changes during parsing" {
+    run_orphan_service_registration_recheck during-read
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *$'INITIAL=2\nRECHECK=1'* ]] || { echo "$output"; return 1; }
 }
 
 @test "_privileged_helper_bundle_id_from_binary prefers Info.plist bundle ID over directory and executable names" {

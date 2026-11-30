@@ -296,6 +296,22 @@ find_app_files 'invalid_bundle' ''"
     [[ "$sibling" != *"Claude-3p"* ]]
 }
 
+@test "find_app_files detects the Antigravity extension directory (#2165)" {
+    mkdir -p "$HOME/Library/Caches/antigravity-updater"
+    mkdir -p "$HOME/.antigravity"
+
+    result=$(find_app_files "com.google.antigravity" "Antigravity")
+
+    grep -Fxq -- "$HOME/Library/Caches/antigravity-updater" <<< "$result" || return 1
+    grep -Fxq -- "$HOME/.antigravity" <<< "$result" || return 1
+
+    other=$(find_app_files "com.example.other" "Other")
+    [[ "$other" != *"/.antigravity"* ]] || return 1
+
+    sibling=$(MOLE_UNINSTALL_SIBLING_SURVIVES=1 find_app_files "com.google.antigravity" "Antigravity")
+    [[ "$sibling" != *"/.antigravity"* ]]
+}
+
 # Independent CLI dotdir protection, issue #993.
 # Uninstalling a GUI app named "Claude" / "OpenCode" / etc. must not delete
 # the same-named standalone CLI tool's state directory.
