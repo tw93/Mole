@@ -17,7 +17,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 _MOLE_SIMCTL_RESOLUTION_STATUS=ready
-_MOLE_SIMCTL_DEVELOPER_DIR=/fake
+_MOLE_SIMCTL_DEVELOPER_DIR="/fake Xcode"
 note_activity() { :; }
 run_with_timeout() {
     shift
@@ -77,7 +77,7 @@ DEVICES='{
     [[ "$output" == *"Orphaned simulator runtime"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"iOS 18.4 (22E238)"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"8.80GB"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"xcrun simctl runtime delete 70DF9A83-C8CF-458E-B463-356D557B8D2D"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"env DEVELOPER_DIR=/fake\\ Xcode xcrun simctl runtime delete 70DF9A83-C8CF-458E-B463-356D557B8D2D"* ]] || { echo "$output"; return 1; }
     # The in-use runtime must never appear.
     [[ "$output" != *"26.5"* ]] || { echo "$output"; return 1; }
 }

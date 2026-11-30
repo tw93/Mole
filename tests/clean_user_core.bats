@@ -5468,3 +5468,18 @@ EOF
         done
     done
 }
+
+@test "pnpm review includes distinct owner-resolved store roots and older generations" {
+    mkdir -p "$HOME/Library/pnpm/store/v10" "$HOME/custom pnpm/store/v11" "$HOME/custom pnpm/store/v10"
+    ln -s "$HOME/custom pnpm" "$HOME/pnpm-alias"
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+_MOLE_PNPM_STORE_PATHS=("$HOME/custom pnpm/store/v11" "$HOME/pnpm-alias/store/v10")
+_mole_pnpm_review_paths
+BASH
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 2 ]
+    [ "${lines[0]}" = "$HOME/Library/pnpm/store" ]
+    [ "${lines[1]}" = "$HOME/custom pnpm/store" ]
+}
