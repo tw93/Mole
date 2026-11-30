@@ -88,6 +88,28 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" == *"patched=no lockfile record, or changed after install"* ]]
 }
 
+@test "node_modules ignores Finder metadata timestamps and protects tracked files (#2157)" {
+    make_node_project "$HOME/www/app"
+    touch "$HOME/www/app/node_modules/left-pad/.DS_Store"
+    age "$HOME/www/app"
+    git -C "$HOME/www/app" init -q
+    purge_run '
+        project="$HOME/www/app"
+        artifact="$project/node_modules"
+        metadata="$artifact/left-pad/.DS_Store"
+        source_file="$artifact/left-pad/index.js"
+        touch "$metadata"
+        echo "finder-only=$(mole_purge_refusal "$artifact")"
+        touch "$source_file"
+        echo "package-edit=$(mole_purge_refusal "$artifact")"
+        touch -d "31 days ago" "$source_file"
+        git -C "$project" add -f node_modules/left-pad/.DS_Store
+        echo "tracked=$(mole_purge_refusal "$artifact")"
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'finder-only=ok\npackage-edit=no lockfile record, or changed after install\ntracked=holds tracked or authored files' ]] || { echo "$output"; return 1; }
+}
+
 @test "activity: one file changed this week makes the folder recent" {
     make_node_project "$HOME/www/old"
     make_node_project "$HOME/www/new"
@@ -95,6 +117,68 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     purge_run 'echo "old=$(mole_purge_activity "$HOME/www/old/node_modules")"; echo "new=$(mole_purge_activity "$HOME/www/new/node_modules")"'
     [[ "$output" == *"old=old"* ]]
     [[ "$output" == *"new=recent"* ]]
+}
+
+@test "activity ignores regular Finder metadata files and counts directory changes (#2157)" {
+    make_node_project "$HOME/www/app"
+    touch "$HOME/www/app/node_modules/left-pad/.DS_Store"
+    mkdir "$HOME/www/app/node_modules/.DS_Store"
+    age "$HOME/www/app/node_modules"
+    purge_run '
+        artifact="$HOME/www/app/node_modules"
+        touch "$artifact/left-pad/.DS_Store"
+        echo "finder-only=$(mole_purge_activity "$artifact")"
+        touch "$artifact/.DS_Store"
+        echo "directory=$(mole_purge_activity "$artifact")"
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'finder-only=old\ndirectory=recent' ]] || { echo "$output"; return 1; }
+}
+
+@test "an activity timeout keeps node_modules with only recent Finder metadata (#2157)" {
+    make_node_project "$HOME/www/app"
+    local artifact="$HOME/www/app/node_modules"
+    touch "$artifact/left-pad/.DS_Store"
+    age "$artifact"
+    touch "$artifact/left-pad/.DS_Store"
+    mkdir -p "$HOME/proc/self"
+
+    export REAL_TIMEOUT
+    REAL_TIMEOUT=$(command -v timeout)
+    fake_command timeout '
+        if [[ "${TIME_OUT_ACTIVITY:-}" == yes && "$2" == find && "$3" == "$HOME/www/app/node_modules" ]]; then
+            for arg in "$@"; do
+                if [[ "$arg" == -mtime ]]; then
+                    printf "activity timeout\n" >> "$HOME/probe.log"
+                    exit 124
+                fi
+            done
+        fi
+        exec "$REAL_TIMEOUT" "$@"
+    '
+
+    purge_run '
+        _MOLE_PROC_ROOT="$HOME/proc"
+        mole_purge_proc_snapshot || exit 2
+        P_PATH=("$HOME/www/app/node_modules")
+        P_ROOT=("$HOME/www")
+        P_STATE=("$(mole_purge_activity "${P_PATH[0]}")")
+        echo "before=${P_STATE[0]}"
+        recheck 0 || exit 2
+        export TIME_OUT_ACTIVITY=yes
+        echo "timed-out=$(mole_purge_activity "${P_PATH[0]}")"
+        recheck 0
+    '
+    [ "$status" -eq 1 ] || {
+        echo "$output"
+        return 1
+    }
+    [[ "$output" == $'before=old\ntimed-out=unknown\nchanged since the scan' ]] || {
+        echo "$output"
+        return 1
+    }
+    [[ $(cat "$HOME/probe.log") == $'activity timeout\nactivity timeout' ]]
+    [ -f "$artifact/left-pad/.DS_Store" ]
 }
 
 @test "a process working in the project marks it busy; Mole's own shells do not" {
