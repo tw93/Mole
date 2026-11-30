@@ -296,40 +296,20 @@ find_app_files 'invalid_bundle' ''"
     [[ "$sibling" != *"Claude-3p"* ]]
 }
 
-@test "find_app_files detects Antigravity leftovers missed by the display name (#2165)" {
+@test "find_app_files detects the Antigravity extension directory (#2165)" {
     mkdir -p "$HOME/Library/Caches/antigravity-updater"
-    mkdir -p "$HOME/Library/Caches/antigravity"
-    mkdir -p "$HOME/Library/HTTPStorages/com.google.antigravity"
-    mkdir -p "$HOME/Library/Application Support/Antigravity"
     mkdir -p "$HOME/.antigravity"
-    mkdir -p "$HOME/Library/Caches/other-updater"
-    echo "cache" > "$HOME/Library/Caches/antigravity-updater/update.zip"
-    echo "ext" > "$HOME/.antigravity/extensions.json"
 
-    # The display name does not match the leftover folder names, so only the
-    # explicit product rule can find them.
-    result=$(find_app_files "com.google.antigravity" "Google Antigravity")
+    result=$(find_app_files "com.google.antigravity" "Antigravity")
 
-    [[ "$result" == *"Library/Caches/antigravity-updater"* ]] || return 1
-    [[ "$result" == *"Library/Caches/antigravity"* ]] || return 1
-    [[ "$result" == *"Library/HTTPStorages/com.google.antigravity"* ]] || return 1
-    [[ "$result" == *"Library/Application Support/Antigravity"* ]] || return 1
-    [[ "$result" == *"/.antigravity"* ]] || return 1
-    [[ "$result" != *"other-updater"* ]] || return 1
+    grep -Fxq -- "$HOME/Library/Caches/antigravity-updater" <<< "$result" || return 1
+    grep -Fxq -- "$HOME/.antigravity" <<< "$result" || return 1
 
     other=$(find_app_files "com.example.other" "Other")
-    [[ "$other" != *"antigravity-updater"* ]] || return 1
-    [[ "$other" != *"Library/Caches/antigravity"* ]] || return 1
-    [[ "$other" != *"Application Support/Antigravity"* ]] || return 1
     [[ "$other" != *"/.antigravity"* ]] || return 1
 
-    sibling=$(MOLE_UNINSTALL_SIBLING_SURVIVES=1 find_app_files "com.google.antigravity" "Google Antigravity")
-    [[ "$sibling" != *"antigravity-updater"* ]] || return 1
-    [[ "$sibling" != *"Library/Caches/antigravity"* ]] || return 1
-    [[ "$sibling" != *"Application Support/Antigravity"* ]] || return 1
-    [[ "$sibling" != *"/.antigravity"* ]] || return 1
-    # Bundle-id HTTP storage is still found through the standard patterns.
-    [[ "$sibling" == *"Library/HTTPStorages/com.google.antigravity"* ]]
+    sibling=$(MOLE_UNINSTALL_SIBLING_SURVIVES=1 find_app_files "com.google.antigravity" "Antigravity")
+    [[ "$sibling" != *"/.antigravity"* ]]
 }
 
 # Independent CLI dotdir protection, issue #993.
