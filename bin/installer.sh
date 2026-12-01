@@ -356,9 +356,6 @@ collect_installers() {
     fi
 
     if [[ ${#all_files[@]} -eq 0 ]]; then
-        if [[ "${IN_ALT_SCREEN:-0}" != "1" ]]; then
-            echo -e "${GREEN}${ICON_SUCCESS}${NC} No installer files to clean"
-        fi
         return 1
     fi
 
@@ -911,6 +908,23 @@ perform_installers() {
         return 2 # Nothing to clean
     fi
 
+    # Without a terminal there is nobody to choose: list and stop, as slim does.
+    if [[ "${MOLE_TEST_MODE:-0}" != "1" ]] && [[ ! -t 0 || ! -t 1 ]]; then
+        if [[ -t 1 ]]; then
+            leave_alt_screen
+            IN_ALT_SCREEN=0
+        fi
+        local display_row
+        for display_row in "${DISPLAY_NAMES[@]}"; do
+            printf '  %s\n' "$display_row"
+        done
+        printf '\n'
+        if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+            printf 'Run mo installer in a terminal to choose files.\n'
+        fi
+        return 2
+    fi
+
     # Show menu
     if ! show_installer_menu; then
         if [[ -t 1 ]]; then
@@ -1040,7 +1054,7 @@ main() {
             printf '\n'
             ;;
         2)
-            # Already handled by collect_installers
+            # Already reported by perform_installers
             ;;
         *)
             # A timeout or signal in the delete phase stops before later
