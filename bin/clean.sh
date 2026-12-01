@@ -175,6 +175,42 @@ format_deferred_cleanup_families() {
     printf '%s\n' "$output"
 }
 
+# The critical-disk thresholds of `mo status` (diskIsCritical in
+# cmd/status/metrics_health.go), which Mole Mac and Mole for Windows share: at
+# least 90% used with under 30 GB (decimal) free. Clean applies them to the df
+# reading its Free space line prints. `mo status` reads the startup disk through
+# Finder, which counts purgeable space as free, so near the line the two can
+# disagree; the hint follows the number printed right above it.
+readonly MOLE_DISK_CRITICAL_PERCENT=90
+readonly MOLE_DISK_CRITICAL_FREE_KB=29296875
+
+# Print "<total_kb> <free_kb>" for the system volume from one df row, the
+# columns get_free_space_kb reads its free space from.
+_clean_system_disk_kb() {
+    local disk_kb total_kb="" free_kb=""
+    disk_kb=$(command df -Pk "$(get_free_space_target)" 2> /dev/null | awk 'NR==2 {print $2, $4}') || return 1
+    read -r total_kb free_kb <<< "$disk_kb"
+    [[ "$total_kb" =~ ^[0-9]+$ && "$free_kb" =~ ^[0-9]+$ ]] || return 1
+    printf '%s %s\n' "$total_kb" "$free_kb"
+}
+
+# When a finished cleanup leaves the system volume critical, say where the rest
+# of the space is looked up. Clean removes caches and leftovers only; movies,
+# repositories and downloads stay, so a nearly full disk after a run reads as
+# Mole missing things. Clean cannot list the biggest folders itself: sizing
+# HOME took 65s on a 230GB Mac, and walking Desktop, Documents or Downloads
+# raises the privacy prompts clean avoids. `mo analyze` is the disk explorer.
+# $1 and $2 are the total and free 1K blocks the Free space line printed.
+show_critical_disk_analyze_hint() {
+    local total_kb="$1" free_kb="$2"
+    [[ "$total_kb" =~ ^[0-9]+$ && "$free_kb" =~ ^[0-9]+$ ]] || return 0
+    [[ $total_kb -gt 0 && $free_kb -le $total_kb ]] || return 0
+    [[ $free_kb -lt $MOLE_DISK_CRITICAL_FREE_KB ]] || return 0
+    local used_percent=$(((total_kb - free_kb) * 100 / total_kb))
+    [[ $used_percent -ge $MOLE_DISK_CRITICAL_PERCENT ]] || return 0
+    printf '\n%s\n' "${YELLOW}${ICON_REVIEW}${NC} Disk still ${used_percent}% full, run ${GRAY}mo analyze${NC} to see the biggest folders"
+}
+
 # shellcheck disable=SC2329
 register_dry_run_cleanup_target() {
     # Full clean runs deduplicate the file-backed ledger in one linear pass.
@@ -2107,11 +2143,13 @@ perform_cleanup() {
     fi
 
     # Emit one "Free space" line, with the measured delta in parentheses when
-    # available. $1 is the initial free space in KB; $2 is the selected volume.
-    # Caller appends each printed line to summary_details.
+    # available. $1 is the initial free space in KB; $2 is the selected volume;
+    # $3, when set, is the system volume's free space already read after
+    # cleanup. Caller appends each printed line to summary_details.
     emit_free_space_summary() {
         local initial_kb="$1"
         local target="$2"
+        local final_kb="${3:-}"
         # A disconnected mount may leave a directory on the internal disk.
         # Refuse it (or a replacement volume) instead of reporting that disk.
         if [[ -n "$target" ]] && ! _mole_path_matches_identity \
@@ -2120,8 +2158,7 @@ perform_cleanup() {
             return 0
         fi
 
-        local final_kb
-        if ! final_kb=$(get_free_space_kb "$target" 2> /dev/null); then
+        if [[ -z "$final_kb" ]] && ! final_kb=$(get_free_space_kb "$target" 2> /dev/null); then
             final_kb=""
         fi
         if [[ -n "$target" ]] && ! _mole_path_matches_identity \
@@ -2134,6 +2171,15 @@ perform_cleanup() {
         fi
         printf 'Free space: %s%s\n' "$(format_free_space_kb "$final_kb")" "$delta_note"
     }
+
+    # One df row after a real cleanup feeds the Free space line and the
+    # critical-disk hint below the box, so the hint's percentage matches the
+    # free space shown. A dry run reads its Free space line as before.
+    local final_disk_total_kb="" final_disk_free_kb="" final_disk_kb=""
+    if [[ "$DRY_RUN" != "true" && -z "$free_space_target" ]] &&
+        final_disk_kb=$(_clean_system_disk_kb); then
+        read -r final_disk_total_kb final_disk_free_kb <<< "$final_disk_kb"
+    fi
 
     if [[ $total_size_cleaned -gt 0 || $files_cleaned -gt 0 ||
         ("$DRY_RUN" == "true" && "$DRY_RUN_TOTAL_PARTIAL" == "true") ]]; then
@@ -2182,7 +2228,7 @@ perform_cleanup() {
             local free_space_line
             while IFS= read -r free_space_line; do
                 summary_details+=("$free_space_line")
-            done < <(emit_free_space_summary "$initial_free_space_kb" "$free_space_target")
+            done < <(emit_free_space_summary "$initial_free_space_kb" "$free_space_target" "$final_disk_free_kb")
         fi
     else
         if [[ $cleanup_cancel_rc -eq 0 ]]; then
@@ -2202,7 +2248,7 @@ perform_cleanup() {
         local free_space_line
         while IFS= read -r free_space_line; do
             summary_details+=("$free_space_line")
-        done < <(emit_free_space_summary "$initial_free_space_kb" "$free_space_target")
+        done < <(emit_free_space_summary "$initial_free_space_kb" "$free_space_target" "$final_disk_free_kb")
     fi
 
     if [[ "$DRY_RUN" == "true" &&
@@ -2269,6 +2315,12 @@ perform_cleanup() {
     log_operation_session_end "clean" "$files_cleaned" "$total_size_cleaned"
 
     print_summary_block "$summary_heading" "${summary_details[@]}"
+    # Below the box, which keeps its two lines. A cancelled run has not
+    # finished; a dry run (nothing freed yet) and an external volume (not the
+    # disk that fills up) have no system disk row read above.
+    if [[ $cleanup_cancel_rc -eq 0 ]]; then
+        show_critical_disk_analyze_hint "$final_disk_total_kb" "$final_disk_free_kb"
+    fi
     printf '\n'
 
     return "$cleanup_cancel_rc"
