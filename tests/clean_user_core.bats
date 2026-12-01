@@ -2435,6 +2435,112 @@ EOF
     [[ "$output" != *"Toolbox"* ]] || return 1
 }
 
+@test "jetbrains_unused_cache_dirs lists the cache folders no installed IDE names" {
+    run env HOME="$HOME/jetbrains-unused" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+plutil_status=0
+run_with_timeout() {
+    shift
+    [[ $plutil_status -eq 0 || "$1" != /usr/bin/plutil ]] || return "$plutil_status"
+    "$@"
+}
+_JETBRAINS_SYSTEM_APP_ROOT="$HOME/SystemApplications"
+ide() {
+    mkdir -p "$1/Contents/Resources"
+    printf '{"name":"IDE","dataDirectoryName":"%s"}\n' "$2" > "$1/Contents/Resources/product-info.json"
+}
+caches="$HOME/Library/Caches/JetBrains"
+mkdir -p "$caches"/{GoLand2020.3,GoLand2025.2,PhpStorm2021.1,IntelliJIdea2021.2,IntelliJIdea2025.2,PyCharm2025.1,WebStorm2025.2,Toolbox} \
+    "$HOME/elsewhere/RubyMine2025.1"
+ln -s "$HOME/elsewhere/RubyMine2025.1" "$caches/RubyMine2025.1"
+: > "$caches/CLion2025.1"
+# ~/Applications (Toolbox 2), one folder deep in /Applications, a name in
+# other case, Toolbox 1.x's per-build folder, and an unversioned name.
+ide "$HOME/Applications/GoLand.app" GoLand2025.2
+ide "$HOME/SystemApplications/JetBrains/PyCharm.app" PyCharm2025.1
+ide "$HOME/SystemApplications/WebStorm.app" webstorm2025.2
+ide "$HOME/Library/Application Support/JetBrains/Toolbox/apps/IDEA-U/ch-0/252.1/IntelliJ IDEA.app" IntelliJIdea2025.2
+ide "$HOME/SystemApplications/Fleet.app" Fleet
+echo "== unused"
+jetbrains_unused_cache_dirs "$caches"
+echo "== interrupted"
+plutil_status=130
+rc=0
+jetbrains_unused_cache_dirs "$caches" || rc=$?
+echo "rc=$rc"
+plutil_status=0
+echo "== unreadable"
+printf '{' > "$HOME/SystemApplications/WebStorm.app/Contents/Resources/product-info.json"
+rc=0
+jetbrains_unused_cache_dirs "$caches" || rc=$?
+echo "rc=$rc"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'== unused\nGoLand2020.3\nIntelliJIdea2021.2\nPhpStorm2021.1\n== interrupted\nrc=130\n== unreadable\nrc=1' ]] || { echo "$output"; return 1; }
+}
+
+@test "large files names the JetBrains caches no installed IDE uses in one row" {
+    run env HOME="$HOME/large-review-jetbrains" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+docker() { return 1; }
+defaults() { return 1; }
+run_with_timeout() {
+    shift
+    "$@"
+}
+_JETBRAINS_SYSTEM_APP_ROOT="$HOME/SystemApplications"
+caches="$HOME/Library/Caches/JetBrains"
+info="$HOME/Applications/GoLand.app/Contents/Resources/product-info.json"
+mkdir -p "$caches"/{GoLand2020.3,IntelliJIdea2021.2,PhpStorm2021.1,GoLand2025.2} "${info%/*}"
+printf '{"dataDirectoryName":"GoLand2025.2"}\n' > "$info"
+# 400,000 KB a folder: the unused ones pass the 1 GB review threshold only
+# together, and the folder GoLand uses would push two of them past it.
+du_status=0
+du() {
+    [[ $du_status -eq 0 ]] || return "$du_status"
+    printf '400000\t%s\n' "${2:-/tmp}"
+}
+echo "== three"
+check_large_file_candidates
+echo "== unknown"
+printf '{' > "$info"
+check_large_file_candidates
+printf '{"dataDirectoryName":"GoLand2025.2"}\n' > "$info"
+echo "== interrupted"
+du_status=130
+rc=0
+check_large_file_candidates || rc=$?
+echo "rc=$rc"
+du_status=0
+rmdir "$caches/PhpStorm2021.1"
+echo "== two"
+check_large_file_candidates
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local block row
+    block=$(printf '%s\n' "$output" | sed -n '/^== three$/,/^== unknown$/p')
+    row=$(printf '%s\n' "$block" | grep 'Unused JetBrains caches') || { echo "$output"; return 1; }
+    [[ "$row" =~ "Unused JetBrains caches · "[^$'\n']*"1.23GB" ]] || { echo "$output"; return 1; }
+    [[ "$row" == *"GoLand2020.3, IntelliJIdea2021.2 and PhpStorm2021.1"* ]] || { echo "$output"; return 1; }
+    [[ "$row" == *"~/Library/Caches/JetBrains"* ]] || { echo "$output"; return 1; }
+    [[ "$block" != *"GoLand2025.2"* ]] || { echo "$output"; return 1; }
+    block=$(printf '%s\n' "$output" | sed -n '/^== unknown$/,/^== interrupted$/p')
+    [[ "$block" != *"Unused JetBrains caches"* ]] || { echo "$output"; return 1; }
+    block=$(printf '%s\n' "$output" | sed -n '/^== interrupted$/,/^== two$/p')
+    [[ "$block" == *"rc=130"* && "$block" != *"Unused JetBrains caches"* ]] || { echo "$output"; return 1; }
+    block=$(printf '%s\n' "$output" | sed -n '/^== two$/,$p')
+    [[ "$block" != *"Unused JetBrains caches"* ]] || { echo "$output"; return 1; }
+}
+
 @test "clean_group_container_caches skips Apple Notes group container" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
