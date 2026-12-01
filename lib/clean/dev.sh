@@ -377,6 +377,27 @@ clean_github_cli_cache() {
     return 0
 }
 
+# Print each entry of a JSON array of package cache roots (conda's pkgs_dirs,
+# micromamba's "package cache"), one per line. Fail when the key is missing,
+# is not an array, is empty, or holds anything but an absolute one-line path,
+# so a partial answer never authorizes an owner command that cleans them all.
+_owner_json_path_list() {
+    local json="$1" key="$2" count="" entry="" i=0
+    count=$(printf '%s' "$json" | /usr/bin/plutil -extract "$key" raw -expect array -o - - 2> /dev/null) || return 1
+    [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]] || return 1
+    for ((i = 0; i < count; i++)); do
+        # Retain trailing newlines so malformed paths cannot become valid.
+        entry=$(
+            printf '%s' "$json" | /usr/bin/plutil -extract "$key.$i" raw -expect string -o - - 2> /dev/null || exit $?
+            printf '\001'
+        ) || return 1
+        entry="${entry%$'\001'}"
+        entry="${entry%$'\n'}"
+        [[ "$entry" == /* && "$entry" != *$'\n'* ]] || return 1
+        printf '%s\n' "$entry"
+    done
+}
+
 conda_cache_whitelisted() {
     local root
     for root in "$@"; do
@@ -409,24 +430,15 @@ clean_conda_metadata_caches() {
     if command -v conda > /dev/null 2>&1 && run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" conda --version > /dev/null 2>&1; then
         # Conda also cleans custom pkgs_dirs. Validate the complete owner
         # snapshot before authorizing a command that can touch all of them.
-        local conda_info="" info_rc=0 root_count="" root="" i=0
+        local conda_info="" info_rc=0 roots_text="" root=""
         conda_info=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" conda info --json 2> /dev/null) || info_rc=$?
         mole_rc_signal "$info_rc" && return "$info_rc"
         [[ $info_rc -eq 0 ]] || return 0
-        root_count=$(printf '%s' "$conda_info" | /usr/bin/plutil -extract pkgs_dirs raw -expect array -o - - 2> /dev/null) || return 0
-        [[ "$root_count" =~ ^[0-9]+$ && "$root_count" -gt 0 ]] || return 0
+        roots_text=$(_owner_json_path_list "$conda_info" pkgs_dirs) || return 0
         conda_pkg_roots=()
-        for ((i = 0; i < root_count; i++)); do
-            # Retain trailing newlines so malformed paths cannot become valid.
-            root=$(
-                printf '%s' "$conda_info" | /usr/bin/plutil -extract "pkgs_dirs.$i" raw -expect string -o - - 2> /dev/null || exit $?
-                printf '\001'
-            ) || return 0
-            root="${root%$'\001'}"
-            root="${root%$'\n'}"
-            [[ "$root" == /* && "$root" != *$'\n'* ]] || return 0
+        while IFS= read -r root; do
             conda_pkg_roots+=("$root")
-        done
+        done <<< "$roots_text"
         conda_cache_whitelisted "${conda_pkg_roots[@]}" && return 0
         for root in "${conda_pkg_roots[@]}"; do
             local root_rc=0
@@ -444,6 +456,100 @@ clean_conda_metadata_caches() {
         [[ -d "$root" ]] || continue
         debug_log "Conda package cache present but conda is unavailable, leaving for manual review: $root"
     done
+}
+
+micromamba_process_state() {
+    # mamba 2 is the same libmamba program under another name.
+    mole_pgrep_any -x micromamba -x mamba
+}
+
+# Mole runs outside the shell that set micromamba up, which defines a shell
+# function rather than a PATH entry. `micromamba shell init` exports MAMBA_EXE,
+# Homebrew puts the binary on PATH, the install script (micro.mamba.pm) puts it
+# in ~/.local/bin, which a stock macOS PATH lacks, and a ~/micromamba root
+# prefix (that script's default) can carry its own copy in bin. Only an absolute path to an executable file counts.
+_micromamba_binary() {
+    local on_path="" candidate
+    on_path=$(command -v micromamba 2> /dev/null) || on_path=""
+    for candidate in "${MAMBA_EXE:-}" "$on_path" \
+        "$HOME/.local/bin/micromamba" "$HOME/micromamba/bin/micromamba"; do
+        [[ "$candidate" == /* && -f "$candidate" && -x "$candidate" ]] || continue
+        printf '%s\n' "$candidate"
+        return 0
+    done
+    return 1
+}
+
+# Rebind the owner check at the command boundary, after root validation.
+# `--yes` answers the only prompt; stdin is closed so nothing can wait on it.
+_micromamba_clean_guarded() {
+    local _MOLE_CLEAN_GUARD_REASON=""
+    mole_clean_process_guard micromamba_process_state "micromamba started" || return 1
+    "$@" < /dev/null
+}
+
+# micromamba keeps its own package caches (on 2.9, the root prefix's pkgs such
+# as ~/micromamba/pkgs or ~/.local/share/mamba/pkgs, plus ~/.mamba/pkgs), which
+# the conda row never sees. As for conda, only the download index and the package archives
+# go: an environment links the extracted package, never the archive. Unused
+# extracted packages (`--packages`) stay, because what counts as unused depends
+# on every environment being registered where micromamba looks.
+clean_micromamba_caches() {
+    local micromamba_bin=""
+    micromamba_bin=$(_micromamba_binary) || return 0
+
+    # `micromamba clean` acts on every package cache it is configured with, so
+    # validate the complete owner snapshot before authorizing it, as for conda.
+    local info="" info_rc=0 roots_text="" root=""
+    info=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$micromamba_bin" info --json < /dev/null 2> /dev/null) || info_rc=$?
+    mole_rc_signal "$info_rc" && return "$info_rc"
+    [[ $info_rc -eq 0 ]] || return 0
+    roots_text=$(_owner_json_path_list "$info" "package cache") || return 0
+    local -a pkg_roots=()
+    while IFS= read -r root; do
+        pkg_roots+=("$root")
+    done <<< "$roots_text"
+
+    # `micromamba clean` creates every cache folder it lists, so a Mac where
+    # micromamba never downloaded a package gets no folders from Mole.
+    local first_present=""
+    for root in "${pkg_roots[@]}"; do
+        if [[ -d "$root" ]]; then
+            first_present="$root"
+            break
+        fi
+    done
+    [[ -n "$first_present" ]] || return 0
+
+    # One protected cache keeps them all, since the command cleans every one.
+    local description="micromamba index/tarball caches"
+    for root in "${pkg_roots[@]}"; do
+        conda_cache_whitelisted "$root" || continue
+        if [[ "$DRY_RUN" == "true" ]]; then
+            echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} $description · would skip (whitelist)"
+        else
+            echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $description · skipped (whitelist)"
+        fi
+        note_activity
+        log_operation "${MOLE_CURRENT_COMMAND:-clean}" "SKIPPED" "$root" "whitelist"
+        return 0
+    done
+    for root in "${pkg_roots[@]}"; do
+        local root_rc=0
+        owner_cache_root_is_safe "$root" || root_rc=$?
+        mole_rc_signal "$root_rc" && return "$root_rc"
+        [[ $root_rc -eq 0 ]] || return 0
+    done
+
+    local _MOLE_CLEAN_GUARD_REASON=""
+    if ! mole_clean_process_guard micromamba_process_state "micromamba started"; then
+        mole_report_guard_stop "$description" mole_defer_cleanup_family "micromamba"
+        return 0
+    fi
+    clean_tool_cache "$description" "$first_present" \
+        _micromamba_clean_guarded run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
+        "$micromamba_bin" clean --yes --index-cache --tarballs || return $?
+    return 0
 }
 
 gradle_daemon_running() {
@@ -978,7 +1084,8 @@ clean_dev_python() {
     # blanket caches: Hugging Face's own prune warns that interruption can
     # corrupt its cache, while the other roots mix reusable payloads with run
     # state. Keep all four off the automatic delete path.
-    clean_conda_metadata_caches
+    clean_conda_metadata_caches || return $?
+    clean_micromamba_caches
 }
 
 go_cache_process_state() {
