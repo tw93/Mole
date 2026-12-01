@@ -1587,7 +1587,7 @@ install_files() {
     fi
 
     if [[ "$config_dir_abs" != "$source_dir_abs" ]]; then
-        for file in README.md LICENSE install.sh; do
+        for file in README.md LICENSE install.sh appfiles.json; do
             if [[ -f "$SOURCE_DIR/$file" ]]; then
                 cp -f "$SOURCE_DIR/$file" "$CONFIG_DIR/"
             fi

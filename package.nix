@@ -29,6 +29,7 @@ buildGo126Module {
       ./lib
       ./mole
       ./mo
+      ./appfiles.json
     ];
   };
 
@@ -58,6 +59,8 @@ buildGo126Module {
     cp -r bin/*.sh $out/share/mole/bin/
     cp -r lib/* $out/share/mole/lib/
     cp mole mo $out/share/mole/
+    mkdir -p $out/share/appfiles
+    cp appfiles.json $out/share/appfiles/mole.json
     chmod +x $out/share/mole/mole $out/share/mole/mo $out/share/mole/bin/*.sh
 
     # Pin SCRIPT_DIR so mole reliably finds its lib and bin resources regardless of how it is invoked
