@@ -48,6 +48,37 @@ _owner_cache_size_kb() {
     echo "$size_kb"
 }
 
+# Seconds an owner command may take to reset a cache it just measured. A reset
+# unlinks every file, so the time it needs grows with the cache: on an Intel Mac
+# (macOS 12.7.6) `go clean -modcache` took 31.1s for 2.86GB in 96,649 files,
+# right after a size walk like the one this row runs first, while the flat 20s
+# budget stopped a user's 2.3GB module cache about halfway on every run. The
+# budget allows 30MB/s, under a third of that measured rate, bounded between
+# MOLE_TIMEOUT_PKG_CLEANUP_SEC and 300s so a very large or wedged cache still
+# cannot hang unbounded; an unmeasured size ($1 empty) keeps that flat budget.
+_owner_clean_budget_sec() {
+    local size_kb="${1:-}"
+    local floor="$MOLE_TIMEOUT_PKG_CLEANUP_SEC"
+    local min_kb_per_sec=30720
+    local max_sec=300
+    if [[ ! "$size_kb" =~ ^[0-9]+$ ]]; then
+        printf '%s\n' "$floor"
+        return 0
+    fi
+    local scaled=$(((size_kb + min_kb_per_sec - 1) / min_kb_per_sec))
+    if [[ $scaled -gt $max_sec ]]; then
+        scaled=$max_sec
+    fi
+    # The floor may be fractional when overridden; compare whole seconds.
+    local floor_whole="${floor%%.*}"
+    [[ "$floor_whole" =~ ^[0-9]+$ ]] || floor_whole=0
+    if [[ $scaled -gt $((10#$floor_whole)) ]]; then
+        printf '%s\n' "$scaled"
+    else
+        printf '%s\n' "$floor"
+    fi
+}
+
 clean_tool_cache() {
     local description="$1"
     local cache_path="$2"
@@ -1141,6 +1172,7 @@ _run_go_cache_clean_bound() {
     local cache_kind="$9"
     local clean_flag="${10}"
     local owner_dry_run="${11}"
+    local clean_budget="${12:-$MOLE_TIMEOUT_PKG_CLEANUP_SEC}"
 
     _MOLE_GO_CACHE_BOUND_REASON=""
 
@@ -1181,7 +1213,7 @@ _run_go_cache_clean_bound() {
         command_args+=(-n)
     fi
     command_args+=("$clean_flag")
-    run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" "${command_args[@]}" > /dev/null 2>&1
+    run_with_timeout "$clean_budget" "${command_args[@]}" > /dev/null 2>&1
 }
 
 clean_go_cache_root() {
@@ -1263,11 +1295,14 @@ clean_go_cache_root() {
         fi
         [[ $size_rc -eq 0 ]] || size_before_kb=""
     fi
+    # A dry run's `go clean -n` deletes nothing and keeps the flat budget.
+    local clean_budget=""
+    clean_budget=$(_owner_clean_budget_sec "$size_before_kb")
     _run_go_cache_clean_bound \
         "$cache_root" "$physical_root" \
         "$lexical_parent" "$lexical_parent_id" "$lexical_target_id" \
         "$physical_parent" "$physical_parent_id" "$physical_target_id" \
-        "$cache_kind" "$clean_flag" "$DRY_RUN" || command_status=$?
+        "$cache_kind" "$clean_flag" "$DRY_RUN" "$clean_budget" || command_status=$?
     # Record the completed cleanup before measuring the remaining cache.
     if [[ "$DRY_RUN" != "true" && $command_status -eq 0 ]]; then
         log_operation "${MOLE_CURRENT_COMMAND:-clean}" "REMOVED" "$cache_root" "owner command: $display_name"
@@ -1309,7 +1344,7 @@ clean_go_cache_root() {
         # Go may already have removed part of the root, so say it stopped.
         echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (timed out)"
         note_activity
-        log_warning_to_file "$display_name timed out after ${MOLE_TIMEOUT_PKG_CLEANUP_SEC}s and was skipped: go clean $clean_flag $physical_root"
+        log_warning_to_file "$display_name timed out after ${clean_budget}s and was skipped: go clean $clean_flag $physical_root"
         return 0
     fi
     if mole_rc_signal "$command_status"; then

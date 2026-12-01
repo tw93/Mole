@@ -3866,6 +3866,101 @@ EOF
     rm -rf "$module_root" "$build_root"
 }
 
+@test "clean_dev_go sizes the go clean budget to the cache it measured" {
+    # A 2.86GB module cache needed 31.1s to reset on an Intel Mac, so the flat
+    # 20s budget stopped it halfway on every run. The budget now allows 30MB/s
+    # of the size the row measured first, never under the flat 20s; a dry run
+    # measures nothing and keeps 20s.
+    local module_root="$HOME/go-module-budget"
+    local build_root="$HOME/go-build-budget"
+    local trace="$HOME/go-clean-budget.trace"
+    mkdir -p "$module_root" "$build_root"
+
+    local mode
+    for mode in false true; do
+        rm -f "$trace"
+        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TEST_DRY_RUN="$mode" \
+            GO_MODULE_ROOT="$module_root" GO_BUILD_ROOT="$build_root" GO_TRACE="$trace" \
+            /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+DRY_RUN="$TEST_DRY_RUN"
+MOLE_CURRENT_COMMAND=clean
+go() { :; }
+run_with_timeout() {
+    local budget="$1"
+    shift
+    if [[ "$1" == "go" && "$2" == "env" ]]; then
+        if [[ "$3" == "GOMODCACHE" ]]; then
+            printf '%s\n' "$GO_MODULE_ROOT"
+        else
+            printf '%s\n' "$GO_BUILD_ROOT"
+        fi
+        return 0
+    fi
+    printf '%s %s\n' "$budget" "$*" >> "$GO_TRACE"
+}
+# 2,858,708KB is the module cache that took 31.1s; 4,096KB is a small build cache.
+_owner_cache_size_kb() {
+    case "$1" in
+        "$GO_MODULE_ROOT") printf '2858708\n' ;;
+        *) printf '4096\n' ;;
+    esac
+}
+is_path_whitelisted() { return 1; }
+should_protect_path() { return 1; }
+go_cache_process_state() { return 1; }
+note_activity() { :; }
+clean_dev_go
+EOF
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+        if [[ "$mode" == false ]]; then
+            grep -qFx "94 env GOFLAGS=-modcacherw GOMODCACHE=$module_root go clean -modcache" "$trace" || { cat "$trace"; return 1; }
+            grep -qFx "20 env GOFLAGS=-modcacherw GOCACHE=$build_root go clean -cache" "$trace" || { cat "$trace"; return 1; }
+        else
+            grep -qFx "20 env GOFLAGS=-modcacherw GOMODCACHE=$module_root go clean -n -modcache" "$trace" || { cat "$trace"; return 1; }
+            grep -qFx "20 env GOFLAGS=-modcacherw GOCACHE=$build_root go clean -n -cache" "$trace" || { cat "$trace"; return 1; }
+        fi
+    done
+    rm -f "$trace"
+    rm -rf "$module_root" "$build_root"
+}
+
+@test "owner cleanup budget keeps the flat floor for small, unmeasured and fractional cases" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+for size in "" abc 0 614400 614401 2858708 20971520; do
+    printf '%s=%s\n' "${size:-empty}" "$(_owner_clean_budget_sec "$size")"
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'empty=20\nabc=20\n0=20\n614400=20\n614401=21\n2858708=94\n20971520=300' ]] || { echo "$output"; return 1; }
+
+    # An overridden floor below one second still yields whole scaled seconds.
+    run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_TIMEOUT_PKG_CLEANUP_SEC=0.5 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+printf '%s %s\n' "$(_owner_clean_budget_sec "")" "$(_owner_clean_budget_sec 100)"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = "0.5 1" ] || { echo "$output"; return 1; }
+
+    # A malformed override never reaches shell arithmetic; a measured cache
+    # still gets its scaled seconds.
+    run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_TIMEOUT_PKG_CLEANUP_SEC=abc /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+printf '%s\n' "$(_owner_clean_budget_sec 100)"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = "1" ]
+}
+
 @test "clean_dev_go treats an errno-derived go clean exit as a failure, not an interrupt" {
     # An owner command can exit above 127 without a signal (npm's 243 is an
     # errno), which is an ordinary failure: only a status that names a signal
