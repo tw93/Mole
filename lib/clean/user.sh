@@ -3313,6 +3313,54 @@ jetbrains_stale_version_dirs() {
         '
 }
 
+# Where the system-wide JetBrains IDEs live; tests point it at a fixture.
+_JETBRAINS_SYSTEM_APP_ROOT="/Applications"
+
+# Print the data directory name (GoLand2025.2) of each JetBrains IDE installed
+# where IDEs and Toolbox put them: /Applications and ~/Applications, one
+# folder deep, and Toolbox 1.x's apps/<product>/ch-*/<build>/. Every IDE
+# writes it to Contents/Resources/product-info.json as dataDirectoryName, the
+# folder it uses under ~/Library/Caches/JetBrains. Fails when one cannot be
+# read, so an unreadable IDE is never taken for an absent one; a name that is
+# not <Product><YYYY.N> names no versioned folder and is skipped.
+jetbrains_installed_selectors() {
+    local toolbox_apps="$HOME/Library/Application Support/JetBrains/Toolbox/apps"
+    local app info selector rc
+    for app in "$_JETBRAINS_SYSTEM_APP_ROOT"/*.app "$_JETBRAINS_SYSTEM_APP_ROOT"/*/*.app \
+        "$HOME/Applications"/*.app "$HOME/Applications"/*/*.app \
+        "$toolbox_apps"/*/ch-*/*/*.app; do
+        info="$app/Contents/Resources/product-info.json"
+        [[ -f "$info" ]] || continue
+        rc=0
+        selector=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+            /usr/bin/plutil -extract dataDirectoryName raw -o - "$info" 2> /dev/null) || rc=$?
+        mole_rc_signal "$rc" && return "$rc"
+        [[ $rc -eq 0 ]] || return 1
+        [[ "$selector" =~ ^[A-Za-z][A-Za-z0-9]*[0-9]{4}\.[0-9]+$ ]] || continue
+        printf '%s\n' "$selector"
+    done
+    return 0
+}
+
+# List the versioned folders in a JetBrains cache root (GoLand2020.3) that no
+# installed IDE names: the caches of a removed IDE, or of the version before
+# an upgrade. Fails when the installed IDEs cannot all be read.
+jetbrains_unused_cache_dirs() {
+    local caches="$1" installed="" rc=0 dir name
+    [[ -d "$caches" && ! -L "$caches" ]] || return 0
+    installed=$(jetbrains_installed_selectors) || rc=$?
+    [[ $rc -eq 0 ]] || return "$rc"
+    for dir in "$caches"/*; do
+        [[ -d "$dir" && ! -L "$dir" ]] || continue
+        name="${dir##*/}"
+        [[ "$name" =~ ^[A-Za-z][A-Za-z0-9]*[0-9]{4}\.[0-9]+$ ]] || continue
+        # APFS ignores case, so a folder an IDE names in other case is its own.
+        grep -Fxiq -- "$name" <<< "$installed" && continue
+        printf '%s\n' "$name"
+    done
+    return 0
+}
+
 # A basic ("...", with only \" and \\ escapes) or literal ('...') TOML key, as
 # Codex writes `[projects."<path>"]`; anything else prints nothing.
 _mole_toml_quoted_key() {
@@ -4032,6 +4080,30 @@ _check_large_file_candidates_body() {
         }
     }
 
+    # One row for every JetBrains cache folder no installed IDE names, sized
+    # together and listed by name. A folder whose size cannot be read is left
+    # out of both. Returns nonzero only for a signal.
+    _report_large_unused_jetbrains_caches() {
+        local caches="$1" listing="" list_rc=0
+        listing=$(jetbrains_unused_cache_dirs "$caches") || list_rc=$?
+        mole_rc_signal "$list_rc" && return "$list_rc"
+        [[ $list_rc -eq 0 && -n "$listing" ]] || return 0
+        local name size_kb="" size_rc=0 total_kb=0
+        local -a names=()
+        while IFS= read -r name; do
+            [[ -n "$name" ]] || continue
+            size_rc=0
+            size_kb=$(_large_candidate_size_kb "$caches/$name") || size_rc=$?
+            [[ $size_rc -lt 128 ]] || return "$size_rc"
+            [[ $size_rc -eq 0 ]] || continue
+            total_kb=$((total_kb + size_kb))
+            names+=("$name")
+        done <<< "$listing"
+        [[ ${#names[@]} -gt 0 && $total_kb -ge $threshold_kb ]] || return 0
+        _report_large_review_row "Unused JetBrains caches" \
+            "$(bytes_to_human "$((total_kb * 1024))")" "$caches" "$(mole_join_names "${names[@]}")"
+    }
+
     # The du probes below (Mail, backups, package stores) take seconds in
     # total; keep loading feedback on screen between rows.
     start_section_spinner "Scanning large files..."
@@ -4258,6 +4330,18 @@ _check_large_file_candidates_body() {
         [[ -n "$jb_stale" ]] || continue
         _report_large_or_stop "JetBrains old version data" "$jetbrains_support/$jb_stale" || return $?
     done < <(jetbrains_stale_version_dirs "$jetbrains_support")
+
+    # Cache folders no installed IDE uses add up across IDEs and versions, so
+    # they share one row. The default whitelist keeps every JetBrains cache
+    # out of cleanup, since a live IDE re-indexes without it; this row only
+    # names the ones nothing reads. Unknown installed IDEs show no row.
+    local jb_unused_rc=0
+    _report_large_unused_jetbrains_caches "$HOME/Library/Caches/JetBrains" || jb_unused_rc=$?
+    if [[ $jb_unused_rc -ne 0 ]]; then
+        _mole_record_clean_cancellation "$jb_unused_rc"
+        stop_section_spinner
+        return "$jb_unused_rc"
+    fi
 
     _large_prefetch_worktree_wait
     report_agent_worktree_candidates "$_lp_worktree_listing"
