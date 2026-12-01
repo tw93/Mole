@@ -227,6 +227,7 @@ $filesToInclude = @(
     @{Source = "$projectRoot\go.mod"; Dest = "$tempBuildDir\go.mod"},
     @{Source = "$projectRoot\go.sum"; Dest = "$tempBuildDir\go.sum"},
     @{Source = "$projectRoot\VERSION"; Dest = "$tempBuildDir\VERSION"},
+    @{Source = "$projectRoot\appfiles.json"; Dest = "$tempBuildDir\appfiles.json"},
     @{Source = "$projectRoot\LICENSE"; Dest = "$tempBuildDir\LICENSE"},
     @{Source = "$projectRoot\README.md"; Dest = "$tempBuildDir\README.md"},
     @{Source = "$projectRoot\README_CN.md"; Dest = "$tempBuildDir\README_CN.md"},
