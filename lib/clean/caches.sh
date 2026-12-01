@@ -273,77 +273,85 @@ discover_project_cache_roots() {
     local -a seen_identities=()
     local root
 
-    for root in "${MOLE_PURGE_DEFAULT_SEARCH_PATHS[@]}"; do
-        [[ -d "$root" ]] && roots+=("$root")
-    done
-
+    # Match purge and the artifact hint: a nonempty explicit scope replaces
+    # default and auto-discovered roots, even when a listed root is offline.
+    local configured=false
     while IFS= read -r root; do
+        [[ -n "$root" ]] || continue
+        configured=true
         [[ -d "$root" ]] && roots+=("$root")
     done < <(mole_purge_read_paths_config "$HOME/.config/mole/purge_paths" 2> /dev/null)
 
-    local _indicator_tmp
-    _indicator_tmp=$(create_temp_file)
-    local -a _indicator_pids=()
-    local _max_jobs
-    _max_jobs=$(get_optimal_parallel_jobs scan)
-    if ! [[ "$_max_jobs" =~ ^[0-9]+$ ]] || [[ "$_max_jobs" -lt 1 ]]; then
-        _max_jobs=1
-    elif [[ "$_max_jobs" -gt 8 ]]; then
-        _max_jobs=8
-    fi
+    if [[ "$configured" == "false" ]]; then
+        for root in "${MOLE_PURGE_DEFAULT_SEARCH_PATHS[@]}"; do
+            [[ -d "$root" ]] && roots+=("$root")
+        done
 
-    local dir
-    local base
-    for dir in "$HOME"/*/; do
-        [[ -d "$dir" ]] || continue
-        dir="${dir%/}"
-        base="${dir##*/}"
+        local _indicator_tmp
+        _indicator_tmp=$(create_temp_file)
+        local -a _indicator_pids=()
+        local _max_jobs
+        _max_jobs=$(get_optimal_parallel_jobs scan)
+        if ! [[ "$_max_jobs" =~ ^[0-9]+$ ]] || [[ "$_max_jobs" -lt 1 ]]; then
+            _max_jobs=1
+        elif [[ "$_max_jobs" -gt 8 ]]; then
+            _max_jobs=8
+        fi
 
-        case "$base" in
-            .* | Library | Applications | Movies | Music | Pictures | Public)
-                continue
-                ;;
-        esac
+        local dir
+        local base
+        for dir in "$HOME"/*/; do
+            [[ -d "$dir" ]] || continue
+            dir="${dir%/}"
+            base="${dir##*/}"
 
-        (project_cache_has_indicators "$dir" 5 && echo "$dir" >> "$_indicator_tmp") < /dev/null &
-        _indicator_pids+=($!)
+            case "$base" in
+                .* | Library | Applications | Movies | Music | Pictures | Public)
+                    continue
+                    ;;
+            esac
 
-        if [[ ${#_indicator_pids[@]} -ge $_max_jobs ]]; then
-            local completed_pid="" indicator_slot wait_rc=0
-            mole_wait_for_any_worker completed_pid "${_indicator_pids[@]}" || wait_rc=$?
-            if [[ $wait_rc -ge 128 ]]; then
-                for _pid in "${_indicator_pids[@]}"; do
-                    kill "$_pid" 2> /dev/null || true
-                done
-                for _pid in "${_indicator_pids[@]}"; do
-                    wait "$_pid" 2> /dev/null || true
-                done
-                rm -f "$_indicator_tmp"
-                return "$wait_rc"
-            fi
-            for indicator_slot in "${!_indicator_pids[@]}"; do
-                if [[ "${_indicator_pids[$indicator_slot]}" == "$completed_pid" ]]; then
-                    unset '_indicator_pids[indicator_slot]'
-                    break
+            (project_cache_has_indicators "$dir" 5 && echo "$dir" >> "$_indicator_tmp") < /dev/null &
+            _indicator_pids+=($!)
+
+            if [[ ${#_indicator_pids[@]} -ge $_max_jobs ]]; then
+                local completed_pid="" indicator_slot wait_rc=0
+                mole_wait_for_any_worker completed_pid "${_indicator_pids[@]}" || wait_rc=$?
+                if [[ $wait_rc -ge 128 ]]; then
+                    for _pid in "${_indicator_pids[@]}"; do
+                        kill "$_pid" 2> /dev/null || true
+                    done
+                    for _pid in "${_indicator_pids[@]}"; do
+                        wait "$_pid" 2> /dev/null || true
+                    done
+                    rm -f "$_indicator_tmp"
+                    return "$wait_rc"
                 fi
+                for indicator_slot in "${!_indicator_pids[@]}"; do
+                    if [[ "${_indicator_pids[$indicator_slot]}" == "$completed_pid" ]]; then
+                        unset '_indicator_pids[indicator_slot]'
+                        break
+                    fi
+                done
+            fi
+        done
+        # bash 3.2 under nounset treats "${arr[@]}" on an empty array as unbound, and
+        # the loop above leaves the array empty whenever $HOME has no scannable
+        # project dir (every test home, and any real home whose top level is all
+        # Library/Applications/dot dirs).
+        if [[ ${#_indicator_pids[@]} -gt 0 ]]; then
+            for _pid in "${_indicator_pids[@]}"; do
+                wait "$_pid" 2> /dev/null || true
             done
         fi
-    done
-    # bash 3.2 under nounset treats "${arr[@]}" on an empty array as unbound, and
-    # the loop above leaves the array empty whenever $HOME has no scannable
-    # project dir (every test home, and any real home whose top level is all
-    # Library/Applications/dot dirs).
-    if [[ ${#_indicator_pids[@]} -gt 0 ]]; then
-        for _pid in "${_indicator_pids[@]}"; do
-            wait "$_pid" 2> /dev/null || true
-        done
-    fi
 
-    local _found_dir
-    while IFS= read -r _found_dir; do
-        [[ -n "$_found_dir" ]] && roots+=("$_found_dir")
-    done < "$_indicator_tmp"
-    rm -f "$_indicator_tmp"
+        local _found_dir
+        while IFS= read -r _found_dir; do
+            [[ -n "$_found_dir" ]] && roots+=("$_found_dir")
+        done < "$_indicator_tmp"
+        rm -f "$_indicator_tmp"
+
+    fi
 
     [[ ${#roots[@]} -eq 0 ]] && return 0
 
@@ -421,18 +429,9 @@ project_cache_root_is_walkable() {
         -type d -print -quit < /dev/null > /dev/null 2>&1
 }
 
-# Scan a project root for supported build caches while pruning heavy subtrees.
-scan_project_cache_root() {
-    local root="$1"
-    local output_file="$2"
-    local scan_timeout="${MOLE_PROJECT_CACHE_SCAN_TIMEOUT:-6}"
-    if [[ ! "$scan_timeout" =~ ^[0-9]+(\.[0-9]+)?$ || "$scan_timeout" =~ ^0+(\.0+)?$ ]]; then
-        scan_timeout=6
-    fi
-    [[ -d "$root" ]] || return 0
-    : > "$output_file"
-
-    # Build outputs and package stores (target, .build, .gradle, Index.noindex,
+# Sets the caller's prune_expr array for both the root walk and unit discovery.
+_project_cache_prune_expression() {
+    # Build outputs and package stores (target, dist, .build, .gradle, Index.noindex,
     # _cacache) never hold a project cache worth cleaning, but on a typical
     # projects folder they can be half of the directories walked, enough to push
     # the scan past its timeout on a busy disk and skip the whole root. Leave
@@ -445,18 +444,45 @@ scan_project_cache_root() {
     mole_find_knows_dataless || dataless_rc=$?
     mole_rc_signal "$dataless_rc" && return "$dataless_rc"
     [[ $dataless_rc -ne 0 ]] || dataless_test=(-flags +dataless)
+    prune_expr=(
+        "(" -name "Library" -o -name ".Trash" -o -name "node_modules" -o -name ".tmp" -o -name ".git" -o -name ".svn" -o -name ".hg" -o -name ".venv" -o -name "venv" -o -name ".pnpm-store" -o -name ".fvm" -o -name "DerivedData" -o -name "Pods" -o -name "miniconda3" -o -name "anaconda3" -o -name "miniforge3" -o -name "mambaforge" -o -name "site-packages" -o -name "target" -o -name "dist" -o -name ".build" -o -name ".build-*" -o -name ".gradle" -o -name "Index.noindex" -o -name "_cacache" -o "${dataless_test[@]}" ")"
+    )
+}
+
+# Scan a project root for supported build caches while pruning heavy subtrees.
+scan_project_cache_root() {
+    local root="$1"
+    local output_file="$2"
+    local walk_path="${3:-$root}"
+    local parent_deadline="${4:-}"
+    local max_depth=9
+    if [[ "$walk_path" != "$root" ]]; then
+        max_depth=8
+    fi
+    local scan_timeout="${MOLE_PROJECT_CACHE_SCAN_TIMEOUT:-6}"
+    if [[ ! "$scan_timeout" =~ ^[0-9]+(\.[0-9]+)?$ || "$scan_timeout" =~ ^0+(\.0+)?$ ]]; then
+        scan_timeout=6
+    fi
+    : > "$output_file"
+    [[ -d "$walk_path" ]] || return 0
+
+    local -a prune_expr=()
+    _project_cache_prune_expression || return $?
     local -a find_args=(
-        "$FIND_BSD" -P "$root" -maxdepth 9 -mount
-        "(" -name "Library" -o -name ".Trash" -o -name "node_modules" -o -name ".tmp" -o -name ".git" -o -name ".svn" -o -name ".hg" -o -name ".venv" -o -name "venv" -o -name ".pnpm-store" -o -name ".fvm" -o -name "DerivedData" -o -name "Pods" -o -name "miniconda3" -o -name "anaconda3" -o -name "miniforge3" -o -name "mambaforge" -o -name "site-packages" -o -name "target" -o -name ".build" -o -name ".build-*" -o -name ".gradle" -o -name "Index.noindex" -o -name "_cacache" -o "${dataless_test[@]}" ")"
-        -prune -o
-        -type d
+        "$FIND_BSD" -P "$walk_path" -maxdepth "$max_depth" -mount
+        -type d "("
+        "${prune_expr[@]}" -prune -o
         "(" -name ".next" -o -name "__pycache__" -o -name ".dart_tool" ")"
-        -print
+        -print -prune
+        ")"
     )
 
     local scan_budget
     scan_budget=$(mole_purge_timeout_budget_seconds "$scan_timeout" 6)
     local scan_deadline=$((SECONDS + scan_budget))
+    if [[ -n "$parent_deadline" && "$parent_deadline" -lt "$scan_deadline" ]]; then
+        scan_deadline="$parent_deadline"
+    fi
     local stage_timeout=""
     local status=0
     local scan_file
@@ -474,9 +500,9 @@ scan_project_cache_root() {
     if [[ $status -ne 0 ]]; then
         rm -f "$scan_file" "$processed_file" # SAFE: exact scratch files created by create_temp_file above
         if mole_rc_timeout "$status"; then
-            debug_log "Project cache scan timed out: $root"
+            debug_log "Project cache scan timed out: $walk_path"
         else
-            debug_log "Project cache scan failed (${status}): $root"
+            debug_log "Project cache scan failed (${status}): $walk_path"
         fi
         return "$status"
     fi
@@ -496,9 +522,9 @@ scan_project_cache_root() {
     if [[ $status -ne 0 ]]; then
         rm -f "$processed_file" # SAFE: exact scratch file created by create_temp_file above
         if mole_rc_timeout "$status"; then
-            debug_log "Project cache post-processing timed out: $root"
+            debug_log "Project cache post-processing timed out: $walk_path"
         else
-            debug_log "Project cache post-processing failed (${status}): $root"
+            debug_log "Project cache post-processing failed (${status}): $walk_path"
         fi
         return "$status"
     fi
@@ -508,6 +534,94 @@ scan_project_cache_root() {
     fi
 
     return 0
+}
+
+# Retry a timed-out local walk as direct children under one shared deadline.
+# A partial result contains only units whose walk and classification finished.
+scan_project_cache_root_with_fallback() {
+    local root="$1" output_file="$2"
+    local deadline=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))
+    local rc=0
+    scan_project_cache_root "$root" "$output_file" || rc=$?
+    mole_rc_timeout "$rc" || return "$rc"
+    # A subsecond caller budget is an explicit fast scan. Another timeout's
+    # termination grace can exceed that caller's entire budget several times.
+    [[ ! "${MOLE_PROJECT_CACHE_SCAN_TIMEOUT:-}" =~ ^0+\.[0-9]*[1-9][0-9]*$ ]] || return "$rc"
+    [[ "$root" != "$HOME/Library/CloudStorage" && "$root" != "$HOME/Library/CloudStorage/"* ]] || return "$rc"
+
+    local budget
+    budget=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline") || return "$rc"
+    local -a prune_expr=()
+    _project_cache_prune_expression || return $?
+    local children child_matches
+    children=$(create_temp_file) || return "$rc"
+    child_matches=$(create_temp_file) || {
+        rm -f "$children" # SAFE: exact scratch file created above
+        return "$rc"
+    }
+    local list_rc=0
+    run_with_timeout "$budget" "$FIND_BSD" -P "$root" -mindepth 1 -maxdepth 1 -mount "${prune_expr[@]}" -prune -o -type d -print0 > "$children" 2> /dev/null || list_rc=$?
+
+    local result="$rc"
+    if [[ "$list_rc" -eq 0 && -s "$children" ]]; then
+        local root_dev child_dev
+        root_dev=$("$STAT_BSD" -f '%d' "$root" 2> /dev/null) || root_dev=""
+        if [[ -n "$root_dev" ]]; then
+            local completed_units=0 incomplete_units=0 abort_rc=0
+            local child
+            while IFS= read -r -d '' child; do
+                if [[ "$SECONDS" -ge "$deadline" ]]; then
+                    debug_log "Project cache retry budget exhausted at: $child"
+                    incomplete_units=$((incomplete_units + 1))
+                    break
+                fi
+                if [[ -L "$child" || "$child" == *[$'\t\n\r']* ]]; then
+                    incomplete_units=$((incomplete_units + 1))
+                    debug_log "Project cache retry kept an unsafe scan unit under: $root"
+                    continue
+                fi
+                child_dev=$("$STAT_BSD" -f '%d' "$child" 2> /dev/null) || child_dev=""
+                if [[ -z "$child_dev" ]]; then
+                    incomplete_units=$((incomplete_units + 1))
+                    debug_log "Project cache retry could not inspect: $child"
+                    continue
+                fi
+                if [[ "$child_dev" != "$root_dev" ]]; then
+                    incomplete_units=$((incomplete_units + 1))
+                    continue
+                fi
+
+                local unit_rc=0
+                scan_project_cache_root "$root" "$child_matches" "$child" "$deadline" || unit_rc=$?
+                if mole_rc_signal "$unit_rc"; then
+                    abort_rc="$unit_rc"
+                    break
+                fi
+                if [[ "$unit_rc" -ne 0 ]]; then
+                    incomplete_units=$((incomplete_units + 1))
+                elif ! cat "$child_matches" >> "$output_file"; then
+                    abort_rc=1
+                    break
+                else
+                    completed_units=$((completed_units + 1))
+                fi
+            done < "$children"
+            if [[ $abort_rc -ne 0 ]]; then
+                result="$abort_rc"
+            elif [[ $completed_units -eq 0 ]]; then
+                result="$rc"
+            elif [[ $incomplete_units -gt 0 ]]; then
+                result=75
+            else
+                result=0
+            fi
+        fi
+    elif mole_rc_signal "$list_rc"; then
+        result="$list_rc"
+    fi
+    rm -f "$children" "$child_matches" # SAFE: exact scratch files created above
+    debug_log "Project cache split retry finished (status $result): $root"
+    return "$result"
 }
 
 project_cache_group_root() {
@@ -1358,7 +1472,7 @@ scan_project_cache_roots() {
         fi
         root_matches_files+=("$root_matches_file")
         [[ $scan_interrupt_status -ge 128 ]] && break
-        scan_project_cache_root "$root" "$root_matches_file" < /dev/null &
+        scan_project_cache_root_with_fallback "$root" "$root_matches_file" < /dev/null &
         local scan_root_index=$((${#root_matches_files[@]} - 1))
         scan_pids[scan_root_index]="$!"
         # A signal can arrive after launch but before the PID is registered.
@@ -1422,10 +1536,13 @@ collect_project_cache_scans() {
         fi
     done
 
+    local partial_scan_count=0
     for ((scan_index = 0; scan_index < ${#root_matches_files[@]}; scan_index++)); do
         root_matches_file="${root_matches_files[$scan_index]}"
         local scan_rc="${scan_statuses[$scan_index]:-1}"
-        if [[ $scan_rc -ne 0 ]]; then
+        if [[ $scan_rc -eq 75 ]]; then
+            partial_scan_count=$((partial_scan_count + 1))
+        elif [[ $scan_rc -ne 0 ]]; then
             failed_scan_count=$((failed_scan_count + 1))
             rm -f "$root_matches_file"
             continue
@@ -1442,6 +1559,14 @@ collect_project_cache_scans() {
             return "$process_rc"
         fi
     done
+
+    if [[ $partial_scan_count -gt 0 ]]; then
+        stop_section_spinner
+        echo -e "  ${GRAY}${ICON_WARNING}${NC} Project caches · partial coverage in $(mole_count_label "$partial_scan_count" "root scan")"
+        if declare -f note_activity > /dev/null 2>&1; then
+            note_activity
+        fi
+    fi
 
     if [[ $failed_scan_count -gt 0 ]]; then
         stop_section_spinner

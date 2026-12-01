@@ -2433,7 +2433,7 @@ EOF
 
 @test "scan_project_cache_root prunes build outputs and package stores" {
     local name
-    for name in target .build .build-worktree .gradle Index.noindex _cacache; do
+    for name in target dist .build .build-worktree .gradle Index.noindex _cacache; do
         mkdir -p "$HOME/Projects/app/$name/sub/__pycache__"
         touch "$HOME/Projects/app/$name/sub/__pycache__/mod.pyc"
     done
@@ -2454,7 +2454,7 @@ cat "$output_file"
 EOF
     [ "$status" -eq 0 ]
     [[ "$output" == *"app/__pycache__"* ]] || return 1
-    for name in target .build .build-worktree .gradle Index.noindex _cacache; do
+    for name in target dist .build .build-worktree .gradle Index.noindex _cacache; do
         [[ "$output" != *"/$name/"* ]] || return 1
     done
 
@@ -2507,4 +2507,72 @@ EOF
     [[ "$output" == *"$root/app/.next"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"HINT_RC=0"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"$root/other"* ]] || { echo "$output"; return 1; }
+}
+
+@test "project cache discovery respects configured scope over default and automatic roots" {
+    mkdir -p "$HOME/.config/mole" "$HOME/Code/demo" "$HOME/Documents/demo" "$HOME/Library/CloudStorage/demo" "$HOME/selected root"
+    touch "$HOME/Code/demo/pyproject.toml" "$HOME/Documents/demo/pyproject.toml"
+    printf '%s\n' "$HOME/selected root" "$HOME/offline" > "$HOME/.config/mole/purge_paths"
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+discover_project_cache_roots
+BASH
+    [ "$status" -eq 0 ]
+    [ "$output" = "$HOME/selected root" ]
+}
+
+@test "a timed-out project cache root keeps completed sibling units and reports partial coverage" {
+    mkdir -p "$HOME/Projects/good/__pycache__" "$HOME/Projects/slow/__pycache__" "$HOME/Projects/node_modules/pkg/__pycache__"
+    touch "$HOME/Projects/good/pyproject.toml" "$HOME/Projects/good/__pycache__/good.pyc"
+    touch "$HOME/Projects/slow/__pycache__/slow.pyc" "$HOME/Projects/node_modules/pkg/__pycache__/ignored.pyc"
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+discover_project_cache_roots() { printf '%s\n' "$HOME/Projects"; }
+run_with_timeout() {
+    shift
+    case "$*" in
+        *" -maxdepth 9 -mount "*) printf '%s\n' "$HOME/Projects/slow/__pycache__"; return 124 ;;
+        *"/slow -maxdepth 8 -mount "*) printf '%s\n' "$HOME/Projects/slow/__pycache__"; return 124 ;;
+    esac
+    "$@"
+}
+process_project_cache_matches() { cat "$1"; }
+clean_project_caches
+BASH
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"$HOME/Projects/good/__pycache__"* ]] || return 1
+    [[ "$output" != *"$HOME/Projects/slow/__pycache__"* ]] || return 1
+    [[ "$output" != *"node_modules"* ]] || return 1
+    [[ "$output" == *"Project caches · partial coverage in 1 root scan"* ]]
+}
+
+@test "a timed-out project cache root keeps timeout status when no child unit completes" {
+    mkdir -p "$HOME/Projects/foreign/__pycache__"
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+run_with_timeout() {
+    shift
+    case "$*" in
+        *" -maxdepth 9 -mount "*) return 124 ;;
+    esac
+    "$@"
+}
+STAT_BSD=fake_stat
+fake_stat() {
+    if [[ "$3" == "$HOME/Projects" ]]; then
+        printf '100\n'
+    else
+        printf '200\n'
+    fi
+}
+out_file="$HOME/matches"
+rc=0
+scan_project_cache_root_with_fallback "$HOME/Projects" "$out_file" || rc=$?
+printf 'rc=%s\n' "$rc"
+BASH
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"rc=124"* ]] || { echo "$output"; return 1; }
 }

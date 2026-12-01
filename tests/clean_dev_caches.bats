@@ -599,6 +599,7 @@ EOF
     mkdir -p "$HOME/bin"
     cat > "$HOME/bin/pnpm" <<'SCRIPT'
 #!/bin/bash
+[[ "${COREPACK_ENABLE_NETWORK:-}" == 0 ]] || exit 44
 case "${1:-}" in
     --version) echo "11.0.0"; exit 0 ;;
     store)

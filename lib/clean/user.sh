@@ -3691,6 +3691,23 @@ docker_df_review_segment() {
 # instead of adding up; rows still print one by one in their usual order.
 # The report takes a row's result from here when it was queued and measures
 # inline otherwise, so a row missing from this list is only slower.
+# Include old generations alongside the owner-resolved store. The Library
+# default can exist without any installed binary resolving to it.
+_mole_pnpm_review_paths() {
+    local path identity
+    local -a seen=()
+    for path in "$HOME/Library/pnpm/store" "${_MOLE_PNPM_STORE_PATHS[@]+"${_MOLE_PNPM_STORE_PATHS[@]}"}"; do
+        [[ "${path##*/}" =~ ^v[0-9]+$ ]] && path="${path%/*}"
+        [[ "$path" != "/" && -d "$path" && ! -L "$path" ]] || continue
+        identity=$(mole_path_identity "$path")
+        if [[ ${#seen[@]} -gt 0 ]] && mole_identity_in_list "$identity" "${seen[@]}"; then
+            continue
+        fi
+        seen+=("$identity")
+        printf '%s\n' "$path"
+    done
+}
+
 _large_prefetch_queue_rows() {
     local android_avd_root="$HOME/.android/avd"
     [[ "${ANDROID_AVD_HOME:-}" == /* ]] && android_avd_root="$ANDROID_AVD_HOME"
@@ -3729,7 +3746,6 @@ _large_prefetch_queue_rows() {
         "$HOME/.ivy2/cache" \
         "$HOME/.nuget/packages" \
         "$deno_module_cache" \
-        "$HOME/Library/pnpm/store" \
         "$HOME/.conda/pkgs" \
         "$HOME/anaconda3/pkgs" \
         "$HOME/.gradle/caches" \
@@ -3741,6 +3757,7 @@ _large_prefetch_queue_rows() {
         [[ -d "$path" && ! -L "$path" ]] || continue
         printf '%s\n' "$path"
     done
+    _mole_pnpm_review_paths
 }
 
 # Measure the queued rows before the report runs, at most four at a time,
@@ -4245,7 +4262,10 @@ _check_large_file_candidates_body() {
     if deno_module_cache=$(mole_deno_cache_root 2> /dev/null); then
         _report_large_or_stop "Deno module cache" "$deno_module_cache" || return $?
     fi
-    _report_large_or_stop "pnpm store" "$HOME/Library/pnpm/store" "" stores || return $?
+    local pnpm_store
+    while IFS= read -r pnpm_store; do
+        _report_large_or_stop "pnpm store" "$pnpm_store" "" stores || return $?
+    done < <(_mole_pnpm_review_paths)
     _report_large_or_stop "Conda packages" "$HOME/.conda/pkgs" || return $?
     _report_large_or_stop "Anaconda packages" "$HOME/anaconda3/pkgs" || return $?
     # ~/.gradle/caches holds modules-2, the dependency store builds resolve

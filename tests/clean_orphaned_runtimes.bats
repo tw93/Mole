@@ -17,7 +17,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 _MOLE_SIMCTL_RESOLUTION_STATUS=ready
-_MOLE_SIMCTL_DEVELOPER_DIR=/fake
+_MOLE_SIMCTL_DEVELOPER_DIR="/fake Xcode"
 note_activity() { :; }
 run_with_timeout() {
     shift
@@ -77,9 +77,33 @@ DEVICES='{
     [[ "$output" == *"Orphaned simulator runtime"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"iOS 18.4 (22E238)"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"8.80GB"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"xcrun simctl runtime delete 70DF9A83-C8CF-458E-B463-356D557B8D2D"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"remove with "*"xcrun simctl runtime delete 70DF9A83-C8CF-458E-B463-356D557B8D2D"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"DEVELOPER_DIR="* ]] || { echo "$output"; return 1; }
     # The in-use runtime must never appear.
     [[ "$output" != *"26.5"* ]] || { echo "$output"; return 1; }
+}
+
+@test "prefixes DEVELOPER_DIR when Xcode was discovered outside xcode-select" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" RT_OUT="$RUNTIMES" DEV_OUT="$DEVICES" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+_MOLE_SIMCTL_RESOLUTION_STATUS=ready
+_MOLE_SIMCTL_DEVELOPER_DIR="/fake Xcode"
+_MOLE_SIMCTL_NEEDS_DEVELOPER_DIR=true
+note_activity() { :; }
+run_with_timeout() {
+    shift
+    case "$*" in
+        *"runtime list"*) printf '%s\n' "$RT_OUT" ;;
+        *"list devices"*) printf '%s\n' "$DEV_OUT" ;;
+    esac
+}
+check_orphaned_simulator_runtimes
+EOF
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"env DEVELOPER_DIR=/fake\\ Xcode xcrun simctl runtime delete 70DF9A83-C8CF-458E-B463-356D557B8D2D"* ]] || { echo "$output"; return 1; }
 }
 
 @test "a point-release image whose devices exist is never called orphaned (#1505)" {
