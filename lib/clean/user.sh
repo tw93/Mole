@@ -3318,11 +3318,14 @@ _JETBRAINS_SYSTEM_APP_ROOT="/Applications"
 
 # Print the data directory name (GoLand2025.2) of each JetBrains IDE installed
 # where IDEs and Toolbox put them: /Applications and ~/Applications, one
-# folder deep, and Toolbox 1.x's apps/<product>/ch-*/<build>/. Every IDE
-# writes it to Contents/Resources/product-info.json as dataDirectoryName, the
-# folder it uses under ~/Library/Caches/JetBrains. Fails when one cannot be
-# read, so an unreadable IDE is never taken for an absent one; a name that is
-# not <Product><YYYY.N> names no versioned folder and is skipped.
+# folder deep, and Toolbox 1.x's apps/<product>/ch-*/<build>/. Every current
+# IDE writes it to Contents/Resources/product-info.json as dataDirectoryName,
+# the folder it uses under ~/Library/Caches/JetBrains. An IDE without that
+# file (Contents/bin/idea.properties marks one) names it in Info.plist as
+# JVMOptions.Properties["idea.paths.selector"], as IDEs before 2020 did.
+# Fails when one cannot be read, so an unreadable IDE is never taken for an
+# absent one; a name that is not <Product><YYYY.N> names no versioned folder
+# and is skipped.
 jetbrains_installed_selectors() {
     local toolbox_apps="$HOME/Library/Application Support/JetBrains/Toolbox/apps"
     local app info selector rc
@@ -3330,10 +3333,16 @@ jetbrains_installed_selectors() {
         "$HOME/Applications"/*.app "$HOME/Applications"/*/*.app \
         "$toolbox_apps"/*/ch-*/*/*.app; do
         info="$app/Contents/Resources/product-info.json"
-        [[ -f "$info" ]] || continue
         rc=0
-        selector=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
-            /usr/bin/plutil -extract dataDirectoryName raw -o - "$info" 2> /dev/null) || rc=$?
+        if [[ -f "$info" ]]; then
+            selector=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+                /usr/bin/plutil -extract dataDirectoryName raw -o - "$info" 2> /dev/null) || rc=$?
+        elif [[ -f "$app/Contents/bin/idea.properties" ]]; then
+            selector=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/libexec/PlistBuddy \
+                -c 'Print :JVMOptions:Properties:idea.paths.selector' "$app/Contents/Info.plist" 2> /dev/null) || rc=$?
+        else
+            continue
+        fi
         mole_rc_signal "$rc" && return "$rc"
         [[ $rc -eq 0 ]] || return 1
         [[ "$selector" =~ ^[A-Za-z][A-Za-z0-9]*[0-9]{4}\.[0-9]+$ ]] || continue

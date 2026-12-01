@@ -3417,6 +3417,7 @@ clean_dev_haskell() { :; }
 clean_dev_ocaml() { :; }
 clean_code_editors() { :; }
 clean_dev_jetbrains_toolbox() { :; }
+clean_dev_jetbrains_legacy_plugins() { echo "LEGACY_PLUGINS_STEP"; }
 clean_xcode_tools() { :; }
 safe_clean() { :; }
 debug_log() { :; }
@@ -3425,6 +3426,7 @@ EOF
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"npm"* ]] || return 1
+    [[ "$output" == *"LEGACY_PLUGINS_STEP"* ]] || return 1
     [[ "$output" == *"mise"* ]] || return 1
     [[ "$output" == *"brew"* ]] || return 1
     [[ "$output" == *"brew-logs"* ]]
