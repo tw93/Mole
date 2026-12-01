@@ -3650,7 +3650,7 @@ _mole_pnpm_review_paths() {
     local -a seen=()
     for path in "$HOME/Library/pnpm/store" "${_MOLE_PNPM_STORE_PATHS[@]+"${_MOLE_PNPM_STORE_PATHS[@]}"}"; do
         [[ "${path##*/}" =~ ^v[0-9]+$ ]] && path="${path%/*}"
-        [[ "$path" != "/" && -d "$path" ]] || continue
+        [[ "$path" != "/" && -d "$path" && ! -L "$path" ]] || continue
         identity=$(mole_path_identity "$path")
         if [[ ${#seen[@]} -gt 0 ]] && mole_identity_in_list "$identity" "${seen[@]}"; then
             continue

@@ -567,40 +567,54 @@ scan_project_cache_root_with_fallback() {
         local root_dev child_dev
         root_dev=$("$STAT_BSD" -f '%d' "$root" 2> /dev/null) || root_dev=""
         if [[ -n "$root_dev" ]]; then
-            result=0
+            local completed_units=0 incomplete_units=0 abort_rc=0
             local child
             while IFS= read -r -d '' child; do
                 if [[ "$SECONDS" -ge "$deadline" ]]; then
                     debug_log "Project cache retry budget exhausted at: $child"
-                    result=75
+                    incomplete_units=$((incomplete_units + 1))
                     break
                 fi
                 if [[ -L "$child" || "$child" == *[$'\t\n\r']* ]]; then
-                    result=75
+                    incomplete_units=$((incomplete_units + 1))
                     debug_log "Project cache retry kept an unsafe scan unit under: $root"
                     continue
                 fi
                 child_dev=$("$STAT_BSD" -f '%d' "$child" 2> /dev/null) || child_dev=""
                 if [[ -z "$child_dev" ]]; then
-                    result=75
+                    incomplete_units=$((incomplete_units + 1))
                     debug_log "Project cache retry could not inspect: $child"
                     continue
                 fi
-                [[ "$child_dev" == "$root_dev" ]] || continue
+                if [[ "$child_dev" != "$root_dev" ]]; then
+                    incomplete_units=$((incomplete_units + 1))
+                    continue
+                fi
 
                 local unit_rc=0
                 scan_project_cache_root "$root" "$child_matches" "$child" "$deadline" || unit_rc=$?
                 if mole_rc_signal "$unit_rc"; then
-                    result="$unit_rc"
+                    abort_rc="$unit_rc"
                     break
                 fi
                 if [[ "$unit_rc" -ne 0 ]]; then
-                    result=75
+                    incomplete_units=$((incomplete_units + 1))
                 elif ! cat "$child_matches" >> "$output_file"; then
-                    result=1
+                    abort_rc=1
                     break
+                else
+                    completed_units=$((completed_units + 1))
                 fi
             done < "$children"
+            if [[ $abort_rc -ne 0 ]]; then
+                result="$abort_rc"
+            elif [[ $completed_units -eq 0 ]]; then
+                result="$rc"
+            elif [[ $incomplete_units -gt 0 ]]; then
+                result=75
+            else
+                result=0
+            fi
         fi
     elif mole_rc_signal "$list_rc"; then
         result="$list_rc"

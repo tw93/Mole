@@ -2547,3 +2547,32 @@ BASH
     [[ "$output" != *"node_modules"* ]] || return 1
     [[ "$output" == *"Project caches · partial coverage in 1 root scan"* ]]
 }
+
+@test "a timed-out project cache root keeps timeout status when no child unit completes" {
+    mkdir -p "$HOME/Projects/foreign/__pycache__"
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+run_with_timeout() {
+    shift
+    case "$*" in
+        *" -maxdepth 9 -mount "*) return 124 ;;
+    esac
+    "$@"
+}
+STAT_BSD=fake_stat
+fake_stat() {
+    if [[ "$3" == "$HOME/Projects" ]]; then
+        printf '100\n'
+    else
+        printf '200\n'
+    fi
+}
+out_file="$HOME/matches"
+rc=0
+scan_project_cache_root_with_fallback "$HOME/Projects" "$out_file" || rc=$?
+printf 'rc=%s\n' "$rc"
+BASH
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"rc=124"* ]] || { echo "$output"; return 1; }
+}
