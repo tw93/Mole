@@ -48,6 +48,41 @@ setup() {
 	[[ "$output" == *"DRY RUN MODE"* ]]
 }
 
+@test "installer dry-run without a terminal lists the installers instead of drawing the menu" {
+	printf 'dmg' > "$HOME/Downloads/Foo-1.2.dmg"
+	printf 'pkg' > "$HOME/Downloads/bar.pkg"
+
+	run env HOME="$HOME" TERM="xterm-256color" "$PROJECT_ROOT/bin/installer.sh" --dry-run < /dev/null
+
+	[ "$status" -eq 0 ] || return 1
+	[[ "$output" == *"Foo-1.2.dmg"* ]] || return 1
+	[[ "$output" == *"bar.pkg"* ]] || return 1
+	[[ "$output" != *"Select Installers"* ]] || return 1
+	[[ "$output" != *$'\033[2K'* ]] || return 1
+	[[ -f "$HOME/Downloads/Foo-1.2.dmg" && -f "$HOME/Downloads/bar.pkg" ]]
+}
+
+@test "installer without a terminal lists, asks for a terminal and removes nothing" {
+	printf 'dmg' > "$HOME/Downloads/Foo-1.2.dmg"
+
+	run env HOME="$HOME" TERM="xterm-256color" "$PROJECT_ROOT/bin/installer.sh" < /dev/null
+
+	[ "$status" -eq 0 ] || return 1
+	[[ "$output" == *"Foo-1.2.dmg"* ]] || return 1
+	[[ "$output" == *"Run mo installer in a terminal to choose files."* ]] || return 1
+	[[ "$output" != *"Select Installers"* ]] || return 1
+	[[ -f "$HOME/Downloads/Foo-1.2.dmg" ]]
+}
+
+@test "installer without a terminal reports an empty scan once" {
+	run env HOME="$HOME" TERM="xterm-256color" "$PROJECT_ROOT/bin/installer.sh" --dry-run < /dev/null
+
+	[ "$status" -eq 0 ] || return 1
+	local empty_lines
+	empty_lines=$(grep -c "No installer files to clean" <<< "$output" || true)
+	[ "$empty_lines" -eq 1 ]
+}
+
 # Test scan_installers_in_path function directly
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
