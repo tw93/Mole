@@ -5614,6 +5614,207 @@ EOF
     [[ "$output" == *CONDA_ROOT_GUARD_OK* ]] || return 1
 }
 
+@test "micromamba owner cleanup validates every package cache root it reports" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+run_with_timeout() { shift; "$@"; }
+note_activity() { :; }
+micromamba_process_state() { return 1; }
+base="$HOME/mamba-roots"
+mkdir -p "$base/bin" "$base/first-cache" "$base/kept"
+ln -s "$base/kept" "$base/alias"
+export MAMBA_EXE="$base/bin/micromamba" MAMBA_TEST_BASE="$base"
+cat > "$MAMBA_EXE" <<'STUB'
+#!/bin/bash
+b="$MAMBA_TEST_BASE"
+case "$*" in
+    'info --json')
+        case "$PROBE_MODE" in
+            failed) exit 1 ;;
+            timeout) exit 124 ;;
+            signal) exit 130 ;;
+            malformed) echo '{' ;;
+            missing) echo '{}' ;;
+            empty) echo '{"package cache":[]}' ;;
+            itemtype) printf '{"package cache":["%s/first-cache",1]}\n' "$b" ;;
+            newline) printf '{"package cache":["%s/first-cache\\n"]}\n' "$b" ;;
+            wrongtype) printf '{"package cache":"%s/first-cache"}\n' "$b" ;;
+            relative) printf '{"package cache":["%s/first-cache","relative"]}\n' "$b" ;;
+            absent) printf '{"package cache":["%s/never-made","%s/also-never"]}\n' "$b" "$b" ;;
+            linked) printf '{"package cache":["%s/first-cache","%s/alias"]}\n' "$b" "$b" ;;
+            state) printf '{"package cache":["%s/first-cache","%s/.prometheus/data"]}\n' "$b" "$HOME" ;;
+            single) printf '{"package cache":["%s/first-cache"]}\n' "$b" ;;
+            *) printf '{"micromamba version":"2.9.0","package cache":["%s/never-made","%s/first-cache"]}\n' "$b" "$b" ;;
+        esac ;;
+    'clean --yes --index-cache --tarballs') echo owner >> "$b/owner.trace" ;;
+    *) echo "unexpected: $*" >> "$b/owner.trace" ;;
+esac
+STUB
+chmod +x "$MAMBA_EXE"
+for DRY_RUN in false true; do
+    for PROBE_MODE in protected child linked state failed timeout signal malformed missing empty itemtype newline wrongtype relative absent single known; do
+        export PROBE_MODE
+        WHITELIST_PATTERNS=()
+        # The listed cache that does not exist yet is protected here: the
+        # command would still clean (and create) it.
+        [[ "$PROBE_MODE" != protected ]] || WHITELIST_PATTERNS=("$base/never-made")
+        [[ "$PROBE_MODE" != child ]] || WHITELIST_PATTERNS=("$base/first-cache/keep")
+        [[ "$PROBE_MODE" != linked ]] || WHITELIST_PATTERNS=("$base/kept")
+        : > "$base/owner.trace"
+        rc=0
+        out=$(clean_micromamba_caches) || rc=$?
+        if [[ "$PROBE_MODE" == protected ]]; then
+            if [[ "$DRY_RUN" == true ]]; then
+                [[ "$out" == *"micromamba index/tarball caches · would skip (whitelist)"* ]] || { echo "ROW:$out"; exit 1; }
+            else
+                [[ "$out" == *"micromamba index/tarball caches · skipped (whitelist)"* ]] || { echo "ROW:$out"; exit 1; }
+            fi
+        fi
+        if [[ "$PROBE_MODE" == signal ]]; then
+            [[ "$rc" == 130 ]] || { echo "RC:$PROBE_MODE:$rc"; exit 1; }
+        else
+            [[ "$rc" == 0 ]] || { echo "RC:$PROBE_MODE:$rc"; exit 1; }
+        fi
+        if [[ ( "$PROBE_MODE" == known || "$PROBE_MODE" == single ) && "$DRY_RUN" == false ]]; then
+            [[ "$(cat "$base/owner.trace")" == owner ]] || { echo "MISSING:$PROBE_MODE"; exit 1; }
+        else
+            [[ ! -s "$base/owner.trace" ]] || { echo "UNEXPECTED:$PROBE_MODE:$DRY_RUN"; exit 1; }
+        fi
+    done
+done
+echo MICROMAMBA_ROOT_GUARD_OK
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *MICROMAMBA_ROOT_GUARD_OK* ]] || return 1
+}
+
+@test "micromamba is found through MAMBA_EXE, PATH and its default install folders" {
+    run env HOME="$HOME/mamba-find" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+make_bin() {
+    mkdir -p "${1%/*}"
+    printf '#!/bin/bash\n' > "$1"
+    chmod +x "$1"
+}
+found() { _micromamba_binary || echo none; }
+unset MAMBA_EXE
+echo "empty=$(found)"
+make_bin "$HOME/micromamba/bin/micromamba"
+echo "root=$(found)"
+make_bin "$HOME/.local/bin/micromamba"
+echo "local=$(found)"
+make_bin "$HOME/path-bin/micromamba"
+PATH="$HOME/path-bin:$PATH"
+echo "path=$(found)"
+make_bin "$HOME/exe/micromamba"
+MAMBA_EXE="$HOME/exe/micromamba"
+echo "exe=$(found)"
+MAMBA_EXE="micromamba"
+echo "relative_exe=$(found)"
+printf 'not a program\n' > "$HOME/exe/plain"
+MAMBA_EXE="$HOME/exe/plain"
+echo "plain_exe=$(found)"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local h="$HOME/mamba-find"
+    [[ "$output" == *"empty=none"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"root=$h/micromamba/bin/micromamba"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"local=$h/.local/bin/micromamba"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"path=$h/path-bin/micromamba"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"exe=$h/exe/micromamba"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"relative_exe=$h/path-bin/micromamba"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"plain_exe=$h/path-bin/micromamba"* ]] || { echo "$output"; return 1; }
+}
+
+@test "micromamba cleanup waits for a running micromamba and rechecks it at the command" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+run_with_timeout() { shift; "$@"; }
+note_activity() { :; }
+defer_cleanup_family() { echo "DEFER:$1"; }
+base="$HOME/mamba-guard"
+mkdir -p "$base/bin" "$base/pkgs"
+export MAMBA_EXE="$base/bin/micromamba" MAMBA_TEST_BASE="$base"
+cat > "$MAMBA_EXE" <<'STUB'
+#!/bin/bash
+case "$*" in
+    'info --json') printf '{"package cache":["%s/pkgs"]}\n' "$MAMBA_TEST_BASE" ;;
+    'clean --yes --index-cache --tarballs') echo owner >> "$MAMBA_TEST_BASE/owner.trace" ;;
+    *) exit 1 ;;
+esac
+STUB
+chmod +x "$MAMBA_EXE"
+# One state per line: the first answers the pre-check, the second the
+# recheck at the command boundary.
+micromamba_process_state() {
+    local state
+    state=$(/usr/bin/head -n 1 "$base/states")
+    /usr/bin/sed -i '' 1d "$base/states"
+    return "$state"
+}
+run_case() {
+    local name="$1" states="$2"
+    printf '%s\n' $states > "$base/states"
+    : > "$base/owner.trace"
+    echo "== $name"
+    clean_micromamba_caches
+    echo "owner=$(/usr/bin/wc -l < "$base/owner.trace" | /usr/bin/tr -d ' ')"
+}
+DRY_RUN=false
+run_case running "0"
+run_case unknown "2"
+run_case started "1 0"
+run_case idle "1 1"
+DRY_RUN=true
+run_case dryrun "1"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local block
+    block=$(printf '%s\n' "$output" | sed -n '/^== running$/,/^owner=/p')
+    [[ "$block" == *"DEFER:micromamba"* && "$block" == *"owner=0"* ]] || { echo "$output"; return 1; }
+    block=$(printf '%s\n' "$output" | sed -n '/^== unknown$/,/^owner=/p')
+    [[ "$block" == *"micromamba index/tarball caches · stopped (process state unknown)"* && "$block" == *"owner=0"* ]] || { echo "$output"; return 1; }
+    block=$(printf '%s\n' "$output" | sed -n '/^== started$/,/^owner=/p')
+    [[ "$block" == *"owner=0"* && "$block" != *"micromamba index/tarball caches"* ]] || { echo "$output"; return 1; }
+    block=$(printf '%s\n' "$output" | sed -n '/^== idle$/,/^owner=/p')
+    [[ "$block" == *"micromamba index/tarball caches"* && "$block" == *"owner=1"* ]] || { echo "$output"; return 1; }
+    block=$(printf '%s\n' "$output" | sed -n '/^== dryrun$/,/^owner=/p')
+    [[ "$block" == *"micromamba index/tarball caches · would clean"* && "$block" == *"owner=0"* ]] || { echo "$output"; return 1; }
+}
+
+@test "clean_dev_python stops before micromamba when conda is interrupted" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+pip3() { return 1; }
+run_with_timeout() { shift; "$@"; }
+safe_clean() { :; }
+clean_uv_cache() { :; }
+clean_pyinstaller_bincache() { :; }
+clean_micromamba_caches() { echo MICROMAMBA_RAN; }
+for conda_rc in 130 0; do
+    clean_conda_metadata_caches() { return "$conda_rc"; }
+    rc=0
+    clean_dev_python || rc=$?
+    echo "conda=$conda_rc rc=$rc"
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'conda=130 rc=130\nMICROMAMBA_RAN\nconda=0 rc=0' ]] || { echo "$output"; return 1; }
+}
+
 @test "owner cache rows show and count only the bytes their command removed" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
