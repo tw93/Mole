@@ -53,18 +53,22 @@ _owner_cache_size_kb() {
 # (macOS 12.7.6) `go clean -modcache` took 31.1s for 2.86GB in 96,649 files,
 # right after a size walk like the one this row runs first, while the flat 20s
 # budget stopped a user's 2.3GB module cache about halfway on every run. The
-# budget allows 30MB/s, under a third of that measured rate, and never falls
-# below MOLE_TIMEOUT_PKG_CLEANUP_SEC; an unmeasured size ($1 empty) keeps that
-# flat budget. The size walk is itself bounded, which bounds this result.
+# budget allows 30MB/s, under a third of that measured rate, bounded between
+# MOLE_TIMEOUT_PKG_CLEANUP_SEC and 300s so a very large or wedged cache still
+# cannot hang unbounded; an unmeasured size ($1 empty) keeps that flat budget.
 _owner_clean_budget_sec() {
     local size_kb="${1:-}"
     local floor="$MOLE_TIMEOUT_PKG_CLEANUP_SEC"
     local min_kb_per_sec=30720
+    local max_sec=300
     if [[ ! "$size_kb" =~ ^[0-9]+$ ]]; then
         printf '%s\n' "$floor"
         return 0
     fi
     local scaled=$(((size_kb + min_kb_per_sec - 1) / min_kb_per_sec))
+    if [[ $scaled -gt $max_sec ]]; then
+        scaled=$max_sec
+    fi
     # The floor may be fractional when overridden; compare whole seconds.
     local floor_whole="${floor%%.*}"
     [[ "$floor_whole" =~ ^[0-9]+$ ]] || floor_whole=0

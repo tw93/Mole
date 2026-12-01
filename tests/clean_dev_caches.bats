@@ -3932,12 +3932,12 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-for size in "" abc 0 614400 614401 2858708; do
+for size in "" abc 0 614400 614401 2858708 20971520; do
     printf '%s=%s\n' "${size:-empty}" "$(_owner_clean_budget_sec "$size")"
 done
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [[ "$output" == $'empty=20\nabc=20\n0=20\n614400=20\n614401=21\n2858708=94' ]] || { echo "$output"; return 1; }
+    [[ "$output" == $'empty=20\nabc=20\n0=20\n614400=20\n614401=21\n2858708=94\n20971520=300' ]] || { echo "$output"; return 1; }
 
     # An overridden floor below one second still yields whole scaled seconds.
     run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_TIMEOUT_PKG_CLEANUP_SEC=0.5 /bin/bash --noprofile --norc <<'EOF'
