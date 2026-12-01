@@ -289,7 +289,7 @@ if [[ "$NIGHTLY" == true ]]; then
     mkdir -p "$stage/bin"
     # The same files scripts/build-release.sh puts in a release archive, plus
     # the commit it came from.
-    for f in mole mo install.sh LICENSE README.md; do cp -- "$WORK/source/$f" "$stage/"; done
+    for f in mole mo install.sh LICENSE README.md appfiles.json; do cp -- "$WORK/source/$f" "$stage/"; done
     cp -- "$WORK/source"/bin/*.sh "$stage/bin/"
     cp -R -- "$WORK/source/lib" "$stage/lib"
     printf '%s\n' "$VERSION" > "$stage/VERSION"
@@ -402,6 +402,10 @@ if [[ -e "$INSTALL_ROOT" ]]; then
     mv -- "$INSTALL_ROOT" "$OLD"
 fi
 mv -- "$NEW" "$INSTALL_ROOT" || fail "Could not move the new version into $INSTALL_ROOT."
+if [[ -f "$INSTALL_ROOT/appfiles.json" ]]; then
+    mkdir -p "$DATA_HOME/appfiles"
+    cp -f -- "$INSTALL_ROOT/appfiles.json" "$DATA_HOME/appfiles/mole.json"
+fi
 
 mkdir -p "$BIN_DIR"
 for name in mo mole; do

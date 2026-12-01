@@ -46,6 +46,7 @@ done
 for dir in "$MOLE_CONFIG_HOME/mole" "$MOLE_CACHE_HOME/mole" "$MOLE_STATE_DIR"; do
     [[ -d "$dir" && ! -L "$dir" ]] && targets+=("$dir")
 done
+[[ -f "$MOLE_DATA_HOME/appfiles/mole.json" && ! -L "$MOLE_DATA_HOME/appfiles/mole.json" ]] && targets+=("$MOLE_DATA_HOME/appfiles/mole.json")
 targets+=("$install_root")
 
 echo -e "${PURPLE_BOLD}Remove Mole${NC}"

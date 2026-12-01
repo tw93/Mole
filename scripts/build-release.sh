@@ -28,7 +28,7 @@ for pair in x86_64:amd64 aarch64:arm64; do
     name="mole-$version-linux-$arch"
     stage="$out/stage/$name"
     mkdir -p "$stage/bin"
-    cp mole mo install.sh VERSION LICENSE README.md "$stage/"
+    cp mole mo install.sh VERSION LICENSE README.md appfiles.json "$stage/"
     cp bin/*.sh "$stage/bin/"
     cp -R lib "$stage/lib"
     for tool in trash status analyze; do
