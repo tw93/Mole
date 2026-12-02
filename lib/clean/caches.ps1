@@ -86,6 +86,39 @@ function Clear-BrowserCaches {
 # Application Caches
 # ============================================================================
 
+function Clear-FeishuProfileCaches {
+    <#
+    .SYNOPSIS
+        Clean cache leaves in Feishu and Lark per-user profiles
+    #>
+
+    $leaves = @('Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache')
+    $apps = @(
+        @{ Name = 'Feishu'; Root = "$env:APPDATA\LarkShell"; Processes = @('Feishu') }
+        @{ Name = 'Lark'; Root = "$env:APPDATA\LarkInternational"; Processes = @('Lark') }
+    )
+    foreach ($app in $apps) {
+        foreach ($container in @('aha', 'iron')) {
+            $usersRoot = Join-Path $app.Root "$container\users"
+            foreach ($user in @(Get-MoleCacheProfiles $usersRoot)) {
+                foreach ($profile in @(Get-MoleCacheProfiles $user.FullName | Where-Object { $_.Name -like 'profile_*' })) {
+                    foreach ($leaf in $leaves) {
+                        Clear-MoleAppCache -Path (Join-Path $profile.FullName $leaf) -Description "$($app.Name) cache" -Processes $app.Processes
+                    }
+                }
+                $partitionsRoot = Join-Path $user.FullName 'PartitionsV2'
+                if (Test-Path -LiteralPath $partitionsRoot -PathType Container) {
+                    foreach ($partition in @(Get-MoleCacheProfiles $partitionsRoot)) {
+                        foreach ($leaf in $leaves) {
+                            Clear-MoleAppCache -Path (Join-Path $partition.FullName $leaf) -Description "$($app.Name) cache" -Processes $app.Processes
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 function Clear-AppCaches {
     <#
     .SYNOPSIS
@@ -172,6 +205,11 @@ function Clear-AppCaches {
             Clear-MoleAppCache -Path (Join-Path $app.Root $leaf) -Description "$($app.Name) cache" -Processes $app.Processes
         }
     }
+
+    # Feishu and Lark keep one Chromium profile per signed-in user and document
+    # partition. Only the measured cache leaves go; Service Worker, IndexedDB
+    # and the storage folders beside them stay.
+    Clear-FeishuProfileCaches
 
     # Each T3 Code preview window has its own partition; only its two cache leaves
     # go, read on Windows 2026-11-07, and a linked partition is not followed.

@@ -94,7 +94,7 @@ Describe 'Application cache boundaries' {
         @{ Name='Kiro'; Root='APPDATA'; Base='Kiro'; Caches=@('Cache','Code Cache','GPUCache'); State=@('User\settings.json') }
         @{ Name='Discord PTB'; Root='APPDATA'; Base='discordptb'; Caches=@('Cache','Code Cache','GPUCache','DawnGraphiteCache','DawnWebGPUCache','ShaderCache','GrShaderCache'); State=@('Local Storage\leveldb\x','1.0.1229\modules\x') }
         @{ Name='QQ'; Root='APPDATA'; Base='QQ'; Caches=@('Cache','Code Cache'); State=@('global\nt_data\x','Local Storage\x') }
-        @{ Name='Feishu'; Root='APPDATA'; Base='LarkShell'; Caches=@('aha\users\global\profile_global\Cache','aha\users\global\profile_global\DawnWebGPUCache','ShaderCache','GraphiteDawnCache'); State=@('aha\users\global\profile_global\Login Data','sdk_storage\x','aha\users\1234\profile\Cache\x') }
+        @{ Name='Feishu'; Root='APPDATA'; Base='LarkShell'; Caches=@('aha\users\global\profile_global\Cache','aha\users\global\profile_global\DawnWebGPUCache','aha\users\1234\profile_main\Cache','aha\users\1234\profile_main\Code Cache','aha\users\1234\PartitionsV2\preview-file\GPUCache','iron\users\1234\profile_main\Cache','ShaderCache','GraphiteDawnCache'); State=@('aha\users\global\profile_global\Login Data','sdk_storage\x','aha\users\1234\profile\Cache\x','aha\users\1234\profile_main\Service Worker\CacheStorage\x','aha\users\1234\profile_main\IndexedDB\x','aha\users\1234\PartitionsV2\preview-file\Local Storage\x') }
         @{ Name='CapCut'; Root='LOCALAPPDATA'; Base='CapCut\User Data'; Caches=@('CEF\Cache\Cache','CEF\Cache\DawnCache','CEF\ShaderCache'); State=@('Cache\effect\model.bin','Projects\draft\draft.json','CEF\Cache\Local Storage\x') }
         @{ Name='Chrome Beta'; Root='LOCALAPPDATA'; Base='Google\Chrome Beta\User Data'; Caches=@('Default\Cache','Default\DawnGraphiteCache','Profile 1\Code Cache','GrShaderCache'); State=@('Default\Cookies','Default\Local Storage\x','Default\Service Worker\CacheStorage\x') }
         @{ Name='360 Chrome'; Root='LOCALAPPDATA'; Base='360Chrome\Chrome\User Data'; Caches=@('Default\Cache','GraphiteDawnCache'); State=@('Default\Bookmarks','v3update\x') }
@@ -106,6 +106,18 @@ Describe 'Application cache boundaries' {
         Clear-AppCaches
         foreach ($file in $caches) { Test-Path -LiteralPath $file | Should -BeFalse }
         foreach ($file in $state) { Test-Path -LiteralPath $file | Should -BeTrue }
+    }
+
+    It 'Cleans Feishu per-user profile cache leaves and preserves offline state' {
+        $cache = New-CacheFile "$env:APPDATA\LarkShell\aha\users\1234\profile_main\Cache\entry"
+        $code = New-CacheFile "$env:APPDATA\LarkShell\aha\users\1234\profile_main\Code Cache\entry"
+        $partition = New-CacheFile "$env:APPDATA\LarkShell\aha\users\1234\PartitionsV2\preview-file\GPUCache\entry"
+        $iron = New-CacheFile "$env:APPDATA\LarkShell\iron\users\1234\profile_main\Cache\entry"
+        $offline = New-CacheFile "$env:APPDATA\LarkShell\aha\users\1234\profile_main\Service Worker\CacheStorage\offline"
+        $indexed = New-CacheFile "$env:APPDATA\LarkShell\aha\users\1234\profile_main\IndexedDB\data"
+        Clear-AppCaches
+        foreach ($file in @($cache, $code, $partition, $iron)) { Test-Path -LiteralPath $file | Should -BeFalse }
+        foreach ($file in @($offline, $indexed)) { Test-Path -LiteralPath $file | Should -BeTrue }
     }
 
     It 'Cleans only the measured <Name> launcher caches and keeps its sign-in' -ForEach @(
@@ -138,8 +150,11 @@ Describe 'Application cache boundaries' {
 
     It 'Keeps the new app caches while their owner runs or is unknown: <Owner>' -ForEach @(
         @{ Owner='Trae'; Path='Trae\Cache\entry' }, @{ Owner='Feishu'; Path='LarkShell\ShaderCache\entry' },
+        @{ Owner='Feishu'; Path='LarkShell\aha\users\1234\profile_main\Cache\entry' },
         @{ Owner='Qoder'; Path='Qoder\CachedData\entry' }, @{ Owner='Qoder IDE'; Path='Qoder\Cache\entry' },
-        @{ Owner='Lark'; Path='LarkInternational\GraphiteDawnCache\entry' }, @{ Owner='CodeBuddy'; Path='CodeBuddy\GPUCache\entry' },
+        @{ Owner='Lark'; Path='LarkInternational\GraphiteDawnCache\entry' },
+        @{ Owner='Lark'; Path='LarkInternational\iron\users\1234\profile_main\Cache\entry' },
+        @{ Owner='CodeBuddy'; Path='CodeBuddy\GPUCache\entry' },
         @{ Owner='DiscordCanary'; Path='discordcanary\GPUCache\entry' }, @{ Owner='unknown'; Path='Kiro\Cache\entry' }
     ) {
         $cache = New-CacheFile (Join-Path $env:APPDATA $Path)
