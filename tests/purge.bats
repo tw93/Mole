@@ -300,6 +300,50 @@ EOF
     [[ "$output" == $'baseline=1\nfinder-only=1\npackage-edit=0\ntracked-finder-file=0' ]] || { echo "$output"; return 1; }
 }
 
+@test "purge node_modules ignores Vite and vitest caches as package edits" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+purge_artifact_in_use() { return 1; }
+purge_node_project_running() { return 1; }
+
+project="$HOME/www/vitest-project"
+artifact="$project/node_modules"
+mkdir -p "$artifact/example"
+touch "$project/package.json" "$project/package-lock.json"
+touch -t 202001010000 "$artifact/example/index.js"
+touch -t 202001020000 "$artifact/.package-lock.json"
+
+report_protection() {
+    local rc=0
+    is_protected_purge_artifact "$artifact" || rc=$?
+    printf '%s=%s\n' "$1" "$rc"
+}
+fresh() { mkdir -p "$(dirname "$1")" && touch "$1"; }
+old() { touch -t 202001010000 "$1"; }
+
+report_protection baseline
+# What `vitest run` leaves behind with Vite 8 and vitest 5 defaults.
+fresh "$artifact/.vite/deps/_metadata.json"
+fresh "$artifact/.vite/vitest/da39a3ee5e6b4b0d3255bfef95601890afd80709/results.json"
+fresh "$artifact/.vite-temp/vite.config.ts.timestamp-1764600000000.mjs"
+fresh "$artifact/.vitest-cache/CACHEDIR.TAG"
+fresh "$artifact/.vitest-cache/2f3d4cc4495037a372de305eb40ef11d745f00f7"
+report_protection vite-caches
+fresh "$artifact/example/.vite/deps/chunk.js"
+report_protection nested-vite-dir
+old "$artifact/example/.vite/deps/chunk.js"
+fresh "$artifact/.vite-extra/patched.js"
+report_protection look-alike-name
+old "$artifact/.vite-extra/patched.js"
+touch "$artifact/example/index.js"
+report_protection package-edit
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'baseline=1\nvite-caches=1\nnested-vite-dir=0\nlook-alike-name=0\npackage-edit=0' ]] || { echo "$output"; return 1; }
+}
+
 @test "mole_purge_is_cloud_synced_path matches only exact cloud roots and descendants" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -5932,7 +5976,7 @@ purge_artifact_in_use() { return 1; }
 
 root="$HOME/git-repos"
 manifest() {
-    printf '{"version": "1.3.0",\n "packagesDir": "%s",\n "packages":\n [{"type": "git", "name": "mathlib"},\n  {"type": "git", "name": "batteries"},\n  {"type": "git", "name": "linked"}],\n "name": "Workspace"}\n' "$1"
+    printf '{"version": "1.3.0",\n "packagesDir": "%s",\n "packages":\n [{"type": "git", "name": "mathlib", "meta": {"name": "nested-only"}},\n  {"type": "git", "name": "batteries"},\n  {"type": "git", "name": "linked"}],\n "name": "Workspace"}\n' "$1"
 }
 # Lake's layout: the workspace builds into .lake/build and clones each
 # dependency into .lake/packages/<name>, a Git checkout that ignores its own
@@ -5942,7 +5986,7 @@ lake_workspace() {
     mkdir -p "$project/.lake/build/lib" "$project/.lake/config"
     touch "$project/lakefile.toml" "$project/.lake/build/lib/Workspace.olean"
     manifest .lake/packages > "$project/lake-manifest.json"
-    for package in mathlib batteries stray; do
+    for package in mathlib batteries stray Workspace nested-only; do
         mkdir -p "$project/.lake/packages/$package/.lake/build/lib"
         touch "$project/.lake/packages/$package/lakefile.lean" "$project/.lake/packages/$package/.lake/build/lib/$package.olean"
         git init -q "$project/.lake/packages/$package"
@@ -5954,6 +5998,10 @@ lake_workspace "$deep"
 # Inside the root, so only the symlink check keeps it out.
 mkdir -p "$root/linked-target" "$deep/.lake/packages/linked/.lake"
 ln -s "$root/linked-target" "$deep/.lake/packages/linked/.lake/build"
+compact="$root/github.com/org/compact" # compact JSON with no spaces around colons
+mkdir -p "$compact/.lake/build/lib" "$compact/.lake/packages/aesop/.lake/build/lib"
+touch "$compact/lakefile.lean" "$compact/.lake/build/lib/Compact.olean" "$compact/.lake/packages/aesop/.lake/build/lib/aesop.olean"
+printf '{"version":"1.3.0","packagesDir":".lake/packages","packages":[{"type":"git","name":"aesop"}],"name":"Compact"}\n' > "$compact/lake-manifest.json"
 shallow="$root/shallow" # package builds 5 levels below, which the walk reaches too
 lake_workspace "$shallow"
 not_lake="$root/github.com/org/not-lake" # a .lake with no lakefile beside it
@@ -5974,8 +6022,12 @@ for force_find in 0 1; do
     [[ $(count "$deep/.lake/packages/mathlib/.lake/build") -eq 1 ]] || exit 1
     [[ $(count "$deep/.lake/packages/batteries/.lake/build") -eq 1 ]] || exit 1
     [[ $(count "$deep/.lake/packages/stray/.lake/build") -eq 0 ]] || exit 1
+    [[ $(count "$deep/.lake/packages/Workspace/.lake/build") -eq 0 ]] || exit 1
+    [[ $(count "$deep/.lake/packages/nested-only/.lake/build") -eq 0 ]] || exit 1
     [[ $(count "$deep/.lake/packages/linked/.lake/build") -eq 0 ]] || exit 1
     [[ "$results" != *"linked"* ]] || exit 1
+    [[ $(count "$compact/.lake/build") -eq 1 ]] || exit 1
+    [[ $(count "$compact/.lake/packages/aesop/.lake/build") -eq 1 ]] || exit 1
     [[ $(count "$shallow/.lake/build") -eq 1 ]] || exit 1
     [[ $(count "$shallow/.lake/packages/mathlib/.lake/build") -eq 1 ]] || exit 1
     [[ $(count "$not_lake/.lake/build") -eq 1 ]] || exit 1

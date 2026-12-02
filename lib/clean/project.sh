@@ -766,9 +766,13 @@ purge_node_modules_is_protected() {
     done
     [[ -n "$marker" ]] || return 0
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
-    # Ignore Finder view metadata when checking for post-install package edits.
+    # Finder view metadata and the tool caches kept at the top of node_modules
+    # are not package edits: .cache, Vite's cacheDir .vite (vitest keeps its
+    # results there), Vite's bundled configs in .vite-temp, and vitest's module
+    # cache .vitest-cache. Running the tests once must not keep the folder.
     evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-        -type d -path "$path/.cache" -prune -o -type f ! -name '.DS_Store' \
+        -type d \( -path "$path/.cache" -o -path "$path/.vite" -o -path "$path/.vite-temp" \
+        -o -path "$path/.vitest-cache" \) -prune -o -type f ! -name '.DS_Store' \
         -newer "$marker" -print -quit 2> /dev/null) || rc=$?
     [[ $rc -le 128 ]] || return "$rc"
     [[ $rc -eq 0 ]] || return 2
@@ -1223,15 +1227,36 @@ lake_package_build_dirs() {
     [[ -f "$project/lakefile.lean" || -f "$project/lakefile.toml" ]] || return 0
     [[ -f "$manifest" && ! -L "$manifest" ]] || return 0
     ! mole_purge_is_cloud_synced_path "$project" || return 0
-    LC_ALL=C /usr/bin/grep -Fq '"packagesDir": ".lake/packages"' "$manifest" 2> /dev/null || return 0
-    local package name
-    for package in "$packages"/*; do
-        name="${package##*/}"
+
+    local packages_dir="" rc=0
+    packages_dir=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/plutil \
+        -extract packagesDir raw -expect string -o - "$manifest" 2> /dev/null) || rc=$?
+    [[ $rc -le 128 ]] || return "$rc"
+    [[ $rc -eq 0 && "$packages_dir" == ".lake/packages" ]] || return 0
+
+    local packages_xml=""
+    packages_xml=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/plutil \
+        -extract packages xml1 -expect array -o - "$manifest" 2> /dev/null) || rc=$?
+    [[ $rc -le 128 ]] || return "$rc"
+    [[ $rc -eq 0 ]] || return 0
+
+    local name package
+    while IFS= read -r name; do
+        [[ -n "$name" && "$name" != "." && "$name" != ".." && "$name" != */* ]] || continue
+        package="$packages/$name"
         [[ -d "$package" && ! -L "$package" && -d "$package/.lake" && ! -L "$package/.lake" &&
             -d "$package/.lake/build" && ! -L "$package/.lake/build" ]] || continue
-        LC_ALL=C /usr/bin/grep -Fq -- "\"name\": \"$name\"" "$manifest" 2> /dev/null || continue
         _PURGE_LAKE_PACKAGE_BUILDS+=("$package/.lake/build")
-    done
+    done < <(LC_ALL=C /usr/bin/awk '
+        /^\t\t<key>name<\/key>$/ { want = 1; next }
+        want && /^\t\t<string>[^<]+<\/string>$/ {
+            s = $0
+            sub(/^\t\t<string>/, "", s)
+            sub(/<\/string>$/, "", s)
+            if (!seen[s]++) print s
+        }
+        { want = 0 }
+    ' <<< "$packages_xml")
 }
 
 # A package build within the depth limit is found by the walk too; offer it
@@ -1260,7 +1285,9 @@ emit_purge_candidate_or_swiftpm_outputs() {
     fi
     if [[ "$item" == */.lake/build ]]; then
         _purge_lake_emit_once "$item"
-        lake_package_build_dirs "$item"
+        local lake_rc=0
+        lake_package_build_dirs "$item" || lake_rc=$?
+        [[ $lake_rc -le 128 ]] || return "$lake_rc"
         local package_build
         for package_build in ${_PURGE_LAKE_PACKAGE_BUILDS[@]+"${_PURGE_LAKE_PACKAGE_BUILDS[@]}"}; do
             is_safe_project_artifact "$package_build" "$search_path" || continue
