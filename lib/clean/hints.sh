@@ -164,7 +164,7 @@ record_project_artifact_hint() {
     fi
 
     local sample_max=3
-    if [[ $PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES -ge $sample_max ]]; then
+    if [[ $PROJECT_ARTIFACT_HINT_COUNT -gt $sample_max ]]; then
         PROJECT_ARTIFACT_HINT_ESTIMATE_PARTIAL=true
         return 0
     fi

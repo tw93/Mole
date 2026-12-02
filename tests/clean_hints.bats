@@ -513,3 +513,23 @@ EOT7
 PROBE
 SPIN-STOP"* ]]
 }
+
+@test "artifact review attempts at most three size probes even when they fail" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/hints.sh"
+hint_get_path_size_kb_with_timeout() {
+    printf '%s\n' probe >> "$HOME/probe-count"
+    return 1
+}
+PROJECT_ARTIFACT_HINT_COUNT=0
+PROJECT_ARTIFACT_HINT_EXAMPLES=()
+PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES=0
+PROJECT_ARTIFACT_HINT_ESTIMATED_KB=0
+PROJECT_ARTIFACT_HINT_ESTIMATE_PARTIAL=false
+for n in 1 2 3 4 5; do record_project_artifact_hint "$HOME/project$n/dist"; done
+[[ "$PROJECT_ARTIFACT_HINT_COUNT" -eq 5 ]] || exit 1
+[[ "$(wc -l < "$HOME/probe-count" | tr -d ' ')" -eq 3 ]] || exit 1
+BASH
+    [ "$status" -eq 0 ]
+}
