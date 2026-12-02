@@ -826,6 +826,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 
 			m.overviewSizeCache = make(map[string]int64)
+			m.oldDownloadsSize = nil
 			m.overviewScanningSet = make(map[string]*scanPublication)
 			m.hydrateOverviewEntries() // Reset sizes to pending
 			m.selected = 0

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 func TestOldDownloadsOverviewIgnoresWholeDirectoryCache(t *testing.T) {
@@ -143,5 +145,12 @@ func TestOldDownloadsSizeSurvivesReturnToOverview(t *testing.T) {
 	}
 	if got := m.entries[index].Size; got != agedSize {
 		t.Errorf("Old Downloads after returning = %d, want the measured %d", got, agedSize)
+	}
+
+	// A refresh measures every row again, Old Downloads included.
+	updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	m = updated.(model)
+	if _, ok := m.oldDownloadsSize[downloads]; ok {
+		t.Error("refresh kept the old 90-day size")
 	}
 }
