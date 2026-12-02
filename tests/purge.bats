@@ -2660,6 +2660,59 @@ EOF
 	[[ "$output" != *"No artifacts were removed"* ]] || return 1
 }
 
+@test "purge colors its row and summary sizes by unit, like mo clean" {
+	run env -u NO_COLOR HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/project.sh"
+purge_node_modules_is_protected() { return 1; }
+for project in colors-gb colors-mb colors-kb; do
+    artifact="$HOME/www/$project/node_modules"
+    mkdir -p "$artifact"
+    printf 'payload\n' > "$artifact/file"
+    touch "$HOME/www/$project/package.json"
+    touch -t 202001010101 "$artifact" "$artifact/file"
+done
+PURGE_SEARCH_PATHS=("$HOME/www")
+get_dir_size_kb() {
+    case "$1" in
+        */colors-gb/*) printf '2000000\n' ;;
+        */colors-mb/*) printf '5000\n' ;;
+        *) printf '200\n' ;;
+    esac
+}
+safe_remove() { return 0; }
+MOLE_DRY_RUN=1 clean_project_artifacts < /dev/null
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	local rows="$output"
+	local esc=$'\033'
+	[[ "$rows" == *"colors-gb/node_modules${esc}[0m, ${esc}[0;31m2.05GB${esc}[0m"* ]] || { echo "$rows"; return 1; }
+	[[ "$rows" == *"colors-mb/node_modules${esc}[0m, ${esc}[0;33m5.1MB${esc}[0m"* ]] || { echo "$rows"; return 1; }
+	[[ "$rows" == *"colors-kb/node_modules${esc}[0m, ${esc}[0;32m205KB${esc}[0m"* ]] || { echo "$rows"; return 1; }
+
+	local dry
+	for dry in 1 0; do
+		run env -u NO_COLOR HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MOLE_SKIP_MAIN=1 DRY="$dry" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/purge.sh"
+export MOLE_DRY_RUN="$DRY"
+clean_project_artifacts() {
+    PURGE_RUN_OUTCOME=completed
+    printf '5000\n' > "$HOME/.cache/mole/purge_stats"
+    printf '1\n' > "$HOME/.cache/mole/purge_count"
+}
+perform_purge < /dev/null
+EOF
+		[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+		if [[ "$dry" == 1 ]]; then
+			[[ "$output" == *"Would free approximately: ${esc}[0;33m5.1MB${esc}[0m"* ]] || { echo "$output"; return 1; }
+		else
+			[[ "$output" == *"Estimated space freed: ${esc}[0;33m5.1MB${esc}[0m"* ]] || { echo "$output"; return 1; }
+		fi
+	done
+}
+
 @test "clean_project_artifacts: handles empty menu options under set -u" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
