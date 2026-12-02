@@ -242,6 +242,7 @@ type model struct {
 	largeSelected       int
 	largeOffset         int
 	overviewSizeCache   map[string]int64
+	oldDownloadsSize    map[string]int64 // Old Downloads' 90-day size, never the whole folder's
 	overviewScanning    bool
 	overviewScanningSet map[string]*scanPublication // Track active measurements by identity
 	cachePublications   map[string]*scanPublication
@@ -319,8 +320,12 @@ func (m *model) hydrateOverviewEntries() {
 	}
 	for i := range m.entries {
 		path := m.entries[i].Path
-		// Browsing Downloads can also put its whole size in the in-memory cache.
+		// Browsing Downloads puts the whole folder's size in overviewSizeCache,
+		// so the age-filtered size has a map of its own.
 		if isOldDownloadsOverviewPath(path) {
+			if size, ok := m.oldDownloadsSize[path]; ok {
+				m.entries[i].Size = size
+			}
 			continue
 		}
 		if size, ok := m.overviewSizeCache[path]; ok {

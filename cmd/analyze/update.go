@@ -429,6 +429,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						delete(m.overviewSizeCache, path)
 					}
 				}
+				for path := range m.oldDownloadsSize {
+					if pathTouchesRemoved(path, removedPaths) {
+						delete(m.oldDownloadsSize, path)
+					}
+				}
 				for i := range m.history {
 					if !pathIsWithin(m.path, m.history[i].Path) {
 						continue
@@ -586,10 +591,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		delete(m.overviewScanningSet, msg.Path)
 
 		if msg.Err == nil {
-			if m.overviewSizeCache == nil {
-				m.overviewSizeCache = make(map[string]int64)
+			if isOldDownloadsOverviewPath(msg.Path) {
+				if m.oldDownloadsSize == nil {
+					m.oldDownloadsSize = make(map[string]int64)
+				}
+				m.oldDownloadsSize[msg.Path] = msg.Size
+			} else {
+				if m.overviewSizeCache == nil {
+					m.overviewSizeCache = make(map[string]int64)
+				}
+				m.overviewSizeCache[msg.Path] = msg.Size
 			}
-			m.overviewSizeCache[msg.Path] = msg.Size
 		}
 
 		if m.inOverviewMode() {
@@ -820,6 +832,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 
 			m.overviewSizeCache = make(map[string]int64)
+			m.oldDownloadsSize = nil
 			m.overviewScanningSet = make(map[string]*scanPublication)
 			m.hydrateOverviewEntries() // Reset sizes to pending
 			m.selected = 0

@@ -515,9 +515,9 @@ Source: a read-only comparison of the four products on 2026-11-27, each finding 
 
 | Product | Status | Consumer and evidence |
 | --- | --- | --- |
-| Mole CLI (macOS) | Implemented | `ae26d9da` (#2128) keeps the 90-day row out of the whole-folder caches and generic prefetch. `TestOldDownloadsOverviewIgnoresWholeDirectoryCache` covers a warm JSON result and both TUI cache tiers. |
-| Mole CLI (Linux) | Implemented | `29c0a384` on `linux` ports `ae26d9da`: the row is measured fresh and left out of the prefetch. `TestOldDownloadsOverviewIgnoresWholeDirectoryCache` and `TestOverviewPrefetchSkipsOldDownloads` pass on the devbox and fail there with the path check stubbed out (2026-11-28). Not released. |
-| Mole CLI (Windows) | Implemented | At `ed71050f`, `cmd/analyze/update.go` keeps a full folder scan out of `overviewSizeCache`, and `cmd/analyze/overview.go` measures the 90-day subset separately. Verified in source. |
+| Mole CLI (macOS) | Implemented | `ae26d9da` (#2128) keeps the 90-day row out of the whole-folder caches and generic prefetch. `TestOldDownloadsOverviewIgnoresWholeDirectoryCache` covers a warm JSON result and both TUI cache tiers. Follow-up 2026-12-02: the measured 90-day size went into `overviewSizeCache` under the Downloads key the row skips, so every return to the overview walked Downloads again and the whole-folder size was overwritten; it now has its own in-memory map (`TestOldDownloadsSizeSurvivesReturnToOverview`, red on the previous `update.go`). |
+| Mole CLI (Linux) | Implemented | `29c0a384` on `linux` ports `ae26d9da`: the row is measured fresh and left out of the prefetch. `TestOldDownloadsOverviewIgnoresWholeDirectoryCache` and `TestOverviewPrefetchSkipsOldDownloads` pass on the devbox and fail there with the path check stubbed out (2026-11-28). The 2026-12-02 follow-up is on `linux` as `50494e39` and `68f36bc8`, green in its `test.yml` on arch and aarch64. Not released. |
+| Mole CLI (Windows) | Implemented | At `ed71050f`, `cmd/analyze/update.go` keeps a full folder scan out of `overviewSizeCache`, and `cmd/analyze/overview.go` measures the 90-day subset separately. Verified in source. The 2026-12-02 follow-up is Not applicable: the 90-day size is the only value stored under that key there, so it is reused. |
 
 ## 2026-11-27 Pre-release review of the three CLIs
 
