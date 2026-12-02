@@ -172,8 +172,6 @@ wider scope or a command Mole did not offer.
 - After a real run, read the command's summary and `mo history --json
   --limit 1`, report what was removed and what failed or was skipped. Do not
   run the command again to retry what Mole skipped; a skip is deliberate.
-- When something the user cares about appears in a preview, say so before the
-  run and offer the whitelist, instead of hoping it is not removed.
 
 ## 7. Mole Mac and Mole for Windows
 

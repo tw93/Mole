@@ -1,7 +1,8 @@
 # Mole CLI (macOS)
 
-Written against Mole 1.73.0. Older versions may lack a flag or field below; check
-`mo <command> --help` first.
+Written against Mole 1.75.0. Lines that name 1.76.0 describe the next release
+and say what older versions do. Older versions may lack a flag or field below;
+check `mo <command> --help` first.
 
 ## Install
 
@@ -33,18 +34,15 @@ invocation and asks for administrator access itself when a step needs it.
 | `mo uninstall --dry-run <name>` | Prints the removal plan and ends with "Dry run complete" and exit 0. Mole 1.61.0 and older end with "Uninstall confirmation needs an interactive terminal" and exit 1 instead; either way nothing was removed | Agent |
 | `mo uninstall <name>` | Refuses without a terminal | User |
 | `mo installer --dry-run` | Preview of `.dmg`, `.pkg`, `.iso`, `.xip`, `.zip` installers | Agent |
-| `mo installer` | Selection list, needs a terminal | User |
+| `mo installer` | Selection list, needs a terminal; from 1.76.0 a run without one only lists the installers | User |
 | `mo slim --dry-run` | Lists universal apps and the Intel code that could be removed | Agent |
 | `mo slim` | Without a terminal it only lists apps | User |
 | `mo clean --whitelist`, `mo optimize --whitelist`, `mo purge --paths` | Interactive editors | User |
 | `mo clean --external <volume>` | Removes `.DS_Store`, AppleDouble `._*` files and `.TemporaryItems` from a mounted external volume, never its Trash; preview with `--dry-run` | Agent after consent |
 
 `mo uninstall` takes the `uninstall_name` from `--list`, several at once
-(`mo uninstall slack zoom`). By default data stored under the app's own
-identifier (its container, settings, web storage) starts selected and other
-personal data is kept; `--with-data` starts with all of it selected and
-`--keep-data` with none. `--permanent` skips the Trash; never suggest it unless
-the user asks to bypass the Trash.
+(`mo uninstall slack zoom`). `--permanent` skips the Trash; never suggest it
+unless the user asks to bypass the Trash.
 
 System-level cleanup and some optimize tasks need administrator access. The
 agent cannot provide it. When the preview says system caches need sudo, ask
@@ -61,12 +59,13 @@ days or activity Mole could not verify, and skips cloud-synced folders. When
 the user wants only some projects, hand them `mo purge`, whose selection list
 lets them pick.
 
-For `mo uninstall`, "remove it completely" is a question about personal data:
-by default the app's own identifier data goes with it and data found by name
-is kept, `--with-data` starts with everything selected and `--keep-data` with
-nothing. Show the user the "Personal data to remove" and "Personal data kept"
-lists from the dry run and let them choose. The plan marks apps that are running; ask the user to quit them
-first.
+For `mo uninstall`, "remove it completely" is a question about personal data.
+From 1.76.0, data stored under the app's own identifier (its container,
+settings, web storage) starts selected and data found by name is kept; 1.75.0
+and older keep all of it. `--with-data` starts with everything selected, and
+from 1.76.0 `--keep-data` with nothing. Show the user the "Personal data to
+remove" and "Personal data kept" lists from the dry run and let them choose.
+The plan marks apps that are running; ask the user to quit them first.
 
 ## What a removal can be undone
 
@@ -113,8 +112,7 @@ and `deletions[]` of `{timestamp, mode, status, size_kb, path}`. `mode` is
 `permanent` or `trash`. `status` is `ok` for a completed removal and `dry-run`
 for a preview; any other value is the reason Mole refused or failed, and the
 path was not removed. Mole may log a folder or only files inside it, so match
-the path as a prefix. A preview
-session is named `<command>-dry-run`. `attribution: ambiguous` means older
+the path as a prefix. A preview session is named `<command>-dry-run`. `attribution: ambiguous` means older
 markers cannot assign the counts to one run. Control bytes in paths appear as
 `\n`, `\r`, `\t` or `\xHH`. For entries older than the limit, read the
 deletions log named in `logs` (one tab-separated line per deletion).
@@ -134,8 +132,7 @@ terminal.
 
 `~/.config/mole/whitelist` holds clean protections, one path per line (`~`
 and `$HOME` are expanded, `#` starts a comment, a line with `..` is rejected),
-and
-`~/.config/mole/whitelist_optimize` holds optimize protections. When the file
+and `~/.config/mole/whitelist_optimize` holds optimize protections. When the file
 already exists, append the path after the user agrees. When it does not exist,
 do not create it: an existing file replaces Mole's optional default
 protections. Ask the user to run `mo clean --whitelist` and press Enter once to
