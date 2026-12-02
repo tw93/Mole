@@ -1234,29 +1234,31 @@ lake_package_build_dirs() {
     [[ $rc -le 128 ]] || return "$rc"
     [[ $rc -eq 0 && "$packages_dir" == ".lake/packages" ]] || return 0
 
-    local packages_xml=""
-    packages_xml=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/plutil \
-        -extract packages xml1 -expect array -o - "$manifest" 2> /dev/null) || rc=$?
-    [[ $rc -le 128 ]] || return "$rc"
-    [[ $rc -eq 0 ]] || return 0
-
-    local name package
-    while IFS= read -r name; do
+    # Read each package's name on its own: real manifests hold "subDir": null,
+    # and plutil refuses to turn an array holding null into a property list,
+    # while a single string field still extracts. Stop at the first index that
+    # does not read; 256 is far above any real dependency count. A timeout is
+    # unknown, so the names already read are dropped rather than offered.
+    local index=0 name package listed=$'\n'
+    while [[ $index -lt 256 ]]; do
+        rc=0
+        name=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/plutil \
+            -extract "packages.$index.name" raw -expect string -o - "$manifest" 2> /dev/null) || rc=$?
+        [[ $rc -le 128 ]] || return "$rc"
+        if mole_rc_timeout "$rc"; then
+            _PURGE_LAKE_PACKAGE_BUILDS=()
+            return 0
+        fi
+        [[ $rc -eq 0 ]] || break
+        index=$((index + 1))
         [[ -n "$name" && "$name" != "." && "$name" != ".." && "$name" != */* ]] || continue
+        case "$listed" in *$'\n'"$name"$'\n'*) continue ;; esac
+        listed+="$name"$'\n'
         package="$packages/$name"
         [[ -d "$package" && ! -L "$package" && -d "$package/.lake" && ! -L "$package/.lake" &&
             -d "$package/.lake/build" && ! -L "$package/.lake/build" ]] || continue
         _PURGE_LAKE_PACKAGE_BUILDS+=("$package/.lake/build")
-    done < <(LC_ALL=C /usr/bin/awk '
-        /^\t\t<key>name<\/key>$/ { want = 1; next }
-        want && /^\t\t<string>[^<]+<\/string>$/ {
-            s = $0
-            sub(/^\t\t<string>/, "", s)
-            sub(/<\/string>$/, "", s)
-            if (!seen[s]++) print s
-        }
-        { want = 0 }
-    ' <<< "$packages_xml")
+    done
 }
 
 # A package build within the depth limit is found by the walk too; offer it

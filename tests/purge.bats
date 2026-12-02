@@ -5976,7 +5976,7 @@ purge_artifact_in_use() { return 1; }
 
 root="$HOME/git-repos"
 manifest() {
-    printf '{"version": "1.3.0",\n "packagesDir": "%s",\n "packages":\n [{"type": "git", "name": "mathlib", "meta": {"name": "nested-only"}},\n  {"type": "git", "name": "batteries"},\n  {"type": "git", "name": "linked"}],\n "name": "Workspace"}\n' "$1"
+    printf '{"version": "1.3.0",\n "packagesDir": "%s",\n "packages":\n [{"type": "git", "subDir": null, "name": "mathlib", "meta": {"name": "nested-only"}},\n  {"type": "git", "subDir": null, "name": "batteries"},\n  {"type": "git", "name": "linked"}],\n "name": "Workspace"}\n' "$1"
 }
 # Lake's layout: the workspace builds into .lake/build and clones each
 # dependency into .lake/packages/<name>, a Git checkout that ignores its own
@@ -6047,6 +6047,14 @@ done
 # online-only content, so nothing below its depth limit is listed there.
 lake_package_build_dirs "$deep/.lake/build"
 [[ ${#_PURGE_LAKE_PACKAGE_BUILDS[@]} -eq 2 ]] || exit 1
+# A manifest read that times out partway lists nothing, not the names read so far.
+run_with_timeout() {
+    if [[ "$*" == *"packages.1.name"* ]]; then return 124; fi
+    shift
+    "$@"
+}
+lake_package_build_dirs "$deep/.lake/build"
+[[ ${#_PURGE_LAKE_PACKAGE_BUILDS[@]} -eq 0 ]] || { echo "partial: ${_PURGE_LAKE_PACKAGE_BUILDS[*]}"; exit 1; }
 cloud="$HOME/Library/CloudStorage/Dropbox/lean/deep"
 mkdir -p "${cloud%/*}"
 cp -R "$deep" "$cloud"
