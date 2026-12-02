@@ -3276,3 +3276,27 @@ EOF2
     [[ "$output" == "rc=1 bound=" ]] || { echo "$output"; return 1; }
     [[ -f "$HOME/swap-target/access.log" ]]
 }
+
+@test "idleassetsd locator skips Darwin cache siblings and still finds the temp directory" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/system.sh"
+root="$HOME/darwin-folders"
+target="$root/zz/owner/T/com.apple.idleassetsd"
+sibling="$root/zz/owner/C"
+mkdir -p "$target" "$sibling/T/com.apple.idleassetsd"
+chmod 000 "$sibling"
+trap 'chmod 700 "$sibling"' EXIT
+sudo() {
+    [[ "$1" == -n ]] && shift
+    [[ "$1" == find ]] || return 1
+    shift
+    /usr/bin/find "$@"
+}
+run_with_timeout() { shift; "$@"; }
+result="$HOME/idleasset-results"
+_materialize_idleassetsd_temp_dirs "$result" 3 "$root" || exit 1
+[[ "$(tr '\0' '\n' < "$result")" == "$target" ]] || exit 1
+BASH
+    [ "$status" -eq 0 ]
+}
