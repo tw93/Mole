@@ -348,6 +348,22 @@ Describe 'uv cache owner command' {
         Test-Path -LiteralPath $script:UvTrace | Should -BeFalse
     }
 
+    It 'Keeps the cache when a direct child is a link' {
+        $target = Join-Path $env:TEMP ('uv-link-target-' + [guid]::NewGuid().ToString('N'))
+        $link = Join-Path $script:UvCache 'linked'
+        New-Item -ItemType Directory -Path $target | Out-Null
+        New-Item -ItemType Junction -Path $link -Target $target | Out-Null
+        try {
+            Clear-UvCache
+            Test-Path -LiteralPath (Join-Path $script:UvCache 'dangling.bin') | Should -BeTrue
+            Test-Path -LiteralPath $script:UvTrace | Should -BeFalse
+        }
+        finally {
+            [IO.Directory]::Delete($link, $false)
+            Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'Clears only the default cache when uv is unavailable' {
         Remove-Item -LiteralPath $script:UvCommand -Force
         $env:PATH = $script:UvBin
