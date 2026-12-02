@@ -6813,3 +6813,31 @@ SCRIPT
     [ "$status" -eq 0 ] || return 1
     [[ "$output" == *"referenced by a LaunchAgent"* ]] || { echo "$output"; return 1; }
 }
+
+@test "purge lsof snapshot discards stderr and invalidates previous evidence" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+mode=clean
+run_with_timeout() {
+    printf 'p123\nf3\nn/current\n'
+    if [[ "$mode" == warning ]]; then
+        printf '%s\n' 'lsof: WARNING: incomplete listing' >&2
+    fi
+}
+_PURGE_SINK_LISTING='n/old-cache'
+_PURGE_SINK_LISTING_SECOND="$SECONDS"
+_purge_take_lsof_snapshots
+[[ "$_PURGE_OPEN_SNAPSHOT" == $'p123\nf3\nn/current' ]] || exit 1
+[[ "$_PURGE_SINK_LISTING" == 'n/old-cache' ]] || exit 1
+mode=warning
+_purge_take_lsof_snapshots
+[[ -z "$_PURGE_OPEN_SNAPSHOT" ]] || exit 1
+_PURGE_SINK_LISTING_SECOND=-1
+rc=0
+_purge_open_listing || rc=$?
+[[ "$rc" -eq 2 && -z "$_PURGE_OPEN_LISTING" ]] || exit 1
+[[ -z "$_PURGE_SINK_LISTING" && -z "$_PURGE_SINK_LISTING_SECOND" ]] || exit 1
+SCRIPT
+    [ "$status" -eq 0 ]
+}
