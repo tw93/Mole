@@ -170,7 +170,10 @@ readonly MOLE_ONE_GB_BYTES=1000000000
 # ============================================================================
 readonly FINDER_METADATA_SENTINEL="FINDER_METADATA"
 declare -a DEFAULT_WHITELIST_PATTERNS=(
-    "$HOME/Library/Caches/ms-playwright*"
+    # Exact root, not ms-playwright*: the glob also covered Playwright MCP's
+    # profiles, so their cache leaves were never cleaned. should_protect_path
+    # keeps every ms-playwright* folder either way.
+    "$HOME/Library/Caches/ms-playwright"
     "$HOME/Library/Caches/camoufox*"
     "$HOME/Library/Caches/Cypress*"
     "$HOME/.gradle/caches/*"

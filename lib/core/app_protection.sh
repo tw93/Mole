@@ -458,6 +458,18 @@ should_protect_path() {
             "$HOME/Library/Caches/Codex/codex-browser-app/Code Cache/"*)
             _known_rebuildable_cache_path=true
             ;;
+        "$HOME/Library/Caches/ms-playwright-mcp/mcp-"*/Default/*)
+            # Playwright MCP profiles hold sign-ins; only the Default cache
+            # leaves of exactly one profile segment are rebuildable.
+            local _pw_mcp_rest="${path#"$HOME/Library/Caches/ms-playwright-mcp/"}"
+            local _pw_mcp_leaf="${_pw_mcp_rest#*/}"
+            case "$_pw_mcp_leaf" in
+                "Default/Cache/"* | "Default/Code Cache/"* | "Default/GPUCache/"* | \
+                    "Default/DawnGraphiteCache/"* | "Default/DawnWebGPUCache/"*)
+                    _known_rebuildable_cache_path=true
+                    ;;
+            esac
+            ;;
         "$HOME/Library/Caches/Codex/Default/Partitions/"*/*)
             # One webview partition per MCP app sandbox plus codex-browser-app.
             # Strip exactly one partition segment, so a Cache folder nested
@@ -652,7 +664,14 @@ should_protect_path() {
             /private/var/folders/*/C/com.paceap.eden.iLokLicenseManager*)
             return 0
             ;;
-        */Library/Caches/ms-playwright | */Library/Caches/ms-playwright/* | \
+        # Playwright MCP keeps persistent browser profiles here, with sign-ins;
+        # only the cache leaves marked rebuildable above may go.
+        */Library/Caches/ms-playwright-mcp | */Library/Caches/ms-playwright-mcp/*)
+            [[ "$_known_rebuildable_cache_path" == "true" ]] || return 0
+            ;;
+        # Browser builds (ms-playwright) and the playwright-go driver
+        # (ms-playwright-go) are what Playwright launches, not caches.
+        */Library/Caches/ms-playwright* | \
             */Library/Caches/camoufox | */Library/Caches/camoufox/* | \
             */Library/Caches/Cypress | */Library/Caches/Cypress/* | \
             */.cache/puppeteer | */.cache/puppeteer/* | \

@@ -6383,6 +6383,103 @@ clean_chrome_devtools_mcp_caches() {
     fi
 }
 
+# Playwright MCP (@playwright/mcp) keeps one persistent Chromium profile per
+# client under ~/Library/Caches/ms-playwright-mcp/mcp-<browser>-<hash>, so
+# cookies and sign-ins survive between sessions. should_protect_path keeps
+# every profile and lets only its Default cache leaves through; this cleans
+# those leaves. Measured with Chrome 148 on four idle profiles: 737 MB of
+# HTTP and code cache. Several MCP clients can each run a Chrome on their own
+# profile at once, so a busy profile is left out instead of deferring all of
+# them: a Chrome started with that --user-data-dir, or a SingletonLock naming
+# a live pid, keeps it. The idle ones share one row and one guard, which asks
+# again for every profile in the batch right before each delete.
+_MOLE_PLAYWRIGHT_MCP_PROFILES=()
+
+_playwright_mcp_profile_state() {
+    local profile="$1"
+    app_support_dir_in_use "$profile" && return 0
+    local escaped=""
+    escaped=$(_mole_regex_escape "$profile") || return 2
+    mole_pgrep_any -f "user-data-dir=${escaped}( |\$)"
+}
+
+playwright_mcp_profiles_process_state() {
+    [[ ${#_MOLE_PLAYWRIGHT_MCP_PROFILES[@]} -gt 0 ]] || return 2
+    local profile state aggregate=1
+    for profile in "${_MOLE_PLAYWRIGHT_MCP_PROFILES[@]}"; do
+        state=0
+        _playwright_mcp_profile_state "$profile" || state=$?
+        [[ $state -ne 0 ]] || return 0
+        [[ $state -eq 1 ]] || aggregate=2
+    done
+    return "$aggregate"
+}
+
+clean_playwright_mcp_caches() {
+    local mcp_root="$HOME/Library/Caches/ms-playwright-mcp"
+    [[ -d "$mcp_root" && ! -L "$mcp_root" ]] || return 0
+
+    local -a leaves=("Cache" "Code Cache" "GPUCache" "DawnGraphiteCache" "DawnWebGPUCache")
+    local -a idle_profiles=()
+    local profile leaf linked state busy=false unknown=false
+    for profile in "$mcp_root"/mcp-*; do
+        [[ -d "$profile" && ! -L "$profile" ]] || continue
+        # Refuse a profile whose path or Default folder is a link, and any
+        # linked cache leaf, so the sweep never follows one out of the root.
+        if ! codex_staging_physical_path "$profile/Default" "$mcp_root" any > /dev/null; then
+            debug_log "Playwright MCP profile skipped: $profile"
+            continue
+        fi
+        linked=false
+        for leaf in "${leaves[@]}"; do
+            [[ -L "$profile/Default/$leaf" ]] && linked=true
+        done
+        if [[ "$linked" == "true" ]]; then
+            debug_log "Playwright MCP profile skipped, linked cache leaf: $profile"
+            continue
+        fi
+        mole_cleanup_targets_exist \
+            "$profile/Default/Cache"/* \
+            "$profile/Default/Code Cache"/* \
+            "$profile/Default/GPUCache"/* \
+            "$profile/Default/DawnGraphiteCache"/* \
+            "$profile/Default/DawnWebGPUCache"/* || continue
+
+        state=0
+        _playwright_mcp_profile_state "$profile" || state=$?
+        case "$state" in
+            1) idle_profiles+=("$profile") ;;
+            0)
+                busy=true
+                debug_log "Playwright MCP profile in use, kept: $profile"
+                ;;
+            *) unknown=true ;;
+        esac
+    done
+
+    [[ "$busy" == "true" ]] && mole_defer_cleanup_family "Playwright MCP"
+    if [[ "$unknown" == "true" ]]; then
+        echo -e "  ${GRAY}${ICON_WARNING}${NC} Playwright MCP caches · skipped (process state unknown)"
+        note_activity
+    fi
+    [[ ${#idle_profiles[@]} -gt 0 ]] || return 0
+
+    # List the leaves' contents only now, right before the guarded sink.
+    local -a targets=()
+    for profile in "${idle_profiles[@]}"; do
+        for leaf in "${leaves[@]}"; do
+            if mole_cleanup_targets_exist "$profile/Default/$leaf"/*; then
+                targets+=("$profile/Default/$leaf"/*)
+            fi
+        done
+    done
+    [[ ${#targets[@]} -gt 0 ]] || return 0
+
+    local -a _MOLE_PLAYWRIGHT_MCP_PROFILES=("${idle_profiles[@]}")
+    _dev_safe_clean_process_guarded playwright_mcp_profiles_process_state "Playwright MCP" \
+        "Playwright MCP caches" "${targets[@]}" "Playwright MCP cache" || return 0
+}
+
 # agent-browser (vercel-labs/agent-browser) downloads a full Chrome for Testing
 # build on each `agent-browser install` into ~/.agent-browser/browsers and never
 # removes the previous ones, about 360 MB each (#1748). It launches the chrome-*
@@ -6663,6 +6760,8 @@ clean_dev_misc() {
     # with the revision. Keep this surface read-only.
     # Chrome DevTools MCP keeps a Chromium profile; clean only rebuildable caches.
     clean_chrome_devtools_mcp_caches
+    # Playwright MCP keeps persistent profiles; clean only their cache leaves.
+    clean_playwright_mcp_caches
     # Claude Code state under ~/.claude can include persistent memory,
     # plugin registry data, hooks, and session context. Do not clean it
     # automatically; users can remove specific paths manually if needed.

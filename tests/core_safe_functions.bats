@@ -1542,6 +1542,36 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "should_protect_path keeps Playwright MCP profiles but lets their cache leaves go" {
+    run /bin/bash -c "
+        source '$PROJECT_ROOT/lib/core/common.sh'
+        mcp='$HOME/Library/Caches/ms-playwright-mcp'
+        should_protect_path \"\$mcp\" || exit 1
+        should_protect_path \"\$mcp/mcp-chrome-1a2b3c4\" || exit 2
+        should_protect_path \"\$mcp/mcp-chrome-1a2b3c4/Default/Cookies\" || exit 3
+        should_protect_path \"\$mcp/mcp-chrome-1a2b3c4/Default/Local Storage/leveldb/000003.log\" || exit 4
+        should_protect_path \"\$mcp/mcp-chrome-1a2b3c4/Default/Cache\" || exit 5
+        should_protect_path \"\$mcp/mcp-chrome-1a2b3c4/x/Default/Cache/data\" || exit 6
+        should_protect_path '$HOME/Library/Caches/ms-playwright-go/1.52.0/node' || exit 7
+        should_protect_path '$HOME/Library/Caches/ms-playwright/chromium-1248' || exit 8
+        ! should_protect_path \"\$mcp/mcp-chrome-1a2b3c4/Default/Cache/Cache_Data\" || exit 9
+        ! should_protect_path \"\$mcp/mcp-chrome-1a2b3c4/Default/Code Cache/js\" || exit 10
+        ! should_protect_path \"\$mcp/mcp-chrome-1a2b3c4/Default/GPUCache/data_0\" || exit 11
+    "
+    [ "$status" -eq 0 ]
+}
+
+@test "default whitelist keeps Playwright browsers without hiding Playwright MCP caches" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+WHITELIST_PATTERNS=("${DEFAULT_WHITELIST_PATTERNS[@]}")
+is_path_whitelisted "$HOME/Library/Caches/ms-playwright/chromium-1248" || exit 1
+! is_path_whitelisted "$HOME/Library/Caches/ms-playwright-mcp/mcp-chrome-1a2b3c4/Default/Cache/Cache_Data" || exit 2
+EOF
+    [ "$status" -eq 0 ]
+}
+
 @test "should_protect_path keeps Google identity and Clearcut state (#1607)" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
