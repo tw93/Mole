@@ -152,3 +152,69 @@ func TestOldDownloadsSizeSurvivesReturnToOverview(t *testing.T) {
 		t.Error("refresh kept the old 90-day size")
 	}
 }
+
+func TestOldDownloadsSizeInvalidatedByDownloadsRefresh(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+	downloads := filepath.Join(home, "Downloads")
+	sub := filepath.Join(downloads, "sub")
+	docs := filepath.Join(home, "Documents")
+	for _, dir := range []string{sub, docs} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const agedSize = int64(4096)
+	newModelAt := func(dir string) model {
+		filesScanned := int64(0)
+		dirsScanned := int64(0)
+		bytesScanned := int64(0)
+		return model{
+			isOverview:       false,
+			path:             dir,
+			filesScanned:     &filesScanned,
+			dirsScanned:      &dirsScanned,
+			bytesScanned:     &bytesScanned,
+			oldDownloadsSize: map[string]int64{downloads: agedSize},
+			history: []historyEntry{
+				{
+					Path:       "/",
+					IsOverview: true,
+					Entries: []dirEntry{
+						{Name: "Home", Path: home, Size: 1 << 20},
+						{Name: "Old Downloads", Path: downloads, Size: agedSize},
+					},
+				},
+			},
+		}
+	}
+
+	// Refreshing an unrelated folder keeps Old Downloads cached.
+	mDocs := newModelAt(docs)
+	updated, _ := mDocs.updateKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	mDocs = updated.(model)
+	if got := mDocs.oldDownloadsSize[downloads]; got != agedSize {
+		t.Errorf("unrelated refresh dropped oldDownloadsSize = %d, want %d", got, agedSize)
+	}
+	if got := mDocs.history[0].Entries[1].Size; got != agedSize {
+		t.Errorf("unrelated refresh reset overview history row = %d, want %d", got, agedSize)
+	}
+
+	// Refreshing inside Downloads invalidates both the cache and the overview
+	// history row so going back remeasures the 90-day subset.
+	mSub := newModelAt(sub)
+	updated, _ = mSub.updateKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	mSub = updated.(model)
+	if _, ok := mSub.oldDownloadsSize[downloads]; ok {
+		t.Error("refresh inside Downloads kept stale oldDownloadsSize")
+	}
+	if got := mSub.history[0].Entries[1].Size; got != -1 {
+		t.Errorf("refresh inside Downloads left overview history row size = %d, want -1", got)
+	}
+	if got := mSub.history[0].Entries[0].Size; got != 1<<20 {
+		t.Errorf("refresh inside Downloads unexpectedly reset Home row = %d, want %d", got, 1<<20)
+	}
+}

@@ -853,6 +853,23 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cancelOverviewScans([]string{m.path})
 		m.cancelBackgroundCacheWrites([]string{m.path})
 		invalidateCacheTree(m.path)
+		for path := range m.oldDownloadsSize {
+			if pathTouchesRemoved(path, []string{m.path}) {
+				delete(m.oldDownloadsSize, path)
+			}
+		}
+		for i := range m.history {
+			if !m.history[i].IsOverview {
+				continue
+			}
+			for j := range m.history[i].Entries {
+				entry := &m.history[i].Entries[j]
+				if isOldDownloadsOverviewPath(entry.Path) && pathTouchesRemoved(entry.Path, []string{m.path}) {
+					entry.Size = -1
+					entry.State = scanComplete
+				}
+			}
+		}
 		m.status = "Refreshing..."
 		m.scanning = true
 		if m.totalFiles > 0 {
