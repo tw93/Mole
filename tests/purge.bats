@@ -6864,6 +6864,77 @@ SCRIPT
     [[ "$output" == *"PLUTIL_CALLS=1"* ]] || { echo "$output"; return 1; }
 }
 
+@test "purge removal checks reread LaunchAgent plists only after the folder changes" {
+    local la_dir="$HOME/Library/LaunchAgents"
+    mkdir -p "$la_dir"
+    rm -f "$la_dir"/*.plist
+    cat > "$la_dir/com.example.one.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.example.one</string>
+    <key>Program</key>
+    <string>$HOME/www/p1/target/release/app</string>
+</dict>
+</plist>
+EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+count_file=$(mktemp)
+for i in 1 2 3 4 5 6; do
+    mkdir -p "$HOME/www/p$i/target"
+    touch "$HOME/www/p$i/Cargo.toml"
+done
+run_with_timeout() {
+    shift
+    case "$1" in
+        /usr/bin/plutil) echo plutil >> "$count_file"; /usr/bin/plutil "${@:2}" ;;
+        *) "$@" ;;
+    esac
+}
+calls() { wc -l < "$count_file" | tr -d ' '; }
+# The review, the delete loop and the final guard each ask once per folder,
+# seconds apart; an unchanged folder is read once.
+for i in 2 3 4 5 6; do
+    rc=0
+    purge_artifact_launch_agent_protected "$HOME/www/p$i/target" || rc=$?
+    [[ $rc -eq 1 ]] || { echo "p$i rc=$rc"; exit 1; }
+    SECONDS=$((SECONDS + 3))
+done
+echo "UNCHANGED_CALLS=$(calls)"
+[[ $(calls) -eq 1 ]] || exit 1
+# A plist written between two checks is read at the next one.
+sed "s#/www/p1/#/www/p6/#; s#com.example.one#com.example.two#" \
+    "$HOME/Library/LaunchAgents/com.example.one.plist" > "$HOME/Library/LaunchAgents/com.example.two.plist"
+rc=0
+purge_artifact_launch_agent_protected "$HOME/www/p6/target" || rc=$?
+[[ $rc -eq 0 ]] || { echo "new reference rc=$rc"; exit 1; }
+[[ $(calls) -eq 3 ]] || { echo "after change calls=$(calls)"; exit 1; }
+# A plist linked in from elsewhere (a dotfiles checkout) is followed, so an edit
+# to its target is seen too.
+mkdir -p "$HOME/dotfiles"
+sed "s#/www/p1/#/www/p5/#; s#com.example.one#com.example.three#" \
+    "$HOME/Library/LaunchAgents/com.example.one.plist" > "$HOME/dotfiles/three.plist"
+/usr/bin/sed -i '' "s#/www/p5/#/www/p4/#" "$HOME/dotfiles/three.plist"
+ln -s "$HOME/dotfiles/three.plist" "$HOME/Library/LaunchAgents/com.example.three.plist"
+rc=0
+purge_artifact_launch_agent_protected "$HOME/www/p4/target" || rc=$?
+[[ $rc -eq 0 ]] || { echo "linked rc=$rc"; exit 1; }
+SECONDS=$((SECONDS + 3))
+/usr/bin/sed -i '' "s#/www/p4/#/www/p5/#" "$HOME/dotfiles/three.plist"
+rc=0
+purge_artifact_launch_agent_protected "$HOME/www/p5/target" || rc=$?
+[[ $rc -eq 0 ]] || { echo "edited link target rc=$rc"; exit 1; }
+rm -f "$count_file"
+SCRIPT
+    rm -f "$la_dir"/*.plist
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"UNCHANGED_CALLS=1"* ]] || { echo "$output"; return 1; }
+}
+
 @test "purge fails closed when LaunchAgents directory is unreadable" {
     local la_dir="$HOME/Library/LaunchAgents"
     local proj="$HOME/www/unreadable-la"

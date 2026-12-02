@@ -842,7 +842,7 @@ _MOLE_PURGE_LAUNCH_AGENTS_DIR=""
 _PURGE_LAUNCH_AGENT_DIRECT_SNAPSHOT=""
 _PURGE_LAUNCH_AGENT_PROJECT_SNAPSHOT=""
 _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE=""
-_PURGE_LAUNCH_AGENT_SNAPSHOT_SECOND=""
+_PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT=""
 _PURGE_LAUNCH_AGENT_SNAPSHOT_PINNED=false
 
 _purge_canonicalize_existing_path() {
@@ -978,13 +978,37 @@ _purge_extract_launch_agent_paths() {
     ' <<< "$xml_out"
 }
 
+# One stat call over the LaunchAgents folder and every plist in it: device,
+# inode, nanosecond mtime and size, of what each link points to, since the
+# snapshot reads through links (a dotfiles checkout often links its agents). An unchanged answer means the snapshot below
+# still describes the folder, so the review and removal checks, which run per
+# candidate, reread every plist only after something there changed. Fails when
+# stat does, which callers treat as changed.
+_purge_launch_agent_fingerprint() {
+    local launch_agents_dir="${_MOLE_PURGE_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
+    if [[ ! -e "$launch_agents_dir" && ! -L "$launch_agents_dir" ]]; then
+        printf 'absent\n'
+        return 0
+    fi
+    local -a plists=()
+    local nullglob_was_set=0
+    shopt -q nullglob && nullglob_was_set=1
+    shopt -s nullglob
+    plists=("$launch_agents_dir"/*.plist)
+    [[ $nullglob_was_set -eq 1 ]] || shopt -u nullglob
+    "$STAT_BSD" -L -f '%d:%i:%Fm:%z' "$launch_agents_dir" ${plists[@]+"${plists[@]}"} 2> /dev/null
+}
+
 _purge_take_launch_agent_snapshots() {
     local deadline="${1:-}"
     local launch_agents_dir="${_MOLE_PURGE_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
     _PURGE_LAUNCH_AGENT_DIRECT_SNAPSHOT=""
     _PURGE_LAUNCH_AGENT_PROJECT_SNAPSHOT=""
     _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="ok"
-    _PURGE_LAUNCH_AGENT_SNAPSHOT_SECOND="$SECONDS"
+    # Taken before the plists are read, so an edit during the read changes the
+    # next fingerprint and forces another read.
+    _PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT=$(_purge_launch_agent_fingerprint) ||
+        _PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT=""
 
     [[ -e "$launch_agents_dir" ]] || return 0
     if [[ ! -d "$launch_agents_dir" || ! -r "$launch_agents_dir" || ! -x "$launch_agents_dir" ]]; then
@@ -1037,7 +1061,6 @@ _purge_take_launch_agent_snapshots() {
     done
 
     [[ $nullglob_was_set -eq 1 ]] || shopt -u nullglob
-    _PURGE_LAUNCH_AGENT_SNAPSHOT_SECOND="$SECONDS"
     if [[ "$_PURGE_LAUNCH_AGENT_SNAPSHOT_STATE" == "error" ]]; then
         _PURGE_LAUNCH_AGENT_DIRECT_SNAPSHOT=""
         _PURGE_LAUNCH_AGENT_PROJECT_SNAPSHOT=""
@@ -1060,7 +1083,11 @@ purge_artifact_launch_agent_protected() {
     [[ "$artifact" == /* && ! "$artifact" =~ [[:cntrl:]] ]] || return 2
 
     if [[ "$_PURGE_LAUNCH_AGENT_SNAPSHOT_PINNED" != "true" ]]; then
-        if [[ -z "$_PURGE_LAUNCH_AGENT_SNAPSHOT_STATE" || "$_PURGE_LAUNCH_AGENT_SNAPSHOT_SECOND" != "$SECONDS" ]]; then
+        local fingerprint="" fingerprint_rc=0
+        fingerprint=$(_purge_launch_agent_fingerprint) || fingerprint_rc=$?
+        if [[ "$_PURGE_LAUNCH_AGENT_SNAPSHOT_STATE" != "ok" || $fingerprint_rc -ne 0 ||
+            -z "$_PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT" ||
+            "$fingerprint" != "$_PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT" ]]; then
             _purge_take_launch_agent_snapshots "$deadline" || snap_rc=$?
             [[ $snap_rc -le 128 ]] || return "$snap_rc"
         fi
@@ -1885,7 +1912,7 @@ filter_protected_artifacts() {
     local _PURGE_LAUNCH_AGENT_DIRECT_SNAPSHOT=""
     local _PURGE_LAUNCH_AGENT_PROJECT_SNAPSHOT=""
     local _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE=""
-    local _PURGE_LAUNCH_AGENT_SNAPSHOT_SECOND=""
+    local _PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT=""
     local _PURGE_LAUNCH_AGENT_SNAPSHOT_PINNED=true
     local _la_snap_rc=0
     _purge_take_launch_agent_snapshots "$deadline" || _la_snap_rc=$?
