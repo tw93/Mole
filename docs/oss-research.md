@@ -90,5 +90,4 @@ Baseline: this branch at `541bea53`. Earlier studies read these repositories aga
 ### Open for measurement
 
 - Recycle Bin icon: the app now notifies Explorer after a handle move; the CLI recycles through `ITransferSource::RecycleItem`, which may already refresh. Recycle one file into an empty bin with the desktop visible before deciding.
-- Whether `Remove-SafeItem` reports a sharing violation (error 32) as in use rather than a generic failure.
 - Winget-AutoUpdate v3.0.0 final release; Opera named profiles and Dawn leaves once Opera installs in the VM.
