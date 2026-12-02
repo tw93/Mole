@@ -2482,7 +2482,7 @@ EOF
     [[ "$output" == $'== unused\nGoLand2020.3\nIntelliJIdea2021.2\nPhpStorm2021.1\n== interrupted\nrc=130\n== unreadable\nrc=1' ]] || { echo "$output"; return 1; }
 }
 
-@test "large files names the JetBrains caches no installed IDE uses in one row" {
+@test "large files names the JetBrains caches and old plugin folders no installed IDE uses in one row each" {
     run env HOME="$HOME/large-review-jetbrains" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
@@ -2501,6 +2501,10 @@ _JETBRAINS_SYSTEM_APP_ROOT="$HOME/SystemApplications"
 caches="$HOME/Library/Caches/JetBrains"
 info="$HOME/Applications/GoLand.app/Contents/Resources/product-info.json"
 mkdir -p "$caches"/{GoLand2020.3,IntelliJIdea2021.2,PhpStorm2021.1,GoLand2025.2} "${info%/*}"
+# Plugin folders of IDEs from 2019 and earlier get the same kind of row, and
+# stay on disk.
+support="$HOME/Library/Application Support"
+mkdir -p "$support"/{GoLand2018.3,IdeaIC2017.2,PyCharm2019.1}/plugin
 printf '{"dataDirectoryName":"GoLand2025.2"}\n' > "$info"
 # 400,000 KB a folder: the unused ones pass the 1 GB review threshold only
 # together, and the folder GoLand uses would push two of them past it.
@@ -2524,6 +2528,9 @@ du_status=0
 rmdir "$caches/PhpStorm2021.1"
 echo "== two"
 check_large_file_candidates
+for d in GoLand2018.3 IdeaIC2017.2 PyCharm2019.1; do
+    [[ -d "$support/$d/plugin" ]] || echo "REMOVED $d"
+done
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     local block row
@@ -2533,8 +2540,13 @@ EOF
     [[ "$row" == *"GoLand2020.3, IntelliJIdea2021.2 and PhpStorm2021.1"* ]] || { echo "$output"; return 1; }
     [[ "$row" == *"~/Library/Caches/JetBrains"* ]] || { echo "$output"; return 1; }
     [[ "$block" != *"GoLand2025.2"* ]] || { echo "$output"; return 1; }
+    row=$(printf '%s\n' "$block" | grep 'Old JetBrains plugins') || { echo "$output"; return 1; }
+    [[ "$row" == *"GoLand2018.3, IdeaIC2017.2 and PyCharm2019.1"* ]] || { echo "$output"; return 1; }
+    [[ "$row" == *"~/Library/Application Support"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"REMOVED"* ]] || { echo "$output"; return 1; }
     block=$(printf '%s\n' "$output" | sed -n '/^== unknown$/,/^== interrupted$/p')
     [[ "$block" != *"Unused JetBrains caches"* ]] || { echo "$output"; return 1; }
+    [[ "$block" != *"Old JetBrains plugins"* ]] || { echo "$output"; return 1; }
     block=$(printf '%s\n' "$output" | sed -n '/^== interrupted$/,/^== two$/p')
     [[ "$block" == *"rc=130"* && "$block" != *"Unused JetBrains caches"* ]] || { echo "$output"; return 1; }
     block=$(printf '%s\n' "$output" | sed -n '/^== two$/,$p')

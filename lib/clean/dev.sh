@@ -3725,48 +3725,6 @@ clean_dev_jetbrains_logs() {
     safe_clean ~/Library/Logs/JetBrains/* "JetBrains IDE logs"
 }
 
-# The JetBrains products that kept per-version folders straight in ~/Library
-# before 2020.1, as their folder names spell them.
-_JETBRAINS_LEGACY_PRODUCTS="IntelliJIdea|IdeaIC|IdeaIE|PyCharm|PyCharmCE|PyCharmEdu|WebStorm|PhpStorm|GoLand|CLion|RubyMine|DataGrip|AppCode|Rider"
-
-# Before 2020.1 a JetBrains IDE kept its plugins in ~/Library/Application
-# Support/<Product><YYYY.N>, its settings in ~/Library/Preferences, and its
-# caches and logs in ~/Library/Caches and ~/Library/Logs, which the generic
-# sweeps already take. 2020.1 moved all of it under JetBrains/, so no current
-# IDE reads these. Remove the plugin folders from 2019 and earlier that no
-# installed IDE names (jetbrains_installed_selectors in lib/clean/user.sh);
-# settings stay, since a newer IDE can import them. Installed IDEs that cannot
-# all be read keep every folder.
-clean_dev_jetbrains_legacy_plugins() {
-    local support="$HOME/Library/Application Support"
-    [[ -d "$support" && ! -L "$support" ]] || return 0
-    local -a candidates=()
-    local dir name
-    for dir in "$support"/*20[01][0-9].[0-9]*; do
-        [[ -d "$dir" && ! -L "$dir" ]] || continue
-        name="${dir##*/}"
-        [[ "$name" =~ ^($_JETBRAINS_LEGACY_PRODUCTS)20[01][0-9]\.[0-9]+$ ]] || continue
-        candidates+=("$dir")
-    done
-    [[ ${#candidates[@]} -gt 0 ]] || return 0
-
-    local installed="" rc=0
-    installed=$(jetbrains_installed_selectors) || rc=$?
-    mole_rc_signal "$rc" && return "$rc"
-    if [[ $rc -ne 0 ]]; then
-        debug_log "Old JetBrains plugin folders kept: an installed IDE could not be read"
-        return 0
-    fi
-    local -a unused=()
-    for dir in "${candidates[@]}"; do
-        # APFS ignores case, so a folder an IDE names in other case is its own.
-        grep -Fxiq -- "${dir##*/}" <<< "$installed" && continue
-        unused+=("$dir")
-    done
-    [[ ${#unused[@]} -gt 0 ]] || return 0
-    safe_clean "${unused[@]}" "Old JetBrains IDE plugins"
-}
-
 # AI coding agents (Claude Code, Cursor Agent, etc.) auto-update but never
 # remove previous versions, so ~/.local/share/<agent>/versions accumulates
 # hundreds of MB per release. Keep the most recently modified N entries
@@ -6764,7 +6722,6 @@ clean_developer_tools() {
     _run_developer_cleanup_step clean_dev_jvm || return $?
     _run_developer_cleanup_step clean_dev_jetbrains_toolbox || return $?
     _run_developer_cleanup_step clean_dev_jetbrains_logs || return $?
-    _run_developer_cleanup_step clean_dev_jetbrains_legacy_plugins || return $?
     _run_developer_cleanup_step --strict clean_dev_ai_agents || return $?
     _run_developer_cleanup_step clean_dev_automation_browsers || return $?
     _run_developer_cleanup_step clean_dev_other_langs || return $?

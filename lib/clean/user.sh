@@ -3370,6 +3370,39 @@ jetbrains_unused_cache_dirs() {
     return 0
 }
 
+# The JetBrains products that kept per-version folders straight in ~/Library
+# before 2020.1, as their folder names spell them.
+_JETBRAINS_LEGACY_PRODUCTS="IntelliJIdea|IdeaIC|IdeaIE|PyCharm|PyCharmCE|PyCharmEdu|WebStorm|PhpStorm|GoLand|CLion|RubyMine|DataGrip|AppCode|Rider"
+
+# List the folders in $1 (~/Library/Application Support) where a JetBrains IDE
+# from 2019 or earlier kept its plugins (GoLand2019.3) and that no installed
+# IDE names. 2020.1 moved everything under JetBrains/, so no current IDE reads
+# them. Only a review row reads this list: an IDE outside the folders
+# jetbrains_installed_selectors searches, such as one on an external disk or in
+# a custom Toolbox location, still uses its folder, and plugin builds for those
+# versions may no longer download. Fails when the installed IDEs cannot all be
+# read.
+jetbrains_legacy_plugin_dirs() {
+    local support="$1" installed="" rc=0 dir name
+    [[ -d "$support" && ! -L "$support" ]] || return 0
+    local -a candidates=()
+    for dir in "$support"/*20[01][0-9].[0-9]*; do
+        [[ -d "$dir" && ! -L "$dir" ]] || continue
+        name="${dir##*/}"
+        [[ "$name" =~ ^($_JETBRAINS_LEGACY_PRODUCTS)20[01][0-9]\.[0-9]+$ ]] || continue
+        candidates+=("$name")
+    done
+    [[ ${#candidates[@]} -gt 0 ]] || return 0
+    installed=$(jetbrains_installed_selectors) || rc=$?
+    [[ $rc -eq 0 ]] || return "$rc"
+    for name in "${candidates[@]}"; do
+        # APFS ignores case, so a folder an IDE names in other case is its own.
+        grep -Fxiq -- "$name" <<< "$installed" && continue
+        printf '%s\n' "$name"
+    done
+    return 0
+}
+
 # A basic ("...", with only \" and \\ escapes) or literal ('...') TOML key, as
 # Codex writes `[projects."<path>"]`; anything else prints nothing.
 _mole_toml_quoted_key() {
@@ -4106,12 +4139,12 @@ _check_large_file_candidates_body() {
         }
     }
 
-    # One row for every JetBrains cache folder no installed IDE names, sized
-    # together and listed by name. A folder whose size cannot be read is left
-    # out of both. Returns nonzero only for a signal.
-    _report_large_unused_jetbrains_caches() {
-        local caches="$1" listing="" list_rc=0
-        listing=$(jetbrains_unused_cache_dirs "$caches") || list_rc=$?
+    # One row for the JetBrains folders in $2 that $3 lists (folders no
+    # installed IDE names), sized together and listed by name. A folder whose
+    # size cannot be read is left out of both. Returns nonzero only for a signal.
+    _report_large_unused_jetbrains_dirs() {
+        local label="$1" caches="$2" lister="$3" listing="" list_rc=0
+        listing=$("$lister" "$caches") || list_rc=$?
         mole_rc_signal "$list_rc" && return "$list_rc"
         [[ $list_rc -eq 0 && -n "$listing" ]] || return 0
         local name size_kb="" size_rc=0 total_kb=0
@@ -4126,7 +4159,7 @@ _check_large_file_candidates_body() {
             names+=("$name")
         done <<< "$listing"
         [[ ${#names[@]} -gt 0 && $total_kb -ge $threshold_kb ]] || return 0
-        _report_large_review_row "Unused JetBrains caches" \
+        _report_large_review_row "$label" \
             "$(bytes_to_human "$((total_kb * 1024))")" "$caches" "$(mole_join_names "${names[@]}")"
     }
 
@@ -4364,8 +4397,13 @@ _check_large_file_candidates_body() {
     # they share one row. The default whitelist keeps every JetBrains cache
     # out of cleanup, since a live IDE re-indexes without it; this row only
     # names the ones nothing reads. Unknown installed IDEs show no row.
+    # The plugin folders of IDEs from 2019 and earlier get the same row: only
+    # a review, since an IDE Mole cannot find may still use its folder.
     local jb_unused_rc=0
-    _report_large_unused_jetbrains_caches "$HOME/Library/Caches/JetBrains" || jb_unused_rc=$?
+    _report_large_unused_jetbrains_dirs "Unused JetBrains caches" \
+        "$HOME/Library/Caches/JetBrains" jetbrains_unused_cache_dirs || jb_unused_rc=$?
+    [[ $jb_unused_rc -ne 0 ]] || _report_large_unused_jetbrains_dirs "Old JetBrains plugins" \
+        "$HOME/Library/Application Support" jetbrains_legacy_plugin_dirs || jb_unused_rc=$?
     if [[ $jb_unused_rc -ne 0 ]]; then
         _mole_record_clean_cancellation "$jb_unused_rc"
         stop_section_spinner
@@ -4377,7 +4415,7 @@ _check_large_file_candidates_body() {
 
     stop_section_spinner
 
-    unset -f _large_candidate_size_kb _large_dir_newest_date _report_large_review_dir _report_large_review_row _report_large_or_stop
+    unset -f _report_large_unused_jetbrains_dirs _large_candidate_size_kb _large_dir_newest_date _report_large_review_dir _report_large_review_row _report_large_or_stop
 
     # Only mark activity when something was reported so an empty section can
     # collapse instead of printing a reassurance row.

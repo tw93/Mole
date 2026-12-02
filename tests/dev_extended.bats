@@ -1762,33 +1762,18 @@ EOF
     [[ "$output" != *"/241.2"* ]]
 }
 
-@test "clean_dev_jetbrains_legacy_plugins removes pre-2020 plugin folders no installed IDE uses" {
+@test "jetbrains_legacy_plugin_dirs lists pre-2020 plugin folders no installed IDE names" {
     run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
         MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/bin/clean.sh"
-load_mole_whitelist "$HOME"
 _JETBRAINS_SYSTEM_APP_ROOT="$HOME/SystemApplications"
 support="$HOME/Library/Application Support"
-folders="GoLand2017.3 GoLand2019.1 IdeaIC2017.2 PyCharmCE2019.3 Rider2018.1 GoLand2019.2 PhpStorm2019.3 GoLand2020.1 Unity2019.4 MyTool2018.1 JetBrains/GoLand2025.2 elsewhere/WebStorm2017.2"
-seed() {
-    local d
-    for d in $folders; do
-        mkdir -p "$support/$d/plugin/lib"
-        printf 'jar' > "$support/$d/plugin/lib/plugin.jar"
-    done
-    [[ -L "$support/WebStorm2017.2" ]] || ln -s "$support/elsewhere/WebStorm2017.2" "$support/WebStorm2017.2"
-    mkdir -p "$HOME/Library/Preferences/GoLand2017.3/options"
-    printf '<application/>' > "$HOME/Library/Preferences/GoLand2017.3/options/ide.general.xml"
-}
-report() {
-    local d
-    for d in $folders WebStorm2017.2; do
-        if [[ -e "$support/$d" ]]; then printf ' %s=kept' "$d"; else printf ' %s=gone' "$d"; fi
-    done
-    if [[ -e "$HOME/Library/Preferences/GoLand2017.3/options/ide.general.xml" ]]; then printf ' prefs=kept'; else printf ' prefs=gone'; fi
-}
+for d in GoLand2017.3 GoLand2019.1 IdeaIC2017.2 PyCharmCE2019.3 Rider2018.1 GoLand2019.2 PhpStorm2019.3 GoLand2020.1 Unity2019.4 MyTool2018.1 JetBrains/GoLand2025.2 elsewhere/WebStorm2017.2; do
+    mkdir -p "$support/$d/plugin/lib"
+done
+ln -s "$support/elsewhere/WebStorm2017.2" "$support/WebStorm2017.2"
 # An old GoLand naming its folder in Info.plist, and a PhpStorm naming it in
 # product-info.json in other case, which APFS treats as the same folder.
 old="$HOME/Applications/GoLand 2019.2.app/Contents"
@@ -1799,19 +1784,12 @@ printf '%s\n' "$old_plist" > "$old/Info.plist"
 mkdir -p "$HOME/SystemApplications/PhpStorm.app/Contents/Resources"
 printf '{"dataDirectoryName":"phpstorm2019.3"}\n' > "$HOME/SystemApplications/PhpStorm.app/Contents/Resources/product-info.json"
 
-seed
-DRY_RUN=true
-out=$(clean_dev_jetbrains_legacy_plugins 2>&1)
-echo "DRY$(report)"
-printf '%s\n' "$out" | grep -c 'Old JetBrains IDE plugins' | sed 's/^/DRY_ROWS=/'
-DRY_RUN=false
-clean_dev_jetbrains_legacy_plugins > /dev/null 2>&1
-echo "REAL$(report)"
+echo "LISTED $(jetbrains_legacy_plugin_dirs "$support" | tr '\n' ' ')"
 
-seed
 printf 'not a plist' > "$old/Info.plist"
-clean_dev_jetbrains_legacy_plugins > /dev/null 2>&1
-echo "UNKNOWN$(report)"
+rc=0
+out=$(jetbrains_legacy_plugin_dirs "$support") || rc=$?
+echo "UNKNOWN rc=$rc out=[$out]"
 
 printf '%s\n' "$old_plist" > "$old/Info.plist"
 run_with_timeout() {
@@ -1820,17 +1798,14 @@ run_with_timeout() {
     "$@"
 }
 rc=0
-clean_dev_jetbrains_legacy_plugins > /dev/null 2>&1 || rc=$?
-echo "SIGNAL rc=$rc$(report)"
+out=$(jetbrains_legacy_plugin_dirs "$support") || rc=$?
+echo "SIGNAL rc=$rc out=[$out]"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    local all_kept=" GoLand2017.3=kept GoLand2019.1=kept IdeaIC2017.2=kept PyCharmCE2019.3=kept Rider2018.1=kept GoLand2019.2=kept PhpStorm2019.3=kept GoLand2020.1=kept Unity2019.4=kept MyTool2018.1=kept JetBrains/GoLand2025.2=kept elsewhere/WebStorm2017.2=kept WebStorm2017.2=kept prefs=kept"
-    [[ "$output" == *"DRY$all_kept"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"DRY_ROWS=1"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"REAL GoLand2017.3=gone GoLand2019.1=gone IdeaIC2017.2=gone PyCharmCE2019.3=gone Rider2018.1=gone GoLand2019.2=kept PhpStorm2019.3=kept GoLand2020.1=kept Unity2019.4=kept MyTool2018.1=kept JetBrains/GoLand2025.2=kept elsewhere/WebStorm2017.2=kept WebStorm2017.2=kept prefs=kept"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"UNKNOWN$all_kept"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"SIGNAL rc=130$all_kept"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"LISTED GoLand2017.3 GoLand2019.1 IdeaIC2017.2 PyCharmCE2019.3 Rider2018.1 "$'\n'* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"UNKNOWN rc=1 out=[]"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"SIGNAL rc=130 out=[]"* ]] || { echo "$output"; return 1; }
 }
 
 @test "clean_dev_ai_agents keeps newest version and removes older ones by mtime" {
