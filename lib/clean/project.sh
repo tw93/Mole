@@ -766,9 +766,13 @@ purge_node_modules_is_protected() {
     done
     [[ -n "$marker" ]] || return 0
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
-    # Ignore Finder view metadata when checking for post-install package edits.
+    # Finder view metadata and the tool caches kept at the top of node_modules
+    # are not package edits: .cache, Vite's cacheDir .vite (vitest keeps its
+    # results there), Vite's bundled configs in .vite-temp, and vitest's module
+    # cache .vitest-cache. Running the tests once must not keep the folder.
     evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-        -type d -path "$path/.cache" -prune -o -type f ! -name '.DS_Store' \
+        -type d \( -path "$path/.cache" -o -path "$path/.vite" -o -path "$path/.vite-temp" \
+        -o -path "$path/.vitest-cache" \) -prune -o -type f ! -name '.DS_Store' \
         -newer "$marker" -print -quit 2> /dev/null) || rc=$?
     [[ $rc -le 128 ]] || return "$rc"
     [[ $rc -eq 0 ]] || return 2
