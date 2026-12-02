@@ -1,34 +1,32 @@
 ---
 name: weekly-audit
 description: >-
-  Audit both Mole CLI branches for safety, correctness, performance and stale
-  guidance, then land authorized fixes. Use for weekly or whole-CLI reviews.
-  Not for a single defect or individual PR review.
+  Audit the three Mole CLI branches (main, windows, linux) for safety,
+  correctness, performance and stale guidance, then land authorized fixes. Use
+  for weekly or whole-CLI reviews. Not for a single defect or individual PR
+  review.
 metadata:
-  version: "1.4.0"
+  version: "1.5.0"
   internal: true
-  when_to_use: "每周体检、全面检查 CLI、审查 macOS 和 Windows CLI"
+  when_to_use: "每周体检、全面检查 CLI、审查 macOS、Windows 和 Linux CLI"
 ---
 
 # Weekly Audit (CLI)
 
-Adapted from Mole Mac's weekly audit (mole-mac `.claude/skills/weekly-audit`).
-The first run (2026-10-16, main `eb531ba2`, windows `159657d5`) found `mo clean`
-deleting Nix profile generations older than 30 days with no timeout or real
-preview, the whole `~/Library/Application Support/Steam` game library offered as
-one uninstall data row on macOS while Windows already refuses Steam libraries,
-a dozen undocumented tuning variables, dead Windows cleanup stubs with tests that
-cannot fail, per-app forks in `mo uninstall <name>` and `--list`, and five stale
-release lines. Most of the tree was fine; the value is in the few findings that
-survive refutation. Run it once a week and keep the report short.
+Adapted from Mole Mac's weekly audit (mole-mac `.claude/skills/weekly-audit`);
+every run, starting with the first on 2026-10-16, is in `docs/weekly-audit.md`.
+Most of the tree is fine; the value is in the few findings that survive
+refutation. Run it once a week and keep the report short.
 
 ## Phase 1: Freeze and scope
 
 - For each branch record `git rev-parse HEAD`, the remote head, `git status
-  --short --branch -uall`, and `git log --oneline <base>..<audited-head>`. `main` is this checkout; `windows`
-  is its own worktree (`git worktree list`), never checked out over `main`. Fetch
-  the remote branch read-only (`git fetch origin windows`) and audit
-  `origin/windows` when no clean worktree is at its head. Freeze the merged PR
+  --short --branch -uall`, and `git log --oneline <base>..<audited-head>`. `main`
+  is this checkout. `windows` is its own worktree (`git worktree list`) and
+  `linux` is checked out at `~/www/mole-cli-linux`; neither is ever checked out
+  over `main`. Fetch each remote branch read-only (`git fetch origin windows
+  linux`) and audit `origin/<branch>` when no clean checkout is at its head.
+  Freeze the merged PR
   IDs and count for the same window. Use raw output or structured results for
   counts, test summaries and complete coverage; RTK summaries may omit entries.
 - Read the newest entry of `docs/weekly-audit.md` on `main`: its "Next window
@@ -37,102 +35,45 @@ survive refutation. Run it once a week and keep the report short.
   dimension reads that window; the others follow the scope selected below.
 - Exclude `tests/tmp-*`, `.git`, build output and other sessions' worktrees from
   every grep.
-- Mole CLI (Linux) is the third audited tree since 2026-11-10: the `linux`
-  branch, checked out at `~/www/mole-cli-linux` (bash 5, GNU tools, Go). Freeze
-  and fetch it like `windows`, and give every dimension its head. Its contract
-  is the Safety contract in its own `AGENTS.md`; its run record is
-  `docs/ledger.md` and its `SYNC.md`, and it has no incident table. Bats and Go
-  tests run on the LazyCat devbox as the user `mole` (`linux-devbox` skill),
-  never on macOS. Where this file says "both branches", read all three.
-- Mole CLI (Windows) keeps its per-command rules in `.claude/rules/` since
-  2026-11-10 (`147eef15`); the stale and rule-volume checks read those five
-  files with its `AGENTS.md`, whose baseline is in `docs/weekly-audit.md`.
+- Mole CLI (Linux) is bash 5 with GNU tools and Go. Its contract is the Safety
+  contract in its own `AGENTS.md`; its run record is `docs/ledger.md` and its
+  `SYNC.md`, and it has no incident table. Its Bats and Go tests never run on
+  macOS (Phase 4 says where they do).
+- Mole CLI (Windows) keeps its per-command rules in `.claude/rules/` beside its
+  `AGENTS.md`; the stale and rule-volume checks read them together, against the
+  baseline in `docs/weekly-audit.md`.
 - An explicit whole-codebase request takes precedence over incremental defaults.
-  Otherwise audit both branches whole on the first run, after a release, or when the
+  Otherwise audit every branch whole on the first run, after a release, or when the
   window touched more than about 40 source files; otherwise incremental: the files
   changed in each branch's window, their direct callers, and every Open item. Mole
   for Windows' first whole-tree run cost about 1.15M sub-agent tokens for 18 findings,
   most in code untouched for weeks.
 - Read-only until Phase 4. "看看 / 检查 / 跑一遍" never authorizes a write.
 - Record coverage by module and evidence level. Before reporting or writing,
-  recheck both heads and worktrees; review new commits and preserve concurrent
+  recheck every head and worktree; review new commits and preserve concurrent
   edits. Reconcile the frozen PR set and list newly merged PRs separately.
 
 ## Phase 2: Five read-only audits in parallel
 
-Assign each dimension to a sub-agent, batching assignments to fit available
-slots. Start from the matching prompt in
-`references/prompts.md` (shared header plus dimension body) so coverage does not
-drift between runs, each covering both branches and naming which branch
-every finding belongs to. Read-only: no edit, commit, build, real cleanup or
-`sudo`. Tests may run only with `MOLE_TEST_NO_AUTH=1` against isolated fixtures.
-Discover available test hosts: shared Go tests may run on macOS; PowerShell
-behavior needs a Windows host, an available VM or native CI. Record the host,
-shell version and source SHA. Do not change machine settings or install tools
-without authorization. Each agent must try to refute every candidate once (find the guard
-that already blocks it, the test that locks it, or the AGENTS.md / `.claude/rules/` / SYNC.md line
-recording the decision, which may sit on the other branch, so grep both before
-reporting) and report only survivors, with `branch:file:line`, a concrete failure
-scenario and the smallest fix.
+Assign each dimension (1 Unsafe, 2 Over-design, 3 Stale, 4 Performance, 5 Not
+yet codified) to a sub-agent, batching assignments to fit available slots. Start
+every one from `references/prompts.md`, the shared header plus its dimension
+body: those bodies are the checklist, kept in one place so coverage does not
+drift between runs, and each agent covers all three branches and names the
+branch of every finding. Read-only: no edit, commit, build, real cleanup or
+`sudo`, and no machine settings changed or tools installed without
+authorization.
 
-Correctness is mandatory across the five dimensions: compare TUI and JSON,
-initial/live/completed/cached results, selection identity, empty and partial
-results, encoding, exit status and cancellation. A bounded recursive summary
-must not truncate a directly browsable child list. For each repaired contract,
-inspect the other CLI's actual consumer and route applicable gaps through an
-existing SYNC.md row before adding a new one.
+The main session keeps two checks for itself, because reading alone missed the
+first run's Steam row:
 
-1. **Unsafe.** macOS: every removal goes through `mole_delete` / `safe_clean` /
-   `safe_remove` or carries a same-line `# SAFE:` reason; matching stays on exact
-   bundle IDs or paths (no vendor prefix, TeamID or common-word globs); timeouts
-   mean unknown and keep the target, signals cancel; dry-run lists exactly what a
-   real run would remove; every `sudo`, `osascript` and `launchctl` has a test-mode
-   guard; owner commands (`brew`, `go clean`, `simctl`, npm) cannot mutate an
-   unwhitelisted root. Windows: every removal goes through `Remove-Safe*` /
-   `Clear-DirectoryContents` and `Test-SafePath`; junction and identity rechecks
-   before the sink; uninstall leftovers only after `Test-MoleInstallFolder`.
-   Both: hunt for the Steam shape, a folder of irreplaceable user content (game
-   libraries, VMs, model weights, local-only chat or clipboard databases, sessions)
-   reachable as one cleanup or uninstall target. Do not stop at reading: run
-   `find_app_files <bundle-id> <name>` against a fixture `HOME` for launchers that
-   hold such content (Steam, Epic, GOG, Battle.net, Parallels, UTM, Ollama, LM
-   Studio) and check what `should_protect_data` says; the first run's Steam row
-   was missed by reading alone. List every `clean_tool_cache` owner command and
-   check it has `run_with_timeout`, a dry-run that plans with the owner, and a
-   recovery contract that only removes rebuildable state (Nix generations are not).
-2. **Over-design.** New flags, environment variables or config keys added without
-   a stated rejected default (AGENTS.md treats each as a setting); zero-caller
-   functions (grep strings, `eval`, `declare -f` and dynamic names too; tests
-   alone are not callers); same-body helpers `scripts/audit_function_duplication.py
-   --list` misses because they are written differently; output lines that report
-   routine skips. Existing flags are never proposed for removal without the
-   maintainer.
-3. **Stale.** Current-state claims in AGENTS.md and `.claude/rules/` (both branches), SYNC.md,
-   `.claude/skills/**`, docs and README copies against the code: every test named
-   as a lock exists (`grep -rn '@test "<name>"' tests` on main, `It '<name>'` in
-   Pester on windows), versions, paths, make targets and commands still exist,
-   comments naming removed functions. The "latest stable" and "not released"
-   lines in SYNC.md on both branches go stale with every release; check them
-   against `gh release list`, tag ancestry and delivery receipts first.
-   Published metadata and source ancestry do not prove asset contents; mark
-   package delivery unverified when receipts are missing. These files deliberately record removed and
-   rejected things; read the context before calling a line stale.
-4. **Performance.** Forks per item inside loops that scale with app or file count
-   (`basename`, `tr`, `$(...)`, `stat` per entry), repeated `du` or `find` over the
-   same root, `mdfind` / `system_profiler` / `pgrep` calls not shared within a run,
-   unbounded waits, startup work on every command. Tie each to a count or a
-   measured time, and check whether it is already cached, pooled or gated by a
-   test such as `tests/core_performance.bats`.
-5. **Not yet codified.** In the commit window: an area fixed twice, a behavior
-   fix with no test touched, a lesson living only in memory, an issue reply or
-   one commit message, a rule repeated in several places or grown more than 20% past the size recorded after
-   its last compression (`references/rule-compression.md`), and
-   fixes on one branch that SYNC.md should route to the other (a safety or
-   correctness contract the other CLI shares) without a row there. A fix in
-   the window for something a user or a published release met with no
-   `docs/incidents.md` row is a finding, and so is a layer that keeps appearing
-   in that table (three `unit` rows in a week mean the write-time sweeps are
-   being skipped).
+- Run `find_app_files <bundle-id> <name>` against a fixture `HOME` for every
+  launcher that holds irreplaceable content (Steam, Epic, GOG, Battle.net,
+  Parallels, UTM, Ollama, LM Studio) and every one the Unsafe agent names as
+  unsettled, and check what `should_protect_data` says.
+- List every `clean_tool_cache` owner command and confirm it has
+  `run_with_timeout`, a dry-run that plans with the owner, and a recovery
+  contract that only removes rebuildable state (Nix generations are not).
 
 ## Phase 3: Report
 
@@ -157,7 +98,7 @@ up before it is trusted on new code.
 
 ## Phase 4: Land what the maintainer approves
 
-- Work on the existing `main` and `windows` branches under the current Git Safety
+- Work on the existing `main`, `windows` and `linux` branches under the current Git Safety
   contract. Synchronize first without discarding WIP, assign non-overlapping
   files, and let the main session integrate, commit and push the authorized scope.
   Do not require temporary branches, detached worktrees or draft PRs. Start each
@@ -210,7 +151,7 @@ up before it is trusted on new code.
   Open, each with the question it waits on.
 - Commit identity and push follow the global Git Safety rules; contributor PRs
   keep their own review path.
-- After pushing either branch, inspect required CI through structured status and
+- After pushing any branch, inspect required CI through structured status and
   conclusion at its exact remote SHA. Native fixtures supplement this check;
   cancelled or absent jobs do not count as passing.
 - An approved rule compression or split follows `references/rule-compression.md`; its second-agent meaning
