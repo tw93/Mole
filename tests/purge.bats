@@ -5967,6 +5967,95 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "purge offers the Lake package builds its manifest names below the depth limit, once each" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+purge_node_project_running() { return 1; }
+purge_artifact_in_use() { return 1; }
+
+root="$HOME/git-repos"
+manifest() {
+    printf '{"version": "1.3.0",\n "packagesDir": "%s",\n "packages":\n [{"type": "git", "name": "mathlib", "meta": {"name": "nested-only"}},\n  {"type": "git", "name": "batteries"},\n  {"type": "git", "name": "linked"}],\n "name": "Workspace"}\n' "$1"
+}
+# Lake's layout: the workspace builds into .lake/build and clones each
+# dependency into .lake/packages/<name>, a Git checkout that ignores its own
+# .lake/build.
+lake_workspace() {
+    local project="$1" package
+    mkdir -p "$project/.lake/build/lib" "$project/.lake/config"
+    touch "$project/lakefile.toml" "$project/.lake/build/lib/Workspace.olean"
+    manifest .lake/packages > "$project/lake-manifest.json"
+    for package in mathlib batteries stray Workspace nested-only; do
+        mkdir -p "$project/.lake/packages/$package/.lake/build/lib"
+        touch "$project/.lake/packages/$package/lakefile.lean" "$project/.lake/packages/$package/.lake/build/lib/$package.olean"
+        git init -q "$project/.lake/packages/$package"
+        printf '/.lake\n' > "$project/.lake/packages/$package/.gitignore"
+    done
+}
+deep="$root/github.com/org/deep" # package builds 8 levels below the root
+lake_workspace "$deep"
+# Inside the root, so only the symlink check keeps it out.
+mkdir -p "$root/linked-target" "$deep/.lake/packages/linked/.lake"
+ln -s "$root/linked-target" "$deep/.lake/packages/linked/.lake/build"
+compact="$root/github.com/org/compact" # compact JSON with no spaces around colons
+mkdir -p "$compact/.lake/build/lib" "$compact/.lake/packages/aesop/.lake/build/lib"
+touch "$compact/lakefile.lean" "$compact/.lake/build/lib/Compact.olean" "$compact/.lake/packages/aesop/.lake/build/lib/aesop.olean"
+printf '{"version":"1.3.0","packagesDir":".lake/packages","packages":[{"type":"git","name":"aesop"}],"name":"Compact"}\n' > "$compact/lake-manifest.json"
+shallow="$root/shallow" # package builds 5 levels below, which the walk reaches too
+lake_workspace "$shallow"
+not_lake="$root/github.com/org/not-lake" # a .lake with no lakefile beside it
+mkdir -p "$not_lake/.lake/build" "$not_lake/.lake/packages/mathlib/.lake/build"
+manifest .lake/packages > "$not_lake/lake-manifest.json"
+custom="$root/github.com/org/custom" # packages kept elsewhere by the manifest
+mkdir -p "$custom/.lake/build" "$custom/.lake/packages/mathlib/.lake/build"
+touch "$custom/lakefile.lean"
+manifest deps > "$custom/lake-manifest.json"
+
+count() { printf '%s\n' "$results" | /usr/bin/grep -cxF -- "$1" || true; }
+for force_find in 0 1; do
+    out_file=$(mktemp)
+    MO_USE_FIND="$force_find" scan_purge_targets "$root" "$out_file"
+    results=$(cat "$out_file")
+    rm -f "$out_file"
+    [[ $(count "$deep/.lake/build") -eq 1 ]] || exit 1
+    [[ $(count "$deep/.lake/packages/mathlib/.lake/build") -eq 1 ]] || exit 1
+    [[ $(count "$deep/.lake/packages/batteries/.lake/build") -eq 1 ]] || exit 1
+    [[ $(count "$deep/.lake/packages/stray/.lake/build") -eq 0 ]] || exit 1
+    [[ $(count "$deep/.lake/packages/Workspace/.lake/build") -eq 0 ]] || exit 1
+    [[ $(count "$deep/.lake/packages/nested-only/.lake/build") -eq 0 ]] || exit 1
+    [[ $(count "$deep/.lake/packages/linked/.lake/build") -eq 0 ]] || exit 1
+    [[ "$results" != *"linked"* ]] || exit 1
+    [[ $(count "$compact/.lake/build") -eq 1 ]] || exit 1
+    [[ $(count "$compact/.lake/packages/aesop/.lake/build") -eq 1 ]] || exit 1
+    [[ $(count "$shallow/.lake/build") -eq 1 ]] || exit 1
+    [[ $(count "$shallow/.lake/packages/mathlib/.lake/build") -eq 1 ]] || exit 1
+    [[ $(count "$not_lake/.lake/build") -eq 1 ]] || exit 1
+    [[ $(count "$not_lake/.lake/packages/mathlib/.lake/build") -eq 0 ]] || exit 1
+    [[ $(count "$custom/.lake/build") -eq 1 ]] || exit 1
+    [[ $(count "$custom/.lake/packages/mathlib/.lake/build") -eq 0 ]] || exit 1
+    while IFS= read -r line; do
+        case "$line" in
+            */.lake | */.lake/packages | */.lake/packages/* | */.lake/config)
+                [[ "$line" == */.lake/packages/*/.lake/build ]] || exit 1
+                ;;
+        esac
+    done <<< "$results"
+done
+
+# Under a cloud-synced root the walk never checked the deeper folders for
+# online-only content, so nothing below its depth limit is listed there.
+lake_package_build_dirs "$deep/.lake/build"
+[[ ${#_PURGE_LAKE_PACKAGE_BUILDS[@]} -eq 2 ]] || exit 1
+cloud="$HOME/Library/CloudStorage/Dropbox/lean/deep"
+mkdir -p "${cloud%/*}"
+cp -R "$deep" "$cloud"
+lake_package_build_dirs "$cloud/.lake/build"
+[[ ${#_PURGE_LAKE_PACKAGE_BUILDS[@]} -eq 0 ]] || exit 1
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "purge final sink refuses any artifact with open files and removes it once closed" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
