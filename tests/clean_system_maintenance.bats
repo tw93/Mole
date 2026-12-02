@@ -1375,6 +1375,55 @@ EOF
     [[ "$output" == *"BREW=124 RC=0 CANCEL=0 RESTORED=yes STAMPED=no AUTOREMOVE=1"* ]] || { echo "$output"; return 1; }
 }
 
+@test "clean_homebrew gives brew cleanup 120s that Ctrl-C can cut short, in the preview and the real run" {
+    # The preview took 55.6s cold on an Intel Mac with 122 formulae, so the old
+    # 20s package budget stopped every run and none finished. A timeout binary
+    # would also keep Ctrl-C from brew for that long (#2121), so both calls go
+    # through the interruptible wrapper, and the preview's 130 cancels the run.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/brew.sh"
+
+TRACE="$HOME/brew-budget.trace"
+start_inline_spinner() { :; }
+stop_inline_spinner() { :; }
+note_activity() { :; }
+snapshot_homebrew_active_links() { :; }
+restore_homebrew_active_links() { :; }
+run_with_timeout() {
+    local duration="$1"
+    shift
+    if [[ "$1 $2" == "brew cleanup" ]]; then
+        printf 'budget=%s bin=%s args=%s\n' "$duration" "${MO_TIMEOUT_BIN-unset}" "$*" >> "$TRACE"
+        return "$BREW_RC"
+    fi
+    "$@"
+}
+brew() { return 0; }
+
+MO_TIMEOUT_BIN=/usr/bin/timeout
+for DRY_RUN in true false; do
+    for BREW_RC in 0 130; do
+        rm -f "$HOME/.cache/mole/brew_last_cleanup"
+        : > "$TRACE"
+        MOLE_CLEAN_CANCEL_STATUS=0
+        rc=0
+        clean_homebrew > /dev/null 2>&1 || rc=$?
+        printf 'DRY=%s BREW=%s RC=%s CANCEL=%s %s\n' "$DRY_RUN" "$BREW_RC" "$rc" \
+            "$MOLE_CLEAN_CANCEL_STATUS" "$(cat "$TRACE")"
+    done
+done
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    printf "%s\n" "$output" | grep -Fxq "DRY=true BREW=0 RC=0 CANCEL=0 budget=120 bin= args=brew cleanup --prune=30 --dry-run" || { echo "$output"; return 1; }
+    printf "%s\n" "$output" | grep -Fxq "DRY=true BREW=130 RC=130 CANCEL=130 budget=120 bin= args=brew cleanup --prune=30 --dry-run" || { echo "$output"; return 1; }
+    printf "%s\n" "$output" | grep -Fxq "DRY=false BREW=0 RC=0 CANCEL=0 budget=120 bin= args=brew cleanup --prune=30" || { echo "$output"; return 1; }
+    printf "%s\n" "$output" | grep -Fxq "DRY=false BREW=130 RC=130 CANCEL=130 budget=120 bin= args=brew cleanup --prune=30" || { echo "$output"; return 1; }
+}
+
 @test "clean_homebrew prevents cleanup from implicitly autoremoving formulae" {
     run /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
