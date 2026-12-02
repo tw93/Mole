@@ -742,11 +742,28 @@ clean_pnpm_stores() {
 }
 
 # npm/pnpm/yarn/bun caches.
+# bun 1.4 runs `bun pm` only inside a project: from a folder with no
+# package.json at or above it, `bun pm cache` and `bun pm cache rm` exit 1 with
+# "No package.json was found" and touch nothing, so a mo clean started from
+# HOME skipped a 577MB cache without a word. Both run from one Mole-owned
+# folder that holds only an empty package.json, which bun leaves as it is. That
+# also keeps a bunfig.toml in the folder mo clean started from out of the root
+# the two agree on; BUN_INSTALL_CACHE_DIR and the global bunfig still apply.
+# `bun --cwd` is no way around it, since bun then looks for a script named pm.
+_bun_pm_project_dir() {
+    local dir
+    dir=$(create_temp_dir) || return 1
+    printf '{}\n' > "$dir/package.json" || return 1
+    printf '%s\n' "$dir"
+}
+
 # Rebind the owner check at the command boundary, after root validation.
 _bun_pm_cache_rm() {
+    local project_dir="$1"
+    shift
     local _MOLE_CLEAN_GUARD_REASON=""
     mole_clean_process_guard bun_process_state "bun started" || return 1
-    "$@"
+    (cd "$project_dir" && "$@")
 }
 
 clean_bun_cache() {
@@ -756,9 +773,10 @@ clean_bun_cache() {
         return $?
     fi
 
-    local bun_cache_path="" cache_rc=0
+    local bun_cache_path="" cache_rc=0 bun_project_dir=""
+    bun_project_dir=$(_bun_pm_project_dir) || return 0
     if [[ -t 1 ]]; then start_section_spinner "Checking bun cache path..."; fi
-    bun_cache_path=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" bun pm cache 2> /dev/null) || cache_rc=$?
+    bun_cache_path=$(cd "$bun_project_dir" && run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" bun pm cache 2> /dev/null) || cache_rc=$?
     if [[ -t 1 ]]; then stop_section_spinner; fi
     mole_rc_signal "$cache_rc" && return "$cache_rc"
     # `bun pm cache rm` clears bun's configured root. A failed lookup is not
@@ -774,7 +792,7 @@ clean_bun_cache() {
         mole_report_guard_stop "bun cache" mole_defer_cleanup_family "bun"
     else
         clean_tool_cache "bun cache" "$bun_cache_path" \
-            _bun_pm_cache_rm run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" bun pm cache rm || return $?
+            _bun_pm_cache_rm "$bun_project_dir" run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" bun pm cache rm || return $?
     fi
 
     local bun_cache_physical="$bun_cache_path" bun_default_physical="$bun_default_cache"
