@@ -4554,12 +4554,20 @@ EOF
 }
 
 @test "an unreadable installed-app list keeps a service whose program is gone, and a signal cancels (#2111)" {
+    # Positive control: a scan that succeeds and claims nothing leaves the
+    # helper orphaned, so the fixture does reach the label check.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true SCAN_RC=0 /bin/bash --noprofile --norc "$BATS_TEST_DIRNAME/helpers/orphan_label_index_case.sh"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"installed-app scan asked"* && "$output" == *"Would remove orphaned service"* ]] || { echo "$output"; return 1; }
+
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true SCAN_RC=1 /bin/bash --noprofile --norc "$BATS_TEST_DIRNAME/helpers/orphan_label_index_case.sh"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"installed-app scan asked"* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"Would remove orphaned service"* ]] || { echo "$output"; return 1; }
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true SCAN_RC=130 /bin/bash --noprofile --norc "$BATS_TEST_DIRNAME/helpers/orphan_label_index_case.sh"
     [ "$status" -eq 130 ] || { echo "status=$status $output"; return 1; }
+    [[ "$output" == *"installed-app scan asked"* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"Would remove orphaned service"* ]] || return 1
 }
 

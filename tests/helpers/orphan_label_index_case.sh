@@ -10,11 +10,17 @@ stop_section_spinner() { :; }
 note_activity() { :; }
 debug_log() { echo "debug: $*"; }
 should_protect_path() { return 1; }
-scan_installed_apps() { return "${SCAN_RC:-1}"; }
+# The caller reads the scan's stdout as the app list, so the marker is a file
+# reported when the helper exits, whatever its status.
+scan_installed_apps() {
+    : > "$tmp_dir/scan-asked"
+    return "${SCAN_RC:-1}"
+}
 
 tmp_dir="$(mktemp -d)"
+trap '[[ ! -e "$tmp_dir/scan-asked" ]] || echo "installed-app scan asked"' EXIT
 stray="$tmp_dir/com.example.goneapp.status.agent.plist"
-/usr/libexec/PlistBuddy -c "Add :Program string $tmp_dir/missing-agent" "$stray" 2> /dev/null || true
+/usr/libexec/PlistBuddy -c "Add :Program string $tmp_dir/missing-agent" "$stray" > /dev/null 2>&1 || true
 
 sudo() {
     if [[ "$1" == "-n" && "$2" == "true" ]]; then
