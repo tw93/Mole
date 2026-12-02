@@ -689,6 +689,7 @@ _purge_open_listing() {
         return 0
     fi
     _PURGE_SINK_LISTING=""
+    _PURGE_SINK_LISTING_SECOND=""
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
     local error_file="" returned_second
     # Removed below on every path; the temp root prunes it if Mole dies first.
@@ -820,9 +821,13 @@ purge_artifact_in_use() {
 # it every candidate pays a whole-system lsof. A failed listing leaves the
 # probes to ask live and report for themselves.
 _purge_take_lsof_snapshots() {
-    local deadline="${1:-}" probe_timeout listing
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 0
-    listing=$(cd / && run_with_timeout "$probe_timeout" /usr/sbin/lsof -nP -a -u "$(id -u)" -Fn 2>&1) && _PURGE_OPEN_SNAPSHOT="$listing"
+    local deadline="${1:-}"
+    # Read a fresh listing without borrowing or changing the final guard's cache.
+    local _PURGE_OPEN_LISTING="" _PURGE_SINK_LISTING="" _PURGE_SINK_LISTING_SECOND=""
+    _PURGE_OPEN_SNAPSHOT=""
+    if _purge_open_listing "$deadline"; then
+        _PURGE_OPEN_SNAPSHOT="$_PURGE_OPEN_LISTING"
+    fi
     return 0
 }
 
