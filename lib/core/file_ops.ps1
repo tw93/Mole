@@ -398,6 +398,27 @@ function Test-MoleRemovalCondition {
     catch { return $false }
 }
 
+# Walks an exception chain for Win32 sharing or lock violations (error 32 / 33,
+# HResult 0x80070020 / 0x80070021) without relying on localized message text.
+function Test-MoleSharingViolation {
+    param($Exception)
+
+    $current = $Exception
+    $depth = 0
+    while ($null -ne $current -and $depth -lt 16) {
+        $hr = $current.HResult
+        if ($hr -eq -2147024864 -or $hr -eq -2147024863) {
+            return $true
+        }
+        if ($current -is [System.ComponentModel.Win32Exception] -and ($current.NativeErrorCode -eq 32 -or $current.NativeErrorCode -eq 33)) {
+            return $true
+        }
+        $current = $current.InnerException
+        $depth++
+    }
+    return $false
+}
+
 function Remove-SafeDirectoryTree {
     <#
     .SYNOPSIS
@@ -425,6 +446,7 @@ function Remove-SafeDirectoryTree {
     $Report.Total = 0
     $Report.Reason = ""
     $Report.OwnerHeld = $false
+    $Report.InUse = $false
     $tree = if ($null -ne $ValidatedTree) {
         $ValidatedTree
     }
@@ -463,7 +485,13 @@ function Remove-SafeDirectoryTree {
         }
         catch {
             Write-Debug "Failed to remove child item: $($item.FullName) - $_"
-            $Report.Reason = "stopped at $($item.FullName): $($_.Exception.Message)"
+            if (Test-MoleSharingViolation -Exception $_.Exception) {
+                $Report.InUse = ($Report.Removed -eq 0)
+                $Report.Reason = if ($Report.InUse) { "in use by another process" } else { "stopped at $($item.FullName): in use by another process" }
+            }
+            else {
+                $Report.Reason = "stopped at $($item.FullName): $($_.Exception.Message)"
+            }
             return $false
         }
     }
@@ -479,7 +507,13 @@ function Remove-SafeDirectoryTree {
     }
     catch {
         Write-Debug "Failed to remove directory root: $Path - $_"
-        $Report.Reason = "kept the folder itself: $($_.Exception.Message)"
+        if (Test-MoleSharingViolation -Exception $_.Exception) {
+            $Report.InUse = ($Report.Removed -eq 0)
+            $Report.Reason = if ($Report.InUse) { "in use by another process" } else { "kept the folder itself: in use by another process" }
+        }
+        else {
+            $Report.Reason = "kept the folder itself: $($_.Exception.Message)"
+        }
         return $false
     }
 }
@@ -668,7 +702,12 @@ function Remove-SafeItem {
         elseif ($isDirectory) {
             $treeReport = @{}
             if (-not (Remove-SafeDirectoryTree -Path $Path -ValidatedTree $validatedTree -Report $treeReport -WhitelistState $whitelistState)) {
-                Write-MoleOperation -Action "FAILED" -Path $Path -Detail (Format-MoleTreeRemovalDetail $treeReport)
+                if ($treeReport['InUse']) {
+                    Write-MoleOperation -Action "SKIPPED" -Path $Path -Detail $treeReport.Reason
+                }
+                else {
+                    Write-MoleOperation -Action "FAILED" -Path $Path -Detail (Format-MoleTreeRemovalDetail $treeReport)
+                }
                 return $false
             }
         }
@@ -690,6 +729,12 @@ function Remove-SafeItem {
         return $true
     }
     catch {
+        if (Test-MoleSharingViolation -Exception $_.Exception) {
+            Write-Debug "Skipping in-use item $Path : $_"
+            Write-MoleOperation -Action "SKIPPED" -Path $Path -Detail "in use by another process"
+            if ($Recycle) { Write-Warning "Could not recycle $Path because it is in use by another process." }
+            return $false
+        }
         Write-Debug "Failed to remove $Path : $_"
         Write-MoleOperation -Action "FAILED" -Path $Path -Detail $_.Exception.Message
         if ($Recycle) { Write-Warning "Could not recycle $Path. Review the remaining files manually." }
@@ -769,7 +814,7 @@ function Remove-SafeItems {
             if ($isDirectory) {
                 $treeReport = @{}
                 if (-not (Remove-SafeDirectoryTree -Path $path -ValidatedTree $validatedTree -Report $treeReport -WhitelistState $whitelistState -CanRemove $CanRemove)) {
-                    if ($treeReport['OwnerHeld']) {
+                    if ($treeReport['OwnerHeld'] -or $treeReport['InUse']) {
                         Write-MoleOperation -Action "SKIPPED" -Path $path -Detail $treeReport.Reason
                         continue
                     }
@@ -786,6 +831,11 @@ function Remove-SafeItems {
             $removedCount++
         }
         catch {
+            if (Test-MoleSharingViolation -Exception $_.Exception) {
+                Write-Debug "Skipping in-use item: $path - $_"
+                Write-MoleOperation -Action "SKIPPED" -Path $path -Detail "in use by another process"
+                continue
+            }
             $failedCount++
             Write-Debug "Failed to remove: $path - $_"
             Write-MoleOperation -Action "FAILED" -Path $path -Detail $_.Exception.Message

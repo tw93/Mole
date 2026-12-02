@@ -411,6 +411,44 @@ Describe "File Operations Module" {
             Get-Content -LiteralPath $script:MoleOperationsLogFile -Raw | Should -Match ("FAILED " + [regex]::Escape($script:OplogFile) + " \(access-denied-canary\)")
         }
 
+        It "Records a sharing violation as skipped in use by another process" {
+            $locked = Join-Path $script:TestDir ("locked-" + [guid]::NewGuid().ToString("N") + ".tmp")
+            Set-Content -LiteralPath $locked -Value "held"
+            $stream = [IO.File]::Open($locked, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+            try {
+                Remove-SafeItem -Path $locked | Should -Be $false
+                Remove-SafeItems -Paths @($locked) -Description "Locked item"
+            }
+            finally {
+                $stream.Dispose()
+                Remove-Item -LiteralPath $locked -Force -ErrorAction SilentlyContinue
+            }
+
+            $lines = @(Get-Content -LiteralPath $script:MoleOperationsLogFile | Where-Object { $_.Contains("SKIPPED $locked (in use by another process)") })
+            $lines.Count | Should -Be 2
+            Get-Content -LiteralPath $script:MoleOperationsLogFile -Raw | Should -Not -Match ("FAILED " + [regex]::Escape($locked))
+        }
+
+        It "Records a folder with an in-use entry as skipped when nothing was removed" {
+            $dir = Join-Path $script:TestDir ("locked-dir-" + [guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $locked = Join-Path $dir "held.tmp"
+            Set-Content -LiteralPath $locked -Value "held"
+            $stream = [IO.File]::Open($locked, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+            try {
+                Remove-SafeItem -Path $dir -Recurse | Should -Be $false
+                Remove-SafeItems -Paths @($dir) -Description "Locked folder"
+            }
+            finally {
+                $stream.Dispose()
+                Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+
+            $lines = @(Get-Content -LiteralPath $script:MoleOperationsLogFile | Where-Object { $_.Contains("SKIPPED $dir (in use by another process)") })
+            $lines.Count | Should -Be 2
+            Get-Content -LiteralPath $script:MoleOperationsLogFile -Raw | Should -Not -Match ("FAILED " + [regex]::Escape($dir))
+        }
+
         It "Keeps one record per line whatever the name holds" {
             $name = "C:\dir\x" + [char]9 + "name" + [char]10 + "forged" + [char]27
             ConvertTo-MoleLogValue $name | Should -BeExactly 'C:\dir\x\tname\nforged\x1b'
