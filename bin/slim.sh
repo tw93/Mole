@@ -176,7 +176,7 @@ slim_skip_reason() {
         echo "Apple app"
         return
     }
-    if should_protect_from_uninstall "$bundle_id" ||
+    if should_protect_path "$app" || should_protect_from_uninstall "$bundle_id" ||
         official_uninstaller_vendor "$bundle_id" "" "$app" > /dev/null; then
         echo "protected app"
         return
