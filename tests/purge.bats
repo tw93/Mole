@@ -6047,6 +6047,16 @@ done
 # online-only content, so nothing below its depth limit is listed there.
 lake_package_build_dirs "$deep/.lake/build"
 [[ ${#_PURGE_LAKE_PACKAGE_BUILDS[@]} -eq 2 ]] || exit 1
+# A malformed manifest whose packages field is an object instead of an array is ignored.
+dict_pkg="$root/github.com/org/dict-pkg"
+mkdir -p "$dict_pkg/.lake/build" "$dict_pkg/.lake/packages/mathlib/.lake/build"
+touch "$dict_pkg/lakefile.lean"
+printf '{"packagesDir":".lake/packages","packages":{"0":{"name":"mathlib"}}}\n' > "$dict_pkg/lake-manifest.json"
+lake_package_build_dirs "$dict_pkg/.lake/build"
+[[ ${#_PURGE_LAKE_PACKAGE_BUILDS[@]} -eq 0 ]] || { echo "dict packages: ${_PURGE_LAKE_PACKAGE_BUILDS[*]}"; exit 1; }
+# An already-expired scan deadline lists nothing instead of running unbounded probes.
+lake_package_build_dirs "$deep/.lake/build" "$SECONDS"
+[[ ${#_PURGE_LAKE_PACKAGE_BUILDS[@]} -eq 0 ]] || { echo "expired deadline: ${_PURGE_LAKE_PACKAGE_BUILDS[*]}"; exit 1; }
 # A manifest read that times out partway lists nothing, not the names read so far.
 run_with_timeout() {
     if [[ "$*" == *"packages.1.name"* ]]; then return 124; fi
@@ -6928,6 +6938,18 @@ SECONDS=$((SECONDS + 3))
 rc=0
 purge_artifact_launch_agent_protected "$HOME/www/p5/target" || rc=$?
 [[ $rc -eq 0 ]] || { echo "edited link target rc=$rc"; exit 1; }
+# A stalled stat on a symlinked LaunchAgent fails closed (status 2) instead of
+# hanging or reusing the previous snapshot.
+run_with_timeout() {
+    shift
+    case "$1" in
+        "$STAT_BSD") return 124 ;;
+        *) "$@" ;;
+    esac
+}
+rc=0
+purge_artifact_launch_agent_protected "$HOME/www/p2/target" || rc=$?
+[[ $rc -eq 2 ]] || { echo "stalled stat rc=$rc"; exit 1; }
 rm -f "$count_file"
 SCRIPT
     rm -f "$la_dir"/*.plist

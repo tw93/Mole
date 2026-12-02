@@ -985,18 +985,22 @@ _purge_extract_launch_agent_paths() {
 # candidate, reread every plist only after something there changed. Fails when
 # stat does, which callers treat as changed.
 _purge_launch_agent_fingerprint() {
+    local deadline="${1:-}"
     local launch_agents_dir="${_MOLE_PURGE_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
     if [[ ! -e "$launch_agents_dir" && ! -L "$launch_agents_dir" ]]; then
         printf 'absent\n'
         return 0
     fi
+    local probe_timeout=""
+    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline") || return $?
     local -a plists=()
     local nullglob_was_set=0
     shopt -q nullglob && nullglob_was_set=1
     shopt -s nullglob
     plists=("$launch_agents_dir"/*.plist)
     [[ $nullglob_was_set -eq 1 ]] || shopt -u nullglob
-    "$STAT_BSD" -L -f '%d:%i:%Fm:%z' "$launch_agents_dir" ${plists[@]+"${plists[@]}"} 2> /dev/null
+    run_with_timeout "$probe_timeout" "$STAT_BSD" -L -f '%d:%i:%Fm:%z' \
+        "$launch_agents_dir" ${plists[@]+"${plists[@]}"} 2> /dev/null
 }
 
 _purge_take_launch_agent_snapshots() {
@@ -1007,8 +1011,20 @@ _purge_take_launch_agent_snapshots() {
     _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="ok"
     # Taken before the plists are read, so an edit during the read changes the
     # next fingerprint and forces another read.
-    _PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT=$(_purge_launch_agent_fingerprint) ||
+    local fp_rc=0
+    _PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT=$(_purge_launch_agent_fingerprint "$deadline") || fp_rc=$?
+    if [[ $fp_rc -gt 128 ]]; then
+        _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="error"
         _PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT=""
+        return "$fp_rc"
+    fi
+    if [[ $fp_rc -ne 0 ]]; then
+        _PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT=""
+        if mole_rc_timeout "$fp_rc"; then
+            _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="error"
+            return 0
+        fi
+    fi
 
     [[ -e "$launch_agents_dir" ]] || return 0
     if [[ ! -d "$launch_agents_dir" || ! -r "$launch_agents_dir" || ! -x "$launch_agents_dir" ]]; then
@@ -1084,7 +1100,13 @@ purge_artifact_launch_agent_protected() {
 
     if [[ "$_PURGE_LAUNCH_AGENT_SNAPSHOT_PINNED" != "true" ]]; then
         local fingerprint="" fingerprint_rc=0
-        fingerprint=$(_purge_launch_agent_fingerprint) || fingerprint_rc=$?
+        fingerprint=$(_purge_launch_agent_fingerprint "$deadline") || fingerprint_rc=$?
+        [[ $fingerprint_rc -le 128 ]] || return "$fingerprint_rc"
+        if mole_rc_timeout "$fingerprint_rc"; then
+            _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="error"
+            _PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT=""
+            return 2
+        fi
         if [[ "$_PURGE_LAUNCH_AGENT_SNAPSHOT_STATE" != "ok" || $fingerprint_rc -ne 0 ||
             -z "$_PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT" ||
             "$fingerprint" != "$_PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT" ]]; then
@@ -1244,7 +1266,7 @@ purge_swiftpm_output_is_protected() {
 # online-only prune never looked below its depth limit there.
 _PURGE_LAKE_PACKAGE_BUILDS=()
 lake_package_build_dirs() {
-    local build_dir="${1%/}"
+    local build_dir="${1%/}" deadline="${2:-}"
     _PURGE_LAKE_PACKAGE_BUILDS=()
     [[ "$build_dir" == */.lake/build ]] || return 0
     local lake_dir="${build_dir%/build}"
@@ -1255,29 +1277,43 @@ lake_package_build_dirs() {
     [[ -f "$manifest" && ! -L "$manifest" ]] || return 0
     ! mole_purge_is_cloud_synced_path "$project" || return 0
 
-    local packages_dir="" rc=0
-    packages_dir=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/plutil \
+    local probe_timeout="" packages_dir="" count="" rc=0
+    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline") || return 0
+    packages_dir=$(run_with_timeout "$probe_timeout" /usr/bin/plutil \
         -extract packagesDir raw -expect string -o - "$manifest" 2> /dev/null) || rc=$?
     [[ $rc -le 128 ]] || return "$rc"
     [[ $rc -eq 0 && "$packages_dir" == ".lake/packages" ]] || return 0
 
-    # Read each package's name on its own: real manifests hold "subDir": null,
-    # and plutil refuses to turn an array holding null into a property list,
-    # while a single string field still extracts. Stop at the first index that
-    # does not read; 256 is far above any real dependency count. A timeout is
-    # unknown, so the names already read are dropped rather than offered.
+    # Check that packages is an array and read its length first: plutil returns
+    # the count with `-extract packages raw -expect array` even when elements
+    # hold `"subDir": null`, whereas converting the array to XML fails on null.
+    # Each name is then read on its own; cap at 256 (far above any real
+    # dependency count). A timeout or exhausted deadline drops the names read so
+    # far instead of offering a partial list.
+    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline") || return 0
+    rc=0
+    count=$(run_with_timeout "$probe_timeout" /usr/bin/plutil \
+        -extract packages raw -expect array -o - "$manifest" 2> /dev/null) || rc=$?
+    [[ $rc -le 128 ]] || return "$rc"
+    [[ $rc -eq 0 && "$count" =~ ^[0-9]+$ && $count -gt 0 ]] || return 0
+    [[ $count -le 256 ]] || count=256
+
     local index=0 name package listed=$'\n'
-    while [[ $index -lt 256 ]]; do
+    while [[ $index -lt $count ]]; do
+        if ! probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline"); then
+            _PURGE_LAKE_PACKAGE_BUILDS=()
+            return 0
+        fi
         rc=0
-        name=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/plutil \
+        name=$(run_with_timeout "$probe_timeout" /usr/bin/plutil \
             -extract "packages.$index.name" raw -expect string -o - "$manifest" 2> /dev/null) || rc=$?
         [[ $rc -le 128 ]] || return "$rc"
         if mole_rc_timeout "$rc"; then
             _PURGE_LAKE_PACKAGE_BUILDS=()
             return 0
         fi
-        [[ $rc -eq 0 ]] || break
         index=$((index + 1))
+        [[ $rc -eq 0 ]] || continue
         [[ -n "$name" && "$name" != "." && "$name" != ".." && "$name" != */* ]] || continue
         case "$listed" in *$'\n'"$name"$'\n'*) continue ;; esac
         listed+="$name"$'\n'
@@ -1302,12 +1338,13 @@ _purge_lake_emit_once() {
 emit_purge_candidate_or_swiftpm_outputs() {
     local item="${1%/}"
     local search_path="$2"
+    local deadline="${3:-}"
     if is_swiftpm_packaged_scratch_dir "$item"; then
         local output_name output_dir
         for output_name in "${MOLE_SWIFTPM_BUILD_OUTPUT_DIRS[@]}"; do
             output_dir="$item/$output_name"
             if [[ -d "$output_dir" && ! -L "$output_dir" ]] && is_safe_project_artifact "$output_dir" "$search_path"; then
-                emit_purge_candidate_or_swiftpm_outputs "$output_dir" "$search_path"
+                emit_purge_candidate_or_swiftpm_outputs "$output_dir" "$search_path" "$deadline"
             fi
         done
         return 0
@@ -1315,7 +1352,7 @@ emit_purge_candidate_or_swiftpm_outputs() {
     if [[ "$item" == */.lake/build ]]; then
         _purge_lake_emit_once "$item"
         local lake_rc=0
-        lake_package_build_dirs "$item" || lake_rc=$?
+        lake_package_build_dirs "$item" "$deadline" || lake_rc=$?
         [[ $lake_rc -le 128 ]] || return "$lake_rc"
         local package_build
         for package_build in ${_PURGE_LAKE_PACKAGE_BUILDS[@]+"${_PURGE_LAKE_PACKAGE_BUILDS[@]}"}; do
@@ -1648,7 +1685,7 @@ scan_purge_targets() {
                         fi
 
                         if [[ -n "$item" ]] && is_safe_project_artifact "$item" "$search_path"; then
-                            emit_purge_candidate_or_swiftpm_outputs "$item" "$search_path"
+                            emit_purge_candidate_or_swiftpm_outputs "$item" "$search_path" "$deadline"
                             # Update scanning path to show current project directory
                             local project_dir="${item%/*}"
                             echo "$project_dir" > "$stats_dir/purge_scanning" 2> /dev/null || true
