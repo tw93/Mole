@@ -1673,6 +1673,65 @@ EOF
     [[ "$output" == *"CASE=custom-bun-cache:1 RM=1 ORPHAN=1"* ]] || { echo "$output"; return 1; }
 }
 
+@test "bun owner cleanup runs bun pm inside a package.json folder of its own, wherever mo clean starts" {
+    # bun 1.4 runs `bun pm` only inside a project: started from HOME, both the
+    # cache lookup and `bun pm cache rm` exited 1 and the cache was never
+    # cleaned. Both now run from one Mole-owned folder that holds only an empty
+    # package.json, and nothing is written where mo clean started.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+debug_log() { :; }
+safe_clean() { echo "SAFE_CLEAN:$2"; }
+run_with_timeout() { shift; "$@"; }
+bun_process_state() { return 1; }
+TRACE="$HOME/bun-cwd.trace"
+bun() {
+    if [[ "$1" == pm && ! -f "$PWD/package.json" ]]; then
+        echo "error: No package.json was found for directory \"$PWD\"" >&2
+        return 1
+    fi
+    case "$*" in
+        --version) echo "1.4.2" ;;
+        'pm cache')
+            echo "LOOKUP_IN=$PWD" >> "$TRACE"
+            printf '%s\n' "$HOME/.bun/install/cache"
+            ;;
+        'pm cache rm')
+            echo "RM_IN=$PWD" >> "$TRACE"
+            echo "RM_FILES=$(ls -A "$PWD" | tr '\n' ' ')" >> "$TRACE"
+            echo "RM_PACKAGE_JSON=$(cat "$PWD/package.json")" >> "$TRACE"
+            ;;
+    esac
+}
+mkdir -p "$HOME/.bun/install/cache/pkg@1.0.0" "$HOME/start"
+cd "$HOME/start"
+export DRY_RUN=false
+: > "$TRACE"
+clean_bun_cache > "$HOME/bun-clean.out" 2>&1 || echo "CLEAN_RC=$?"
+lookup_dir=$(sed -n 's/^LOOKUP_IN=//p' "$TRACE")
+rm_dir=$(sed -n 's/^RM_IN=//p' "$TRACE")
+echo "LOOKUPS=$(grep -c '^LOOKUP_IN=' "$TRACE" || true) RMS=$(grep -c '^RM_IN=' "$TRACE" || true)"
+if [[ -n "$lookup_dir" && "$lookup_dir" == "$rm_dir" ]]; then echo "SAME_DIR=yes"; else echo "SAME_DIR=no"; fi
+if [[ "$rm_dir" == "$HOME/start"* ]]; then echo "IN_START=yes"; else echo "IN_START=no"; fi
+grep '^RM_FILES=\|^RM_PACKAGE_JSON=' "$TRACE" || true
+echo "START_LEFT=$(ls -A "$HOME/start" | tr '\n' ' ')"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"CLEAN_RC="* ]] || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | grep -Fxq "LOOKUPS=1 RMS=1" || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | grep -Fxq "SAME_DIR=yes" || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | grep -Fxq "IN_START=no" || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | grep -Fxq "RM_FILES=package.json " || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | grep -Fxq "RM_PACKAGE_JSON={}" || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | grep -Fxq "START_LEFT=" || { echo "$output"; return 1; }
+}
+
 @test "bun process probe also sees bunx" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
