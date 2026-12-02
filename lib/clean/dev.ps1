@@ -222,6 +222,77 @@ function Clear-NodeBuildCaches {
 # Python Ecosystem
 # ============================================================================
 
+function Clear-UvCache {
+    <#
+    .SYNOPSIS
+        Clean uv's cache through its own command
+    #>
+
+    $uv = Get-Command uv -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $uv) {
+        # An unavailable uv is not proof its cache is orphaned; the direct path
+        # still waits for a uv or uvx process.
+        Clear-MoleAppCache -Path "$env:LOCALAPPDATA\uv\cache" -Description 'uv cache' -Processes @('uv', 'uvx')
+        return
+    }
+
+    $path = Get-MoleOwnerCachePath -Name 'uv' -Arguments @('cache', 'dir')
+    if (-not $path -or -not (Test-SafePath $path)) { return }
+    if (Test-IsReparsePoint -Path $path) { return }
+    $snapshot = Get-MolePathSnapshot -Path $path
+    if (-not $snapshot) { return }
+
+    # uv can keep more files here than a full snapshot walk can visit in its
+    # budget. The owner command only prunes its own cache, so check the resolved
+    # root and its direct children for links and exclusions, then let uv remove
+    # its own entries.
+    try { $children = @(Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop) }
+    catch { return }
+    foreach ($child in $children) {
+        if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return }
+        if (-not (Test-SafePath $child.FullName)) { return }
+    }
+    if (-not (Test-MoleCacheOwnerIdle -Names @('uv', 'uvx'))) { return }
+
+    if (Test-DryRunMode) {
+        Add-DryRunListEntries -Description 'uv cache' -Paths @($path)
+        $script:OwnerCleanups++
+        Write-DryRun 'uv cache'
+        Set-SectionActivity
+        return
+    }
+
+    if (-not (Test-SafePath $path) -or -not (Test-MolePathSnapshot $snapshot) -or
+        -not (Test-MoleCacheOwnerIdle -Names @('uv', 'uvx'))) { return }
+
+    $savedLockTimeout = $env:UV_LOCK_TIMEOUT
+    $ownerOutcome = @{}
+    try {
+        # A long-running uvx can hold the cache lock; a bounded wait lets the
+        # owner command fail instead of blocking the whole clean run.
+        $env:UV_LOCK_TIMEOUT = '5'
+        $result = Invoke-MoleOwnerProcess -Name 'uv' -Arguments @('cache', 'prune') -TimeoutSeconds 120 -Outcome $ownerOutcome
+    }
+    finally {
+        if ($null -eq $savedLockTimeout) {
+            [Environment]::SetEnvironmentVariable('UV_LOCK_TIMEOUT', $null, 'Process')
+        }
+        else {
+            $env:UV_LOCK_TIMEOUT = $savedLockTimeout
+        }
+    }
+
+    if ($null -eq $result) {
+        $why = if ($ownerOutcome['Reason']) { "; $($ownerOutcome['Reason'])" } else { '' }
+        Write-MoleOperation -Action 'FAILED' -Path $path -Detail "uv cache prune: incomplete$why"
+        return
+    }
+    Write-MoleOperation -Action 'OWNER' -Path $path -Detail 'uv cache prune'
+    $script:OwnerCleanups++
+    Write-Success 'uv cache'
+    Set-SectionActivity
+}
+
 function Clear-PythonCaches {
     <#
     .SYNOPSIS
@@ -1064,6 +1135,7 @@ function Invoke-DevToolsCleanup {
     
     # Python ecosystem
     Clear-PythonCaches
+    Clear-UvCache
     
     # .NET ecosystem
     Clear-DotNetDevCaches
