@@ -107,3 +107,41 @@ func TestOverviewPrefetchSkipsOldDownloads(t *testing.T) {
 		t.Error("Old Downloads was scheduled for a whole-folder prefetch")
 	}
 }
+
+// Going back to the overview reused nothing for Old Downloads: its measured
+// 90-day size went into the whole-folder map, under a key the row never reads,
+// so every return walked Downloads again.
+func TestOldDownloadsSizeSurvivesReturnToOverview(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+	downloads := filepath.Join(home, "Downloads")
+	if err := os.Mkdir(downloads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const wholeSize, agedSize = int64(1 << 20), int64(4096)
+	publication := newScanPublication(context.Background(), nil)
+	m := model{
+		isOverview:          true,
+		path:                "/",
+		overviewSizeCache:   map[string]int64{downloads: wholeSize},
+		overviewScanningSet: map[string]*scanPublication{downloads: publication},
+	}
+	m.hydrateOverviewEntries()
+	updated, _ := m.Update(overviewSizeMsg{publication: publication, Path: downloads, Size: agedSize})
+	m = updated.(model)
+
+	if got := m.overviewSizeCache[downloads]; got != wholeSize {
+		t.Errorf("whole-folder size = %d, want %d left alone", got, wholeSize)
+	}
+	m.hydrateOverviewEntries()
+	index := slices.IndexFunc(m.entries, func(entry dirEntry) bool { return entry.Path == downloads })
+	if index < 0 {
+		t.Fatal("Old Downloads row missing from the TUI")
+	}
+	if got := m.entries[index].Size; got != agedSize {
+		t.Errorf("Old Downloads after returning = %d, want the measured %d", got, agedSize)
+	}
+}
