@@ -2921,11 +2921,22 @@ _MOLE_SIMCTL_XCODE_APP_ROOTS=(
     "$HOME/Applications"
 )
 
+# Both checks below can start xcodebuild: `xcrun --find` runs `xcodebuild
+# -find` whenever its lookup cache (xcrun_db) misses, and the first-launch check
+# is xcodebuild itself. On an Intel Mac (i5-5350U, macOS 12.7.6, Xcode 14.2) a
+# cold xcodebuild start took 12.1s, and an xcrun lookup with its cache cleared
+# took 1.3s warm, so the old 2s and 5s bounds failed every check in a cold mo
+# clean: XCTestDevices and the simulator caches were skipped as "process state
+# unknown", the unavailable-simulator step said simctl could not be resolved,
+# and a 1.3GB CoreSimulator dyld cache stayed. Warm, each takes about a second;
+# a timeout still keeps simctl off.
+_MOLE_XCODEBUILD_PROBE_SEC=30
+
 _simctl_developer_dir_is_usable() {
     local developer_dir="$1"
     [[ -d "$developer_dir" ]] || return 1
 
-    run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    run_with_timeout "$_MOLE_XCODEBUILD_PROBE_SEC" \
         env "DEVELOPER_DIR=$developer_dir" xcrun --find simctl > /dev/null 2>&1
 }
 
@@ -2936,13 +2947,13 @@ _simctl_developer_dir_is_usable() {
 # status query first and leave simctl alone until Xcode itself finishes setup.
 # A developer dir without its own xcodebuild cannot be checked and is used as
 # before; a timeout or any other status keeps simctl off, and a signal is
-# returned so the run cancels. The bound is the medium probe because a cold
-# xcodebuild start is far slower than the warm 0.1 s.
+# returned so the run cancels. The bound is the xcodebuild start bound above,
+# because a cold xcodebuild start is far slower than the warm 0.1 s.
 _simctl_first_launch_complete() {
     local developer_dir="$1"
     local xcodebuild_bin="$developer_dir/usr/bin/xcodebuild"
     [[ -x "$xcodebuild_bin" ]] || return 0
-    run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
+    run_with_timeout "$_MOLE_XCODEBUILD_PROBE_SEC" \
         env "DEVELOPER_DIR=$developer_dir" "$xcodebuild_bin" -checkFirstLaunchStatus > /dev/null 2>&1
 }
 
