@@ -274,3 +274,88 @@ Describe 'Windows Installer wait before an MSI uninstall' {
         $guard.Clauses[0].Item1.Extent.Text | Should -Match "Get-MoleProperty \`$launch 'Kind'\) -eq 'msi'"
     }
 }
+
+Describe 'uv cache owner command' {
+    BeforeEach {
+        $script:SavedUvPath = $env:PATH
+        $script:SavedUvLocal = $env:LOCALAPPDATA
+        $script:SavedUvLock = $env:UV_LOCK_TIMEOUT
+        $script:SavedUvCacheEnv = $env:FAKE_UV_CACHE
+        $script:SavedUvTraceEnv = $env:FAKE_UV_TRACE
+        $script:SavedUvDryRun = Test-DryRunMode
+
+        $env:LOCALAPPDATA = Join-Path $TestDrive 'Local'
+        New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
+        $script:UvBin = Join-Path $TestDrive 'bin'
+        New-Item -ItemType Directory -Force -Path $script:UvBin | Out-Null
+        $script:UvCache = Join-Path $TestDrive 'uv-cache'
+        New-Item -ItemType Directory -Force -Path $script:UvCache | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:UvCache 'dangling.bin') -Value 'cache'
+        $script:UvTrace = Join-Path $TestDrive 'uv.trace'
+        Remove-Item -LiteralPath $script:UvTrace -Force -ErrorAction SilentlyContinue
+        $script:UvCommand = Join-Path $script:UvBin 'uv.cmd'
+        Set-Content -LiteralPath $script:UvCommand -Encoding ASCII -Value @(
+            '@echo off',
+            'if "%1"=="cache" if "%2"=="dir" (echo %FAKE_UV_CACHE%& exit /b 0)',
+            'if "%1"=="cache" if "%2"=="prune" (',
+            '  >"%FAKE_UV_TRACE%" echo %UV_LOCK_TIMEOUT%',
+            '  del /q "%FAKE_UV_CACHE%\*" >nul 2>&1',
+            '  exit /b 0',
+            ')',
+            'exit /b 1'
+        )
+
+        $env:PATH = "$script:UvBin;$script:SavedUvPath"
+        $env:FAKE_UV_CACHE = $script:UvCache
+        $env:FAKE_UV_TRACE = $script:UvTrace
+        Set-DryRunMode -Enabled $false
+    }
+
+    AfterEach {
+        $env:PATH = $script:SavedUvPath
+        $env:LOCALAPPDATA = $script:SavedUvLocal
+        foreach ($name in @('UV_LOCK_TIMEOUT', 'FAKE_UV_CACHE', 'FAKE_UV_TRACE')) {
+            $value = switch ($name) {
+                'UV_LOCK_TIMEOUT' { $script:SavedUvLock }
+                'FAKE_UV_CACHE' { $script:SavedUvCacheEnv }
+                'FAKE_UV_TRACE' { $script:SavedUvTraceEnv }
+            }
+            if ($null -eq $value) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+            else { [Environment]::SetEnvironmentVariable($name, $value, 'Process') }
+        }
+        Set-DryRunMode -Enabled $script:SavedUvDryRun
+    }
+
+    It 'Runs uv cache prune with a bounded lock wait and restores the caller value' {
+        $env:UV_LOCK_TIMEOUT = '99'
+        Clear-UvCache
+        Test-Path -LiteralPath (Join-Path $script:UvCache 'dangling.bin') | Should -BeFalse
+        (Get-Content -LiteralPath $script:UvTrace -Raw).Trim() | Should -Be '5'
+        $env:UV_LOCK_TIMEOUT | Should -Be '99'
+    }
+
+    It 'Leaves the cache untouched in dry-run' {
+        Set-DryRunMode -Enabled $true
+        Clear-UvCache
+        Test-Path -LiteralPath (Join-Path $script:UvCache 'dangling.bin') | Should -BeTrue
+        Test-Path -LiteralPath $script:UvTrace | Should -BeFalse
+    }
+
+    It 'Keeps the cache while uv runs' {
+        Mock Test-MoleCacheOwnerIdle { $false }
+        Clear-UvCache
+        Test-Path -LiteralPath (Join-Path $script:UvCache 'dangling.bin') | Should -BeTrue
+        Test-Path -LiteralPath $script:UvTrace | Should -BeFalse
+    }
+
+    It 'Clears only the default cache when uv is unavailable' {
+        Remove-Item -LiteralPath $script:UvCommand -Force
+        $env:PATH = $script:UvBin
+        Mock Test-MoleCacheOwnerIdle { $true }
+        $default = Join-Path $env:LOCALAPPDATA 'uv\cache'
+        New-Item -ItemType Directory -Force -Path $default | Out-Null
+        Set-Content -LiteralPath (Join-Path $default 'old.bin') -Value 'cache'
+        Clear-UvCache
+        Test-Path -LiteralPath (Join-Path $default 'old.bin') | Should -BeFalse
+    }
+}
