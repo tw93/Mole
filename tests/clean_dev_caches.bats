@@ -3561,7 +3561,7 @@ EOF
     # the physical directory the link points at must survive.
     ! grep -q -- " -modcache" "$trace" || return 1
     [[ -d "$module_physical" ]] || return 1
-    grep -qFx "env GOFLAGS=-modcacherw GOCACHE=$build_root go clean -cache" "$trace" || return 1
+    grep -qFx "env GOFLAGS=-modcacherw GOTOOLCHAIN=local GOCACHE=$build_root go clean -cache" "$trace" || return 1
     rm -f "$trace" "$module_link"
     rm -rf "$module_physical" "$build_root"
 }
@@ -3624,7 +3624,7 @@ EOF
     }
     [[ -f "$outside_root/victim.txt" ]] || return 1
     # The concurrency-safe build cache is unaffected by the module-root swap.
-    grep -qFx "env GOFLAGS=-modcacherw GOCACHE=$build_root go clean -cache" "$trace" || return 1
+    grep -qFx "env GOFLAGS=-modcacherw GOTOOLCHAIN=local GOCACHE=$build_root go clean -cache" "$trace" || return 1
     rm -f "$trace" "$module_root"
     rm -rf "$outside_root" "$build_root"
 }
@@ -3664,6 +3664,52 @@ EOF
     rm -rf "$module_root" "$build_root" "$goenv"
 }
 
+@test "clean_dev_go pins GOTOOLCHAIN for go env and go clean" {
+    # A toolchain line in the caller's go.mod must not make cleanup switch or
+    # download another Go; the local runtime is the only one this row may use.
+    local module_root="$HOME/go-module-toolchain"
+    local build_root="$HOME/go-build-toolchain"
+    local trace="$HOME/go-toolchain.trace"
+    local project="$HOME/go-toolchain-project"
+    mkdir -p "$module_root" "$build_root" "$project"
+    printf 'module example.invalid/toolchain\n\ntoolchain go1.99.0\n' > "$project/go.mod"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        GO_MODULE_ROOT="$module_root" GO_BUILD_ROOT="$build_root" GO_TRACE="$trace" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+cd "$HOME/go-toolchain-project"
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+DRY_RUN=true
+go() { :; }
+run_with_timeout() {
+    shift
+    if [[ "$1" == "go" && "$2" == "env" ]]; then
+        printf 'ENV=%s\n' "$GOTOOLCHAIN" >> "$GO_TRACE"
+        if [[ "$3" == "GOMODCACHE" ]]; then
+            printf '%s\n' "$GO_MODULE_ROOT"
+        else
+            printf '%s\n' "$GO_BUILD_ROOT"
+        fi
+        return 0
+    fi
+    printf '%s\n' "$*" >> "$GO_TRACE"
+}
+is_path_whitelisted() { return 1; }
+should_protect_path() { return 1; }
+go_cache_process_state() { return 1; }
+note_activity() { :; }
+clean_dev_go
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep -qFx "ENV=local" "$trace" || { cat "$trace"; return 1; }
+    grep -qF "GOTOOLCHAIN=local" "$trace" || { cat "$trace"; return 1; }
+    rm -f "$trace"
+    rm -rf "$module_root" "$build_root" "$project"
+}
+
 @test "clean_dev_go uses owner dry-run for the same cache roots" {
     local module_root="$HOME/go-module-dry"
     local build_root="$HOME/go-build-dry"
@@ -3700,8 +3746,8 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"Go module cache · would clean"* ]] || return 1
     [[ "$output" == *"Go build cache · would clean"* ]] || return 1
-    grep -qFx "env GOFLAGS=-modcacherw GOMODCACHE=$module_root go clean -n -modcache" "$trace" || return 1
-    grep -qFx "env GOFLAGS=-modcacherw GOCACHE=$build_root go clean -n -cache" "$trace" || return 1
+    grep -qFx "env GOFLAGS=-modcacherw GOTOOLCHAIN=local GOMODCACHE=$module_root go clean -n -modcache" "$trace" || return 1
+    grep -qFx "env GOFLAGS=-modcacherw GOTOOLCHAIN=local GOCACHE=$build_root go clean -n -cache" "$trace" || return 1
     rm -f "$trace"
     rm -rf "$module_root" "$build_root"
 }
@@ -3742,7 +3788,7 @@ EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"SKIP=Go module cache|$module_root"* ]] || return 1
-    grep -qFx "env GOFLAGS=-modcacherw GOCACHE=$build_root go clean -cache" "$trace" || return 1
+    grep -qFx "env GOFLAGS=-modcacherw GOTOOLCHAIN=local GOCACHE=$build_root go clean -cache" "$trace" || return 1
     [[ "$(cat "$trace")" != *" -modcache"* ]] || return 1
     rm -f "$trace"
     rm -rf "$module_root" "$build_root"
@@ -3863,7 +3909,7 @@ EOF
     [[ "$output" == *"rc=0"* ]] || return 1
     [[ "$output" == *"CANCEL=0"* ]] || return 1
     [[ "$output" == *"Go module cache · stopped (timed out)"* ]] || return 1
-    grep -qFx "env GOFLAGS=-modcacherw GOCACHE=$build_root go clean -cache" "$trace" || return 1
+    grep -qFx "env GOFLAGS=-modcacherw GOTOOLCHAIN=local GOCACHE=$build_root go clean -cache" "$trace" || return 1
     grep -qF "Go module cache timed out after" "$HOME/Library/Logs/mole/mole.log" || return 1
     rm -f "$trace"
     rm -rf "$module_root" "$build_root"
@@ -3919,11 +3965,11 @@ clean_dev_go
 EOF
         [ "$status" -eq 0 ] || { echo "$output"; return 1; }
         if [[ "$mode" == false ]]; then
-            grep -qFx "94 env GOFLAGS=-modcacherw GOMODCACHE=$module_root go clean -modcache" "$trace" || { cat "$trace"; return 1; }
-            grep -qFx "20 env GOFLAGS=-modcacherw GOCACHE=$build_root go clean -cache" "$trace" || { cat "$trace"; return 1; }
+            grep -qFx "94 env GOFLAGS=-modcacherw GOTOOLCHAIN=local GOMODCACHE=$module_root go clean -modcache" "$trace" || { cat "$trace"; return 1; }
+            grep -qFx "20 env GOFLAGS=-modcacherw GOTOOLCHAIN=local GOCACHE=$build_root go clean -cache" "$trace" || { cat "$trace"; return 1; }
         else
-            grep -qFx "20 env GOFLAGS=-modcacherw GOMODCACHE=$module_root go clean -n -modcache" "$trace" || { cat "$trace"; return 1; }
-            grep -qFx "20 env GOFLAGS=-modcacherw GOCACHE=$build_root go clean -n -cache" "$trace" || { cat "$trace"; return 1; }
+            grep -qFx "20 env GOFLAGS=-modcacherw GOTOOLCHAIN=local GOMODCACHE=$module_root go clean -n -modcache" "$trace" || { cat "$trace"; return 1; }
+            grep -qFx "20 env GOFLAGS=-modcacherw GOTOOLCHAIN=local GOCACHE=$build_root go clean -n -cache" "$trace" || { cat "$trace"; return 1; }
         fi
     done
     rm -f "$trace"
@@ -4012,7 +4058,7 @@ EOF
     [[ "$output" == *"rc=0"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"CANCEL=0"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"Go module cache · stopped (owner cleanup failed)"* ]] || { echo "$output"; return 1; }
-    grep -qFx "env GOFLAGS=-modcacherw GOCACHE=$build_root go clean -cache" "$trace" || return 1
+    grep -qFx "env GOFLAGS=-modcacherw GOTOOLCHAIN=local GOCACHE=$build_root go clean -cache" "$trace" || return 1
     rm -f "$trace"
     rm -rf "$module_root" "$build_root"
 }

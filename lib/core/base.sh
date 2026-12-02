@@ -299,8 +299,13 @@ mole_go_cache_root() {
 
     local cache_root=""
     local resolver_rc=0
-    cache_root=$(run_with_timeout "${MOLE_TIMEOUT_QUICK_DETECT_SEC:-3}" \
-        go env "$cache_kind" 2> /dev/null) || resolver_rc=$?
+    # Cleanup must use the Go that is already installed; a go.mod toolchain
+    # line or a user GOTOOLCHAIN setting must not start a download.
+    cache_root=$(
+        export GOTOOLCHAIN=local
+        run_with_timeout "${MOLE_TIMEOUT_QUICK_DETECT_SEC:-3}" \
+            go env "$cache_kind" 2> /dev/null
+    ) || resolver_rc=$?
     [[ $resolver_rc -eq 0 ]] || return "$resolver_rc"
 
     [[ "$cache_root" == /* && ! "$cache_root" =~ [[:cntrl:]] ]] || return 1
