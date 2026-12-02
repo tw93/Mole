@@ -46,7 +46,7 @@ run_brew_cleanup_preview() {
     local preview_file="$2"
 
     HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 HOMEBREW_NO_COLOR=1 NONINTERACTIVE=1 \
-        run_with_timeout "$timeout_seconds" brew cleanup --prune=30 --dry-run > "$preview_file" 2>&1
+        run_with_interruptible_timeout "$timeout_seconds" brew cleanup --prune=30 --dry-run > "$preview_file" 2>&1
 }
 
 # Print a `brew cleanup --dry-run` result as one total row plus one row per
@@ -311,7 +311,14 @@ restore_homebrew_active_links() {
 
 clean_homebrew() {
     command -v brew > /dev/null 2>&1 || return 0
-    local cleanup_timeout="${MOLE_TIMEOUT_PKG_CLEANUP_SEC:-20}"
+    # `brew cleanup` loads every installed formula and cask and walks the
+    # prefix before it removes anything, so its time follows the install, not
+    # the cache. On an Intel Mac (i5-5350U, macOS 12.7.6, 122 formulae and 17
+    # casks) the preview took 55.6s cold and 32.8s warm, so the 20s package
+    # budget stopped every run, none was ever stamped, and 3.3GB stayed (2.7GB
+    # of it the cabal_cache a source build left). It gets the 120s mo update
+    # gives brew, interruptible so Ctrl-C need not wait that out (#2121).
+    local cleanup_timeout=120
     local autoremove_preview_timeout="${MOLE_TIMEOUT_PKG_LIST_SEC:-10}"
     local brew_cache_file="${HOME}/.cache/mole/brew_last_cleanup"
     if [[ "${DRY_RUN:-false}" == "true" ]]; then
@@ -329,6 +336,11 @@ clean_homebrew() {
                 if [[ -t 1 ]]; then stop_inline_spinner; fi
                 if [[ $dry_run_cleanup_exit -eq 0 ]]; then
                     show_brew_cleanup_preview "$dry_run_cleanup_file" && note_activity
+                elif mole_rc_signal "$dry_run_cleanup_exit"; then
+                    # With the terminal handed to brew, its 130 is the only
+                    # sign of Ctrl-C this shell gets.
+                    _mole_record_clean_cancellation "$dry_run_cleanup_exit" "Homebrew cleanup preview"
+                    return "$dry_run_cleanup_exit"
                 elif mole_rc_timeout "$dry_run_cleanup_exit"; then
                     echo -e "  ${GRAY}${ICON_WARNING}${NC} Homebrew cleanup preview timed out · run ${GRAY}brew cleanup --dry-run${NC} manually"
                     note_activity
@@ -373,7 +385,7 @@ clean_homebrew() {
     # No color, as in the preview: HOMEBREW_COLOR colors even redirected
     # output, and the summary line is read back from this file.
     HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 HOMEBREW_NO_COLOR=1 NONINTERACTIVE=1 \
-        run_with_timeout "$cleanup_timeout" brew cleanup --prune=30 > "$brew_tmp_file" 2>&1 || brew_exit=$?
+        run_with_interruptible_timeout "$cleanup_timeout" brew cleanup --prune=30 > "$brew_tmp_file" 2>&1 || brew_exit=$?
     if [[ -t 1 ]]; then stop_inline_spinner; fi
     restore_homebrew_active_links
     if mole_rc_signal "$brew_exit"; then
