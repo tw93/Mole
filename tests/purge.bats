@@ -300,6 +300,50 @@ EOF
     [[ "$output" == $'baseline=1\nfinder-only=1\npackage-edit=0\ntracked-finder-file=0' ]] || { echo "$output"; return 1; }
 }
 
+@test "purge node_modules ignores Vite and vitest caches as package edits" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+purge_artifact_in_use() { return 1; }
+purge_node_project_running() { return 1; }
+
+project="$HOME/www/vitest-project"
+artifact="$project/node_modules"
+mkdir -p "$artifact/example"
+touch "$project/package.json" "$project/package-lock.json"
+touch -t 202001010000 "$artifact/example/index.js"
+touch -t 202001020000 "$artifact/.package-lock.json"
+
+report_protection() {
+    local rc=0
+    is_protected_purge_artifact "$artifact" || rc=$?
+    printf '%s=%s\n' "$1" "$rc"
+}
+fresh() { mkdir -p "$(dirname "$1")" && touch "$1"; }
+old() { touch -t 202001010000 "$1"; }
+
+report_protection baseline
+# What `vitest run` leaves behind with Vite 8 and vitest 5 defaults.
+fresh "$artifact/.vite/deps/_metadata.json"
+fresh "$artifact/.vite/vitest/da39a3ee5e6b4b0d3255bfef95601890afd80709/results.json"
+fresh "$artifact/.vite-temp/vite.config.ts.timestamp-1764600000000.mjs"
+fresh "$artifact/.vitest-cache/CACHEDIR.TAG"
+fresh "$artifact/.vitest-cache/2f3d4cc4495037a372de305eb40ef11d745f00f7"
+report_protection vite-caches
+fresh "$artifact/example/.vite/deps/chunk.js"
+report_protection nested-vite-dir
+old "$artifact/example/.vite/deps/chunk.js"
+fresh "$artifact/.vite-extra/patched.js"
+report_protection look-alike-name
+old "$artifact/.vite-extra/patched.js"
+touch "$artifact/example/index.js"
+report_protection package-edit
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'baseline=1\nvite-caches=1\nnested-vite-dir=0\nlook-alike-name=0\npackage-edit=0' ]] || { echo "$output"; return 1; }
+}
+
 @test "mole_purge_is_cloud_synced_path matches only exact cloud roots and descendants" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
