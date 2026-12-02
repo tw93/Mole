@@ -4658,6 +4658,38 @@ clean_dart_analysis_cache() {
 }
 
 # Other language tool caches.
+nuget_process_state() {
+    # dotnet runs restores and its MSBuild nodes; mono runs nuget.exe and the
+    # older msbuild.
+    mole_pgrep_any -x dotnet -x msbuild -x mono
+}
+
+# NuGet's download caches outside ~/.nuget. On macOS NuGet keeps them under
+# ~/.local/share/NuGet: http-cache holds a copy of every downloaded .nupkg
+# (restores extract into ~/.nuget/packages, which stays) and plugin-cache the
+# credential providers' answers. NuGet before the http-cache rename used
+# v3-cache and plugins-cache, and its own migration deletes those whole.
+# Removed directly, like the Windows CLI's NuGet rows, and only while no .NET
+# process runs, since a restore in progress reads and writes the cache.
+clean_nuget_http_cache() {
+    local nuget_data="$HOME/.local/share/NuGet"
+    [[ -d "$nuget_data" && ! -L "$nuget_data" && ! -L "$HOME/.local" && ! -L "$HOME/.local/share" ]] || return 0
+    local -a http_targets=()
+    [[ ! -L "$nuget_data/http-cache" ]] && http_targets+=("$nuget_data"/http-cache/*)
+    [[ ! -L "$nuget_data/v3-cache" ]] && http_targets+=("$nuget_data/v3-cache")
+    if [[ ${#http_targets[@]} -gt 0 ]]; then
+        _dev_safe_clean_owner_absent_cache nuget_process_state "dotnet" \
+            "${http_targets[@]}" "NuGet HTTP cache" || return $?
+    fi
+    local -a plugin_targets=()
+    [[ ! -L "$nuget_data/plugin-cache" ]] && plugin_targets+=("$nuget_data"/plugin-cache/*)
+    [[ ! -L "$nuget_data/plugins-cache" ]] && plugin_targets+=("$nuget_data/plugins-cache")
+    if [[ ${#plugin_targets[@]} -gt 0 ]]; then
+        _dev_safe_clean_owner_absent_cache nuget_process_state "dotnet" \
+            "${plugin_targets[@]}" "NuGet plugins cache"
+    fi
+}
+
 clean_dev_other_langs() {
     safe_clean ~/.composer/cache/* "PHP Composer cache (legacy)"
     safe_clean ~/Library/Caches/composer/* "PHP Composer cache"
@@ -4666,6 +4698,7 @@ clean_dev_other_langs() {
     # ~/.m2/repository: emptying it forces a full re-download on the next
     # build. Both stay off the delete path and are surfaced by
     # `check_large_file_candidates` (lib/clean/user.sh) for review instead.
+    clean_nuget_http_cache || return $?
     # safe_clean ~/.pub-cache/* "Dart Pub cache"
     clean_dart_analysis_cache || return $?
     safe_clean ~/.cache/bazel/* "Bazel cache"

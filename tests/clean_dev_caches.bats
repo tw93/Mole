@@ -4230,11 +4230,14 @@ EOF
 @test "clean_dev_other_langs keeps the NuGet global packages folder" {
     # ~/.nuget/packages is the restore target itself, the .NET counterpart of
     # ~/.m2/repository, which check_large_file_candidates only reports for review.
+    # NuGet's download caches under ~/.local/share/NuGet are the only NuGet rows.
+    mkdir -p "$HOME/.local/share/NuGet"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-safe_clean() { echo "$2|$1"; }
+safe_clean() { echo "${*: -1}|${*:1:$#-1}"; }
+nuget_process_state() { return 1; }
 clean_clang_module_cache() { :; }
 clean_dev_other_langs
 EOF
@@ -4244,8 +4247,119 @@ EOF
         return 1
     }
     [[ "$output" != *".nuget"* ]] || return 1
-    [[ "$output" != *"NuGet"* ]] || return 1
+    [[ "$output" == *"NuGet HTTP cache|"* ]] || { echo "$output"; return 1; }
+    local nuget_lines
+    nuget_lines=$(printf '%s\n' "$output" | grep 'NuGet') || return 1
+    [[ "$nuget_lines" == *"/.local/share/NuGet/"* ]] || return 1
+    [[ "$(printf '%s\n' "$nuget_lines" | grep -vc '^NuGet [A-Za-z]* cache|')" == 0 ]] || { echo "$output"; return 1; }
     [[ "$output" == *"Zig cache"* ]]
+}
+
+@test "clean_nuget_http_cache clears NuGet's download caches only while no .NET process runs" {
+    run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
+        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/bin/clean.sh"
+load_mole_whitelist "$HOME"
+DRY_RUN=false
+export DRY_RUN
+mole_pgrep_any() { echo "PROBE $*"; return 1; }
+nuget_process_state || true
+nuget="$HOME/.local/share/NuGet"
+seed() {
+    mkdir -p "$nuget/http-cache/0f1e2d" "$nuget/plugin-cache" "$nuget/v3-cache/0a" "$nuget/plugins-cache" \
+        "$nuget/Migrations" "$HOME/.nuget/packages/newtonsoft.json/13.0.3" "$HOME/.nuget/NuGet"
+    printf 'p' > "$nuget/http-cache/0f1e2d/newtonsoft.json.13.0.3.nupkg.dat"
+    printf 'c' > "$nuget/plugin-cache/claims.dat"
+    printf 'o' > "$nuget/v3-cache/0a/old.dat"
+    printf 'o' > "$nuget/plugins-cache/old.dat"
+    printf '1' > "$nuget/Migrations/1"
+    printf 'n' > "$HOME/.nuget/packages/newtonsoft.json/13.0.3/newtonsoft.json.nuspec"
+    printf '<configuration/>' > "$HOME/.nuget/NuGet/NuGet.Config"
+}
+report() {
+    local p
+    for p in "$nuget/http-cache/0f1e2d" "$nuget/plugin-cache/claims.dat" "$nuget/v3-cache" "$nuget/plugins-cache" \
+        "$nuget/Migrations/1" "$nuget/http-cache" "$nuget/plugin-cache" \
+        "$HOME/.nuget/packages/newtonsoft.json/13.0.3/newtonsoft.json.nuspec" "$HOME/.nuget/NuGet/NuGet.Config"; do
+        if [[ -e "$p" ]]; then printf ' kept'; else printf ' gone'; fi
+    done
+}
+nuget_process_state() { return "$OWNER_STATE"; }
+for OWNER_STATE in 0 1 2; do
+    seed
+    out=$(clean_nuget_http_cache 2>&1) || { echo "RC:$OWNER_STATE:$?"; exit 1; }
+    unknown=$(printf '%s\n' "$out" | grep -c 'stopped (process state unknown)' || true)
+    echo "STATE=$OWNER_STATE$(report) UNKNOWN=$unknown"
+done
+# A linked NuGet folder is never followed.
+seed
+mv "$nuget" "$HOME/elsewhere-nuget"
+ln -s "$HOME/elsewhere-nuget" "$nuget"
+OWNER_STATE=1
+clean_nuget_http_cache > /dev/null 2>&1 || { echo "RC:linked:$?"; exit 1; }
+nuget="$HOME/elsewhere-nuget"
+echo "LINKED$(report)"
+rm "$HOME/.local/share/NuGet"
+# Nor is a linked ~/.local or ~/.local/share, which the shared sink follows.
+mv "$HOME/.local" "$HOME/elsewhere-local"
+ln -s "$HOME/elsewhere-local" "$HOME/.local"
+nuget="$HOME/elsewhere-local/share/NuGet"
+seed
+clean_nuget_http_cache > /dev/null 2>&1 || { echo "RC:linked-local:$?"; exit 1; }
+echo "LINKED_LOCAL$(report)"
+rm "$HOME/.local"
+mv "$HOME/elsewhere-local" "$HOME/.local"
+mv "$HOME/.local/share" "$HOME/elsewhere-share"
+ln -s "$HOME/elsewhere-share" "$HOME/.local/share"
+nuget="$HOME/elsewhere-share/NuGet"
+seed
+clean_nuget_http_cache > /dev/null 2>&1 || { echo "RC:linked-share:$?"; exit 1; }
+echo "LINKED_SHARE$(report)"
+rm "$HOME/.local/share"
+mv "$HOME/elsewhere-share" "$HOME/.local/share"
+# Nor is a linked cache directory itself (http-cache/plugin-cache/v3-cache/plugins-cache).
+nuget="$HOME/.local/share/NuGet"
+seed
+mkdir -p "$HOME/elsewhere-caches"
+for cache_dir in http-cache plugin-cache v3-cache plugins-cache; do
+    mv "$nuget/$cache_dir" "$HOME/elsewhere-caches/$cache_dir"
+    ln -s "$HOME/elsewhere-caches/$cache_dir" "$nuget/$cache_dir"
+done
+clean_nuget_http_cache > /dev/null 2>&1 || { echo "RC:linked-caches:$?"; exit 1; }
+for cache_dir in http-cache plugin-cache v3-cache plugins-cache; do
+    [[ -L "$nuget/$cache_dir" ]] || { echo "UNLINKED:$cache_dir"; exit 1; }
+done
+nuget="$HOME/elsewhere-caches"
+echo "LINKED_CACHES$(report)"
+for cache_dir in http-cache plugin-cache v3-cache plugins-cache; do
+    rm "$HOME/.local/share/NuGet/$cache_dir"
+    mv "$HOME/elsewhere-caches/$cache_dir" "$HOME/.local/share/NuGet/$cache_dir"
+done
+# A signal in the first row stops the second row and the later languages.
+_dev_safe_clean_owner_absent_cache() { echo "ROW ${*: -1}"; return 130; }
+safe_clean() { echo "SAFE ${*: -1}"; }
+clean_dart_analysis_cache() { :; }
+clean_clang_module_cache() { :; }
+rc=0
+clean_dev_other_langs || rc=$?
+echo "LANGS rc=$rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"PROBE -x dotnet -x msbuild -x mono"* ]] || { echo "$output"; return 1; }
+    # Order: http-cache entry, plugin-cache entry, v3-cache, plugins-cache,
+    # Migrations marker, the two current cache roots, ~/.nuget packages, config.
+    [[ "$output" == *"STATE=0 kept kept kept kept kept kept kept kept kept UNKNOWN=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"STATE=1 gone gone gone gone kept kept kept kept kept UNKNOWN=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"STATE=2 kept kept kept kept kept kept kept kept kept UNKNOWN=2"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"LINKED kept kept kept kept kept kept kept kept kept"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"LINKED_LOCAL kept kept kept kept kept kept kept kept kept"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"LINKED_SHARE kept kept kept kept kept kept kept kept kept"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"LINKED_CACHES kept kept kept kept gone kept kept kept kept"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *$'SAFE PHP Composer cache\nROW NuGet HTTP cache\nLANGS rc=130'* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"ROW NuGet plugins cache"* && "$output" != *"SAFE Bazel cache"* ]] || { echo "$output"; return 1; }
 }
 
 @test "clean_project_caches cleans flutter .dart_tool and build directories" {
