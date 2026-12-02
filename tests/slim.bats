@@ -453,7 +453,7 @@ PLIST
 	[ "$output" = $'c\tFrameworks/Nested.framework\nc\tHelpers/R&D tool\nh\tLibraries/libffmpeg.dylib\nh\tResources/empty' ]
 }
 
-@test "slim_skip_reason keeps App Store, Apple, Rosetta and symlinked apps out" {
+@test "slim_skip_reason keeps App Store, Apple, Rosetta, symlinked and path-protected apps out" {
 	local app
 	for app in Store Apple Rosetta Plain; do
 		mkdir -p "$APPS_ROOT/$app.app/Contents"
@@ -467,6 +467,7 @@ PLIST
 	plutil -insert CFBundleIdentifier -string com.example.rosetta "$APPS_ROOT/Rosetta.app/Contents/Info.plist"
 	plutil -create xml1 "$APPS_ROOT/Plain.app/Contents/Info.plist"
 	plutil -insert CFBundleIdentifier -string com.example.plain "$APPS_ROOT/Plain.app/Contents/Info.plist"
+	cp -R "$APPS_ROOT/Plain.app" "$APPS_ROOT/Keyboard Maestro.app"
 	ln -s "$APPS_ROOT/Plain.app" "$APPS_ROOT/Link.app"
 	local ls_dir="$HOME/Library/Preferences/com.apple.LaunchServices"
 	mkdir -p "$ls_dir"
@@ -488,7 +489,7 @@ PLIST
 
 	run slim_env /bin/bash -c '
 		source "$1"
-		for app in Store Apple Rosetta Link Plain; do
+		for app in Store Apple Rosetta Link "Keyboard Maestro" Plain; do
 			printf "%s=%s\n" "$app" "$(slim_skip_reason "$2/$app.app" false)"
 		done
 	' bash "$PROJECT_ROOT/bin/slim.sh" "$APPS_ROOT"
@@ -498,6 +499,7 @@ PLIST
 	[[ "$output" == *"Apple=Apple app"* ]] || return 1
 	[[ "$output" == *"Rosetta=set to open using Rosetta"* ]] || return 1
 	[[ "$output" == *"Link=symlink"* ]] || return 1
+	[[ "$output" == *"Keyboard Maestro=protected app"* ]] || { echo "$output"; return 1; }
 	[[ "$output" == *"Plain="$'\n'* || "$output" == *"Plain=" ]]
 }
 
