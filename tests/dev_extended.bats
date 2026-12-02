@@ -2692,6 +2692,81 @@ EOF
     done
 }
 
+@test "simctl resolution waits out a cold xcodebuild start" {
+    # `xcrun --find` runs `xcodebuild -find` when its lookup cache misses, and
+    # the first-launch check is xcodebuild itself. A cold start took 12.1s on an
+    # Intel Mac, so the old 2s and 5s bounds left every simulator step unknown.
+    local tmp_bin developer_dir call_log
+    tmp_bin="$HOME/cold-xcode-bin"
+    developer_dir="$HOME/Applications/Xcode.app/Contents/Developer"
+    call_log="$HOME/cold-xcode-simctl.log"
+    mkdir -p "$tmp_bin" "$developer_dir/usr/bin"
+    rm -f "$call_log"
+
+    cat > "$developer_dir/usr/bin/xcodebuild" << 'XEOF'
+#!/bin/bash
+[[ "$*" == "-checkFirstLaunchStatus" ]] || exit 2
+exit 0
+XEOF
+    cat > "$tmp_bin/xcrun" << 'XEOF'
+#!/bin/bash
+[[ "$*" == "--find simctl" ]] && exit 0
+printf '%s\n' "$*" >> "$SIMCTL_CALL_LOG"
+[[ "$*" == "simctl list devices booted -j" ]] && printf '{"devices":{}}\n'
+exit 0
+XEOF
+    cat > "$tmp_bin/xcode-select" << XEOF
+#!/bin/bash
+printf '%s\n' "$developer_dir"
+XEOF
+    chmod +x "$developer_dir/usr/bin/xcodebuild" "$tmp_bin/xcrun" "$tmp_bin/xcode-select"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$tmp_bin:$PATH" \
+        DRY_RUN=true SIMCTL_CALL_LOG="$call_log" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+unset DEVELOPER_DIR
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+check_android_ndk() { :; }
+clean_xcode_documentation_cache() { :; }
+clean_xcode_system_coresimulator_caches() { :; }
+clean_xcode_xctest_devices() { :; }
+clean_xcode_device_support() { :; }
+safe_clean() { :; }
+note_activity() { :; }
+debug_log() { :; }
+# Each call that can start xcodebuild needs the 12.1s of a cold start, so a
+# shorter bound times out.
+run_with_timeout() {
+    local duration="$1"
+    shift
+    case "$*" in
+        *" xcrun --find simctl" | *"/xcodebuild -checkFirstLaunchStatus")
+            if ((${duration%%.*} * 10 < 121)); then
+                return 124
+            fi
+            ;;
+    esac
+    "$@"
+}
+
+state=0
+_coresimulator_booted_device_state || state=$?
+echo "booted_state=$state resolution=$_MOLE_SIMCTL_RESOLUTION_STATUS"
+_MOLE_SIMCTL_RESOLUTION_STATUS=""
+mobile_rc=0
+clean_dev_mobile || mobile_rc=$?
+echo "mobile_rc=$mobile_rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"booted_state=1 resolution=ready"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"mobile_rc=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"simctl could not be resolved"* ]] || { echo "$output"; return 1; }
+    grep -q '^simctl list devices booted -j$' "$call_log" || { echo "$output"; return 1; }
+    grep -q '^simctl list devices unavailable$' "$call_log" || { echo "$output"; return 1; }
+}
+
 @test "clean_dev_mobile uses the sole Xcode Beta candidate when CLT is selected (#1261)" {
     local tmp_bin candidate developer_dir
     tmp_bin="$HOME/simctl-single-bin"
