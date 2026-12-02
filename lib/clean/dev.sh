@@ -1204,7 +1204,12 @@ _run_go_cache_clean_bound() {
     # it: a `-modcache` or `-fuzzcache` exported or saved with `go env -w` would
     # empty a cache whose root was never checked above, and an empty value does
     # not override the saved one.
-    local -a command_args=(env GOFLAGS=-modcacherw "$cache_kind=$physical_root" go clean)
+    #
+    # GOTOOLCHAIN=local keeps cleanup on the Go that is already installed: a
+    # `toolchain` line in the caller's go.mod or a user setting must not start a
+    # download, and a local Go older than that line skips this row instead of
+    # fetching another toolchain.
+    local -a command_args=(env GOFLAGS=-modcacherw GOTOOLCHAIN=local "$cache_kind=$physical_root" go clean)
     if [[ "$owner_dry_run" == "true" ]]; then
         command_args+=(-n)
     fi
