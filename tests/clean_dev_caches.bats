@@ -4319,6 +4319,24 @@ clean_nuget_http_cache > /dev/null 2>&1 || { echo "RC:linked-share:$?"; exit 1; 
 echo "LINKED_SHARE$(report)"
 rm "$HOME/.local/share"
 mv "$HOME/elsewhere-share" "$HOME/.local/share"
+# Nor is a linked cache directory itself (http-cache/plugin-cache/v3-cache/plugins-cache).
+nuget="$HOME/.local/share/NuGet"
+seed
+mkdir -p "$HOME/elsewhere-caches"
+for cache_dir in http-cache plugin-cache v3-cache plugins-cache; do
+    mv "$nuget/$cache_dir" "$HOME/elsewhere-caches/$cache_dir"
+    ln -s "$HOME/elsewhere-caches/$cache_dir" "$nuget/$cache_dir"
+done
+clean_nuget_http_cache > /dev/null 2>&1 || { echo "RC:linked-caches:$?"; exit 1; }
+for cache_dir in http-cache plugin-cache v3-cache plugins-cache; do
+    [[ -L "$nuget/$cache_dir" ]] || { echo "UNLINKED:$cache_dir"; exit 1; }
+done
+nuget="$HOME/elsewhere-caches"
+echo "LINKED_CACHES$(report)"
+for cache_dir in http-cache plugin-cache v3-cache plugins-cache; do
+    rm "$HOME/.local/share/NuGet/$cache_dir"
+    mv "$HOME/elsewhere-caches/$cache_dir" "$HOME/.local/share/NuGet/$cache_dir"
+done
 # A signal in the first row stops the second row and the later languages.
 _dev_safe_clean_owner_absent_cache() { echo "ROW ${*: -1}"; return 130; }
 safe_clean() { echo "SAFE ${*: -1}"; }
@@ -4339,6 +4357,7 @@ EOF
     [[ "$output" == *"LINKED kept kept kept kept kept kept kept kept kept"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"LINKED_LOCAL kept kept kept kept kept kept kept kept kept"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"LINKED_SHARE kept kept kept kept kept kept kept kept kept"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"LINKED_CACHES kept kept kept kept gone kept kept kept kept"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *$'SAFE PHP Composer cache\nROW NuGet HTTP cache\nLANGS rc=130'* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"ROW NuGet plugins cache"* && "$output" != *"SAFE Bazel cache"* ]] || { echo "$output"; return 1; }
 }

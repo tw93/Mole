@@ -4674,10 +4674,20 @@ nuget_process_state() {
 clean_nuget_http_cache() {
     local nuget_data="$HOME/.local/share/NuGet"
     [[ -d "$nuget_data" && ! -L "$nuget_data" && ! -L "$HOME/.local" && ! -L "$HOME/.local/share" ]] || return 0
-    _dev_safe_clean_owner_absent_cache nuget_process_state "dotnet" \
-        "$nuget_data"/http-cache/* "$nuget_data/v3-cache" "NuGet HTTP cache" || return $?
-    _dev_safe_clean_owner_absent_cache nuget_process_state "dotnet" \
-        "$nuget_data"/plugin-cache/* "$nuget_data/plugins-cache" "NuGet plugins cache"
+    local -a http_targets=()
+    [[ ! -L "$nuget_data/http-cache" ]] && http_targets+=("$nuget_data"/http-cache/*)
+    [[ ! -L "$nuget_data/v3-cache" ]] && http_targets+=("$nuget_data/v3-cache")
+    if [[ ${#http_targets[@]} -gt 0 ]]; then
+        _dev_safe_clean_owner_absent_cache nuget_process_state "dotnet" \
+            "${http_targets[@]}" "NuGet HTTP cache" || return $?
+    fi
+    local -a plugin_targets=()
+    [[ ! -L "$nuget_data/plugin-cache" ]] && plugin_targets+=("$nuget_data"/plugin-cache/*)
+    [[ ! -L "$nuget_data/plugins-cache" ]] && plugin_targets+=("$nuget_data/plugins-cache")
+    if [[ ${#plugin_targets[@]} -gt 0 ]]; then
+        _dev_safe_clean_owner_absent_cache nuget_process_state "dotnet" \
+            "${plugin_targets[@]}" "NuGet plugins cache"
+    fi
 }
 
 clean_dev_other_langs() {
