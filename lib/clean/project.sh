@@ -1201,6 +1201,50 @@ purge_swiftpm_output_is_protected() {
     return "$scratch_rc"
 }
 
+# Lake (Lean 4) clones each dependency into .lake/packages/<name> and builds it
+# into that package's own .lake/build; Mathlib's alone is about 7 GB. Those
+# folders sit three levels below the workspace's .lake/build, so from a root
+# like ~/git-repos the walk's depth limit offers the workspace's build and never
+# reaches its dependencies'. Lists the package builds of the workspace that owns
+# $1 (a .lake/build) in _PURGE_LAKE_PACKAGE_BUILDS: only packages its
+# lake-manifest.json names, in the default packages folder, with no symlinks.
+# The checkouts themselves stay; they are Git repositories Lake would clone
+# again. A workspace under a cloud-synced root lists nothing, since the walk's
+# online-only prune never looked below its depth limit there.
+_PURGE_LAKE_PACKAGE_BUILDS=()
+lake_package_build_dirs() {
+    local build_dir="${1%/}"
+    _PURGE_LAKE_PACKAGE_BUILDS=()
+    [[ "$build_dir" == */.lake/build ]] || return 0
+    local lake_dir="${build_dir%/build}"
+    local project="${lake_dir%/.lake}"
+    local manifest="$project/lake-manifest.json" packages="$lake_dir/packages"
+    [[ -d "$lake_dir" && ! -L "$lake_dir" && -d "$packages" && ! -L "$packages" ]] || return 0
+    [[ -f "$project/lakefile.lean" || -f "$project/lakefile.toml" ]] || return 0
+    [[ -f "$manifest" && ! -L "$manifest" ]] || return 0
+    ! mole_purge_is_cloud_synced_path "$project" || return 0
+    LC_ALL=C /usr/bin/grep -Fq '"packagesDir": ".lake/packages"' "$manifest" 2> /dev/null || return 0
+    local package name
+    for package in "$packages"/*; do
+        name="${package##*/}"
+        [[ -d "$package" && ! -L "$package" && -d "$package/.lake" && ! -L "$package/.lake" &&
+            -d "$package/.lake/build" && ! -L "$package/.lake/build" ]] || continue
+        LC_ALL=C /usr/bin/grep -Fq -- "\"name\": \"$name\"" "$manifest" 2> /dev/null || continue
+        _PURGE_LAKE_PACKAGE_BUILDS+=("$package/.lake/build")
+    done
+}
+
+# A package build within the depth limit is found by the walk too; offer it
+# once. The scan emits from one subshell per walk, so this starts empty there.
+_PURGE_LAKE_EMITTED=$'\n'
+_purge_lake_emit_once() {
+    case "$_PURGE_LAKE_EMITTED" in
+        *$'\n'"$1"$'\n'*) return 0 ;;
+    esac
+    _PURGE_LAKE_EMITTED+="$1"$'\n'
+    printf '%s\n' "$1"
+}
+
 emit_purge_candidate_or_swiftpm_outputs() {
     local item="${1%/}"
     local search_path="$2"
@@ -1211,6 +1255,16 @@ emit_purge_candidate_or_swiftpm_outputs() {
             if [[ -d "$output_dir" && ! -L "$output_dir" ]] && is_safe_project_artifact "$output_dir" "$search_path"; then
                 emit_purge_candidate_or_swiftpm_outputs "$output_dir" "$search_path"
             fi
+        done
+        return 0
+    fi
+    if [[ "$item" == */.lake/build ]]; then
+        _purge_lake_emit_once "$item"
+        lake_package_build_dirs "$item"
+        local package_build
+        for package_build in ${_PURGE_LAKE_PACKAGE_BUILDS[@]+"${_PURGE_LAKE_PACKAGE_BUILDS[@]}"}; do
+            is_safe_project_artifact "$package_build" "$search_path" || continue
+            _purge_lake_emit_once "$package_build"
         done
         return 0
     fi
