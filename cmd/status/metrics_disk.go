@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -289,7 +290,7 @@ func counterDelta(current, previous uint64) uint64 {
 }
 
 // collectTrashSize returns the total size in bytes of the home Trash and whether
-// the result is approximate (true when the 2s timeout was reached).
+// the result is approximate because part of the Trash could not be read.
 func collectTrashSize() (uint64, bool) {
 	trashSizeCacheMu.Lock()
 	if !trashSizeCachedAt.IsZero() && time.Since(trashSizeCachedAt) < trashSizeCacheTTL {
@@ -314,17 +315,21 @@ func collectTrashSize() (uint64, bool) {
 func scanTrashSize() (uint64, bool) {
 	env, err := xdgtrash.DefaultEnv()
 	if err != nil {
-		return 0, false
+		return 0, true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	var total uint64
+	var incomplete bool
 	trashPath := filepath.Join(env.HomeTrash(), "files")
-	_ = filepath.WalkDir(trashPath, func(_ string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(trashPath, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return fs.SkipAll
 		}
 		if err != nil {
+			if path != trashPath || d != nil || !errors.Is(err, fs.ErrNotExist) {
+				incomplete = true
+			}
 			return nil
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
@@ -333,9 +338,11 @@ func scanTrashSize() (uint64, bool) {
 		if !d.IsDir() {
 			if info, err := d.Info(); err == nil {
 				total += uint64(info.Size())
+			} else {
+				incomplete = true
 			}
 		}
 		return nil
 	})
-	return total, ctx.Err() != nil
+	return total, incomplete || ctx.Err() != nil
 }
