@@ -976,9 +976,9 @@ show_summary() {
         freed_human=$(bytes_to_human "$estimated_freed_bytes")
 
         if [[ "$dry_run_mode" == "1" ]]; then
-            summary_details+=("Would remove ${GREEN}$total_deleted${NC} installers, estimated reclaimable space ${GREEN}${freed_human}${NC}")
+            summary_details+=("Would remove ${GREEN}$total_deleted${NC} installers, free ${GREEN}${freed_human}${NC}")
         else
-            summary_details+=("Removed ${GREEN}$total_deleted${NC} installers, estimated space freed ${GREEN}${freed_human}${NC}")
+            summary_details+=("Removed ${GREEN}$total_deleted${NC} installers, freed ${GREEN}${freed_human}${NC}")
             if [[ $total_delete_failed -eq 0 ]]; then
                 summary_details+=("Your Mac is cleaner now!")
             fi

@@ -455,7 +455,7 @@ setup() {
 
     [ "$status" -eq 0 ]
     local expected="${output##*expected allocation: }"
-    [[ "$output" == *"Would remove 1 installers, estimated reclaimable space $expected"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"Would remove 1 installers, free $expected"* ]] || { echo "$output"; return 1; }
     [ -f "$disk" ]
 }
 
