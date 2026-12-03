@@ -38,7 +38,8 @@ import (
 // v12: traversal stops at mount points, so v11 totals can include mounted volumes.
 // v13: the Home and old-Downloads overview totals stop at mount points too.
 // v14: Home totals deduplicate hardlinks across immediate children.
-const cacheSchemaVersion = 14
+// v15: directory entries containing shared file identities are not reused.
+const cacheSchemaVersion = 15
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`
@@ -687,7 +688,7 @@ func loadStaleCacheFromDisk(path string) (*cacheEntry, error) {
 }
 
 func saveCacheToDiskWithOptions(publication *scanPublication, path string, result scanResult, needsRefresh bool) error {
-	if !result.persistable() {
+	if result.hasSharedFiles || !result.persistable() {
 		return nil
 	}
 	if err := publication.ctx.Err(); err != nil {

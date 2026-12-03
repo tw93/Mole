@@ -289,8 +289,50 @@ func TestScanPathConcurrentDedupsHardlinks(t *testing.T) {
 	if result.TotalSize != want {
 		t.Fatalf("expected hardlinked media counted once (total %d), got %d", want, result.TotalSize)
 	}
-	if !result.dedupedHardlink {
-		t.Fatalf("expected dedupedHardlink flag to be set when a hardlink is deduped")
+	if !result.hasSharedFiles {
+		t.Fatalf("expected hasSharedFiles flag to be set when a hardlink is deduped")
+	}
+}
+
+func TestDirectoryJSONDeduplicatesHardlinksAcrossRepeatedScans(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	left := filepath.Join(root, "left", "nested")
+	right := filepath.Join(root, "right")
+	plain := filepath.Join(root, "independent")
+	for _, dir := range []string{left, right, plain} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := filepath.Join(left, "media.bin")
+	control := filepath.Join(plain, "ordinary.bin")
+	payload := make([]byte, subdirCacheMinSize+4096)
+	for _, path := range []string{source, control} {
+		if err := os.WriteFile(path, payload, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(source, filepath.Join(right, "media-link.bin")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := getActualFileSize(source, info)
+	if size < subdirCacheMinSize {
+		t.Fatalf("fixture allocated %d bytes, below cache threshold", size)
+	}
+	for attempt := 1; attempt <= 3; attempt++ {
+		result := performDirectoryScanForJSON(root)
+		if result.ScanStatus != scanComplete || result.TotalSize != 2*size || result.TotalFiles != 3 || len(result.LargeFiles) != 2 {
+			t.Fatalf("scan %d: status=%s size=%d files=%d large=%d; want complete, %d bytes, 3 paths, 2 large files",
+				attempt, result.ScanStatus, result.TotalSize, result.TotalFiles, len(result.LargeFiles), 2*size)
+		}
+	}
+	if _, err := loadCacheFromDisk(plain); err != nil {
+		t.Fatalf("independent subtree should still be cached: %v", err)
 	}
 }
 
