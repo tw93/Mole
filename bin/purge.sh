@@ -287,9 +287,9 @@ perform_purge() {
         local freed_size_human
         freed_size_human=$(bytes_to_human_kb "$total_size_cleaned")
 
-        local summary_line="Estimated space freed: ${GREEN}${freed_size_human}${NC}"
+        local summary_line="Estimated space freed: $(colorize_human_size "$freed_size_human")"
         if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
-            summary_line="Would free approximately: ${GREEN}${freed_size_human}${NC}"
+            summary_line="Would free approximately: $(colorize_human_size "$freed_size_human")"
         fi
         if [[ ${PURGE_UNKNOWN_SIZE_COUNT:-0} -gt 0 ]]; then
             summary_line+=" + ${PURGE_UNKNOWN_SIZE_COUNT} unmeasured"
