@@ -4654,6 +4654,118 @@ EOF
     [[ "$output" == *"SAFE_CLEAN:Chrome DevTools MCP extension cache|$profile/extensions_crx_cache/candidate"* ]]
 }
 
+@test "clean_playwright_mcp_caches cleans idle profile cache leaves and keeps sign-ins" {
+    root="$HOME/Library/Caches/ms-playwright-mcp"
+    rm -rf "$root"
+    for name in mcp-chrome-idle mcp-chrome-busy; do
+        mkdir -p "$root/$name/Default/Cache" "$root/$name/Default/Code Cache" \
+            "$root/$name/Default/GPUCache" "$root/$name/Default/Local Storage/leveldb"
+        touch "$root/$name/Default/Cache/data" "$root/$name/Default/Code Cache/data" \
+            "$root/$name/Default/GPUCache/data" "$root/$name/Default/Cookies" \
+            "$root/$name/Default/Local Storage/leveldb/state" "$root/$name/Local State"
+    done
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+note_activity() { :; }
+# Only the busy profile has a Chrome started on it.
+pgrep() { [[ "$2" == *"mcp-chrome-busy"* ]]; }
+mole_defer_cleanup_family() { echo "DEFER:$1"; }
+safe_clean() { echo "SAFE_CLEAN:${*: -1}|$*"; }
+clean_playwright_mcp_caches
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"SAFE_CLEAN:Playwright MCP cache|"*"$root/mcp-chrome-idle/Default/Cache/data"* ]] || return 1
+    [[ "$output" == *"$root/mcp-chrome-idle/Default/Code Cache/data"* ]] || return 1
+    [[ "$output" == *"$root/mcp-chrome-idle/Default/GPUCache/data"* ]] || return 1
+    [[ $(grep -c "SAFE_CLEAN:" <<< "$output") -eq 1 ]] || return 1
+    [[ "$output" == *"DEFER:Playwright MCP"* ]] || return 1
+    [[ "$output" != *"mcp-chrome-busy/Default"* ]] || return 1
+    [[ "$output" != *"Cookies"* ]] || return 1
+    [[ "$output" != *"Local Storage"* ]] || return 1
+    [[ "$output" != *"Local State"* ]]
+}
+
+@test "clean_playwright_mcp_caches keeps a profile whose SingletonLock names a live pid" {
+    root="$HOME/Library/Caches/ms-playwright-mcp"
+    rm -rf "$root"
+    mkdir -p "$root/mcp-chrome-locked/Default/Cache"
+    touch "$root/mcp-chrome-locked/Default/Cache/data"
+    ln -s "host-$$" "$root/mcp-chrome-locked/SingletonLock"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+note_activity() { :; }
+pgrep() { return 1; }
+mole_defer_cleanup_family() { echo "DEFER:$1"; }
+safe_clean() { echo "UNEXPECTED_CLEAN:$1"; }
+clean_playwright_mcp_caches
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"DEFER:Playwright MCP"* ]] || return 1
+    [[ "$output" != *"UNEXPECTED_CLEAN"* ]]
+}
+
+@test "clean_playwright_mcp_caches asks again before deleting and defers a profile that started" {
+    root="$HOME/Library/Caches/ms-playwright-mcp"
+    rm -rf "$root"
+    mkdir -p "$root/mcp-chrome-late/Default/Cache"
+    touch "$root/mcp-chrome-late/Default/Cache/data"
+    calls="$HOME/pw-mcp-pgrep-calls"
+    rm -f "$calls"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" CALLS="$calls" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+note_activity() { :; }
+# Idle during the scan, then a Chrome starts on the profile.
+pgrep() {
+    echo call >> "$CALLS"
+    [[ $(wc -l < "$CALLS") -gt 1 ]]
+}
+mole_defer_cleanup_family() { echo "DEFER:$1"; }
+safe_clean() { echo "UNEXPECTED_CLEAN:$*"; }
+clean_playwright_mcp_caches
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"DEFER:Playwright MCP"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"UNEXPECTED_CLEAN"* ]]
+}
+
+@test "clean_playwright_mcp_caches refuses linked profiles and cache leaves" {
+    root="$HOME/Library/Caches/ms-playwright-mcp"
+    outside="$HOME/pw-mcp-outside"
+    rm -rf "$root" "$outside"
+    mkdir -p "$outside/Default/Cache" "$outside/Cache" "$root/mcp-chrome-leaf/Default"
+    touch "$outside/Default/Cache/external" "$outside/Cache/external"
+    ln -s "$outside" "$root/mcp-chrome-linked"
+    ln -s "$outside/Cache" "$root/mcp-chrome-leaf/Default/Cache"
+    mkdir -p "$root/mcp-chrome-default/"
+    ln -s "$outside/Default" "$root/mcp-chrome-default/Default"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+note_activity() { :; }
+pgrep() { return 1; }
+safe_clean() { echo "UNEXPECTED_CLEAN:$1"; }
+clean_playwright_mcp_caches
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"UNEXPECTED_CLEAN"* ]] || { echo "$output"; return 1; }
+    [[ -f "$outside/Default/Cache/external" && -f "$outside/Cache/external" ]]
+}
+
 @test "report_agent_worktree_candidates reports large worktree containers as review only" {
     mkdir -p "$HOME/code/proj/.claude/worktrees/wt-one"
     echo "data" > "$HOME/code/proj/.claude/worktrees/wt-one/file"
