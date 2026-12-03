@@ -59,7 +59,7 @@ else
     readonly PURPLE="${ESC}[0;35m"
     readonly PURPLE_BOLD="${ESC}[1;35m"
     readonly RED="${ESC}[0;31m"
-    readonly GRAY="${ESC}[0;38;5;244m"
+    readonly GRAY="${ESC}[0;2m"
     readonly NC="${ESC}[0m"
 fi
 unset mole_color
