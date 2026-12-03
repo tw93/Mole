@@ -1884,14 +1884,15 @@ EOF
     }
 }
 
-@test "FINDER_METADATA_SENTINEL in whitelist protects .DS_Store files" {
+@test "DS_STORE_SENTINEL in whitelist protects .DS_Store files" {
     mkdir -p "$HOME/Documents"
     touch "$HOME/Documents/.DS_Store"
 
-    # The sentinel's value is FINDER_METADATA; FINDER_METADATA_SENTINEL is the
-    # variable name and matches nothing in a whitelist file.
+    # Format 2: DS_STORE is independently optional. FINDER_METADATA remains
+    # safety-merged and does not itself gate home .DS_Store cleanup.
     cat > "$HOME/.config/mole/whitelist" << EOF
-FINDER_METADATA
+# mole_whitelist_format=2
+DS_STORE
 EOF
 
     # Two halves of the real mechanism: load_whitelist must surface the sentinel so
@@ -1905,17 +1906,17 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 load_whitelist
-sentinel_loaded=false
+ds_store_loaded=false
+metadata_loaded=false
 if [[ ${#WHITELIST_PATTERNS[@]} -gt 0 ]]; then
     for entry in "${WHITELIST_PATTERNS[@]}"; do
-        if [[ "$entry" == "$FINDER_METADATA_SENTINEL" ]]; then
-            sentinel_loaded=true
-            break
-        fi
+        [[ "$entry" == "$DS_STORE_SENTINEL" ]] && ds_store_loaded=true
+        [[ "$entry" == "$FINDER_METADATA_SENTINEL" ]] && metadata_loaded=true
     done
 fi
-echo "sentinel_loaded=$sentinel_loaded"
+echo "ds_store_loaded=$ds_store_loaded metadata_loaded=$metadata_loaded"
 
+PROTECT_DS_STORE=true
 PROTECT_FINDER_METADATA=true
 clean_ds_store_tree() { echo "CLEANED:$1"; }
 clean_finder_metadata
@@ -1923,16 +1924,17 @@ echo "done"
 SCRIPT
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *"sentinel_loaded=true"* ]] || return 1
+    [[ "$output" == *"ds_store_loaded=true"* ]] || return 1
+    [[ "$output" == *"metadata_loaded=true"* ]] || return 1
     [[ "$output" != *"CLEANED:"* ]] || return 1
     [[ "$output" == *"done"* ]] || return 1
     [ -f "$HOME/Documents/.DS_Store" ]
 }
 
-@test "custom whitelist without FINDER_METADATA still protects .DS_Store via safety merge (#1396)" {
+@test "custom pre-split whitelist still protects .DS_Store via migration and metadata via safety (#1396, #2214)" {
     mkdir -p "$HOME/Documents" "$HOME/.config/mole"
     touch "$HOME/Documents/.DS_Store"
-    # Pre-FINDER_METADATA user file: custom path only, no sentinel.
+    # Pre-split user file: custom path only, no sentinel and no format header.
     printf '%s\n' "$HOME/.cache/custom-keep/*" > "$HOME/.config/mole/whitelist"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'SCRIPT'
@@ -1940,22 +1942,16 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 
-# Mirror bin/clean.sh load + safety merge + protect flag.
-declare -a WHITELIST_PATTERNS=()
-while IFS= read -r line; do
-    [[ -z "$line" || "$line" =~ ^# ]] && continue
-    WHITELIST_PATTERNS+=("$line")
-done < "$HOME/.config/mole/whitelist"
-ensure_safety_whitelist_patterns
+# Mirror bin/clean.sh: shared loader applies pre-split migration and safety.
+load_mole_whitelist "$HOME"
 
 PROTECT_FINDER_METADATA=false
+PROTECT_DS_STORE=false
 for entry in "${WHITELIST_PATTERNS[@]}"; do
-    if [[ "$entry" == "$FINDER_METADATA_SENTINEL" ]]; then
-        PROTECT_FINDER_METADATA=true
-        break
-    fi
+    [[ "$entry" == "$FINDER_METADATA_SENTINEL" ]] && PROTECT_FINDER_METADATA=true
+    [[ "$entry" == "$DS_STORE_SENTINEL" ]] && PROTECT_DS_STORE=true
 done
-echo "protect=$PROTECT_FINDER_METADATA"
+echo "protect_metadata=$PROTECT_FINDER_METADATA protect_ds=$PROTECT_DS_STORE"
 
 clean_ds_store_tree() { echo "CLEANED:$1"; }
 clean_finder_metadata
@@ -1963,10 +1959,45 @@ echo "done"
 SCRIPT
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [[ "$output" == *"protect=true"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"protect_metadata=true"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"protect_ds=true"* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"CLEANED:"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"done"* ]] || return 1
     [ -f "$HOME/Documents/.DS_Store" ]
+}
+
+@test "post-split whitelist without DS_STORE cleans .DS_Store but keeps metadata protection" {
+    mkdir -p "$HOME/Documents" "$HOME/.config/mole"
+    touch "$HOME/Documents/.DS_Store"
+    cat > "$HOME/.config/mole/whitelist" << EOF
+# mole_whitelist_format=2
+$HOME/.cache/custom-keep/*
+EOF
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+load_mole_whitelist "$HOME"
+
+PROTECT_FINDER_METADATA=false
+PROTECT_DS_STORE=false
+for entry in "${WHITELIST_PATTERNS[@]}"; do
+    [[ "$entry" == "$FINDER_METADATA_SENTINEL" ]] && PROTECT_FINDER_METADATA=true
+    [[ "$entry" == "$DS_STORE_SENTINEL" ]] && PROTECT_DS_STORE=true
+done
+echo "protect_metadata=$PROTECT_FINDER_METADATA protect_ds=$PROTECT_DS_STORE"
+
+clean_ds_store_tree() { echo "CLEANED:$1"; }
+clean_finder_metadata
+echo "done"
+SCRIPT
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"protect_metadata=true"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"protect_ds=false"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"CLEANED:"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"done"* ]] || return 1
 }
 
 @test "_clean_recent_items removes shared file lists" {

@@ -34,6 +34,7 @@ if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
     DRY_RUN=true
 fi
 PROTECT_FINDER_METADATA=false
+PROTECT_DS_STORE=false
 EXTERNAL_VOLUME_TARGET=""
 IS_M_SERIES=$([[ "$(uname -m)" == "arm64" ]] && echo "true" || echo "false")
 
@@ -123,7 +124,8 @@ if [[ ${#WHITELIST_PATTERNS[@]} -gt 0 ]]; then
     for entry in "${WHITELIST_PATTERNS[@]}"; do
         if [[ "$entry" == "$FINDER_METADATA_SENTINEL" ]]; then
             PROTECT_FINDER_METADATA=true
-            break
+        elif [[ "$entry" == "$DS_STORE_SENTINEL" ]]; then
+            PROTECT_DS_STORE=true
         fi
     done
 fi

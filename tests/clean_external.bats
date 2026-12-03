@@ -38,6 +38,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN="$TEST_DRY_RUN"
 PROTECT_FINDER_METADATA=false
+PROTECT_DS_STORE=false
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 should_protect_path() { return 1; }
@@ -77,6 +78,7 @@ source "$PROJECT_ROOT/bin/clean.sh"
 EXTERNAL_VOLUME_TARGET="$HOME/External"
 DRY_RUN="$TEST_DRY_RUN"
 PROTECT_FINDER_METADATA=false
+PROTECT_DS_STORE=false
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 run_with_timeout() {
@@ -120,6 +122,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN="$TEST_DRY_RUN"
 PROTECT_FINDER_METADATA=true
+PROTECT_DS_STORE=true
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 should_protect_path() { return 1; }
@@ -150,6 +153,37 @@ EOF
             }
             [[ "$output" != *'kept unreadable directory'* ]] || return 1
         done
+    done
+}
+
+@test "external cleanup can remove .DS_Store while keeping AppleDouble metadata" {
+    for dry_run in true false; do
+        local test_home="$HOME/split-$dry_run"
+        local volume="$test_home/External"
+        mkdir -p "$volume"
+        touch "$volume/.DS_Store" "$volume/._photo"
+        run env HOME="$test_home" VOLUME="$volume" TEST_DRY_RUN="$dry_run" \
+            PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN="$TEST_DRY_RUN"
+PROTECT_FINDER_METADATA=true
+PROTECT_DS_STORE=false
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+should_protect_path() { return 1; }
+is_path_whitelisted() { return 1; }
+safe_remove() { printf '%s\n' "$1" >> "$HOME/sinks"; }
+record_dry_run_cleanup_target() { printf '%s\n' "$1" >> "$HOME/sinks"; }
+clean_external_volume_target "$VOLUME"
+[[ -f "$VOLUME/._photo" ]] || exit 1
+! grep -Fxq "$VOLUME/._photo" "$HOME/sinks" || exit 1
+grep -Fxq "$VOLUME/.DS_Store" "$HOME/sinks" || exit 1
+EOF
+        [ "$status" -eq 0 ] || {
+            echo "$output"
+            return 1
+        }
     done
 }
 
@@ -187,6 +221,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=true
 PROTECT_FINDER_METADATA=false
+PROTECT_DS_STORE=false
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 should_protect_path() { return 1; }
@@ -219,6 +254,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=true
 PROTECT_FINDER_METADATA=false
+PROTECT_DS_STORE=false
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 should_protect_path() { return 1; }

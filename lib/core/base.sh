@@ -169,6 +169,30 @@ readonly MOLE_ONE_GB_BYTES=1000000000
 # Whitelist Configuration
 # ============================================================================
 readonly FINDER_METADATA_SENTINEL="FINDER_METADATA"
+readonly DS_STORE_SENTINEL="DS_STORE"
+# Format 2 splits the old combined FINDER_METADATA row into Finder metadata
+# (AppleDouble `._*`, hard safety) and .DS_Store (optional default).
+readonly WHITELIST_CLEAN_FORMAT_VERSION=2
+readonly WHITELIST_CLEAN_FORMAT_PREFIX="# mole_whitelist_format="
+
+is_mole_whitelist_sentinel() {
+    [[ "$1" == "$FINDER_METADATA_SENTINEL" || "$1" == "$DS_STORE_SENTINEL" ]]
+}
+
+# Prints a non-negative integer when $1 is a clean-whitelist format header.
+mole_whitelist_format_from_comment() {
+    local line="$1"
+    local detected
+    [[ "$line" == "${WHITELIST_CLEAN_FORMAT_PREFIX}"* ]] || return 0
+    detected="${line#"$WHITELIST_CLEAN_FORMAT_PREFIX"}"
+    # shellcheck disable=SC2295
+    detected="${detected#"${detected%%[![:space:]]*}"}"
+    # shellcheck disable=SC2295
+    detected="${detected%"${detected##*[![:space:]]}"}"
+    [[ "$detected" =~ ^[0-9]+$ ]] || return 0
+    printf '%s\n' "$detected"
+}
+
 declare -a DEFAULT_WHITELIST_PATTERNS=(
     # Exact root, not ms-playwright*: the glob also covered Playwright MCP's
     # profiles, so their cache leaves were never cleaned. should_protect_path
@@ -188,7 +212,7 @@ declare -a DEFAULT_WHITELIST_PATTERNS=(
     "$HOME/Library/Application Support/JetBrains*"
     "$HOME/Library/Caches/com.apple.finder"
     "$HOME/Library/Mobile Documents*"
-    "$FINDER_METADATA_SENTINEL"
+    "$DS_STORE_SENTINEL"
 )
 
 declare -a DEFAULT_OPTIMIZE_WHITELIST_PATTERNS=(
@@ -199,6 +223,9 @@ declare -a DEFAULT_OPTIMIZE_WHITELIST_PATTERNS=(
 # protections added later (FINDER_METADATA in V1.9.9) never reached users who
 # already had a whitelist. Only hard safety belongs here; optional convenience
 # defaults stay in DEFAULT_WHITELIST_PATTERNS and remain fully replaceable.
+# FINDER_METADATA (AppleDouble `._*` files) stays a hard safety rule. .DS_Store
+# was split out of that row (#2214) and is now an optional default, so a user
+# can uncheck only .DS_Store without losing metadata protection.
 declare -a SAFETY_WHITELIST_PATTERNS=(
     "$FINDER_METADATA_SENTINEL"
     # `clean_user_essentials` sweeps every child of ~/Library/Caches, so a row
@@ -351,41 +378,61 @@ mole_deno_cache_root() {
     printf '%s\n' "$cache_root"
 }
 
-# Append any missing SAFETY_WHITELIST_PATTERNS to WHITELIST_PATTERNS.
-# When CURRENT_WHITELIST_PATTERNS is declared (manage UI), keep it in sync.
-ensure_safety_whitelist_patterns() {
-    local safety existing found
-    [[ ${#SAFETY_WHITELIST_PATTERNS[@]} -eq 0 ]] && return 0
+# Append $1 to WHITELIST_PATTERNS when missing. When
+# CURRENT_WHITELIST_PATTERNS is declared (manage UI), keep it in sync.
+mole_append_whitelist_pattern() {
+    local pattern="$1"
+    local existing found
+    found=false
+    if [[ ${#WHITELIST_PATTERNS[@]} -gt 0 ]]; then
+        for existing in "${WHITELIST_PATTERNS[@]}"; do
+            if [[ "$existing" == "$pattern" ]]; then
+                found=true
+                break
+            fi
+        done
+    fi
+    if [[ "$found" == "false" ]]; then
+        WHITELIST_PATTERNS+=("$pattern")
+    fi
 
-    for safety in "${SAFETY_WHITELIST_PATTERNS[@]}"; do
+    if declare -p CURRENT_WHITELIST_PATTERNS &> /dev/null 2>&1; then
         found=false
-        if [[ ${#WHITELIST_PATTERNS[@]} -gt 0 ]]; then
-            for existing in "${WHITELIST_PATTERNS[@]}"; do
-                if [[ "$existing" == "$safety" ]]; then
+        if [[ ${#CURRENT_WHITELIST_PATTERNS[@]} -gt 0 ]]; then
+            for existing in "${CURRENT_WHITELIST_PATTERNS[@]}"; do
+                if [[ "$existing" == "$pattern" ]]; then
                     found=true
                     break
                 fi
             done
         fi
         if [[ "$found" == "false" ]]; then
-            WHITELIST_PATTERNS+=("$safety")
+            CURRENT_WHITELIST_PATTERNS+=("$pattern")
         fi
+    fi
+}
 
-        if declare -p CURRENT_WHITELIST_PATTERNS &> /dev/null 2>&1; then
-            found=false
-            if [[ ${#CURRENT_WHITELIST_PATTERNS[@]} -gt 0 ]]; then
-                for existing in "${CURRENT_WHITELIST_PATTERNS[@]}"; do
-                    if [[ "$existing" == "$safety" ]]; then
-                        found=true
-                        break
-                    fi
-                done
-            fi
-            if [[ "$found" == "false" ]]; then
-                CURRENT_WHITELIST_PATTERNS+=("$safety")
-            fi
-        fi
+# Append any missing SAFETY_WHITELIST_PATTERNS to WHITELIST_PATTERNS.
+# When CURRENT_WHITELIST_PATTERNS is declared (manage UI), keep it in sync.
+ensure_safety_whitelist_patterns() {
+    local safety
+    [[ ${#SAFETY_WHITELIST_PATTERNS[@]} -eq 0 ]] && return 0
+
+    for safety in "${SAFETY_WHITELIST_PATTERNS[@]}"; do
+        mole_append_whitelist_pattern "$safety"
     done
+}
+
+# A pre-split clean whitelist (no format 2 header) treated FINDER_METADATA as
+# both AppleDouble metadata and .DS_Store. Keep both protections for those
+# files. A format 2 file is the source of truth for DS_STORE: absence means
+# the user turned .DS_Store protection off, and must not be re-added.
+migrate_pre_split_ds_store_whitelist() {
+    local format_version="${1:-0}"
+    if [[ "$format_version" =~ ^[0-9]+$ ]] && ((format_version >= WHITELIST_CLEAN_FORMAT_VERSION)); then
+        return 0
+    fi
+    mole_append_whitelist_pattern "$DS_STORE_SENTINEL"
 }
 
 # 0 when the file can be opened for reading. Existing is not enough: a list the
@@ -493,14 +540,19 @@ load_mole_whitelist() {
     local whitelist_state=0
     mole_whitelist_file_state "$whitelist_file" || whitelist_state=$?
     [[ $whitelist_state -ne 2 ]] || return 1
+    local format_version=0
     if [[ $whitelist_state -eq 0 ]]; then
-        local line duplicate existing
+        local line duplicate existing detected
         while IFS= read -r line || [[ -n "$line" ]]; do
             # shellcheck disable=SC2295
             line="${line#"${line%%[![:space:]]*}"}"
             # shellcheck disable=SC2295
             line="${line%"${line##*[![:space:]]}"}"
-            [[ -z "$line" || "$line" =~ ^# ]] && continue
+            if [[ -z "$line" || "$line" =~ ^# ]]; then
+                detected=$(mole_whitelist_format_from_comment "$line")
+                [[ -n "$detected" ]] && format_version="$detected"
+                continue
+            fi
 
             [[ "$line" == ~* ]] && line="${line/#~/$MOLE_USER_HOME}"
             line="${line//\$HOME/$MOLE_USER_HOME}"
@@ -510,7 +562,7 @@ load_mole_whitelist() {
                 continue
             fi
 
-            if [[ "$line" != "$FINDER_METADATA_SENTINEL" ]]; then
+            if ! is_mole_whitelist_sentinel "$line"; then
                 if [[ "$line" =~ [[:cntrl:]] ]]; then
                     WHITELIST_WARNINGS+=("Invalid path format: $line")
                     continue
@@ -563,6 +615,9 @@ load_mole_whitelist() {
 
     # Existing user files replace convenience defaults; hard safety entries
     # remain enforced for every command that loads this shared policy.
+    # Migrate before safety merge so a pre-split file keeps .DS_Store
+    # protection even when FINDER_METADATA was only added by safety.
+    migrate_pre_split_ds_store_whitelist "$format_version"
     ensure_safety_whitelist_patterns
 }
 

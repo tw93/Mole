@@ -1142,9 +1142,10 @@ clean_brave_old_versions() {
         is_brave_browser_running "${app_paths[@]}"
 }
 
-# Finder metadata (.DS_Store).
+# Home .DS_Store cleanup. AppleDouble metadata is not removed here; external
+# volumes handle those files separately, gated by PROTECT_FINDER_METADATA.
 clean_finder_metadata() {
-    if [[ "$PROTECT_FINDER_METADATA" == "true" ]]; then
+    if [[ "${PROTECT_DS_STORE:-false}" == "true" ]]; then
         return
     fi
     clean_ds_store_tree "$HOME" "Home directory, .DS_Store"
@@ -2055,9 +2056,8 @@ clean_external_volume_target() {
         -o -path "$volume_pattern/.DocumentRevisions-V100"
         -o -path "$volume_pattern/.AppInstallationStaging" \) -prune -o
     )
-    if [[ "$PROTECT_FINDER_METADATA" == "true" ]]; then
-        # The whitelist row protects Finder metadata as a whole, so no
-        # AppleDouble file is a candidate while it is active.
+    if [[ "${PROTECT_FINDER_METADATA:-false}" == "true" ]]; then
+        # Hard safety: AppleDouble `._*` files stay on the volume.
         : > "$metadata_scan_file" || true
     else
         run_with_timeout "$metadata_scan_timeout" find -P "$volume" "${metadata_exclusions[@]}" \
@@ -2129,7 +2129,7 @@ clean_external_volume_target() {
         fi
     done
 
-    if [[ "$PROTECT_FINDER_METADATA" != "true" ]]; then
+    if [[ "${PROTECT_DS_STORE:-false}" != "true" ]]; then
         local finder_rc=0
         clean_ds_store_tree "$volume" "${volume_name} volume, .DS_Store" \
             "$metadata_scan_errors" "${metadata_exclusions[@]}" || finder_rc=$?

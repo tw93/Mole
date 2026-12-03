@@ -203,17 +203,21 @@ EOF
 # Exercise the real external-volume and Finder-metadata helpers through the
 # command orchestrator. Only filesystem discovery and removal are mocked.
 run_external_finder_scan_with() {
-    local test_home="$HOME/finder-$1-$2-${3:-false}"
+    local protect_finder="${3:-false}"
+    local protect_ds="${4:-$protect_finder}"
+    local test_home="$HOME/finder-$1-$2-$protect_finder-$protect_ds"
     mkdir -p "$test_home/External"
     touch "$test_home/External/.DS_Store" "$test_home/External/._later"
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" \
-        FINDER_SCAN_RC="$1" TEST_DRY_RUN="$2" TEST_PROTECT_FINDER="${3:-false}" \
+        FINDER_SCAN_RC="$1" TEST_DRY_RUN="$2" TEST_PROTECT_FINDER="$protect_finder" \
+        TEST_PROTECT_DS_STORE="$protect_ds" \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 EXTERNAL_VOLUME_TARGET="$HOME/External"
 DRY_RUN="$TEST_DRY_RUN"
 PROTECT_FINDER_METADATA="$TEST_PROTECT_FINDER"
+PROTECT_DS_STORE="$TEST_PROTECT_DS_STORE"
 start_section_spinner() { echo "SPINNER_START"; }
 stop_section_spinner() { echo "SPINNER_STOP"; }
 should_protect_path() { return 1; }
