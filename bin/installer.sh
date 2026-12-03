@@ -211,7 +211,7 @@ scan_all_installers() {
 
 # Initialize stats
 declare -i total_deleted=0
-declare -i total_size_freed_kb=0
+declare -i estimated_freed_bytes=0
 declare -i total_delete_failed=0
 
 # Global arrays for installer data
@@ -667,7 +667,7 @@ show_installer_menu() {
 
 reset_installer_delete_results() {
     total_deleted=0
-    total_size_freed_kb=0
+    estimated_freed_bytes=0
     total_delete_failed=0
     INSTALLER_DELETE_FAILURES=()
 }
@@ -686,12 +686,15 @@ record_installer_delete_failure() {
     total_delete_failed=$((total_delete_failed + 1))
 }
 
-installer_file_size_bytes() {
-    local file_path="$1"
-    local file_size duration
+installer_file_stat() {
+    local duration
+    duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "${3:-}") || return $?
+    run_with_timeout "$duration" "$STAT_BSD" -f "$2" "$1" < /dev/null 2> /dev/null
+}
 
-    duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "${2:-}") || return $?
-    file_size=$(run_with_timeout "$duration" "$STAT_BSD" -f%z "$file_path" < /dev/null 2> /dev/null) || return $?
+installer_file_size_bytes() {
+    local file_size
+    file_size=$(installer_file_stat "$1" '%z' "${2:-}") || return $?
     [[ "$file_size" =~ ^[0-9]+$ ]] || return 1
     printf '%s\n' "$file_size"
 }
@@ -755,8 +758,11 @@ execute_installer_delete_plan() {
             continue
         fi
 
-        local current_size size_rc=0
-        current_size=$(installer_file_size_bytes "$file_path") || size_rc=$?
+        local file_stat size_rc=0
+        file_stat=$(installer_file_stat "$file_path" '%z %b %l') || size_rc=$?
+        if [[ $size_rc -eq 0 && ! "$file_stat" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+            size_rc=1
+        fi
         if [[ $size_rc -ne 0 ]]; then
             record_installer_delete_failure "$file_path" "size unavailable"
             if mole_rc_timeout_or_signal "$size_rc" && ! mole_rc_timeout "$size_rc"; then
@@ -764,6 +770,7 @@ execute_installer_delete_plan() {
             fi
             continue
         fi
+        local current_size="${BASH_REMATCH[1]}" allocated_blocks="${BASH_REMATCH[2]}" link_count="${BASH_REMATCH[3]}"
         if [[ "$current_size" != "$planned_size" ]]; then
             record_installer_delete_failure "$file_path" "changed since scan"
             continue
@@ -771,7 +778,10 @@ execute_installer_delete_plan() {
 
         if mole_delete "$file_path" false "$planned_identity"; then
             if [[ "${MOLE_DRY_RUN:-0}" == "1" ]] || [[ ! -e "$file_path" && ! -L "$file_path" ]]; then
-                total_size_freed_kb=$((total_size_freed_kb + ((current_size + 1023) / 1024)))
+                # Other names may still reference these blocks after removal.
+                if [[ $link_count -eq 1 ]]; then
+                    estimated_freed_bytes=$((estimated_freed_bytes + allocated_blocks * 512))
+                fi
                 total_deleted=$((total_deleted + 1))
             else
                 record_installer_delete_failure "$file_path" "still exists"
@@ -962,13 +972,13 @@ show_summary() {
     fi
 
     if [[ $total_deleted -gt 0 ]]; then
-        local freed_mb
-        freed_mb=$(echo "$total_size_freed_kb" | awk '{printf "%.2f", $1/1024}')
+        local freed_human
+        freed_human=$(bytes_to_human "$estimated_freed_bytes")
 
         if [[ "$dry_run_mode" == "1" ]]; then
-            summary_details+=("Would remove ${GREEN}$total_deleted${NC} installers, free ${GREEN}${freed_mb}MB${NC}")
+            summary_details+=("Would remove ${GREEN}$total_deleted${NC} installers, estimated reclaimable space ${GREEN}${freed_human}${NC}")
         else
-            summary_details+=("Removed ${GREEN}$total_deleted${NC} installers, freed ${GREEN}${freed_mb}MB${NC}")
+            summary_details+=("Removed ${GREEN}$total_deleted${NC} installers, estimated space freed ${GREEN}${freed_human}${NC}")
             if [[ $total_delete_failed -eq 0 ]]; then
                 summary_details+=("Your Mac is cleaner now!")
             fi
