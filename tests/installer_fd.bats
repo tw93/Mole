@@ -397,10 +397,10 @@ require_fd() {
                 interruption_trace="$3"
                 cancel_status="$4"
                 case "$2" in
-                    size) installer_file_size_bytes() {
+                    size) installer_file_stat() {
                         [[ "$1" == "$HOME/Downloads/first.dmg" ]] && return "$cancel_status"
                         printf "%s\n" "$1" >> "$interruption_trace"
-                        get_file_size "$1"
+                        /usr/bin/stat -f "$2" "$1"
                     } ;;
                     delete) mole_delete() {
                         [[ "$1" == "$HOME/Downloads/first.dmg" ]] && return "$cancel_status"

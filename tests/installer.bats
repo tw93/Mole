@@ -330,7 +330,7 @@ setup() {
         MOLE_SELECTION_RESULT="0,1"
 
         delete_selected_installers < <(printf "\n")
-        printf "deleted=%s failed=%s freed=%s\n" "$total_deleted" "${total_delete_failed:-0}" "$total_size_freed_kb"
+        printf "deleted=%s failed=%s freed=%s\n" "$total_deleted" "${total_delete_failed:-0}" "$estimated_freed_bytes"
         [[ ! -e "$2" ]] || return 1
         [[ ! -e "$3" ]] || return 1
         grep -F "[installer] REMOVED $2" "$HOME/Library/Logs/mole/operations.log" > /dev/null
@@ -434,6 +434,56 @@ setup() {
 	[[ "$output" == *"Grew.dmg (changed since scan)"* ]]
 }
 
+@test "installer dry run estimates disk allocation for a sparse image" {
+    local disk="$HOME/Downloads/Sparse.iso"
+    local expected_bytes
+    /bin/dd if=/dev/zero of="$disk" bs=4096 count=1 seek=262143 2>/dev/null
+    expected_bytes=$(( $(/usr/bin/stat -f %b "$disk") * 512 ))
+    [ "$expected_bytes" -gt 0 ] || return 1
+    [ "$expected_bytes" -lt 1048576 ] || return 1
+
+    # shellcheck disable=SC2016 # The child shell reads positional arguments and its fixture HOME.
+    run env HOME="$HOME" NO_COLOR=1 MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 MOLE_DRY_RUN=1 /bin/bash -euo pipefail -c '
+        source "$1"
+        INSTALLER_PATHS=("$2")
+        INSTALLER_SIZES=(1073741824)
+        MOLE_SELECTION_RESULT=0
+        delete_selected_installers < <(printf "\n")
+        show_summary
+        printf "expected allocation: %s\n" "$(bytes_to_human "$3")"
+    ' bash "$PROJECT_ROOT/bin/installer.sh" "$disk" "$expected_bytes"
+
+    [ "$status" -eq 0 ]
+    local expected="${output##*expected allocation: }"
+    [[ "$output" == *"Would remove 1 installers, free $expected"* ]] || { echo "$output"; return 1; }
+    [ -f "$disk" ]
+}
+
+@test "installer preview counts ordinary allocation and excludes a shared inode" {
+    local ordinary="$HOME/Downloads/Ordinary.iso"
+    local linked="$HOME/Downloads/Shared.iso"
+    local kept="$HOME/Documents/StillHere.iso"
+    /bin/dd if=/dev/zero of="$ordinary" bs=4096 count=4 2>/dev/null
+    /bin/dd if=/dev/zero of="$linked" bs=4096 count=4 2>/dev/null
+    /bin/ln "$linked" "$kept"
+    local expected_bytes
+    expected_bytes=$(( $(/usr/bin/stat -f %b "$ordinary") * 512 ))
+    [ "$expected_bytes" -gt 0 ] || return 1
+
+    # shellcheck disable=SC2016 # The child shell reads positional arguments.
+    run env MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 MOLE_DRY_RUN=1 /bin/bash -euo pipefail -c '
+        source "$1"
+        INSTALLER_PATHS=("$2" "$3")
+        INSTALLER_SIZES=(16384 16384)
+        MOLE_SELECTION_RESULT="0,1"
+        delete_selected_installers < <(printf "\n")
+        [[ $total_deleted -eq 2 && $estimated_freed_bytes -eq $4 ]]
+    ' bash "$PROJECT_ROOT/bin/installer.sh" "$ordinary" "$linked" "$expected_bytes"
+
+    [ "$status" -eq 0 ] || return 1
+    [ -f "$ordinary" ] && [ -f "$linked" ] && [ -f "$kept" ]
+}
+
 @test "show_summary reports installer delete failures" {
 	# shellcheck disable=SC2016
 	run env HOME="$HOME" TERM="$TERM" /bin/bash -euo pipefail -c '
@@ -441,7 +491,7 @@ setup() {
         source "$1"
 
         total_deleted=1
-        total_size_freed_kb=1
+        estimated_freed_bytes=1
         total_delete_failed=2
         INSTALLER_DELETE_FAILURES=("$HOME/Downloads/Blocked.dmg (protected path)" "$HOME/Downloads/Stale.pkg (still exists)")
 
@@ -601,15 +651,15 @@ setup() {
             INSTALLER_SIZES=(3)
             build_installer_delete_plan 0
             [[ "$3" != dry ]] || export MOLE_DRY_RUN=1
-            installer_file_size_bytes() {
+            installer_file_stat() {
                 /bin/mv "$target" "${target}.original"
                 /bin/mv "${target%/*}/replacement.dmg" "$target"
-                printf "3\n"
+                printf "3 8 1\n"
             }
             rc=0
             execute_installer_delete_plan || rc=$?
             [[ $rc -eq $INSTALLER_EXIT_INCOMPLETE ]] || exit 1
-            [[ $total_deleted -eq 0 && $total_size_freed_kb -eq 0 && $total_delete_failed -eq 1 ]] || exit 1
+            [[ $total_deleted -eq 0 && $estimated_freed_bytes -eq 0 && $total_delete_failed -eq 1 ]] || exit 1
             [[ -f "$target" && -f "${target}.original" ]] || exit 1
             [[ "$(cat "$target")" == new ]] || exit 1
             [[ "$(cat "${target}.original")" == old ]] || exit 1
