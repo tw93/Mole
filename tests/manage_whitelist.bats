@@ -231,12 +231,11 @@ EOF
 }
 
 report_finder_split_state() {
-    local source_line="$1" loader_line="$2"
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" SOURCE_LINE="$source_line" LOADER_LINE="$loader_line" \
-        /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc -s -- "$@" << 'EOF'
 set -euo pipefail
-source "$PROJECT_ROOT/$SOURCE_LINE"
-eval "$LOADER_LINE"
+source "$PROJECT_ROOT/$1"
+shift
+"$@"
 has_metadata=false
 has_ds=false
 has_custom=false
@@ -253,10 +252,10 @@ EOF
 
 @test "missing whitelist file defaults both .DS_Store and Finder metadata on" {
     rm -f "$WHITELIST_PATH"
-    report_finder_split_state 'lib/core/common.sh' 'load_mole_whitelist "$HOME"'
+    report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "shared: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=true"* ]] || { echo "shared: $output"; return 1; }
-    report_finder_split_state 'lib/manage/whitelist.sh' 'load_whitelist'
+    report_finder_split_state 'lib/manage/whitelist.sh' load_whitelist
     [ "$status" -eq 0 ] || { echo "manage: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=true"* ]] || { echo "manage: $output"; return 1; }
 }
@@ -264,10 +263,10 @@ EOF
 @test "pre-split whitelist file keeps both .DS_Store and Finder metadata protections" {
     mkdir -p "$(dirname "$WHITELIST_PATH")"
     printf '%s\n' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
-    report_finder_split_state 'lib/core/common.sh' 'load_mole_whitelist "$HOME"'
+    report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "shared: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "shared: $output"; return 1; }
-    report_finder_split_state 'lib/manage/whitelist.sh' 'load_whitelist'
+    report_finder_split_state 'lib/manage/whitelist.sh' load_whitelist
     [ "$status" -eq 0 ] || { echo "manage: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "manage: $output"; return 1; }
 }
@@ -275,10 +274,10 @@ EOF
 @test "post-split whitelist with DS_STORE selected keeps both protections" {
     mkdir -p "$(dirname "$WHITELIST_PATH")"
     printf '%s\n' '# mole_whitelist_format=2' 'DS_STORE' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
-    report_finder_split_state 'lib/core/common.sh' 'load_mole_whitelist "$HOME"'
+    report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "shared: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "shared: $output"; return 1; }
-    report_finder_split_state 'lib/manage/whitelist.sh' 'load_whitelist'
+    report_finder_split_state 'lib/manage/whitelist.sh' load_whitelist
     [ "$status" -eq 0 ] || { echo "manage: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "manage: $output"; return 1; }
 }
@@ -286,15 +285,15 @@ EOF
 @test "post-split whitelist with DS_STORE unselected stays off and safety still forces metadata" {
     mkdir -p "$(dirname "$WHITELIST_PATH")"
     printf '%s\n' '# mole_whitelist_format=2' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
-    report_finder_split_state 'lib/core/common.sh' 'load_mole_whitelist "$HOME"'
+    report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "shared: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=false"* && "$output" == *"custom=true"* ]] || { echo "shared: $output"; return 1; }
-    report_finder_split_state 'lib/manage/whitelist.sh' 'load_whitelist'
+    report_finder_split_state 'lib/manage/whitelist.sh' load_whitelist
     [ "$status" -eq 0 ] || { echo "manage: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=false"* && "$output" == *"custom=true"* ]] || { echo "manage: $output"; return 1; }
 
     # A second load must not revive .DS_Store protection after it was saved off.
-    report_finder_split_state 'lib/core/common.sh' 'load_mole_whitelist "$HOME"'
+    report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "reload: $output"; return 1; }
     [[ "$output" == *"ds_store=false"* ]] || { echo "reload: $output"; return 1; }
 }
