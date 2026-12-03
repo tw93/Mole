@@ -208,15 +208,41 @@ EOF
 }
 
 
-@test "the Touch ID wait hides typed input and restores echo, also after Ctrl-C" {
-    # People often type the password instead of touching the sensor; during
-    # the dialog wait that text used to echo on screen.
-    run python3 "$PROJECT_ROOT/tests/sudo_tty_pty.py"
+@test "the Touch ID dialog sudo runs with terminal echo on (#2204)" {
+    # Ghostty reads echo off as a password prompt and turns on Secure Keyboard
+    # Entry, which keeps keyboard focus away from the Touch ID dialog.
+    # shellcheck disable=SC2016 # The inner bash expands these, not this one.
+    run python3 -c 'import pty, sys; pty.spawn(sys.argv[1:])' /bin/bash -c '
+        unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+        source "'"$PROJECT_ROOT"'/lib/core/common.sh"
+        source "'"$PROJECT_ROOT"'/lib/core/sudo.sh"
+
+        authed="$(mktemp)"
+        rm -f "$authed"
+
+        sudo() {
+            case "$1" in
+                -n) [[ -e "$authed" ]] ;;
+                -k) return 0 ;;
+                -v)
+                    python3 -c "import termios; print(\"ECHO_DURING_SUDO=\" + (\"on\" if termios.tcgetattr(0)[3] & termios.ECHO else \"off\"))" < /dev/tty > /dev/tty
+                    : > "$authed"
+                    ;;
+                *) return 1 ;;
+            esac
+        }
+        is_clamshell_mode() { return 1; }
+        check_touchid_support() { return 0; }
+        safe_clear_lines() { :; }
+
+        rc=0
+        request_sudo_access "Admin access required" || rc=$?
+        printf "RC=%s\n" "$rc"
+    ' < /dev/null
+
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    local body
-    body=$(sed -n '/^request_sudo_access() {/,/^}/p' "$PROJECT_ROOT/lib/core/sudo.sh")
-    # shellcheck disable=SC2016  # Literal source text, not an expansion.
-    [[ "$body" == *'_mole_tty_quiet "$tty_path" sudo -v < "$tty_path"'* ]]
+    [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"ECHO_DURING_SUDO=on"* ]] || { echo "$output"; return 1; }
 }
 
 @test "request_sudo_access waits for one Touch ID dialog instead of opening a second" {
