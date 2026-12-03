@@ -64,8 +64,6 @@ elif command -v unzip > /dev/null 2>&1; then
     ZIP_LIST_CMD=(unzip -Z -1)
 fi
 
-TERMINAL_WIDTH=0
-
 # Inspect the first N entries only after a complete ZIP listing.
 # Return 0 for an installer, 1 for an ordinary/unreadable/corrupt ZIP;
 # resource failures and timeout/signal statuses abort discovery.
@@ -245,13 +243,6 @@ get_source_display() {
     esac
 }
 
-get_terminal_width() {
-    if [[ $TERMINAL_WIDTH -le 0 ]]; then
-        TERMINAL_WIDTH=$(tput cols 2> /dev/null || echo 80)
-    fi
-    echo "$TERMINAL_WIDTH"
-}
-
 # Escape terminal controls without changing the filesystem path.
 installer_display_text() {
     local text="$1"
@@ -266,13 +257,11 @@ format_installer_display() {
     local filename="$1"
     local size_str="$2"
     local source="$3"
+    local terminal_width="$4"
 
     filename=$(installer_display_text "$filename")
     source=$(installer_display_text "$source")
 
-    # Terminal width for alignment
-    local terminal_width
-    terminal_width=$(get_terminal_width)
     local fixed_width=24 # Reserve for size and source
     local available_width=$((terminal_width - fixed_width))
 
@@ -364,6 +353,10 @@ collect_installers() {
         start_inline_spinner "Calculating sizes..."
     fi
 
+    # Use one terminal width for every row in this scan.
+    local terminal_width
+    terminal_width=$(tput cols 2> /dev/null || echo 80)
+
     # Process each installer
     for file in "${all_files[@]}"; do
         # Calculate file size
@@ -395,7 +388,7 @@ collect_installers() {
 
         # Format display with alignment
         local display
-        display=$(format_installer_display "$display_name" "$size_human" "$source")
+        display=$(format_installer_display "$display_name" "$size_human" "$source" "$terminal_width")
 
         # Store installer data in parallel arrays
         sizes+=("$file_size")

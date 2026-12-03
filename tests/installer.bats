@@ -32,6 +32,23 @@ setup() {
 	rm -rf "${HOME:?}/Documents"/*
 }
 
+@test "installer collection probes terminal width once for all rows" {
+    touch "$HOME/Downloads/first.dmg" "$HOME/Downloads/second.pkg" "$HOME/Downloads/third.iso"
+    export INSTALLER_WIDTH_TRACE="$BATS_TEST_TMPDIR/terminal-width"
+    # shellcheck disable=SC2016 # The fake command runs in a child shell.
+    mole_test_fake_command tput 'if [[ "$1" == cols ]]; then printf "%s\n" cols >> "$INSTALLER_WIDTH_TRACE"; echo 61; fi'
+
+    run env MOLE_TEST_MODE=1 /bin/bash -euo pipefail -s -- "$PROJECT_ROOT/bin/installer.sh" << 'EOF'
+source "$1"
+collect_installers
+printf "%s\n" "${DISPLAY_NAMES[@]}"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *first.dmg* && "$output" == *second.pkg* && "$output" == *third.iso* ]] || return 1
+    [ "$(cat "$INSTALLER_WIDTH_TRACE")" = cols ]
+}
+
 # Test arguments
 
 @test "installer.sh rejects unknown options" {
