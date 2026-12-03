@@ -67,23 +67,6 @@ is_clamshell_mode() {
     return 1 # Lid is open
 }
 
-# Run a command with terminal echo off and restore the original mode on every
-# exit, Ctrl-C included. A subshell owns the restore, so it never depends on
-# the caller's traps. Typed input stays buffered for the next reader.
-_mole_tty_quiet() (
-    # No `local`: the EXIT trap runs after the function scope ends, and the
-    # subshell already keeps these names away from the caller.
-    _quiet_tty="$1"
-    shift
-    _quiet_saved=$({ stty -g < "$_quiet_tty"; } 2> /dev/null) || _quiet_saved=""
-    if [[ -n "$_quiet_saved" ]]; then
-        trap 'stty "$_quiet_saved" < "$_quiet_tty" 2> /dev/null || true' EXIT
-        trap 'exit 130' INT TERM HUP
-        stty -echo < "$_quiet_tty" 2> /dev/null || true
-    fi
-    "$@"
-)
-
 # A password just worked on a Mac whose user has enrolled fingerprints, while
 # sudo still ignores them: name the command that turns them on, once per
 # authorization (maintainer 2026-11-02). Mole never edits PAM on its own.
@@ -206,10 +189,9 @@ request_sudo_access() {
     # same dialog twice and threw away a password typed into the first.
     echo -e "${PURPLE}${ICON_ARROW}${NC} ${prompt_msg}${GRAY}, Touch ID or password${NC}"
 
-    # Text typed into the terminal while the dialog is up stays off the screen.
     # shellcheck disable=SC2024,SC2094
     # Intentionally route sudo's native prompt to the same TTY device it reads from.
-    if _mole_tty_quiet "$tty_path" sudo -v < "$tty_path" > /dev/null 2> "$tty_path" &&
+    if sudo -v < "$tty_path" > /dev/null 2> "$tty_path" &&
         sudo -n true 2> /dev/null; then
         safe_clear_lines 1 "$tty_path"
         return 0
