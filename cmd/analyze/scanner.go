@@ -290,7 +290,7 @@ func scanPathConcurrentWithLimiter(ctx context.Context, root string, filesScanne
 	var localFilesScanned int64
 	var localBytesScanned int64
 	var subtreeFilesScanned atomic.Int64
-	var dedupedHardlink atomic.Bool
+	var hasSharedFiles atomic.Bool
 	var incomplete atomic.Bool
 	var transient atomic.Bool
 	noteFailure := func(err error) {
@@ -452,8 +452,8 @@ scanChildren:
 					if result.TotalFiles > 0 {
 						subtreeFilesScanned.Add(result.TotalFiles)
 					}
-					if result.dedupedHardlink {
-						dedupedHardlink.Store(true)
+					if result.hasSharedFiles {
+						hasSharedFiles.Store(true)
 					}
 					atomic.AddInt64(dirsScanned, 1)
 
@@ -529,8 +529,8 @@ scanChildren:
 				if result.TotalFiles > 0 {
 					subtreeFilesScanned.Add(result.TotalFiles)
 				}
-				if result.dedupedHardlink {
-					dedupedHardlink.Store(true)
+				if result.hasSharedFiles {
+					hasSharedFiles.Store(true)
 				}
 				atomic.AddInt64(dirsScanned, 1)
 
@@ -560,9 +560,9 @@ scanChildren:
 			continue
 		}
 		// Actual disk usage for sparse/cloud files, deduping hardlinks.
-		size, deduped := countableFileSize(fullPath, info, &limiter.seen)
-		if deduped {
-			dedupedHardlink.Store(true)
+		size, attribution := countableFileSize(fullPath, info, &limiter.seen)
+		if attribution != fileSizeIndependent {
+			hasSharedFiles.Store(true)
 		}
 		atomic.AddInt64(&total, size)
 		localFilesScanned++
@@ -642,7 +642,7 @@ scanChildren:
 		LargeFiles:       largeFiles,
 		TotalSize:        total,
 		TotalFiles:       localFilesScanned + subtreeFilesScanned.Load(),
-		dedupedHardlink:  dedupedHardlink.Load(),
+		hasSharedFiles:   hasSharedFiles.Load(),
 		transientFailure: transient.Load(),
 	}, nil
 }
@@ -703,10 +703,9 @@ func scanSubdirWithCache(ctx context.Context, root string, largeFileChan chan<- 
 		if ctx.Err() != nil {
 			return scanResult{}
 		}
-		// A subtree whose size depended on hardlink dedup is scan-order
-		// dependent; caching it would poison standalone re-scans. Cheap
-		// subtrees are not persisted at all: see shouldPersistSubdirCache.
-		if !result.dedupedHardlink && shouldPersistSubdirCache(result) {
+		// Shared identities are scan-local. Skip these subtrees even if
+		// they contained the first link and counted its full size.
+		if !result.hasSharedFiles && shouldPersistSubdirCache(result) {
 			_ = saveCacheToDiskWithOptions(publication, root, result, true)
 		} else if cachePolicy == scanCacheBypass && result.persistable() {
 			_ = removeCacheEntryForScan(publication, root)
@@ -1290,6 +1289,14 @@ type cloneKey struct {
 	id     uint64
 }
 
+type fileSizeAttribution uint8
+
+const (
+	fileSizeIndependent fileSizeAttribution = iota
+	fileSizeShared
+	fileSizeDuplicate
+)
+
 // countableFileSize returns the on-disk size to attribute to a regular file.
 // Hardlinked files are deduplicated the way `du` does: the first link counts
 // its full size and subsequent links seen in the same scan count zero. An APFS
@@ -1297,32 +1304,32 @@ type cloneKey struct {
 // clone id the same way, because each clone reports its full allocated size
 // (#1728: copied worktrees summed to 2.28 TB on a 994 GB disk); an edited clone
 // owns blocks and counts in full, since macOS does not say how many it shares.
-// The bool reports whether this call was a deduplicated (zero-counted) file.
-// A nil seen map disables deduplication.
-func countableFileSize(path string, info fs.FileInfo, seen *sync.Map) (int64, bool) {
+// Attribution distinguishes both the first and later sightings of a shared
+// identity. A nil seen map disables deduplication.
+func countableFileSize(path string, info fs.FileInfo, seen *sync.Map) (int64, fileSizeAttribution) {
 	size := getActualFileSize("", info)
-	if seen == nil {
-		return size, false
-	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return size, false
+	if seen == nil || !ok {
+		return size, fileSizeIndependent
 	}
+	attribution := fileSizeIndependent
 	if stat.Nlink > 1 {
 		key := [2]uint64{uint64(uint32(stat.Dev)), stat.Ino}
 		if _, loaded := seen.LoadOrStore(key, struct{}{}); loaded {
-			return 0, true
+			return 0, fileSizeDuplicate
 		}
+		attribution = fileSizeShared
 	}
 	if size == 0 {
-		return size, false
+		return size, attribution
 	}
 	if cloneID, sharesAll, known := cloneIdentity(path); known && sharesAll {
 		if _, loaded := seen.LoadOrStore(cloneKey{uint32(stat.Dev), cloneID}, struct{}{}); loaded {
-			return 0, true
+			return 0, fileSizeDuplicate
 		}
+		attribution = fileSizeShared
 	}
-	return size, false
+	return size, attribution
 }
 
 func getActualFileSize(_ string, info fs.FileInfo) int64 {

@@ -99,11 +99,10 @@ type scanResult struct {
 	LargeFiles []fileEntry
 	TotalSize  int64
 	TotalFiles int64
-	// dedupedHardlink is true when a hardlinked file in this subtree was
-	// counted as zero because another link was seen earlier in the same
-	// scan. Such a result is scan-order dependent and must not be written
-	// to the on-disk cache. In-memory only; never serialized to cacheEntry.
-	dedupedHardlink bool
+	// hasSharedFiles means this tree encountered a hardlink or a fully
+	// shared clone. Its size depends on identities tracked by this scan,
+	// which a directory cache cannot replay for sibling directories.
+	hasSharedFiles bool
 	// transientFailure is true when some coverage was lost to a failure that
 	// may not recur (see isPermissionFailure). Such a partial result is never
 	// persisted and is always refreshed; a partial result lost only to

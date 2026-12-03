@@ -102,9 +102,9 @@ func TestCountableFileSizeCountsSharedBlockClonesOnce(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			size, dup := countableFileSize(p, info, seen)
+			size, attribution := countableFileSize(p, info, seen)
 			total += size
-			if dup {
+			if attribution == fileSizeDuplicate {
 				deduped++
 			}
 		}
@@ -149,7 +149,7 @@ func TestScanPathConcurrentCountsSharedBlockClonesOnce(t *testing.T) {
 	if result.TotalSize != want {
 		t.Fatalf("folder total %d, want %d (three clones summed to %d before)", result.TotalSize, want, want+2*size(f.orig))
 	}
-	if !result.dedupedHardlink {
+	if !result.hasSharedFiles {
 		t.Fatal("a clone-deduplicated total depends on scan order and must not be cached per folder")
 	}
 }
