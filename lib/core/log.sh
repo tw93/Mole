@@ -243,9 +243,12 @@ mole_strip_invisible_marks() {
 
 mole_terminal_safe_text() {
     local value="${1:-}"
-    value=$(printf '%s' "$value" |
-        LC_ALL=C tr '\r\n\t' '   ' |
-        LC_ALL=C tr '\001-\010\013\014\016-\037\177' '?') || value=""
+    # Most names hold no control byte; skip the two tr processes for them.
+    if [[ "$value" == *[[:cntrl:]]* ]]; then
+        value=$(printf '%s' "$value" |
+            LC_ALL=C tr '\r\n\t' '   ' |
+            LC_ALL=C tr '\001-\010\013\014\016-\037\177' '?') || value=""
+    fi
     mole_strip_invisible_marks value "$value"
     printf '%s' "$value"
 }
