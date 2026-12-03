@@ -164,6 +164,51 @@ EOF
     [ "$status" -ne 0 ]
 }
 
+@test "bundle_has_installed_app reads every Info.plist of a root in one plutil call" {
+    make_app "$FAKE_APPS/Alpha.app" "com.example.alpha"
+    make_app "$FAKE_APPS/Beta.app" "com.example.beta"
+    make_app "$FAKE_APPS/Gamma.app" "com.example.gamma"
+    local plutil_log="$FAKE_HOME/plutil.log"
+    # run_with_timeout hands plutil to a timeout binary, so count calls with a
+    # PATH wrapper; a shell function would never be reached.
+    mkdir -p "$FAKE_HOME/bin"
+    cat > "$FAKE_HOME/bin/plutil" <<'SH'
+#!/bin/bash
+printf 'call\n' >> "$PLUTIL_LOG"
+exec /usr/bin/plutil "$@"
+SH
+    chmod +x "$FAKE_HOME/bin/plutil"
+
+    run env PATH="$FAKE_HOME/bin:$PATH" FAKE_APPS="$FAKE_APPS" PLUTIL_LOG="$plutil_log" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<EOF
+$(prelude)
+rc=0
+bundle_has_installed_app "com.example.beta" || rc=\$?
+printf 'BETA=%s\n' "\$rc"
+rc=0
+bundle_has_installed_app "com.ghost.app" || rc=\$?
+printf 'GHOST=%s\n' "\$rc"
+EOF
+
+    [ "$status" -eq 0 ] || return 1
+    [[ "$output" == *"BETA=0"* ]] || return 1
+    [[ "$output" == *"GHOST=1"* ]] || return 1
+    [ "$(wc -l < "$plutil_log" | tr -d ' ')" -eq 2 ]
+}
+
+@test "bundle_has_installed_app keeps an app root unknown when one Info.plist has no identifier" {
+    make_app "$FAKE_APPS/Alpha.app" "com.example.alpha"
+    mkdir -p "$FAKE_APPS/Broken.app/Contents"
+    printf 'not a plist' > "$FAKE_APPS/Broken.app/Contents/Info.plist"
+    make_app "$FAKE_APPS/Gamma.app" "com.example.gamma"
+
+    run env FAKE_APPS="$FAKE_APPS" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<EOF
+$(prelude)
+bundle_has_installed_app "com.ghost.app"
+EOF
+
+    [ "$status" -eq 0 ]
+}
+
 @test "bundle_has_installed_app finds parent app via .helper suffix (issue #753)" {
     make_app "$FAKE_APPS/AlDente Pro.app" "com.apphousekitchen.aldente-pro"
 
