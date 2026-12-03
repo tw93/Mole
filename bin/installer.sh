@@ -96,10 +96,10 @@ handle_candidate_file() {
 
     [[ -L "$file" ]] && return 0 # Skip symlinks explicitly
     case "$file" in
-        *.dmg | *.pkg | *.mpkg | *.iso | *.xip)
+        *.[dD][mM][gG] | *.[pP][kK][gG] | *.[mM][pP][kK][gG] | *.[iI][sS][oO] | *.[xX][iI][pP])
             printf '%s\0' "$file"
             ;;
-        *.zip)
+        *.[zZ][iI][pP])
             [[ -r "$file" ]] || return 0
             local zip_rc=0
             is_installer_zip "$file" "${2:-}" 2> /dev/null || zip_rc=$?
@@ -149,8 +149,8 @@ scan_installers_in_path() {
                 -e dmg -e pkg -e mpkg -e iso -e xip -e zip . "$path")
         else
             scan_command=(find -H "$path" -maxdepth "$max_depth" -type f
-                \( -name '*.dmg' -o -name '*.pkg' -o -name '*.mpkg'
-                -o -name '*.iso' -o -name '*.xip' -o -name '*.zip' \) -print0)
+                \( -iname '*.dmg' -o -iname '*.pkg' -o -iname '*.mpkg'
+                -o -iname '*.iso' -o -iname '*.xip' -o -iname '*.zip' \) -print0)
         fi
         # Redirect only the producer's diagnostics; the timeout supervisor owns
         # its stderr, including debug traces. exec preserves the producer status.
