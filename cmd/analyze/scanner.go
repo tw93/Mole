@@ -336,6 +336,9 @@ func scanPathConcurrentWithLimiter(ctx context.Context, root string, filesScanne
 	collectorWg.Go(func() {
 		for entry := range entryChan {
 			if collectAllEntries {
+				if collectedEntries == nil {
+					collectedEntries = make([]dirEntry, 0, len(children))
+				}
 				collectedEntries = append(collectedEntries, entry)
 				continue
 			}
