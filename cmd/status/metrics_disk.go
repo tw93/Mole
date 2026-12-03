@@ -651,17 +651,23 @@ func collectTrashSize() (uint64, bool) {
 func scanTrashSize() (uint64, bool) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return 0, false
+		return 0, true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	var total uint64
+	var incomplete bool
 	trashPath := filepath.Join(home, ".Trash")
-	_ = filepath.WalkDir(trashPath, func(_ string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(trashPath, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return fs.SkipAll
 		}
 		if err != nil {
+			// An absent Trash is empty. Other errors leave some of the
+			// requested tree unmeasured.
+			if path != trashPath || d != nil || !errors.Is(err, fs.ErrNotExist) {
+				incomplete = true
+			}
 			return nil
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
@@ -670,9 +676,11 @@ func scanTrashSize() (uint64, bool) {
 		if !d.IsDir() {
 			if info, err := d.Info(); err == nil {
 				total += uint64(info.Size())
+			} else {
+				incomplete = true
 			}
 		}
 		return nil
 	})
-	return total, ctx.Err() != nil
+	return total, incomplete || ctx.Err() != nil
 }
