@@ -16,7 +16,7 @@
   <img src="./docs/img/big-mole.png" alt="Mole Bereinigungsergebnisse" width="1000" />
 </p>
 
-> 💡 Dieses Repository ist das kostenlose Open-Source-CLI (`mo`), und `brew install mole` installiert nur das CLI. Die native [Mole-App für Mac und Windows](https://mole.fit/de) hat mehr Funktionen, ist einfacher zu bedienen und separat erhältlich (gerade zum Black Friday 20 % günstiger).
+> 💡 Dieses Repository ist das kostenlose Open-Source-CLI (`mo`), und `brew install mole` installiert nur das CLI. Die native [Mole-App für Mac und Windows](https://mole.fit/de) hat mehr Funktionen, ist einfacher zu bedienen und separat erhältlich.
 
 ## Funktionen
 

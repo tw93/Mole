@@ -16,7 +16,7 @@
   <img src="./docs/img/big-mole.png" alt="Mole 清理效果" width="1000" />
 </p>
 
-> 💡 这个仓库是免费开源的命令行工具（`mo`），`brew install mole` 只会安装它，想用图形界面可以单独下载 [Mac 和 Windows 版 App](https://mole.fit/zh)，功能更多也更易用，现在黑五 8 折。
+> 💡 这个仓库是免费开源的命令行工具（`mo`），`brew install mole` 只会安装它，想用图形界面可以单独下载 [Mac 和 Windows 版 App](https://mole.fit/zh)，功能更多也更易用。
 
 ## 功能
 
