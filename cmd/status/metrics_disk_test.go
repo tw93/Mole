@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -833,4 +835,53 @@ func TestCollectDisksReadsMetadataFromVolumePlist(t *testing.T) {
 			t.Errorf("%s metadata = external %v smart %q, want %+v", d.Device, d.External, d.SmartStatus, w)
 		}
 	}
+}
+
+func TestScanTrashSizeReportsIncompleteRead(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	trash := filepath.Join(home, ".Trash")
+	hidden := filepath.Join(trash, "hidden")
+
+	check := func(wantSize uint64, wantApprox bool) {
+		t.Helper()
+		size, approx := scanTrashSize()
+		if size != wantSize || approx != wantApprox {
+			t.Fatalf("trash size = (%d, %t), want (%d, %t)", size, approx, wantSize, wantApprox)
+		}
+	}
+	check(0, false)
+	if err := os.MkdirAll(hidden, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(trash, "visible"), []byte("12345678"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hidden, "file"), []byte("1234567"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(hidden, filepath.Join(trash, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	check(15, false)
+
+	t.Cleanup(func() {
+		if err := os.Chmod(trash, 0o700); err != nil {
+			t.Error(err)
+		}
+		if err := os.Chmod(hidden, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := os.Chmod(hidden, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadDir(hidden); !errors.Is(err, os.ErrPermission) {
+		t.Skip("file system or user permits reading a mode-000 directory")
+	}
+	check(8, true)
+	if err := os.Chmod(trash, 0); err != nil {
+		t.Fatal(err)
+	}
+	check(0, true)
 }
