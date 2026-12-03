@@ -141,3 +141,9 @@ From a 2026-11-09 review of `main` and `windows` fixes against this branch. Each
 | Contract | Source | Status | Verification |
 | --- | --- | --- | --- |
 | A generic `CACHEDIR.TAG` alone does not mark a folder cleanable | [Mole CLI (macOS) PR #2153](https://github.com/tw93/Mole/pull/2153), checked at `8bed5509` | Implemented in Mole CLI (Linux) source in this change. Release pending. | `isCleanableDir` retains build-directory names and Cargo and SwiftPM tags. The backup-tag regression fails at `5727040` and passes with this change. The full Analyze package and JSON comparison passed on Debian arm64. |
+
+## Status Trash accounting
+
+| Contract | Source | Status | Verification |
+| --- | --- | --- | --- |
+| Partial Trash sizes carry the existing approximation flag | [Mole CLI (macOS) #2213](https://github.com/tw93/Mole/pull/2213), `a57d66ed` | Implemented in this change. Release pending. | XDG Trash keeps its readable subtotal. `TestScanTrashSizeReportsIncompleteRead` failed against `185d8650` and passed with the fix as an unprivileged Linux arm64 user. |
