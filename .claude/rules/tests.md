@@ -35,3 +35,4 @@ If `golangci-lint` reports issues from deleted temporary worktrees or non-existe
 golangci-lint cache clean
 golangci-lint run ./cmd/...
 ```
+- A fixture HOME holds only real directories and files, never a symlink back into the real HOME: a middle path segment that is a link resolves through, and on 2026-10-26 an `rm -rf` inside a fixture removed the real `~/.config/mole`. Before deleting anything under a fixture, `find "$H" -type l` must print nothing.

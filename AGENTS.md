@@ -141,6 +141,7 @@ Public docs and examples should prefer the installed `mo` command. Use `./mole` 
 - `WORKLOG.md` is an untracked cross-session handoff ledger and is never committed. Durable rules go into this file, a `.claude/rules/` file or a skill; release and queue evidence belongs in the release notes and issue threads. A tracked copy goes stale within days and publishes unsent-email and private-diagnostic bookkeeping.
 - Prefer targeted Bats tests during development; run the full suite before committing.
 - Do not add AI attribution trailers to commits.
+- Do not start or suggest `/loop` or cloud schedules that triage and fix issues unattended: one was cancelled within a round on 2026-11-04 because it changed code and replied publicly with nobody watching. When the maintainer asks for one anyway, each round reports its list before any write.
 
 ## Verification
 
