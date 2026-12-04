@@ -806,6 +806,20 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		} else {
 			m.moveEntrySelection(1)
 		}
+	case "pgup", "pgdown":
+		direction := 1
+		if msg.Type == tea.KeyPgUp {
+			direction = -1
+		}
+		rows := max(calculateViewport(m.height, m.showLargeFiles)/2, 1)
+		if m.showLargeFiles {
+			m.largeSelected += direction * rows
+			m.clampLargeSelection()
+		} else {
+			for range rows {
+				m.moveEntrySelection(direction)
+			}
+		}
 	case "enter", "right", "l", "L":
 		if m.showLargeFiles {
 			return m, nil
