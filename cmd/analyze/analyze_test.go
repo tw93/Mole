@@ -469,6 +469,36 @@ func TestUpdateKeyCtrlCQuits(t *testing.T) {
 	}
 }
 
+func TestUpdateKeyPagesThroughAnalyzeLists(t *testing.T) {
+	t.Run("directory viewport", func(t *testing.T) {
+		m := model{height: 16, entries: make([]dirEntry, 20), selected: 8}
+		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyPgDown})
+		m = updated.(model)
+		if m.selected != 13 || m.offset != 4 {
+			t.Fatalf("after Page Down got selected=%d offset=%d, want 13 and 4", m.selected, m.offset)
+		}
+		updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyPgUp})
+		m = updated.(model)
+		if m.selected != 8 || m.offset != 4 {
+			t.Fatalf("after Page Up got selected=%d offset=%d, want 8 and 4", m.selected, m.offset)
+		}
+	})
+
+	t.Run("large files clamps at both ends", func(t *testing.T) {
+		m := model{height: 15, showLargeFiles: true, largeFiles: make([]fileEntry, 4)}
+		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyPgDown})
+		m = updated.(model)
+		if m.largeSelected != 3 || m.largeOffset != 0 {
+			t.Fatalf("after Page Down got selected=%d offset=%d, want 3 and 0", m.largeSelected, m.largeOffset)
+		}
+		updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyPgUp})
+		m = updated.(model)
+		if m.largeSelected != 0 || m.largeOffset != 0 {
+			t.Fatalf("after Page Up got selected=%d offset=%d, want 0 and 0", m.largeSelected, m.largeOffset)
+		}
+	})
+}
+
 func TestIsAppBundleEntry(t *testing.T) {
 	tests := []struct {
 		name  string
