@@ -1118,6 +1118,10 @@ clean_dev_python() {
     # downloads, both of which Poetry refetches, while virtualenvs stays.
     safe_clean ~/Library/Caches/pypoetry/artifacts/* "Poetry artifacts cache"
     safe_clean ~/Library/Caches/pypoetry/cache/* "Poetry package cache"
+    # PDM's installed packages and project plugins are whitelisted the same
+    # way, so name the caches `pdm cache clear` empties.
+    safe_clean ~/Library/Caches/pdm/hashes/* ~/Library/Caches/pdm/http/* \
+        ~/Library/Caches/pdm/wheels/* ~/Library/Caches/pdm/metadata/* "PDM cache"
     clean_uv_cache || return $?
     safe_clean ~/.cache/ruff/* "Ruff cache"
     safe_clean ~/.cache/mypy/* "MyPy cache"
