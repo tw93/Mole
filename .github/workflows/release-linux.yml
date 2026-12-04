@@ -2,7 +2,7 @@ name: Linux Release
 
 # Mole CLI (Linux) releases are tagged V1.2.3-linux. The workflow only creates
 # a draft; the maintainer reads it and publishes it with --latest=false (see
-# AGENTS.md Releases). A Linux release must never become the repository's
+# .claude/rules/release.md). A Linux release must never become the repository's
 # "latest" release: macOS installs and `mo update` read releases/latest.
 on:
   push:
