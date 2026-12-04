@@ -368,6 +368,26 @@ func (m *model) ensureVisibleOverviewSelection() {
 	}
 }
 
+func scrollMargin(viewport int) int {
+	return min(max(viewport, 0)/4, 4)
+}
+
+func adjustScrollOffset(offset, selected, count, viewport int) int {
+	if count <= 0 || viewport <= 0 {
+		return 0
+	}
+	maxOffset := max(count-viewport, 0)
+	offset = min(max(offset, 0), maxOffset)
+	margin := scrollMargin(viewport)
+	if top := selected - margin; offset > top {
+		offset = max(top, 0)
+	}
+	if bottom := selected - viewport + 1 + margin; offset < bottom {
+		offset = min(bottom, maxOffset)
+	}
+	return offset
+}
+
 func (m *model) moveEntrySelection(delta int) {
 	if len(m.entries) == 0 || (delta != -1 && delta != 1) {
 		return
@@ -383,15 +403,8 @@ func (m *model) moveEntrySelection(delta int) {
 	}
 	m.noteLiveCursorMove()
 	m.selected = next
-	if delta < 0 {
-		if m.selected < m.offset {
-			m.offset = m.selected
-		}
-		return
-	}
-	viewport := calculateViewport(m.height, false)
-	if m.selected >= m.offset+viewport {
-		m.offset = m.selected - viewport + 1
+	if !m.inOverviewMode() {
+		m.offset = adjustScrollOffset(m.offset, m.selected, len(m.entries), calculateViewport(m.height, false))
 	}
 }
 
@@ -420,17 +433,11 @@ func (m *model) clampEntrySelection() {
 	if m.selected < 0 {
 		m.selected = 0
 	}
-	viewport := calculateViewport(m.height, false)
-	maxOffset := max(len(m.entries)-viewport, 0)
-	if m.offset > maxOffset {
-		m.offset = maxOffset
+	if m.inOverviewMode() {
+		m.offset = 0
+		return
 	}
-	if m.selected < m.offset {
-		m.offset = m.selected
-	}
-	if m.selected >= m.offset+viewport {
-		m.offset = m.selected - viewport + 1
-	}
+	m.offset = adjustScrollOffset(m.offset, m.selected, len(m.entries), calculateViewport(m.height, false))
 }
 
 func (m *model) clampLargeSelection() {
@@ -445,17 +452,7 @@ func (m *model) clampLargeSelection() {
 	if m.largeSelected < 0 {
 		m.largeSelected = 0
 	}
-	viewport := calculateViewport(m.height, true)
-	maxOffset := max(len(m.largeFiles)-viewport, 0)
-	if m.largeOffset > maxOffset {
-		m.largeOffset = maxOffset
-	}
-	if m.largeSelected < m.largeOffset {
-		m.largeOffset = m.largeSelected
-	}
-	if m.largeSelected >= m.largeOffset+viewport {
-		m.largeOffset = m.largeSelected - viewport + 1
-	}
+	m.largeOffset = adjustScrollOffset(m.largeOffset, m.largeSelected, len(m.largeFiles), calculateViewport(m.height, true))
 }
 
 // selectedPathSizes returns the sizes the view showed for paths, which is

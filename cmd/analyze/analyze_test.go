@@ -474,13 +474,13 @@ func TestUpdateKeyPagesThroughAnalyzeLists(t *testing.T) {
 		m := model{height: 16, entries: make([]dirEntry, 20), selected: 8}
 		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyPgDown})
 		m = updated.(model)
-		if m.selected != 13 || m.offset != 4 {
-			t.Fatalf("after Page Down got selected=%d offset=%d, want 13 and 4", m.selected, m.offset)
+		if m.selected != 13 || m.offset != 6 {
+			t.Fatalf("after Page Down got selected=%d offset=%d, want 13 and 6", m.selected, m.offset)
 		}
 		updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyPgUp})
 		m = updated.(model)
-		if m.selected != 8 || m.offset != 4 {
-			t.Fatalf("after Page Up got selected=%d offset=%d, want 8 and 4", m.selected, m.offset)
+		if m.selected != 8 || m.offset != 6 {
+			t.Fatalf("after Page Up got selected=%d offset=%d, want 8 and 6", m.selected, m.offset)
 		}
 	})
 
@@ -497,6 +497,135 @@ func TestUpdateKeyPagesThroughAnalyzeLists(t *testing.T) {
 			t.Fatalf("after Page Up got selected=%d offset=%d, want 0 and 0", m.largeSelected, m.largeOffset)
 		}
 	})
+}
+
+func TestScrollMarginKeepsLookaheadAndReachesBothEnds(t *testing.T) {
+	// height=16 -> viewport=10, margin=10/4=2, maxOffset=10 for 20 entries.
+	m := model{height: 16, entries: make([]dirEntry, 20)}
+	for step := 1; step < 20; step++ {
+		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyDown})
+		m = updated.(model)
+		if m.selected != step {
+			t.Fatalf("step %d: selected=%d", step, m.selected)
+		}
+		switch {
+		case step <= 7:
+			if m.offset != 0 {
+				t.Fatalf("step %d: scrolled too early, offset=%d", step, m.offset)
+			}
+		case step <= 17:
+			if want := step - 10 + 1 + 2; m.offset != want {
+				t.Fatalf("step %d: offset=%d, want %d for 2-row bottom lookahead", step, m.offset, want)
+			}
+		default:
+			if m.offset != 10 {
+				t.Fatalf("step %d: offset=%d, want clamped maxOffset 10", step, m.offset)
+			}
+		}
+	}
+
+	for step := 18; step >= 0; step-- {
+		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyUp})
+		m = updated.(model)
+		if m.selected != step {
+			t.Fatalf("up step %d: selected=%d", step, m.selected)
+		}
+		switch {
+		case step >= 12:
+			if m.offset != 10 {
+				t.Fatalf("up step %d: scrolled too early, offset=%d", step, m.offset)
+			}
+		case step >= 2:
+			if want := step - 2; m.offset != want {
+				t.Fatalf("up step %d: offset=%d, want %d for 2-row top lookahead", step, m.offset, want)
+			}
+		default:
+			if m.offset != 0 {
+				t.Fatalf("up step %d: offset=%d, want clamped 0", step, m.offset)
+			}
+		}
+	}
+
+	// Tiny viewports shrink the margin so selection never escapes [offset, offset+viewport).
+	for _, height := range []int{7, 8, 9, 10} {
+		tiny := model{height: height, entries: make([]dirEntry, 10)}
+		viewport := calculateViewport(height, false)
+		for range 10 {
+			updated, _ := tiny.updateKey(tea.KeyMsg{Type: tea.KeyDown})
+			tiny = updated.(model)
+			if tiny.selected < tiny.offset || tiny.selected >= tiny.offset+viewport {
+				t.Fatalf("height %d: selected %d escaped [%d, %d)", height, tiny.selected, tiny.offset, tiny.offset+viewport)
+			}
+		}
+	}
+}
+
+func TestAnalyzeViewFits80ColumnTerminal(t *testing.T) {
+	old := time.Now().Add(-400 * 24 * time.Hour)
+	longDir := "/Users/example/Library/Application Support/SomeVeryLongVendorName/NestedCacheFolder"
+
+	assertMaxWidth := func(t *testing.T, label, rendered string, limit int) {
+		t.Helper()
+		for i, line := range strings.Split(ansi.Strip(rendered), "\n") {
+			if w := displayWidth(line); w > limit {
+				t.Fatalf("%s line %d is %d columns (> %d): %q", label, i+1, w, limit, line)
+			}
+		}
+	}
+
+	dirModel := model{
+		path:      longDir,
+		width:     80,
+		height:    24,
+		scanState: scanComplete,
+		totalSize: 6_100_000_000,
+		history:   []historyEntry{{Path: "/Users/example/Library"}},
+		entries: []dirEntry{
+			{Name: "Containers", Path: longDir + "/Containers", Size: 3_500_000_000, IsDir: true, State: scanComplete, LastAccess: old},
+			{Name: "Application Support", Path: longDir + "/Application Support", Size: 1_300_000_000, IsDir: true, State: scanComplete},
+			{Name: "Caches", Path: longDir + "/Caches", Size: 1_300_000_000, IsDir: true, State: scanComplete},
+		},
+		largeFiles: []fileEntry{
+			{Name: "archive-bundle-2026-backup.tar.zst", Path: longDir + "/archive-bundle-2026-backup.tar.zst", Size: 3_500_000_000},
+		},
+	}
+
+	dirView := dirModel.View()
+	assertMaxWidth(t, "80-col directory view", dirView, 80)
+	strippedDir := ansi.Strip(dirView)
+	if !strings.Contains(rowContaining(strippedDir, "Containers"), "3.5 GB") {
+		t.Fatalf("expected uncropped 3.5 GB unit in 80-col directory row:\n%s", strippedDir)
+	}
+
+	largeModel := dirModel
+	largeModel.showLargeFiles = true
+	largeView := largeModel.View()
+	assertMaxWidth(t, "80-col large-files view", largeView, 80)
+	if !strings.Contains(rowContaining(ansi.Strip(largeView), ".tar.zst"), "3.5 GB") {
+		t.Fatalf("expected uncropped 3.5 GB unit in 80-col large-files row:\n%s", ansi.Strip(largeView))
+	}
+
+	overviewModel := model{
+		path:       "/",
+		isOverview: true,
+		width:      80,
+		height:     24,
+		scanState:  scanComplete,
+		totalSize:  3_500_000_000,
+		diskFree:   42_000_000_000,
+		history:    []historyEntry{{Path: "/Users/example"}},
+		entries: []dirEntry{
+			{Name: "User Library", Path: "/Users/example/Library", Size: 3_500_000_000, IsDir: true, State: scanComplete, LastAccess: old},
+		},
+	}
+	assertMaxWidth(t, "80-col overview", overviewModel.View(), 80)
+
+	// Widening reveals the full 24-cell bar, secondary hints, and age markers.
+	dirModel.width = 130
+	wideStripped := ansi.Strip(dirModel.View())
+	if !strings.Contains(wideStripped, ">1yr") || !strings.Contains(wideStripped, "P Preview") || !strings.Contains(wideStripped, "F File") {
+		t.Fatalf("expected wide terminal to reveal age hint and secondary controls:\n%s", wideStripped)
+	}
 }
 
 func TestIsAppBundleEntry(t *testing.T) {
