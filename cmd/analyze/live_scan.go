@@ -137,7 +137,7 @@ func startLiveScanCmd(id int64, path string, publication *scanPublication, files
 }
 
 func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, []liveScanTarget, error) {
-	children, err := os.ReadDir(root)
+	children, err := readScanDir(root)
 	if err != nil {
 		return scanResult{}, nil, err
 	}
@@ -159,7 +159,8 @@ func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, 
 	transient := false
 	hasSharedFile := false
 
-	for _, child := range children {
+	for i := range children {
+		child := &children[i]
 		fullPath := filepath.Join(root, child.Name())
 
 		if child.Type()&fs.ModeSymlink != 0 {
@@ -168,20 +169,19 @@ func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, 
 			if err == nil && targetInfo.IsDir() {
 				isDir = true
 			}
-			info, err := child.Info()
+			size, lastAccess, err := child.actualSize(fullPath)
 			if err != nil {
 				state = scanPartial
 				transient = transient || isTransientFailure(err)
 				continue
 			}
-			size := getActualFileSize(fullPath, info)
 			totalSize += size
 			entries = append(entries, dirEntry{
 				Name:       child.Name() + " →",
 				Path:       fullPath,
 				Size:       size,
 				IsDir:      isDir,
-				LastAccess: getLastAccessTimeFromInfo(info),
+				LastAccess: lastAccess,
 			})
 			continue
 		}
@@ -196,7 +196,7 @@ func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, 
 
 			// A mounted volume keeps its row but is not queued: scanning it
 			// as its own target would measure it from its own device (#1979).
-			if rootDevice.isMountPoint(fullPath, child) {
+			if rootDevice.isScanEntryMountPoint(fullPath, child) {
 				entries = append(entries, dirEntry{
 					Name:    child.Name(),
 					Path:    fullPath,
@@ -229,13 +229,12 @@ func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, 
 			continue
 		}
 
-		info, err := child.Info()
+		size, attribution, lastAccess, err := child.countableSize(fullPath, &limiter.seen)
 		if err != nil {
 			state = scanPartial
 			transient = transient || isTransientFailure(err)
 			continue
 		}
-		size, attribution := countableFileSize(fullPath, info, &limiter.seen)
 		hasSharedFile = hasSharedFile || attribution != fileSizeIndependent
 		totalSize += size
 		totalFiles++
@@ -244,7 +243,7 @@ func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, 
 			Path:       fullPath,
 			Size:       size,
 			IsDir:      false,
-			LastAccess: getLastAccessTimeFromInfo(info),
+			LastAccess: lastAccess,
 		})
 		if !shouldSkipFileForLargeTracking(fullPath) && size >= largeFileWarmupMinSize {
 			largeFiles = append(largeFiles, fileEntry{Name: child.Name(), Path: fullPath, Size: size})

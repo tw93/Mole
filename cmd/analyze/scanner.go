@@ -275,7 +275,7 @@ func scanPathConcurrentWithLimiter(ctx context.Context, root string, filesScanne
 	if err := ctx.Err(); err != nil {
 		return scanResult{}, err
 	}
-	children, err := os.ReadDir(root)
+	children, err := readScanDir(root)
 	if err != nil {
 		return scanResult{}, err
 	}
@@ -372,7 +372,8 @@ func scanPathConcurrentWithLimiter(ctx context.Context, root string, filesScanne
 	rootDevice := scanDeviceOf(root)
 
 scanChildren:
-	for _, child := range children {
+	for i := range children {
+		child := &children[i]
 		if ctx.Err() != nil {
 			break
 		}
@@ -387,12 +388,11 @@ scanChildren:
 			}
 
 			// Count link size only to avoid double-counting targets.
-			info, err := child.Info()
+			size, lastAccess, err := child.actualSize(fullPath)
 			if err != nil {
 				noteFailure(err)
 				continue
 			}
-			size := getActualFileSize(fullPath, info)
 			atomic.AddInt64(&total, size)
 
 			trySend(ctx, entryChan, dirEntry{
@@ -400,7 +400,7 @@ scanChildren:
 				Path:       fullPath,
 				Size:       size,
 				IsDir:      isDir,
-				LastAccess: getLastAccessTimeFromInfo(info),
+				LastAccess: lastAccess,
 			}, scanSendTimeout)
 			continue
 
@@ -418,7 +418,7 @@ scanChildren:
 
 			// A mount point stays a browsable row, but its volume is not
 			// part of this directory's size.
-			if rootDevice.isMountPoint(fullPath, child) {
+			if rootDevice.isScanEntryMountPoint(fullPath, child) {
 				atomic.AddInt64(dirsScanned, 1)
 				trySend(ctx, entryChan, dirEntry{
 					Name:    child.Name(),
@@ -557,13 +557,12 @@ scanChildren:
 			continue
 		}
 
-		info, err := child.Info()
+		// Actual disk usage for sparse/cloud files, deduping hardlinks and clones.
+		size, attribution, lastAccess, err := child.countableSize(fullPath, &limiter.seen)
 		if err != nil {
 			noteFailure(err)
 			continue
 		}
-		// Actual disk usage for sparse/cloud files, deduping hardlinks.
-		size, attribution := countableFileSize(fullPath, info, &limiter.seen)
 		if attribution != fileSizeIndependent {
 			hasSharedFiles.Store(true)
 		}
@@ -576,7 +575,7 @@ scanChildren:
 			Path:       fullPath,
 			Size:       size,
 			IsDir:      false,
-			LastAccess: getLastAccessTimeFromInfo(info),
+			LastAccess: lastAccess,
 		}, scanSendTimeout)
 
 		// Track large files only.
@@ -776,7 +775,7 @@ func calculateDirSizeFastWithLimiter(ctx context.Context, root string, limiter *
 			currentPath.Store(dirPath)
 		}
 
-		entries, err := os.ReadDir(dirPath)
+		entries, err := readScanDir(dirPath)
 		if err != nil {
 			failures.record(err)
 			return
@@ -784,14 +783,15 @@ func calculateDirSizeFastWithLimiter(ctx context.Context, root string, limiter *
 
 		var localBytes, localFiles int64
 
-		for _, entry := range entries {
+		for i := range entries {
+			entry := &entries[i]
 			if ctx.Err() != nil {
 				return
 			}
 			if entry.IsDir() {
 				subDir := filepath.Join(dirPath, entry.Name())
 				atomic.AddInt64(dirsScanned, 1)
-				if rootDevice.isMountPoint(subDir, entry) {
+				if rootDevice.isScanEntryMountPoint(subDir, entry) {
 					continue
 				}
 
@@ -806,10 +806,9 @@ func calculateDirSizeFastWithLimiter(ctx context.Context, root string, limiter *
 					walk(subDir)
 				}
 			} else {
-				info, err := entry.Info()
+				size, _, err := entry.actualSize(filepath.Join(dirPath, entry.Name()))
 				failures.record(err)
 				if err == nil {
-					size := getActualFileSize(filepath.Join(dirPath, entry.Name()), info)
 					localBytes += size
 					localFiles++
 				}
