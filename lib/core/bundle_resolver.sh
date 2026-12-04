@@ -216,7 +216,7 @@ bundle_has_installed_app() {
             return 0
         fi
         local app_scan_found_or_unknown=false
-        local app_scan_interrupt_rc=0
+        local -a app_infos=()
         while IFS= read -r -d '' app; do
             [[ $SECONDS -lt $deadline_seconds ]] || {
                 app_scan_found_or_unknown=true
@@ -230,44 +230,46 @@ bundle_has_installed_app() {
             if [[ ! -f "$info" ]]; then
                 info=$(mole_flat_bundle_info_plist "$app") || continue
             fi
-            local plist_timeout=""
-            plist_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
-                "$deadline_seconds") || {
-                app_scan_found_or_unknown=true
-                break
-            }
-            local plist_probe_rc=0
-            app_bundle=$(run_with_timeout "$plist_timeout" plutil \
-                -extract CFBundleIdentifier raw "$info" 2> /dev/null) || plist_probe_rc=$?
-            if [[ $plist_probe_rc -ne 0 || -z "$app_bundle" ]]; then
-                if [[ $plist_probe_rc -ge 128 ]]; then
-                    app_scan_interrupt_rc=$plist_probe_rc
-                    break
-                fi
-                app_scan_found_or_unknown=true
-                break
-            fi
+            app_infos+=("$info")
+        done < "$app_scan_file"
+        rm -f -- "$app_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
+        [[ "$app_scan_found_or_unknown" == "true" ]] && return 0
+        [[ ${#app_infos[@]} -gt 0 ]] || continue
+
+        # One plutil call reads every Info.plist of this root; a call per app
+        # cost about 10ms, 1.6s per lookup with 150 apps installed. plutil
+        # prints one line per identifier and exits nonzero when any file has
+        # none, which the per-app read also answered as installed or unknown.
+        # A failure, an empty line or a line count that differs stays unknown.
+        local plist_timeout=""
+        plist_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+            "$deadline_seconds") || return 0
+        local plist_probe_rc=0 app_bundles=""
+        app_bundles=$(run_with_timeout "$plist_timeout" plutil \
+            -extract CFBundleIdentifier raw "${app_infos[@]}" 2> /dev/null) || plist_probe_rc=$?
+        [[ $plist_probe_rc -ge 128 ]] && return "$plist_probe_rc"
+        [[ $plist_probe_rc -eq 0 ]] || return 0
+        local -a app_bundle_list=()
+        while IFS= read -r app_bundle; do
+            app_bundle_list+=("$app_bundle")
+        done <<< "$app_bundles"
+        [[ ${#app_bundle_list[@]} -eq ${#app_infos[@]} ]] || return 0
+        for app_bundle in "${app_bundle_list[@]}"; do
+            [[ -n "$app_bundle" ]] || return 0
             local app_bundle_lower
-            app_bundle_lower=$(printf '%s' "$app_bundle" | /usr/bin/tr '[:upper:]' '[:lower:]')
+            # Pure Bash: a tr pipeline per app cost about 2ms.
+            mole_ascii_lowercase app_bundle_lower "$app_bundle"
             if [[ "$app_bundle_lower" == "$bundle_id_lower" ||
                 -n "$parent_id_lower" && "$app_bundle_lower" == "$parent_id_lower" ]]; then
-                app_scan_found_or_unknown=true
-                break
+                return 0
             fi
             if ((${#mapped_app_bundles[@]} > 0)); then
                 local mapped_bundle
                 for mapped_bundle in "${mapped_app_bundles[@]}"; do
-                    if [[ "$app_bundle" == "$mapped_bundle" ]]; then
-                        app_scan_found_or_unknown=true
-                        break
-                    fi
+                    [[ "$app_bundle" != "$mapped_bundle" ]] || return 0
                 done
-                [[ "$app_scan_found_or_unknown" == "true" ]] && break
             fi
-        done < "$app_scan_file"
-        rm -f -- "$app_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
-        [[ $app_scan_interrupt_rc -ne 0 ]] && return "$app_scan_interrupt_rc"
-        [[ "$app_scan_found_or_unknown" == "true" ]] && return 0
+        done
     done
 
     return 1

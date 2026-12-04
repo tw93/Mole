@@ -33,6 +33,8 @@ Past shapes:
 - Any UP `utun*` interface was treated as VPN, including iCloud Private Relay (`37a446c9`).
 - `brew list mole` answered an ownership question but reset the user's sudo timestamp. Replacing it with a Cellar check removed the side effect, then initially missed custom prefixes until the prefix was also derived from the installed brew path (`cb4a3d66`, `73f89841`).
 - A `playwright-cli` daemon is normally `ppid 1` for the life of an active session, because `cli-client/session.js` spawns `cliDaemon.js` detached and unref'd; matching on it kills a live session. Leaked automation browsers are a `playwright_chromiumdev_profile` root whose `pgrep -f` returns exactly 1. Any other status is unknown and keeps the profile (`9e67a3ff`, `#1518`).
+- LaunchAgent ownership reads `Program` before `ProgramArguments` (`311c01c8`, `#2148`), refreshes changed launchd registration references instead of trusting a stale cache (`01cb7ab9`, `#2147`), and bounds its stat fingerprint while protecting artifacts a live user LaunchAgent references (`fffa4198`).
+- Cross-OS and ambiguous-age boundaries stay review-only or excluded: apps belonging to another macOS installation stay out of local uninstall/clean decisions, and old JetBrains plugin folders are listed for review instead of auto-deleted (`bb880321`).
 
 ```bash
 command grep -rn 'mdfind' lib/ bin/ | command grep -v run_with_timeout
@@ -54,6 +56,8 @@ Past shapes:
 - A caller forgot the whitelist until it moved beside the protection gate in the shared `find` sinks (`5498edd1`).
 - A Raycast exclusion existed outside the actual `find` predicates (`452e194d`).
 - `_safe_clean_impl` consulted a delete guard only in real mode, so preview registered and counted items an active-process guard refused (`3f42ad39`).
+- `mo slim` must skip path-protected apps before planning rather than letting a protected bundle enter the plan (`e13570b9`, `#2186`).
+- Whitelist ordering matters as much as guard presence: verify narrower cache paths (such as Playwright MCP profile caches) are not silently shadowed by a broader binaries whitelist (`4cd3af0b`, `#2199`).
 
 Enumerate every caller of the protection helper, then every sink, and diff the lists. Dry-run and real mode must compute the same eligibility plan. Run target-specific guards after missing, protected, whitelisted, and compiled-model candidates are filtered, but before preview registration or deletion.
 
@@ -119,3 +123,10 @@ Before adding a container cleanup target:
 3. Apply the Product Decision Filter. No measured rebuildable bytes, or no explicit excluded siblings, means the target stays out of default `clean`.
 
 `should_protect_path` already blankets `~/Library/Containers` interiors as user data. Do not punch a hole for a well-known name that Apple aliased to the home folder. A regression for this class asserts the resolved destination, not only that the lexical container path exists.
+
+## 19. Weak disposability markers and synthetic timestamps
+
+A convenience marker or incidental file write is not proof that a folder is disposable or actively edited:
+
+- A bare `CACHEDIR.TAG` does not prove a directory is cleanable or build output (`84d597a5`, `#2153`). Backup exclusion tags appear in user-managed and third-party data trees; Analyze and Purge require a stronger owner or build-structure contract, never the tag file alone.
+- Finder metadata (`.DS_Store`, `3edd83a8`, `#2158`) and tool caches written inside `node_modules` (such as Vite and vitest caches, `6ed84009`, `#2197`) are synthetic timestamps, not authored source edits. Exclude them when judging whether a purge target was recently modified so old artifacts do not look freshly edited.

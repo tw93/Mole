@@ -33,6 +33,8 @@ Choose only the reference families touched by the evidence. A whole-project audi
 | 16 | Async or cached data has no generation or freshness contract | Bind results to a request epoch and keep each sample's time, stale, and completeness fields together | [State, accounting, and progress](references/state-accounting-and-progress.md) |
 | 17 | Publication gate trusts ambiguous or pre-existing state | Require exact source/tag equality, one generated target, and an expected-absence ref lease | [Test validity and refusal diagnostics](references/test-validity-and-refusal-diagnostics.md) |
 | 18 | A sandbox well-known path is treated as app-private leftovers | Resolve Data/Downloads, Desktop, Pictures, Music, and Movies physically against $HOME | [Deletion evidence and final sink](references/deletion-evidence-and-final-sink.md) |
+| 19 | Weak disposability markers or synthetic timestamps | Reject bare `CACHEDIR.TAG` as cleanup proof, ignore `.DS_Store` and Vite/vitest caches as edits, and skip protected targets before planning | [Deletion evidence and final sink](references/deletion-evidence-and-final-sink.md) |
+| 20 | External tool cold start, version drift, PATH shim, or TTY/echo trap | Pin `/usr/bin/perl` and `GOTOOLCHAIN=local`, keep Touch ID echo on, stop cleanly without a TTY, and size cold `xcodebuild`/`brew`/`go` budgets | [Bounds, Shell, TTY, and parsing](references/shell-and-test-pitfalls.md) |
 
 AGENTS.md and the path-scoped `.claude/rules/` files keep each rule stated fully enough to obey plus its test anchor; the incident story lives in these references or in `release-flow`, and the rule bullet points to the section that holds it. Moving a story here is a merge, never the deletion of a rule that still constrains behavior.
 

@@ -293,6 +293,40 @@ EOF
     [[ "$output" != *"data.zip"* ]]
 }
 
+@test "scan_installers_in_path recognizes mixed-case installer suffixes" {
+    if ! require_zip_support; then
+        return 0
+    fi
+
+    local fixtures="$BATS_TEST_TMPDIR/suffixes"
+    mkdir -p "$fixtures" "$BATS_TEST_TMPDIR/Demo.app"
+    touch "$BATS_TEST_TMPDIR/Demo.app/marker" "$BATS_TEST_TMPDIR/notes.txt"
+    (cd "$BATS_TEST_TMPDIR" && zip -q -r "$fixtures/Application.ZiP" Demo.app)
+    (cd "$BATS_TEST_TMPDIR" && zip -q "$fixtures/Notes.ZIP" notes.txt)
+    printf '%s\n' 'invalid archive' > "$fixtures/Broken.ZIP"
+    touch "$fixtures/Image.DmG" "$fixtures/Package.PKG" "$fixtures/Bundle.MpKg" \
+        "$fixtures/Media.ISO" "$fixtures/Archive.XiP"
+
+    local scan_path
+    local -a scan_paths=(/usr/bin:/bin:/usr/sbin:/sbin)
+    if command -v fd > /dev/null 2>&1; then
+        scan_paths+=("$PATH")
+    fi
+    for scan_path in "${scan_paths[@]}"; do
+        # shellcheck disable=SC2016 # The child shell expands its positional arguments.
+        run env PATH="$scan_path" MOLE_TEST_MODE=1 /bin/bash -euo pipefail -c '
+            source "$1"
+            scan_installers_in_path "$2" | tr "\000" "\n" | sort
+        ' bash "$PROJECT_ROOT/bin/installer.sh" "$fixtures"
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+        [ "${#lines[@]}" -eq 6 ] || { echo "$output"; return 1; }
+        local file
+        for file in Application.ZiP Archive.XiP Bundle.MpKg Image.DmG Media.ISO Package.PKG; do
+            [[ "$output" == *"$fixtures/$file"* ]] || { echo "$output"; return 1; }
+        done
+    done
+}
+
 # Failure path tests for scan_installers_in_path
 
 @test "scan_installers_in_path: skips corrupt ZIP files" {
