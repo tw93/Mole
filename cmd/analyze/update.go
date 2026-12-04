@@ -764,40 +764,32 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.showLargeFiles {
 			if m.largeSelected > 0 {
 				m.largeSelected--
-				if m.largeSelected < m.largeOffset {
-					m.largeOffset = m.largeSelected
-				}
+				m.clampLargeSelection()
 			}
-		} else if len(m.entries) > 0 && m.selected > 0 {
-			m.noteLiveCursorMove()
-			next := m.selected - 1
-			for next > 0 && m.entries[next].Size == 0 {
-				next--
-			}
-			m.selected = next
-			if m.selected < m.offset {
-				m.offset = m.selected
-			}
+		} else {
+			m.moveEntrySelection(-1)
 		}
 	case "down", "j", "J":
 		if m.showLargeFiles {
 			if m.largeSelected < len(m.largeFiles)-1 {
 				m.largeSelected++
-				viewport := calculateViewport(m.height, true)
-				if m.largeSelected >= m.largeOffset+viewport {
-					m.largeOffset = m.largeSelected - viewport + 1
-				}
+				m.clampLargeSelection()
 			}
-		} else if len(m.entries) > 0 && m.selected < len(m.entries)-1 {
-			m.noteLiveCursorMove()
-			next := m.selected + 1
-			for next < len(m.entries)-1 && m.entries[next].Size == 0 {
-				next++
-			}
-			m.selected = next
-			viewport := calculateViewport(m.height, false)
-			if m.selected >= m.offset+viewport {
-				m.offset = m.selected - viewport + 1
+		} else {
+			m.moveEntrySelection(1)
+		}
+	case "pgup", "pgdown":
+		direction := 1
+		if msg.Type == tea.KeyPgUp {
+			direction = -1
+		}
+		rows := max(calculateViewport(m.height, m.showLargeFiles)/2, 1)
+		if m.showLargeFiles {
+			m.largeSelected += direction * rows
+			m.clampLargeSelection()
+		} else {
+			for range rows {
+				m.moveEntrySelection(direction)
 			}
 		}
 	case "enter", "right", "l", "L":

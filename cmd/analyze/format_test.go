@@ -153,7 +153,7 @@ func TestColoredProgressBarKeepsFixedWidth(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := coloredProgressBar(tt.value, tt.maxValue, tt.percent)
+			got := coloredProgressBar(tt.value, tt.maxValue, tt.percent, barWidth)
 			if width := lipgloss.Width(got); width != barWidth {
 				t.Fatalf("progress bar width = %d, want %d for %q", width, barWidth, got)
 			}
@@ -198,7 +198,7 @@ func TestColoredProgressBarSurvivesExtremeSizes(t *testing.T) {
 	}
 	for _, size := range sizes {
 		for _, pair := range [][2]int64{{size, size}, {1, size}, {size, 1}} {
-			got := coloredProgressBar(pair[0], pair[1], 50)
+			got := coloredProgressBar(pair[0], pair[1], 50, barWidth)
 			if width := lipgloss.Width(got); width != barWidth {
 				t.Fatalf("value=%d max=%d width=%d, want %d", pair[0], pair[1], width, barWidth)
 			}
@@ -382,8 +382,8 @@ func TestCalculateNameWidth(t *testing.T) {
 		{80, 19, 60},  // 80 - 61 = 19
 		{120, 59, 60}, // 120 - 61 = 59
 		{200, 60, 60}, // Capped at 60
-		{70, 24, 60},  // Below minimum, use 24
-		{50, 24, 60},  // Very small, use minimum
+		{70, 24, 60},  // Shrinks bar before the name column
+		{50, 13, 13},  // Bar disappears before names lose their remaining space
 	}
 
 	for _, tt := range tests {
