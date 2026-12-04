@@ -1888,10 +1888,10 @@ EOF
     mkdir -p "$HOME/Documents"
     touch "$HOME/Documents/.DS_Store"
 
-    # Format 2: DS_STORE is independently optional. FINDER_METADATA remains
-    # safety-merged and does not itself gate home .DS_Store cleanup.
+    # Format 2: DS_STORE and FINDER_METADATA are independently optional.
     cat > "$HOME/.config/mole/whitelist" << EOF
 # mole_whitelist_format=2
+FINDER_METADATA
 DS_STORE
 EOF
 
@@ -1931,7 +1931,7 @@ SCRIPT
     [ -f "$HOME/Documents/.DS_Store" ]
 }
 
-@test "custom pre-split whitelist still protects .DS_Store via migration and metadata via safety (#1396, #2214)" {
+@test "custom pre-split whitelist still protects both .DS_Store and metadata via migration (#1396, #2214)" {
     mkdir -p "$HOME/Documents" "$HOME/.config/mole"
     touch "$HOME/Documents/.DS_Store"
     # Pre-split user file: custom path only, no sentinel and no format header.
@@ -1971,6 +1971,7 @@ SCRIPT
     touch "$HOME/Documents/.DS_Store"
     cat > "$HOME/.config/mole/whitelist" << EOF
 # mole_whitelist_format=2
+FINDER_METADATA
 $HOME/.cache/custom-keep/*
 EOF
 

@@ -271,9 +271,9 @@ EOF
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "manage: $output"; return 1; }
 }
 
-@test "post-split whitelist with DS_STORE selected keeps both protections" {
+@test "post-split whitelist with both sentinels selected keeps both protections" {
     mkdir -p "$(dirname "$WHITELIST_PATH")"
-    printf '%s\n' '# mole_whitelist_format=2' 'DS_STORE' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
+    printf '%s\n' '# mole_whitelist_format=2' 'FINDER_METADATA' 'DS_STORE' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
     report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "shared: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "shared: $output"; return 1; }
@@ -282,9 +282,9 @@ EOF
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "manage: $output"; return 1; }
 }
 
-@test "post-split whitelist with DS_STORE unselected stays off and safety still forces metadata" {
+@test "post-split whitelist with DS_STORE unselected stays off while FINDER_METADATA stays on" {
     mkdir -p "$(dirname "$WHITELIST_PATH")"
-    printf '%s\n' '# mole_whitelist_format=2' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
+    printf '%s\n' '# mole_whitelist_format=2' 'FINDER_METADATA' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
     report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "shared: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=false"* && "$output" == *"custom=true"* ]] || { echo "shared: $output"; return 1; }
@@ -296,6 +296,17 @@ EOF
     report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "reload: $output"; return 1; }
     [[ "$output" == *"ds_store=false"* ]] || { echo "reload: $output"; return 1; }
+}
+
+@test "post-split whitelist with FINDER_METADATA unselected stays off without reviving on reload" {
+    mkdir -p "$(dirname "$WHITELIST_PATH")"
+    printf '%s\n' '# mole_whitelist_format=2' 'DS_STORE' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
+    report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
+    [ "$status" -eq 0 ] || { echo "shared: $output"; return 1; }
+    [[ "$output" == *"metadata=false"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "shared: $output"; return 1; }
+    report_finder_split_state 'lib/manage/whitelist.sh' load_whitelist
+    [ "$status" -eq 0 ] || { echo "manage: $output"; return 1; }
+    [[ "$output" == *"metadata=false"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "manage: $output"; return 1; }
 }
 
 @test "load_mole_whitelist accepts the DS_STORE sentinel without requiring an absolute path" {
@@ -346,14 +357,14 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-declare -a WHITELIST_PATTERNS=("$HOME/.cache/custom-keep/*" "$FINDER_METADATA_SENTINEL")
+declare -a WHITELIST_PATTERNS=("$HOME/.cache/custom-keep/*" "$HOME/Library/Caches/kitty")
 declare -a CURRENT_WHITELIST_PATTERNS=("${WHITELIST_PATTERNS[@]}")
 ensure_safety_whitelist_patterns
 ensure_safety_whitelist_patterns
 sentinel_count=0
 custom_count=0
 for p in "${WHITELIST_PATTERNS[@]}"; do
-    [[ "$p" == "$FINDER_METADATA_SENTINEL" ]] && sentinel_count=$((sentinel_count + 1))
+    [[ "$p" == "$HOME/Library/Caches/kitty" ]] && sentinel_count=$((sentinel_count + 1))
     [[ "$p" == "$HOME/.cache/custom-keep/*" ]] && custom_count=$((custom_count + 1))
 done
 # Every safety entry must appear exactly once after two calls, and the total

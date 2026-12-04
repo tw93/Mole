@@ -2057,7 +2057,7 @@ clean_external_volume_target() {
         -o -path "$volume_pattern/.AppInstallationStaging" \) -prune -o
     )
     if [[ "${PROTECT_FINDER_METADATA:-false}" == "true" ]]; then
-        # Hard safety: AppleDouble `._*` files stay on the volume.
+        # The Finder metadata whitelist row keeps AppleDouble `._*` files.
         : > "$metadata_scan_file" || true
     else
         run_with_timeout "$metadata_scan_timeout" find -P "$volume" "${metadata_exclusions[@]}" \

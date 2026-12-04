@@ -25,7 +25,7 @@ readonly WHITELIST_CONFIG_OPTIMIZE_LEGACY="$HOME/.config/mole/whitelist_checks"
 # Default / safety whitelist patterns defined in lib/core/base.sh:
 # - DEFAULT_WHITELIST_PATTERNS
 # - SAFETY_WHITELIST_PATTERNS (always merged for clean mode)
-# - FINDER_METADATA_SENTINEL (AppleDouble metadata, hard safety)
+# - FINDER_METADATA_SENTINEL (AppleDouble metadata, optional default)
 # - DS_STORE_SENTINEL (optional default)
 
 # Save whitelist patterns to config (defaults to "clean" for legacy callers)
@@ -197,7 +197,7 @@ EOF
     if darwin_user_cache=$(mole_darwin_user_cache_root); then
         printf 'Clang module cache|%s/clang/*|compiler_cache\n' "$darwin_user_cache"
     fi
-    # Finder metadata stays a hard safety row; .DS_Store is independently optional.
+    # Finder metadata and .DS_Store are independently optional in format 2.
     echo "Finder metadata|$FINDER_METADATA_SENTINEL|system_cache"
     echo ".DS_Store|$DS_STORE_SENTINEL|system_cache"
 }

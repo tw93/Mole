@@ -170,8 +170,8 @@ readonly MOLE_ONE_GB_BYTES=1000000000
 # ============================================================================
 readonly FINDER_METADATA_SENTINEL="FINDER_METADATA"
 readonly DS_STORE_SENTINEL="DS_STORE"
-# Format 2 splits the old combined FINDER_METADATA row into Finder metadata
-# (AppleDouble `._*`, hard safety) and .DS_Store (optional default).
+# Format 2 splits the old combined FINDER_METADATA row into two independent
+# default-protected options: Finder metadata (AppleDouble `._*`) and .DS_Store.
 readonly WHITELIST_CLEAN_FORMAT_VERSION=2
 readonly WHITELIST_CLEAN_FORMAT_PREFIX="# mole_whitelist_format="
 
@@ -212,6 +212,7 @@ declare -a DEFAULT_WHITELIST_PATTERNS=(
     "$HOME/Library/Application Support/JetBrains*"
     "$HOME/Library/Caches/com.apple.finder"
     "$HOME/Library/Mobile Documents*"
+    "$FINDER_METADATA_SENTINEL"
     "$DS_STORE_SENTINEL"
 )
 
@@ -220,14 +221,12 @@ declare -a DEFAULT_OPTIMIZE_WHITELIST_PATTERNS=(
 
 # Safety patterns always merge into an existing user whitelist file.
 # Replacement semantics (V1.7.5+) treat the file as the complete set, so
-# protections added later (FINDER_METADATA in V1.9.9) never reached users who
-# already had a whitelist. Only hard safety belongs here; optional convenience
-# defaults stay in DEFAULT_WHITELIST_PATTERNS and remain fully replaceable.
-# FINDER_METADATA (AppleDouble `._*` files) stays a hard safety rule. .DS_Store
-# was split out of that row (#2214) and is now an optional default, so a user
-# can uncheck only .DS_Store without losing metadata protection.
+# protections added later never reached users who already had a whitelist.
+# Only hard safety belongs here; optional convenience defaults stay in
+# DEFAULT_WHITELIST_PATTERNS and remain replaceable once format 2 records the
+# user's explicit choice (pre-split files migrate both FINDER_METADATA and
+# DS_STORE below).
 declare -a SAFETY_WHITELIST_PATTERNS=(
-    "$FINDER_METADATA_SENTINEL"
     # `clean_user_essentials` sweeps every child of ~/Library/Caches, so a row
     # that only lives in DEFAULT_WHITELIST_PATTERNS stops protecting these the
     # moment a user saves one custom entry. Removing them breaks macOS search,
@@ -424,14 +423,16 @@ ensure_safety_whitelist_patterns() {
 }
 
 # A pre-split clean whitelist (no format 2 header) treated FINDER_METADATA as
-# both AppleDouble metadata and .DS_Store. Keep both protections for those
-# files. A format 2 file is the source of truth for DS_STORE: absence means
-# the user turned .DS_Store protection off, and must not be re-added.
+# both AppleDouble metadata and .DS_Store, and pre-V1.9.9 files predated the
+# sentinel (#1396). Keep both protections for pre-format-2 files, while letting
+# format 2 files turn either row off independently without reviving unchecked
+# checkboxes on reload.
 migrate_pre_split_ds_store_whitelist() {
     local format_version="${1:-0}"
     if [[ "$format_version" =~ ^[0-9]+$ ]] && ((format_version >= WHITELIST_CLEAN_FORMAT_VERSION)); then
         return 0
     fi
+    mole_append_whitelist_pattern "$FINDER_METADATA_SENTINEL"
     mole_append_whitelist_pattern "$DS_STORE_SENTINEL"
 }
 
