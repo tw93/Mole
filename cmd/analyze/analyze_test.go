@@ -425,6 +425,70 @@ func TestUpdateKeyCtrlCQuits(t *testing.T) {
 	}
 }
 
+func TestUpdateKeyPagesThroughAnalyzeLists(t *testing.T) {
+	entries := make([]dirEntry, 20)
+	for i := range entries {
+		entries[i] = dirEntry{Size: 1}
+	}
+	m := model{height: 16, entries: entries, selected: 8}
+	updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyPgDown})
+	m = updated.(model)
+	if m.selected != 13 || m.offset != 6 {
+		t.Fatalf("after Page Down got selected=%d offset=%d, want 13 and 6", m.selected, m.offset)
+	}
+	updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyPgUp})
+	m = updated.(model)
+	if m.selected != 8 || m.offset != 6 {
+		t.Fatalf("after Page Up got selected=%d offset=%d, want 8 and 6", m.selected, m.offset)
+	}
+}
+
+func TestScrollMarginKeepsLookaheadAndReachesBothEnds(t *testing.T) {
+	entries := make([]dirEntry, 20)
+	for i := range entries {
+		entries[i] = dirEntry{Size: 1}
+	}
+	m := model{height: 16, entries: entries}
+	for step := 1; step < 20; step++ {
+		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyDown})
+		m = updated.(model)
+		if m.selected != step {
+			t.Fatalf("step %d: selected=%d", step, m.selected)
+		}
+	}
+	if m.offset != 10 {
+		t.Fatalf("expected clamped maxOffset 10 at bottom, got %d", m.offset)
+	}
+}
+
+func TestAnalyzeViewFits80ColumnTerminal(t *testing.T) {
+	old := time.Now().Add(-400 * 24 * time.Hour)
+	longDir := "/home/example/.local/share/SomeVeryLongVendorName/NestedCacheFolder"
+	dirModel := model{
+		path:      longDir,
+		width:     80,
+		height:    24,
+		scanState: scanComplete,
+		totalSize: 6_100_000_000,
+		history:   []historyEntry{{Path: "/home/example/.local/share"}},
+		entries: []dirEntry{
+			{Name: "Containers", Path: longDir + "/Containers", Size: 3_500_000_000, IsDir: true, State: scanComplete, LastAccess: old},
+			{Name: "Caches", Path: longDir + "/Caches", Size: 2_600_000_000, IsDir: true, State: scanComplete},
+		},
+		largeFiles: []fileEntry{
+			{Name: "archive-bundle-2026-backup.tar.zst", Path: longDir + "/archive-bundle-2026-backup.tar.zst", Size: 3_500_000_000},
+		},
+	}
+	for i, line := range strings.Split(ansi.Strip(dirModel.View()), "\n") {
+		if w := displayWidth(line); w > 80 {
+			t.Fatalf("80-col directory line %d is %d columns: %q", i+1, w, line)
+		}
+	}
+	if !strings.Contains(rowContaining(ansi.Strip(dirModel.View()), "Containers"), "3.5 GB") {
+		t.Fatalf("expected uncropped 3.5 GB unit in 80-col directory row")
+	}
+}
+
 func TestIsAppBundleEntry(t *testing.T) {
 	tests := []struct {
 		name  string

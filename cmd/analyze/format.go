@@ -86,9 +86,12 @@ func formatPercent(percent float64, known bool) string {
 	return fmt.Sprintf("%*s", width, label)
 }
 
-func coloredProgressBar(value, maxValue int64, percent float64) string {
+func coloredProgressBar(value, maxValue int64, percent float64, width int) string {
+	if width <= 0 {
+		return ""
+	}
 	if value <= 0 || maxValue <= 0 {
-		return strings.Repeat(" ", barWidth)
+		return strings.Repeat(" ", width)
 	}
 
 	var barColor string
@@ -108,14 +111,14 @@ func coloredProgressBar(value, maxValue int64, percent float64) string {
 	// two glyph families encode magnitude differently.
 	//
 	// The ratio is taken in float64 rather than scaling the byte count first:
-	// value * barWidth * 8 overflows int64 at 42.7 PB and wraps negative, which
+	// value * width * 8 overflows int64 at 42.7 PB and wraps negative, which
 	// reaches strings.Repeat with a negative count and panics. float64 carries
 	// far more precision than 192 distinct lengths need.
-	eighths := max(int64(math.Round(float64(value)/float64(maxValue)*float64(barWidth)*8)), 0)
+	eighths := max(int64(math.Round(float64(value)/float64(maxValue)*float64(width)*8)), 0)
 	full := int(eighths / 8)
 	remainder := int(eighths % 8)
-	if full >= barWidth {
-		return barColor + strings.Repeat("█", barWidth) + colorReset
+	if full >= width {
+		return barColor + strings.Repeat("█", width) + colorReset
 	}
 
 	if full == 0 && remainder == 0 {
@@ -125,7 +128,7 @@ func coloredProgressBar(value, maxValue int64, percent float64) string {
 		// the bars above it, which is what the old colored sliver did: stacked
 		// down a long tail it formed a bright vertical rule over the least
 		// significant rows.
-		return colorGray + subCellBlocks[1] + strings.Repeat(" ", barWidth-1) + colorReset
+		return colorGray + subCellBlocks[1] + strings.Repeat(" ", width-1) + colorReset
 	}
 
 	var bar strings.Builder
@@ -136,7 +139,7 @@ func coloredProgressBar(value, maxValue int64, percent float64) string {
 		bar.WriteString(subCellBlocks[remainder])
 		drawn++
 	}
-	bar.WriteString(strings.Repeat(" ", barWidth-drawn))
+	bar.WriteString(strings.Repeat(" ", width-drawn))
 	bar.WriteString(colorReset)
 	return bar.String()
 }
@@ -145,18 +148,23 @@ func coloredProgressBar(value, maxValue int64, percent float64) string {
 // combining accents, halfwidth kana, CJK punctuation, flags and joined emoji.
 func displayWidth(s string) int { return ansi.StringWidth(s) }
 
+// Shrink the bar before the name column when a terminal is narrower than the
+// full 24-cell bar layout, keeping 80-column terminals aligned without clipping
+// size units while preserving the 24-cell bar on wider terminals.
+func calculateBarWidth(termWidth int) int {
+	if termWidth <= 0 {
+		termWidth = 85
+	}
+	return min(barWidth, max(0, termWidth-61))
+}
+
 // calculateNameWidth computes name column width from terminal width.
 func calculateNameWidth(termWidth int) int {
-	const fixedWidth = 61
-	available := termWidth - fixedWidth
-
-	if available < 24 {
-		return 24
+	if termWidth <= 0 {
+		termWidth = 85
 	}
-	if available > 60 {
-		return 60
-	}
-	return available
+	const fixedWithoutBar = 37
+	return min(60, max(1, termWidth-fixedWithoutBar-calculateBarWidth(termWidth)))
 }
 
 func padName(name string, targetWidth int) string {
