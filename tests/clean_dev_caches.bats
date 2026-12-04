@@ -1373,6 +1373,57 @@ EOF
     [[ "$output" == *PNPM_OK* ]] || { echo "$output"; return 1; }
 }
 
+@test "PDM installs and project plugins survive the cache sweep while PDM caches are still cleaned" {
+    # With install.cache on, project environments symlink into
+    # ~/Library/Caches/pdm/packages, and `pdm install --plugins` puts project
+    # plugins under plugins/, beside the caches `pdm cache clear` empties.
+    # The generic sweep used to take the whole pdm root.
+    run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
+        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME/.config/mole"
+source "$PROJECT_ROOT/bin/clean.sh"
+# A saved entry of the user's own replaces the default rows, so only the
+# hard-safety list can keep the PDM folders.
+printf '%s\n' "$HOME/keep-unrelated/*" > "$HOME/.config/mole/whitelist"
+load_mole_whitelist "$HOME"
+pip3() { return 1; }
+run_with_timeout() { shift; "$@"; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+pdm_cache="$HOME/Library/Caches/pdm"
+installed="$pdm_cache/packages/requests-2.32.3-py3-none-any/lib/requests/__init__.py"
+plugin="$pdm_cache/plugins/demo-0123456789ab/lib/python3.12/site-packages/pdm_demo/__init__.py"
+for DRY_RUN in true false; do
+    export DRY_RUN
+    mkdir -p "${installed%/*}" "${plugin%/*}" "$pdm_cache/http/0" "$pdm_cache/wheels/ab" \
+        "$HOME/Library/Caches/ordinary-app"
+    printf 'INSTALLED' > "$installed"
+    printf 'PLUGIN' > "$plugin"
+    printf 'response' > "$pdm_cache/http/0/entry"
+    printf 'wheel' > "$pdm_cache/wheels/ab/demo-1.0-py3-none-any.whl"
+    printf 'junk' > "$HOME/Library/Caches/ordinary-app/junk"
+    clean_user_essentials > /dev/null
+    clean_dev_python > /dev/null
+    [[ "$(cat "$installed")" == INSTALLED ]] || { echo "PACKAGES_LOST:$DRY_RUN"; exit 1; }
+    [[ "$(cat "$plugin")" == PLUGIN ]] || { echo "PLUGINS_LOST:$DRY_RUN"; exit 1; }
+    if [[ "$DRY_RUN" == false ]]; then
+        [[ ! -e "$pdm_cache/http/0" ]] || { echo "HTTP_KEPT"; exit 1; }
+        [[ ! -e "$pdm_cache/wheels/ab" ]] || { echo "WHEELS_KEPT"; exit 1; }
+        # Positive control: the generic sweep really ran.
+        [[ ! -e "$HOME/Library/Caches/ordinary-app/junk" ]] || { echo "SWEEP_SKIPPED"; exit 1; }
+    else
+        [[ -f "$pdm_cache/http/0/entry" ]] || { echo "DRY_RUN_REMOVED"; exit 1; }
+    fi
+done
+echo PDM_OK
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *PDM_OK* ]] || { echo "$output"; return 1; }
+}
+
 @test "clean_dev_npm falls back to default cache when npm path is invalid" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
