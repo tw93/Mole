@@ -4,6 +4,8 @@ A Windows release goes through three hands: CI builds the assets into a draft re
 
 ## Tags
 
+Tags are `V<version>-windows`; a version with a pre-release segment publishes a prerelease.
+
 | Tag | Result |
 |---|---|
 | `V1.31.0-windows` | Stable release |
@@ -19,11 +21,13 @@ Every Windows release keeps `make_latest: false`. The macOS installer and `mo up
 | `analyze-windows-x64.exe`, `status-windows-x64.exe` | TUIs that source installs download on first use |
 | `SHA256SUMS.txt` | Checksums of the three files above; the TUI download refuses a file that does not match |
 
+`scripts/build-release.ps1` produces every asset and calls `scripts/write-checksums.ps1`; `SHA256SUMS.txt` must list the zip and both TUI executables, since `lib/core/tui_binaries.ps1` refuses a download it cannot match and never falls back to building after a mismatch.
+
 ## 1. Prepare
 
 1. CI is green on the `windows` commit you will tag: `Check` and `Validation`, including both PowerShell legs.
 2. Bump the version in one commit: `VERSION` and `$script:MoleDefaultVersion` in `lib/core/version.ps1`.
-3. `scripts/e2e_windows.py --host user@address` exits 0 from the Mac against the Parallels VM and the x64 ThinkPad at that commit (setup in `AGENTS.md`, "Windows e2e").
+3. `scripts/e2e_windows.py --host user@address` exits 0 from the Mac against the arm64 VM and an x64 test PC at that commit (setup in `.claude/rules/e2e.md`).
 
 ## 2. Tag
 
@@ -35,6 +39,8 @@ git push origin V1.31.0-windows
 `.github/workflows/release-windows.yml` runs the tests, runs `scripts/build-release.ps1`, and creates a **draft** release with the unsigned assets.
 
 ## 3. Sign
+
+`scripts/sign-release.ps1` signs every `.ps1` and `.exe` on a Windows machine with the code-signing certificate (CI never has the key), then the signed files replace the draft's and it is published. Attestations are not used, because signing replaces the bytes CI built.
 
 On a Windows machine with the code-signing certificate available (for Certum, log in to SimplySign Desktop first; the session expires after a few idle hours):
 
@@ -57,7 +63,7 @@ gh release upload V1.31.0-windows C:\mole-release\* --repo tw93/Mole --clobber
 gh release edit V1.31.0-windows --repo tw93/Mole --title "V1.31.0-windows <CodeName>" --draft=false --latest=false
 ```
 
-Right after publishing, add the six standard reactions as the maintainer, the same set every macOS release gets:
+Right after publishing, add the six standard reactions as the maintainer, the same set every macOS release gets (maintainer, 2026-10-12):
 
 ```bash
 id=$(gh api repos/tw93/Mole/releases/tags/V1.31.0-windows --jq .id)
@@ -72,7 +78,7 @@ Then check:
 
 ## 5. Package managers
 
-Render and submit the winget and Scoop manifests as described in `packaging/README.md`.
+Package-manager manifests are templates in `packaging/`, filled by `scripts/render-packaging.ps1` from the published `SHA256SUMS.txt`. Render and submit the winget and Scoop manifests as described in `packaging/README.md`.
 
 ## 6. Antivirus check
 

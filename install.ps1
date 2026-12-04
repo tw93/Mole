@@ -682,9 +682,12 @@ function Get-MoleInstallEntries {
 function Get-MoleInstallNestedFiles {
     return @(
         ".claude\rules\clean.md"
+        ".claude\rules\e2e.md"
         ".claude\rules\install-update.md"
+        ".claude\rules\native-tools.md"
         ".claude\rules\optimize.md"
         ".claude\rules\purge.md"
+        ".claude\rules\readme.md"
         ".claude\rules\uninstall.md"
         ".github\FUNDING.yml"
         ".github\ISSUE_TEMPLATE\bug_report.md"
@@ -815,7 +818,9 @@ function Get-MoleInstallNestedFiles {
         "scripts\build-msi.ps1"
         "scripts\build-release.ps1"
         "scripts\build.ps1"
+        "scripts\check_guidance_budget.py"
         "scripts\check_incidents.py"
+        "scripts\check_source_bans.py"
         "scripts\e2e_windows.py"
         "scripts\mole-installer.wxs"
         "scripts\new-release-zip.ps1"

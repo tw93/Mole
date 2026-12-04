@@ -42,6 +42,8 @@ temp/
 *.lock
 
 # AI / local assistant files
+# Personal overrides (CLAUDE.local.md, AGENTS.local.md) stay untracked.
+*.local.md
 .agents/
 .claude/*
 !.claude/rules/

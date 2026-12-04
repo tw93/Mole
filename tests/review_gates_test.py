@@ -1,5 +1,6 @@
-"""The incident ledger's checker and the risk tiers (scripts/check_incidents.py, scripts/risk_tier.py), each proved
-able to fail on a known-bad sample before its pass on the real ledger counts."""
+"""The incident ledger's checker, the risk tiers, the guidance budget and the source bans (scripts/check_incidents.py,
+scripts/risk_tier.py, scripts/check_guidance_budget.py, scripts/check_source_bans.py), each proved able to fail on a
+known-bad sample before its pass on the real tree counts."""
 import importlib.util
 from pathlib import Path
 import sys
@@ -20,6 +21,8 @@ def load(name):
 
 incidents = load("check_incidents")
 risk = load("risk_tier")
+budget = load("check_guidance_budget")
+bans = load("check_source_bans")
 
 HEADER = ("## Incidents\n\n| ID | Reported | Symptom | Introduced | Fixed | Layer | Caught by |\n"
           "|---|---|---|---|---|---|---|\n")
@@ -112,6 +115,49 @@ class RiskTierTests(unittest.TestCase):
             for pattern in patterns:
                 with self.subTest(f"{name}: {pattern}"):
                     self.assertTrue(any(risk.fnmatch.fnmatchcase(p, pattern) for p in tracked))
+
+
+class GuidanceBudgetTests(unittest.TestCase):
+
+    def check(self, sizes, ceilings=None, globs=None, tracked=("cmd/mo/main.go",), broken=()):
+        return budget.problems(sizes, ceilings or {}, globs or {}, list(tracked), list(broken))
+
+    def test_each_breach_is_named(self):
+        rule = ".claude/rules/x.md"
+        cases = {
+            "over the 140000 hard cap": self.check({rule: budget.HARD_CAP + 1}, {rule: budget.HARD_CAP + 5}),
+            "grew past its ceiling": self.check({"AGENTS.md": 101}, {"AGENTS.md": 100}),
+            "with no recorded ceiling": self.check({rule: budget.TARGET + 1}),
+            "has a ceiling but no file": self.check({}, {rule: 10}),
+            "matches no tracked file": self.check({rule: 10}, globs={rule: ["cmd/gone/*.go"]}),
+            "skill link does not resolve": self.check({}, broken=[".agents/skills/x"]),
+        }
+        for message, found in cases.items():
+            with self.subTest(message):
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(message, found[0])
+
+    def test_globs_follow_the_rule_loader(self):
+        tracked = ["cmd/analyze/main.go", "README_CN.md", "docs/README.md", "lib/clean/dev.ps1"]
+        self.assertEqual([], self.check({}, globs={"r": ["cmd/**", "README*.md", "lib/clean/*.ps1"]}, tracked=tracked))
+        self.assertEqual(2, len(self.check({}, globs={"r": ["lib/*.ps1", "cmd/*.go"]}, tracked=tracked)))
+
+    def test_the_real_guidance_passes(self):
+        sizes, globs, tracked, broken = budget.collect()
+        self.assertIn("AGENTS.md", sizes)
+        self.assertGreater(sum(len(g) for g in globs.values()), 0)
+        self.assertEqual(budget.problems(sizes, budget.CEILINGS, globs, tracked, broken), [])
+
+
+class SourceBanTests(unittest.TestCase):
+
+    def test_every_ban_catches_its_bad_sample(self):
+        self.assertEqual(bans.self_test(), 0)
+
+    def test_the_real_tree_passes(self):
+        files = bans.load()
+        self.assertGreater(len(files), 10)
+        self.assertEqual(bans.problems(files), [])
 
 
 if __name__ == "__main__":
