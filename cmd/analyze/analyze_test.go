@@ -758,6 +758,38 @@ func TestDirectoryViewKeepsLowPercentRowsAligned(t *testing.T) {
 	}
 }
 
+func TestDirectoryBrowseRowFits80Columns(t *testing.T) {
+	const termWidth = 80
+	m := model{
+		path:      "/tmp/Library",
+		width:     termWidth,
+		height:    20,
+		selected:  0,
+		scanState: scanComplete,
+		totalSize: 3_500_000_000 + 1_300_000_000 + 1_300_000_000,
+		entries: []dirEntry{
+			{Name: "Containers", Path: "/tmp/Library/Containers", Size: 3_500_000_000, IsDir: true, State: scanComplete},
+			{Name: "Application Support", Path: "/tmp/Library/Application Support", Size: 1_300_000_000, IsDir: true, State: scanComplete},
+			{Name: "Caches", Path: "/tmp/Library/Caches", Size: 1_300_000_000, IsDir: true, State: scanComplete},
+		},
+	}
+
+	view := m.View()
+	for _, name := range []string{"Containers", "Application Support", "Caches"} {
+		row := rowContaining(view, name)
+		if row == "" {
+			t.Fatalf("missing browse row for %q, view:\n%s", name, view)
+		}
+		plain := ansi.Strip(row)
+		if got := displayWidth(row); got > termWidth {
+			t.Errorf("%s row display width = %d, want <= %d:\n%s", name, got, termWidth, plain)
+		}
+		if !strings.Contains(plain, "GB") {
+			t.Errorf("%s row is missing the size unit:\n%s", name, plain)
+		}
+	}
+}
+
 func TestCacheSaveLoadRoundTrip(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

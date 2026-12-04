@@ -148,15 +148,26 @@ func coloredProgressBar(value, maxValue int64, percent float64) string {
 func displayWidth(s string) int { return ansi.StringWidth(s) }
 
 // calculateNameWidth computes name column width from terminal width.
+//
+// Browse rows spend 59 columns on the prefix, checkbox, two-digit index, bar,
+// percent, activity marker, icon, and size. The 24-column name floor applies
+// only when those columns still fit; otherwise the name shrinks so an
+// 80-column terminal can show the size unit.
 func calculateNameWidth(termWidth int) int {
-	const fixedWidth = 61
+	const fixedWidth = 59
+	const minWidth = 24
+	const maxWidth = 60
 	available := termWidth - fixedWidth
 
-	if available < 24 {
-		return 24
+	if available < minWidth {
+		// Prefer a shorter name over overflowing the size unit.
+		if available < 1 {
+			return 1
+		}
+		return available
 	}
-	if available > 60 {
-		return 60
+	if available > maxWidth {
+		return maxWidth
 	}
 	return available
 }

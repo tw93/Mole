@@ -378,21 +378,21 @@ func TestPadName(t *testing.T) {
 func TestCalculateNameWidth(t *testing.T) {
 	tests := []struct {
 		termWidth int
-		wantMin   int
-		wantMax   int
+		want      int
 	}{
-		{80, 19, 60},  // 80 - 61 = 19
-		{120, 59, 60}, // 120 - 61 = 59
-		{200, 60, 60}, // Capped at 60
-		{70, 24, 60},  // Below minimum, use 24
-		{50, 24, 60},  // Very small, use minimum
+		{80, 21}, // 80 - 59; must shrink below 24 so the size unit fits
+		{83, 24}, // first width that still allows the 24-column name floor
+		{100, 41},
+		{120, 60}, // 120 - 59 = 61, capped at 60
+		{200, 60}, // capped at 60
+		{70, 11},  // narrower than 80: shrink the name rather than overflow
+		{50, 1},   // fixed columns already exceed the terminal
 	}
 
 	for _, tt := range tests {
 		got := calculateNameWidth(tt.termWidth)
-		if got < tt.wantMin || got > tt.wantMax {
-			t.Errorf("calculateNameWidth(%d) = %d, want between %d and %d",
-				tt.termWidth, got, tt.wantMin, tt.wantMax)
+		if got != tt.want {
+			t.Errorf("calculateNameWidth(%d) = %d, want %d", tt.termWidth, got, tt.want)
 		}
 	}
 }
