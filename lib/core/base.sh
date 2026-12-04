@@ -251,6 +251,13 @@ declare -a SAFETY_WHITELIST_PATTERNS=(
     "$HOME/Library/Caches/pypoetry/virtualenvs*"
     "$HOME/Library/Caches/org.R-project.R/R/renv/*"
     "$HOME/Library/Caches/pnpm/dlx*"
+    # With install.cache on, PDM installs each wheel once under packages/ and
+    # project environments symlink into it by default; its docs warn that
+    # deleting it by hand may break projects. plugins/ holds what `pdm install
+    # --plugins` installed for each project. `pdm cache clear` keeps the
+    # packages still in use and never touches plugins/.
+    "$HOME/Library/Caches/pdm/packages*"
+    "$HOME/Library/Caches/pdm/plugins*"
     # llama.cpp downloads `-hf` model weights (multi-GB GGUF files) into its
     # default LLAMA_CACHE here; they are user-chosen models, not a cache that
     # rebuilds on its own. Mole Mac blocks the same folder (2026-10-29).
