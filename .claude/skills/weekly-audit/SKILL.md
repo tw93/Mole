@@ -1,29 +1,38 @@
 ---
 name: weekly-audit
 description: >-
-  Audit the three Mole CLI branches (main, windows, linux) for safety,
-  correctness, performance and stale guidance, then land authorized fixes. Use
-  for weekly or whole-CLI reviews. Not for a single defect or individual PR
-  review.
+  Mole CLI review hub. Audit the three Mole CLI branches (main, windows, linux)
+  for safety, correctness, performance and stale guidance, then land authorized
+  fixes; also the incident catalog for a Mole safety-sensitive diff (cleanup
+  safety, bounded probes, cancellation, dry-run parity, actionable gates). Use
+  for weekly or whole-CLI reviews and before judging a safety-sensitive diff.
+  Not for a single reported defect, docs, release notes, or generic PR review.
+when_to_use: "每周体检、全面检查 CLI、审查 macOS、Windows 和 Linux CLI, safety-sensitive diff, incident catalog, cleanup safety, bounded probes, cancellation, dry-run parity, actionable gates"
 metadata:
-  version: "1.5.0"
+  version: "1.6.0"
   internal: true
-  when_to_use: "每周体检、全面检查 CLI、审查 macOS、Windows 和 Linux CLI"
 ---
 
 # Weekly Audit (CLI)
 
-Adapted from Mole Mac's weekly audit (mole-mac `.claude/skills/weekly-audit`);
+Adapted from Mole Mac's weekly audit (`.claude/skills/weekly-audit` in the Mac app's repository);
 every run, starting with the first on 2026-10-16, is in `docs/weekly-audit.md`.
 Most of the tree is fine; the value is in the few findings that survive
 refutation. Run it once a week and keep the report short.
+
+## Modes
+
+Pick the mode from the request, then read only that file; the phases below are the whole-CLI audit.
+
+- **Whole-CLI audit** (每周体检, 全面检查 CLI): Phases 1 to 4 below.
+- **Incident catalog for a safety-sensitive diff** (deletion evidence, uncertain probes, bounded Shell/macOS work, persisted state or accounting, progress, test validity, refusal diagnostics): `references/bug-patterns.md` (formerly the `bugs` skill), then only the reference families its routing table names. It is an on-demand router, not a universal review preflight: docs, release copy and administrative work skip it; a reported symptom is `hunt`, a generic diff review is `check`.
 
 ## Phase 1: Freeze and scope
 
 - For each branch record `git rev-parse HEAD`, the remote head, `git status
   --short --branch -uall`, and `git log --oneline <base>..<audited-head>`. `main`
   is this checkout. `windows` is its own worktree (`git worktree list`) and
-  `linux` is checked out at `~/www/mole-cli-linux`; neither is ever checked out
+  `linux` is a checkout of this repository's `linux` branch; neither is ever checked out
   over `main`. Fetch each remote branch read-only (`git fetch origin windows
   linux`) and audit `origin/<branch>` when no clean checkout is at its head.
   Freeze the merged PR
@@ -122,11 +131,11 @@ up before it is trusted on new code.
   Do not require a public test-only PR. If a host is unavailable, report the
   missing layer. `mo update` follows the `windows` head for source installs,
   so PowerShell that has never run on Windows is not pushed for CI to judge:
-  run both hosts on the VM, or on the ThinkPad when the VM's host is leased
+  run both hosts on the Windows VM, or on a physical Windows machine when the VM's host is leased
   (the route is in the `windows` branch's `docs/development-pitfalls.md`),
   then push. Linux: push the fix to a scratch branch, run
   `gh workflow run test.yml --ref <branch>` and push `linux` only after its
-  `arch` and `aarch64` jobs pass, then delete the branch; the devbox is only
+  `arch` and `aarch64` jobs pass, then delete the branch; the maintainer's Linux test box is only
   for what that workflow cannot run (maintainer 2026-11-30). When the test reaches into a
   helper the fix introduced (Pester extracting a function from the script),
   restoring the old file fails the whole test file at discovery, which proves

@@ -1,6 +1,6 @@
 # Bounds, Shell, TTY, and parsing
 
-Read this reference when changing Shell code, Bats tests, update/install flows, timeout wrappers, TTY handling, plist fixtures, or macOS-version-specific CI behavior. The defect classes and repo-wide probes stay in the parent `bugs` skill.
+Read this reference when changing Shell code, Bats tests, update/install flows, timeout wrappers, TTY handling, plist fixtures, or macOS-version-specific CI behavior. The defect classes and repo-wide probes stay in `bug-patterns.md` (formerly the `bugs` skill) beside this file.
 
 ## 4. An external command or its consumer is unbounded
 

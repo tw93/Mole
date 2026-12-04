@@ -18,7 +18,7 @@ when it is already included.
 The header of `AGENTS.md` is the contract: keep each rule's invariant, scope and why, plus failure
 mechanism, measured numbers, counterexamples, locked test names, rejected alternatives, maintainer
 decisions with their dates and every failure-recovery step. Remove narration, timelines and repeated
-receipts. Per-case detail (one app, one tool, one incident) may move to the matching `.claude/skills/bugs/references/`
+receipts. Per-case detail (one app, one tool, one incident) may move to the matching `.claude/skills/weekly-audit/references/`
 file with a one-line pointer; moving is not deleting. Never delete a rule because a personal global file
 says the same: the repo's guides are the complete contract. Keep `paths:` frontmatter byte-identical.
 

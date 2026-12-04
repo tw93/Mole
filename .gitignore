@@ -51,6 +51,7 @@ AGENTS.override.md
 .claude/*
 !.claude/agents/
 !.claude/hooks/
+!.claude/references/
 !.claude/rules/
 !.claude/skills/
 !.claude/settings.json

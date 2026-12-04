@@ -100,4 +100,4 @@ Use three exact contracts:
 
 The gate's failure should name the mismatched value or occupied ref and tell the maintainer what to inspect before rerunning. Tests should falsify empty, mismatched, duplicate, and pre-existing cases against an isolated fixture. A grep proving guard text exists is useful as a source invariant, but it does not prove the shell branch rejects the bad state.
 
-This pattern applies to publication safety defects in workflows and scripts. Release planning, version naming, notes, and announcement copy remain outside the `bugs` skill.
+This pattern applies to publication safety defects in workflows and scripts. Release planning, version naming, notes, and announcement copy remain outside this incident catalog (`bug-patterns.md`, formerly the `bugs` skill).

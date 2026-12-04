@@ -3163,7 +3163,7 @@ EOF
 }
 
 @test "clean_dev_mobile deletes unavailable devices through a size timeout and stops on a signal" {
-    # Sizing only feeds the freed total (bugs reference, section 15): a timeout
+    # Sizing only feeds the freed total (weekly-audit shell-and-test-pitfalls.md, section 15): a timeout
     # still reaches simctl delete with a partial total, a signal stops first.
     local udid="ABCDEF01-2345-6789-ABCD-EF0123456789"
     local size_status case_home

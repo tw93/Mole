@@ -99,7 +99,7 @@ class GateDecisions(unittest.TestCase):
 
     def test_docs_only_tag_inherits_every_workflow_from_the_code_parent(self):
         notes, problems = evaluate([
-            ("t", ["AGENTS.md", ".claude/rules/clean.md"], secrets_only()),
+            ("t", ["SYNC.md", ".cursor/rules/mole-test-safety.mdc"], secrets_only()),
             ("c", ["lib/clean/user.sh"], all_green()),
         ])
         self.assertEqual(problems, [])
@@ -107,7 +107,7 @@ class GateDecisions(unittest.TestCase):
 
     def test_secrets_has_no_filter_so_it_must_run_on_the_tag(self):
         runs = [r for r in all_green() if r["name"] != "Secrets"]
-        notes, problems = evaluate([("t", ["AGENTS.md"], runs), ("c", ["mole"], all_green())])
+        notes, problems = evaluate([("t", ["SYNC.md"], runs), ("c", ["mole"], all_green())])
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("Secrets", problems[0])
 
@@ -198,7 +198,7 @@ class GateDecisions(unittest.TestCase):
         self.assertEqual(len(problems), 4, problems)
 
     def test_no_run_anywhere_in_the_window_blocks(self):
-        notes, problems = evaluate([("t", ["SYNC.md"], secrets_only()), ("d", ["AGENTS.md"], [])])
+        notes, problems = evaluate([("t", ["SYNC.md"], secrets_only()), ("d", ["SECURITY_AUDIT.md"], [])])
         self.assertEqual(len(problems), 4, problems)
 
 
@@ -308,8 +308,11 @@ class FiltersMatchTheGate(unittest.TestCase):
             for path in ("mole", "lib/core/file_ops.sh", "cmd/analyze/main.go", "tests/cli.bats",
                          ".github/workflows/release.yml", "scripts/release_workflow_gate.py"):
                 self.assertTrue(triggers(patterns, path), f"{workflow_file} skips {path}")
-            for path in ("AGENTS.md", "SYNC.md", ".claude/rules/clean.md", "CONTRIBUTORS.svg"):
+            for path in ("SYNC.md", ".claude/references/product-sync.md", "CONTRIBUTORS.svg"):
                 self.assertFalse(triggers(patterns, path), f"{workflow_file} runs for {path}")
+            # The guidance budget and source-ban gates in check.sh read these.
+            for path in ("AGENTS.md", ".claude/rules/clean.md", "README_CN.md"):
+                self.assertEqual(triggers(patterns, path), workflow == "Check", f"{workflow_file} and {path}")
 
 
 if __name__ == "__main__":

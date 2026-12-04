@@ -265,6 +265,27 @@ fi
 printf '%s\n' "$timeout_status_output"
 echo -e "${GREEN}${ICON_SUCCESS} Timeout status check passed${NC}\n"
 
+# Patterns the rules ban (plutil -p parsing, running the /usr/bin/git shim,
+# localized README code lines); the self-test proves each pattern still bites.
+if ! source_bans_output=$(python3 "$SCRIPT_DIR/check_source_bans.py" --self-test 2>&1 &&
+    python3 "$SCRIPT_DIR/check_source_bans.py" 2>&1); then
+    printf '%s\n' "$source_bans_output"
+    echo -e "${RED}${ICON_ERROR} Source ban check failed, see the lines above${NC}\n"
+    exit 1
+fi
+printf '%s\n' "$source_bans_output"
+echo -e "${GREEN}${ICON_SUCCESS} Source ban check passed${NC}\n"
+
+# AGENTS.md and .claude/rules stay under the size Claude Code injects, every
+# rule's paths match a tracked file, and every Codex skill link resolves.
+if ! guidance_output=$(python3 "$SCRIPT_DIR/check_guidance_budget.py" 2>&1); then
+    printf '%s\n' "$guidance_output"
+    echo -e "${RED}${ICON_ERROR} Agent guidance budget or routing check failed${NC}\n"
+    exit 1
+fi
+printf '%s\n' "$guidance_output"
+echo -e "${GREEN}${ICON_SUCCESS} Agent guidance check passed${NC}\n"
+
 # The published agent skill names commands and flags for both CLIs; a stale one
 # sends other people's agents into rejected commands. CI fetches the windows
 # branch and sets MOLE_SKILL_AUDIT_REQUIRE_WINDOWS so that side cannot be skipped.

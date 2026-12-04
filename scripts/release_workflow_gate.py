@@ -54,7 +54,9 @@ NON_CODE = re.compile(
 READS = {
     # check.sh: diagnostic placement scans README, CONTRIBUTING, docs/*.md and
     # the issue templates; the incident ledger and skill command audits read
-    # docs/incidents.md, skills/ and the plugin copy.
+    # docs/incidents.md, skills/ and the plugin copy; the guidance budget reads
+    # AGENTS.md, .claude/rules and the .agents links, and the source bans read
+    # every README copy.
     "Check": re.compile(
         r"^README\.md$"
         r"|^CONTRIBUTING\.md$"
@@ -62,6 +64,10 @@ READS = {
         r"|^\.github/ISSUE_TEMPLATE/"
         r"|^skills/"
         r"|^plugins/"
+        r"|^AGENTS\.md$"
+        r"|^README_[^/]*\.md$"
+        r"|^\.claude/rules/"
+        r"|^\.agents/"
     ),
     # tests/scripts.bats reads README, CONTRIBUTING and the release-notes skill,
     # tests/format_on_edit_hook.bats the hook, the .agents links and the

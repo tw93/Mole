@@ -2527,7 +2527,7 @@ EOF
 }
 
 @test "Xcode DerivedData cleanup keeps deleting through a size timeout and stops on a signal" {
-    # Sizing only feeds the freed total (bugs reference, section 15): a timeout
+    # Sizing only feeds the freed total (weekly-audit shell-and-test-pitfalls.md, section 15): a timeout
     # leaves the project eligible and marks the total partial, a signal stops
     # the run before any deletion.
     local isolated_home="$HOME/xcode-derived-timeout"
