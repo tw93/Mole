@@ -319,8 +319,32 @@ func TestLargeFilesViewLayout(t *testing.T) {
 	if !strings.HasPrefix(row, " ▶ ○  1. "+strings.Repeat("█", barWidth)+"  |  📄 ") || !strings.HasSuffix(row, "    4.0 GB") {
 		t.Fatalf("unexpected large-file row %q", row)
 	}
-	if !strings.Contains(view, "↑↓← | Space Select | / Filter | R Refresh | O Open | P Preview | F File | Del Recycle | Esc Back | Q/Ctrl+C Quit") {
-		t.Fatalf("unexpected large-file footer:\n%s", view)
+	for i, line := range strings.Split(view, "\n") {
+		if displayWidth(line) > 85 {
+			t.Fatalf("85-col large-files line %d overflowed: %q", i+1, line)
+		}
+	}
+	m.width = 120
+	if !strings.Contains(stripANSI(m.View()), "↑↓← | Space Select | / Filter | R Refresh | O Open | P Preview | F File | Del Recycle | Esc Back | Q/Ctrl+C Quit") {
+		t.Fatalf("unexpected wide large-file footer:\n%s", stripANSI(m.View()))
+	}
+}
+
+func TestUpdateKeyPagesAndKeepsScrollMargin(t *testing.T) {
+	entries := make([]dirEntry, 20)
+	for i := range entries {
+		entries[i] = dirEntry{Size: 1}
+	}
+	m := model{height: 16, entries: entries, selected: 8}
+	updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyPgDown})
+	m = updated.(model)
+	if m.selected != 13 || m.offset != 6 {
+		t.Fatalf("after Page Down got selected=%d offset=%d, want 13 and 6", m.selected, m.offset)
+	}
+	updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyPgUp})
+	m = updated.(model)
+	if m.selected != 8 || m.offset != 6 {
+		t.Fatalf("after Page Up got selected=%d offset=%d, want 8 and 6", m.selected, m.offset)
 	}
 }
 
