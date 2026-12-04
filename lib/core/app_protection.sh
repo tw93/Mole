@@ -671,10 +671,13 @@ should_protect_path() {
             ;;
         # Browser builds (ms-playwright) and the playwright-go driver
         # (ms-playwright-go) are what Playwright launches, not caches.
+        # Coursier keeps sbt's dependency store (v1) and the JDK that
+        # `cs setup` points JAVA_HOME at (arc; jvm before Coursier 2.1).
         */Library/Caches/ms-playwright* | \
             */Library/Caches/camoufox | */Library/Caches/camoufox/* | \
             */Library/Caches/Cypress | */Library/Caches/Cypress/* | \
             */.cache/puppeteer | */.cache/puppeteer/* | \
+            */Library/Caches/Coursier | */Library/Caches/Coursier/* | \
             */Library/Caches/app.cotypist.Cotypist | */Library/Caches/app.cotypist.Cotypist/* | \
             */Library/Caches/com.displaylink.DisplayLinkUserAgent | */Library/Caches/com.displaylink.DisplayLinkUserAgent/* | \
             */Library/Caches/com.lasersoft-imaging.SilverFast9 | */Library/Caches/com.lasersoft-imaging.SilverFast9/* | \

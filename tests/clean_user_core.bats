@@ -592,6 +592,43 @@ EOF
     rm -rf "$test_home"
 }
 
+@test "clean_user_essentials keeps Coursier's JDK and sbt dependency cache (#2233)" {
+    # cs setup installs a JDK under Coursier/arc and points JAVA_HOME at it,
+    # and sbt 1.3+ resolves dependencies into Coursier/v1. Drive the real
+    # safe_clean_guarded path so should_protect_path decides the batch.
+    local test_home="$HOME/coursier-home"
+    local caches="$test_home/Library/Caches"
+    local java="$caches/Coursier/arc/https/github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13%252B9/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13_9.tar.gz/jdk-21.0.13+9/Contents/Home/bin/java"
+    local jar="$caches/Coursier/v1/https/repo1.maven.org/maven2/org/scala-lang/scala-library/2.13.16/scala-library-2.13.16.jar"
+    mkdir -p "${java%/*}" "${jar%/*}" "$caches/ordinary-app"
+    printf 'java\n' > "$java"
+    printf 'jar\n' > "$jar"
+    printf 'junk\n' > "$caches/ordinary-app/junk"
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" \
+        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=false
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+clean_rc=0
+clean_user_essentials || clean_rc=$?
+printf 'CLEAN_RC=%s\n' "$clean_rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    # The ordinary cache is the positive control: the sweep really ran.
+    [ ! -e "$caches/ordinary-app" ] || { echo "$output"; return 1; }
+    [ -f "$java" ] || { echo "$output"; return 1; }
+    [ -f "$jar" ] || { echo "$output"; return 1; }
+    rm -rf "$test_home"
+}
+
 @test "clean_user_essentials preserves nested and physical Deno roots" {
     local nested_home="$HOME/deno-nested-home"
     local linked_home="$HOME/deno-linked-home"
