@@ -788,6 +788,12 @@ func TestDirectoryBrowseRowFits80Columns(t *testing.T) {
 			t.Errorf("%s row is missing the size unit:\n%s", name, plain)
 		}
 	}
+
+	// The 3-column overflow is taken from the bar, not the 24-column name floor.
+	containers := ansi.Strip(rowContaining(view, "Containers"))
+	if got, want := strings.Count(containers, "█"), 21; got != want {
+		t.Errorf("Containers bar cells = %d, want %d (bar should shrink first):\n%s", got, want, containers)
+	}
 }
 
 func TestCacheSaveLoadRoundTrip(t *testing.T) {

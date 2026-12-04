@@ -315,7 +315,7 @@ func (m model) View() string {
 					}
 					percentStr := formatPercent(percent, entry.Size >= 0 && m.totalSize > 0 && entry.State == scanComplete && m.scanState == scanComplete)
 
-					bar := coloredProgressBar(sizeValue, maxSize, percent)
+					bar := coloredProgressBarWidth(sizeValue, maxSize, percent, calculateBarWidth(m.width))
 
 					sizeColor := sizeColorForPercent(percent)
 					size := sizeColumn(measuredSizeLabel(entry.Size, entry.State))

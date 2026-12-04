@@ -380,19 +380,42 @@ func TestCalculateNameWidth(t *testing.T) {
 		termWidth int
 		want      int
 	}{
-		{80, 21}, // 80 - 59; must shrink below 24 so the size unit fits
-		{83, 24}, // first width that still allows the 24-column name floor
+		{0, 24},  // unset width keeps the historic floor
+		{80, 24}, // bar shrinks first so the name floor can stay
+		{83, 24},
 		{100, 41},
 		{120, 60}, // 120 - 59 = 61, capped at 60
 		{200, 60}, // capped at 60
-		{70, 11},  // narrower than 80: shrink the name rather than overflow
-		{50, 1},   // fixed columns already exceed the terminal
+		{70, 24},  // keep the tail of long names
+		{50, 24},  // still at the floor; the row may overflow
 	}
 
 	for _, tt := range tests {
 		got := calculateNameWidth(tt.termWidth)
 		if got != tt.want {
 			t.Errorf("calculateNameWidth(%d) = %d, want %d", tt.termWidth, got, tt.want)
+		}
+	}
+}
+
+func TestCalculateBarWidth(t *testing.T) {
+	tests := []struct {
+		termWidth int
+		want      int
+	}{
+		{0, 24},  // unset width keeps the default bar
+		{80, 21}, // 80 - 35 - 24: three columns come from the bar
+		{70, 11},
+		{83, 24},
+		{100, 24},
+		{120, 24},
+		{50, 8}, // at the bar minimum; name stays at 24
+	}
+
+	for _, tt := range tests {
+		got := calculateBarWidth(tt.termWidth)
+		if got != tt.want {
+			t.Errorf("calculateBarWidth(%d) = %d, want %d", tt.termWidth, got, tt.want)
 		}
 	}
 }

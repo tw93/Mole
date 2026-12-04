@@ -89,8 +89,15 @@ func formatPercent(percent float64, known bool) string {
 }
 
 func coloredProgressBar(value, maxValue int64, percent float64) string {
+	return coloredProgressBarWidth(value, maxValue, percent, barWidth)
+}
+
+func coloredProgressBarWidth(value, maxValue int64, percent float64, width int) string {
+	if width <= 0 {
+		width = barWidth
+	}
 	if value <= 0 || maxValue <= 0 {
-		return strings.Repeat(" ", barWidth)
+		return strings.Repeat(" ", width)
 	}
 
 	var barColor string
@@ -113,11 +120,11 @@ func coloredProgressBar(value, maxValue int64, percent float64) string {
 	// value * barWidth * 8 overflows int64 at 42.7 PB and wraps negative, which
 	// reaches strings.Repeat with a negative count and panics. float64 carries
 	// far more precision than 192 distinct lengths need.
-	eighths := max(int64(math.Round(float64(value)/float64(maxValue)*float64(barWidth)*8)), 0)
+	eighths := max(int64(math.Round(float64(value)/float64(maxValue)*float64(width)*8)), 0)
 	full := int(eighths / 8)
 	remainder := int(eighths % 8)
-	if full >= barWidth {
-		return barColor + strings.Repeat("█", barWidth) + colorReset
+	if full >= width {
+		return barColor + strings.Repeat("█", width) + colorReset
 	}
 
 	if full == 0 && remainder == 0 {
@@ -127,7 +134,7 @@ func coloredProgressBar(value, maxValue int64, percent float64) string {
 		// the bars above it, which is what the old colored sliver did: stacked
 		// down a long tail it formed a bright vertical rule over the least
 		// significant rows.
-		return colorGray + subCellBlocks[1] + strings.Repeat(" ", barWidth-1) + colorReset
+		return colorGray + subCellBlocks[1] + strings.Repeat(" ", width-1) + colorReset
 	}
 
 	var bar strings.Builder
@@ -138,7 +145,7 @@ func coloredProgressBar(value, maxValue int64, percent float64) string {
 		bar.WriteString(subCellBlocks[remainder])
 		drawn++
 	}
-	bar.WriteString(strings.Repeat(" ", barWidth-drawn))
+	bar.WriteString(strings.Repeat(" ", width-drawn))
 	bar.WriteString(colorReset)
 	return bar.String()
 }
@@ -147,27 +154,48 @@ func coloredProgressBar(value, maxValue int64, percent float64) string {
 // combining accents, halfwidth kana, CJK punctuation and joined emoji.
 func displayWidth(s string) int { return ansi.StringWidth(s) }
 
+// Browse rows spend 59 columns on the prefix, checkbox, two-digit index,
+// default-width bar, percent, activity marker, icon, and size. The bar is 24
+// of those columns; the rest is browseFixedExcludingBar.
+const browseFixedWidth = 59
+const browseFixedExcludingBar = browseFixedWidth - barWidth
+
 // calculateNameWidth computes name column width from terminal width.
 //
-// Browse rows spend 59 columns on the prefix, checkbox, two-digit index, bar,
-// percent, activity marker, icon, and size. The 24-column name floor applies
-// only when those columns still fit; otherwise the name shrinks so an
-// 80-column terminal can show the size unit.
+// The 24-column floor is load-bearing: tests and default models often leave
+// width unset (0), and a 70-column row must still keep a long name's tail.
+// When the terminal is tighter than 59+24, the progress bar shrinks first
+// (see calculateBarWidth) so an 80-column row can show the size unit.
 func calculateNameWidth(termWidth int) int {
-	const fixedWidth = 59
 	const minWidth = 24
 	const maxWidth = 60
-	available := termWidth - fixedWidth
-
+	if termWidth <= 0 {
+		return minWidth
+	}
+	available := termWidth - browseFixedWidth
 	if available < minWidth {
-		// Prefer a shorter name over overflowing the size unit.
-		if available < 1 {
-			return 1
-		}
-		return available
+		return minWidth
 	}
 	if available > maxWidth {
 		return maxWidth
+	}
+	return available
+}
+
+// calculateBarWidth is the browse-row progress bar length. It shrinks before
+// the name so the 24-column name floor still fits in 80 columns. Unset or
+// non-positive widths keep the default bar.
+func calculateBarWidth(termWidth int) int {
+	const minBar = 8
+	if termWidth <= 0 {
+		return barWidth
+	}
+	available := termWidth - browseFixedExcludingBar - calculateNameWidth(termWidth)
+	if available >= barWidth {
+		return barWidth
+	}
+	if available < minBar {
+		return minBar
 	}
 	return available
 }
