@@ -544,3 +544,23 @@ rc=2 ok=false"* ]]
     [ "${lines[0]}" = "cleanable" ]
     [ "${lines[1]}" = "kept" ]
 }
+
+@test "mole_purge_load_roots skips home-root cloud sync folders during auto-discovery" {
+    local d
+    for d in Dropbox OneDrive MEGA Nextcloud "Nutstore Files" pCloudDrive; do
+        mkdir -p "$HOME/$d/repo"
+        : > "$HOME/$d/repo/package.json"
+    done
+    mkdir -p "$HOME/MyWork/repo"
+    : > "$HOME/MyWork/repo/package.json"
+
+    purge_run '
+        mole_purge_load_roots
+        printf "%s\n" "${MOLE_PURGE_ROOTS[@]}"
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"$HOME/MyWork"* ]]
+    for d in Dropbox OneDrive MEGA Nextcloud "Nutstore Files" pCloudDrive; do
+        [[ "$output" != *"$HOME/$d"* ]] || { echo "unexpected sync root: $d"; return 1; }
+    done
+}

@@ -223,3 +223,22 @@ EOF
     [ "$status" -eq 0 ]
     [ "$output" = "ok" ]
 }
+
+@test "mole_is_protected_path blocks Chromium extension stores and Service Worker script/database dirs" {
+    mole_run core '
+        for p in \
+            "$HOME/.config/google-chrome/Default/Service Worker/ScriptCache" \
+            "$HOME/.config/google-chrome/Default/Service Worker/Database/000003.log" \
+            "$HOME/.config/google-chrome/Default/Local Extension Settings/ext1" \
+            "$HOME/.config/google-chrome/Default/Sync Extension Settings" \
+            "$HOME/.config/google-chrome/Default/Managed Extension Settings" \
+            "$HOME/.config/google-chrome/Default/Extension State/x" \
+            "$HOME/.config/google-chrome/Default/Extension Rules" \
+            "$HOME/.config/google-chrome/Default/Extension Scripts"; do
+            mole_is_protected_path "$p" || { echo "unprotected:$p"; exit 1; }
+        done
+        echo ok
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = "ok" ]
+}

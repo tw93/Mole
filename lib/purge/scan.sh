@@ -74,6 +74,21 @@ TABLE
 # go.mod in every module and read-only files).
 readonly MOLE_PURGE_NOT_CONTAINERS=" Desktop Documents Downloads Music Pictures Videos Public Templates go snap "
 
+# Home-root cloud sync folders never enter auto-discovery: deleting artifacts
+# inside them propagates deletions across synced devices and probing can pull
+# online-only files (Mole Mac d34e86182, I-376).
+mole_purge_is_home_sync_folder() {
+    case "$1" in
+        Dropbox | "Dropbox ("*")" | OneDrive | OneDrive* | \
+            "Google Drive" | "Google Drive"* | "My Drive" | \
+            Box | "Box Sync" | MEGA | MEGAsync | Nextcloud | \
+            Nutstore | "Nutstore Files" | "坚果云" | "我的坚果云" | pCloudDrive)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
 mole_purge_default_roots() {
     local d
     for d in www dev Dev Projects projects GitHub github Code code Workspace workspace Repos repos src Development; do
@@ -201,6 +216,7 @@ mole_purge_load_roots() {
             [[ -d "$dir" && ! -L "$dir" ]] || continue
             name="${dir##*/}"
             [[ "$MOLE_PURGE_NOT_CONTAINERS" == *" $name "* ]] && continue
+            mole_purge_is_home_sync_folder "$name" && continue
             mole_purge_target_of "$dir" && continue
             if mole_c timeout 10 find "$dir" -mindepth 1 -maxdepth 2 -name '.*' -prune -o -type f \
                 \( -name package.json -o -name Cargo.toml -o -name go.mod -o -name pyproject.toml \
