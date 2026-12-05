@@ -466,3 +466,41 @@ EOF
         [[ "$output" != *"$home/$name"* ]] || { echo "sync folder admitted: $name in $output"; return 1; }
     done
 }
+
+@test "default purge and project-cache discovery exclude CloudStorage, Mobile Documents, and symlinks into them" {
+    local home="$BATS_TEST_TMPDIR/cloud-default-home"
+    mkdir -p \
+        "$home/Projects/local-app/node_modules" \
+        "$home/Library/CloudStorage/GoogleDrive-user/My Drive/cloud-app/node_modules" \
+        "$home/Library/Mobile Documents/com~apple~CloudDocs/icloud-app/node_modules"
+    touch \
+        "$home/Projects/local-app/package.json" \
+        "$home/Library/CloudStorage/GoogleDrive-user/My Drive/cloud-app/package.json" \
+        "$home/Library/Mobile Documents/com~apple~CloudDocs/icloud-app/package.json"
+    ln -s "$home/Library/CloudStorage/GoogleDrive-user/My Drive" "$home/drive-shortcut"
+    ln -s "$home/Library/Mobile Documents/com~apple~CloudDocs" "$home/icloud-shortcut"
+
+    run env HOME="$home" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
+        source '$PROJECT_ROOT/lib/core/common.sh'
+        source '$PROJECT_ROOT/lib/clean/project.sh'
+        discover_project_dirs
+    "
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"$home/Projects"* ]] || { echo "expected local Projects root: $output"; return 1; }
+    [[ "$output" != *"CloudStorage"* ]] || { echo "CloudStorage admitted in purge discovery: $output"; return 1; }
+    [[ "$output" != *"Mobile Documents"* ]] || { echo "Mobile Documents admitted in purge discovery: $output"; return 1; }
+    [[ "$output" != *"drive-shortcut"* ]] || { echo "CloudStorage symlink admitted in purge discovery: $output"; return 1; }
+    [[ "$output" != *"icloud-shortcut"* ]] || { echo "iCloud symlink admitted in purge discovery: $output"; return 1; }
+
+    run env HOME="$home" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
+        source '$PROJECT_ROOT/lib/core/common.sh'
+        source '$PROJECT_ROOT/lib/clean/caches.sh'
+        discover_project_cache_roots
+    "
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"$home/Projects"* ]] || { echo "expected local Projects root: $output"; return 1; }
+    [[ "$output" != *"CloudStorage"* ]] || { echo "CloudStorage admitted in cache discovery: $output"; return 1; }
+    [[ "$output" != *"Mobile Documents"* ]] || { echo "Mobile Documents admitted in cache discovery: $output"; return 1; }
+    [[ "$output" != *"drive-shortcut"* ]] || { echo "CloudStorage symlink admitted in cache discovery: $output"; return 1; }
+    [[ "$output" != *"icloud-shortcut"* ]] || { echo "iCloud symlink admitted in cache discovery: $output"; return 1; }
+}

@@ -522,8 +522,10 @@ EOF
 }
 
 @test "clean_project_caches skips an unwalkable CloudStorage root before scanning it" {
+    mkdir -p "$HOME/.config/mole"
     mkdir -p "$HOME/Library/CloudStorage/Drive/project/.next/cache"
     mkdir -p "$HOME/Projects/app/.next/cache"
+    printf '%s\n' "$HOME/Library/CloudStorage" "$HOME/Projects" > "$HOME/.config/mole/purge_paths"
     touch "$HOME/Library/CloudStorage/Drive/project/package.json" \
         "$HOME/Library/CloudStorage/Drive/project/.next/cache/cloud.cache" \
         "$HOME/Projects/app/package.json" "$HOME/Projects/app/.next/cache/local.cache"
@@ -561,7 +563,7 @@ EOF
     # Coverage loss is still reported once as a skipped root.
     [[ "$output" == *"skipped 1 slow/incomplete root scan"* ]] || { printf '%s\n' "$output"; return 1; }
 
-    rm -rf "$HOME/Library/CloudStorage" "$HOME/Projects" "$HOME/find-calls" "$HOME/find-stub.sh"
+    rm -rf "$HOME/.config/mole" "$HOME/Library/CloudStorage" "$HOME/Projects" "$HOME/find-calls" "$HOME/find-stub.sh"
 }
 
 @test "clean_project_caches groups pycache directories by project root" {
