@@ -46,7 +46,7 @@ Describe 'Cargo and rustup download copies' {
         Should -Invoke Clear-MoleAppCache -Times 1 -Exactly -ParameterFilter {
             $Path -like '*\.cargo\registry\cache' -and $Processes -contains 'cargo' -and $Processes -contains 'rustc'
         }
-        Should -Invoke Clear-MoleAppCache -Times 1 -Exactly -ParameterFilter { $Path -like '*\.rustup\downloads' -and $Processes -contains 'cargo' }
+        Should -Invoke Clear-MoleAppCache -Times 1 -Exactly -ParameterFilter { $Path -like '*\.rustup\downloads' -and $Processes -contains 'cargo' -and $Processes -contains 'rustup-init' }
         Should -Invoke Clear-MoleAppCache -Times 0 -Exactly -ParameterFilter { $Path -like '*\.cargo\git*' }
         Should -Invoke Clear-DirectoryContents -Times 0 -Exactly
     }

@@ -590,7 +590,10 @@ function Clear-RustCaches {
     }
     $rustupHome = Resolve-MoleRustHome -Variable 'RUSTUP_HOME' -Default "$env:USERPROFILE\.rustup"
     if ($rustupHome) {
-        Clear-MoleAppCache -Path "$rustupHome\downloads" -Description "Rustup downloads" -Processes $rustTooling
+        # The first install runs as rustup-init, and every proxy installs the
+        # toolchain a rust-toolchain.toml names before running it.
+        $rustupWriters = $rustTooling + @('rustup-init', 'rustfmt', 'cargo-clippy')
+        Clear-MoleAppCache -Path "$rustupHome\downloads" -Description "Rustup downloads" -Processes $rustupWriters
     }
 }
 
