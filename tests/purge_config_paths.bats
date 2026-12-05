@@ -445,3 +445,24 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ -z "$output" ]] || { echo "expected empty output, got: $output"; return 1; }
 }
+
+@test "discover_project_cache_roots skips home-root sync folders and links into them" {
+    local home="$BATS_TEST_TMPDIR/sync-home"
+    local name
+    for name in Dropbox OneDrive "Google Drive" "坚果云" work; do
+        mkdir -p "$home/$name/app"
+        touch "$home/$name/app/package.json"
+    done
+    ln -s "$home/Dropbox" "$home/linked"
+
+    run env HOME="$home" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
+        source '$PROJECT_ROOT/lib/core/common.sh'
+        source '$PROJECT_ROOT/lib/clean/caches.sh'
+        discover_project_cache_roots
+    "
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"$home/work"* ]] || { echo "ordinary project folder missing: $output"; return 1; }
+    for name in Dropbox OneDrive "Google Drive" "坚果云" linked; do
+        [[ "$output" != *"$home/$name"* ]] || { echo "sync folder admitted: $name in $output"; return 1; }
+    done
+}

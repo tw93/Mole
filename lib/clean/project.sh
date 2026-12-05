@@ -36,54 +36,6 @@ PURGE_CATEGORY_SIZE_UNKNOWN_FLAGS_ARRAY=()
 readonly MONOREPO_INDICATORS=("${MOLE_PURGE_MONOREPO_INDICATORS[@]}")
 readonly PROJECT_INDICATORS=("${MOLE_PURGE_PROJECT_INDICATORS[@]}")
 
-# Home-root sync client folders. Searching them for build artifacts would
-# delete files across synced devices or hydrate online-only placeholders.
-_purge_is_home_sync_folder_name() {
-    local lowered=""
-    mole_ascii_lowercase lowered "$1"
-    case "$lowered" in
-        dropbox | "dropbox ("*")" | onedrive | onedrive* | \
-            "google drive" | "google drive"* | "my drive" | \
-            box | "box sync" | mega | megasync | \
-            nutstore | "nutstore files" | nextcloud | pclouddrive)
-            return 0
-            ;;
-    esac
-    case "$1" in
-        "坚果云" | "我的坚果云") return 0 ;;
-    esac
-    return 1
-}
-
-_purge_path_in_home_sync_folder() {
-    local path="${1%/}"
-    local home_root="${HOME%/}"
-    local physical_home=""
-    if [[ -d "$home_root" ]]; then
-        physical_home=$(cd -P "$home_root" 2> /dev/null && pwd -P) || physical_home=""
-    fi
-    local candidate=""
-    local physical_path=""
-    if [[ -d "$path" ]]; then
-        physical_path=$(cd -P "$path" 2> /dev/null && pwd -P) || physical_path=""
-    fi
-    local root rel top
-    for candidate in "$path" "$physical_path"; do
-        [[ -n "$candidate" ]] || continue
-        for root in "$home_root" "$physical_home"; do
-            [[ -n "$root" ]] || continue
-            case "$candidate" in
-                "$root"/?*)
-                    rel="${candidate#"$root"/}"
-                    top="${rel%%/*}"
-                    _purge_is_home_sync_folder_name "$top" && return 0
-                    ;;
-            esac
-        done
-    done
-    return 1
-}
-
 # Check if a directory contains projects (directly or in subdirectories).
 is_project_container() {
     local dir="$1"
@@ -100,8 +52,8 @@ is_project_container() {
     [[ "$basename" == "Music" ]] && return 1
     [[ "$basename" == "Pictures" ]] && return 1
     [[ "$basename" == "Public" ]] && return 1
-    _purge_is_home_sync_folder_name "$basename" && return 1
-    _purge_path_in_home_sync_folder "$dir" && return 1
+    mole_is_home_sync_folder_name "$basename" && return 1
+    mole_path_in_home_sync_folder "$dir" && return 1
 
     # A purge target is an artifact, never a container. A stray ~/node_modules
     # is otherwise globbed as one: every npm package ships package.json, the

@@ -906,6 +906,55 @@ mole_ascii_lowercase() {
     printf -v "$1" '%s' "$_lowercase_value"
 }
 
+# Home-root sync client folders. Searching them for build artifacts or
+# project caches would delete files across synced devices or hydrate
+# online-only placeholders; purge and clean both skip them.
+mole_is_home_sync_folder_name() {
+    local lowered=""
+    mole_ascii_lowercase lowered "$1"
+    case "$lowered" in
+        dropbox | "dropbox ("*")" | onedrive | onedrive* | \
+            "google drive" | "google drive"* | "my drive" | \
+            box | "box sync" | mega | megasync | \
+            nutstore | "nutstore files" | nextcloud | pclouddrive)
+            return 0
+            ;;
+    esac
+    case "$1" in
+        "坚果云" | "我的坚果云") return 0 ;;
+    esac
+    return 1
+}
+
+mole_path_in_home_sync_folder() {
+    local path="${1%/}"
+    local home_root="${HOME%/}"
+    local physical_home=""
+    if [[ -d "$home_root" ]]; then
+        physical_home=$(cd -P "$home_root" 2> /dev/null && pwd -P) || physical_home=""
+    fi
+    local candidate=""
+    local physical_path=""
+    if [[ -d "$path" ]]; then
+        physical_path=$(cd -P "$path" 2> /dev/null && pwd -P) || physical_path=""
+    fi
+    local root rel top
+    for candidate in "$path" "$physical_path"; do
+        [[ -n "$candidate" ]] || continue
+        for root in "$home_root" "$physical_home"; do
+            [[ -n "$root" ]] || continue
+            case "$candidate" in
+                "$root"/?*)
+                    rel="${candidate#"$root"/}"
+                    top="${rel%%/*}"
+                    mole_is_home_sync_folder_name "$top" && return 0
+                    ;;
+            esac
+        done
+    done
+    return 1
+}
+
 # Escape operation records and deletion-log fields at their write boundaries.
 # Control bytes must never create audit records or terminal controls, so each
 # one is written as \n, \r, \t or \xHH. Backslashes stay literal: a name with
