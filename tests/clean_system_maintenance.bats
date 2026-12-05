@@ -631,6 +631,14 @@ EOF3
 }
 
 @test "clean_time_machine_failed_backups exits when tmutil has no destinations" {
+    # run_with_timeout execs tmutil as a binary, which never sees a shell
+    # function mock, so the double has to be on PATH; a function here let the
+    # host's tmutil answer, and a Mac with a Time Machine destination failed.
+    local calls="$BATS_TEST_TMPDIR/tmutil.calls"
+    mole_test_fake_command tmutil "echo \"\$*\" >> '$calls'
+[[ \"\$1\" == destinationinfo ]] && echo 'No destinations configured'
+exit 0"
+
     run /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -638,14 +646,6 @@ source "$PROJECT_ROOT/lib/clean/system.sh"
 
 defaults() { echo "1"; }
 
-
-tmutil() {
-    if [[ "$1" == "destinationinfo" ]]; then
-        echo "No destinations configured"
-        return 0
-    fi
-    return 0
-}
 pgrep() { return 1; }
 find() { return 0; }
 
@@ -656,6 +656,8 @@ EOF
     # The no-destinations path is silent now (debug-only); an idle Time
     # Machine section collapses instead of printing a reassurance row.
     [ -z "$output" ]
+    # A failing tmutil also returns silently, so prove the double answered.
+    grep -qFx "destinationinfo" "$calls"
 }
 
 @test "clean_local_snapshots reports snapshot count" {

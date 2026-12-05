@@ -65,7 +65,7 @@ export -f mole_source_installer
 # defines a shell function (functions win over PATH) or puts its own stub
 # directory earlier on PATH. Production code that calls an absolute path such
 # as /usr/bin/sudo bypasses these stubs by design.
-MOLE_TEST_UNSTUBBED_COMMANDS=(sudo osascript launchctl mdfind brew xcrun docker micromamba)
+MOLE_TEST_UNSTUBBED_COMMANDS=(sudo osascript launchctl mdfind brew xcrun docker micromamba tmutil)
 
 # `micromamba shell init` exports where the binary and its root live. Mole
 # reads MAMBA_EXE to find micromamba, and micromamba honors the root, so a
