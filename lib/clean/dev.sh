@@ -3703,7 +3703,7 @@ clean_dev_mobile() {
                         note_activity
                     fi
                 fi # Close if ((unavailable_before == 0))
-            fi # End of simctl_available check
+            fi     # End of simctl_available check
             # The review reads the same service the listing above just failed
             # to reach; two more bounded waits would not warm it any faster.
             if [[ "$simctl_available" == "true" ]]; then
