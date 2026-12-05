@@ -1581,3 +1581,33 @@ yay build cache"
     [ "$status" -eq 0 ]
     [[ "$output" == *"code"* && "$output" == *"cursor"* && "$output" == *"zed"* && "$output" == *"cmd:tsserver"* ]]
 }
+
+@test "XDG, CARGO_HOME, and COREPACK_HOME reject pipe/newline injection and symlinks" {
+    mkdir -p "$HOME/real-cargo/registry/index" "$HOME/real-corepack/v1"
+    ln -s "$HOME/real-cargo" "$HOME/link-cargo"
+    ln -s "$HOME/real-corepack" "$HOME/link-corepack"
+
+    XDG_CACHE_HOME="$HOME/x|injected|root" mole_run clean 'echo "$MOLE_CACHE_HOME"'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$HOME/.cache" ]
+
+    XDG_CACHE_HOME="$HOME/x"$'\n'"Apps|Fake|$HOME/Documents|" mole_run clean '
+        mole_clean_rules | grep -F "Fake" || echo clean
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = "clean" ]
+
+    CARGO_HOME="$HOME/link-cargo" COREPACK_HOME="$HOME/link-corepack" mole_run clean '
+        mole_developer_rules | grep -E "Cargo download cache|Corepack cache"
+    '
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"|$HOME/.cargo/registry/cache|"* ]]
+    [[ "$output" == *"|$HOME/.cache/node/corepack|"* ]]
+
+    CARGO_HOME="$HOME/a|b" COREPACK_HOME="$HOME/c|d" mole_run clean '
+        mole_developer_rules | grep -E "Cargo download cache|Corepack cache"
+    '
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"|$HOME/.cargo/registry/cache|"* ]]
+    [[ "$output" == *"|$HOME/.cache/node/corepack|"* ]]
+}

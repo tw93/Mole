@@ -1,6 +1,10 @@
 package units
 
-import "testing"
+import (
+	"math"
+	"strings"
+	"testing"
+)
 
 func TestBytesSI(t *testing.T) {
 	tests := []struct {
@@ -151,4 +155,60 @@ func TestBytesBinCompact(t *testing.T) {
 			}
 		})
 	}
+}
+
+func FuzzBytesSI(f *testing.F) {
+	for _, seed := range []int64{
+		math.MinInt64, -1, 0, 1, 999, 1000, 999949, 999950, 999999,
+		1000000, 999950000, 999999999999, math.MaxInt64 - 1, math.MaxInt64,
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, n int64) {
+		got := BytesSI(n)
+		if got == "" {
+			t.Fatalf("BytesSI(%d) returned empty string", n)
+		}
+		if n < 0 && got != "0 B" {
+			t.Fatalf("BytesSI(%d) = %q, want 0 B", n, got)
+		}
+		if strings.HasPrefix(got, "1000.0 ") {
+			t.Fatalf("BytesSI(%d) = %q failed to step up unit", n, got)
+		}
+		if !strings.HasSuffix(got, "B") {
+			t.Fatalf("BytesSI(%d) = %q missing B suffix", n, got)
+		}
+	})
+}
+
+func FuzzBytesBin(f *testing.F) {
+	for _, seed := range []uint64{
+		0, 1, 1023, 1024, 1048063, 1048064, 1048524, (1 << 20) - 1, 1 << 20,
+		(1 << 30) - 1, 1 << 30, (1 << 40) - 1, 1 << 40, math.MaxUint64,
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, v uint64) {
+		bin := BytesBin(v)
+		short := BytesBinShort(v)
+		compact := BytesBinCompact(v)
+		if bin == "" || short == "" || compact == "" {
+			t.Fatalf("empty formatting for %d: %q %q %q", v, bin, short, compact)
+		}
+		if !strings.HasSuffix(bin, " B") && !strings.HasSuffix(bin, "B") {
+			t.Fatalf("BytesBin(%d) = %q missing B suffix", v, bin)
+		}
+		if v < 1<<40 {
+			for _, bad := range []string{"1024K", "1024M", "1024G"} {
+				if short == bad {
+					t.Fatalf("BytesBinShort(%d) = %q failed to step up", v, short)
+				}
+			}
+			for _, bad := range []string{"1024.0K", "1024.0M", "1024.0G"} {
+				if compact == bad {
+					t.Fatalf("BytesBinCompact(%d) = %q failed to step up", v, compact)
+				}
+			}
+		}
+	})
 }

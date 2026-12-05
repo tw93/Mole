@@ -3,6 +3,7 @@
 package xdgtrash
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -161,4 +162,39 @@ func TestStrayTrashItemDoesNotBlockItsName(t *testing.T) {
 	if res.TrashFile != filepath.Join(files, "note.2") {
 		t.Fatalf("trash file = %s, want note.2", res.TrashFile)
 	}
+}
+
+func FuzzEncodePath(f *testing.F) {
+	for _, seed := range []string{
+		"",
+		"/",
+		"/home/user/plain.txt",
+		"/home/user/my file [1].txt",
+		"/home/user/中文/测试.png",
+		"/home/user/a%25b%0A\n\r\x00",
+		"relative/with spaces & % + =",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		got := EncodePath(in)
+		for i := 0; i < len(got); i++ {
+			c := got[i]
+			if c == '\n' || c == '\r' || c == 0 {
+				t.Fatalf("EncodePath(%q) emitted raw control byte %#x in %q", in, c, got)
+			}
+			if c == '%' {
+				if i+2 >= len(got) {
+					t.Fatalf("EncodePath(%q) emitted truncated percent escape in %q", in, got)
+				}
+			}
+		}
+		decoded, err := url.PathUnescape(got)
+		if err != nil {
+			t.Fatalf("EncodePath(%q) = %q failed PathUnescape: %v", in, got, err)
+		}
+		if decoded != in {
+			t.Fatalf("EncodePath(%q) round-trip mismatch: got %q", in, decoded)
+		}
+	})
 }
