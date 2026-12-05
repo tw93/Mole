@@ -5584,7 +5584,7 @@ func TestDirectoryViewShowsHintsOnMediumWidth(t *testing.T) {
 		if !strings.Contains(out, ">1yr") {
 			t.Fatalf("width=%d missing unused hint >1yr:\n%s", width, out)
 		}
-		for _, line := range strings.Split(out, "\n") {
+		for line := range strings.SplitSeq(out, "\n") {
 			if w := displayWidth(line); w > width {
 				t.Fatalf("width=%d line exceeds width (%d > %d): %q", width, w, width, line)
 			}
