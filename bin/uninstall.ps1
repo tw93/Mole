@@ -43,7 +43,8 @@ $script:CacheDir = "$env:USERPROFILE\.cache\mole"
 # v5: sparse Store packages a desktop app registers are no longer listed.
 # v6: preserve registered identities independently of content retention; protect Game Bar.
 # v7: require readable manifest evidence before listing a Store package.
-$script:AppCacheFile = "$script:CacheDir\app_scan_cache_v7.json"
+# v8: stamp a registry-subkey fingerprint so newly installed or removed apps invalidate the cache.
+$script:AppCacheFile = "$script:CacheDir\app_scan_cache_v8.json"
 $script:CacheTTLHours = 24
 
 # A vendor EstimatedSize above this is measured against the install folder (#1717).
@@ -914,6 +915,44 @@ function Get-AppxInstallSizeKB {
     catch { return $null }
 }
 
+function Get-UninstallInventoryFingerprint {
+    try {
+        $lines = New-Object 'System.Collections.Generic.List[string]'
+        $specs = @(
+            @([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'),
+            @([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry32, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'),
+            @([Microsoft.Win32.RegistryHive]::CurrentUser,  [Microsoft.Win32.RegistryView]::Registry64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'),
+            @([Microsoft.Win32.RegistryHive]::CurrentUser,  [Microsoft.Win32.RegistryView]::Registry32, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'),
+            @([Microsoft.Win32.RegistryHive]::CurrentUser,  [Microsoft.Win32.RegistryView]::Default,    'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages')
+        )
+        foreach ($spec in $specs) {
+            $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey($spec[0], $spec[1])
+            try {
+                $subKey = $baseKey.OpenSubKey($spec[2], $false)
+                if ($null -ne $subKey) {
+                    try {
+                        $names = $subKey.GetSubKeyNames()
+                        [Array]::Sort($names, [StringComparer]::OrdinalIgnoreCase)
+                        $lines.Add("$($spec[0])|$($spec[1])|$($spec[2]):" + ($names -join "`n"))
+                    }
+                    finally { $subKey.Dispose() }
+                }
+            }
+            finally { $baseKey.Dispose() }
+        }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            $bytes = [Text.Encoding]::UTF8.GetBytes(($lines -join "`n---`n"))
+            return ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
+        }
+        finally { $sha.Dispose() }
+    }
+    catch {
+        Write-Debug "Could not fingerprint uninstall registry: $($_.Exception.Message)"
+        return $null
+    }
+}
+
 function Get-InstalledApplications {
     <#
     .SYNOPSIS
@@ -921,8 +960,10 @@ function Get-InstalledApplications {
     #>
     param([switch]$ForceRescan, [switch]$Quiet)
 
-    # Check cache
-    if (-not $ForceRescan -and (Test-Path $script:AppCacheFile)) {
+    # Check cache only when the registry-subkey fingerprint matches, so newly
+    # installed or removed apps never hide behind a stale TTL window.
+    $fingerprint = Get-UninstallInventoryFingerprint
+    if (-not $ForceRescan -and $fingerprint -and (Test-Path $script:AppCacheFile)) {
         $cacheInfo = Get-Item $script:AppCacheFile
         $cacheAge = (Get-Date) - $cacheInfo.LastWriteTime
 
@@ -931,7 +972,12 @@ function Get-InstalledApplications {
             Write-Debug "Loading from cache..."
             try {
                 $cached = [System.IO.File]::ReadAllText($script:AppCacheFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-                return $cached
+                if ($null -ne $cached -and $cached.PSObject.Properties['Fingerprint'] -and
+                    ([string]$cached.Fingerprint) -eq $fingerprint -and
+                    $cached.PSObject.Properties['Apps']) {
+                    return @($cached.Apps)
+                }
+                Write-Debug "App scan cache fingerprint changed, rescanning..."
             }
             catch {
                 Write-Debug "Cache read failed, rescanning..."
@@ -1050,7 +1096,13 @@ function Get-InstalledApplications {
         }
         # UTF-8 explicitly: Set-Content in Windows PowerShell 5.1 writes the ANSI
         # code page, which cannot hold most non-ASCII app names.
-        [System.IO.File]::WriteAllText($script:AppCacheFile, [string]($apps | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding $false))
+        if ($fingerprint) {
+            $payload = [ordered]@{
+                Fingerprint = $fingerprint
+                Apps        = @($apps)
+            }
+            [System.IO.File]::WriteAllText($script:AppCacheFile, [string]($payload | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding $false))
+        }
     }
     catch {
         Write-Debug "App scan cache not written: $($_.Exception.Message)"
