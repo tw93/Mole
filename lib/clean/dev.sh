@@ -1529,7 +1529,7 @@ _mole_validate_custom_tool_root() {
     fi
 
     local lower_home="" lower_phys_home=""
-    mole_ascii_lowercase lower_home "${HOME%/}"
+    _mole_lower_home lower_home
     if [[ -d "$HOME" ]]; then
         local phys_home=""
         phys_home=$(cd -P "$HOME" 2> /dev/null && pwd -P) || phys_home=""
@@ -1562,6 +1562,14 @@ _mole_validate_custom_tool_root() {
                     "$home_root"/.local/bin | "$home_root"/.cache | \
                     "$home_root"/.claude | "$home_root"/.codex)
                     return 1
+                    ;;
+            esac
+            # A direct child of ~/Library (Application Support, Caches,
+            # Containers, Preferences...) is shared by every app, never one
+            # tool's own cache or home.
+            case "$lower_candidate" in
+                "$home_root"/library/?*)
+                    [[ "${lower_candidate#"$home_root"/library/}" == */* ]] || return 1
                     ;;
             esac
         done

@@ -339,6 +339,33 @@ holds_compiled_model_cache() {
     return 1
 }
 
+# Lowercased HOME with redundant `//` and `/./` folded the way paths are
+# before they are compared, so a HOME spelled `/Users/x//` still anchors every
+# home-relative arm. Memoized on the HOME value: should_protect_path runs once
+# per candidate in hot loops, and this keeps it fork-free.
+_MOLE_LOWER_HOME_KEY=""
+_MOLE_LOWER_HOME_VALUE=""
+_MOLE_LOWER_HOME_SET=false
+_mole_lower_home() {
+    if [[ "$_MOLE_LOWER_HOME_SET" != true || "$_MOLE_LOWER_HOME_KEY" != "${HOME:-}" ]]; then
+        local _home="${HOME:-}" _slash="/" _double_slash="//"
+        while [[ "$_home" == *"$_double_slash"* ]]; do
+            _home="${_home//$_double_slash/$_slash}"
+        done
+        while [[ "$_home" == *"/./"* ]]; do
+            _home="${_home//\/\.\//$_slash}"
+        done
+        while [[ "$_home" == */. ]]; do
+            _home="${_home%/.}"
+        done
+        _home="${_home%/}"
+        mole_ascii_lowercase _MOLE_LOWER_HOME_VALUE "$_home"
+        _MOLE_LOWER_HOME_KEY="${HOME:-}"
+        _MOLE_LOWER_HOME_SET=true
+    fi
+    printf -v "$1" '%s' "$_MOLE_LOWER_HOME_VALUE"
+}
+
 # Shared XDG and user-local roots contain state owned by many unrelated tools.
 # App display names such as "Local", "Config", or "Cache" can spell these
 # roots with different casing, which still resolves to the same directory on a
@@ -347,7 +374,7 @@ holds_compiled_model_cache() {
 _mole_is_shared_home_state_root() {
     local lower_path="" lower_home=""
     mole_ascii_lowercase lower_path "${1%/}"
-    mole_ascii_lowercase lower_home "${HOME%/}"
+    _mole_lower_home lower_home
     case "$lower_path" in
         "$lower_home"/.cache | \
             "$lower_home"/.config | \
@@ -372,7 +399,7 @@ _mole_is_shared_home_state_root() {
 _mole_is_steam_library_path() {
     local lower_path="" lower_home=""
     mole_ascii_lowercase lower_path "${1%/}"
-    mole_ascii_lowercase lower_home "${HOME%/}"
+    _mole_lower_home lower_home
     case "$lower_path" in
         "$lower_home/library/application support/steam" | \
             "$lower_home/library/application support/steam/"*)
@@ -433,7 +460,7 @@ should_protect_path() {
     local lower_path="" lower_home=""
     mole_ascii_lowercase lower_path "${norm_path%/}"
     [[ -n "$lower_path" ]] || lower_path="/"
-    mole_ascii_lowercase lower_home "${HOME%/}"
+    _mole_lower_home lower_home
 
     # Credential stores never belong in any automated cleanup or uninstall sweep.
     case "$lower_path" in

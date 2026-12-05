@@ -4433,6 +4433,13 @@ EOF
 }
 
 @test "path protection property matrix rejects case, slash, dot, and credential mutations" {
+    # validate_path_for_deletion admits temp roots before its protection
+    # checks, so the HOME targets prove nothing from a checkout under them.
+    case "$HOME" in
+        /tmp/* | /private/tmp/* | /var/tmp/* | /private/var/tmp/* | /var/folders/* | /private/var/folders/*)
+            skip "HOME is under a temp root that validate_path_for_deletion admits"
+            ;;
+    esac
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -4538,6 +4545,9 @@ poisoned_roots=(
     "$HOME/Documents"
     "$HOME/Desktop"
     "$HOME/Library"
+    "$HOME/Library/Application Support"
+    "$HOME/Library/Caches"
+    "$HOME/Library/Containers"
     "$HOME/.ssh"
     "$HOME/.aws"
     "$HOME/.claude"
@@ -4568,6 +4578,49 @@ done
 # Relocated COREPACK_HOME without Corepack structural markers must be skipped
 # when the corepack binary is absent.
 COREPACK_HOME="$HOME/custom-unmarked" clean_corepack_cache
+EOF
+
+    [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
+}
+
+@test "custom tool root validator still accepts real relocated tool homes" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+safe_clean() { echo "CLEAN:$2|$1"; }
+
+mkdir -p "$HOME/.local/share/cargo" "$HOME/Library/Caches/mise" "$HOME/.local/share/corepack-home/v1"
+for good in "$HOME/.local/share/cargo" "$HOME/Library/Caches/mise" "$HOME/.local/share/corepack-home"; do
+    got=$(_mole_validate_custom_tool_root "$good") || { echo "REJECTED: $good"; exit 1; }
+    [[ "$got" == "$good" ]] || { echo "REWROTE: $good -> $got"; exit 1; }
+done
+[[ "$(resolve_tool_home "$HOME/.local/share/cargo" "$HOME/.cargo")" == "$HOME/.local/share/cargo" ]] ||
+    { echo "resolve_tool_home dropped a valid CARGO_HOME"; exit 1; }
+MISE_CACHE_DIR="$HOME/Library/Caches/mise" clean_dev_mise
+COREPACK_HOME="$HOME/.local/share/corepack-home" clean_corepack_cache
+EOF
+
+    [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"CLEAN:mise cache|$HOME/Library/Caches/mise/*"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"CLEAN:Corepack cache|$HOME/.local/share/corepack-home/v1"* ]] || { echo "$output"; return 1; }
+}
+
+@test "home-relative protection holds when HOME is spelled with redundant slashes" {
+    run env HOME="$HOME//" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+real_home="${HOME%%/}"
+real_home="${real_home%/}"
+for target in "$real_home/.config" "$real_home/.local/share" "$real_home/Library/Application Support/Steam"; do
+    MOLE_UNINSTALL_MODE=1 should_protect_path "$target" || { echo "UNPROTECTED: $target with HOME=$HOME"; exit 1; }
+done
+if _mole_validate_custom_tool_root "$real_home/Downloads" > /dev/null 2>&1; then
+    echo "validator accepted Downloads with HOME=$HOME"; exit 1
+fi
 EOF
 
     [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
