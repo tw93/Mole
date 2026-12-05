@@ -1492,6 +1492,7 @@ SH
 
 @test "load_whitelist migrates legacy ms-playwright wildcard entry to directory path" {
     mkdir -p "$HOME/.config/mole"
+    # shellcheck disable=SC2088
     printf '%s\n' '~/Library/Caches/ms-playwright*' > "$WHITELIST_PATH"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
