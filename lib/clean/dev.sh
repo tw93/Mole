@@ -4847,6 +4847,150 @@ clean_dev_automation_browsers() {
     return 0
 }
 
+# Dev servers and emulators left running after the agent or terminal that
+# started them went away. Report only: unlike an automation-profile browser,
+# a `python -m http.server` or `tilt up` may have been detached on purpose,
+# so Mole names the process (pid, memory, folder) and never signals it.
+#
+# A row needs three facts, never age alone:
+#   1. ppid 1 and the current user's uid: the launching shell or agent is gone;
+#   2. a known dev-server or emulator command line (the awk table below);
+#   3. a working directory that no longer exists (missing path, or a new
+#      folder at that path with another inode), or one inside an agent
+#      worktree container or a temp folder, or a `go run` binary that lives
+#      in a go-build temp folder.
+# A server run from an ordinary project folder is never reported. The
+# one-hour floor keeps the scan off a process mid-handoff between parents.
+# adb's fork-server is ppid 1 for its whole normal life, so it is not a target.
+#
+# stdin: ps -Ao pid=,ppid=,uid=,etime=,rss=,command= -ww
+# stdout: pid|rss_kb|etime|label|command
+_orphan_dev_server_records() {
+    local uid="$1"
+    awk -v uid="$uid" '
+        NF < 6 { next }
+        $1 !~ /^[0-9]+$/ || $2 != 1 || $3 != uid { next }
+        $4 !~ /-/ && $4 !~ /^[0-9]+:[0-9][0-9]:[0-9][0-9]$/ { next }
+        {
+            command = $6
+            for (i = 7; i <= NF; i++) command = command " " $i
+            label = ""
+            if (command ~ /\/go-build[0-9]+\/.*\/exe\//) label = "go run"
+            else if (command ~ /(^|[ \/])vite(\.js)?( |$)/) label = "vite"
+            else if (command ~ /(^|[ \/])next(\.js)? (dev|start)( |$)|next-server/) label = "next"
+            else if (command ~ /(^|[ \/])(webpack(-dev-server)?|storybook|nodemon|astro|nuxt|nuxi) /) label = "node dev server"
+            else if (command ~ /python[0-9.]* +(-[A-Za-z]+ +)*-m +http\.server/) label = "http.server"
+            else if (command ~ /(^|[ \/])(uvicorn|gunicorn) |manage\.py runserver|flask run/) label = "python dev server"
+            else if (command ~ /(^|\/)tilt up( |$)/) label = "tilt up"
+            else if (command ~ /qemu-system-[A-Za-z0-9_]+ .*-no-window|(^|\/)emulator[0-9]* .*-no-window/) label = "headless emulator"
+            if (label == "") next
+            print $1 "|" $5 "|" $4 "|" label "|" command
+        }'
+}
+
+# stdin: lsof -Fpin output for cwd descriptors. stdout: pid|inode|path
+_orphan_dev_server_cwds() {
+    awk '
+        /^p/ { pid = substr($0, 2); inode = ""; next }
+        /^i/ { inode = substr($0, 2); next }
+        /^n/ && pid != "" { print pid "|" inode "|" substr($0, 2) }'
+}
+
+# Prints why a cwd counts as abandoned, or nothing when it does not.
+_orphan_dev_server_cwd_reason() {
+    local cwd="$1" inode="$2" command="$3"
+    if [[ ! -d "$cwd" ]]; then
+        echo "folder deleted"
+        return 0
+    fi
+    local current_inode=""
+    current_inode=$("$STAT_BSD" -f %i "$cwd" 2> /dev/null) || current_inode=""
+    if [[ -n "$inode" && -n "$current_inode" && "$inode" != "$current_inode" ]]; then
+        echo "folder deleted"
+        return 0
+    fi
+    case "$cwd/" in
+        "$HOME"/.t3/worktrees/* | "$HOME"/.codex/worktrees/* | */.claude/worktrees/*)
+            echo "agent worktree"
+            return 0
+            ;;
+        /private/tmp/* | /tmp/* | /private/var/folders/* | /var/folders/*)
+            echo "temp folder"
+            return 0
+            ;;
+    esac
+    if [[ "$command" =~ /go-build[0-9]+/ ]]; then
+        echo "temp build"
+        return 0
+    fi
+    return 1
+}
+
+report_orphan_dev_servers() {
+    local process_rows="" ps_rc=0
+    process_rows=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        ps -Ao pid=,ppid=,uid=,etime=,rss=,command= -ww 2> /dev/null) || ps_rc=$?
+    if mole_rc_timeout_or_signal "$ps_rc"; then
+        return "$ps_rc"
+    fi
+    [[ $ps_rc -eq 0 && -n "$process_rows" ]] || return 0
+
+    local uid
+    uid=$(id -u)
+    local -a records=()
+    local record pid_list=""
+    while IFS= read -r record; do
+        [[ -n "$record" ]] || continue
+        records+=("$record")
+        pid_list+="${pid_list:+,}${record%%|*}"
+    done < <(printf '%s\n' "$process_rows" | _orphan_dev_server_records "$uid" | sort -n)
+    [[ ${#records[@]} -gt 0 ]] || return 0
+
+    # One lsof call for every candidate. lsof exits 1 when one of the PIDs
+    # exited meanwhile, so its status is not trusted, only its records: a
+    # process with no cwd record is unknown and stays unreported.
+    local cwd_rows="" lsof_rc=0
+    cwd_rows=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        lsof -a -d cwd -p "$pid_list" -Fpin 2> /dev/null) || lsof_rc=$?
+    if mole_rc_timeout_or_signal "$lsof_rc"; then
+        return "$lsof_rc"
+    fi
+    [[ -n "$cwd_rows" ]] || return 0
+
+    local reported=0
+    local rest pid rss_kb etime label command cwd_row cwd inode reason age
+    for record in "${records[@]}"; do
+        pid="${record%%|*}"
+        rest="${record#*|}"
+        rss_kb="${rest%%|*}"
+        rest="${rest#*|}"
+        etime="${rest%%|*}"
+        rest="${rest#*|}"
+        label="${rest%%|*}"
+        command="${rest#*|}"
+        cwd_row=$(printf '%s\n' "$cwd_rows" | _orphan_dev_server_cwds | awk -F'|' -v p="$pid" '$1 == p { print; exit }')
+        [[ -n "$cwd_row" ]] || continue
+        inode="${cwd_row#*|}"
+        cwd="${inode#*|}"
+        inode="${inode%%|*}"
+        reason=$(_orphan_dev_server_cwd_reason "$cwd" "$inode" "$command") || continue
+        # ps etime: dd-hh:mm:ss or hh:mm:ss; show the largest unit only.
+        if [[ "$etime" == *-* ]]; then
+            age="$((10#${etime%%-*}))d"
+        else
+            age="$((10#${etime%%:*}))h"
+        fi
+        [[ "$rss_kb" =~ ^[0-9]+$ ]] || rss_kb=0
+        stop_section_spinner 2> /dev/null || true
+        mole_review_row "Orphaned ${label}" "$cwd" \
+            "$(bytes_to_human "$((rss_kb * 1024))")" \
+            "pid ${pid} · ${age} · ${reason}"
+        reported=$((reported + 1))
+    done
+    [[ $reported -gt 0 ]] && note_activity
+    return 0
+}
+
 clean_dev_ai_agents() {
     local keep_previous="${MOLE_AI_AGENTS_KEEP:-1}"
     [[ "$keep_previous" =~ ^[0-9]+$ ]] || keep_previous=1
@@ -7133,6 +7277,7 @@ clean_developer_tools() {
     _run_developer_cleanup_step clean_dev_jetbrains_logs || return $?
     _run_developer_cleanup_step --strict clean_dev_ai_agents || return $?
     _run_developer_cleanup_step clean_dev_automation_browsers || return $?
+    _run_developer_cleanup_step report_orphan_dev_servers || return $?
     _run_developer_cleanup_step clean_dev_other_langs || return $?
     _run_developer_cleanup_step clean_dev_cicd || return $?
     _run_developer_cleanup_step clean_dev_database || return $?
