@@ -148,6 +148,18 @@ Describe 'Application cache boundaries' {
         Test-Path -LiteralPath $cache | Should -BeTrue
     }
 
+    It 'Does not clean Feishu global profile cache leaves twice in dry-run' {
+        $globalCache = New-CacheFile (Join-Path $env:APPDATA 'LarkShell\aha\users\global\profile_global\Cache\entry')
+        $script:SeenGlobalCache = 0
+        Mock Clear-DirectoryContents {
+            if ($Path -like '*\LarkShell\aha\users\global\profile_global\Cache') { $script:SeenGlobalCache++ }
+        }
+        Set-DryRunMode -Enabled $true
+        Clear-AppCaches
+        $script:SeenGlobalCache | Should -Be 1
+        Test-Path -LiteralPath $globalCache | Should -BeTrue
+    }
+
     It 'Keeps the new app caches while their owner runs or is unknown: <Owner>' -ForEach @(
         @{ Owner='Trae'; Path='Trae\Cache\entry' }, @{ Owner='Feishu'; Path='LarkShell\ShaderCache\entry' },
         @{ Owner='Feishu'; Path='LarkShell\aha\users\1234\profile_main\Cache\entry' },

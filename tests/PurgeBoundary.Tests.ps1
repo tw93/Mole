@@ -187,6 +187,11 @@ Describe 'Purge search paths' {
             Set-Content -Path $script:ConfigFile -Value @($work, $projects)
             @(Get-UncoveredDefaultSearchPaths) | Should -Be @($dev)
 
+            # Forward slashes and tilde paths in custom config still cover defaults.
+            $slashProjects = $projects.Replace('\', '/')
+            Set-Content -Path $script:ConfigFile -Value @($work, $slashProjects)
+            @(Get-UncoveredDefaultSearchPaths) | Should -Be @($dev)
+
             # The defaults themselves, a missing config and an unreadable one add no note.
             Set-Content -Path $script:ConfigFile -Value @('# nothing listed')
             @(Get-UncoveredDefaultSearchPaths).Count | Should -Be 0

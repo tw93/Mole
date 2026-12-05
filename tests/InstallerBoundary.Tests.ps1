@@ -207,4 +207,21 @@ Describe 'Installer removal' {
         Should -Invoke Move-MoleItemToRecycleBin -Times 0
         $script:InstallerItemsRecycled | Should -Be 1
     }
+
+    It 'lists installers and returns cleanly without an interactive console in a real run' {
+        $downloads = New-Downloads
+        $null = New-Installer -Folder $downloads
+        $items = @((Find-DownloadedInstallers -Downloads $downloads).Items)
+        Set-DryRunMode -Enabled $false
+        $script:DryRun = $false
+        $script:ShowHelp = $false
+        $script:DebugMode = $false
+        Mock Find-DownloadedInstallers { @{ Items = $items; Held = 0 } }
+        Mock Test-MoleInteractiveOutput { $false }
+        Mock Show-InstallerSelectionMenu { throw 'must not open interactive menu without a console' }
+        Mock Remove-DownloadedInstallers { throw 'must not remove without interactive selection' }
+        { Main } | Should -Not -Throw
+        Should -Invoke Show-InstallerSelectionMenu -Times 0
+        Should -Invoke Remove-DownloadedInstallers -Times 0
+    }
 }

@@ -185,9 +185,10 @@ function Clear-AppCaches {
 
     # Electron and CEF leaves read on Windows (2026-10-21 to 10-24) beside
     # storage, session and project folders that stay: each app's own image holds
-    # them. Feishu and Lark keep the signed-out profile under aha; a signed-in
-    # user's own profiles are not targets. Jianying and CapCut downloads in
-    # User Data\Cache are effects and models, not rebuildable cache.
+    # them. Feishu and Lark per-user and global profile leaves are cleaned by
+    # Clear-FeishuProfileCaches below; only the root shader caches stay here.
+    # Jianying and CapCut downloads in User Data\Cache are effects and models,
+    # not rebuildable cache.
     $electron = @(
         @{ Name = 'Qoder'; Root = "$env:APPDATA\Qoder"; Processes = @('Qoder', 'Qoder IDE'); Leaves = @('Cache', 'Code Cache', 'GPUCache', 'CachedData') }
         @{ Name = 'Trae'; Root = "$env:APPDATA\Trae"; Processes = @('Trae'); Leaves = @('Cache', 'Code Cache', 'GPUCache', 'CachedData', 'DawnGraphiteCache', 'DawnWebGPUCache') }
@@ -195,8 +196,8 @@ function Clear-AppCaches {
         @{ Name = 'Discord Canary'; Root = "$env:APPDATA\discordcanary"; Processes = @('DiscordCanary'); Leaves = @('Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'ShaderCache', 'GrShaderCache') }
         @{ Name = 'T3 Code'; Root = "$env:APPDATA\t3code-v2"; Processes = @('T3 Code (Beta)'); Leaves = @('Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'ShaderCache', 'GrShaderCache') }
         @{ Name = 'QQ'; Root = "$env:APPDATA\QQ"; Processes = @('QQ'); Leaves = @('Cache', 'Code Cache') }
-        @{ Name = 'Feishu'; Root = "$env:APPDATA\LarkShell"; Processes = @('Feishu'); Leaves = @('aha\users\global\profile_global\Cache', 'aha\users\global\profile_global\Code Cache', 'aha\users\global\profile_global\GPUCache', 'aha\users\global\profile_global\DawnGraphiteCache', 'aha\users\global\profile_global\DawnWebGPUCache', 'ShaderCache', 'GrShaderCache', 'GraphiteDawnCache') }
-        @{ Name = 'Lark'; Root = "$env:APPDATA\LarkInternational"; Processes = @('Lark'); Leaves = @('aha\users\global\profile_global\Cache', 'aha\users\global\profile_global\Code Cache', 'aha\users\global\profile_global\GPUCache', 'aha\users\global\profile_global\DawnGraphiteCache', 'aha\users\global\profile_global\DawnWebGPUCache', 'ShaderCache', 'GrShaderCache', 'GraphiteDawnCache') }
+        @{ Name = 'Feishu'; Root = "$env:APPDATA\LarkShell"; Processes = @('Feishu'); Leaves = @('ShaderCache', 'GrShaderCache', 'GraphiteDawnCache') }
+        @{ Name = 'Lark'; Root = "$env:APPDATA\LarkInternational"; Processes = @('Lark'); Leaves = @('ShaderCache', 'GrShaderCache', 'GraphiteDawnCache') }
         @{ Name = 'Jianying Pro'; Root = "$env:LOCALAPPDATA\JianyingPro\User Data\CEF"; Processes = @('JianyingPro'); Leaves = @('Cache\Cache', 'Cache\Code Cache', 'Cache\GPUCache', 'Cache\DawnCache', 'ShaderCache', 'GrShaderCache', 'GraphiteDawnCache') }
         @{ Name = 'CapCut'; Root = "$env:LOCALAPPDATA\CapCut\User Data\CEF"; Processes = @('CapCut'); Leaves = @('Cache\Cache', 'Cache\Code Cache', 'Cache\GPUCache', 'Cache\DawnCache', 'ShaderCache', 'GrShaderCache', 'GraphiteDawnCache') }
     )

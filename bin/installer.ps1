@@ -432,9 +432,19 @@ function Main {
     Write-Host ""
 
     # Without a console to pick from, a preview covers every file, as purge
-    # does; a real run still needs the list.
-    if ($script:MoleDryRunMode -and -not (Test-MoleInteractiveOutput)) {
-        $selected = $items
+    # does; a real run lists what was found and exits instead of failing on ReadKey.
+    if (-not (Test-MoleInteractiveOutput)) {
+        if ($script:MoleDryRunMode) {
+            $selected = $items
+        }
+        else {
+            foreach ($item in $items) {
+                Write-Host "  $($script:Icons.List) $($item.Name) ($($item.SizeHuman))"
+            }
+            Write-Host ""
+            Write-Info "Run 'mo installer' in an interactive console to select files to remove"
+            return
+        }
     }
     else {
         $selected = @(Show-InstallerSelectionMenu -Items $items)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -613,5 +614,76 @@ func TestNarrowRowsKeepTheTailOfLongSiblingNames(t *testing.T) {
 		if rowContaining(view, tail) == "" {
 			t.Fatalf("no row keeps the tail %q of %q in:\n%s", tail, n, view)
 		}
+	}
+}
+
+func TestDirectoryViewMediumWidthHintsAnd80ColumnFit(t *testing.T) {
+	t.Chdir(t.TempDir())
+	targetDir := "very-long-cargo-target-directory-name-for-layout-check"
+	if err := os.Mkdir(targetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(targetDir, cacheDirTagFileName), []byte(cargoCacheDirTag), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, width := range []int{80, 90, 100} {
+		m := model{
+			path:      "project",
+			width:     width,
+			height:    24,
+			totalSize: 2000,
+			scanState: scanComplete,
+			entries: []dirEntry{
+				{Name: targetDir, Path: targetDir, Size: 2000, IsDir: true, State: scanComplete},
+			},
+		}
+		out := m.View()
+		if width >= 90 && !strings.Contains(out, "🧹") {
+			t.Fatalf("width=%d missing cleanable hint 🧹:\n%s", width, out)
+		}
+		for line := range strings.SplitSeq(out, "\n") {
+			if w := displayWidth(line); w > width {
+				t.Fatalf("width=%d line exceeds width (%d > %d): %q", width, w, width, line)
+			}
+		}
+	}
+}
+
+func TestRefreshInsideDownloadsInvalidatesOverviewCacheAndHistory(t *testing.T) {
+	home := t.TempDir()
+	downloads := filepath.Join(home, "Downloads")
+	sub := filepath.Join(downloads, "sub")
+	docs := filepath.Join(home, "Documents")
+
+	var files, dirs, bytes int64
+	m := model{
+		path:              sub,
+		filesScanned:      &files,
+		dirsScanned:       &dirs,
+		bytesScanned:      &bytes,
+		overviewSizeCache: map[string]int64{downloads: 4096, docs: 8192},
+		history: []historyEntry{{
+			Path:       overviewPath,
+			IsOverview: true,
+			Entries: []dirEntry{
+				{Name: "Old Downloads (90d+)", Path: downloads, Size: 4096, IsDir: true},
+				{Name: "Documents", Path: docs, Size: 8192, IsDir: true},
+			},
+		}},
+	}
+
+	updated, _ := m.updateKey(keyRunes("r"))
+	got := updated.(model)
+	if _, ok := got.overviewSizeCache[downloads]; ok {
+		t.Fatal("refresh inside Downloads kept stale overviewSizeCache entry")
+	}
+	if got.overviewSizeCache[docs] != 8192 {
+		t.Fatalf("unrelated overviewSizeCache entry changed: %d", got.overviewSizeCache[docs])
+	}
+	if got.history[0].Entries[0].Size != -1 {
+		t.Fatalf("Old Downloads overview history row size = %d, want -1", got.history[0].Entries[0].Size)
+	}
+	if got.history[0].Entries[1].Size != 8192 {
+		t.Fatalf("unrelated overview history row size = %d, want 8192", got.history[0].Entries[1].Size)
 	}
 }

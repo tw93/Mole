@@ -23,7 +23,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Invoke an installed owner in a bounded child process. Encoded PowerShell keeps
 # executable paths and arguments as data, including spaces and quote characters.
 function Invoke-MoleOwnerProcess {
-    param([string]$Name, [string[]]$Arguments, [int]$TimeoutSeconds = 5, [hashtable]$Outcome = $null)
+    param([string]$Name, [string[]]$Arguments, [int]$TimeoutSeconds = 5, [hashtable]$Outcome = $null, [string]$WorkingDirectory = '')
 
     # Outcome.Reason says why a run returned nothing, including a forced stop,
     # so the caller's operations.log row can say the owner was killed.
@@ -43,6 +43,7 @@ function Invoke-MoleOwnerProcess {
         $process.StartInfo.FileName = Join-Path $PSHOME 'pwsh.exe'
     }
     $process.StartInfo.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $encoded
+    if ($WorkingDirectory) { $process.StartInfo.WorkingDirectory = $WorkingDirectory }
     $process.StartInfo.UseShellExecute = $false
     $process.StartInfo.CreateNoWindow = $true
     $process.StartInfo.RedirectStandardOutput = $true
@@ -95,9 +96,9 @@ function Invoke-MoleOwnerProcess {
 }
 
 function Get-MoleOwnerCachePath {
-    param([string]$Name, [string[]]$Arguments)
+    param([string]$Name, [string[]]$Arguments, [string]$WorkingDirectory = '')
 
-    $result = Invoke-MoleOwnerProcess -Name $Name -Arguments $Arguments
+    $result = Invoke-MoleOwnerProcess -Name $Name -Arguments $Arguments -WorkingDirectory $WorkingDirectory
     if ($null -eq $result -or [string]::IsNullOrWhiteSpace($result.Output)) { return $null }
     $path = $result.Output.Trim()
     if ($path -match '[\r\n]' -or $path -notmatch '^[A-Za-z]:\\') { return $null }
@@ -105,10 +106,10 @@ function Get-MoleOwnerCachePath {
 }
 
 function Invoke-MoleOwnerCacheCleanup {
-    param([string]$Name, [string[]]$Query, [string[]]$Arguments, [string]$Description, [scriptblock]$CanRemove = $null)
+    param([string]$Name, [string[]]$Query, [string[]]$Arguments, [string]$Description, [scriptblock]$CanRemove = $null, [string]$WorkingDirectory = '')
 
     if (-not (Test-MoleRemovalCondition -CanRemove $CanRemove)) { return }
-    $path = Get-MoleOwnerCachePath -Name $Name -Arguments $Query
+    $path = Get-MoleOwnerCachePath -Name $Name -Arguments $Query -WorkingDirectory $WorkingDirectory
     if (-not $path -or -not (Test-SafePath $path)) { return }
     $snapshot = Get-MolePathSnapshot -Path $path
     if (-not $snapshot) { return }
@@ -129,7 +130,7 @@ function Invoke-MoleOwnerCacheCleanup {
     }
     # Query again at the boundary; a changed configuration is not the previewed root.
     # One fresh whitelist read for the boundary, not one per cache entry.
-    $current = Get-MoleOwnerCachePath -Name $Name -Arguments $Query
+    $current = Get-MoleOwnerCachePath -Name $Name -Arguments $Query -WorkingDirectory $WorkingDirectory
     $whitelistState = Get-WhitelistState
     if (-not (Test-MoleRemovalCondition -CanRemove $CanRemove)) { return }
     if ($current -ne $path -or -not (Test-SafePath $path -WhitelistState $whitelistState) -or
@@ -144,7 +145,7 @@ function Invoke-MoleOwnerCacheCleanup {
     foreach ($file in $beforeFiles) { $beforeBytes += $file.Length }
     $commandDetail = (@($Name) + $Arguments) -join ' '
     $ownerOutcome = @{}
-    $result = Invoke-MoleOwnerProcess -Name $Name -Arguments $Arguments -TimeoutSeconds 120 -Outcome $ownerOutcome
+    $result = Invoke-MoleOwnerProcess -Name $Name -Arguments $Arguments -TimeoutSeconds 120 -Outcome $ownerOutcome -WorkingDirectory $WorkingDirectory
     if ($null -ne $result) {
         Write-MoleOperation -Action "OWNER" -Path $path -Detail $commandDetail
         $script:OwnerCleanups++
@@ -191,11 +192,32 @@ function Clear-NpmCache {
     Clear-MoleAppCache -Path "$env:LOCALAPPDATA\Yarn\Cache" -Description 'Yarn cache' -Processes @('node')
 
     # A usable Bun owns its configured cache. Unknown roots and failed owner
-    # commands must never fall back to deleting a guessed directory.
+    # commands must never fall back to deleting a guessed directory. Bun 1.4
+    # refuses `bun pm` outside a project folder ("No package.json was found"),
+    # so run the owner command from a Mole-owned temp folder holding `{}`.
     if (Test-MoleCacheOwnerIdle -Names @('bun', 'bunx')) {
         $bun = Invoke-MoleOwnerProcess -Name 'bun' -Arguments @('--version')
         if ($null -ne $bun -and -not [string]::IsNullOrWhiteSpace($bun.Output)) {
-            Invoke-MoleOwnerCacheCleanup -Name 'bun' -Query @('pm', 'cache') -Arguments @('pm', 'cache', 'rm') -Description 'Bun cache' -CanRemove { Test-MoleCacheOwnerIdle -Names @('bun', 'bunx') }
+            $bunDir = Join-Path ([IO.Path]::GetTempPath()) ('mole-bun-pm-' + [guid]::NewGuid().ToString('N'))
+            $bunPkg = Join-Path $bunDir 'package.json'
+            $bunDirReady = $false
+            try {
+                $null = [IO.Directory]::CreateDirectory($bunDir)
+                [IO.File]::WriteAllText($bunPkg, '{}', [Text.UTF8Encoding]::new($false))
+                $bunDirReady = $true
+            }
+            catch {
+                $bunDirReady = $false
+            }
+            try {
+                if ($bunDirReady) {
+                    Invoke-MoleOwnerCacheCleanup -Name 'bun' -Query @('pm', 'cache') -Arguments @('pm', 'cache', 'rm') -Description 'Bun cache' -CanRemove { Test-MoleCacheOwnerIdle -Names @('bun', 'bunx') } -WorkingDirectory $bunDir
+                }
+            }
+            finally {
+                try { if ([IO.File]::Exists($bunPkg)) { [IO.File]::Delete($bunPkg) } } catch { }
+                try { if ([IO.Directory]::Exists($bunDir)) { [IO.Directory]::Delete($bunDir, $false) } } catch { }
+            }
         }
         else {
             Clear-MoleAppCache -Path "$env:USERPROFILE\.bun\install\cache" -Description 'Bun cache' -Processes @('bun', 'bunx')
@@ -222,13 +244,51 @@ function Clear-NodeBuildCaches {
 # Python Ecosystem
 # ============================================================================
 
+function Test-WhitelistHasDescendant {
+    param([string]$Path, $WhitelistState)
+
+    if ($null -eq $WhitelistState -or $WhitelistState.RetainAll) { return $true }
+    $prefixes = New-Object System.Collections.Generic.List[string]
+    $base = $Path.TrimEnd('\')
+    $prefixes.Add($base + '\')
+    $resolved = Resolve-MoleExistingPathInfo -Path $base
+    if ($resolved.Exists -and $resolved.Path) {
+        $canon = $resolved.Path.TrimEnd('\')
+        if (-not [string]::Equals($canon, $base, [StringComparison]::OrdinalIgnoreCase)) {
+            $prefixes.Add($canon + '\')
+        }
+    }
+    $roots = $WhitelistState.Roots
+    $patterns = $WhitelistState.Patterns
+    $wild = $WhitelistState.Wild
+    for ($i = 0; $i -lt $roots.Length; $i++) {
+        $root = $roots[$i]
+        foreach ($prefix in $prefixes) {
+            if ($root.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+        if ($wild[$i]) {
+            $pattern = $patterns[$i]
+            $wildIdx = $pattern.IndexOfAny([char[]]@('*', '?', '[', '`'))
+            $litPrefix = if ($wildIdx -ge 0) { $pattern.Substring(0, $wildIdx) } else { $pattern }
+            foreach ($prefix in $prefixes) {
+                if ($litPrefix.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+                    ($litPrefix.Length -gt 0 -and $prefix.StartsWith($litPrefix, [StringComparison]::OrdinalIgnoreCase)) -or
+                    $litPrefix.Length -eq 0) {
+                    return $true
+                }
+            }
+        }
+    }
+    return $false
+}
+
 function Clear-UvCache {
     <#
     .SYNOPSIS
         Clean uv's cache through its own command
     #>
 
-    $uv = Get-Command uv -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $uv = Get-Command uv -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $uv) {
         # An unavailable uv is not proof its cache is orphaned; the direct path
         # still waits for a uv or uvx process.
@@ -237,20 +297,22 @@ function Clear-UvCache {
     }
 
     $path = Get-MoleOwnerCachePath -Name 'uv' -Arguments @('cache', 'dir')
-    if (-not $path -or -not (Test-SafePath $path)) { return }
+    $whitelistState = Get-WhitelistState
+    if (-not $path -or -not (Test-SafePath $path -WhitelistState $whitelistState)) { return }
+    if (Test-WhitelistHasDescendant -Path $path -WhitelistState $whitelistState) { return }
     if (Test-IsReparsePoint -Path $path) { return }
     $snapshot = Get-MolePathSnapshot -Path $path
     if (-not $snapshot) { return }
 
     # uv can keep more files here than a full snapshot walk can visit in its
     # budget. The owner command only prunes its own cache, so check the resolved
-    # root and its direct children for links and exclusions, then let uv remove
-    # its own entries.
+    # root, descendant whitelist rules, and direct children for links and
+    # exclusions, then let uv remove its own entries.
     try { $children = @(Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop) }
     catch { return }
     foreach ($child in $children) {
         if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return }
-        if (-not (Test-SafePath $child.FullName)) { return }
+        if (-not (Test-SafePath $child.FullName -WhitelistState $whitelistState)) { return }
     }
     if (-not (Test-MoleCacheOwnerIdle -Names @('uv', 'uvx'))) { return }
 
@@ -262,7 +324,11 @@ function Clear-UvCache {
         return
     }
 
-    if (-not (Test-SafePath $path) -or -not (Test-MolePathSnapshot $snapshot) -or
+    $current = Get-MoleOwnerCachePath -Name 'uv' -Arguments @('cache', 'dir')
+    $whitelistState = Get-WhitelistState
+    if ($current -ne $path -or -not (Test-SafePath $path -WhitelistState $whitelistState) -or
+        (Test-WhitelistHasDescendant -Path $path -WhitelistState $whitelistState) -or
+        -not (Test-MolePathSnapshot $snapshot) -or
         -not (Test-MoleCacheOwnerIdle -Names @('uv', 'uvx'))) { return }
 
     $savedLockTimeout = $env:UV_LOCK_TIMEOUT
@@ -388,19 +454,34 @@ function Clear-GoCaches {
     # Go applies GOFLAGS to `go clean`: a -modcache exported or saved with
     # `go env -w` would make this call empty the whole module cache, sources
     # included, past the owner guard below. An empty value falls through to the
-    # saved one, so the harmless -modcacherw is pinned for the call.
+    # saved one, so the harmless -modcacherw is pinned for the call. Also pin
+    # GOTOOLCHAIN=local so a newer toolchain directive in the current go.mod
+    # never triggers a network download during cleanup.
     $savedGoFlags = $env:GOFLAGS
+    $savedGoToolchain = $env:GOTOOLCHAIN
     try {
         $env:GOFLAGS = '-modcacherw'
+        $env:GOTOOLCHAIN = 'local'
         Invoke-MoleOwnerCacheCleanup -Name 'go' -Query @('env', 'GOCACHE') -Arguments @('clean', '-cache') -Description 'Go build cache'
+
+        $moduleRoot = Get-MoleOwnerCachePath -Name 'go' -Arguments @('env', 'GOMODCACHE')
+        if ($moduleRoot) {
+            Clear-MoleAppCache -Path (Join-Path $moduleRoot 'cache') -Description 'Go module cache' -Processes @('go')
+        }
     }
     finally {
-        $env:GOFLAGS = $savedGoFlags
-    }
-
-    $moduleRoot = Get-MoleOwnerCachePath -Name 'go' -Arguments @('env', 'GOMODCACHE')
-    if ($moduleRoot) {
-        Clear-MoleAppCache -Path (Join-Path $moduleRoot 'cache') -Description 'Go module cache' -Processes @('go')
+        if ($null -eq $savedGoFlags) {
+            [Environment]::SetEnvironmentVariable('GOFLAGS', $null, 'Process')
+        }
+        else {
+            $env:GOFLAGS = $savedGoFlags
+        }
+        if ($null -eq $savedGoToolchain) {
+            [Environment]::SetEnvironmentVariable('GOTOOLCHAIN', $null, 'Process')
+        }
+        else {
+            $env:GOTOOLCHAIN = $savedGoToolchain
+        }
     }
 }
 
