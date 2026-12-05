@@ -1537,6 +1537,9 @@ EOF
         should_protect_path '$HOME/Library/Caches/org.Zellij-Contributors.Zellij' || exit 1
         should_protect_path '$HOME/Library/Caches/org.Zellij-Contributors.Zellij/contract_version_1/session_info/k7x2/session-layout.kdl' || exit 1
         should_protect_path '$HOME/Library/Caches/org.Zellij-Contributors.Zellij/permissions.kdl' || exit 1
+        should_protect_path '$HOME/Library/Caches/docker-secrets-engine' || exit 1
+        should_protect_path '$HOME/Library/Caches/docker-secrets-engine/engine.sock' || exit 1
+        should_protect_path '$HOME/Library/Caches/docker-secrets-engine/daemon.sock' || exit 1
         should_protect_path '$HOME/Library/Caches/com.apple.homed/state'
         should_protect_path '$HOME/Library/Group Containers/group.com.apple.notes/NoteStore.sqlite'
         should_protect_path '$HOME/Library/Preferences/com.paceap.eden.iLokLicenseManager.plist'
