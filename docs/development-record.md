@@ -2,6 +2,14 @@
 
 This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid Windows app or the macOS CLI. Read [AGENTS.md](../AGENTS.md) and the area rules in `.claude/rules/` for current policy and [development pitfalls](development-pitfalls.md) for reusable lessons. Git history retains individual edits; this file records completed batches and their delivery boundaries. Recheck live state before resuming work.
 
+## 2026-12-05: Pre-release audit, desktop-app safety sync and uninstall cache fingerprint
+
+Commits on `windows`: `d8d5638f` (PR #2243, CLI-SYNC-36 pre-release audit hardening and cross-CLI parity), `881433ff` (PR #2248, CLI-SYNC-37 uv hardlink safety, fixed-drive and structural markers for moved Cargo/rustup homes, Zed/Trae TypeScript guards), `f0a00707` (PR #2250, CLI-SYNC-38 / I-34 `app_scan_cache_v8.json` registry-subkey fingerprint) and `ebb2351f` (I-34 incident record).
+
+- CI: Check and Validation (Windows PowerShell 5.1, PowerShell 7, Go build/test, security checks) passed on `d8d5638f`, `881433ff` and `f0a00707`; Check passed on `ebb2351f`.
+- ThinkPad X1 (x64, Windows 11 Pro 26200): the first `scripts/e2e_windows.py` run at `881433ff` caught the stale 24-hour `app_scan_cache_v7.json` hiding the newly installed WinMerge fixture (I-34). After `f0a00707`, `scripts/e2e_windows.py` passed 9 of 9 steps (preflight, deploy, download/signature check, install, launch, interactive `mo uninstall` removing registry entry and install folder, `mo history`, `mo analyze` recycling the setup executable, 17 smoke commands).
+- Parallels ARM64 Windows 11 Pro VM: native ARM64 `mo.exe`, `status.exe` (`status --json`) and `analyze.exe` (`analyze --json`), `mo uninstall --list` (72 apps, wrote `app_scan_cache_v8.json`), and `clean`, `optimize` and `purge` `--dry-run` all passed cleanly. No release tag or signed upload is included yet.
+
 ## 2026-11-18: AI CLI superseded releases
 
 Baseline `e9f92fcb`, source `642b6e3e`. `Clear-AiCliOldVersions` in `lib/clean/dev.ps1` removes the old releases of Claude Code, Codex, Cursor Agent and Copilot CLI with the layouts measured on Windows; rules are in `.claude/rules/clean.md`, residual risk in `SECURITY_AUDIT.md`. An independent review before the commit found two defects that disabled part of the feature (Cursor's name-form count threw under strict mode on Windows PowerShell 5.1; Codex compared an 8.3 profile spelling with a junction's long target) and eight smaller ones, all fixed.
