@@ -628,21 +628,37 @@ history_load_operations() {
 
 history_load_deletions() {
     local log_file="$1"
+    local limit="${2:-0}" next=0
     local timestamp mode size_kb status path
 
     history_reset_deletions
 
     [[ -f "$log_file" ]] || return 0
 
-    # Split each row directly, keeping the last row even without a newline.
+    # Keep the newest valid rows in a ring when the caller supplies a limit.
+    # An unterminated final row still counts, and malformed rows consume no slot.
     while IFS=$'\t' read -r timestamp mode size_kb status path || [[ -n "$timestamp" ]]; do
         [[ -n "${timestamp:-}" && -n "${mode:-}" && -n "${status:-}" ]] || continue
-        HISTORY_DELETE_TIMESTAMPS+=("$timestamp")
-        HISTORY_DELETE_MODES+=("$mode")
-        HISTORY_DELETE_SIZE_KB+=("${size_kb:-unknown}")
-        HISTORY_DELETE_STATUSES+=("$status")
-        HISTORY_DELETE_PATHS+=("${path:-}")
+        HISTORY_DELETE_TIMESTAMPS[next]="$timestamp"
+        HISTORY_DELETE_MODES[next]="$mode"
+        HISTORY_DELETE_SIZE_KB[next]="${size_kb:-unknown}"
+        HISTORY_DELETE_STATUSES[next]="$status"
+        HISTORY_DELETE_PATHS[next]="${path:-}"
+        next=$((next + 1))
+        if [[ "$next" -eq "$limit" ]]; then
+            next=0
+        fi
     done < "$log_file"
+
+    # A partially overwritten ring starts at the next write slot. Callers and
+    # both renderers expect the retained rows in their original file order.
+    if [[ "$next" -gt 0 && "${#HISTORY_DELETE_TIMESTAMPS[@]}" -eq "$limit" ]]; then
+        HISTORY_DELETE_TIMESTAMPS=("${HISTORY_DELETE_TIMESTAMPS[@]:next}" "${HISTORY_DELETE_TIMESTAMPS[@]:0:next}")
+        HISTORY_DELETE_MODES=("${HISTORY_DELETE_MODES[@]:next}" "${HISTORY_DELETE_MODES[@]:0:next}")
+        HISTORY_DELETE_SIZE_KB=("${HISTORY_DELETE_SIZE_KB[@]:next}" "${HISTORY_DELETE_SIZE_KB[@]:0:next}")
+        HISTORY_DELETE_STATUSES=("${HISTORY_DELETE_STATUSES[@]:next}" "${HISTORY_DELETE_STATUSES[@]:0:next}")
+        HISTORY_DELETE_PATHS=("${HISTORY_DELETE_PATHS[@]:next}" "${HISTORY_DELETE_PATHS[@]:0:next}")
+    fi
 }
 
 history_join_counts() {

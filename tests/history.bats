@@ -321,6 +321,35 @@ assert rows == [
 ' "$last_path"
 }
 
+@test "bounded deletion history keeps the newest valid rows in file order" {
+    local audit_log="$HOME/Library/Logs/mole/deletions.log"
+    local i
+    for i in 1 2 3 4 5 6 7; do
+        printf 't%s\tm%s\t%s\ts%s\tp%s\n' "$i" "$i" "$i" "$i" "$i"
+        printf 'ignored\tshort\n'
+    done > "$audit_log"
+    printf 't8\tm8\t8\ts8\tp8' >> "$audit_log"
+
+    run env PROJECT_ROOT="$PROJECT_ROOT" AUDIT_LOG="$audit_log" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/history.sh"
+for limit in 1 3 4 8 20; do
+    history_load_deletions "$AUDIT_LOG" "$limit"
+    count=$limit
+    [[ $count -le 8 ]] || count=8
+    [[ ${#HISTORY_DELETE_TIMESTAMPS[@]} -eq $count ]] || exit 1
+    for ((i = 0; i < count; i++)); do
+        n=$((9 - count + i))
+        [[ ${HISTORY_DELETE_TIMESTAMPS[i]} == "t$n" && ${HISTORY_DELETE_MODES[i]} == "m$n" &&
+            ${HISTORY_DELETE_SIZE_KB[i]} == "$n" && ${HISTORY_DELETE_STATUSES[i]} == "s$n" &&
+            ${HISTORY_DELETE_PATHS[i]} == "p$n" ]] || exit 1
+    done
+done
+history_load_deletions "$AUDIT_LOG"
+[[ ${#HISTORY_DELETE_PATHS[@]} -eq 8 ]]
+BASH
+    [ "$status" -eq 0 ]
+}
+
 @test "mo history --json escapes unusual path characters" {
     : > "$HOME/Library/Logs/mole/operations.log"
     weird_path=$'/tmp/unicode-\xe9\x9b\xaa-quote"slash\\tab\tbackspace\bformfeed\fend'
