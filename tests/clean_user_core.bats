@@ -629,6 +629,45 @@ EOF
     rm -rf "$test_home"
 }
 
+@test "clean_user_essentials keeps Cua Driver's daemon socket folder" {
+    # Cua Driver's daemon listens on cua-driver.sock in this folder, and its
+    # clients find it by that path. Bind a real Unix socket there and drive
+    # the real safe_clean_guarded path so should_protect_path decides the batch.
+    local test_home="$HOME/cua-driver-home"
+    local caches="$test_home/Library/Caches"
+    local driver_dir="$caches/cua-driver"
+    local driver_sock="$driver_dir/cua-driver.sock"
+    mkdir -p "$driver_dir" "$caches/ordinary-app"
+    # Bind by relative name: the test HOME is longer than sun_path allows.
+    (cd "$driver_dir" && python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("cua-driver.sock")')
+    [ -S "$driver_sock" ]
+    printf '4242' > "$driver_dir/cua-driver.pid"
+    printf 'junk\n' > "$caches/ordinary-app/junk"
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" \
+        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=false
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+clean_rc=0
+clean_user_essentials || clean_rc=$?
+printf 'CLEAN_RC=%s\n' "$clean_rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    # The ordinary cache is the positive control: the sweep really ran.
+    [ ! -e "$caches/ordinary-app" ] || { echo "$output"; return 1; }
+    [ -S "$driver_sock" ] || { echo "$output"; return 1; }
+    [ -f "$driver_dir/cua-driver.pid" ] || { echo "$output"; return 1; }
+    rm -rf "$test_home"
+}
+
 @test "clean_user_essentials keeps Zellij's resurrectable sessions and plugin permissions" {
     # Zellij serializes every session under contract_version_1/session_info
     # so an exited or crashed session can be resurrected, and keeps the
