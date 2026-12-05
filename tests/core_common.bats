@@ -518,6 +518,47 @@ PY
     [ "$status" -eq 0 ]
 }
 
+@test "mole_path_identity assigns the same identity it prints for aliases and missing paths" {
+    run /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+dir=$(mktemp -d "$HOME/identity.XXXXXX")
+file="$dir/file"
+touch "$file"
+ln "$file" "$dir/hard"
+ln -s "$file" "$dir/link"
+ln -s "$dir/missing" "$dir/dangling"
+id=$(mole_path_identity "$file")
+[[ "$id" == inode:* ]] || exit 1
+for path in "$file" "$dir/hard" "$dir/link"; do
+    actual=""
+    mole_path_identity "$path" actual
+    [[ "$actual" == "$id" ]] || exit 1
+done
+for path in "$dir/dangling" "$dir/" "$dir/"$'missing\nname' "$dir/absent"; do
+    actual=""
+    mole_path_identity "$path" actual
+    [[ "$actual" == "$(mole_path_identity "$path")" ]] || exit 1
+done
+[[ "$actual" == "path:$dir/absent" ]] || exit 1
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "the cache scope can be read in the caller without changing the ownership decision" {
+    run /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+dir="$HOME/Library/Containers/com.example.app/Data"
+scope=""
+_mole_user_cache_scope "$dir/Library/Caches/image" scope
+[[ "$scope" == 'com.example.app|container' ]] || exit 1
+[[ "$(_mole_user_cache_scope "$dir/Library/Caches/image")" == "$scope" ]] || exit 1
+if _mole_user_cache_scope "$dir/tmp/image" scope; then exit 1; fi
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "mole_ascii_lowercase matches LC_ALL=C tr byte for byte" {
     run /bin/bash --noprofile --norc << 'EOF'
 source "$PROJECT_ROOT/lib/core/common.sh"

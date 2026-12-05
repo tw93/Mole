@@ -41,22 +41,26 @@ mole_normalize_path() {
 # Return a stable identity for an existing path. Prefer dev+inode so aliased
 # paths on case-insensitive filesystems or symlinks collapse to one identity.
 mole_path_identity() {
-    local path="$1"
-    local normalized
-    normalized=$(mole_normalize_path "$path")
+    local normalized="$1" fs_id="" _path_identity
+    # Ordinary file paths already have their normalized spelling. Preserve the
+    # original command substitution for trailing slashes and literal newlines.
+    case "$normalized" in
+        */ | *$'\n') normalized=$(mole_normalize_path "$normalized") ;;
+    esac
 
-    if [[ -e "$normalized" || -L "$normalized" ]]; then
-        if command -v stat > /dev/null 2>&1; then
-            local fs_id=""
-            fs_id=$("$STAT_BSD" -L -f '%d:%i' "$normalized" 2> /dev/null || "$STAT_BSD" -f '%d:%i' "$normalized" 2> /dev/null || true)
-            if [[ "$fs_id" =~ ^[0-9]+:[0-9]+$ ]]; then
-                printf 'inode:%s\n' "$fs_id"
-                return 0
-            fi
+    _path_identity="path:$normalized"
+    if [[ -e "$normalized" || -L "$normalized" ]] && command -v stat > /dev/null 2>&1; then
+        fs_id=$("$STAT_BSD" -L -f '%d:%i' "$normalized" 2> /dev/null) ||
+            fs_id=$("$STAT_BSD" -f '%d:%i' "$normalized" 2> /dev/null || true)
+        if [[ "$fs_id" =~ ^[0-9]+:[0-9]+$ ]]; then
+            _path_identity="inode:$fs_id"
         fi
     fi
-
-    printf 'path:%s\n' "$normalized"
+    if [[ -n "${2:-}" ]]; then
+        printf -v "$2" '%s' "$_path_identity"
+    else
+        printf '%s\n' "$_path_identity"
+    fi
 }
 
 mole_identity_in_list() {
