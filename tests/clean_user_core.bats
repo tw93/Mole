@@ -5638,3 +5638,43 @@ BASH
     [ "${lines[0]}" = "$HOME/Library/pnpm/store" ]
     [ "${lines[1]}" = "$HOME/custom pnpm/store" ]
 }
+
+@test "clean_user_essentials skips typescript cache and env-relocated CARGO_HOME / RUSTUP_HOME" {
+    mkdir -p \
+        "$HOME/Library/Caches/typescript/5.8" \
+        "$HOME/Library/Caches/cargo-home/bin" \
+        "$HOME/Library/Caches/rustup-home/toolchains" \
+        "$HOME/Library/Caches/ordinary-cache"
+    printf 'ts\n' > "$HOME/Library/Caches/typescript/5.8/a"
+    printf 'bin\n' > "$HOME/Library/Caches/cargo-home/bin/cargo"
+    printf 'tc\n' > "$HOME/Library/Caches/rustup-home/toolchains/stable"
+    printf 'ok\n' > "$HOME/Library/Caches/ordinary-cache/tmp"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        CARGO_HOME="$HOME/Library/Caches/cargo-home" \
+        RUSTUP_HOME="$HOME/Library/Caches/rustup-home" \
+        /bin/bash --noprofile --norc << 'BASH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+_clean_user_log_directory() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+safe_clean_guarded() {
+    shift
+    while [[ $# -gt 1 ]]; do
+        printf 'TARGET=%s\n' "$1"
+        shift
+    done
+}
+clean_user_essentials
+BASH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"TARGET=$HOME/Library/Caches/ordinary-cache"* ]] || return 1
+    [[ "$output" != *"typescript"* ]] || return 1
+    [[ "$output" != *"cargo-home"* ]] || return 1
+    [[ "$output" != *"rustup-home"* ]] || return 1
+}

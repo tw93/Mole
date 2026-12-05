@@ -166,6 +166,40 @@ clean_trash() {
     fi
 }
 
+# Check whether a candidate user-cache root overlaps an env-relocated tool home
+# (CARGO_HOME, RUSTUP_HOME) so the generic ~/Library/Caches/* sweep never wipes
+# tool binaries, credentials or installed toolchains when relocated there.
+_user_cache_overlaps_relocated_tool_home() {
+    local candidate="${1%/}"
+    local candidate_physical="${2:-}"
+    local raw_home trimmed home_physical candidate_probe home_probe
+    for raw_home in "${CARGO_HOME:-}" "${RUSTUP_HOME:-}"; do
+        [[ -n "$raw_home" && "$raw_home" == /* ]] || continue
+        case "$raw_home" in
+            *'/../'* | */.. | .. | *$'\n'* | *$'\r'*) continue ;;
+        esac
+        trimmed="${raw_home%/}"
+        [[ -n "$trimmed" ]] || continue
+        home_physical=""
+        if [[ -d "$trimmed" ]]; then
+            home_physical=$(cd -P "$trimmed" 2> /dev/null && pwd -P) || home_physical=""
+        fi
+        for candidate_probe in "$candidate" "$candidate_physical"; do
+            [[ -n "$candidate_probe" ]] || continue
+            for home_probe in "$trimmed" "$home_physical"; do
+                [[ -n "$home_probe" ]] || continue
+                case "$home_probe" in
+                    "$candidate_probe" | "$candidate_probe"/*) return 0 ;;
+                esac
+                case "$candidate_probe" in
+                    "$home_probe"/*) return 0 ;;
+                esac
+            done
+        done
+    done
+    return 1
+}
+
 # Re-resolve the Deno root at the deletion boundary and refuse any candidate
 # that has become it, or that now contains it. Excluding the root while the
 # candidate list is built only proves where it pointed at that moment: a
@@ -182,6 +216,9 @@ _user_cache_deno_delete_guard() {
     local candidate_physical=""
     if [[ -d "$candidate" ]]; then
         candidate_physical=$(cd -P "$candidate" 2> /dev/null && pwd -P) || return 1
+    fi
+    if _user_cache_overlaps_relocated_tool_home "$candidate" "$candidate_physical"; then
+        return 1
     fi
     local deno_physical=""
     if [[ -d "$deno_root" ]]; then
@@ -355,7 +392,8 @@ clean_user_essentials() {
             # `brew cleanup` for downloads, like Mole Mac's downloads-only row.
             case "${user_cache_target##*/}" in
                 # The Browsers row owns Ardia's Chromium caches. Keep its Sparkle state.
-                Google | mbx | Homebrew | com.ardia.browser) continue ;;
+                # TypeScript's typings cache is owned by clean_dev_frontend with editor guards.
+                Google | mbx | Homebrew | com.ardia.browser | typescript | TypeScript) continue ;;
             esac
             # Another Chromium browser keeps its live cache in a plain folder
             # here the way Chrome does under Google; leave it while that
@@ -367,10 +405,16 @@ clean_user_essentials() {
             case "$deno_cache_root" in
                 "$user_cache_target" | "$user_cache_target"/*) continue ;;
             esac
-            if [[ -n "$deno_physical_root" && -d "$user_cache_target" ]]; then
-                local user_cache_physical_target=""
+            local user_cache_physical_target=""
+            if [[ -d "$user_cache_target" ]]; then
                 user_cache_physical_target=$(cd -P "$user_cache_target" 2> /dev/null && pwd -P) ||
                     user_cache_physical_target=""
+            fi
+            if _user_cache_overlaps_relocated_tool_home "$user_cache_target" "$user_cache_physical_target"; then
+                debug_log "User app cache: kept ${user_cache_target##*/}, holds relocated Rust tool home"
+                continue
+            fi
+            if [[ -n "$deno_physical_root" && -n "$user_cache_physical_target" ]]; then
                 case "$deno_physical_root" in
                     "$user_cache_physical_target" | "$user_cache_physical_target"/*) continue ;;
                 esac

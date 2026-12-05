@@ -3222,8 +3222,11 @@ EOF
     # the live cache (issue #1378). Scope stays redundant download copies only.
     mkdir -p \
         "$HOME/.local/share/mise/cargo/registry/cache" \
+        "$HOME/.local/share/mise/cargo/registry/index" \
         "$HOME/.local/share/mise/cargo/registry/src" \
-        "$HOME/.local/share/mise/cargo/git"
+        "$HOME/.local/share/mise/cargo/git" \
+        "$HOME/.local/share/mise/rustup/toolchains" \
+        "$HOME/.local/share/mise/rustup/downloads"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         CARGO_HOME="$HOME/.local/share/mise/cargo" \
@@ -3235,6 +3238,7 @@ source "$PROJECT_ROOT/lib/clean/dev.sh"
 safe_clean() { echo "$2|$1"; }
 mole_cleanup_targets_exist() { return 0; }
 rust_build_process_state() { return 1; }
+rustup_process_state() { return 1; }
 clean_dev_rust
 EOF
 
@@ -3253,7 +3257,7 @@ EOF
 @test "clean_dev_rust rejects a registry cache root that escapes CARGO_HOME" {
     cargo_home="$HOME/custom-cargo"
     outside_root="$HOME/outside-registry-cache"
-    mkdir -p "$cargo_home/registry" "$outside_root/crate-data"
+    mkdir -p "$cargo_home/registry/index" "$outside_root/crate-data"
     ln -s "$outside_root" "$cargo_home/registry/cache"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" CARGO_HOME="$cargo_home" \
@@ -3263,6 +3267,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 mole_cleanup_targets_exist() { return 0; }
 rust_build_process_state() { return 1; }
+rustup_process_state() { return 1; }
 safe_clean() { printf 'DELETE=%s|%s\n' "$2" "$1"; }
 note_activity() { :; }
 clean_dev_rust
@@ -3278,7 +3283,8 @@ EOF
     mkdir -p \
         "$HOME/.cargo/registry/cache" \
         "$HOME/.cargo/registry/src" \
-        "$HOME/.cargo/git"
+        "$HOME/.cargo/git" \
+        "$HOME/.rustup/downloads"
 
     run env -u CARGO_HOME -u RUSTUP_HOME \
         HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
@@ -3290,6 +3296,7 @@ source "$PROJECT_ROOT/lib/clean/dev.sh"
 safe_clean() { echo "$2|$1"; }
 mole_cleanup_targets_exist() { return 0; }
 rust_build_process_state() { return 1; }
+rustup_process_state() { return 1; }
 clean_dev_rust
 EOF
 
@@ -3305,12 +3312,14 @@ EOF
 }
 
 @test "clean_dev_rust skips dependency caches while cargo is active" {
+    mkdir -p "$HOME/.rustup/downloads"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 mole_cleanup_targets_exist() { return 0; }
 rust_build_process_state() { return 0; }
+rustup_process_state() { return 1; }
 mole_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
 safe_clean() { printf 'DELETE=%s|%s\n' "$2" "$1"; }
 clean_dev_rust
@@ -3325,12 +3334,14 @@ EOF
 }
 
 @test "clean_dev_rust fails closed when process state is unknown" {
+    mkdir -p "$HOME/.rustup/downloads"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 mole_cleanup_targets_exist() { return 0; }
 rust_build_process_state() { return 2; }
+rustup_process_state() { return 1; }
 safe_clean() { printf 'DELETE=%s|%s\n' "$2" "$1"; }
 note_activity() { :; }
 clean_dev_rust
@@ -3482,10 +3493,142 @@ expect "$HOME/.local/share/mise/cargo" "$HOME/.local/share/mise/cargo"
 expect "relative/cargo" "$HOME/.cargo"
 expect "$HOME/../evil" "$HOME/.cargo"
 expect "/tmp/foo/../bar" "$HOME/.cargo"
+expect "$HOME" "$HOME/.cargo"
+expect "$HOME/Downloads" "$HOME/.cargo"
+expect "$HOME/Documents" "$HOME/.cargo"
+expect "/" "$HOME/.cargo"
+expect "/tmp" "$HOME/.cargo"
 exit $fail
 EOF
 
     [ "$status" -eq 0 ]
+}
+
+@test "clean_dev_rust rejects HOME, unmarked custom homes, and active rustup downloads" {
+    mkdir -p "$HOME/Downloads" "$HOME/unmarked-rustup/downloads" "$HOME/unmarked-cargo/registry/cache"
+    printf 'keep\n' > "$HOME/Downloads/important.zip"
+    printf 'keep\n' > "$HOME/unmarked-rustup/downloads/archive.tar"
+    printf 'keep\n' > "$HOME/unmarked-cargo/registry/cache/crate.crate"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        RUSTUP_HOME="$HOME" \
+        CARGO_HOME="$HOME/unmarked-cargo" \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+DRY_RUN=false
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+note_activity() { :; }
+rust_build_process_state() { return 1; }
+rustup_process_state() { return 1; }
+clean_dev_rust
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -f "$HOME/Downloads/important.zip" ]
+    [ -f "$HOME/unmarked-cargo/registry/cache/crate.crate" ]
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        RUSTUP_HOME="$HOME/unmarked-rustup" \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+DRY_RUN=false
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+note_activity() { :; }
+rust_build_process_state() { return 1; }
+rustup_process_state() { return 1; }
+clean_dev_rust
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -f "$HOME/unmarked-rustup/downloads/archive.tar" ]
+
+    mkdir -p "$HOME/.rustup/downloads"
+    printf 'busy\n' > "$HOME/.rustup/downloads/toolchain.tar"
+    run env -u CARGO_HOME -u RUSTUP_HOME HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+DRY_RUN=false
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+note_activity() { :; }
+rust_build_process_state() { return 1; }
+rustup_process_state() { return 0; }
+mole_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
+clean_dev_rust
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"DEFER=Rustup"* ]] || return 1
+    [ -f "$HOME/.rustup/downloads/toolchain.tar" ]
+}
+
+@test "clean_dev_typescript guards both macOS and XDG TypeScript caches while editors run" {
+    mkdir -p "$HOME/Library/Caches/typescript/5.8" "$HOME/.cache/typescript/5.8"
+    printf 'a\n' > "$HOME/Library/Caches/typescript/5.8/types.json"
+    printf 'b\n' > "$HOME/.cache/typescript/5.8/types.json"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+DRY_RUN=false
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+note_activity() { :; }
+typescript_cache_process_state() { return 0; }
+mole_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
+clean_dev_typescript
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"DEFER=TypeScript"* ]] || return 1
+    [ -f "$HOME/Library/Caches/typescript/5.8/types.json" ]
+    [ -f "$HOME/.cache/typescript/5.8/types.json" ]
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+DRY_RUN=false
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+note_activity() { :; }
+typescript_cache_process_state() { return 1; }
+clean_dev_typescript
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ ! -e "$HOME/Library/Caches/typescript/5.8" ]
+    [ ! -e "$HOME/.cache/typescript/5.8" ]
+}
+
+@test "_mole_lsof_stderr_has_error ignores unreachable mount warnings but catches opendir failures" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+f=$(mktemp "$HOME/lsof-err.XXXXXX")
+cat > "$f" << 'ERR'
+lsof: WARNING: can't stat() smbfs file system /Volumes/NAS
+      Output information may be incomplete.
+ERR
+! _mole_lsof_stderr_has_error "$f" || { echo "false positive on mount warning"; exit 1; }
+printf "lsof: WARNING: can't opendir(/private/tmp/locked): Permission denied\n" >> "$f"
+_mole_lsof_stderr_has_error "$f" || { echo "missed real opendir error"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "clean_developer_tools runs key stages" {

@@ -1392,6 +1392,124 @@ _mole_path_is_family_leaf() {
     return 1
 }
 
+# Scan writable /Applications and ~/Applications for small plain Finder alias
+# files (*.app, 1..65536 bytes, owned by the user) whose bookmark points
+# strictly inside the outgoing app bundle (e.g. DoubaoWork's helper browser
+# alias). Never resolves bookmarks outside the bundle or ~/.Trash, never mounts
+# volumes or shows UI, and skips if any resolved target still exists outside
+# the outgoing bundle.
+_mole_find_app_finder_aliases() {
+    local app_path="${1%/}"
+    [[ -n "$app_path" && "$app_path" == *.[aA][pP][pP] ]] || return 0
+
+    local sys_apps_dir="/Applications"
+    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]] && [[ -n "${MOLE_UNINSTALL_SYSTEM_APPS_DIR:-}" ]]; then
+        sys_apps_dir="$MOLE_UNINSTALL_SYSTEM_APPS_DIR"
+    fi
+    local -a roots=()
+    [[ -d "$sys_apps_dir" && -w "$sys_apps_dir" ]] && roots+=("${sys_apps_dir%/}")
+    if [[ -d "$HOME/Applications" && -w "$HOME/Applications" && "${HOME%/}/Applications" != "${sys_apps_dir%/}" ]]; then
+        roots+=("${HOME%/}/Applications")
+    fi
+    [[ ${#roots[@]} -gt 0 ]] || return 0
+
+    local -a candidates=()
+    local root candidate size_bytes
+    local nullglob_was_set=0
+    shopt -q nullglob && nullglob_was_set=1
+    shopt -s nullglob
+    for root in "${roots[@]}"; do
+        for candidate in "$root"/*.[aA][pP][pP]; do
+            [[ "$candidate" != "$app_path" ]] || continue
+            [[ -f "$candidate" && ! -L "$candidate" && -O "$candidate" ]] || continue
+            size_bytes=$("$STAT_BSD" -f %z "$candidate" 2> /dev/null) || continue
+            [[ "$size_bytes" =~ ^[0-9]+$ && $size_bytes -ge 1 && $size_bytes -le 65536 ]] || continue
+            if declare -f should_protect_path > /dev/null 2>&1 && MOLE_UNINSTALL_MODE=1 should_protect_path "$candidate"; then
+                continue
+            fi
+            candidates+=("$candidate")
+        done
+    done
+    [[ $nullglob_was_set -eq 1 ]] || shopt -u nullglob
+    [[ ${#candidates[@]} -gt 0 ]] || return 0
+
+    local jxa_script
+    jxa_script=$(
+        cat << 'JXA'
+ObjC.import("Foundation");
+function canon(p) {
+    if (!p) return "";
+    var s = $(p).stringByStandardizingPath.stringByResolvingSymlinksInPath.js;
+    if (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1);
+    return s;
+}
+function hasTraversal(p) {
+    return !p || !p.startsWith("/") || p.indexOf("/../") !== -1 || p.endsWith("/..") || p === "..";
+}
+function isInside(child, parent) {
+    var cl = child.toLowerCase();
+    var pl = parent.toLowerCase();
+    return cl.startsWith(pl + "/");
+}
+function run(argv) {
+    if (argv.length < 3) return "";
+    var appPath = canon(argv[0]);
+    var trashDir = canon(argv[1]);
+    var fm = $.NSFileManager.defaultManager;
+    var out = [];
+    for (var i = 2; i < argv.length; i++) {
+        var candidate = argv[i];
+        var url = $.NSURL.fileURLWithPath(candidate);
+        var isAlias = Ref();
+        if (!url.getResourceValueForKeyError(isAlias, $.NSURLIsAliasFileKey, $())) continue;
+        if (!ObjC.unwrap(isAlias[0])) continue;
+        var data = $.NSURL.bookmarkDataWithContentsOfURLError(url, $());
+        if (!data || data.isNil()) continue;
+        var values = $.NSURL.resourceValuesForKeysFromBookmarkData($([$.NSURLPathKey]), data);
+        if (!values || values.isNil()) continue;
+        var rawStored = values.objectForKey($.NSURLPathKey);
+        if (!rawStored || rawStored.isNil()) continue;
+        var storedStr = ObjC.unwrap(rawStored);
+        if (hasTraversal(storedStr)) continue;
+        var stored = canon(storedStr);
+        var targets = [stored];
+        if (isInside(stored, appPath) || (trashDir && isInside(stored, trashDir))) {
+            var stale = Ref();
+            var resolved = $.NSURL.URLByResolvingBookmarkDataOptionsRelativeToURLBookmarkDataIsStaleError(
+                data, (1 << 8) | (1 << 9), $(), stale, $()
+            );
+            if (resolved && !resolved.isNil()) {
+                var resPath = ObjC.unwrap(resolved.path);
+                if (!hasTraversal(resPath)) {
+                    targets.push(canon(resPath));
+                }
+            }
+        }
+        var pointsInside = false;
+        var existsOutside = false;
+        for (var j = 0; j < targets.length; j++) {
+            var t = targets[j];
+            if (isInside(t, appPath)) {
+                pointsInside = true;
+            } else if (fm.fileExistsAtPath(t)) {
+                existsOutside = true;
+            }
+        }
+        if (pointsInside && !existsOutside) {
+            out.push(candidate);
+        }
+    }
+    return out.join("\n");
+}
+JXA
+    )
+    local probe_out="" probe_rc=0
+    probe_out=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        /usr/bin/osascript -l JavaScript -e "$jxa_script" "$app_path" "$HOME/.Trash" "${candidates[@]}" 2> /dev/null) || probe_rc=$?
+    [[ $probe_rc -eq 0 && -n "$probe_out" ]] || return 0
+    printf '%s\n' "$probe_out"
+}
+
 find_app_files() {
     local bundle_id="$1"
     local app_name="$2"
@@ -2252,6 +2370,15 @@ find_app_files() {
             [[ "$(mole_playcover_alias_target "$playcover_alias" 2> /dev/null)" == "$app_path" ]] &&
                 files_to_clean+=("$playcover_alias")
         done
+    fi
+
+    # Finder alias files in /Applications or ~/Applications pointing inside the
+    # outgoing bundle (e.g. helper browser aliases) leave with the app.
+    if [[ -n "$app_path" ]]; then
+        local finder_alias_path=""
+        while IFS= read -r finder_alias_path; do
+            [[ -n "$finder_alias_path" ]] && files_to_clean+=("$finder_alias_path")
+        done < <(_mole_find_app_finder_aliases "$app_path")
     fi
 
     # While another build of the family is installed, the family's

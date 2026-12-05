@@ -100,6 +100,27 @@ mole_pgrep_any() {
     return "$aggregate_rc"
 }
 
+# Filter harmless unreachable-mount warnings (`lsof: WARNING: can't stat() <type>
+# file system <mount>` and their indented continuations) from an lsof stderr file.
+# Returns 0 if any other diagnostic (such as `can't opendir()`) remains.
+_mole_lsof_stderr_has_error() {
+    local error_file="$1"
+    [[ -s "$error_file" ]] || return 1
+    local line skipping=false
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == "lsof: WARNING: can't stat() "*" file system "* ]]; then
+            skipping=true
+            continue
+        fi
+        if [[ "$skipping" == true && ("$line" == " "* || "$line" == $'\t'*) ]]; then
+            continue
+        fi
+        skipping=false
+        [[ -n "$line" ]] && return 0
+    done < "$error_file"
+    return 1
+}
+
 # ============================================================================
 # Icon Definitions
 # ============================================================================

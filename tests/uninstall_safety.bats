@@ -2089,3 +2089,37 @@ rm -rf "$root/1111" "$root/2222"
 SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "find_app_files includes Finder alias pointing into outgoing bundle and marks it disposable" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/core/app_protection.sh"
+source "$PROJECT_ROOT/lib/uninstall/review.sh"
+
+sys_apps="$HOME/TestApps"
+mkdir -p "$sys_apps/DoubaoWork.app/Contents/Helpers/DoubaoBrowser.app" "$sys_apps/OtherApp.app"
+alias_in="$sys_apps/DoubaoBrowserAlias.app"
+alias_out="$sys_apps/OtherAlias.app"
+alias_self="$sys_apps/SelfAlias.app"
+
+/usr/bin/osascript -l JavaScript - "$sys_apps/DoubaoWork.app/Contents/Helpers/DoubaoBrowser.app" "$alias_in" "$sys_apps/OtherApp.app" "$alias_out" "$sys_apps/DoubaoWork.app" "$alias_self" << 'JXA'
+ObjC.import("Foundation");
+function run(argv) {
+    function makeAlias(target, dest) {
+        var data = $.NSURL.fileURLWithPath(target).bookmarkDataWithOptionsIncludingResourceValuesForKeysRelativeToURLError(1024, $(), $(), $());
+        $.NSURL.writeBookmarkDataToURLOptionsError(data, $.NSURL.fileURLWithPath(dest), 0, $());
+    }
+    makeAlias(argv[0], argv[1]);
+    makeAlias(argv[2], argv[3]);
+    makeAlias(argv[4], argv[5]);
+}
+JXA
+
+export MOLE_UNINSTALL_SYSTEM_APPS_DIR="$sys_apps"
+found=$(_mole_find_app_finder_aliases "$sys_apps/DoubaoWork.app")
+[[ "$found" == "$alias_in" ]] || { echo "unexpected aliases: $found"; exit 1; }
+_uninstall_disposable_leftover "$alias_in" || { echo "alias not classified disposable"; exit 1; }
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

@@ -7161,3 +7161,57 @@ out=$(lake_package_build_dirs "$proj")
 SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "is_project_container skips home-root cloud sync folders and links into them" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+for name in Dropbox "Dropbox (Personal)" "OneDrive" "Google Drive" "My Drive" "Box Sync" MEGA MEGAsync "Nutstore Files" "坚果云" Nextcloud pCloudDrive; do
+    mkdir -p "$HOME/$name/proj"
+    printf '{}' > "$HOME/$name/proj/package.json"
+    ! is_project_container "$HOME/$name" || { echo "sync folder admitted: $name"; exit 1; }
+done
+ln -s "$HOME/Dropbox/proj" "$HOME/work-link"
+! is_project_container "$HOME/work-link" || { echo "symlink into Dropbox admitted"; exit 1; }
+mkdir -p "$HOME/code/proj"
+printf '{}' > "$HOME/code/proj/package.json"
+is_project_container "$HOME/code" || { echo "normal code folder rejected"; exit 1; }
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "_purge_take_launch_agent_snapshots fails closed on unreadable plist or EACCES link, skips dangling links" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+la=$(mktemp -d "$HOME/la-unreadable.XXXXXX")
+_MOLE_PURGE_LAUNCH_AGENTS_DIR="$la"
+
+# Dangling symlink and symlink loop are skipped (launchd cannot load them).
+ln -s "$HOME/missing.plist" "$la/com.example.dangling.plist"
+ln -s "$la/com.example.loop-b.plist" "$la/com.example.loop-a.plist"
+ln -s "$la/com.example.loop-a.plist" "$la/com.example.loop-b.plist"
+_purge_take_launch_agent_snapshots
+[[ "$_PURGE_LAUNCH_AGENT_SNAPSHOT_STATE" == "ok" ]] || { echo "dangling/loop failed closed"; exit 1; }
+
+# Unreadable regular plist (0000) must fail closed.
+printf '<plist/>' > "$la/com.example.secret.plist"
+chmod 000 "$la/com.example.secret.plist"
+_purge_take_launch_agent_snapshots
+state_unreadable="$_PURGE_LAUNCH_AGENT_SNAPSHOT_STATE"
+chmod 644 "$la/com.example.secret.plist"
+rm -f "$la/com.example.secret.plist"
+[[ "$state_unreadable" == "error" ]] || { echo "unreadable plist did not fail closed: $state_unreadable"; exit 1; }
+
+# Symlink into unsearchable directory (EACCES) must fail closed.
+locked=$(mktemp -d "$HOME/locked-dir.XXXXXX")
+printf '<plist/>' > "$locked/agent.plist"
+ln -s "$locked/agent.plist" "$la/com.example.locked.plist"
+chmod 000 "$locked"
+_purge_take_launch_agent_snapshots
+state_eacces="$_PURGE_LAUNCH_AGENT_SNAPSHOT_STATE"
+chmod 755 "$locked"
+[[ "$state_eacces" == "error" ]] || { echo "EACCES symlink did not fail closed: $state_eacces"; exit 1; }
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

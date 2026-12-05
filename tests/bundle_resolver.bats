@@ -574,3 +574,22 @@ EOF
         fi
     done
 }
+
+@test "bundle_has_installed_app maps multi-digit Microsoft Office licensing helpers (V10+)" {
+    mkdir -p "$HOME/FakeApps/Microsoft Word.app/Contents"
+    cat > "$HOME/FakeApps/Microsoft Word.app/Contents/Info.plist" << 'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.microsoft.Word</string></dict></plist>
+PLIST
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/base.sh"
+source "$PROJECT_ROOT/lib/core/timeout.sh"
+source "$PROJECT_ROOT/lib/core/bundle_resolver.sh"
+_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$HOME/FakeApps")
+_MOLE_SPOTLIGHT_OK="false"
+bundle_has_installed_app "com.microsoft.office.licensingV10.helper"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

@@ -1467,9 +1467,10 @@ clean_dev_mise() {
     safe_clean "$mise_cache_path"/* "mise cache"
 }
 # Resolve a tool home from an optional env value plus default.
-# Only absolute paths without ".." / control characters are accepted from
-# env; anything else falls back to the default so a poisoned CARGO_HOME
-# cannot redirect cleanup (issue #1378, mise-relocated cargo/rustup).
+# Only absolute paths without ".." / control characters and not naming root,
+# HOME, known user top-level folders or system roots are accepted from env;
+# anything else falls back to the default so a poisoned CARGO_HOME/RUSTUP_HOME
+# cannot redirect cleanup into ~/Downloads or user folders (issue #1378).
 # shellcheck disable=SC2329
 resolve_tool_home() {
     local env_value="${1:-}"
@@ -1479,8 +1480,41 @@ resolve_tool_home() {
         case "$env_value" in
             *'/../'* | */.. | .. | *$'\n'* | *$'\r'*) ;;
             *)
-                printf '%s\n' "${env_value%/}"
-                return 0
+                local candidate="${env_value%/}"
+                if [[ -n "$candidate" && ! "$candidate" =~ [[:cntrl:]] ]]; then
+                    local lower_candidate="" lower_home="" lower_phys_home=""
+                    mole_ascii_lowercase lower_candidate "$candidate"
+                    mole_ascii_lowercase lower_home "${HOME%/}"
+                    if [[ -d "$HOME" ]]; then
+                        local phys_home=""
+                        phys_home=$(cd -P "$HOME" 2> /dev/null && pwd -P) || phys_home=""
+                        [[ -n "$phys_home" ]] && mole_ascii_lowercase lower_phys_home "${phys_home%/}"
+                    fi
+                    local rejected=false
+                    case "$lower_candidate" in
+                        "" | / | /system | /library | /applications | /users | /volumes | \
+                            /tmp | /private/tmp | /var | /private/var | /etc | /private/etc | \
+                            /usr | /bin | /sbin | /opt)
+                            rejected=true
+                            ;;
+                    esac
+                    local home_root
+                    for home_root in "$lower_home" "$lower_phys_home"; do
+                        [[ -n "$home_root" ]] || continue
+                        case "$lower_candidate" in
+                            "$home_root" | "$home_root"/desktop | "$home_root"/documents | \
+                                "$home_root"/downloads | "$home_root"/library | \
+                                "$home_root"/applications | "$home_root"/pictures | \
+                                "$home_root"/movies | "$home_root"/music | "$home_root"/public)
+                                rejected=true
+                                ;;
+                        esac
+                    done
+                    if [[ "$rejected" == "false" ]]; then
+                        printf '%s\n' "$candidate"
+                        return 0
+                    fi
+                fi
                 ;;
         esac
     fi
@@ -1496,6 +1530,40 @@ rust_build_process_state() {
         -x rustdoc \
         -x clippy-driver \
         -x cargo-nextest
+}
+
+# rustup writes to $RUSTUP_HOME/downloads while installing/updating toolchains.
+# Returns tri-state: 0 active, 1 idle, 2 unknown.
+rustup_process_state() {
+    mole_pgrep_any -x rustup
+}
+
+rustup_downloads_cleanup_state() {
+    local process_state=0
+    rustup_process_state || process_state=$?
+    [[ $process_state -eq 1 ]] || return "$process_state"
+
+    local physical_now
+    physical_now=$(rust_cache_root_physical_path \
+        "$_MOLE_RUST_CARGO_HOME" "$_MOLE_RUST_CACHE_ROOT") || return 2
+    [[ "$physical_now" == "$_MOLE_RUST_CACHE_PHYSICAL" ]] || return 2
+
+    local guarded_path="${_MOLE_DEV_GUARDED_PATH:-}"
+    if [[ -n "$guarded_path" ]]; then
+        _mole_snapshot_path_identity "$guarded_path" || return 2
+        [[ "$_MOLE_PATH_SNAPSHOT_PARENT" == "$physical_now" ]] || return 2
+
+        local physical_after
+        physical_after=$(rust_cache_root_physical_path \
+            "$_MOLE_RUST_CARGO_HOME" "$_MOLE_RUST_CACHE_ROOT") || return 2
+        [[ "$physical_after" == "$physical_now" ]] || return 2
+
+        _MOLE_SAFE_CLEAN_BOUND_PATH="$guarded_path"
+        _MOLE_SAFE_CLEAN_EXPECTED_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
+        _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
+        _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+    fi
+    return 1
 }
 
 # Resolve a Cargo cache root and prove it remains physically contained by the
@@ -1637,11 +1705,17 @@ _instruments_running() {
 # age-aware garbage collection for registry sources and git dependencies, so
 # Mole does not race that store with a second whole-tree policy.
 clean_dev_rust() {
+    local default_cargo_home="${HOME%/}/.cargo"
+    local default_rustup_home="${HOME%/}/.rustup"
     local cargo_home rustup_home
-    cargo_home=$(resolve_tool_home "${CARGO_HOME:-}" "${HOME}/.cargo")
-    rustup_home=$(resolve_tool_home "${RUSTUP_HOME:-}" "${HOME}/.rustup")
+    cargo_home=$(resolve_tool_home "${CARGO_HOME:-}" "$default_cargo_home")
+    rustup_home=$(resolve_tool_home "${RUSTUP_HOME:-}" "$default_rustup_home")
 
-    if mole_cleanup_targets_exist \
+    local cargo_home_ok=true
+    if [[ "$cargo_home" != "$default_cargo_home" && ! -d "${cargo_home}/registry/index" ]]; then
+        cargo_home_ok=false
+    fi
+    if [[ "$cargo_home_ok" == "true" ]] && mole_cleanup_targets_exist \
         "${cargo_home}/registry/cache"/*; then
         local rust_state=0
         rust_build_process_state || rust_state=$?
@@ -1657,7 +1731,42 @@ clean_dev_rust() {
             note_activity
         fi
     fi
-    safe_clean "${rustup_home}/downloads"/* "Rustup downloads cache"
+
+    local rustup_home_ok=true
+    if [[ "$rustup_home" != "$default_rustup_home" && ! -d "${rustup_home}/toolchains" && ! -f "${rustup_home}/settings.toml" ]]; then
+        rustup_home_ok=false
+    fi
+    if [[ "$rustup_home_ok" == "true" && -d "${rustup_home}/downloads" ]] && mole_cleanup_targets_exist \
+        "${rustup_home}/downloads"/*; then
+        local rustup_state=0
+        rustup_process_state || rustup_state=$?
+        if [[ $rustup_state -eq 0 ]]; then
+            mole_defer_cleanup_family "Rustup"
+        elif [[ $rustup_state -eq 1 ]]; then
+            local rustup_downloads_root="${rustup_home}/downloads"
+            local physical_rustup_downloads
+            if ! physical_rustup_downloads=$(rust_cache_root_physical_path "$rustup_home" "$rustup_downloads_root"); then
+                echo -e "  ${GRAY}${ICON_WARNING}${NC} Rustup downloads cache · stopped (cache path leaves RUSTUP_HOME)"
+                note_activity
+                return 0
+            fi
+            local _MOLE_RUST_CARGO_HOME="$rustup_home"
+            local _MOLE_RUST_CACHE_ROOT="$rustup_downloads_root"
+            local _MOLE_RUST_CACHE_PHYSICAL="$physical_rustup_downloads"
+            local _MOLE_DEV_PROCESS_GUARD_UNKNOWN_REASON="process or cache path state unknown"
+            local rustup_clean_rc=0
+            _dev_safe_clean_process_guarded \
+                rustup_downloads_cleanup_state \
+                "Rustup" \
+                "Rustup downloads cache" \
+                "${rustup_downloads_root}"/* \
+                "Rustup downloads cache" || rustup_clean_rc=$?
+            [[ $rustup_clean_rc -le 1 ]] || return "$rustup_clean_rc"
+        else
+            echo -e "  ${GRAY}${ICON_WARNING}${NC} Rustup downloads cache · stopped (process state unknown)"
+            note_activity
+        fi
+    fi
 }
 # Ruby/gem ecosystem caches (not installed versions).
 clean_dev_ruby() {
@@ -1932,9 +2041,51 @@ clean_dev_cloud() {
     safe_clean ~/.config/gcloud/logs/* "Google Cloud logs"
     safe_clean ~/.azure/logs/* "Azure CLI logs"
 }
+# TypeScript's shared global typings cache (~/Library/Caches/typescript and
+# ~/.cache/typescript) is written by tsserver inside VS Code family editors,
+# Zed, Trae, or standalone language servers. Returns tri-state:
+# 0 active, 1 idle, 2 unknown.
+typescript_cache_process_state() {
+    mole_pgrep_any \
+        -x "Code" \
+        -x "Code - Insiders" \
+        -x "Cursor" \
+        -x "Windsurf" \
+        -x "VSCodium" \
+        -x "Zed" \
+        -x "Zed Preview" \
+        -x "Trae" \
+        -x "tsserver" \
+        -x "typescript-language-server" \
+        -x "vtsls" \
+        -f '(/Visual Studio Code( - Insiders)?|/Cursor|/Windsurf|/VSCodium|/Zed( Preview)?|/Trae)[.]app/' \
+        -f '(^|[[:space:]/])(tsserver([.]js)?|typescript-language-server|vtsls)([[:space:]]|$)'
+}
+
+clean_dev_typescript() {
+    local -a ts_targets=()
+    local ts_root ts_entry
+    for ts_root in "$HOME/Library/Caches/typescript" "$HOME/.cache/typescript"; do
+        [[ -d "$ts_root" && ! -L "$ts_root" ]] || continue
+        for ts_entry in "$ts_root"/*; do
+            [[ -e "$ts_entry" || -L "$ts_entry" ]] && ts_targets+=("$ts_entry")
+        done
+    done
+    [[ ${#ts_targets[@]} -gt 0 ]] || return 0
+    local ts_rc=0
+    _dev_safe_clean_process_guarded \
+        typescript_cache_process_state \
+        "TypeScript" \
+        "TypeScript cache" \
+        "${ts_targets[@]}" \
+        "TypeScript cache" || ts_rc=$?
+    [[ $ts_rc -le 1 ]] || return "$ts_rc"
+    return 0
+}
+
 # Frontend build caches.
 clean_dev_frontend() {
-    safe_clean ~/.cache/typescript/* "TypeScript cache"
+    clean_dev_typescript
     safe_clean ~/.cache/electron/* "Electron cache"
     safe_clean ~/.cache/node-gyp/* "node-gyp cache"
     safe_clean ~/.node-gyp/* "node-gyp build cache"
@@ -5069,9 +5220,10 @@ codex_sparkle_staging_has_open_files() {
     fi
 
     # `lsof +D` returns 1 when no open files match. Timeouts or other failures
-    # are different. Some probe errors also return 1, so stderr must be empty
+    # are different. Some probe errors also return 1, so stderr must contain no
+    # real diagnostic (ignoring harmless unreachable SMB/NFS mount warnings)
     # before treating that status as a reliable no-match.
-    [[ "$lsof_rc" -eq 1 && ! -s "$lsof_error_file" ]] && return 1
+    [[ "$lsof_rc" -eq 1 ]] && ! _mole_lsof_stderr_has_error "$lsof_error_file" && return 1
     return 2
 }
 

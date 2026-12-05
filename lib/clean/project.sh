@@ -36,6 +36,54 @@ PURGE_CATEGORY_SIZE_UNKNOWN_FLAGS_ARRAY=()
 readonly MONOREPO_INDICATORS=("${MOLE_PURGE_MONOREPO_INDICATORS[@]}")
 readonly PROJECT_INDICATORS=("${MOLE_PURGE_PROJECT_INDICATORS[@]}")
 
+# Home-root sync client folders. Searching them for build artifacts would
+# delete files across synced devices or hydrate online-only placeholders.
+_purge_is_home_sync_folder_name() {
+    local lowered=""
+    mole_ascii_lowercase lowered "$1"
+    case "$lowered" in
+        dropbox | "dropbox ("*")" | onedrive | onedrive* | \
+            "google drive" | "google drive"* | "my drive" | \
+            box | "box sync" | mega | megasync | \
+            nutstore | "nutstore files" | nextcloud | pclouddrive)
+            return 0
+            ;;
+    esac
+    case "$1" in
+        "坚果云" | "我的坚果云") return 0 ;;
+    esac
+    return 1
+}
+
+_purge_path_in_home_sync_folder() {
+    local path="${1%/}"
+    local home_root="${HOME%/}"
+    local physical_home=""
+    if [[ -d "$home_root" ]]; then
+        physical_home=$(cd -P "$home_root" 2> /dev/null && pwd -P) || physical_home=""
+    fi
+    local candidate=""
+    local physical_path=""
+    if [[ -d "$path" ]]; then
+        physical_path=$(cd -P "$path" 2> /dev/null && pwd -P) || physical_path=""
+    fi
+    local root rel top
+    for candidate in "$path" "$physical_path"; do
+        [[ -n "$candidate" ]] || continue
+        for root in "$home_root" "$physical_home"; do
+            [[ -n "$root" ]] || continue
+            case "$candidate" in
+                "$root"/?*)
+                    rel="${candidate#"$root"/}"
+                    top="${rel%%/*}"
+                    _purge_is_home_sync_folder_name "$top" && return 0
+                    ;;
+            esac
+        done
+    done
+    return 1
+}
+
 # Check if a directory contains projects (directly or in subdirectories).
 is_project_container() {
     local dir="$1"
@@ -52,6 +100,8 @@ is_project_container() {
     [[ "$basename" == "Music" ]] && return 1
     [[ "$basename" == "Pictures" ]] && return 1
     [[ "$basename" == "Public" ]] && return 1
+    _purge_is_home_sync_folder_name "$basename" && return 1
+    _purge_path_in_home_sync_folder "$dir" && return 1
 
     # A purge target is an artifact, never a container. A stray ~/node_modules
     # is otherwise globbed as one: every npm package ships package.json, the
@@ -698,7 +748,7 @@ _purge_open_listing() {
     # stderr stays apart: merged into a pipe it can split a name line in two.
     listing=$(cd / && run_with_timeout "$probe_timeout" /usr/sbin/lsof -nP -a -u "$(id -u)" -Fn 2> "$error_file") || rc=$?
     returned_second="$SECONDS"
-    if [[ -s "$error_file" ]]; then
+    if _mole_lsof_stderr_has_error "$error_file"; then
         rm -f "$error_file" # SAFE: mktemp file this function created
         [[ $rc -le 128 ]] || return "$rc"
         return 2 # A warning means some processes went unseen.
@@ -1055,7 +1105,36 @@ _purge_take_launch_agent_snapshots() {
             _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="error"
             break
         fi
-        [[ -f "$plist" && -r "$plist" ]] || continue
+        if [[ ! -f "$plist" ]]; then
+            # Distinguish a dangling/loop symlink or non-regular entry (launchd
+            # cannot load those) from a symlink into an unsearchable folder
+            # (EACCES/EPERM), which must fail closed.
+            if [[ -L "$plist" ]]; then
+                local stat_out="" stat_rc=0
+                stat_out=$(LC_ALL=C /usr/bin/stat -L -f '%HT' "$plist" 2>&1) || stat_rc=$?
+                if [[ $stat_rc -ne 0 ]]; then
+                    case "$stat_out" in
+                        *"No such file or directory"* | *"Not a directory"* | *"Too many levels of symbolic links"*)
+                            continue
+                            ;;
+                        *)
+                            _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="error"
+                            break
+                            ;;
+                    esac
+                elif [[ "$stat_out" == "Regular File" ]]; then
+                    _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="error"
+                    break
+                fi
+            fi
+            continue
+        fi
+        if [[ ! -r "$plist" ]]; then
+            # An unreadable LaunchAgent plist (e.g. root-owned 0600) may still
+            # reference a project folder; fail closed rather than skipping it.
+            _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="error"
+            break
+        fi
         extract_rc=0
         extracted=$(_purge_extract_launch_agent_paths "$plist" "$deadline") || extract_rc=$?
         if mole_rc_signal "$extract_rc"; then

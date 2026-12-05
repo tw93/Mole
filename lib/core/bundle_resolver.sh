@@ -166,19 +166,17 @@ bundle_has_installed_app() {
     #     ARMDC helpers shipped inside Adobe Acrobat DC.app) -- issue #733
 
     local -a mapped_app_bundles=()
-    case "$bundle_id" in
-        # Office renumbers its licensing helper (V2, then V3 in 2026, #2140);
+    if [[ "$bundle_id" == "com.microsoft.autoupdate.helper" || "$bundle_id" =~ ^com\.microsoft\.office\.licensingV[0-9]+\.helper$ ]]; then
+        # Office renumbers its licensing helper (V2, V3, V10+, #2140);
         # every generation is shared by the same Office apps.
-        com.microsoft.autoupdate.helper | com.microsoft.office.licensingV[0-9].helper)
-            mapped_app_bundles=(
-                "com.microsoft.Word"
-                "com.microsoft.Excel"
-                "com.microsoft.Powerpoint"
-                "com.microsoft.Outlook"
-                "com.microsoft.OneNote"
-            )
-            ;;
-    esac
+        mapped_app_bundles=(
+            "com.microsoft.Word"
+            "com.microsoft.Excel"
+            "com.microsoft.Powerpoint"
+            "com.microsoft.Outlook"
+            "com.microsoft.OneNote"
+        )
+    fi
 
     local app_root app info app_bundle
     for app_root in "${_MOLE_BUNDLE_RESOLVER_APP_ROOTS[@]}"; do

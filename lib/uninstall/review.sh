@@ -2,6 +2,16 @@
 # Personal-data choices refine an already discovered and protected uninstall plan.
 
 _uninstall_disposable_leftover() {
+    # Finder alias files in /Applications or ~/Applications pointing inside the
+    # deleted app bundle are app leftovers, not personal data.
+    if [[ -f "$1" && ! -L "$1" && "${1##*/}" == *.[aA][pP][pP] ]]; then
+        local sys_apps_dir
+        sys_apps_dir=$(mole_test_path_override MOLE_UNINSTALL_SYSTEM_APPS_DIR /Applications)
+        if _mole_path_is_immediate_child_of "$1" "$sys_apps_dir" ||
+            _mole_path_is_immediate_child_of "$1" "$HOME/Applications"; then
+            return 0
+        fi
+    fi
     case "$1" in
         # Data that only lives under Caches: Spotify offline music, Raycast
         # clipboard-history images, Mullvad Browser's profile root, Buzz's
