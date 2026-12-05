@@ -43,8 +43,11 @@ _uninstall_data_preselect_holdback() {
     # the own-identifier default would otherwise start with them selected.
     local browser root
     for browser in net.imput.helium company.thebrowser.browser com.duckduckgo.macos.browser \
-        com.ardia.browser com.sigmaos.sigmaos.macos com.apple.safaritechnologypreview; do
-        for root in "$home/library/application support/$browser" "$home/library/containers/$browser"; do
+        com.ardia.browser com.sigmaos.sigmaos.macos com.apple.safaritechnologypreview \
+        com.kagi.kagimacos; do
+        for root in "$home/library/application support/$browser" "$home/library/containers/$browser" \
+            "$home/library/webkit/$browser" "$home/library/httpstorages/$browser" \
+            "$home/library/cookies/$browser.binarycookies"; do
             [[ "$path" == "$root" || "$path" == "$root/"* ]] && return 0
         done
     done
@@ -57,6 +60,7 @@ _uninstall_data_preselect_holdback() {
             "$support/arc" | "$support/arc/"* | \
             "$support/firefox" | "$support/firefox/"* | \
             "$support/zen" | "$support/zen/"* | \
+            "$support/orion" | "$support/orion/"* | \
             "$support/crossover" | "$support/crossover/"* | \
             "$support/virtualbuddy" | "$support/virtualbuddy/"* | \
             "$support/openemu" | "$support/openemu/"* | \
@@ -127,12 +131,15 @@ _uninstall_own_identifier_data() {
 
 # shellcheck disable=SC2154  # Arrays belong to the calling batch preview scope.
 _uninstall_prepare_data_review() {
-    local detail name app id total encoded remainder files path automatic personal i=0 embedded preselect
+    local detail name app id total encoded remainder files path automatic personal i=0 embedded embedded_loaded embedded_rc preselect
+    local own_lower leaf_lower
     for detail in "${_review_original_details[@]}"; do
         IFS='|' read -r name app id total encoded remainder <<< "$detail"
         embedded=""
-        if [[ "${MOLE_UNINSTALL_WITH_DATA:-0}" == "own" && -d "$app" ]]; then
-            embedded=$(_mole_uninstall_embedded_bundle_ids "$app" "$id" 2> /dev/null) || embedded=""
+        embedded_loaded=false
+        own_lower=""
+        if [[ "${MOLE_UNINSTALL_WITH_DATA:-0}" == "own" && "$id" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9_-]+)+$ ]]; then
+            mole_ascii_lowercase own_lower "$id"
         fi
         files=$(decode_file_list "$encoded" "$name")
         local -a paths=()
@@ -149,17 +156,39 @@ _uninstall_prepare_data_review() {
                 personal=$(append_line "$personal" "$path")
                 if ! mole_identity_in_list "$path" "${_review_personal_paths[@]+"${_review_personal_paths[@]}"}"; then
                     _review_personal_paths+=("$path")
-                    # The starting selection: the app's own identifier data
-                    # by default, every path with --with-data, none with
-                    # --keep-data. D can still change any of them before Enter.
-                    preselect=0
-                    case "${MOLE_UNINSTALL_WITH_DATA:-0}" in
-                        1) preselect=1 ;;
-                        own) ! _uninstall_own_identifier_data "$path" "$id" "$embedded" || preselect=1 ;;
-                    esac
-                    if [[ "$preselect" == "1" ]] && ! _uninstall_data_preselect_holdback "$path"; then
-                        _review_selected_paths+=("$path")
-                    fi
+                fi
+                # The starting selection: the app's own identifier data
+                # by default, every path with --with-data, none with
+                # --keep-data. D can still change any of them before Enter.
+                preselect=0
+                case "${MOLE_UNINSTALL_WITH_DATA:-0}" in
+                    1) preselect=1 ;;
+                    own)
+                        if [[ -n "$own_lower" ]]; then
+                            if _uninstall_own_identifier_data "$path" "$id" "$embedded"; then
+                                preselect=1
+                            elif [[ "$embedded_loaded" == false && -d "$app" ]]; then
+                                leaf_lower="${path##*/}"
+                                mole_ascii_lowercase leaf_lower "$leaf_lower"
+                                if [[ "$leaf_lower" == "$own_lower."?* ]]; then
+                                    embedded_loaded=true
+                                    embedded_rc=0
+                                    embedded=$(_mole_uninstall_embedded_bundle_ids "$app" "$id" 2> /dev/null) || embedded_rc=$?
+                                    if mole_rc_signal "$embedded_rc"; then
+                                        return "$embedded_rc"
+                                    fi
+                                    if [[ $embedded_rc -ne 0 ]]; then
+                                        embedded=""
+                                    fi
+                                    ! _uninstall_own_identifier_data "$path" "$id" "$embedded" || preselect=1
+                                fi
+                            fi
+                        fi
+                        ;;
+                esac
+                if [[ "$preselect" == "1" ]] && ! _uninstall_data_preselect_holdback "$path" &&
+                    ! mole_identity_in_list "$path" "${_review_selected_paths[@]+"${_review_selected_paths[@]}"}"; then
+                    _review_selected_paths+=("$path")
                 fi
             fi
         done <<< "$files"

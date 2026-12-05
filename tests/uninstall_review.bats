@@ -706,3 +706,48 @@ SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"ok"* ]]
 }
+
+@test "Orion and WebKit browser stores are held back in own mode, batch preselect is order-independent, and embedded ids load lazily" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+
+# 1. Orion + WebKit/HTTPStorages/Cookies holdbacks
+mkdir -p \
+    "$HOME/Library/Application Support/Orion" \
+    "$HOME/Library/Application Support/com.kagi.kagimacos" \
+    "$HOME/Library/WebKit/com.kagi.kagimacos" \
+    "$HOME/Library/HTTPStorages/com.kagi.kagimacos" \
+    "$HOME/Library/Cookies"
+: > "$HOME/Library/Cookies/com.kagi.kagimacos.binarycookies"
+
+for p in \
+    "$HOME/Library/Application Support/Orion" \
+    "$HOME/Library/Application Support/com.kagi.kagimacos" \
+    "$HOME/Library/WebKit/com.kagi.kagimacos" \
+    "$HOME/Library/HTTPStorages/com.kagi.kagimacos" \
+    "$HOME/Library/Cookies/com.kagi.kagimacos.binarycookies"; do
+    _uninstall_data_preselect_holdback "$p" || { echo "expected holdback for $p"; exit 1; }
+done
+
+# 2. Batch preselect is order-independent in own mode and embedded bundle ids stay lazy
+embedded_calls=0
+_mole_uninstall_embedded_bundle_ids() { embedded_calls=$((embedded_calls + 1)); }
+shared_path="$HOME/Library/Application Support/com.example.second"
+mkdir -p "$shared_path"
+encoded=$(printf '%s' "$shared_path" | base64 | tr -d '\n')
+_review_original_details=(
+    "FirstApp|$HOME/Applications/FirstApp.app|com.example.first|1|$encoded|"
+    "SecondApp|$HOME/Applications/SecondApp.app|com.example.second|1|$encoded|"
+)
+_review_personal_paths=() _review_selected_paths=() _review_auto_files=() _review_personal_files=() _review_app_sizes=()
+calculate_total_size() { printf '1\n'; }
+MOLE_UNINSTALL_WITH_DATA=own _uninstall_prepare_data_review
+[[ "$embedded_calls" -eq 0 ]] || { echo "embedded ids called $embedded_calls times"; exit 2; }
+[[ "${_review_selected_paths[*]}" == *"$shared_path"* ]] || { echo "selected: ${_review_selected_paths[*]}"; exit 3; }
+echo ok
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"ok"* ]]
+}

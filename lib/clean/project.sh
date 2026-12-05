@@ -993,14 +993,26 @@ _purge_launch_agent_fingerprint() {
     fi
     local probe_timeout=""
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline") || return $?
-    local -a plists=()
+    local -a plists=() existing_plists=() dangling_plists=()
     local nullglob_was_set=0
     shopt -q nullglob && nullglob_was_set=1
     shopt -s nullglob
     plists=("$launch_agents_dir"/*.plist)
     [[ $nullglob_was_set -eq 1 ]] || shopt -u nullglob
-    run_with_timeout "$probe_timeout" "$STAT_BSD" -L -f '%d:%i:%Fm:%z' \
-        "$launch_agents_dir" ${plists[@]+"${plists[@]}"} 2> /dev/null
+    local plist
+    for plist in ${plists[@]+"${plists[@]}"}; do
+        if [[ -e "$plist" ]]; then
+            existing_plists+=("$plist")
+        elif [[ -L "$plist" ]]; then
+            dangling_plists+=("$plist")
+        fi
+    done
+    run_with_timeout "$probe_timeout" "$STAT_BSD" -L -f '%d:%i:%p:%Fm:%Fc:%z' \
+        "$launch_agents_dir" ${existing_plists[@]+"${existing_plists[@]}"} 2> /dev/null || return $?
+    if [[ ${#dangling_plists[@]} -gt 0 ]]; then
+        run_with_timeout "$probe_timeout" "$STAT_BSD" -f 'L:%d:%i:%p:%Fm:%Fc:%z' \
+            "${dangling_plists[@]}" 2> /dev/null || return $?
+    fi
 }
 
 _purge_take_launch_agent_snapshots() {
@@ -1314,7 +1326,7 @@ lake_package_build_dirs() {
         fi
         index=$((index + 1))
         [[ $rc -eq 0 ]] || continue
-        [[ -n "$name" && "$name" != "." && "$name" != ".." && "$name" != */* ]] || continue
+        [[ -n "$name" && "$name" != "." && "$name" != ".." && "$name" != */* && "$name" != *[[:cntrl:]]* ]] || continue
         case "$listed" in *$'\n'"$name"$'\n'*) continue ;; esac
         listed+="$name"$'\n'
         package="$packages/$name"
@@ -1667,6 +1679,11 @@ scan_purge_targets() {
         local input_file="$1"
         local deadline="$2"
         if [[ -f "$input_file" ]]; then
+            if [[ ! -s "$input_file" ]]; then
+                : > "$processed_output" 2> /dev/null || true
+                [[ -z "$verified_output" ]] || : > "$verified_output" 2> /dev/null || true
+                return 0
+            fi
             local process_status=0
             local nested_filter_timeout=""
             nested_filter_timeout=$(_mole_timeout_with_deadline "$scan_timeout" "$deadline") || process_status=$?
@@ -1945,18 +1962,12 @@ filter_protected_artifacts() {
     fi
 
     local _PURGE_OPEN_SNAPSHOT=""
-    _purge_take_lsof_snapshots "$deadline"
     local _PURGE_LAUNCH_AGENT_DIRECT_SNAPSHOT=""
     local _PURGE_LAUNCH_AGENT_PROJECT_SNAPSHOT=""
     local _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE=""
     local _PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT=""
     local _PURGE_LAUNCH_AGENT_SNAPSHOT_PINNED=true
-    local _la_snap_rc=0
-    _purge_take_launch_agent_snapshots "$deadline" || _la_snap_rc=$?
-    if [[ $_la_snap_rc -gt 128 ]]; then
-        rm -f "$results" 2> /dev/null || true # SAFE: exact probe result scratch file owned by this filter
-        return "$_la_snap_rc"
-    fi
+    local snapshots_taken=false
 
     local max_probe_jobs
     max_probe_jobs=$(get_optimal_parallel_jobs io)
@@ -1967,7 +1978,7 @@ filter_protected_artifacts() {
     fi
 
     local -a items=() probe_pids=()
-    local item item_index probe_pid done_pid probe_slot wait_status stop_status=0 developer_dir_rc developer_dir_asked=false
+    local item item_index probe_pid done_pid probe_slot wait_status stop_status=0 developer_dir_rc developer_dir_asked=false _la_snap_rc=0
     while IFS= read -r item; do
         if [[ "$deadline" =~ ^[0-9]+$ && $SECONDS -ge $deadline ]]; then
             stop_status=124
@@ -1976,6 +1987,16 @@ filter_protected_artifacts() {
         if [[ -n "$cancel_file" && ! -f "$cancel_file" ]]; then
             stop_status=130
             break
+        fi
+        if [[ "$snapshots_taken" == false ]]; then
+            snapshots_taken=true
+            _purge_take_lsof_snapshots "$deadline"
+            _la_snap_rc=0
+            _purge_take_launch_agent_snapshots "$deadline" || _la_snap_rc=$?
+            if [[ $_la_snap_rc -gt 128 ]]; then
+                stop_status="$_la_snap_rc"
+                break
+            fi
         fi
         # Asked once, before the first worker inside a repository forks, so the
         # workers share one answer. A failed answer is left to each probe.

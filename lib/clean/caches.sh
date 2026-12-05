@@ -275,12 +275,34 @@ discover_project_cache_roots() {
 
     # Match purge and the artifact hint: a nonempty explicit scope replaces
     # default and auto-discovered roots, even when a listed root is offline.
+    # If purge_paths exists but cannot be read, fail closed instead of falling
+    # back to default and auto-discovered $HOME roots.
+    local purge_config="$HOME/.config/mole/purge_paths"
+    local config_state=0
+    mole_whitelist_file_state "$purge_config" "purge paths" 2> /dev/null || config_state=$?
+    if [[ $config_state -gt 128 ]]; then
+        return "$config_state"
+    fi
+    if [[ $config_state -eq 2 ]]; then
+        debug_log "Project caches: skipping discovery, purge_paths unreadable"
+        return 0
+    fi
+
     local configured=false
-    while IFS= read -r root; do
-        [[ -n "$root" ]] || continue
-        configured=true
-        [[ -d "$root" ]] && roots+=("$root")
-    done < <(mole_purge_read_paths_config "$HOME/.config/mole/purge_paths" 2> /dev/null)
+    if [[ $config_state -eq 0 ]]; then
+        local config_paths config_status=0
+        config_paths=$(mole_purge_read_paths_config "$purge_config" 2> /dev/null) || config_status=$?
+        if [[ $config_status -ne 0 ]]; then
+            [[ $config_status -gt 128 ]] && return "$config_status"
+            debug_log "Project caches: skipping discovery, purge_paths read failed"
+            return 0
+        fi
+        while IFS= read -r root; do
+            [[ -n "$root" ]] || continue
+            configured=true
+            [[ -d "$root" ]] && roots+=("$root")
+        done <<< "$config_paths"
+    fi
 
     if [[ "$configured" == "false" ]]; then
         for root in "${MOLE_PURGE_DEFAULT_SEARCH_PATHS[@]}"; do

@@ -173,3 +173,82 @@ func TestDecodeBulkScanEntryHandlesPerEntryErrorAndTruncatedRecords(t *testing.T
 		t.Fatalf("got name=%q err=%v, want name=locked EACCES", entry.Name(), entry.err)
 	}
 }
+
+func TestDecodeBulkScanEntryRequiresMountStatusAndAccTimeFlag(t *testing.T) {
+	// Directory record omitting ATTR_DIR_MOUNTSTATUS must not claim bulkOK,
+	// so mountpoint detection falls back to os.Lstat.
+	dirRec := make([]byte, 48)
+	binary.LittleEndian.PutUint32(dirRec[0:4], uint32(len(dirRec)))
+	binary.LittleEndian.PutUint32(dirRec[4:8], attrCmnName|attrCmnDevID|attrCmnObjType)
+	binary.LittleEndian.PutUint32(dirRec[24:28], 16) // name data offset from 24 -> 40
+	binary.LittleEndian.PutUint32(dirRec[28:32], 4)  // "mnt\0"
+	binary.LittleEndian.PutUint32(dirRec[32:36], 1)  // dev
+	binary.LittleEndian.PutUint32(dirRec[36:40], vtypeDir)
+	copy(dirRec[40:], "mnt\x00")
+
+	dirEntry, ok := decodeBulkScanEntry("/tmp", dirRec)
+	if !ok {
+		t.Fatal("expected dir record to decode")
+	}
+	if dirEntry.bulkOK {
+		t.Fatal("dir record without ATTR_DIR_MOUNTSTATUS must not set bulkOK")
+	}
+
+	// Directory record with DIR_MNTSTATUS_MNTPOINT sets mountPoint=true and bulkOK=false.
+	mntRec := make([]byte, 52)
+	binary.LittleEndian.PutUint32(mntRec[0:4], uint32(len(mntRec)))
+	binary.LittleEndian.PutUint32(mntRec[4:8], attrCmnName|attrCmnDevID|attrCmnObjType)
+	binary.LittleEndian.PutUint32(mntRec[12:16], attrDirMountStatus)
+	binary.LittleEndian.PutUint32(mntRec[24:28], 20) // name offset from 24 -> 44
+	binary.LittleEndian.PutUint32(mntRec[28:32], 4)
+	binary.LittleEndian.PutUint32(mntRec[32:36], 1)
+	binary.LittleEndian.PutUint32(mntRec[36:40], vtypeDir)
+	binary.LittleEndian.PutUint32(mntRec[40:44], dirMntStatusMntPoint)
+	copy(mntRec[44:], "vol\x00")
+
+	mntEntry, ok := decodeBulkScanEntry("/tmp", mntRec)
+	if !ok {
+		t.Fatal("expected mountpoint dir record to decode")
+	}
+	if !mntEntry.mountPoint || mntEntry.bulkOK {
+		t.Fatalf("got mountPoint=%v bulkOK=%v, want true, false", mntEntry.mountPoint, mntEntry.bulkOK)
+	}
+
+	// Regular file omitting ATTR_CMN_ACCTIME must report zero access time
+	// rather than the Unix epoch (which would render as >56yr).
+	fileRec := make([]byte, 80)
+	binary.LittleEndian.PutUint32(fileRec[0:4], uint32(len(fileRec)))
+	binary.LittleEndian.PutUint32(fileRec[4:8], attrCmnName|attrCmnDevID|attrCmnObjType|attrCmnFileID)
+	binary.LittleEndian.PutUint32(fileRec[16:20], attrFileLinkCount|attrFileTotalSize|attrFileAllocSize)
+	binary.LittleEndian.PutUint32(fileRec[24:28], 44) // name offset from 24 -> 68
+	binary.LittleEndian.PutUint32(fileRec[28:32], 5)  // "a.db\0"
+	binary.LittleEndian.PutUint32(fileRec[32:36], 1)  // dev
+	binary.LittleEndian.PutUint32(fileRec[36:40], vtypeReg)
+	binary.LittleEndian.PutUint64(fileRec[40:48], 42)   // ino
+	binary.LittleEndian.PutUint32(fileRec[48:52], 1)    // nlink
+	binary.LittleEndian.PutUint64(fileRec[52:60], 4096) // totalSize
+	binary.LittleEndian.PutUint64(fileRec[60:68], 4096) // allocSize
+	copy(fileRec[68:], "a.db\x00")
+
+	fileEntry, ok := decodeBulkScanEntry("/tmp", fileRec)
+	if !ok {
+		t.Fatal("expected regular file record to decode")
+	}
+	if !fileEntry.bulkOK || fileEntry.hasAccTime {
+		t.Fatalf("got bulkOK=%v hasAccTime=%v, want true, false", fileEntry.bulkOK, fileEntry.hasAccTime)
+	}
+	_, atime, err := fileEntry.actualSize("/tmp/a.db")
+	if err != nil {
+		t.Fatalf("actualSize: %v", err)
+	}
+	if !atime.IsZero() {
+		t.Fatalf("actualSize access time = %v, want zero time", atime)
+	}
+	_, _, ctime, err := fileEntry.countableSize("/tmp/a.db", nil)
+	if err != nil {
+		t.Fatalf("countableSize: %v", err)
+	}
+	if !ctime.IsZero() {
+		t.Fatalf("countableSize access time = %v, want zero time", ctime)
+	}
+}

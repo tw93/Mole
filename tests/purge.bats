@@ -7128,3 +7128,36 @@ _purge_open_listing || rc=$?
 SCRIPT
     [ "$status" -eq 0 ]
 }
+
+@test "LaunchAgent fingerprint tracks chmod changes and tolerates dangling plist symlinks" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+la="$HOME/Library/LaunchAgents"
+mkdir -p "$la"
+printf '<plist/>' > "$la/com.example.test.plist"
+chmod 600 "$la/com.example.test.plist"
+fp1=$(_purge_launch_agent_fingerprint)
+chmod 644 "$la/com.example.test.plist"
+fp2=$(_purge_launch_agent_fingerprint)
+[[ -n "$fp1" && -n "$fp2" && "$fp1" != "$fp2" ]] || exit 1
+
+ln -s "$HOME/nonexistent.plist" "$la/com.example.dangling.plist"
+fp3=$(_purge_launch_agent_fingerprint)
+[[ -n "$fp3" && "$fp3" != "$fp2" ]] || exit 2
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "lake_package_build_dirs rejects manifest names with control characters" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+proj="$HOME/lean-proj"
+mkdir -p "$proj/packages/evil"
+printf '{"packages":[{"name":"evil\\n../escape","dir":"packages/evil"}]}' > "$proj/lake-manifest.json"
+out=$(lake_package_build_dirs "$proj")
+[[ -z "$out" ]] || { echo "unexpected: $out"; exit 1; }
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

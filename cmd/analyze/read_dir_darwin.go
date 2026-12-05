@@ -60,6 +60,7 @@ type scanDirEntry struct {
 	typ             fs.FileMode
 	dirEntry        fs.DirEntry
 	bulkOK          bool
+	hasAccTime      bool
 	mountPoint      bool
 	allocBytes      int64
 	stat            syscall.Stat_t
@@ -92,12 +93,19 @@ func (e *scanDirEntry) fileInfo(fullPath string) (fs.FileInfo, error) {
 	return os.Lstat(fullPath)
 }
 
+func (e *scanDirEntry) bulkAccessTime() time.Time {
+	if !e.hasAccTime {
+		return time.Time{}
+	}
+	return time.Unix(e.stat.Atimespec.Sec, e.stat.Atimespec.Nsec)
+}
+
 func (e *scanDirEntry) actualSize(fullPath string) (int64, time.Time, error) {
 	if e.err != nil {
 		return 0, time.Time{}, e.err
 	}
 	if e.bulkOK {
-		return min(e.allocBytes, e.stat.Size), time.Unix(e.stat.Atimespec.Sec, e.stat.Atimespec.Nsec), nil
+		return min(e.allocBytes, e.stat.Size), e.bulkAccessTime(), nil
 	}
 	info, err := e.fileInfo(fullPath)
 	if err != nil {
@@ -120,7 +128,7 @@ func (e *scanDirEntry) countableSize(fullPath string, seen *sync.Map) (int64, fi
 	}
 
 	size := min(e.allocBytes, e.stat.Size)
-	lastAccess := time.Unix(e.stat.Atimespec.Sec, e.stat.Atimespec.Nsec)
+	lastAccess := e.bulkAccessTime()
 	if seen == nil {
 		return size, fileSizeIndependent, lastAccess, nil
 	}
@@ -338,12 +346,14 @@ func decodeBulkScanEntry(root string, rec []byte) (scanDirEntry, bool) {
 	}
 
 	var atime syscall.Timespec
+	hasAccTime := false
 	if common&attrCmnAccTime != 0 {
 		if off+16 > len(rec) {
 			return scanDirEntry{}, false
 		}
 		atime.Sec = int64(binary.LittleEndian.Uint64(rec[off : off+8]))
 		atime.Nsec = int64(binary.LittleEndian.Uint64(rec[off+8 : off+16]))
+		hasAccTime = true
 		off += 16
 	}
 
@@ -359,12 +369,14 @@ func decodeBulkScanEntry(root string, rec []byte) (scanDirEntry, bool) {
 	}
 
 	mountPoint := false
+	hasMountStatus := false
 	if dirg&attrDirMountStatus != 0 {
 		if off+4 > len(rec) {
 			return scanDirEntry{}, false
 		}
 		mntFlags := binary.LittleEndian.Uint32(rec[off : off+4])
 		mountPoint = mntFlags&(dirMntStatusMntPoint|dirMntStatusTrigger) != 0
+		hasMountStatus = true
 		off += 4
 	}
 
@@ -434,7 +446,7 @@ func decodeBulkScanEntry(root string, rec []byte) (scanDirEntry, bool) {
 		case vtypeReg:
 			bulkOK = hasDev && hasIno && hasLink && hasTotalSize && hasAllocSize
 		case vtypeDir:
-			bulkOK = hasDev && !mountPoint
+			bulkOK = hasDev && hasMountStatus && !mountPoint
 		}
 	}
 
@@ -442,6 +454,7 @@ func decodeBulkScanEntry(root string, rec []byte) (scanDirEntry, bool) {
 		name:       name,
 		typ:        typ,
 		bulkOK:     bulkOK,
+		hasAccTime: hasAccTime,
 		mountPoint: mountPoint,
 		allocBytes: allocSize,
 		stat: syscall.Stat_t{

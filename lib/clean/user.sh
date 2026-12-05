@@ -2204,11 +2204,20 @@ clean_external_volume_target() {
 
 # A profile can be redirected after discovery. Check the physical parent
 # again when the shared guard binds the item and at the final removal.
+_ardia_cache_path_is_physical() {
+    local target="$1"
+    local physical_home="" physical_target=""
+    physical_home=$(cd -P "$HOME" 2> /dev/null && pwd -P) || return 1
+    physical_target=$(cd -P "$target" 2> /dev/null && pwd -P) || return 1
+    local expected="${physical_home%/}${target#"${HOME%/}"}"
+    [[ "$physical_target" == "$expected" ]]
+}
+
 _ardia_cache_owner_state() {
     local item="${_MOLE_DEV_GUARDED_PATH:-}"
     if [[ -n "$item" ]]; then
         local parent="${item%/*}"
-        [[ "$(cd -P "$parent" 2> /dev/null && pwd -P)" == "$parent" ]] || return 2
+        _ardia_cache_path_is_physical "$parent" || return 2
     fi
     mole_pgrep_any -x "Ardia" -f '/Ardia[.]app/'
 }
@@ -2220,19 +2229,18 @@ _clean_ardia_browser_caches() {
     local support="$HOME/Library/Application Support/com.ardia.browser/Chromium"
     [[ -d "$cache" || -d "$support" ]] || return 0
 
-    local leaf physical_leaf
+    local leaf
     local -a targets=()
     for leaf in \
         "$cache"/{Default,Profile\ *}/{Cache,Code\ Cache} \
         "$support"/{Default,Profile\ *}/{GPUCache,DawnGraphiteCache,DawnWebGPUCache} \
         "$support"/{GraphiteDawnCache,component_crx_cache,extensions_crx_cache}; do
         [[ -d "$leaf" ]] || continue
-        physical_leaf=$(cd -P "$leaf" && pwd -P) || continue
-        [[ "$physical_leaf" == "$leaf" ]] || continue
+        _ardia_cache_path_is_physical "$leaf" || continue
         targets+=("$leaf"/*)
     done
     [[ ${#targets[@]} -gt 0 ]] || return 0
-    local _MOLE_DEV_GUARD_UNKNOWN_REASON="process or cache path state unknown"
+    local _MOLE_DEV_PROCESS_GUARD_UNKNOWN_REASON="process or cache path state unknown"
     local rc=0
     _dev_safe_clean_process_guarded _ardia_cache_owner_state "Ardia" "Ardia cache" \
         "${targets[@]}" "Ardia cache" || rc=$?

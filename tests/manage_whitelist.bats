@@ -1489,3 +1489,19 @@ SH
     [[ "$output" == *"absence could not be verified"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"invalid path or broken link"* ]] || { echo "$output"; return 1; }
 }
+
+@test "load_whitelist migrates legacy ms-playwright wildcard entry to directory path" {
+    mkdir -p "$HOME/.config/mole"
+    printf '%s\n' '~/Library/Caches/ms-playwright*' > "$WHITELIST_PATH"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/manage/whitelist.sh"
+load_whitelist clean
+printf '%s\n' "${CURRENT_WHITELIST_PATTERNS[@]}"
+SH
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"$HOME/Library/Caches/ms-playwright"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"ms-playwright*"* ]] || { echo "$output"; return 1; }
+}

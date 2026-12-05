@@ -303,6 +303,12 @@ load_whitelist() {
             if [[ "$mode" == "clean" ]] && patterns_equivalent "$pattern" "$HOME/Library/Developer/Xcode/iOS DeviceSupport/*/Symbols/System/Library/Caches/*"; then
                 pattern="$HOME/Library/Developer/Xcode/* DeviceSupport/*/Symbols/System/Library/Caches/*"
             fi
+            # Playwright browser binaries used to be saved as ms-playwright*,
+            # which also matched ms-playwright-mcp and hid its cache leaves
+            # (#2199). Narrow the legacy row to the exact binaries folder.
+            if [[ "$mode" == "clean" ]] && patterns_equivalent "$pattern" "$HOME/Library/Caches/ms-playwright*"; then
+                pattern="$HOME/Library/Caches/ms-playwright"
+            fi
             local duplicate="false"
             if [[ ${#unique_patterns[@]} -gt 0 ]]; then
                 for existing in "${unique_patterns[@]}"; do

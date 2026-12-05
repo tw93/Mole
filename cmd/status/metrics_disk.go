@@ -626,7 +626,8 @@ func counterDelta(current, previous uint64) uint64 {
 }
 
 // collectTrashSize returns the total size in bytes of ~/.Trash and whether
-// the result is approximate (true when the 2s timeout was reached).
+// the result is approximate (true when the 2s timeout was reached or any entry
+// could not be read).
 func collectTrashSize() (uint64, bool) {
 	trashSizeCacheMu.Lock()
 	if !trashSizeCachedAt.IsZero() && time.Since(trashSizeCachedAt) < trashSizeCacheTTL {

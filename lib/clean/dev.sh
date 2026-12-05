@@ -203,7 +203,7 @@ clean_corepack_cache() {
     # where corepack is installed; machines without corepack take the else
     # branch and never hit this).
     if command -v corepack > /dev/null 2>&1 && COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" corepack --version > /dev/null 2>&1; then
-        COREPACK_ENABLE_DOWNLOAD_PROMPT=0 clean_tool_cache "Corepack cache" "$corepack_home" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" corepack cache clean || return $?
+        COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 clean_tool_cache "Corepack cache" "$corepack_home" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" corepack cache clean || return $?
     else
         safe_clean "$corepack_home"/* "Corepack cache"
     fi
@@ -4702,6 +4702,32 @@ nuget_process_state() {
     mole_pgrep_any -x dotnet -x msbuild -x mono
 }
 
+_nuget_cache_ancestors_safe() {
+    local nuget_data="$HOME/.local/share/NuGet"
+    [[ -d "$nuget_data" && ! -L "$nuget_data" && ! -L "$HOME/.local" && ! -L "$HOME/.local/share" ]]
+}
+
+_nuget_cache_guard_state() {
+    local item="${_MOLE_DEV_GUARDED_PATH:-}"
+    if [[ -n "$item" ]]; then
+        _nuget_cache_ancestors_safe || return 2
+        local nuget_data="$HOME/.local/share/NuGet"
+        local parent="${item%/*}"
+        case "$parent" in
+            "$nuget_data/http-cache" | "$nuget_data/plugin-cache")
+                [[ -d "$parent" && ! -L "$parent" ]] || return 2
+                ;;
+            "$nuget_data")
+                [[ ! -L "$item" ]] || return 2
+                ;;
+            *)
+                return 2
+                ;;
+        esac
+    fi
+    nuget_process_state
+}
+
 # NuGet's download caches outside ~/.nuget. On macOS NuGet keeps them under
 # ~/.local/share/NuGet: http-cache holds a copy of every downloaded .nupkg
 # (restores extract into ~/.nuget/packages, which stays) and plugin-cache the
@@ -4711,19 +4737,20 @@ nuget_process_state() {
 # process runs, since a restore in progress reads and writes the cache.
 clean_nuget_http_cache() {
     local nuget_data="$HOME/.local/share/NuGet"
-    [[ -d "$nuget_data" && ! -L "$nuget_data" && ! -L "$HOME/.local" && ! -L "$HOME/.local/share" ]] || return 0
+    _nuget_cache_ancestors_safe || return 0
     local -a http_targets=()
     [[ ! -L "$nuget_data/http-cache" ]] && http_targets+=("$nuget_data"/http-cache/*)
     [[ ! -L "$nuget_data/v3-cache" ]] && http_targets+=("$nuget_data/v3-cache")
     if [[ ${#http_targets[@]} -gt 0 ]]; then
-        _dev_safe_clean_owner_absent_cache nuget_process_state "dotnet" \
+        _dev_safe_clean_owner_absent_cache _nuget_cache_guard_state "dotnet" \
             "${http_targets[@]}" "NuGet HTTP cache" || return $?
     fi
+    _nuget_cache_ancestors_safe || return 0
     local -a plugin_targets=()
     [[ ! -L "$nuget_data/plugin-cache" ]] && plugin_targets+=("$nuget_data"/plugin-cache/*)
     [[ ! -L "$nuget_data/plugins-cache" ]] && plugin_targets+=("$nuget_data/plugins-cache")
     if [[ ${#plugin_targets[@]} -gt 0 ]]; then
-        _dev_safe_clean_owner_absent_cache nuget_process_state "dotnet" \
+        _dev_safe_clean_owner_absent_cache _nuget_cache_guard_state "dotnet" \
             "${plugin_targets[@]}" "NuGet plugins cache"
     fi
 }
@@ -6396,6 +6423,14 @@ _playwright_mcp_profile_state() {
 
 playwright_mcp_profiles_process_state() {
     [[ ${#_MOLE_PLAYWRIGHT_MCP_PROFILES[@]} -gt 0 ]] || return 2
+    local item="${_MOLE_DEV_GUARDED_PATH:-}"
+    if [[ -n "$item" ]]; then
+        local mcp_root="$HOME/Library/Caches/ms-playwright-mcp"
+        local leaf_dir="${item%/*}"
+        local default_dir="${leaf_dir%/*}"
+        [[ -d "$mcp_root" && ! -L "$mcp_root" && -d "$leaf_dir" && ! -L "$leaf_dir" ]] || return 2
+        codex_staging_physical_path "$default_dir" "$mcp_root" any > /dev/null || return 2
+    fi
     local profile state aggregate=1
     for profile in "${_MOLE_PLAYWRIGHT_MCP_PROFILES[@]}"; do
         state=0
@@ -6467,8 +6502,10 @@ clean_playwright_mcp_caches() {
     [[ ${#targets[@]} -gt 0 ]] || return 0
 
     local -a _MOLE_PLAYWRIGHT_MCP_PROFILES=("${idle_profiles[@]}")
+    local rc=0
     _dev_safe_clean_process_guarded playwright_mcp_profiles_process_state "Playwright MCP" \
-        "Playwright MCP caches" "${targets[@]}" "Playwright MCP cache" || return 0
+        "Playwright MCP caches" "${targets[@]}" "Playwright MCP cache" || rc=$?
+    [[ $rc -le 1 ]] || return "$rc"
 }
 
 # agent-browser (vercel-labs/agent-browser) downloads a full Chrome for Testing
@@ -6752,7 +6789,7 @@ clean_dev_misc() {
     # Chrome DevTools MCP keeps a Chromium profile; clean only rebuildable caches.
     clean_chrome_devtools_mcp_caches
     # Playwright MCP keeps persistent profiles; clean only their cache leaves.
-    clean_playwright_mcp_caches
+    clean_playwright_mcp_caches || return $?
     # Claude Code state under ~/.claude can include persistent memory,
     # plugin registry data, hooks, and session context. Do not clean it
     # automatically; users can remove specific paths manually if needed.

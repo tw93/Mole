@@ -5562,3 +5562,32 @@ func TestOverviewSelectionAvoidsHiddenRowsAndEnterIgnoresThem(t *testing.T) {
 		t.Fatalf("enter opened hidden overview row: cmd=%t overview=%t path=%s", cmd != nil, got.inOverviewMode(), got.path)
 	}
 }
+
+func TestDirectoryViewShowsHintsOnMediumWidth(t *testing.T) {
+	oldTime := time.Now().Add(-400 * 24 * time.Hour)
+	for _, width := range []int{90, 100} {
+		m := model{
+			path:      "/Users/test/project",
+			width:     width,
+			height:    24,
+			totalSize: 2000,
+			scanState: scanComplete,
+			entries: []dirEntry{
+				{Name: "node_modules", Path: "/Users/test/project/node_modules", Size: 1000, IsDir: true, State: scanComplete},
+				{Name: "very-long-archive-directory-name-for-layout-check", Path: "/Users/test/project/archive", Size: 1000, IsDir: true, LastAccess: oldTime, State: scanComplete},
+			},
+		}
+		out := m.View()
+		if !strings.Contains(out, "🧹") {
+			t.Fatalf("width=%d missing cleanable hint 🧹:\n%s", width, out)
+		}
+		if !strings.Contains(out, ">1yr") {
+			t.Fatalf("width=%d missing unused hint >1yr:\n%s", width, out)
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if w := displayWidth(line); w > width {
+				t.Fatalf("width=%d line exceeds width (%d > %d): %q", width, w, width, line)
+			}
+		}
+	}
+}

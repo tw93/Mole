@@ -6514,3 +6514,50 @@ EOF
     [[ "$rest" != *"CLEAN:"* ]] || { echo "$output"; return 1; }
 }
 
+@test "clean_corepack_cache sets COREPACK_ENABLE_NETWORK=0" {
+    mkdir -p "$HOME/.cache/node/corepack"
+    printf 'cached\n' > "$HOME/.cache/node/corepack/pkg.tgz"
+    local stub="$HOME/corepack-stub"
+    mkdir -p "$stub"
+    cat > "$stub/corepack" <<'EOF'
+#!/bin/bash
+printf 'COREPACK_ENABLE_NETWORK=%s ARGS=%s\n' "${COREPACK_ENABLE_NETWORK:-unset}" "$*" > "$HOME/corepack.env"
+exit 0
+EOF
+    chmod +x "$stub/corepack"
+
+    run env HOME="$HOME" PATH="$stub:$PATH" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+is_path_whitelisted() { return 1; }
+should_protect_path() { return 1; }
+clean_corepack_cache
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -f "$HOME/corepack.env" ] || { echo "$output"; return 1; }
+    [[ "$(cat "$HOME/corepack.env")" == "COREPACK_ENABLE_NETWORK=0 ARGS=cache clean" ]] || { cat "$HOME/corepack.env"; return 1; }
+}
+
+@test "NuGet and Playwright MCP guards reject symlink swaps at the delete boundary" {
+    mkdir -p "$HOME/.local/share/NuGet/v3-cache" "$HOME/Library/Caches/ms-playwright" "$HOME/outside"
+    ln -s "$HOME/outside" "$HOME/.local/share/NuGet/v3-cache/swapped"
+    ln -s "$HOME/outside" "$HOME/Library/Caches/ms-playwright/mcp-chrome"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+mole_pgrep_any() { return 1; }
+nuget_rc=0
+_MOLE_DEV_GUARDED_PATH="$HOME/.local/share/NuGet/v3-cache/swapped" _nuget_cache_guard_state || nuget_rc=$?
+mcp_rc=0
+_MOLE_DEV_GUARDED_PATH="$HOME/Library/Caches/ms-playwright/mcp-chrome" playwright_mcp_profiles_process_state || mcp_rc=$?
+printf 'nuget=%d mcp=%d\n' "$nuget_rc" "$mcp_rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"nuget=2 mcp=2"* ]] || { echo "$output"; return 1; }
+}
+

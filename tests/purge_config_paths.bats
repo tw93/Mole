@@ -412,3 +412,36 @@ EOF
     [ "$status" -eq 0 ] || return 1
     [[ "$output" == *"discovery was incomplete"* ]] || return 1
 }
+
+@test "discover_project_cache_roots fails closed on unreadable or broken purge_paths instead of scanning HOME" {
+    mkdir -p "$HOME/Projects/app" "$HOME/.config/mole"
+    touch "$HOME/Projects/app/package.json"
+    local config_file="$HOME/.config/mole/purge_paths"
+
+    # Case 1: broken symlink at purge_paths must return 0 roots, not HOME/Projects
+    ln -s "$HOME/does-not-exist" "$config_file"
+    run env HOME="$HOME" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
+        source '$PROJECT_ROOT/lib/core/common.sh'
+        source '$PROJECT_ROOT/lib/clean/caches.sh'
+        discover_project_cache_roots
+    "
+    rm -f "$config_file"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ -z "$output" ]] || { echo "expected empty output, got: $output"; return 1; }
+
+    # Case 2: mode-000 purge_paths must also return 0 roots
+    printf '%s\n' "$HOME/Projects" > "$config_file"
+    chmod 000 "$config_file"
+    if [[ -r "$config_file" ]]; then
+        chmod 600 "$config_file"
+        skip "requires a user that cannot read mode-000 files"
+    fi
+    run env HOME="$HOME" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
+        source '$PROJECT_ROOT/lib/core/common.sh'
+        source '$PROJECT_ROOT/lib/clean/caches.sh'
+        discover_project_cache_roots
+    "
+    chmod 600 "$config_file"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ -z "$output" ]] || { echo "expected empty output, got: $output"; return 1; }
+}

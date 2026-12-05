@@ -327,6 +327,24 @@ func (m model) View() string {
 				nameWidth := max(1, calculateNameWidth(m.width)-(indexWidth-2))
 				start := max(m.offset, 0)
 				end := min(start+viewport, len(m.entries))
+				// On medium terminals (90-121 cols), calculateNameWidth expands
+				// up to 60 cols before leaving room for trailing hints (🧹/>1yr).
+				// Reserve just enough space for visible hints while keeping at
+				// least 24 cols for the name column.
+				if m.width >= 90 {
+					maxHintWidth := 0
+					for idx := start; idx < end; idx++ {
+						if hw := displayWidth(entryHintLabel(m.entries[idx])); hw > maxHintWidth {
+							maxHintWidth = hw
+						}
+					}
+					if maxHintWidth > 0 {
+						overflow := (indexWidth - 2) + nameWidth + barW + 37 + maxHintWidth - m.width
+						if overflow > 0 {
+							nameWidth = max(24, nameWidth-overflow)
+						}
+					}
+				}
 
 				for idx := start; idx < end; idx++ {
 					entry := m.entries[idx]
