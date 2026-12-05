@@ -1600,6 +1600,19 @@ process_container_cache() {
     local cache_dir="$container_dir/Data/Library/Caches"
     [[ -d "$cache_dir" ]] || return 0
     [[ -L "$cache_dir" ]] && return 0
+    # Most sandboxed apps keep an empty Caches folder (232 of the 249 that
+    # reached this scan on one Mac). The bounded find and sort below cost
+    # about 15ms per folder, 3.4s of that Mac's App caches section. A readable
+    # folder whose glob matches nothing has nothing to clean; anything else
+    # still takes the full scan.
+    if [[ -r "$cache_dir" && -x "$cache_dir" ]]; then
+        local glob_state
+        glob_state=$(shopt -p nullglob dotglob || true)
+        shopt -s nullglob dotglob
+        local -a cache_children=("$cache_dir"/*)
+        eval "$glob_state"
+        [[ ${#cache_children[@]} -gt 0 ]] || return 0
+    fi
     local -a _MOLE_CONTAINER_CACHE_ENTRIES=()
     local scan_rc=0
     _container_cache_list_entries "$cache_dir" "${2:-}" || scan_rc=$?
