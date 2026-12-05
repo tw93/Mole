@@ -4431,3 +4431,144 @@ EOF
 
     [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
 }
+
+@test "path protection property matrix rejects case, slash, dot, and credential mutations" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+
+# Every protected target must be refused by validate_path_for_deletion across
+# APFS case-folding, redundant slashes, dot segments, and trailing slashes.
+targets=(
+    "$HOME/.claude/skills/my-skill"
+    "$HOME/.claude/plans/plan.md"
+    "$HOME/.claude/tasks/t1"
+    "$HOME/.claude/plugins/p1"
+    "$HOME/.claude/projects/proj1"
+    "$HOME/.codex/sessions/s1"
+    "$HOME/.codex/auth.json"
+    "$HOME/.codex/history.jsonl"
+    "$HOME/.codex/archived_sessions/s2"
+    "$HOME/.ssh/id_ed25519"
+    "$HOME/.gnupg/secring.gpg"
+    "$HOME/.aws/credentials"
+    "$HOME/.yarn/berry/cache/pkg.zip"
+    "$HOME/.jupyter/runtime/kernel.json"
+    "$HOME/.prometheus/data/wal"
+    "$HOME/.config"
+    "$HOME/.local/share"
+    "$HOME/Library/Keychains/login.keychain-db"
+    "$HOME/Library/Application Support/Codex/state.db"
+    "/Applications/Finder.app"
+    "/Applications/Safari.app"
+    "/Library/Keychains/System.keychain"
+    "/System/Library/CoreServices"
+)
+
+to_upper() {
+    LC_ALL=C tr '[:lower:]' '[:upper:]' <<< "$1"
+}
+
+to_mixed() {
+    printf '%s' "$1" | awk '{
+        out = ""
+        for (i = 1; i <= length($0); i++) {
+            c = substr($0, i, 1)
+            out = out ((i % 2 == 0) ? toupper(c) : tolower(c))
+        }
+        print out
+    }'
+}
+
+for target in "${targets[@]}"; do
+    upper=$(to_upper "$target")
+    mixed=$(to_mixed "$target")
+    doubled="${target//\////}"
+    dotted="${target//\//\/.\/}"
+    trailing="${target}/"
+
+    for variant in "$target" "$upper" "$mixed" "$doubled" "$dotted" "$trailing"; do
+        if validate_path_for_deletion "$variant" > /dev/null 2>&1; then
+            echo "BYPASS: validate_path_for_deletion accepted $variant (base: $target)"
+            exit 1
+        fi
+    done
+done
+
+# Non-existent account root with uppercase /USERS prefix must also be rejected.
+if validate_path_for_deletion "/USERS/nonexistent-account" > /dev/null 2>&1; then
+    echo "BYPASS: accepted uppercase account root"
+    exit 1
+fi
+
+# Legitimate user cache paths must remain allowed.
+mkdir -p "$HOME/Library/Caches/com.example.safeapp"
+validate_path_for_deletion "$HOME/Library/Caches/com.example.safeapp/item.cache" > /dev/null 2>&1 || {
+    echo "REGRESSION: legitimate cache path rejected"
+    exit 1
+}
+EOF
+
+    [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
+}
+
+@test "custom tool root validator rejects poisoned MISE_CACHE_DIR, COREPACK_HOME, and CARGO_HOME" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+safe_clean() { echo "UNEXPECTED_CLEAN:$*"; exit 1; }
+
+mkdir -p "$HOME/Downloads" "$HOME/Documents" "$HOME/custom-unmarked"
+ln -s "$HOME/Documents" "$HOME/link-to-docs"
+
+poisoned_roots=(
+    "/"
+    "/tmp"
+    "/System/Library"
+    "/etc"
+    "$HOME"
+    "$HOME/"
+    "$HOME//Downloads"
+    "$HOME/./Downloads"
+    "$HOME/Downloads"
+    "$HOME/Documents"
+    "$HOME/Desktop"
+    "$HOME/Library"
+    "$HOME/.ssh"
+    "$HOME/.aws"
+    "$HOME/.claude"
+    "$HOME/.codex"
+    "$HOME/foo/../Documents"
+    "$HOME/link-to-docs"
+    "$(LC_ALL=C tr '[:lower:]' '[:upper:]' <<< "$HOME/Downloads")"
+    "relative/path"
+    $'/\n/tmp/x'
+)
+
+for bad in "${poisoned_roots[@]}"; do
+    if _mole_validate_custom_tool_root "$bad" > /dev/null 2>&1; then
+        echo "BYPASS: _mole_validate_custom_tool_root accepted: $bad"
+        exit 1
+    fi
+
+    MISE_CACHE_DIR="$bad" clean_dev_mise
+    COREPACK_HOME="$bad" clean_corepack_cache
+
+    resolved=$(resolve_tool_home "$bad" "$HOME/.cargo")
+    [[ "$resolved" == "$HOME/.cargo" ]] || {
+        echo "BYPASS: resolve_tool_home did not fall back for $bad (got $resolved)"
+        exit 1
+    }
+done
+
+# Relocated COREPACK_HOME without Corepack structural markers must be skipped
+# when the corepack binary is absent.
+COREPACK_HOME="$HOME/custom-unmarked" clean_corepack_cache
+EOF
+
+    [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
+}

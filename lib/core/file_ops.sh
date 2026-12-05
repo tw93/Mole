@@ -1089,8 +1089,10 @@ _mole_path_is_within_existing_root() {
 # Deletion policy only. App/data protection stays in app_protection.sh.
 _mole_is_critical_deletion_path() {
     local path="$1"
+    local lower_path=""
+    mole_ascii_lowercase lower_path "$path"
 
-    case "$path" in
+    case "$lower_path" in
         # Homebrew (Intel) and user-installed software live here; individual
         # entries stay deletable. The Homebrew roots themselves are still
         # critical roots and must fall through to the deny arms below.
@@ -1102,17 +1104,17 @@ _mole_is_critical_deletion_path() {
             /dev | /dev/* | \
             /sbin | /sbin/* | \
             /usr | /usr/* | \
-            /System | /System/* | \
-            /Library | /Library/Apple | /Library/Apple/* | \
-            /Library/Application\ Support | \
-            /Library/Extensions | /Library/Extensions/* | \
-            /Library/Keychains | /Library/Keychains/* | \
-            /Applications | \
-            /Applications/Finder.app | /Applications/Finder.app/* | \
-            /Applications/Safari.app | /Applications/Safari.app/* | \
-            /Volumes | \
+            /system | /system/* | \
+            /library | /library/apple | /library/apple/* | \
+            /library/application\ support | \
+            /library/extensions | /library/extensions/* | \
+            /library/keychains | /library/keychains/* | \
+            /applications | \
+            /applications/finder.app | /applications/finder.app/* | \
+            /applications/safari.app | /applications/safari.app/* | \
+            /volumes | \
             /opt | /opt/homebrew | \
-            /Users | /Users/Shared | /Users/Guest | /Users/Guest/*)
+            /users | /users/shared | /users/guest | /users/guest/*)
             return 0
             ;;
         /private | /private/tmp)
@@ -1132,8 +1134,8 @@ _mole_is_critical_deletion_path() {
     # deletable. A single case glob cannot express "exactly one component
     # under /Users", so match one level here: this catches the empty-variable
     # collapse "/Users/$user/$leaf" -> "/Users/<name>" that would otherwise
-    # hand rm -rf an entire home directory.
-    if [[ "$path" == /Users/* && "$path" != /Users/*/* ]]; then
+    # hand rm -rf an entire home directory, including APFS case variants.
+    if [[ "$lower_path" == /users/* && "$lower_path" != /users/*/* ]]; then
         return 0
     fi
 

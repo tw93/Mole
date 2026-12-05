@@ -188,14 +188,20 @@ clean_tool_cache() {
 }
 
 clean_corepack_cache() {
-    local corepack_home="${COREPACK_HOME:-$HOME/.cache/node/corepack}"
-    [[ -n "$corepack_home" && "$corepack_home" == /* ]] || return 0
-    case "$corepack_home" in
-        / | "$HOME" | "$HOME/" | "$HOME/Library" | "$HOME/Library/")
-            debug_log "Skipping unsafe Corepack cache path: $corepack_home"
+    local default_corepack_home="$HOME/.cache/node/corepack"
+    local corepack_home="$default_corepack_home"
+    local is_custom_home=false
+    if [[ -n "${COREPACK_HOME:-}" ]]; then
+        if ! corepack_home=$(_mole_validate_custom_tool_root "$COREPACK_HOME"); then
+            debug_log "Skipping unsafe Corepack cache path: $COREPACK_HOME"
             return 0
-            ;;
-    esac
+        fi
+        local default_norm=""
+        default_norm=$(_mole_normalize_deletion_policy_path "$default_corepack_home")
+        if [[ "$corepack_home" != "$default_norm" ]]; then
+            is_custom_home=true
+        fi
+    fi
     # COREPACK_ENABLE_DOWNLOAD_PROMPT=0 mirrors the pnpm path above: without it
     # corepack can stop on an interactive "download? [Y/n]" prompt. Because the
     # call is wrapped with stdout/stderr to /dev/null, that prompt is invisible
@@ -205,6 +211,14 @@ clean_corepack_cache() {
     if command -v corepack > /dev/null 2>&1 && COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" corepack --version > /dev/null 2>&1; then
         COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 clean_tool_cache "Corepack cache" "$corepack_home" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" corepack cache clean || return $?
     else
+        # Without the corepack binary, only wipe a relocated COREPACK_HOME when
+        # it carries structural proof that Corepack owns that directory.
+        if [[ "$is_custom_home" == "true" ]]; then
+            if [[ ! -d "$corepack_home/v1" && ! -f "$corepack_home/lastKnownGood.json" ]]; then
+                debug_log "Skipping unverified custom Corepack cache path: $corepack_home"
+                return 0
+            fi
+        fi
         safe_clean "$corepack_home"/* "Corepack cache"
     fi
 }
@@ -821,11 +835,11 @@ clean_dev_npm() {
         stop_section_spinner
         mole_rc_signal "$npm_cache_rc" && return "$npm_cache_rc"
 
-        if [[ $npm_cache_rc -eq 0 && "$npm_cache_path" == /* && "$npm_cache_path" != *$'\n'* ]]; then
+        if [[ $npm_cache_rc -eq 0 ]] && npm_cache_path=$(_mole_validate_custom_tool_root "$npm_cache_path"); then
             clean_tool_cache "npm cache" "$npm_cache_path" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" npm cache clean --force || return $?
         else
             # Known default residuals below retain their own safe-clean guards;
-            # do not run an owner command against an unresolved configured root.
+            # do not run an owner command against an unresolved or unsafe root.
             npm_cache_path="$npm_default_cache"
         fi
     fi
@@ -1426,8 +1440,10 @@ clean_dev_go() {
 }
 
 get_mise_cache_path() {
-    if [[ -n "${MISE_CACHE_DIR:-}" && "${MISE_CACHE_DIR}" == /* ]]; then
-        echo "$MISE_CACHE_DIR"
+    if [[ -n "${MISE_CACHE_DIR:-}" ]]; then
+        local validated=""
+        validated=$(_mole_validate_custom_tool_root "$MISE_CACHE_DIR") || return 1
+        printf '%s\n' "$validated"
         return 0
     fi
 
@@ -1435,8 +1451,9 @@ get_mise_cache_path() {
         local mise_cache_path mise_cache_rc=0
         mise_cache_path=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" mise cache path 2> /dev/null) || mise_cache_rc=$?
         [[ $mise_cache_rc -eq 0 ]] || return "$mise_cache_rc"
-        [[ "$mise_cache_path" == /* && "$mise_cache_path" != *$'\n'* ]] || return 1
-        echo "$mise_cache_path"
+        local validated=""
+        validated=$(_mole_validate_custom_tool_root "$mise_cache_path") || return 1
+        printf '%s\n' "$validated"
         return 0
     fi
 
@@ -1466,6 +1483,94 @@ clean_dev_mise() {
 
     safe_clean "$mise_cache_path"/* "mise cache"
 }
+
+# Validate an environment- or tool-supplied cache/home root before using it.
+# Prints the normalized path and returns 0 when safe; returns 1 on relative
+# paths, traversal, control characters, symlinks, system roots, HOME itself,
+# or known user top-level folders (including APFS case and physical aliases).
+_mole_validate_custom_tool_root() {
+    local raw="${1:-}"
+    [[ -n "$raw" && "$raw" == /* ]] || return 1
+    case "$raw" in
+        *'/../'* | */.. | .. | *$'\n'* | *$'\r'*) return 1 ;;
+    esac
+    [[ ! "$raw" =~ [[:cntrl:]] ]] || return 1
+
+    local candidate="$raw"
+    if declare -F _mole_normalize_deletion_policy_path > /dev/null 2>&1; then
+        candidate=$(_mole_normalize_deletion_policy_path "$candidate")
+    else
+        local _slash="/" _double_slash="//"
+        while [[ "$candidate" == *"$_double_slash"* ]]; do
+            candidate="${candidate//$_double_slash/$_slash}"
+        done
+        while [[ "$candidate" == *"/./"* ]]; do
+            candidate="${candidate//\/\.\//$_slash}"
+        done
+        while [[ "$candidate" == */. ]]; do
+            candidate="${candidate%/.}"
+            [[ -n "$candidate" ]] || candidate="/"
+        done
+        candidate="${candidate%/}"
+    fi
+    [[ -n "$candidate" && "$candidate" == /* ]] || return 1
+    # Reject dangling symlinks (a link to an existing safe cache directory is
+    # still checked by its physical target below and by owner_cache_root_is_safe).
+    if [[ -L "$candidate" && ! -d "$candidate" ]]; then
+        return 1
+    fi
+
+    local -a forms=("$candidate")
+    if [[ -d "$candidate" ]]; then
+        local phys_candidate=""
+        phys_candidate=$(cd -P "$candidate" 2> /dev/null && pwd -P) || return 1
+        [[ -n "$phys_candidate" ]] || return 1
+        forms+=("${phys_candidate%/}")
+    fi
+
+    local lower_home="" lower_phys_home=""
+    mole_ascii_lowercase lower_home "${HOME%/}"
+    if [[ -d "$HOME" ]]; then
+        local phys_home=""
+        phys_home=$(cd -P "$HOME" 2> /dev/null && pwd -P) || phys_home=""
+        [[ -n "$phys_home" ]] && mole_ascii_lowercase lower_phys_home "${phys_home%/}"
+    fi
+
+    local form lower_candidate home_root
+    for form in "${forms[@]}"; do
+        lower_candidate=""
+        mole_ascii_lowercase lower_candidate "$form"
+        case "$lower_candidate" in
+            "" | / | /system | /system/* | /library | /applications | /users | /volumes | \
+                /tmp | /private/tmp | /var | /private/var | /etc | /etc/* | \
+                /private/etc | /private/etc/* | /usr | /bin | /sbin | /opt)
+                return 1
+                ;;
+        esac
+        for home_root in "$lower_home" "$lower_phys_home"; do
+            [[ -n "$home_root" ]] || continue
+            case "$lower_candidate" in
+                "$home_root" | "$home_root"/desktop | "$home_root"/documents | \
+                    "$home_root"/downloads | "$home_root"/library | \
+                    "$home_root"/applications | "$home_root"/pictures | \
+                    "$home_root"/movies | "$home_root"/music | "$home_root"/public | \
+                    "$home_root"/.ssh | "$home_root"/.ssh/* | \
+                    "$home_root"/.gnupg | "$home_root"/.gnupg/* | \
+                    "$home_root"/.aws | "$home_root"/.aws/* | \
+                    "$home_root"/.config | "$home_root"/.local | \
+                    "$home_root"/.local/share | "$home_root"/.local/state | \
+                    "$home_root"/.local/bin | "$home_root"/.cache | \
+                    "$home_root"/.claude | "$home_root"/.codex)
+                    return 1
+                    ;;
+            esac
+        done
+    done
+
+    printf '%s\n' "$candidate"
+    return 0
+}
+
 # Resolve a tool home from an optional env value plus default.
 # Only absolute paths without ".." / control characters and not naming root,
 # HOME, known user top-level folders or system roots are accepted from env;
@@ -1475,48 +1580,11 @@ clean_dev_mise() {
 resolve_tool_home() {
     local env_value="${1:-}"
     local default_home="$2"
+    local validated=""
 
-    if [[ -n "$env_value" && "$env_value" == /* ]]; then
-        case "$env_value" in
-            *'/../'* | */.. | .. | *$'\n'* | *$'\r'*) ;;
-            *)
-                local candidate="${env_value%/}"
-                if [[ -n "$candidate" && ! "$candidate" =~ [[:cntrl:]] ]]; then
-                    local lower_candidate="" lower_home="" lower_phys_home=""
-                    mole_ascii_lowercase lower_candidate "$candidate"
-                    mole_ascii_lowercase lower_home "${HOME%/}"
-                    if [[ -d "$HOME" ]]; then
-                        local phys_home=""
-                        phys_home=$(cd -P "$HOME" 2> /dev/null && pwd -P) || phys_home=""
-                        [[ -n "$phys_home" ]] && mole_ascii_lowercase lower_phys_home "${phys_home%/}"
-                    fi
-                    local rejected=false
-                    case "$lower_candidate" in
-                        "" | / | /system | /library | /applications | /users | /volumes | \
-                            /tmp | /private/tmp | /var | /private/var | /etc | /private/etc | \
-                            /usr | /bin | /sbin | /opt)
-                            rejected=true
-                            ;;
-                    esac
-                    local home_root
-                    for home_root in "$lower_home" "$lower_phys_home"; do
-                        [[ -n "$home_root" ]] || continue
-                        case "$lower_candidate" in
-                            "$home_root" | "$home_root"/desktop | "$home_root"/documents | \
-                                "$home_root"/downloads | "$home_root"/library | \
-                                "$home_root"/applications | "$home_root"/pictures | \
-                                "$home_root"/movies | "$home_root"/music | "$home_root"/public)
-                                rejected=true
-                                ;;
-                        esac
-                    done
-                    if [[ "$rejected" == "false" ]]; then
-                        printf '%s\n' "$candidate"
-                        return 0
-                    fi
-                fi
-                ;;
-        esac
+    if validated=$(_mole_validate_custom_tool_root "$env_value"); then
+        printf '%s\n' "$validated"
+        return 0
     fi
     printf '%s\n' "${default_home%/}"
 }

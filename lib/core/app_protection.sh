@@ -345,16 +345,18 @@ holds_compiled_model_cache() {
 # default case-insensitive APFS volume. Protect the shared roots themselves but
 # not app-specific children such as ~/.config/zed or ~/.local/share/firefox.
 _mole_is_shared_home_state_root() {
-    local path="${1%/}"
-    case "$path" in
-        "$HOME"/.[Cc][Aa][Cc][Hh][Ee] | \
-            "$HOME"/.[Cc][Oo][Nn][Ff][Ii][Gg] | \
-            "$HOME"/.[Ll][Oo][Cc][Aa][Ll] | \
-            "$HOME"/.[Ll][Oo][Cc][Aa][Ll]/[Bb][Ii][Nn] | \
-            "$HOME"/.[Ll][Oo][Cc][Aa][Ll]/[Ll][Ii][Bb] | \
-            "$HOME"/.[Ll][Oo][Cc][Aa][Ll]/[Ss][Hh][Aa][Rr][Ee] | \
-            "$HOME"/.[Ll][Oo][Cc][Aa][Ll]/[Ss][Tt][Aa][Tt][Ee] | \
-            "$HOME/Library/Unity" | "$HOME/Library/Application Support/Epic")
+    local lower_path="" lower_home=""
+    mole_ascii_lowercase lower_path "${1%/}"
+    mole_ascii_lowercase lower_home "${HOME%/}"
+    case "$lower_path" in
+        "$lower_home"/.cache | \
+            "$lower_home"/.config | \
+            "$lower_home"/.local | \
+            "$lower_home"/.local/bin | \
+            "$lower_home"/.local/lib | \
+            "$lower_home"/.local/share | \
+            "$lower_home"/.local/state | \
+            "$lower_home/library/unity" | "$lower_home/library/application support/epic")
             return 0
             ;;
     esac
@@ -363,15 +365,17 @@ _mole_is_shared_home_state_root() {
 
 # Steam keeps the user's whole game library (steamapps/common) and per-account
 # userdata under this one root, so an uninstall must never offer the root or
-# anything inside it, whichever app is being removed. Exact root only: the
-# character classes cover the case-insensitive spellings of the same directory,
+# anything inside it, whichever app is being removed. Exact root only: ASCII
+# lowercasing covers case-insensitive APFS spellings of the same directory,
 # not similarly named siblings. mo clean still reaches the rebuildable caches
 # inside it, so callers apply this in uninstall mode only.
 _mole_is_steam_library_path() {
-    local path="${1%/}"
-    case "$path" in
-        "$HOME"/[Ll][Ii][Bb][Rr][Aa][Rr][Yy]/[Aa][Pp][Pp][Ll][Ii][Cc][Aa][Tt][Ii][Oo][Nn]\ [Ss][Uu][Pp][Pp][Oo][Rr][Tt]/[Ss][Tt][Ee][Aa][Mm] | \
-            "$HOME"/[Ll][Ii][Bb][Rr][Aa][Rr][Yy]/[Aa][Pp][Pp][Ll][Ii][Cc][Aa][Tt][Ii][Oo][Nn]\ [Ss][Uu][Pp][Pp][Oo][Rr][Tt]/[Ss][Tt][Ee][Aa][Mm]/*)
+    local lower_path="" lower_home=""
+    mole_ascii_lowercase lower_path "${1%/}"
+    mole_ascii_lowercase lower_home "${HOME%/}"
+    case "$lower_path" in
+        "$lower_home/library/application support/steam" | \
+            "$lower_home/library/application support/steam/"*)
             return 0
             ;;
     esac
@@ -407,16 +411,47 @@ should_protect_path() {
     local path="$1"
     [[ -z "$path" ]] && return 1
 
+    # Normalize redundant slashes / dot components and lowercase once so APFS
+    # case-folding or unnormalized callers cannot bypass path-policy arms.
+    local norm_path="$path"
+    if [[ "$norm_path" == *"//"* ]]; then
+        local _slash="/" _double_slash="//"
+        while [[ "$norm_path" == *"$_double_slash"* ]]; do
+            norm_path="${norm_path//$_double_slash/$_slash}"
+        done
+    fi
+    if [[ "$norm_path" == *"/./"* || "$norm_path" == */. ]]; then
+        local _slash="/"
+        while [[ "$norm_path" == *"/./"* ]]; do
+            norm_path="${norm_path//\/\.\//$_slash}"
+        done
+        while [[ "$norm_path" == */. ]]; do
+            norm_path="${norm_path%/.}"
+            [[ -n "$norm_path" ]] || norm_path="/"
+        done
+    fi
+    local lower_path="" lower_home=""
+    mole_ascii_lowercase lower_path "${norm_path%/}"
+    [[ -n "$lower_path" ]] || lower_path="/"
+    mole_ascii_lowercase lower_home "${HOME%/}"
+
+    # Credential stores never belong in any automated cleanup or uninstall sweep.
+    case "$lower_path" in
+        */.ssh | */.ssh/* | */.gnupg | */.gnupg/* | */.aws | */.aws/*)
+            return 0
+            ;;
+    esac
+
     # Local database/session state, installed dependencies and recovery copies are not rebuildable caches.
     # Explicit uninstall retains its separate reviewed-data policy.
     if [[ "${MOLE_UNINSTALL_MODE:-0}" != "1" ]]; then
-        case "$path" in
-            "$HOME/.prometheus/data" | "$HOME/.prometheus/data/"* | \
-                "$HOME/.jupyter/runtime" | "$HOME/.jupyter/runtime/"* | \
-                "$HOME/.yarn/berry/cache" | "$HOME/.yarn/berry/cache/"* | \
-                "$HOME/.gitconfig.lock" | "$HOME/.gitconfig.bak"* | \
-                "$HOME/.config/fish/fish_history.bak"* | \
-                "$HOME/.bash_history.bak"* | "$HOME/.zsh_history.bak"*)
+        case "$lower_path" in
+            "$lower_home/.prometheus/data" | "$lower_home/.prometheus/data/"* | \
+                "$lower_home/.jupyter/runtime" | "$lower_home/.jupyter/runtime/"* | \
+                "$lower_home/.yarn/berry/cache" | "$lower_home/.yarn/berry/cache/"* | \
+                "$lower_home/.gitconfig.lock" | "$lower_home/.gitconfig.bak"* | \
+                "$lower_home/.config/fish/fish_history.bak"* | \
+                "$lower_home/.bash_history.bak"* | "$lower_home/.zsh_history.bak"*)
                 return 0
                 ;;
             # Chromium extension storage: settings, state, declarative rules and
@@ -424,24 +459,24 @@ should_protect_path() {
             # Worker/ScriptCache and broke MV3 extensions. No rule lists these;
             # this keeps a future glob from reaching them (Mole CLI (Windows)
             # e4e29c99). Service Worker/CacheStorage stays cleanable.
-            */"Local Extension Settings" | */"Local Extension Settings/"* | \
-                */"Sync Extension Settings" | */"Sync Extension Settings/"* | \
-                */"Managed Extension Settings" | */"Managed Extension Settings/"* | \
-                */"Extension State" | */"Extension State/"* | \
-                */"Extension Rules" | */"Extension Rules/"* | \
-                */"Extension Scripts" | */"Extension Scripts/"* | \
-                */"Service Worker/ScriptCache" | */"Service Worker/ScriptCache/"* | \
-                */"Service Worker/Database" | */"Service Worker/Database/"*)
+            */"local extension settings" | */"local extension settings/"* | \
+                */"sync extension settings" | */"sync extension settings/"* | \
+                */"managed extension settings" | */"managed extension settings/"* | \
+                */"extension state" | */"extension state/"* | \
+                */"extension rules" | */"extension rules/"* | \
+                */"extension scripts" | */"extension scripts/"* | \
+                */"service worker/scriptcache" | */"service worker/scriptcache/"* | \
+                */"service worker/database" | */"service worker/database/"*)
                 return 0
                 ;;
         esac
     fi
 
-    if _mole_is_shared_home_state_root "$path"; then
+    if _mole_is_shared_home_state_root "$norm_path"; then
         return 0
     fi
 
-    if [[ "${MOLE_UNINSTALL_MODE:-0}" == "1" ]] && _mole_is_steam_library_path "$path"; then
+    if [[ "${MOLE_UNINSTALL_MODE:-0}" == "1" ]] && _mole_is_steam_library_path "$norm_path"; then
         return 0
     fi
 
@@ -451,7 +486,7 @@ should_protect_path() {
     # Codex Desktop keeps durable state under Application Support, but these
     # exact Chromium cache leaves under Library/Caches are rebuildable. Only
     # their children are eligible; the profile and leaf directories stay.
-    case "$path" in
+    case "$norm_path" in
         "$HOME/Library/Caches/Codex/Default/Cache/"* | \
             "$HOME/Library/Caches/Codex/Default/Code Cache/"* | \
             "$HOME/Library/Caches/Codex/codex-browser-app/Cache/"* | \
@@ -461,7 +496,7 @@ should_protect_path() {
         "$HOME/Library/Caches/ms-playwright-mcp/mcp-"*/Default/*)
             # Playwright MCP profiles hold sign-ins; only the Default cache
             # leaves of exactly one profile segment are rebuildable.
-            local _pw_mcp_rest="${path#"$HOME/Library/Caches/ms-playwright-mcp/"}"
+            local _pw_mcp_rest="${norm_path#"$HOME/Library/Caches/ms-playwright-mcp/"}"
             local _pw_mcp_leaf="${_pw_mcp_rest#*/}"
             case "$_pw_mcp_leaf" in
                 "Default/Cache/"* | "Default/Code Cache/"* | "Default/GPUCache/"* | \
@@ -474,35 +509,32 @@ should_protect_path() {
             # One webview partition per MCP app sandbox plus codex-browser-app.
             # Strip exactly one partition segment, so a Cache folder nested
             # deeper, such as under Local Storage, keeps its protection.
-            local _codex_partition_leaf="${path#"$HOME/Library/Caches/Codex/Default/Partitions/"*/}"
+            local _codex_partition_leaf="${norm_path#"$HOME/Library/Caches/Codex/Default/Partitions/"*/}"
             case "$_codex_partition_leaf" in
                 "Cache/"* | "Code Cache/"*) _known_rebuildable_cache_path=true ;;
             esac
             ;;
     esac
 
-    if is_orbstack_runtime_path "$path"; then
+    if is_orbstack_runtime_path "$norm_path"; then
         return 0
     fi
 
-    # 1. Keyword-based matching for system components (case-insensitive via character classes)
-    case "$path" in
-        *[Ss]ystem[Ss]ettings* | *[Ss]ystem[Pp]references* | *[Cc]ontrol[Cc]enter*)
+    # 1. Keyword-based matching for system components (case-insensitive via lower_path)
+    case "$lower_path" in
+        *systemsettings* | *systempreferences* | *controlcenter*)
             return 0
             ;;
-        *com.apple.[Ss]ettings* | *com.apple.[Ss]ETTINGS*)
-            return 0
-            ;;
-        *com.apple.[Nn]otes* | *com.apple.[Nn]OTES*)
+        *com.apple.settings* | *com.apple.notes*)
             return 0
             ;;
     esac
 
     # 2. Protect caches critical for system UI rendering
     # These caches are essential for modern macOS (Sonoma/Sequoia) system UI rendering
-    case "$path" in
+    case "$lower_path" in
         # System Settings and Control Center caches (CRITICAL - prevents blank panel bug)
-        *com.apple.systempreferences.cache* | *com.apple.Settings.cache* | *com.apple.controlcenter.cache*)
+        *com.apple.systempreferences.cache* | *com.apple.settings.cache* | *com.apple.controlcenter.cache*)
             return 0
             ;;
         # Finder and Dock (system essential)
@@ -510,18 +542,18 @@ should_protect_path() {
             return 0
             ;;
         # System XPC services and sandboxed containers
-        */Library/Containers/com.apple.Settings* | */Library/Containers/com.apple.SystemSettings* | */Library/Containers/com.apple.controlcenter*)
+        */library/containers/com.apple.settings* | */library/containers/com.apple.systemsettings* | */library/containers/com.apple.controlcenter*)
             return 0
             ;;
-        */Library/Group\ Containers/com.apple.systempreferences* | */Library/Group\ Containers/com.apple.Settings*)
+        */library/group\ containers/com.apple.systempreferences* | */library/group\ containers/com.apple.settings*)
             return 0
             ;;
         # OrbStack group containers hold live container filesystem images.
-        */Library/Group\ Containers/*dev.orbstack | */Library/Group\ Containers/*dev.orbstack/* | */.orbstack | */.orbstack/*)
+        */library/group\ containers/*dev.orbstack | */library/group\ containers/*dev.orbstack/* | */.orbstack | */.orbstack/*)
             return 0
             ;;
         # Shared file lists for System Settings (macOS Sequoia) - Issue #136
-        */com.apple.sharedfilelist/*com.apple.Settings* | */com.apple.sharedfilelist/*com.apple.SystemSettings* | */com.apple.sharedfilelist/*systempreferences*)
+        */com.apple.sharedfilelist/*com.apple.settings* | */com.apple.sharedfilelist/*com.apple.systemsettings* | */com.apple.sharedfilelist/*systempreferences*)
             return 0
             ;;
     esac
@@ -529,15 +561,26 @@ should_protect_path() {
     # 3. Extract bundle ID from sandbox paths
     # Matches: .../Library/Containers/bundle.id/...
     # Matches: .../Library/Group Containers/group.id/...
-    if [[ "$path" =~ /Library/Containers/([^/]+) ]] || [[ "$path" =~ /Library/Group\ Containers/([^/]+) ]]; then
-        local bundle_id="${BASH_REMATCH[1]}"
+    local _restore_nocasematch=false
+    if ! shopt -q nocasematch; then
+        shopt -s nocasematch
+        _restore_nocasematch=true
+    fi
+    local _matched_container=false
+    local bundle_id=""
+    if [[ "$norm_path" =~ /Library/Containers/([^/]+) ]] || [[ "$norm_path" =~ /Library/Group\ Containers/([^/]+) ]]; then
+        bundle_id="${BASH_REMATCH[1]}"
+        _matched_container=true
+    fi
+    [[ "$_restore_nocasematch" == "true" ]] && shopt -u nocasematch
+    if [[ "$_matched_container" == "true" ]]; then
         # Cache and tmp directories inside containers are regenerable by definition.
         # safe_clean calls explicitly target these; let them through instead of
         # blocking on the blanket com.apple.* match in should_protect_data.
-        if [[ "$path" == */Data/Library/Caches/* || "$path" == */Data/tmp/* ||
-            "$path" == "$HOME/Library/Containers/com.tencent.xinWeChat/Data/Documents/app_data/log/"* ||
-            "$path" == "$HOME/Library/Containers/com.tencent.xinWeChat/Data/.wxapplet/WMPF/"* ]] ||
-            _is_wechat_web_profile_cache_child "$path"; then
+        if [[ "$norm_path" == */Data/Library/Caches/* || "$norm_path" == */Data/tmp/* ||
+            "$norm_path" == "$HOME/Library/Containers/com.tencent.xinWeChat/Data/Documents/app_data/log/"* ||
+            "$norm_path" == "$HOME/Library/Containers/com.tencent.xinWeChat/Data/.wxapplet/WMPF/"* ]] ||
+            _is_wechat_web_profile_cache_child "$norm_path"; then
             _container_cache_path=true
         elif [[ "${MOLE_UNINSTALL_MODE:-0}" != "1" ]] && should_protect_data "$bundle_id"; then
             return 0
@@ -545,8 +588,8 @@ should_protect_path() {
     fi
 
     # 4. Check for specific hardcoded critical patterns
-    case "$path" in
-        *com.apple.Settings* | *com.apple.SystemSettings* | *com.apple.controlcenter* | *com.apple.finder* | *com.apple.dock*)
+    case "$lower_path" in
+        *com.apple.settings* | *com.apple.systemsettings* | *com.apple.controlcenter* | *com.apple.finder* | *com.apple.dock*)
             return 0
             ;;
     esac
@@ -554,17 +597,17 @@ should_protect_path() {
     # 4b. Endpoint security / EDR agent caches (CrowdStrike Falcon, SentinelOne,
     # etc.). Dedicated predicate so the same vendor list is reused by the
     # GPU-cache sweep in lib/clean/system.sh and matches deterministically.
-    if is_endpoint_security_cache_path "$path"; then
+    if is_endpoint_security_cache_path "$norm_path"; then
         return 0
     fi
 
     # 5. Protect critical preference files and user data
-    case "$path" in
-        */Library/Preferences/com.apple.dock.plist | */Library/Preferences/com.apple.finder.plist)
+    case "$lower_path" in
+        */library/preferences/com.apple.dock.plist | */library/preferences/com.apple.finder.plist)
             return 0
             ;;
         # Protect Mole's own runtime logs so cleanup cannot delete its active log targets.
-        */Library/Logs/mole | */Library/Logs/mole/ | */Library/Logs/mole/*)
+        */library/logs/mole | */library/logs/mole/*)
             return 0
             ;;
         # Codex Crashpad pending crash reports are disposable diagnostics and
@@ -576,14 +619,14 @@ should_protect_path() {
         # blanket protection below. The one cleaner for this level is
         # clean_codex_crashpad_pending, which adds age, process, handler,
         # and open-file gates on top.
-        */Library/Application\ Support/Codex/Crashpad/pending/*/*)
+        */library/application\ support/codex/crashpad/pending/*/*)
             return 0
             ;;
-        */Library/Application\ Support/Codex/Crashpad/pending/?*) ;;
+        */library/application\ support/codex/crashpad/pending/?*) ;;
         # Codex Desktop and CLI keep conversation indexes and app state in cache-
         # shaped paths. Default cleanup must not remove those records.
-        */Library/Application\ Support/Codex | */Library/Application\ Support/Codex/* | \
-            */Library/Logs/com.openai.codex | */Library/Logs/com.openai.codex/* | \
+        */library/application\ support/codex | */library/application\ support/codex/* | \
+            */library/logs/com.openai.codex | */library/logs/com.openai.codex/* | \
             */.codex/sessions | */.codex/sessions/* | \
             */.codex/auth.json | */.codex/history.jsonl | \
             */.codex/state_*.sqlite | */.codex/logs_*.sqlite | \
@@ -597,13 +640,10 @@ should_protect_path() {
         # rebuildable. Same three entries the Windows CLI protects, plus the
         # exact ~/.claude root so a delete one level up cannot take them along;
         # its other children (~/.claude/worktrees for purge) stay reachable.
-        # Character classes cover the case-insensitive APFS spellings.
-        "${HOME%/}"/.[Cc][Ll][Aa][Uu][Dd][Ee] | "${HOME%/}"/.[Cc][Ll][Aa][Uu][Dd][Ee]/ | \
-            */.[Cc][Ll][Aa][Uu][Dd][Ee]/[Pp][Rr][Oo][Jj][Ee][Cc][Tt][Ss] | \
-            */.[Cc][Ll][Aa][Uu][Dd][Ee]/[Pp][Rr][Oo][Jj][Ee][Cc][Tt][Ss]/* | \
-            */.[Cc][Ll][Aa][Uu][Dd][Ee]/[Ff][Ii][Ll][Ee]-[Hh][Ii][Ss][Tt][Oo][Rr][Yy] | \
-            */.[Cc][Ll][Aa][Uu][Dd][Ee]/[Ff][Ii][Ll][Ee]-[Hh][Ii][Ss][Tt][Oo][Rr][Yy]/* | \
-            */.[Cc][Ll][Aa][Uu][Dd][Ee]/[Hh][Ii][Ss][Tt][Oo][Rr][Yy].[Jj][Ss][Oo][Nn][Ll])
+        "$lower_home/.claude" | \
+            */.claude/projects | */.claude/projects/* | \
+            */.claude/file-history | */.claude/file-history/* | \
+            */.claude/history.jsonl)
             return 0
             ;;
         # The other AI tool stores Mole Mac's PathGuard refuses: plans, tasks,
@@ -622,88 +662,88 @@ should_protect_path() {
             return 0
             ;;
         # Bluetooth and WiFi configurations
-        */ByHost/com.apple.bluetooth.* | */ByHost/com.apple.wifi.*)
+        */byhost/com.apple.bluetooth.* | */byhost/com.apple.wifi.*)
             return 0
             ;;
         # NetworkExtension stores VPN tunnel state and provider preferences.
-        */Library/Preferences/com.apple.networkextension*.plist)
+        */library/preferences/com.apple.networkextension*.plist)
             return 0
             ;;
         # iCloud Drive - protect user's cloud synced data
-        */Library/Mobile\ Documents* | */Mobile\ Documents*)
+        */library/mobile\ documents* | */mobile\ documents*)
             return 0
             ;;
         # High-risk cleanup denylist: these cache/preferences paths are known
         # to contain license, account, plugin, MDM, or system-service state
         # despite cache-like names. Keep this as a protection overlay only; it
         # is not a cleanup allowlist.
-        */Library/Accounts | */Library/Accounts/* | \
-            */Library/Keychains | */Library/Keychains/* | \
-            */Library/Mail | */Library/Mail/* | \
-            */Library/Calendars | */Library/Calendars/* | \
-            */Library/Contacts | */Library/Contacts/*)
+        */library/accounts | */library/accounts/* | \
+            */library/keychains | */library/keychains/* | \
+            */library/mail | */library/mail/* | \
+            */library/calendars | */library/calendars/* | \
+            */library/contacts | */library/contacts/*)
             return 0
             ;;
-        /Library/Audio/Plug-Ins/Components | /Library/Audio/Plug-Ins/Components/* | \
-            /Library/Audio/Plug-Ins/VST | /Library/Audio/Plug-Ins/VST/* | \
-            /Library/Audio/Plug-Ins/VST3 | /Library/Audio/Plug-Ins/VST3/* | \
-            /Library/Application\ Support/iZotope | /Library/Application\ Support/iZotope/* | \
-            */Library/Application\ Support/iZotope | */Library/Application\ Support/iZotope/* | \
-            /Library/Application\ Support/LaserSoft\ Imaging | /Library/Application\ Support/LaserSoft\ Imaging/*)
+        /library/audio/plug-ins/components | /library/audio/plug-ins/components/* | \
+            /library/audio/plug-ins/vst | /library/audio/plug-ins/vst/* | \
+            /library/audio/plug-ins/vst3 | /library/audio/plug-ins/vst3/* | \
+            /library/application\ support/izotope | /library/application\ support/izotope/* | \
+            */library/application\ support/izotope | */library/application\ support/izotope/* | \
+            /library/application\ support/lasersoft\ imaging | /library/application\ support/lasersoft\ imaging/*)
             return 0
             ;;
-        */Library/Preferences/com.native-instruments* | \
-            */Library/Preferences/com.avid.mediacomposer*.plist | \
-            */Library/Preferences/com.fabfilter.*.[0-9].plist | \
-            */Library/Preferences/com.fabfilter.*.[0-9][0-9].plist | \
-            */Library/Preferences/com.paceap.*.plist)
+        */library/preferences/com.native-instruments* | \
+            */library/preferences/com.avid.mediacomposer*.plist | \
+            */library/preferences/com.fabfilter.*.[0-9].plist | \
+            */library/preferences/com.fabfilter.*.[0-9][0-9].plist | \
+            */library/preferences/com.paceap.*.plist)
             return 0
             ;;
-        /private/var/folders/*/C/com.native-instruments* | \
-            /private/var/folders/*/C/com.avid.mediacomposer* | \
-            /private/var/folders/*/C/com.paceap.eden.iLokLicenseManager*)
+        /private/var/folders/*/c/com.native-instruments* | \
+            /private/var/folders/*/c/com.avid.mediacomposer* | \
+            /private/var/folders/*/c/com.paceap.eden.iloklicensemanager*)
             return 0
             ;;
         # Playwright MCP keeps persistent browser profiles here, with sign-ins;
         # only the cache leaves marked rebuildable above may go.
-        */Library/Caches/ms-playwright-mcp | */Library/Caches/ms-playwright-mcp/*)
+        */library/caches/ms-playwright-mcp | */library/caches/ms-playwright-mcp/*)
             [[ "$_known_rebuildable_cache_path" == "true" ]] || return 0
             ;;
         # Browser builds (ms-playwright) and the playwright-go driver
         # (ms-playwright-go) are what Playwright launches, not caches.
         # Coursier keeps sbt's dependency store (v1) and the JDK that
         # `cs setup` points JAVA_HOME at (arc; jvm before Coursier 2.1).
-        */Library/Caches/ms-playwright* | \
-            */Library/Caches/camoufox | */Library/Caches/camoufox/* | \
-            */Library/Caches/Cypress | */Library/Caches/Cypress/* | \
+        */library/caches/ms-playwright* | \
+            */library/caches/camoufox | */library/caches/camoufox/* | \
+            */library/caches/cypress | */library/caches/cypress/* | \
             */.cache/puppeteer | */.cache/puppeteer/* | \
-            */Library/Caches/Coursier | */Library/Caches/Coursier/* | \
-            */Library/Caches/app.cotypist.Cotypist | */Library/Caches/app.cotypist.Cotypist/* | \
-            */Library/Caches/com.displaylink.DisplayLinkUserAgent | */Library/Caches/com.displaylink.DisplayLinkUserAgent/* | \
-            */Library/Caches/com.lasersoft-imaging.SilverFast9 | */Library/Caches/com.lasersoft-imaging.SilverFast9/* | \
-            */Library/Caches/com.lasersoft-imaging.SilverFast-9-Installer | */Library/Caches/com.lasersoft-imaging.SilverFast-9-Installer/* | \
-            */Library/Caches/Adobe\ * | \
-            */Library/Caches/*\ Adobe* | \
-            */Library/Caches/com.apple.containermanagerd | */Library/Caches/com.apple.containermanagerd/* | \
-            */Library/Caches/com.apple.homed | */Library/Caches/com.apple.homed/* | \
-            */Library/Caches/com.apple.ap.adprivacyd | */Library/Caches/com.apple.ap.adprivacyd/* | \
-            */Library/Caches/FamilyCircle | */Library/Caches/FamilyCircle/* | \
-            */Library/Caches/com.apple.HomeKit | */Library/Caches/com.apple.HomeKit/* | \
-            */Library/Caches/com.apple.WorkflowKit.BackgroundShortcutRunner.ShortcutsSandboxCache | */Library/Caches/com.apple.WorkflowKit.BackgroundShortcutRunner.ShortcutsSandboxCache/* | \
-            */Library/Caches/com.apple.siriactionsd.ShortcutsSandboxCache | */Library/Caches/com.apple.siriactionsd.ShortcutsSandboxCache/*)
+            */library/caches/coursier | */library/caches/coursier/* | \
+            */library/caches/app.cotypist.cotypist | */library/caches/app.cotypist.cotypist/* | \
+            */library/caches/com.displaylink.displaylinkuseragent | */library/caches/com.displaylink.displaylinkuseragent/* | \
+            */library/caches/com.lasersoft-imaging.silverfast9 | */library/caches/com.lasersoft-imaging.silverfast9/* | \
+            */library/caches/com.lasersoft-imaging.silverfast-9-installer | */library/caches/com.lasersoft-imaging.silverfast-9-installer/* | \
+            */library/caches/adobe\ * | \
+            */library/caches/*\ adobe* | \
+            */library/caches/com.apple.containermanagerd | */library/caches/com.apple.containermanagerd/* | \
+            */library/caches/com.apple.homed | */library/caches/com.apple.homed/* | \
+            */library/caches/com.apple.ap.adprivacyd | */library/caches/com.apple.ap.adprivacyd/* | \
+            */library/caches/familycircle | */library/caches/familycircle/* | \
+            */library/caches/com.apple.homekit | */library/caches/com.apple.homekit/* | \
+            */library/caches/com.apple.workflowkit.backgroundshortcutrunner.shortcutssandboxcache | */library/caches/com.apple.workflowkit.backgroundshortcutrunner.shortcutssandboxcache/* | \
+            */library/caches/com.apple.siriactionsd.shortcutssandboxcache | */library/caches/com.apple.siriactionsd.shortcutssandboxcache/*)
             return 0
             ;;
         # Google ID store and Clearcut queue. Deleting them while Gemini runs
         # starts an unbounded write loop (#1607).
-        */Library/Caches/GIPPseudonymousID | */Library/Caches/GIPPseudonymousID/* | \
-            */Library/Caches/CCTClearcutLogger | */Library/Caches/CCTClearcutLogger/*)
+        */library/caches/gippseudonymousid | */library/caches/gippseudonymousid/* | \
+            */library/caches/cctclearcutlogger | */library/caches/cctclearcutlogger/*)
             return 0
             ;;
         # Wallpaper and aerial screen saver assets are user-selected content.
         # Their download-time mtime does not indicate whether they are active,
         # and deleting them forces a large re-download and selection reset.
-        */Library/Application\ Support/com.apple.idleassetsd | */Library/Application\ Support/com.apple.idleassetsd/* | \
-            */Library/Application\ Support/com.apple.wallpaper | */Library/Application\ Support/com.apple.wallpaper/*)
+        */library/application\ support/com.apple.idleassetsd | */library/application\ support/com.apple.idleassetsd/* | \
+            */library/application\ support/com.apple.wallpaper | */library/application\ support/com.apple.wallpaper/*)
             return 0
             ;;
         # CoreAudio and audio subsystem caches (issue #553)

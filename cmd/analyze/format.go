@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -38,15 +39,27 @@ func displayPath(path string) string {
 // truncateMiddle trims the middle, keeping head and tail.
 func truncateMiddle(s string, maxWidth int) string {
 	maxWidth = max(0, maxWidth)
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "\uFFFD")
+	}
 	width := displayWidth(s)
 	if width <= maxWidth {
 		return s
 	}
 	if maxWidth < 10 {
-		return ansi.Truncate(s, maxWidth, "")
+		out := ansi.Truncate(s, maxWidth, "")
+		if displayWidth(out) > maxWidth {
+			return ansi.Truncate(ansi.Strip(s), maxWidth, "")
+		}
+		return out
 	}
 	head := (maxWidth - 3) / 3
 	tail := maxWidth - 3 - head
+	left := ansi.Truncate(s, head, "")
+	for head > 0 && displayWidth(left) > head {
+		head--
+		left = ansi.Truncate(s, head, "")
+	}
 	// TruncateLeft keeps a wide grapheme that straddles the cut, so an odd tail
 	// over CJK or flags would overshoot the budget by one cell; cut once more.
 	cut := width - tail
@@ -55,7 +68,16 @@ func truncateMiddle(s string, maxWidth int) string {
 		cut++
 		right = ansi.TruncateLeft(s, cut, "")
 	}
-	return ansi.Truncate(s, head, "") + "..." + right
+	out := left + "..." + right
+	for displayWidth(out) > maxWidth && cut < width {
+		cut++
+		right = ansi.TruncateLeft(s, cut, "")
+		out = left + "..." + right
+	}
+	if displayWidth(out) > maxWidth {
+		return ansi.Truncate(ansi.Strip(out), maxWidth, "")
+	}
+	return out
 }
 
 func formatNumber(n int64) string {
