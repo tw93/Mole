@@ -740,6 +740,10 @@ should_protect_path() {
         # (ms-playwright-go) are what Playwright launches, not caches.
         # Coursier keeps sbt's dependency store (v1) and the JDK that
         # `cs setup` points JAVA_HOME at (arc; jvm before Coursier 2.1).
+        # Cua Driver's daemon listens on cua-driver.sock here and records its
+        # pid beside it; its CLI finds the daemon by that socket, so sweeping
+        # the folder leaves a running daemon that `cua-driver status` reports
+        # as not running.
         # Zellij serializes every session (contract_version_N/session_info)
         # so an exited or crashed one can be resurrected, and keeps the
         # permissions the user granted each plugin in permissions.kdl.
@@ -748,6 +752,7 @@ should_protect_path() {
             */library/caches/cypress | */library/caches/cypress/* | \
             */.cache/puppeteer | */.cache/puppeteer/* | \
             */library/caches/coursier | */library/caches/coursier/* | \
+            */library/caches/cua-driver | */library/caches/cua-driver/* | \
             */library/caches/org.zellij-contributors.zellij | */library/caches/org.zellij-contributors.zellij/* | \
             */library/caches/app.cotypist.cotypist | */library/caches/app.cotypist.cotypist/* | \
             */library/caches/com.displaylink.displaylinkuseragent | */library/caches/com.displaylink.displaylinkuseragent/* | \
