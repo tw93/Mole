@@ -57,7 +57,7 @@ Describe 'A moved Cargo or rustup home' {
         $script:SavedCargoHome = $env:CARGO_HOME
         $script:SavedRustupHome = $env:RUSTUP_HOME
         $script:Moved = Join-Path $TestDrive 'tools\cargo-home'
-        New-Item -ItemType Directory -Force -Path $script:Moved | Out-Null
+        New-Item -ItemType Directory -Force -Path (Join-Path $script:Moved 'registry\index'), (Join-Path $script:Moved 'toolchains') | Out-Null
     }
     AfterEach {
         $env:CARGO_HOME = $script:SavedCargoHome
@@ -98,6 +98,17 @@ Describe 'A moved Cargo or rustup home' {
         New-Item -ItemType Junction -Path $link -Target $target | Out-Null
         $env:CARGO_HOME = $link
         Resolve-MoleRustHome -Variable 'CARGO_HOME' -Default 'C:\nowhere\.cargo' | Should -BeNullOrEmpty
+    }
+    It 'Offers nothing for a moved home lacking structural Cargo or rustup markers' {
+        $emptyDir = Join-Path $TestDrive 'tools\plain-folder'
+        New-Item -ItemType Directory -Force -Path $emptyDir | Out-Null
+        $env:CARGO_HOME = $emptyDir
+        $env:RUSTUP_HOME = $emptyDir
+        Resolve-MoleRustHome -Variable 'CARGO_HOME' -Default 'C:\nowhere\.cargo' | Should -BeNullOrEmpty
+        Resolve-MoleRustHome -Variable 'RUSTUP_HOME' -Default 'C:\nowhere\.rustup' | Should -BeNullOrEmpty
+        Mock Clear-MoleAppCache {}
+        Clear-RustCaches
+        Should -Invoke Clear-MoleAppCache -Times 0 -Exactly
     }
 }
 
@@ -364,7 +375,7 @@ Describe 'uv cache owner command' {
         }
     }
 
-    It 'Clears only the default cache when uv is unavailable' {
+    It 'Keeps the default cache untouched when uv is unavailable' {
         Remove-Item -LiteralPath $script:UvCommand -Force
         $env:PATH = $script:UvBin
         Mock Test-MoleCacheOwnerIdle { $true }
@@ -372,7 +383,7 @@ Describe 'uv cache owner command' {
         New-Item -ItemType Directory -Force -Path $default | Out-Null
         Set-Content -LiteralPath (Join-Path $default 'old.bin') -Value 'cache'
         Clear-UvCache
-        Test-Path -LiteralPath (Join-Path $default 'old.bin') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $default 'old.bin') | Should -BeTrue
     }
 
     It 'Keeps the uv cache when a deep descendant is whitelisted' {

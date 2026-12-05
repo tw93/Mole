@@ -237,7 +237,7 @@ function Clear-NodeBuildCaches {
     # for each editor this file cleans, not only VS Code.
     Clear-MoleAppCache -Path "$env:LOCALAPPDATA\node-gyp\Cache" -Description "node-gyp cache" -Processes @('node')
     Clear-MoleAppCache -Path "$env:LOCALAPPDATA\electron\Cache" -Description "Electron cache" -Processes @('node')
-    Clear-MoleAppCache -Path "$env:LOCALAPPDATA\Microsoft\TypeScript" -Description "TypeScript cache" -Processes @('Code', 'Code - Insiders', 'Cursor', 'Windsurf', 'VSCodium', 'devenv', 'node')
+    Clear-MoleAppCache -Path "$env:LOCALAPPDATA\Microsoft\TypeScript" -Description "TypeScript cache" -Processes @('Code', 'Code - Insiders', 'Cursor', 'Windsurf', 'VSCodium', 'Zed', 'Trae', 'devenv', 'node')
 }
 
 # ============================================================================
@@ -290,9 +290,9 @@ function Clear-UvCache {
 
     $uv = Get-Command uv -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $uv) {
-        # An unavailable uv is not proof its cache is orphaned; the direct path
-        # still waits for a uv or uvx process.
-        Clear-MoleAppCache -Path "$env:LOCALAPPDATA\uv\cache" -Description 'uv cache' -Processes @('uv', 'uvx')
+        # On Windows NTFS, uv defaults to hardlinks into .venv directories.
+        # Removing the cache directly without `uv cache prune` reports false
+        # freed bytes without reclaiming disk blocks (Mole for Windows d54733a9).
         return
     }
 
@@ -536,6 +536,41 @@ function Resolve-MoleRustHome {
         if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $null }
     }
     catch { return $null }
+
+    # A moved home outside the user profile must sit on a fixed drive (never a
+    # mapped network share or removable disk) and carry structural proof that
+    # the folder belongs to the tool (Mole for Windows 1c5856c6).
+    if (-not (& $under $moved $env:USERPROFILE)) {
+        try {
+            $drive = [IO.DriveInfo]::new($moved.Substring(0, 2))
+            if ($drive.DriveType -ne [IO.DriveType]::Fixed) { return $null }
+        }
+        catch { return $null }
+    }
+    if ($Variable -eq 'CARGO_HOME') {
+        $indexPath = Join-Path $moved 'registry\index'
+        try {
+            $indexItem = Get-Item -LiteralPath $indexPath -Force -ErrorAction Stop
+            if (-not $indexItem.PSIsContainer -or ($indexItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $null }
+        }
+        catch { return $null }
+    }
+    elseif ($Variable -eq 'RUSTUP_HOME') {
+        $hasMarker = $false
+        try {
+            $tcItem = Get-Item -LiteralPath (Join-Path $moved 'toolchains') -Force -ErrorAction Stop
+            if ($tcItem.PSIsContainer -and -not ($tcItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $hasMarker = $true }
+        }
+        catch { }
+        if (-not $hasMarker) {
+            try {
+                $setItem = Get-Item -LiteralPath (Join-Path $moved 'settings.toml') -Force -ErrorAction Stop
+                if (-not $setItem.PSIsContainer -and -not ($setItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $hasMarker = $true }
+            }
+            catch { }
+        }
+        if (-not $hasMarker) { return $null }
+    }
     return $moved
 }
 
