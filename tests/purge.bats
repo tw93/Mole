@@ -527,3 +527,20 @@ rc=2 ok=false"* ]]
     run python3 "$MOLE_TEST_REPO/tests/menu_search_pty.py"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "mole_purge_node_modules_kept ignores top-level Vite and vitest caches" {
+    local proj="$HOME/vite-proj"
+    mkdir -p "$proj/node_modules/.vite" "$proj/node_modules/.vite-temp" "$proj/node_modules/.vitest-cache"
+    : > "$proj/package-lock.json"
+    touch -t 202601010000 "$proj/node_modules/.package-lock.json"
+    touch -t 202606010000 "$proj/node_modules/.vite/deps.js" "$proj/node_modules/.vite-temp/cfg.mjs" "$proj/node_modules/.vitest-cache/mod.json"
+
+    purge_run '
+        mole_purge_node_modules_kept "'"$proj"'/node_modules" && echo kept || echo cleanable
+        touch -t 202606010000 "'"$proj"'/node_modules/real-edit.js"
+        mole_purge_node_modules_kept "'"$proj"'/node_modules" && echo kept || echo cleanable
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "${lines[0]}" = "cleanable" ]
+    [ "${lines[1]}" = "kept" ]
+}

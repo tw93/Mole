@@ -328,6 +328,20 @@ func (m model) View() string {
 				nameWidth := max(1, calculateNameWidth(m.width)-(indexWidth-2))
 				start := max(m.offset, 0)
 				end := min(start+viewport, len(m.entries))
+				if m.width >= 90 {
+					maxHintWidth := 0
+					for idx := start; idx < end; idx++ {
+						if hw := displayWidth(entryHintLabel(m.entries[idx])); hw > maxHintWidth {
+							maxHintWidth = hw
+						}
+					}
+					if maxHintWidth > 0 {
+						overflow := (indexWidth - 2) + nameWidth + barW + 37 + maxHintWidth - m.width
+						if overflow > 0 {
+							nameWidth = max(24, nameWidth-overflow)
+						}
+					}
+				}
 
 				for idx := start; idx < end; idx++ {
 					entry := m.entries[idx]

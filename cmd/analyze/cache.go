@@ -38,7 +38,8 @@ import (
 // v12: the old-Downloads overview total skips a share or FUSE mount that is
 // itself a child of Downloads.
 // v13: Home totals count a file hard-linked across its children once.
-const cacheSchemaVersion = 13
+// v14: directory entries containing shared file identities are not reused.
+const cacheSchemaVersion = 14
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`
@@ -692,7 +693,7 @@ func saveCacheToDisk(path string, result scanResult) error {
 }
 
 func saveCacheToDiskWithOptions(publication *scanPublication, path string, result scanResult, needsRefresh bool) error {
-	if !result.persistable() {
+	if result.hasSharedFiles || !result.persistable() {
 		return nil
 	}
 	if err := publication.ctx.Err(); err != nil {
