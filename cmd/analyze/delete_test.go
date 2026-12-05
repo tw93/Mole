@@ -552,3 +552,32 @@ func TestAnalyzeDeleteRefusesAnySocketInTmpAndAFolderHoldingOne(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectoryHoldsSocketRetriesInterruptedOpen(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "mole-sock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Close(fd) })
+	if err := unix.Bind(fd, &unix.SockaddrUnix{Name: filepath.Join(dir, "s")}); err != nil {
+		t.Fatal(err)
+	}
+
+	interrupts := 1
+	t.Cleanup(func() { openDirFn = unix.Open })
+	openDirFn = func(path string, mode int, perm uint32) (int, error) {
+		if interrupts > 0 {
+			interrupts--
+			return -1, unix.EINTR
+		}
+		return unix.Open(path, mode, perm)
+	}
+	if !directoryHoldsSocket(dir) || interrupts != 0 {
+		t.Fatalf("socket folder read as empty after EINTR (interrupts left %d)", interrupts)
+	}
+}

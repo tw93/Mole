@@ -368,7 +368,7 @@ Developer tools|mypy cache|$c/mypy|mypy,dmypy
 Developer tools|Go build cache|$c/go-build|go,gopls
 Developer tools|Go module cache|$HOME/go/pkg/mod|go,gopls|tool:go
 Developer tools|Cargo download cache|$cargo/registry/cache|$rust
-Developer tools|rustup downloads|$HOME/.rustup/downloads|rustup,cargo
+Developer tools|rustup downloads|$HOME/.rustup/downloads|rustup,rustup-init,$rust,rustfmt,cargo-clippy
 Developer tools|Zig cache|$c/zig|zig,zls
 Developer tools|Composer cache|$c/composer|composer,php
 Developer tools|Composer cache|$HOME/.composer/cache|composer,php

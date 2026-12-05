@@ -400,6 +400,16 @@ start_owner() {
     [ -f "$GOCACHE/fuzz/example/input" ]
 }
 
+@test "rustup downloads stay while rustup-init or a toolchain-installing proxy runs" {
+    mole_run clean 'mole_clean_rules | grep "|rustup downloads|"'
+    [ "$status" -eq 0 ]
+    local owners="${output##*|}"
+    local name
+    for name in rustup rustup-init cargo rustc; do
+        [[ ",$owners," == *",$name,"* ]] || { echo "missing owner $name in: $output"; return 1; }
+    done
+}
+
 @test "go: go clean -modcache runs only on Go's own <GOPATH>/pkg/mod in the home, unlinked, with nothing whitelisted inside" {
     hide_host_command go
     mole_run clean 'mole_clean_rules | grep "|Go module cache|"'

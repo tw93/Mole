@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -284,8 +285,25 @@ func isTempSocketPath(path string) bool {
 	}
 }
 
+// openDirFn is unix.Open; tests replace it to inject EINTR.
+var openDirFn = unix.Open
+
+// openRetryingEINTR opens path with flags, retrying EINTR as os.Open does.
+// The Go runtime's preemption signals interrupt slow opens (FUSE, NFS, SMB);
+// unretried, EINTR made the tmp socket check answer "no socket" for a folder
+// holding one.
+func openRetryingEINTR(path string, flags int) (int, error) {
+	for {
+		fd, err := openDirFn(path, flags, 0)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		return fd, err
+	}
+}
+
 func directoryHoldsSocket(path string) bool {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := openRetryingEINTR(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC)
 	if err != nil {
 		return false
 	}
