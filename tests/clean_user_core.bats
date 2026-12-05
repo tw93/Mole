@@ -2347,6 +2347,35 @@ EOF
     [[ "$output" != *"RESET="* ]] || return 1
 }
 
+@test "process_container_cache skips an empty Caches folder without listing it" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+should_protect_data() { return 1; }
+is_critical_system_component() { return 1; }
+_container_cache_list_entries() { echo "LISTED:$1"; _MOLE_CONTAINER_CACHE_ENTRIES=(); }
+
+empty="$HOME/Library/Containers/com.example.Empty"
+hidden="$HOME/Library/Containers/com.example.Hidden"
+mkdir -p "$empty/Data/Library/Caches" "$hidden/Data/Library/Caches"
+touch "$hidden/Data/Library/Caches/.state"
+total_size=0
+total_size_partial=false
+cleaned_count=0
+found_any=false
+precise_size_limit=64
+precise_size_used=0
+process_container_cache "$empty"
+process_container_cache "$hidden"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"LISTED:$HOME/Library/Containers/com.example.Empty/"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"LISTED:$HOME/Library/Containers/com.example.Hidden/Data/Library/Caches"* ]] || { echo "$output"; return 1; }
+}
+
 @test "process_container_cache counts only items safe_remove actually removed (#1471)" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
         /bin/bash --noprofile --norc <<'EOF'
