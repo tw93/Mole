@@ -904,16 +904,48 @@ _mole_container_cache_has_open_handle() {
     return 1
 }
 
+# An Electron app that never asks for the single-instance lock writes no
+# SingletonLock (MongoDB Compass 1.53.4 ran without one), but Chromium
+# starts its helpers with --user-data-dir=<userData>. Returns 1 only when
+# pgrep answers that no process names the folder that way; a match, a
+# timeout or any other pgrep failure returns 0, because an unknown owner
+# must not authorize deletion.
+# Only a folder with Code Cache or GPUCache is asked, so the other folders
+# under Application Support cost no process probe. The value must end the
+# command line or be followed by another "--" option, so ".../Foo" is not
+# read out of ".../Foo Bar".
+_app_support_dir_named_by_running_process() {
+    local dir="$1"
+    [[ -d "$dir/Code Cache" || -d "$dir/GPUCache" ]] || return 1
+    local escaped=""
+    escaped=$(_mole_regex_escape "$dir") || return 0
+    [[ -n "$escaped" ]] || return 0
+    local pgrep_rc=0
+    run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" pgrep -f -- \
+        "--user-data-dir=${escaped}( --|\$)" < /dev/null > /dev/null 2>&1 || pgrep_rc=$?
+    [[ $pgrep_rc -eq 1 ]] && return 1
+    # Callers read any non-zero answer as idle, so an interrupt cannot be
+    # returned; record it so the next deletion sink stops the run instead.
+    if mole_rc_signal "$pgrep_rc"; then
+        _mole_record_clean_cancellation "$pgrep_rc" "Application Support owner probe"
+    fi
+    return 0
+}
+
 # Chromium and Electron apps hold <userData>/SingletonLock, a link to
 # "<host>-<pid>", while they run and remove it when they quit, so a live pid
 # means the Code Cache and GPUCache beside it are in use (Docker Desktop,
 # VS Code, T3 Code). Returns 0 while the app runs or the lock cannot be read,
-# 1 when there is no lock or its pid is gone. Lives here, not in a clean
+# 1 when its pid is gone. Without a lock, a running process started with
+# --user-data-dir=<this folder> decides instead. Lives here, not in a clean
 # module, because both the Application Support sweep and the Service Worker
 # cleaner ask it.
 app_support_dir_in_use() {
     local lock="$1/SingletonLock"
-    [[ -L "$lock" ]] || return 1
+    if [[ ! -L "$lock" ]]; then
+        _app_support_dir_named_by_running_process "$1"
+        return
+    fi
     local target="" pid=""
     target=$(readlink "$lock" 2> /dev/null) || return 0
     pid="${target##*-}"

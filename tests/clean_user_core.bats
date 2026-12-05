@@ -1949,6 +1949,156 @@ EOF
     [[ "$output" == *"REMOVE=$support_home/Library/Application Support/Plain App/GPUCache/data"* ]] || { echo "$output"; return 1; }
 }
 
+@test "clean_application_support_logs keeps caches of a running Electron app that holds no SingletonLock" {
+    # An Electron app that never asks for the single-instance lock (MongoDB
+    # Compass) leaves no SingletonLock, but its helpers still run with
+    # --user-data-dir=<userData>. One perl process stands in for a helper;
+    # fd 3 is closed so a holder outliving the test cannot keep Bats waiting.
+    local support_home="$HOME/support-appsupport-lockless"
+    rm -rf "$support_home"
+    local support="$support_home/Library/Application Support"
+    mkdir -p "$support/Lockless App/Code Cache/js" "$support/Lockless App/GPUCache/data" \
+        "$support/Lockless/GPUCache/data" "$support/Idle App/GPUCache/data"
+    /usr/bin/perl -e 'sleep 30' -- --type=gpu-process \
+        "--user-data-dir=$support/Lockless App" --shared-files 3>&- &
+    local holder=$!
+
+    run env HOME="$support_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+update_progress_if_needed() { return 1; }
+should_protect_data() { return 1; }
+is_critical_system_component() { return 1; }
+app_support_item_size_bytes() { printf '2048\n'; }
+safe_remove() { printf 'REMOVE=%s\n' "$1" >> "$HOME/remove-calls"; }
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+clean_application_support_logs
+cat "$HOME/remove-calls"
+EOF
+    kill "$holder" 2> /dev/null || true
+    wait "$holder" 2> /dev/null || true
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"REMOVE=$support/Lockless App/"* ]] || { echo "$output"; return 1; }
+    # A folder whose name is a prefix of the running one is not held by it.
+    [[ "$output" == *"REMOVE=$support/Lockless/GPUCache/data"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"REMOVE=$support/Idle App/GPUCache/data"* ]] || { echo "$output"; return 1; }
+}
+
+@test "clean_application_support_logs keeps a lockless app's caches when pgrep cannot answer" {
+    # pgrep exits 2 or more on an error; that is unknown, not "no owner".
+    local support_home="$HOME/support-appsupport-pgrep-error"
+    rm -rf "$support_home"
+    local support="$support_home/Library/Application Support"
+    mkdir -p "$support/Lockless App/GPUCache/data" "$support/Plain Folder/Crashpad/completed"
+    touch "$support/Plain Folder/Crashpad/completed/report.dmp"
+    mole_test_fake_command pgrep "exit 3"
+
+    run env HOME="$support_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+update_progress_if_needed() { return 1; }
+should_protect_data() { return 1; }
+is_critical_system_component() { return 1; }
+app_support_item_size_bytes() { printf '2048\n'; }
+safe_remove() { printf 'REMOVE=%s\n' "$1" >> "$HOME/remove-calls"; }
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+clean_application_support_logs
+cat "$HOME/remove-calls"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"REMOVE=$support/Lockless App/"* ]] || { echo "$output"; return 1; }
+    # A folder with no Code Cache or GPUCache is not asked, so it still goes.
+    [[ "$output" == *"REMOVE=$support/Plain Folder/Crashpad/completed/report.dmp"* ]] || { echo "$output"; return 1; }
+}
+
+@test "clean_application_support_logs keeps a lockless app that starts after the scan" {
+    # The first probe finds no owner; the app is up by the check before its
+    # first cache folder, which must see it because nothing is cached.
+    local support_home="$HOME/support-appsupport-late-start"
+    rm -rf "$support_home"
+    local support="$support_home/Library/Application Support"
+    mkdir -p "$support/Lockless App/Code Cache/js" "$support/Lockless App/GPUCache/data" \
+        "$support/Plain Folder/Crashpad/completed"
+    touch "$support/Plain Folder/Crashpad/completed/report.dmp"
+    local calls="$BATS_TEST_TMPDIR/pgrep.calls"
+    mole_test_fake_command pgrep "echo call >> '$calls'
+[[ \$(wc -l < '$calls') -gt 1 ]] && exit 0
+exit 1"
+
+    run env HOME="$support_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+update_progress_if_needed() { return 1; }
+should_protect_data() { return 1; }
+is_critical_system_component() { return 1; }
+app_support_item_size_bytes() { printf '2048\n'; }
+safe_remove() { printf 'REMOVE=%s\n' "$1" >> "$HOME/remove-calls"; }
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+clean_application_support_logs
+cat "$HOME/remove-calls"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$(wc -l < "$calls")" -ge 2 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"REMOVE=$support/Lockless App/"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"REMOVE=$support/Plain Folder/Crashpad/completed/report.dmp"* ]] || { echo "$output"; return 1; }
+}
+
+@test "clean_application_support_logs stops the run when the owner probe is interrupted" {
+    # An interrupted pgrep keeps its folder and records the cancellation, so
+    # the next deletion sink refuses instead of cleaning on.
+    local support_home="$HOME/support-appsupport-pgrep-signal"
+    rm -rf "$support_home"
+    local support="$support_home/Library/Application Support"
+    mkdir -p "$support/Lockless App/GPUCache/data" "$support/Plain Folder/Crashpad/completed"
+    touch "$support/Lockless App/GPUCache/data/blob" "$support/Plain Folder/Crashpad/completed/report.dmp"
+    mole_test_fake_command pgrep "exit 130"
+
+    run env HOME="$support_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
+        MOLE_CURRENT_COMMAND=clean MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+update_progress_if_needed() { return 1; }
+should_protect_data() { return 1; }
+is_critical_system_component() { return 1; }
+app_support_item_size_bytes() { printf '2048\n'; }
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+clean_application_support_logs || true
+printf 'CANCEL=%s\n' "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"CANCEL=130"* ]] || { echo "$output"; return 1; }
+    [ -f "$support/Lockless App/GPUCache/data/blob" ] || { echo "$output"; return 1; }
+    [ -f "$support/Plain Folder/Crashpad/completed/report.dmp" ] || { echo "$output"; return 1; }
+}
+
 @test "clean_application_support_logs uses bulk clean for large Application Support directories" {
     local support_home="$HOME/support-appsupport-bulk"
     run env HOME="$support_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=true /bin/bash --noprofile --norc << 'EOF'
