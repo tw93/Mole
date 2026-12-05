@@ -212,3 +212,14 @@ EOF
     [ "$status" -eq 0 ]
     [ "$output" = '999KB|1.0MB|1.0MB|999.9MB|1.00GB|1.00GB|1.00GB|' ]
 }
+
+@test "mole_app_cache_path_ok keeps Coursier and PDM caches out of app cache sweeps" {
+    mole_run core '
+        for rel in coursier coursier/v1 pdm pdm/packages pdm/plugins; do
+            mole_app_cache_path_ok "$rel" && { echo "accepted:$rel"; exit 1; }
+        done
+        echo ok
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = "ok" ]
+}

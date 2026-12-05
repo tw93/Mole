@@ -287,8 +287,8 @@ func TestScanPathConcurrentDedupsHardlinks(t *testing.T) {
 	if result.TotalSize != want {
 		t.Fatalf("expected hardlinked media counted once (total %d), got %d", want, result.TotalSize)
 	}
-	if !result.dedupedHardlink {
-		t.Fatalf("expected dedupedHardlink flag to be set when a hardlink is deduped")
+	if !result.hasSharedFiles {
+		t.Fatalf("expected hasSharedFiles flag to be set when a hardlink is present")
 	}
 }
 
@@ -5134,6 +5134,75 @@ func TestNarrowRowsKeepTheTailOfLongSiblingNames(t *testing.T) {
 		tail := n[len(n)-14:]
 		if rowContaining(view, tail) == "" {
 			t.Fatalf("no row keeps the tail %q of %q in:\n%s", tail, n, view)
+		}
+	}
+}
+
+func TestDirectoryJSONDeduplicatesHardlinksAcrossRepeatedScans(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+
+	root := filepath.Join(home, "tree")
+	dirA := filepath.Join(root, "a")
+	dirB := filepath.Join(root, "b")
+	for _, d := range []string{dirA, dirB} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Make dirA heavy enough to qualify for subdir disk caching if shared files
+	// were not excluded from persistence.
+	fileA := filepath.Join(dirA, "shared.bin")
+	if err := os.WriteFile(fileA, make([]byte, 2<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fileB := filepath.Join(dirB, "shared.bin")
+	if err := os.Link(fileA, fileB); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(fileA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := getActualFileSize(fileA, info)
+
+	first := performScanForJSON(root, false)
+	if first.TotalSize != want {
+		t.Fatalf("first scan total = %d, want %d", first.TotalSize, want)
+	}
+	second := performScanForJSON(root, false)
+	if second.TotalSize != want {
+		t.Fatalf("second scan total = %d, want %d (cached subtree double-counted hardlink)", second.TotalSize, want)
+	}
+}
+
+func TestDirectoryViewShowsHintsOnMediumWidth(t *testing.T) {
+	oldTime := time.Now().Add(-400 * 24 * time.Hour)
+	for _, width := range []int{90, 100} {
+		m := model{
+			path:      "/home/test/project",
+			width:     width,
+			height:    24,
+			totalSize: 2000,
+			scanState: scanComplete,
+			entries: []dirEntry{
+				{Name: "node_modules", Path: "/home/test/project/node_modules", Size: 1000, IsDir: true, State: scanComplete},
+				{Name: "very-long-archive-directory-name-for-layout-check", Path: "/home/test/project/archive", Size: 1000, IsDir: true, LastAccess: oldTime, State: scanComplete},
+			},
+		}
+		out := m.View()
+		if !strings.Contains(out, "🧹") {
+			t.Fatalf("width=%d missing cleanable hint 🧹:\n%s", width, out)
+		}
+		if !strings.Contains(out, ">1yr") {
+			t.Fatalf("width=%d missing unused hint >1yr:\n%s", width, out)
+		}
+		for line := range strings.SplitSeq(out, "\n") {
+			if w := displayWidth(line); w > width {
+				t.Fatalf("width=%d line exceeds width (%d > %d): %q", width, w, width, line)
+			}
 		}
 	}
 }

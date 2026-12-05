@@ -402,9 +402,11 @@ if [[ -e "$INSTALL_ROOT" ]]; then
     mv -- "$INSTALL_ROOT" "$OLD"
 fi
 mv -- "$NEW" "$INSTALL_ROOT" || fail "Could not move the new version into $INSTALL_ROOT."
-if [[ -f "$INSTALL_ROOT/appfiles.json" ]]; then
+if [[ -f "$INSTALL_ROOT/appfiles.json" && ! -L "$DATA_HOME/appfiles" ]]; then
     mkdir -p "$DATA_HOME/appfiles"
-    cp -f -- "$INSTALL_ROOT/appfiles.json" "$DATA_HOME/appfiles/mole.json"
+    if [[ -d "$DATA_HOME/appfiles" && ! -L "$DATA_HOME/appfiles" && ! -L "$DATA_HOME/appfiles/mole.json" ]]; then
+        cp -f -- "$INSTALL_ROOT/appfiles.json" "$DATA_HOME/appfiles/mole.json"
+    fi
 fi
 
 mkdir -p "$BIN_DIR"

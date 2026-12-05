@@ -298,9 +298,13 @@ mole_purge_node_modules_kept() {
         fi
     done
     [[ -n "$marker" ]] || return 0
-    local pattern
-    pattern=$(printf '%s' "$path/.cache" | sed 's/[][*?\\]/\\&/g')
-    out=$(mole_c timeout "$MOLE_PURGE_PROBE_TIMEOUT" find "$path" -path "$pattern" -prune -o \
+    local cache_pat vite_pat vite_temp_pat vitest_pat
+    cache_pat=$(printf '%s' "$path/.cache" | sed 's/[][*?\\]/\\&/g')
+    vite_pat=$(printf '%s' "$path/.vite" | sed 's/[][*?\\]/\\&/g')
+    vite_temp_pat=$(printf '%s' "$path/.vite-temp" | sed 's/[][*?\\]/\\&/g')
+    vitest_pat=$(printf '%s' "$path/.vitest-cache" | sed 's/[][*?\\]/\\&/g')
+    out=$(mole_c timeout "$MOLE_PURGE_PROBE_TIMEOUT" find "$path" \
+        \( -path "$cache_pat" -o -path "$vite_pat" -o -path "$vite_temp_pat" -o -path "$vitest_pat" \) -prune -o \
         -type f ! -name '.DS_Store' -newer "$marker" -print -quit 2> /dev/null) || rc=$?
     [[ $rc -eq 0 ]] || return 0
     [[ -n "$out" ]]

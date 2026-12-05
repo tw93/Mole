@@ -145,7 +145,7 @@ mole_app_cache_root() {
 # goes. tests/clean.bats fails when a narrowed native rule has no entry here.
 mole_app_cache_name_kind() {
     case "$1" in
-        spotify | huggingface | lm-studio | ms-playwright | Cypress | puppeteer | uv | wine) echo keep ;;
+        spotify | huggingface | lm-studio | ms-playwright | Cypress | puppeteer | uv | wine | coursier | pdm) echo keep ;;
         # Rejected as native rules: downloads no longer online, the search
         # index database, the learned input dictionary.
         winetricks | tracker3 | ibus) echo keep ;;
