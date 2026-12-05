@@ -61,6 +61,23 @@ EOF
     [[ ! -d "$MOLE_TEST_TRASH_DIR" ]]
 }
 
+@test "remove_file_list moves a Finder alias file in Applications to the Trash" {
+    mkdir -p "$HOME/Applications"
+    local alias_file="$HOME/Applications/HelperAlias.app"
+    printf 'book' > "$alias_file"
+
+    run /bin/bash --noprofile --norc <<EOF
+$(prelude)
+export MOLE_UNINSTALL_MODE=1
+remove_file_list "$alias_file" "false"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ ! -e "$alias_file" ]] || { echo "alias left in place: $output"; return 1; }
+    local trashed=("$MOLE_TEST_TRASH_DIR"/HelperAlias.app*)
+    [[ ${#trashed[@]} -eq 1 && -f "${trashed[0]}" ]] || { ls -la "$MOLE_TEST_TRASH_DIR" 2>&1; echo "$output"; return 1; }
+}
+
 @test "remove_file_list refuses the Steam library root and its contents" {
     local steam="$HOME/Library/Application Support/Steam"
     mkdir -p "$steam/steamapps/common/Game" "$steam/userdata/42"

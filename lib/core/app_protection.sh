@@ -1435,9 +1435,11 @@ _mole_path_is_family_leaf() {
 # Scan writable /Applications and ~/Applications for small plain Finder alias
 # files (*.app, 1..65536 bytes, owned by the user) whose bookmark points
 # strictly inside the outgoing app bundle (e.g. DoubaoWork's helper browser
-# alias). Never resolves bookmarks outside the bundle or ~/.Trash, never mounts
-# volumes or shows UI, and skips if any resolved target still exists outside
-# the outgoing bundle.
+# alias). An alias whose stored path is not inside the bundle or ~/.Trash, by
+# string comparison alone, is skipped before any disk call, so an alias into
+# ~/Documents or onto a network share never raises a privacy prompt or waits on
+# a dead mount. Never mounts volumes or shows UI, and skips if any resolved
+# target still exists outside the outgoing bundle.
 _mole_find_app_finder_aliases() {
     local app_path="${1%/}"
     [[ -n "$app_path" && "$app_path" == *.[aA][pP][pP] ]] || return 0
@@ -1483,6 +1485,12 @@ function canon(p) {
     if (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1);
     return s;
 }
+function lexical(p) {
+    if (!p) return "";
+    var s = p.replace(/\/+/g, "/").replace(/^\/private\/(tmp|var|etc)(\/|$)/, "/$1$2");
+    if (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1);
+    return s;
+}
 function hasTraversal(p) {
     return !p || !p.startsWith("/") || p.indexOf("/../") !== -1 || p.endsWith("/..") || p === "..";
 }
@@ -1495,6 +1503,8 @@ function run(argv) {
     if (argv.length < 3) return "";
     var appPath = canon(argv[0]);
     var trashDir = canon(argv[1]);
+    var appPathRaw = lexical(argv[0]);
+    var trashRaw = lexical(argv[1]);
     var fm = $.NSFileManager.defaultManager;
     var out = [];
     for (var i = 2; i < argv.length; i++) {
@@ -1511,6 +1521,9 @@ function run(argv) {
         if (!rawStored || rawStored.isNil()) continue;
         var storedStr = ObjC.unwrap(rawStored);
         if (hasTraversal(storedStr)) continue;
+        var lex = lexical(storedStr);
+        if (!(isInside(lex, appPathRaw) || isInside(lex, appPath) ||
+            (trashRaw && isInside(lex, trashRaw)) || (trashDir && isInside(lex, trashDir)))) continue;
         var stored = canon(storedStr);
         var targets = [stored];
         if (isInside(stored, appPath) || (trashDir && isInside(stored, trashDir))) {
