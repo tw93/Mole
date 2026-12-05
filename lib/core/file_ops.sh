@@ -243,7 +243,11 @@ _mole_user_cache_scope() {
     # stay outside this gate; they have their own process probes. The separator
     # is excluded so the caller can split this Bash-3.2-compatible record.
     [[ "$component" == *.* && "$component" != .* && "$component" != *"|"* ]] || return 1
-    printf '%s|%s\n' "$component" "$scope_type"
+    if [[ $# -gt 1 ]]; then
+        printf -v "$2" '%s|%s' "$component" "$scope_type"
+    else
+        printf '%s|%s\n' "$component" "$scope_type"
+    fi
     return 0
 }
 
@@ -949,7 +953,7 @@ _mole_should_refuse_live_user_cache_path() {
     _MOLE_CONTAINER_CACHE_PROBE_PARENT_ID=""
     _MOLE_CONTAINER_CACHE_PROBE_TARGET_ID=""
     local scope=""
-    scope=$(_mole_user_cache_scope "$path") || return 1
+    _mole_user_cache_scope "$path" scope || return 1
     local owner="${scope%%|*}"
     local scope_type="${scope#*|}"
 
