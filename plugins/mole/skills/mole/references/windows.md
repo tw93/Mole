@@ -1,6 +1,6 @@
 # Mole CLI (Windows)
 
-Written against Mole CLI (Windows) 1.47.0. `mo analyze --json` and `mo uninstall --list` arrived in 1.37.0; on 1.36.0 or older fall back to `mo status --json`, `mo history --json` and `mo clean --dry-run`.
+Written against Mole CLI (Windows) 1.48.0. `mo analyze --json` and `mo uninstall --list` arrived in 1.37.0; on 1.36.0 or older fall back to `mo status --json`, `mo history --json` and `mo clean --dry-run`.
 
 ## Install
 

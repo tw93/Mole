@@ -1,6 +1,6 @@
 # Mole CLI (macOS)
 
-Written against Mole 1.75.0. Lines naming 1.76.0 describe the next release and note older behavior. Check `mo <command> --help` if a flag is rejected on an older install.
+Written against Mole 1.76.0. Check `mo <command> --help` if a flag is rejected on an older install.
 
 ## Install
 
@@ -27,7 +27,7 @@ Without Homebrew, point the user to https://github.com/tw93/Mole#quick-start and
 | `mo uninstall --dry-run <name>` | Prints removal plan, exits 0 ("Dry run complete"). Mole 1.61.0 and older exit 1 ("Uninstall confirmation needs an interactive terminal"); nothing removed either way | Agent |
 | `mo uninstall <name>` | Refuses without a terminal | User |
 | `mo installer --dry-run` | Preview of `.dmg`, `.pkg`, `.iso`, `.xip`, `.zip` installers | Agent |
-| `mo installer` | Selection list (from 1.76.0, non-terminal only lists installers) | User |
+| `mo installer` | Selection list (non-terminal only lists installers) | User |
 | `mo slim --dry-run` | Lists universal apps and removable Intel code | Agent |
 | `mo slim` | Non-terminal only lists apps | User |
 | `mo clean --whitelist`, `mo optimize --whitelist`, `mo purge --paths` | Interactive editors | User |
@@ -36,7 +36,7 @@ Without Homebrew, point the user to https://github.com/tw93/Mole#quick-start and
 - **Uninstall arguments:** pass `uninstall_name` from `--list`, one or more (`mo uninstall slack zoom`). Never suggest `--permanent` unless the user asks to bypass the Trash.
 - **Admin access:** never run `sudo`. When a preview shows system items needing sudo, let the user choose before running: either they run `mo clean` / `mo optimize` in their terminal (covers both levels in one pass) or you run user-level only. Do not run both.
 - **Purge:** takes no path argument (`mo purge --help` shows scanned roots; `mo purge --paths` edits them). `--yes` skips artifacts with file activity in the last 7 days, unverified activity, or cloud-synced roots. For selective cleanup, hand the user `mo purge`.
-- **Uninstall personal data:** from 1.76.0, data under the app's own identifier starts selected and name-matched data stays kept (1.75.0 and older keep all personal data). `--with-data` selects all (except held-back browser/VM/game/App Group stores); from 1.76.0 `--keep-data` selects none. Show both "Personal data to remove" and "Personal data kept" lists from the dry run, and ask the user to quit running apps first.
+- **Uninstall personal data:** data under the app's own identifier starts selected and name-matched data stays kept (1.75.0 and older keep all personal data). `--with-data` selects all (except held-back browser/VM/game/App Group stores); `--keep-data` selects none. Show both "Personal data to remove" and "Personal data kept" lists from the dry run, and ask the user to quit running apps first.
 
 ## What can be undone
 
@@ -49,7 +49,7 @@ Without Homebrew, point the user to https://github.com/tw93/Mole#quick-start and
 
 **`mo analyze --json [path]`.** Put `--json` before the path. Returns `{scan_status, path, overview, total_size, total_files, large_files[], entries[]}` where `large_files` has `{name, path, size}` and `entries` has `{scan_status, name, path, size, is_dir, insight, cleanable, last_access}` (bytes). `scan_status` is `complete`, `partial` (lower bound) or `unavailable` (unknown, not zero). Without a path it scans overview locations; `insight: true` marks heavy areas (e.g. iOS backups) and `cleanable: true` marks recognized caches.
 
-**`mo status --json`.** Returns `{health_score, health_score_msg, cpu, memory (with pressure), disks[], disk_io, network[], batteries[], thermal, top_processes[], trash_size, zombie_count, zombie_parents[], ...}` plus `trash_approx` (from 1.76.0, true when the 2s `~/.Trash` walk timed out or hit unreadable entries). Auto-switches to JSON off a TTY, but pass `--json` anyway. Bound `--watch` (e.g. `mo status --watch --interval 1s | head -n 10`; macOS lacks `timeout`).
+**`mo status --json`.** Returns `{health_score, health_score_msg, cpu, memory (with pressure), disks[], disk_io, network[], batteries[], thermal, top_processes[], trash_size, trash_approx, zombie_count, zombie_parents[], ...}` (`trash_approx` is true when the 2s `~/.Trash` walk timed out or hit unreadable entries). Auto-switches to JSON off a TTY, but pass `--json` anyway. Bound `--watch` (e.g. `mo status --watch --interval 1s | head -n 10`; macOS lacks `timeout`).
 
 **`mo history --json --limit N`.** Returns `{logs, limit, sessions[], deletions[]}`. Sessions carry `{command, run_id, attribution, started_at, ended_at, items, size, operation_count, failed_tasks, actions}`; preview sessions are `<command>-dry-run`, and `attribution: ambiguous` marks older untagged markers. Deletions carry `{timestamp, mode, status, size_kb, path}` (`mode`: `permanent`/`trash`; `status`: `ok`, `dry-run`, or a skip/failure reason). Match paths by prefix; control bytes are escaped (`\n`, `\r`, `\t`, `\xHH`). For older entries, read the tab-separated deletions log named in `logs`.
 
