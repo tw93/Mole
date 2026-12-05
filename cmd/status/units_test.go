@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"math"
+	"strings"
+	"testing"
+)
 
 func TestByteFormattersStepUpAtTheUnitBase(t *testing.T) {
 	cases := []struct {
@@ -36,4 +40,41 @@ func TestByteFormattersStepUpAtTheUnitBase(t *testing.T) {
 			t.Errorf("%s: (%d) = %q, want %q", c.name, c.in, got, c.want)
 		}
 	}
+}
+
+func FuzzHumanBytes(f *testing.F) {
+	for _, seed := range []uint64{
+		0, 1, 1023, 1024, 1048063, 1048064, 1048524, (1 << 20) - 1, 1 << 20,
+		(1 << 30) - 1, 1 << 30, (1 << 40) - 1, 1 << 40, math.MaxUint64,
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, v uint64) {
+		b := humanBytes(v)
+		s := humanBytesShort(v)
+		c := humanBytesCompact(v)
+		if b == "" || s == "" || c == "" {
+			t.Fatalf("empty byte formatting for %d: %q %q %q", v, b, s, c)
+		}
+		if !strings.HasSuffix(b, "B") {
+			t.Fatalf("humanBytes(%d) = %q missing B suffix", v, b)
+		}
+		if v < 1<<40 {
+			for _, bad := range []string{"1024.0 KB", "1024.0 MB", "1024.0 GB"} {
+				if b == bad {
+					t.Fatalf("humanBytes(%d) = %q failed to step up", v, b)
+				}
+			}
+			for _, bad := range []string{"1024K", "1024M", "1024G"} {
+				if s == bad {
+					t.Fatalf("humanBytesShort(%d) = %q failed to step up", v, s)
+				}
+			}
+			for _, bad := range []string{"1024.0K", "1024.0M", "1024.0G"} {
+				if c == bad {
+					t.Fatalf("humanBytesCompact(%d) = %q failed to step up", v, c)
+				}
+			}
+		}
+	})
 }

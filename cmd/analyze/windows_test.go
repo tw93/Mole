@@ -438,3 +438,53 @@ func TestRecycleReviewRechecksNewProtectedChild(t *testing.T) {
 		t.Fatal("new protected child accepted")
 	}
 }
+
+func TestIsProtectedPathRejectsTrailingDotsAdsAndExtendedPrefixes(t *testing.T) {
+	home := `C:\Users\Alice`
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("LOCALAPPDATA", home+`\AppData\Local`)
+	t.Setenv("SystemDrive", "C:")
+
+	cases := []string{
+		`C:\Users\Alice\Desktop.`,
+		`C:\Users\Alice\Desktop `,
+		`\\?\C:\Users\Alice\Desktop`,
+		`\\?\C:\Users\Alice\Desktop.`,
+		`\\?\C:\Users\Alice`,
+		`\\?\C:\Users\Alice\AppData\Local`,
+		`\\?\C:\Users\Alice\AppData\Local\Docker\wsl`,
+		`C:\Users\Default.\NTUSER.DAT`,
+		`D:\Windows.`,
+		`D:\Windows.\System32`,
+		`C:\Windows\System32:stream`,
+		`D:\Temp\file.txt:ads`,
+		`D:\Temp\...\child`,
+	}
+	for _, p := range cases {
+		if !isProtectedPath(p) {
+			t.Errorf("isProtectedPath(%q) = false, want true", p)
+		}
+	}
+	if isProtectedPath(`D:\Projects\cache\item.tmp`) {
+		t.Errorf("isProtectedPath rejected ordinary data path")
+	}
+}
+
+func FuzzIsProtectedPath(f *testing.F) {
+	for _, seed := range []string{
+		"",
+		`C:\`,
+		`C:\Windows\System32`,
+		`\\?\C:\Windows.`,
+		`\\?\UNC\server\share\Windows`,
+		`\\?\GLOBALROOT\Device\HarddiskVolume1\Windows`,
+		`C:\Users\Alice\Desktop.`,
+		`D:\Temp\file:stream`,
+		`D:\Projects\foo`,
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, p string) {
+		_ = isProtectedPath(p)
+	})
+}

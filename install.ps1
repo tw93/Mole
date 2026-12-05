@@ -975,7 +975,7 @@ function Uninstall-Mole {
         }
         catch {
             Write-MoleError "Cannot remove mo.exe while it is inaccessible or a Mole command runs through it, this one included: $nativeLauncher"
-            $removeScript = (Join-Path $installPath 'mole.ps1').Replace("'", "''")
+            $removeScript = [regex]::Replace((Join-Path $installPath 'mole.ps1'), "['\u2018\u2019\u201A\u201B]", '$&$&')
             $removeCommand = if ($DryRun) { 'remove --dry-run' } else { 'remove' }
             Write-Info "Close other Mole sessions, then run in PowerShell: & '$removeScript' $removeCommand"
             return $false

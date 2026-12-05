@@ -267,3 +267,66 @@ Describe "Clean leaves user data alone" {
         $script:Stats.FilesCleaned | Should -Be $script:Listed.Count
     }
 }
+
+Describe "Adversarial path protection property matrix" {
+    BeforeAll {
+        $script:TestRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("mole-prop-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $script:TestRoot -Force | Out-Null
+        $script:OrigCleanGuard = $script:MoleCleanPathGuard
+    }
+
+    AfterAll {
+        $script:MoleCleanPathGuard = $script:OrigCleanGuard
+        Remove-Item -LiteralPath $script:TestRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It "Refuses extended prefixes, Alternate Data Streams, and trailing-dot/space aliases" {
+        $script:MoleCleanPathGuard = $true
+        $homeRoot = $env:USERPROFILE
+        $badPaths = @(
+            '\\?\C:\Windows\System32',
+            '\\?\C:\Windows\nonexistent.tmp',
+            '\\.\C:\Windows\System32',
+            '\\?\GLOBALROOT\Device\HarddiskVolume1\Windows',
+            'C:\Windows.\System32',
+            'C:\Windows \System32',
+            'C:\Program Files.\App',
+            'C:\Users\Alice\...\foo',
+            "$homeRoot\.ssh.\id_ed25519",
+            "$homeRoot\.ssh\id_ed25519:stream",
+            "$homeRoot\.claude\plans\p.md",
+            "$homeRoot\.claude\tasks\t1",
+            "$homeRoot\.claude\plugins\p1",
+            "$homeRoot\.claude\skills\s1",
+            "$homeRoot\.codex\auth.json",
+            "$homeRoot\.CLAUDE\SKILLS\s1",
+            "$homeRoot\.CODEX\AUTH.JSON",
+            "$homeRoot\AppData\Local\Google\Chrome\User Data\Default\Cookies:ads",
+            "$homeRoot\AppData\Local\Google\Chrome\User Data\Default\Cookies.",
+            '\\?\',
+            '\\.\',
+            "\\?\$homeRoot"
+        )
+        foreach ($p in $badPaths) {
+            (Test-ProtectedPath -Path $p) | Should -BeTrue -Because "path '$p' must be protected"
+            (Test-ProtectedPath -Path $p -AlreadyResolved) | Should -BeTrue -Because "resolved path '$p' must be protected"
+        }
+    }
+
+    It "Allows ordinary non-protected paths under a temp root" {
+        $script:MoleCleanPathGuard = $true
+        $safe = Join-Path $script:TestRoot 'cache\entry.tmp'
+        (Test-ProtectedPath -Path $safe) | Should -BeFalse
+    }
+
+    It "Doubles all five PowerShell single-quote characters in owner command quoting" {
+        $sample = "C:\Users\John O$([char]0x2019)Brien\a'b$([char]0x2018)c$([char]0x201A)d$([char]0x201B)e"
+        $quoted = "'" + [regex]::Replace($sample, "['\u2018\u2019\u201A\u201B]", '$&$&') + "'"
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($quoted, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+        $strAst = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)
+        $strAst.Value | Should -Be $sample
+    }
+}
