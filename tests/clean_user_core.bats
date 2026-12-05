@@ -629,6 +629,46 @@ EOF
     rm -rf "$test_home"
 }
 
+@test "clean_user_essentials keeps Zellij's resurrectable sessions and plugin permissions" {
+    # Zellij serializes every session under contract_version_1/session_info
+    # so an exited or crashed session can be resurrected, and keeps the
+    # permissions granted to plugins in permissions.kdl, both in its cache
+    # folder. Drive the real safe_clean_guarded path so should_protect_path
+    # decides the batch.
+    local test_home="$HOME/zellij-home"
+    local caches="$test_home/Library/Caches"
+    local zellij="$caches/org.Zellij-Contributors.Zellij"
+    local layout="$zellij/contract_version_1/session_info/k7x2/session-layout.kdl"
+    local permissions="$zellij/permissions.kdl"
+    mkdir -p "${layout%/*}" "$caches/ordinary-app"
+    printf 'layout {\n}\n' > "$layout"
+    printf 'zellij:link {\n}\n' > "$permissions"
+    printf 'junk\n' > "$caches/ordinary-app/junk"
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" \
+        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=false
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+clean_rc=0
+clean_user_essentials || clean_rc=$?
+printf 'CLEAN_RC=%s\n' "$clean_rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    # The ordinary cache is the positive control: the sweep really ran.
+    [ ! -e "$caches/ordinary-app" ] || { echo "$output"; return 1; }
+    [ -f "$layout" ] || { echo "$output"; return 1; }
+    [ -f "$permissions" ] || { echo "$output"; return 1; }
+    rm -rf "$test_home"
+}
+
 @test "clean_user_essentials preserves nested and physical Deno roots" {
     local nested_home="$HOME/deno-nested-home"
     local linked_home="$HOME/deno-linked-home"
