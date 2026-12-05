@@ -360,14 +360,18 @@ def uninstall(run):
             term.wait_for_key_read()
             term.send(b"\x1b")
             raise StepFailed(f"preview matched {matched} apps or did not list {APP_PATH}; cancelled")
-        # Personal data is kept by default; review it and take all of it, the
-        # way a user removing an app for good would.
+        # Own-identifier personal data starts selected by default; open D to
+        # review it and only press A when any leftover rows remain unselected,
+        # since pressing A when already N/N selected toggles everything off.
         term.wait_for_key_read()
         mark = len(term.buf)
         term.send(b"d")
         term.expect(r"Q Cancel", 15, since=mark)
-        term.send(b"a", settle=0.3)
-        term.expect(r"(\d+)/\1 selected", 15, since=mark)
+        sel = term.expect(r"(\d+)/(\d+) selected", 15, since=mark)
+        if sel.group(1) != sel.group(2):
+            toggle_mark = len(term.buf)
+            term.send(b"a", settle=0.3)
+            term.expect(r"(\d+)/\1 selected", 15, since=toggle_mark)
         mark = len(term.buf)
         term.send(b"\r", settle=0.3)
         term.expect(r"ESC cancel:", 60, since=mark)
