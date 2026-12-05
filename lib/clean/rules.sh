@@ -53,6 +53,7 @@ mole_clean_rules() {
 # mole_cache_child_ok refuses everything outside the home.
 mole_rule_root_ok() {
     local root="$1" r base
+    [[ -n "$root" && "$root" != *"|"* && ! "$root" =~ [[:cntrl:]] ]] || return 1
     [[ "$root" == "$HOME" || "$root" == "$HOME/" ]] && return 1
     [[ "$root" == "$HOME/"* ]] || return 0
     case "$root/" in
@@ -61,7 +62,7 @@ mole_rule_root_ok() {
     r="${root%/}"
     mole_is_protected_path "$r" && return 1
     for base in "$MOLE_CACHE_HOME" "$MOLE_CONFIG_HOME" "$MOLE_DATA_HOME" "$MOLE_STATE_HOME" "$MOLE_TRASH_DIR" \
-        "$HOME/.local" "$HOME/.var/app" "$HOME/.ssh" "$HOME/.gnupg"; do
+        "$HOME/.local" "$HOME/.var/app" "$HOME/.ssh" "$HOME/.gnupg" "$HOME/.aws" "$HOME/.claude" "$HOME/.codex"; do
         [[ "$base" == "$r/"* ]] && return 1
     done
     return 0
@@ -291,20 +292,32 @@ mole_developer_rules() {
     local c="$MOLE_CACHE_HOME" user dir
     user=$(id -un 2> /dev/null) || user="${USER:-}"
     local cargo="$HOME/.cargo" corepack="$c/node/corepack"
-    # Only a CARGO_HOME / COREPACK_HOME inside the home is followed, and only
-    # when it holds structural proof it belongs to the tool (registry/index for
-    # Cargo; v1/ or lastKnownGood.json for Corepack).
-    if [[ "${CARGO_HOME:-}" == "$HOME/"* ]]; then
+    # Only a CARGO_HOME / COREPACK_HOME inside the home is followed, with no
+    # delimiter, control byte, traversal, or symlink, and only when it holds
+    # structural proof it belongs to the tool (registry/index for Cargo; v1/ or
+    # lastKnownGood.json for Corepack).
+    if [[ "${CARGO_HOME:-}" == "$HOME/"* && "${CARGO_HOME}" != *"|"* && ! "${CARGO_HOME}" =~ [[:cntrl:]] ]]; then
         local cargo_home="${CARGO_HOME%/}"
-        if [[ -d "$cargo_home/registry/index" && ! -L "$cargo_home/registry/index" ]]; then
-            cargo="$cargo_home"
-        fi
+        case "$cargo_home/" in
+            */./* | */../* | *//*) ;;
+            *)
+                if [[ -d "$cargo_home" && ! -L "$cargo_home" && -d "$cargo_home/registry/index" && ! -L "$cargo_home/registry/index" ]]; then
+                    cargo="$cargo_home"
+                fi
+                ;;
+        esac
     fi
-    if [[ "${COREPACK_HOME:-}" == "$HOME/"* ]]; then
+    if [[ "${COREPACK_HOME:-}" == "$HOME/"* && "${COREPACK_HOME}" != *"|"* && ! "${COREPACK_HOME}" =~ [[:cntrl:]] ]]; then
         local corepack_home="${COREPACK_HOME%/}"
-        if [[ -d "$corepack_home/v1" && ! -L "$corepack_home/v1" ]] || [[ -f "$corepack_home/lastKnownGood.json" ]]; then
-            corepack="$corepack_home"
-        fi
+        case "$corepack_home/" in
+            */./* | */../* | *//*) ;;
+            *)
+                if [[ -d "$corepack_home" && ! -L "$corepack_home" ]] &&
+                    { [[ -d "$corepack_home/v1" && ! -L "$corepack_home/v1" ]] || [[ -f "$corepack_home/lastKnownGood.json" ]]; }; then
+                    corepack="$corepack_home"
+                fi
+                ;;
+        esac
     fi
     local rust='cargo,rustc,rustdoc,clippy-driver,cargo-nextest'
     local gradle='gradle,gradlew,cmd:org[.]gradle[.]launcher[.]daemon,cmd:GradleDaemon'

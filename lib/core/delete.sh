@@ -19,19 +19,38 @@ readonly MOLE_DELETE_LOADED=1
 # Paths that must never be removed or trashed, whatever a rule says.
 mole_is_protected_path() {
     local path="$1"
+    # Fail closed on empty, relative, redundant slashes, or "." / ".."
+    # traversal components. Literal newlines in a child's filename stay
+    # supported on Linux (tests/clean.bats exercises one under a cache root).
+    [[ -n "$path" && "$path" == /* ]] || return 0
     case "$path" in
-        "" | / | "$HOME" | "$HOME/") return 0 ;;
+        *//* | */. | */./* | */.. | */../*) return 0 ;;
+    esac
+    # Strip trailing slashes before exact-root checks so "$HOME/.local/" or
+    # "$MOLE_CONFIG_HOME/" can never slip past the rule for "$HOME/.local".
+    while [[ "$path" == */ && "$path" != / ]]; do path="${path%/}"; done
+    local home="${HOME%/}"
+    case "$path" in
+        "" | / | "$home") return 0 ;;
         /bin | /bin/* | /boot | /boot/* | /dev | /dev/* | /etc | /etc/* | /lib | /lib/* | /lib64 | /lib64/* | \
             /proc | /proc/* | /root | /root/* | /run | /run/* | /sbin | /sbin/* | /sys | /sys/* | /usr | /usr/* | \
             /var | /var/* | /nix/store | /nix/store/* | /snap | /snap/*) return 0 ;;
     esac
     case "$path" in
         "$MOLE_TRASH_DIR" | "$MOLE_DATA_HOME" | "$MOLE_CONFIG_HOME" | "$MOLE_CACHE_HOME" | "$MOLE_STATE_HOME" | \
-            "$HOME/.local" | "$HOME/.ssh" | "$HOME/.ssh/"* | "$HOME/.gnupg" | "$HOME/.gnupg/"* | \
+            "$home/.local" | "$home/.ssh" | "$home/.ssh/"* | "$home/.gnupg" | "$home/.gnupg/"* | \
+            "$home/.aws" | "$home/.aws/"* | "$home/.kube" | "$home/.kube/config" | \
+            "$home/.claude" | "$home/.claude/projects" | "$home/.claude/projects/"* | \
+            "$home/.claude/file-history" | "$home/.claude/file-history/"* | "$home/.claude/history.jsonl" | \
+            "$home/.claude/plans" | "$home/.claude/plans/"* | "$home/.claude/tasks" | "$home/.claude/tasks/"* | \
+            "$home/.claude/plugins" | "$home/.claude/plugins/"* | "$home/.claude/skills" | "$home/.claude/skills/"* | \
+            "$home/.codex" | "$home/.codex/sessions" | "$home/.codex/sessions/"* | \
+            "$home/.codex/archived_sessions" | "$home/.codex/archived_sessions/"* | \
+            "$home/.codex/auth.json" | "$home/.codex/history.jsonl" | \
             "$MOLE_DATA_HOME/keyrings" | "$MOLE_DATA_HOME/keyrings/"* | \
             "$MOLE_CACHE_HOME/doc" | "$MOLE_CACHE_HOME/doc/"* | \
             "$MOLE_DATA_HOME/applications" | "$MOLE_CONFIG_HOME/systemd" | "$MOLE_CONFIG_HOME/systemd/user" | \
-            "$MOLE_CONFIG_HOME/autostart" | "$HOME/.var" | "$HOME/.var/app") return 0 ;;
+            "$MOLE_CONFIG_HOME/autostart" | "$home/.var" | "$home/.var/app") return 0 ;;
     esac
     # Defense-in-depth: never delete Chromium extension stores or Service Worker
     # script/database stores (Mole for Windows a4f494af, Mole Mac PathGuard).

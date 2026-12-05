@@ -242,3 +242,49 @@ EOF
     [ "$status" -eq 0 ]
     [ "$output" = "ok" ]
 }
+
+@test "mole_is_protected_path property matrix blocks trailing slashes, traversal, and AI/cloud stores" {
+    mole_run core '
+        for p in \
+            "" \
+            "relative/path" \
+            "/" \
+            "//etc/passwd" \
+            "/etc/." \
+            "/etc/../etc/shadow" \
+            "$HOME/" \
+            "$HOME/.local/" \
+            "$HOME/.var/" \
+            "$HOME/.var/app/" \
+            "$MOLE_CONFIG_HOME/" \
+            "$MOLE_DATA_HOME/" \
+            "$MOLE_CACHE_HOME/" \
+            "$MOLE_STATE_HOME/" \
+            "$MOLE_TRASH_DIR/" \
+            "$HOME/.aws" \
+            "$HOME/.aws/credentials" \
+            "$HOME/.kube" \
+            "$HOME/.kube/config" \
+            "$HOME/.claude" \
+            "$HOME/.claude/skills/my-skill" \
+            "$HOME/.claude/plans/p.md" \
+            "$HOME/.claude/projects/proj" \
+            "$HOME/.codex" \
+            "$HOME/.codex/sessions/s1" \
+            "$HOME/.codex/auth.json"; do
+            mole_is_protected_path "$p" || { echo "unprotected:$p"; exit 1; }
+        done
+        # Cleanable paths that stay outside protected stores.
+        for okp in \
+            "$HOME/.kube/cache/discovery" \
+            "$HOME/.kube/cache/http" \
+            "$HOME/.claude/worktrees/wt1" \
+            "$HOME/.codex/worktrees/wt1" \
+            "$HOME/.cache/chromium/Cache"; do
+            mole_is_protected_path "$okp" && { echo "overprotected:$okp"; exit 1; }
+        done
+        echo ok
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = "ok" ]
+}

@@ -56,10 +56,11 @@ readonly ICON_NAV_DOWN="↓"
 # is not generated on Arch, and a missing locale silently counts bytes.
 readonly MOLE_UTF8_LOCALE="C.UTF-8"
 
-# XDG locations. A relative XDG value is invalid per the spec and ignored.
+# XDG locations. A relative XDG value, or one holding a rule-table delimiter or
+# control byte, is invalid and ignored.
 mole_xdg_dir() {
     local value="$1" fallback="$2"
-    if [[ "$value" == /* ]]; then
+    if [[ "$value" == /* && "$value" != *"|"* && ! "$value" =~ [[:cntrl:]] ]]; then
         # A trailing slash would put "//" into every path built from it.
         while [[ "$value" == */ && "$value" != / ]]; do value="${value%/}"; done
         printf '%s' "$value"
