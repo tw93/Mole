@@ -1490,6 +1490,30 @@ SH
     [[ "$output" == *"invalid path or broken link"* ]] || { echo "$output"; return 1; }
 }
 
+@test "mo clean reads legacy Playwright and DeviceSupport rows the way the editor shows them (#2199)" {
+    mkdir -p "$HOME/.config/mole"
+    # shellcheck disable=SC2088
+    printf '%s\n' '# mole_whitelist_format=2' '~/Library/Caches/ms-playwright*' \
+        '~/Library/Developer/Xcode/iOS DeviceSupport/*/Symbols/System/Library/Caches/*' > "$WHITELIST_PATH"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+load_mole_whitelist "$HOME"
+check() { if is_path_whitelisted "$1"; then echo "kept:$2"; else echo "cleanable:$2"; fi; }
+check "$HOME/Library/Caches/ms-playwright-mcp/mcp-abc/Default/Cache" mcp
+check "$HOME/Library/Caches/ms-playwright/chromium-1200" browsers
+check "$HOME/Library/Developer/Xcode/watchOS DeviceSupport/11.0/Symbols/System/Library/Caches/dyld" watchos
+check "$HOME/Library/Developer/Xcode/iOS DeviceSupport/18.0/Symbols/System/Library/Caches/dyld" ios
+SH
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"cleanable:mcp"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"kept:browsers"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"kept:watchos"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"kept:ios"* ]] || { echo "$output"; return 1; }
+}
+
 @test "load_whitelist migrates legacy ms-playwright wildcard entry to directory path" {
     mkdir -p "$HOME/.config/mole"
     # shellcheck disable=SC2088

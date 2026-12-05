@@ -615,6 +615,19 @@ load_mole_whitelist() {
                     ;;
             esac
 
+            # Rows an older editor saved are read the way the editor now shows
+            # them, so a row that looks checked protects what it names: the
+            # Playwright glob also hid ms-playwright-mcp's cache leaves (#2199),
+            # and the iOS-only DeviceSupport row now covers every platform.
+            case "$line" in
+                "$MOLE_USER_HOME/Library/Caches/ms-playwright*")
+                    line="$MOLE_USER_HOME/Library/Caches/ms-playwright"
+                    ;;
+                "$MOLE_USER_HOME/Library/Developer/Xcode/iOS DeviceSupport/*/Symbols/System/Library/Caches/*")
+                    line="$MOLE_USER_HOME/Library/Developer/Xcode/* DeviceSupport/*/Symbols/System/Library/Caches/*"
+                    ;;
+            esac
+
             duplicate="false"
             if [[ ${#WHITELIST_PATTERNS[@]} -gt 0 ]]; then
                 for existing in "${WHITELIST_PATTERNS[@]}"; do
