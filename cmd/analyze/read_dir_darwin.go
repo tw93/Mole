@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/binary"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -198,11 +199,32 @@ func readScanDirStdlib(root string) ([]scanDirEntry, error) {
 	return entries, nil
 }
 
+// openDirFn is unix.Open; tests replace it to inject EINTR.
+var openDirFn = unix.Open
+
+// openRetryingEINTR opens path with flags, retrying EINTR as os.Open does:
+// the Go runtime's preemption signals interrupt slow opens (TCC checks,
+// iCloud folders, SMB). Unretried, EINTR dropped a whole subtree from a scan
+// and made the tmp socket check answer "no socket" for a folder holding one.
+func openRetryingEINTR(path string, flags int) (int, error) {
+	for {
+		fd, err := openDirFn(path, flags, 0)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		return fd, err
+	}
+}
+
+func openScanDir(root string) (int, error) {
+	return openRetryingEINTR(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC)
+}
+
 // readScanDir reads directory entries and their file/clone attributes in bulk
 // via getattrlistbulk(2), falling back to os.ReadDir when the filesystem does
 // not support bulk attribute reads.
 func readScanDir(root string) ([]scanDirEntry, error) {
-	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	fd, err := openScanDir(root)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: root, Err: err}
 	}
