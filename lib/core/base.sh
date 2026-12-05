@@ -944,6 +944,10 @@ mole_path_in_home_sync_folder() {
         for root in "$home_root" "$physical_home"; do
             [[ -n "$root" ]] || continue
             case "$candidate" in
+                "$root/Library/CloudStorage" | "$root/Library/CloudStorage/"* | \
+                    "$root/Library/Mobile Documents" | "$root/Library/Mobile Documents/"*)
+                    return 0
+                    ;;
                 "$root"/?*)
                     rel="${candidate#"$root"/}"
                     top="${rel%%/*}"

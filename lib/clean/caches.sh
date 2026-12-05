@@ -333,6 +333,7 @@ discover_project_cache_roots() {
                     ;;
             esac
             mole_is_home_sync_folder_name "$base" && continue
+            mole_path_in_home_sync_folder "$dir" && continue
 
             (project_cache_has_indicators "$dir" 5 && echo "$dir" >> "$_indicator_tmp") < /dev/null &
             _indicator_pids+=($!)
