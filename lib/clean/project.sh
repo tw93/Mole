@@ -1462,6 +1462,11 @@ is_protected_purge_artifact() {
 
     PURGE_PROTECTION_UNVERIFIED=false
     PURGE_PROTECTION_REASON=""
+    # Never offer an artifact that safe_remove's shared path guard will always
+    # refuse (for example __pycache__ inside a repo's .claude/skills/ tree).
+    if declare -f should_protect_path > /dev/null 2>&1 && should_protect_path "$path"; then
+        return 0
+    fi
     local authored_rc=0
     purge_artifact_has_authored_content "$path" "$deadline" || authored_rc=$?
     [[ $authored_rc -le 128 ]] || return "$authored_rc"
@@ -1473,6 +1478,9 @@ is_protected_purge_artifact() {
 
     local physical_path="$path" in_use_rc=0
     physical_path=$(cd "$path" 2> /dev/null && /bin/pwd -P) || physical_path="$path"
+    if [[ "$physical_path" != "$path" ]] && declare -f should_protect_path > /dev/null 2>&1 && should_protect_path "$physical_path"; then
+        return 0
+    fi
     purge_artifact_in_use "$physical_path" "$deadline" || in_use_rc=$?
     [[ $in_use_rc -le 128 ]] || return "$in_use_rc"
     if [[ $in_use_rc -eq 2 ]]; then

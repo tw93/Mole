@@ -5041,7 +5041,7 @@ EOF
 }
 
 @test "scan_purge_targets skips online-only cloud folders and never uses fd for a cloud root (#1679)" {
-	local cloud="$HOME/Library/CloudStorage/GoogleDrive-test"
+	local cloud="$HOME/Library/CloudStorage/CloudDrive-test"
 	mkdir -p "$cloud/Local/app/node_modules" "$cloud/OnlineOnly/app/node_modules"
 	touch "$cloud/Local/app/package.json" "$cloud/OnlineOnly/app/package.json"
 
@@ -7212,6 +7212,18 @@ _purge_take_launch_agent_snapshots
 state_eacces="$_PURGE_LAUNCH_AGENT_SNAPSHOT_STATE"
 chmod 755 "$locked"
 [[ "$state_eacces" == "error" ]] || { echo "EACCES symlink did not fail closed: $state_eacces"; exit 1; }
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "is_protected_purge_artifact filters paths that should_protect_path refuses" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+protected_cache="$HOME/www/repo/.claude/skills/helper/__pycache__"
+mkdir -p "$protected_cache"
+printf 'x' > "$protected_cache/mod.pyc"
+is_protected_purge_artifact "$protected_cache" || { echo "protected .claude/skills/__pycache__ was offered"; exit 1; }
 SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
