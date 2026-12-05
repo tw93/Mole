@@ -167,15 +167,29 @@ function Get-UncoveredDefaultSearchPaths {
     try { $active = @(Get-SearchPaths) } catch { return @() }
     $defaults = @($script:DefaultSearchPaths | Where-Object { Test-Path $_ })
     if (@($active).Count -eq 0) { return @() }
+    $normalize = {
+        param([string]$p)
+        $s = "$p".Trim().Replace('/', '\')
+        if ($s -eq '~') { $s = $env:USERPROFILE }
+        elseif ($s.StartsWith('~\')) { $s = Join-Path $env:USERPROFILE $s.Substring(2) }
+        return $s.TrimEnd('\')
+    }
+    $normDefaults = @($defaults | ForEach-Object { & $normalize $_ })
+    $normActive = @($active | ForEach-Object { & $normalize $_ })
     $fromDefaults = $true
-    foreach ($path in $active) { if ($defaults -notcontains $path) { $fromDefaults = $false } }
-    if ($fromDefaults -and @($active).Count -eq @($defaults).Count) { return @() }
+    foreach ($path in $normActive) {
+        $inDefaults = $false
+        foreach ($d in $normDefaults) {
+            if ([string]::Equals($d, $path, [StringComparison]::OrdinalIgnoreCase)) { $inDefaults = $true; break }
+        }
+        if (-not $inDefaults) { $fromDefaults = $false; break }
+    }
+    if ($fromDefaults -and @($normActive).Count -eq @($normDefaults).Count) { return @() }
     $result = @()
     foreach ($default in $defaults) {
         $covered = $false
-        $candidate = $default.TrimEnd('\')
-        foreach ($path in $active) {
-            $root = "$path".TrimEnd('\')
+        $candidate = & $normalize $default
+        foreach ($root in $normActive) {
             if ([string]::Equals($candidate, $root, [StringComparison]::OrdinalIgnoreCase) -or
                 $candidate.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) {
                 $covered = $true

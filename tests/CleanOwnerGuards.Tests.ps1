@@ -374,4 +374,38 @@ Describe 'uv cache owner command' {
         Clear-UvCache
         Test-Path -LiteralPath (Join-Path $default 'old.bin') | Should -BeFalse
     }
+
+    It 'Keeps the uv cache when a deep descendant is whitelisted' {
+        $deep = Join-Path $script:UvCache 'archive-v0\pinned-pkg'
+        New-Item -ItemType Directory -Force -Path $deep | Out-Null
+        $savedWhitelist = $script:Config.WhitelistFile
+        $wl = Join-Path $TestDrive 'uv-deep-whitelist.txt'
+        Set-Content -LiteralPath $wl -Encoding UTF8 -Value $deep
+        $script:Config.WhitelistFile = $wl
+        try {
+            Clear-UvCache
+            Test-Path -LiteralPath (Join-Path $script:UvCache 'dangling.bin') | Should -BeTrue
+            Test-Path -LiteralPath $script:UvTrace | Should -BeFalse
+        }
+        finally {
+            $script:Config.WhitelistFile = $savedWhitelist
+        }
+    }
+
+    It 'Pins GOTOOLCHAIN=local when Clear-GoCaches invokes go' {
+        $savedToolchain = $env:GOTOOLCHAIN
+        $script:SeenToolchains = @()
+        Mock Invoke-MoleOwnerCacheCleanup { $script:SeenToolchains += $env:GOTOOLCHAIN }
+        Mock Get-MoleOwnerCachePath { $script:SeenToolchains += $env:GOTOOLCHAIN; return $null }
+        try {
+            $env:GOTOOLCHAIN = 'auto'
+            Clear-GoCaches
+            $script:SeenToolchains | Should -Be @('local', 'local')
+            $env:GOTOOLCHAIN | Should -Be 'auto'
+        }
+        finally {
+            if ($null -eq $savedToolchain) { [Environment]::SetEnvironmentVariable('GOTOOLCHAIN', $null, 'Process') }
+            else { $env:GOTOOLCHAIN = $savedToolchain }
+        }
+    }
 }

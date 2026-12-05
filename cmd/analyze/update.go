@@ -673,6 +673,11 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 		m.cancelOverviewScans([]string{m.path})
 		m.invalidateCacheTree(m.path)
+		for i := range m.history {
+			if m.history[i].IsOverview {
+				markRemovedOverviewRowsPending(m.history[i].Entries, []string{m.path})
+			}
+		}
 		m.status = "Refreshing..."
 		m.scanning = true
 		if m.totalFiles > 0 {

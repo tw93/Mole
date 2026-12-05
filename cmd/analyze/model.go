@@ -545,7 +545,7 @@ func (m *model) invalidateCacheTree(path string) {
 		}
 	}
 	for cached := range m.overviewSizeCache {
-		if pathIsWithin(cached, path) {
+		if pathIsWithin(cached, path) || pathIsWithin(path, cached) {
 			delete(m.overviewSizeCache, cached)
 		}
 	}
