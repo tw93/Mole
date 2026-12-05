@@ -1117,3 +1117,56 @@ list_mode_info_calls() {
     [[ "$output" != *'"name": "Alpha"'* ]] || return 1
     [[ "$(list_mode_info_calls)" -eq 1 ]]
 }
+
+@test "uninstall list prefetch shares one split budget across chunks" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+_MOLE_BREW_BATCH_INFO_DIR="$HOME/info"
+mkdir "$_MOLE_BREW_BATCH_INFO_DIR"
+_MOLE_BREW_BATCH_LIST_READY=1
+_MOLE_BREW_BATCH_LIST_RC=0
+tokens=()
+paths=()
+for ((i = 1; i <= 24; i++)); do
+    tokens+=("app$i")
+    paths+=("/Applications/app$i.app")
+done
+_MOLE_BREW_BATCH_LIST=$(printf '%s\n' "${tokens[@]}")
+
+_mole_brew_probe() {
+    local duration="$1"
+    shift 3
+    printf '%s %s %s\n' "$duration" "$#" "$1" >> "$HOME/calls"
+    local token title
+    for token in "$@"; do
+        title=$token
+        [[ $token != app16 && $token != app24 ]] || title="new-$token"
+        printf '==> %s: 1.0\n%s.app (App)\n' "$title" "$token"
+    done
+}
+# Advance the caller's clock after accepting the first subgroup. This avoids
+# sleeps and checks that later chunks cannot reset the optional retry budget.
+eval "_test_original_$(declare -f _mole_brew_store_info_chunk)"
+_mole_brew_store_info_chunk() {
+    local rc=0
+    _test_original__mole_brew_store_info_chunk "$@" || rc=$?
+    if [[ $rc -eq 0 && $2 == app1 ]]; then
+        SECONDS=$split_deadline
+    fi
+    return "$rc"
+}
+
+_mole_brew_prefetch_cask_info "${paths[@]}"
+[[ $(wc -l < "$HOME/calls") -eq 3 ]] || { cat "$HOME/calls"; exit 1; }
+grep -qx "$MOLE_TIMEOUT_PKG_LIST_SEC 16 app1" "$HOME/calls" || exit 1
+grep -Eq "^[1-3] 8 app1$" "$HOME/calls" || exit 1
+grep -qx "$MOLE_TIMEOUT_PKG_LIST_SEC 8 app17" "$HOME/calls" || exit 1
+for token in "${tokens[@]:0:8}"; do
+    [[ -f "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token" ]] || exit 1
+done
+[[ ! -e "$_MOLE_BREW_BATCH_INFO_DIR/ok/app9" ]] || exit 1
+[[ $(_mole_brew_cask_info app24) == *'app24.app (App)'* ]] || exit 1
+BASH
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+}
