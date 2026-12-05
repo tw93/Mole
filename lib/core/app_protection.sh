@@ -740,11 +740,15 @@ should_protect_path() {
         # (ms-playwright-go) are what Playwright launches, not caches.
         # Coursier keeps sbt's dependency store (v1) and the JDK that
         # `cs setup` points JAVA_HOME at (arc; jvm before Coursier 2.1).
+        # Zellij serializes every session (contract_version_N/session_info)
+        # so an exited or crashed one can be resurrected, and keeps the
+        # permissions the user granted each plugin in permissions.kdl.
         */library/caches/ms-playwright* | \
             */library/caches/camoufox | */library/caches/camoufox/* | \
             */library/caches/cypress | */library/caches/cypress/* | \
             */.cache/puppeteer | */.cache/puppeteer/* | \
             */library/caches/coursier | */library/caches/coursier/* | \
+            */library/caches/org.zellij-contributors.zellij | */library/caches/org.zellij-contributors.zellij/* | \
             */library/caches/app.cotypist.cotypist | */library/caches/app.cotypist.cotypist/* | \
             */library/caches/com.displaylink.displaylinkuseragent | */library/caches/com.displaylink.displaylinkuseragent/* | \
             */library/caches/com.lasersoft-imaging.silverfast9 | */library/caches/com.lasersoft-imaging.silverfast9/* | \
