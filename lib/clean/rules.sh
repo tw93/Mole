@@ -291,13 +291,15 @@ mole_developer_rules() {
     local c="$MOLE_CACHE_HOME" user dir
     user=$(id -un 2> /dev/null) || user="${USER:-}"
     local cargo="$HOME/.cargo" corepack="$c/node/corepack"
-    # Only a CARGO_HOME / COREPACK_HOME inside the home is followed; anything
-    # else keeps the default, so an odd variable cannot point a rule elsewhere.
-    # mole_rule_root_ok refuses one that lands on the home or an XDG base.
-    [[ "${CARGO_HOME:-}" == "$HOME/"* ]] && cargo="${CARGO_HOME%/}"
-    # The Corepack rule's root is the folder itself, so a COREPACK_HOME is
-    # followed only when it holds what corepack writes there (v1/ or
-    # lastKnownGood.json): COREPACK_HOME=~/Documents must not empty Documents.
+    # Only a CARGO_HOME / COREPACK_HOME inside the home is followed, and only
+    # when it holds structural proof it belongs to the tool (registry/index for
+    # Cargo; v1/ or lastKnownGood.json for Corepack).
+    if [[ "${CARGO_HOME:-}" == "$HOME/"* ]]; then
+        local cargo_home="${CARGO_HOME%/}"
+        if [[ -d "$cargo_home/registry/index" && ! -L "$cargo_home/registry/index" ]]; then
+            cargo="$cargo_home"
+        fi
+    fi
     if [[ "${COREPACK_HOME:-}" == "$HOME/"* ]]; then
         local corepack_home="${COREPACK_HOME%/}"
         if [[ -d "$corepack_home/v1" && ! -L "$corepack_home/v1" ]] || [[ -f "$corepack_home/lastKnownGood.json" ]]; then
@@ -338,7 +340,7 @@ Developer tools|Expo cache|$HOME/.expo/versions-cache|node
 Developer tools|webpack cache|$c/webpack|node
 Developer tools|Turbo cache|$HOME/.turbo/cache|turbo,node
 Developer tools|Parcel cache|$HOME/.parcel-cache|parcel,node
-Developer tools|TypeScript cache|$c/typescript|tsserver,node
+Developer tools|TypeScript cache|$c/typescript|tsserver,node,code,code-oss,code-insiders,codium,vscodium,cursor,windsurf,zed,zed-editor,$MOLE_SYSTEM_ELECTRON,cmd:tsserver,cmd:vtsls,cmd:typescript-language-server
 Developer tools|Prisma engines cache|$c/prisma|prisma,node
 Developer tools|sccache|$c/sccache|sccache
 Developer tools|pip cache|$c/pip|pip,pip3,python,python3

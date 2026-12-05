@@ -1560,3 +1560,24 @@ yay build cache"
     XDG_CACHE_HOME="$HOME/.cache/" mole_run clean 'echo "$MOLE_CACHE_HOME"; cache_home_redirected || echo plain'
     [ "$output" = "$HOME/.cache"$'\n'"plain" ]
 }
+
+@test "custom CARGO_HOME requires registry/index and TypeScript cache guards running editors" {
+    mkdir -p "$HOME/fake-cargo" "$HOME/real-cargo/registry/index"
+    CARGO_HOME="$HOME/fake-cargo" mole_run clean '
+        mole_developer_rules | grep "^Developer tools|Cargo download cache|"
+    '
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"|$HOME/.cargo/registry/cache|"* ]]
+
+    CARGO_HOME="$HOME/real-cargo" mole_run clean '
+        mole_developer_rules | grep "^Developer tools|Cargo download cache|"
+    '
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"|$HOME/real-cargo/registry/cache|"* ]]
+
+    mole_run clean '
+        mole_developer_rules | grep "^Developer tools|TypeScript cache|"
+    '
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"code"* && "$output" == *"cursor"* && "$output" == *"zed"* && "$output" == *"cmd:tsserver"* ]]
+}

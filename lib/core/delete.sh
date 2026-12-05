@@ -33,6 +33,18 @@ mole_is_protected_path() {
             "$MOLE_DATA_HOME/applications" | "$MOLE_CONFIG_HOME/systemd" | "$MOLE_CONFIG_HOME/systemd/user" | \
             "$MOLE_CONFIG_HOME/autostart" | "$HOME/.var" | "$HOME/.var/app") return 0 ;;
     esac
+    # Defense-in-depth: never delete Chromium extension stores or Service Worker
+    # script/database stores (Mole for Windows a4f494af, Mole Mac PathGuard).
+    case "$path" in
+        *"/Service Worker/ScriptCache" | *"/Service Worker/ScriptCache/"* | \
+            *"/Service Worker/Database" | *"/Service Worker/Database/"* | \
+            *"/Local Extension Settings" | *"/Local Extension Settings/"* | \
+            *"/Sync Extension Settings" | *"/Sync Extension Settings/"* | \
+            *"/Managed Extension Settings" | *"/Managed Extension Settings/"* | \
+            *"/Extension State" | *"/Extension State/"* | \
+            *"/Extension Rules" | *"/Extension Rules/"* | \
+            *"/Extension Scripts" | *"/Extension Scripts/"*) return 0 ;;
+    esac
     return 1
 }
 
