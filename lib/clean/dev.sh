@@ -1601,9 +1601,20 @@ rust_build_process_state() {
 }
 
 # rustup writes to $RUSTUP_HOME/downloads while installing/updating toolchains.
-# Returns tri-state: 0 active, 1 idle, 2 unknown.
+# The first install runs as rustup-init, and cargo, rustc and the other proxies
+# install a toolchain a rust-toolchain.toml names before exec'ing it, so each
+# of those names counts as a writer. Returns tri-state: 0 active, 1 idle,
+# 2 unknown.
 rustup_process_state() {
-    mole_pgrep_any -x rustup
+    mole_pgrep_any \
+        -x rustup \
+        -x rustup-init \
+        -x cargo \
+        -x rustc \
+        -x rustdoc \
+        -x rustfmt \
+        -x cargo-clippy \
+        -x clippy-driver
 }
 
 rustup_downloads_cleanup_state() {

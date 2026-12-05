@@ -6704,3 +6704,22 @@ EOF
     [[ "$output" == *"nuget=2 mcp=2"* ]] || { echo "$output"; return 1; }
 }
 
+
+@test "rustup_process_state treats rustup-init and toolchain-installing proxies as downloads writers" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+RUNNING=""
+pgrep() { [[ "$1" == "-x" && -n "$RUNNING" && "$RUNNING" =~ ^($2)$ ]]; }
+for name in rustup rustup-init cargo rustc; do
+    RUNNING="$name"
+    state=0; rustup_process_state || state=$?
+    [[ $state -eq 0 ]] || { echo "$name not seen as active: $state"; exit 1; }
+done
+RUNNING="rust-analyzer"
+state=0; rustup_process_state || state=$?
+[[ $state -eq 1 ]] || { echo "unrelated process blocked downloads: $state"; exit 1; }
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
