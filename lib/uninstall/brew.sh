@@ -115,8 +115,9 @@ _mole_brew_detection_list() {
 # tokens at a time instead of once per Homebrew app (0.1-1.4s each). Each
 # token's block is stored in its own file, so an ownership check for one cask
 # never reads another cask's output. A chunk whose output does not split into
-# exactly its tokens' blocks in request order, or that fails, leaves those
-# tokens to the per-token probe; a timed-out chunk marks its tokens unknown,
+# exactly its tokens' blocks in request order can be retried in smaller groups
+# within one inspection budget. A failed chunk leaves tokens to the per-token
+# probe; a timed-out initial chunk marks its tokens unknown,
 # as a timed-out per-token probe would; a signal cancels the listing.
 # Candidates are the tokens the Caskroom-search and brew-list stages could
 # ask about, never a vendor or name guess beyond those stages.
@@ -124,6 +125,37 @@ readonly MOLE_BREW_INFO_CHUNK_SIZE=16
 
 _mole_brew_info_token_is_storable() {
     [[ "$1" =~ ^[a-z0-9][a-z0-9@._+-]*$ ]]
+}
+
+# Store only complete, request-ordered blocks.
+_mole_brew_store_info_chunk() {
+    local info_output="$1"
+    shift
+    local -a chunk=("$@")
+    local line
+    # Split on each requested token's own header, in request order.
+    local -a slices=()
+    local k=-1 n=${#chunk[@]} split_ok=true next
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ $((k + 1)) -lt $n ]]; then
+            next="${chunk[$((k + 1))]}"
+            if [[ "$line" == "==> $next: "* || "$line" == "==> $next ("* ]]; then
+                k=$((k + 1))
+                slices[k]=""
+            fi
+        fi
+        if [[ $k -lt 0 ]]; then
+            split_ok=false
+            break
+        fi
+        slices[k]+="$line"$'\n'
+    done <<< "$info_output"
+    [[ "$split_ok" == true && $((k + 1)) -eq $n ]] || return 2
+    k=0
+    while [[ $k -lt $n ]]; do
+        printf '%s' "${slices[$k]}" > "$_MOLE_BREW_BATCH_INFO_DIR/ok/${chunk[$k]}" || return 1
+        k=$((k + 1))
+    done
 }
 
 _mole_brew_prefetch_cask_info() {
@@ -195,7 +227,7 @@ _mole_brew_prefetch_cask_info() {
     unset -f _mole_brew_add_info_candidate
 
     _MOLE_BREW_BATCH_INFO_READY=1
-    local start=0 total=${#candidates[@]}
+    local start=0 total=${#candidates[@]} split_deadline=""
     while [[ $start -lt $total ]]; do
         local -a chunk=("${candidates[@]:$start:$MOLE_BREW_INFO_CHUNK_SIZE}")
         start=$((start + MOLE_BREW_INFO_CHUNK_SIZE))
@@ -213,28 +245,34 @@ _mole_brew_prefetch_cask_info() {
         fi
         [[ $info_rc -eq 0 ]] || continue
 
-        # Split on each requested token's own header, in request order.
-        local -a slices=()
-        local k=-1 n=${#chunk[@]} split_ok=true next
-        while IFS= read -r line || [[ -n "$line" ]]; do
-            if [[ $((k + 1)) -lt $n ]]; then
-                next="${chunk[$((k + 1))]}"
-                if [[ "$line" == "==> $next: "* || "$line" == "==> $next ("* ]]; then
-                    k=$((k + 1))
-                    slices[k]=""
-                fi
+        local store_rc=0
+        _mole_brew_store_info_chunk "$info_output" "${chunk[@]}" || store_rc=$?
+        [[ $store_rc -ne 1 ]] || return 1
+        [[ $store_rc -eq 2 && ${#chunk[@]} -ge 8 ]] || continue
+        # The first optional retry starts one budget for the entire listing.
+        if [[ -z "$split_deadline" ]]; then
+            split_deadline=$((SECONDS + MOLE_TIMEOUT_BREW_INFO_SPLIT_SEC))
+            if [[ -n "${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-}" && $_MOLE_UNINSTALL_DISCOVERY_DEADLINE -lt $split_deadline ]]; then
+                split_deadline=$_MOLE_UNINSTALL_DISCOVERY_DEADLINE
             fi
-            if [[ $k -lt 0 ]]; then
-                split_ok=false
+        fi
+        local half=$((${#chunk[@]} / 2)) offset count
+        for offset in 0 "$half"; do
+            count=$half
+            [[ $offset -eq 0 ]] || count=$((${#chunk[@]} - half))
+            local -a part=("${chunk[@]:$offset:$count}")
+            duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_PKG_LIST_SEC" "$split_deadline") || break
+            info_rc=0
+            info_output=$(_mole_brew_probe "$duration" info --cask "${part[@]}" 2> /dev/null) || info_rc=$?
+            [[ $info_rc -lt 128 ]] || return "$info_rc"
+            if mole_rc_timeout "$info_rc"; then
+                split_deadline=$SECONDS
                 break
             fi
-            slices[k]+="$line"$'\n'
-        done <<< "$info_output"
-        [[ "$split_ok" == true && $((k + 1)) -eq $n ]] || continue
-        k=0
-        while [[ $k -lt $n ]]; do
-            printf '%s' "${slices[$k]}" > "$_MOLE_BREW_BATCH_INFO_DIR/ok/${chunk[$k]}" || return 1
-            k=$((k + 1))
+            [[ $info_rc -eq 0 ]] || continue
+            store_rc=0
+            _mole_brew_store_info_chunk "$info_output" "${part[@]}" || store_rc=$?
+            [[ $store_rc -ne 1 ]] || return 1
         done
     done
     return 0
