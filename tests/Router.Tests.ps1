@@ -15,6 +15,13 @@ BeforeAll {
         . ([scriptblock]::Create($definition.Extent.Text))
         Set-Item -Path "function:script:$name" -Value (Get-Item "function:$name").ScriptBlock
     }
+    $uninstallAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:WindowsDir "bin\uninstall.ps1"), [ref]$null, [ref]$null)
+    $fpDef = $uninstallAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq "Get-UninstallInventoryFingerprint"
+        }, $true)
+    . ([scriptblock]::Create($fpDef.Extent.Text))
+    Set-Item -Path "function:script:Get-UninstallInventoryFingerprint" -Value (Get-Item "function:Get-UninstallInventoryFingerprint").ScriptBlock
     function Write-MoleError { param($Message) }
     function Get-MoleDebugHeader { param($CommandLine) "header: $CommandLine" }
     function Start-MoleDebugSession { param($Header) $script:DebugSessionCalls += "start:$($Header -join '|')" }
@@ -425,7 +432,11 @@ Describe "Machine-readable output through installed launcher call shapes" {
             [ordered]@{ Name = "Cached Tool"; Publisher = "Contoso"; Version = "3.0"; SizeKB = 1024; SizeHuman = "1.0MB"; SizeChecked = $true
                 InstallLocation = "C:\Tools\Cached"; RegistryKey = "HKLM-test\cached"; PackageFullName = $null; Source = "Registry" }
         )
-        [System.IO.File]::WriteAllText((Join-Path $cacheDir "app_scan_cache_v7.json"), (ConvertTo-Json -InputObject $cache -Depth 3))
+        $cachePayload = [ordered]@{
+            Fingerprint = Get-UninstallInventoryFingerprint
+            Apps        = $cache
+        }
+        [System.IO.File]::WriteAllText((Join-Path $cacheDir "app_scan_cache_v8.json"), (ConvertTo-Json -InputObject $cachePayload -Depth 4))
         $saved = $env:USERPROFILE
         try {
             $env:USERPROFILE = $profile
@@ -457,8 +468,12 @@ Describe "Machine-readable output through installed launcher call shapes" {
             [ordered]@{ Name = "Cached Tool"; Publisher = "Contoso"; Version = "3.0"; SizeKB = 1024; SizeHuman = "1.0MB"; SizeChecked = $true
                 InstallLocation = "C:\Tools\Cached"; RegistryKey = "HKLM-test\cached"; PackageFullName = $null; Source = "Registry" }
         )
-        $cacheFile = Join-Path $cacheDir "app_scan_cache_v7.json"
-        [System.IO.File]::WriteAllText($cacheFile, (ConvertTo-Json -InputObject $cache -Depth 3))
+        $cacheFile = Join-Path $cacheDir "app_scan_cache_v8.json"
+        $cachePayload = [ordered]@{
+            Fingerprint = Get-UninstallInventoryFingerprint
+            Apps        = $cache
+        }
+        [System.IO.File]::WriteAllText($cacheFile, (ConvertTo-Json -InputObject $cachePayload -Depth 4))
         $written = (Get-Item -LiteralPath $cacheFile).LastWriteTimeUtc
         $saved = $env:USERPROFILE
         try {

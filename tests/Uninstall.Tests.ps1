@@ -851,10 +851,25 @@ Describe "Scanning installed apps" {
     ) {
         param($Hours, $Expected)
         New-Item -ItemType Directory -Path $script:CacheDir -Force | Out-Null
-        @([pscustomobject]@{Name='Cached app';Source='Registry'}) |
-            ConvertTo-Json | Set-Content -LiteralPath $script:AppCacheFile -Encoding UTF8
+        Mock Get-UninstallInventoryFingerprint { 'fp-fixed' }
+        ([ordered]@{ Fingerprint = 'fp-fixed'; Apps = @([pscustomobject]@{Name='Cached app';Source='Registry'}) }) |
+            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $script:AppCacheFile -Encoding UTF8
         [IO.File]::SetLastWriteTime($script:AppCacheFile, (Get-Date).AddHours($Hours))
         @(Get-InstalledApplications -Quiet).Count | Should -Be $Expected
+    }
+
+    It 'Rescans a fresh inventory cache when the Uninstall registry fingerprint changes' {
+        New-Item -ItemType Directory -Path $script:CacheDir -Force | Out-Null
+        Mock Get-UninstallInventoryFingerprint { 'fp-after-install' }
+        ([ordered]@{ Fingerprint = 'fp-before-install'; Apps = @([pscustomobject]@{Name='Old cached app';Source='Registry'}) }) |
+            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $script:AppCacheFile -Encoding UTF8
+        [IO.File]::SetLastWriteTime($script:AppCacheFile, (Get-Date).AddMinutes(-5))
+        $script:RegistryFixtures = @(
+            [PSCustomObject]@{ PSPath = "HKCU-test\WinMerge_is1"; PSChildName = "WinMerge_is1"; DisplayName = "WinMerge x64"; UninstallString = "C:\x\unins000.exe"; EstimatedSize = 1024 }
+        )
+        $apps = @(Get-InstalledApplications -Quiet)
+        $apps.Count | Should -Be 1
+        $apps[0].Name | Should -BeExactly 'WinMerge x64'
     }
 
     It 'Preserves distinct registered identities when <ProtectedCount> installs contain saves' -TestCases @(@{ProtectedCount=1},@{ProtectedCount=2}) {
