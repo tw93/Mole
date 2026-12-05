@@ -669,6 +669,44 @@ EOF
     rm -rf "$test_home"
 }
 
+@test "clean_user_essentials keeps Docker's Secrets Engine socket folder" {
+    # Docker Desktop's Secrets Engine listens on engine.sock in this folder,
+    # and its clients find it by that path. Bind a real Unix socket there
+    # and drive the real safe_clean_guarded path so should_protect_path
+    # decides the batch.
+    local test_home="$HOME/docker-secrets-home"
+    local caches="$test_home/Library/Caches"
+    local engine_dir="$caches/docker-secrets-engine"
+    local engine_sock="$engine_dir/engine.sock"
+    mkdir -p "$engine_dir" "$caches/ordinary-app"
+    # Bind by relative name: the test HOME is longer than sun_path allows.
+    (cd "$engine_dir" && python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("engine.sock")')
+    [ -S "$engine_sock" ]
+    printf 'junk\n' > "$caches/ordinary-app/junk"
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" \
+        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=false
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+clean_rc=0
+clean_user_essentials || clean_rc=$?
+printf 'CLEAN_RC=%s\n' "$clean_rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    # The ordinary cache is the positive control: the sweep really ran.
+    [ ! -e "$caches/ordinary-app" ] || { echo "$output"; return 1; }
+    [ -S "$engine_sock" ] || { echo "$output"; return 1; }
+    rm -rf "$test_home"
+}
+
 @test "clean_user_essentials preserves nested and physical Deno roots" {
     local nested_home="$HOME/deno-nested-home"
     local linked_home="$HOME/deno-linked-home"
