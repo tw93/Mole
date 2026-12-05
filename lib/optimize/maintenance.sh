@@ -44,27 +44,34 @@ _repair_preference_plists_in_dir() {
     fi
     find_args+=("-name" "*.plist" "-type" "f")
 
+    # Preferences dirs can hold hundreds of thousands of plists (leaky test
+    # suites write one per run; 515k on one Mac took 314s just to list and
+    # filter), so the HINT_SCAN budget covers collection as well as linting.
+    # Without it the scan looked hung before the first lint batch started.
+    # Returns 1 when it stopped early so callers can report partial results.
+    local deadline=$((SECONDS + ${MOLE_TIMEOUT_HINT_SCAN_SEC:-15}))
+    local partial=0
     local -a candidates=()
     local plist_file=""
     while IFS= read -r plist_file; do
+        if [[ $SECONDS -ge $deadline ]]; then
+            partial=1
+            break
+        fi
         [[ -f "$plist_file" ]] || continue
         _preference_plist_is_protected "$plist_file" "$protect_loginwindow" && continue
         candidates+=("$plist_file")
     done < <(command find "${find_args[@]}" 2> /dev/null || true)
 
-    # Preferences dirs can hold tens of thousands of plists (leaky test
-    # suites write one per run), so lint in large batches: plutil exits
-    # non-zero only when a file in the batch fails, and only failing
-    # batches pay a per-file fallback pass. Protection checks run on
-    # broken files only, right before removal. The HINT_SCAN budget keeps
-    # a pathological tree from making the scan appear hung; returns 1
-    # when it stopped early so callers can report partial results.
+    # A collection that hit the budget leaves the deadline already passed, so
+    # the loop below lints and removes nothing from that partial list.
+    # Lint in large batches: plutil exits non-zero only when a file in the
+    # batch fails, and only failing batches pay a per-file fallback pass.
+    # Protection checks run on broken files only, right before removal.
     local broken_count=0
     local total=${#candidates[@]}
     local batch_size=512
     local start=0
-    local deadline=$((SECONDS + ${MOLE_TIMEOUT_HINT_SCAN_SEC:-15}))
-    local partial=0
 
     while [[ $start -lt $total ]]; do
         if [[ $SECONDS -ge $deadline ]]; then

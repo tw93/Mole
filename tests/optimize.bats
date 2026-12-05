@@ -503,6 +503,41 @@ EOF
 	[[ "$output" != *"All preference files valid"* ]] || return 1
 }
 
+@test "fix_broken_preferences budget covers candidate collection" {
+	local test_home="$HOME/fixprefs-collect-budget"
+	local shim_dir="$HOME/fixprefs-collect-bin"
+	mkdir -p "$test_home/Library/Preferences" "$shim_dir"
+	touch "$test_home/Library/Preferences/com.example.first.plist" \
+		"$test_home/Library/Preferences/com.example.second.plist"
+	# A Preferences dir with 515k plists took 314s to list before the first
+	# lint batch, and the budget was only checked between batches.
+	cat > "$shim_dir/find" <<'SHIM'
+#!/bin/bash
+printf '%s\n' "$HOME/Library/Preferences/com.example.first.plist"
+sleep 3
+printf '%s\n' "$HOME/Library/Preferences/com.example.second.plist"
+SHIM
+	chmod +x "$shim_dir/find"
+
+	run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" PATH="$shim_dir:$PATH" \
+		MOLE_TIMEOUT_HINT_SCAN_SEC=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/maintenance.sh"
+source "$PROJECT_ROOT/lib/optimize/tasks.sh"
+
+_mole_plutil_lint() { echo "UNEXPECTED_LINT"; return 1; }
+safe_remove() { echo "UNEXPECTED_REMOVE:$1"; }
+
+execute_optimization fix_broken_configs
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"Preference scan hit its time budget"* ]] || { echo "$output"; return 1; }
+	[[ "$output" != *"UNEXPECTED_LINT"* ]] || { echo "$output"; return 1; }
+	[[ "$output" != *"UNEXPECTED_REMOVE"* ]]
+}
+
 @test "opt_cache_refresh reuses measured cache sizes for deletion" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
