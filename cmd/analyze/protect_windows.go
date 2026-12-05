@@ -63,6 +63,19 @@ func isProtectedPath(path string) bool {
 	// \\?\Volume{GUID}\ spellings of the same location are protected alike.
 	rel := volumeRelativePath(absPath)
 
+	// Alternate Data Streams (':' outside the volume prefix) are refused.
+	if strings.Contains(rel, ":") {
+		return true
+	}
+
+	// Win32 strips trailing dots and spaces from path components; normalize
+	// them so aliases such as C:\Users\Default. or C:\Users\Alice\Desktop.
+	// cannot bypass protection checks.
+	rel, normAbsPath, ok := normalizeProtectedPath(absPath, rel)
+	if !ok {
+		return true
+	}
+
 	// The volume root itself.
 	if rel == `\` {
 		return true
@@ -78,7 +91,7 @@ func isProtectedPath(path string) bool {
 	// One entry at a volume's root: a paging file on any volume, and anything at
 	// all on the system drive's first level, which holds nothing of the user's.
 	if rest := rel[1:]; !strings.Contains(rest, `\`) {
-		if slices.Contains(volumeRootFiles, rest) || onSystemDrive(absPath) {
+		if slices.Contains(volumeRootFiles, rest) || onSystemDrive(normAbsPath) {
 			return true
 		}
 	}
@@ -92,22 +105,56 @@ func isProtectedPath(path string) bool {
 	}
 
 	for _, name := range protectedTreeEnvVars {
-		if isAtOrBelow(absPath, os.Getenv(name)) {
+		if isAtOrBelow(normAbsPath, os.Getenv(name)) {
 			return true
 		}
 	}
 
 	// The profile root, wherever it lives, and Docker Desktop's live state.
 	for _, home := range []string{os.Getenv("USERPROFILE"), userHomeDir()} {
-		if home != "" && strings.EqualFold(strings.TrimRight(absPath, `\`), strings.TrimRight(filepath.Clean(home), `\`)) {
+		if home != "" && strings.EqualFold(strings.TrimRight(normAbsPath, `\`), strings.TrimRight(filepath.Clean(home), `\`)) {
 			return true
 		}
 	}
-	if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" && isAtOrBelow(absPath, filepath.Join(localAppData, "Docker")) {
+	if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" && isAtOrBelow(normAbsPath, filepath.Join(localAppData, "Docker")) {
 		return true
 	}
 
-	return isUserHead(absPath)
+	return isUserHead(normAbsPath)
+}
+
+// normalizeProtectedPath strips Win32 trailing dots and spaces from each
+// component of rel and rebuilds a canonical drive/UNC absolute path so
+// extended prefixes (\\?\C:\...) and trailing-dot aliases match isUserHead
+// and isAtOrBelow. A component made solely of dots/spaces fails closed.
+func normalizeProtectedPath(absPath, rel string) (normRel, normAbs string, ok bool) {
+	p := absPath
+	for _, prefix := range []string{`\\?\unc\`, `\\.\unc\`, `\??\unc\`} {
+		if strings.HasPrefix(p, prefix) {
+			p = `\\` + p[len(prefix):]
+			break
+		}
+	}
+	for _, prefix := range []string{`\\?\`, `\\.\`, `\??\`} {
+		if rest, cut := strings.CutPrefix(p, prefix); cut && len(rest) >= 2 && rest[1] == ':' {
+			p = rest
+			break
+		}
+	}
+	vol := filepath.VolumeName(p)
+	if rel == `\` {
+		return rel, vol + `\`, true
+	}
+	parts := strings.Split(rel[1:], `\`)
+	for i, seg := range parts {
+		trimmed := strings.TrimRight(seg, ". ")
+		if trimmed == "" {
+			return "", "", false
+		}
+		parts[i] = trimmed
+	}
+	normRel = `\` + strings.Join(parts, `\`)
+	return normRel, vol + normRel, true
 }
 
 // profileFolders are the folders Windows creates in a profile.

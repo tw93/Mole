@@ -101,7 +101,7 @@ function Start-MoleUpdateCheck {
         # A short-lived hidden worker survives a quick menu exit; the foreground
         # never waits for networking. Every argument is a quoted literal.
         $module = Join-Path $RootDir 'lib\core\update_check.ps1'
-        $quoted = @($module, $path, $key, $Method) | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }
+        $quoted = @($module, $path, $key, $Method) | ForEach-Object { "'" + [regex]::Replace($_, "['\u2018\u2019\u201A\u201B]", '$&$&') + "'" }
         $command = "`$ErrorActionPreference='Stop'; `$ProgressPreference='SilentlyContinue'; . $($quoted[0]); Invoke-MoleUpdateLookup -Path $($quoted[1]) -Key $($quoted[2]) -Method $($quoted[3])"
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
         $start = New-Object Diagnostics.ProcessStartInfo

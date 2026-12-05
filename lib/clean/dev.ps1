@@ -31,7 +31,7 @@ function Invoke-MoleOwnerProcess {
     $Outcome.Reason = ""
     $command = Get-Command $Name -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $command) { $Outcome.Reason = "$Name not found"; return $null }
-    $quote = { param($value) "'" + $value.Replace("'", "''") + "'" }
+    $quote = { param($value) "'" + [regex]::Replace($value, "['\u2018\u2019\u201A\u201B]", '$&$&') + "'" }
     $words = @(& $quote $command.Source) + @($Arguments | ForEach-Object { & $quote $_ })
     $code = '$ErrorActionPreference = ''Stop''; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; & ' + ($words -join ' ') + '; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }'
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))

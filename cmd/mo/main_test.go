@@ -99,3 +99,35 @@ func TestPowerShellHelperProcess(t *testing.T) {
 	}
 	os.Exit(code)
 }
+
+func FuzzCommandLineQuoting(f *testing.F) {
+	f.Add(`C:\Program Files\Mole\mole.ps1`, "clean")
+	f.Add("C:\\Users\\John O\u2019Brien\\mole.ps1", "it's \u2018quoted\u201a\u201b")
+	f.Add("''", "$(rm -rf /); $env:PATH")
+	f.Add("", "")
+
+	f.Fuzz(func(t *testing.T, script, arg string) {
+		got := commandLine(script, []string{arg})
+		if !strings.HasPrefix(got, "& '") || !strings.HasSuffix(got, "'; exit $LASTEXITCODE") {
+			t.Fatalf("commandLine(%q, %q) = %q has malformed envelope", script, arg, got)
+		}
+		// Inside quote(value), every PowerShell single-quote rune must appear in
+		// doubled pairs only (strip outer '' and verify no odd run remains).
+		for _, v := range []string{script, arg} {
+			q := quote(v)
+			if len(q) < 2 || q[0] != '\'' || q[len(q)-1] != '\'' {
+				t.Fatalf("quote(%q) = %q missing outer quotes", v, q)
+			}
+			inner := []rune(q[1 : len(q)-1])
+			for i := 0; i < len(inner); i++ {
+				r := inner[i]
+				if r == '\'' || (r >= 0x2018 && r <= 0x201b) {
+					if i+1 >= len(inner) || inner[i+1] != r {
+						t.Fatalf("quote(%q) = %q has undoubled quote rune %U at %d", v, q, r, i)
+					}
+					i++
+				}
+			}
+		}
+	})
+}

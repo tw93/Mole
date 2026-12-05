@@ -478,3 +478,95 @@ func TestTruncateMiddleNeverExceedsTheColumnBudget(t *testing.T) {
 		}
 	}
 }
+
+func FuzzTruncateMiddle(f *testing.F) {
+	f.Add("hello-world-long-filename.tar.gz", 12)
+	f.Add("🇯🇵🇯🇵🇯🇵🇯🇵🇯🇵🇯🇵🇯🇵🇯🇵", 11)
+	f.Add("资料备份资料备份资料备份", 10)
+	f.Add("Cafe\u0301👨‍👩‍👧‍👦abc", 5)
+	f.Add("\x1b[31mcolored\x1b[0m-name", 10)
+	f.Add("00\xe500\xe600000\xbb\xbd000000000", 14)
+	f.Add("", 0)
+	f.Add("x", -5)
+
+	f.Fuzz(func(t *testing.T, s string, maxWidth int) {
+		if maxWidth > 200 {
+			maxWidth = 200
+		}
+		if maxWidth < -10 {
+			maxWidth = -10
+		}
+		got := truncateMiddle(s, maxWidth)
+		wantMax := max(0, maxWidth)
+		if w := displayWidth(got); w > wantMax {
+			t.Errorf("truncateMiddle(%q, %d) = %q width %d > %d", s, maxWidth, got, w, wantMax)
+		}
+	})
+}
+
+func FuzzFormatNumber(f *testing.F) {
+	for _, seed := range []int64{math.MinInt64, -1, 0, 999, 1000, 999949, 999950, 1000000, math.MaxInt64} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, n int64) {
+		got := formatNumber(n)
+		if got == "" {
+			t.Fatalf("formatNumber(%d) returned empty string", n)
+		}
+		if got == "1000.0k" {
+			t.Fatalf("formatNumber(%d) = %q failed to step up to M", n, got)
+		}
+	})
+}
+
+func FuzzHumanizeBytes(f *testing.F) {
+	for _, seed := range []int64{
+		math.MinInt64, -1, 0, 1, 1023, 1024, (1 << 20) - 1, 1 << 20,
+		(1 << 30) - 1, 1 << 30, (1 << 40) - 1, math.MaxInt64,
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, size int64) {
+		got := humanizeBytes(size)
+		if got == "" {
+			t.Fatalf("humanizeBytes(%d) returned empty string", size)
+		}
+		if size < 0 && got != "0 B" {
+			t.Fatalf("humanizeBytes(%d) = %q, want 0 B", size, got)
+		}
+		if strings.HasPrefix(got, "1024.0 ") {
+			t.Fatalf("humanizeBytes(%d) = %q failed to step up unit", size, got)
+		}
+	})
+}
+
+func FuzzColoredProgressBar(f *testing.F) {
+	f.Add(int64(0), int64(100), 0.0, 24)
+	f.Add(int64(1), int64(math.MaxInt64), 0.0001, 24)
+	f.Add(int64(math.MaxInt64), int64(math.MaxInt64), 100.0, 24)
+	f.Add(int64(math.MaxInt64), int64(1), 500.0, 24)
+	f.Add(int64(-10), int64(100), -5.0, 10)
+	f.Add(int64(50), int64(100), math.NaN(), 10)
+	f.Add(int64(50), int64(100), math.Inf(1), 10)
+	f.Add(int64(50), int64(100), 50.0, 0)
+	f.Add(int64(50), int64(100), 50.0, -5)
+
+	f.Fuzz(func(t *testing.T, value, maxValue int64, percent float64, width int) {
+		if width > 200 {
+			width = 200
+		}
+		if width < -10 {
+			width = -10
+		}
+		got := coloredProgressBar(value, maxValue, percent, width)
+		if width <= 0 {
+			if got != "" {
+				t.Fatalf("coloredProgressBar(..., width=%d) = %q, want empty", width, got)
+			}
+			return
+		}
+		if w := displayWidth(got); w != width {
+			t.Fatalf("coloredProgressBar(%d, %d, %v, %d) displayWidth=%d, want %d", value, maxValue, percent, width, w, width)
+		}
+	})
+}

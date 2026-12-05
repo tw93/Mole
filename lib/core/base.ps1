@@ -264,8 +264,13 @@ $script:CleanProtectedPathSegments = @(
     ".claude\projects"
     ".claude\file-history"
     ".claude\history.jsonl"
+    ".claude\plans"
+    ".claude\tasks"
+    ".claude\plugins"
+    ".claude\skills"
     ".codex\sessions"
     ".codex\archived_sessions"
+    ".codex\auth.json"
     ".codex\history.jsonl"
 )
 
@@ -559,6 +564,67 @@ function Test-MoleProtectedPathForm {
     return $false
 }
 
+function Convert-MoleProtectionPathForm {
+    param([string]$Path)
+
+    $p = $Path
+    if ($p.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase) -or
+        $p.StartsWith('\\.\UNC\', [StringComparison]::OrdinalIgnoreCase) -or
+        $p.StartsWith('\??\UNC\', [StringComparison]::OrdinalIgnoreCase)) {
+        $p = '\\' + $p.Substring(8)
+    }
+    elseif ($p.StartsWith('\\?\', [StringComparison]::OrdinalIgnoreCase) -or
+        $p.StartsWith('\\.\', [StringComparison]::OrdinalIgnoreCase) -or
+        $p.StartsWith('\??\', [StringComparison]::OrdinalIgnoreCase)) {
+        $p = $p.Substring(4)
+    }
+    elseif ($p -in @('\\?', '\\.', '\??')) {
+        return ''
+    }
+    return $p.TrimEnd('\')
+}
+
+function Test-MoleHasUnsafePathAlias {
+    param([string]$NormalizedPath)
+
+    if ($NormalizedPath.StartsWith('GLOBALROOT', [StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
+    # Alternate Data Streams (':' outside the drive letter prefix) are never
+    # legitimate cleanup targets and can mask a protected leaf name on pwsh 7.
+    $afterDrive = if ($NormalizedPath.Length -ge 2 -and $NormalizedPath[1] -eq ':') {
+        $NormalizedPath.Substring(2)
+    }
+    else {
+        $NormalizedPath
+    }
+    if ($afterDrive.IndexOf(':') -ge 0) {
+        return $true
+    }
+    return $false
+}
+
+function Get-MoleTrimmedSegmentPath {
+    param([string]$NormalizedPath)
+
+    if (-not ($NormalizedPath.Contains('.\') -or $NormalizedPath.Contains(' \') -or
+            $NormalizedPath.EndsWith('.') -or $NormalizedPath.EndsWith(' '))) {
+        return $NormalizedPath
+    }
+    $parts = $NormalizedPath.Split('\')
+    for ($i = 0; $i -lt $parts.Length; $i++) {
+        $seg = $parts[$i]
+        if ([string]::IsNullOrEmpty($seg)) { continue }
+        if ($i -eq 0 -and $seg.Length -eq 2 -and $seg[1] -eq ':') { continue }
+        $trimmed = $seg.TrimEnd('.', ' ')
+        if ($trimmed.Length -eq 0) {
+            return $null
+        }
+        $parts[$i] = $trimmed
+    }
+    return ($parts -join '\')
+}
+
 function Test-ProtectedPath {
     <#
     .SYNOPSIS
@@ -572,14 +638,26 @@ function Test-ProtectedPath {
 
     try {
         $fullPath = [System.IO.Path]::GetFullPath($Path)
-        $normalizedPath = $fullPath.TrimEnd('\')
+        $normalizedPath = Convert-MoleProtectionPathForm -Path $fullPath
     }
     catch {
         return $true
     }
 
-    # The typed spelling first, including protected prefixes and segments.
+    if ([string]::IsNullOrWhiteSpace($normalizedPath) -or (Test-MoleHasUnsafePathAlias -NormalizedPath $normalizedPath)) {
+        return $true
+    }
+
+    # The typed spelling first, including protected prefixes, segments, and
+    # Win32 trailing-dot/space component aliases.
     if (Test-MoleProtectedPathForm -NormalizedPath $normalizedPath) {
+        return $true
+    }
+    $trimmedPath = Get-MoleTrimmedSegmentPath -NormalizedPath $normalizedPath
+    if ($null -eq $trimmedPath) {
+        return $true
+    }
+    if ($trimmedPath -ne $normalizedPath -and (Test-MoleProtectedPathForm -NormalizedPath $trimmedPath)) {
         return $true
     }
 
@@ -597,7 +675,10 @@ function Test-ProtectedPath {
         # A path that exists but cannot be resolved could name any target.
         return $true
     }
-    $resolvedPath = $alias.Path.TrimEnd('\')
+    $resolvedPath = Convert-MoleProtectionPathForm -Path $alias.Path
+    if ([string]::IsNullOrWhiteSpace($resolvedPath) -or (Test-MoleHasUnsafePathAlias -NormalizedPath $resolvedPath)) {
+        return $true
+    }
     if ($resolvedPath -eq $normalizedPath) {
         return $false
     }
