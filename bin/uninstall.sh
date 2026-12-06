@@ -1774,8 +1774,12 @@ cleanup() {
         wait "$sudo_keepalive_pid" 2> /dev/null || true
         sudo_keepalive_pid=""
     fi
-    # Log session end
-    log_operation_session_end "uninstall" "${files_cleaned:-0}" "${total_size_cleaned:-0}"
+    # main opens the session only after its flags are parsed, so --help,
+    # --list and a rejected flag reach this EXIT cleanup without one; an end
+    # marker then showed up in mo history as an uninstall run.
+    if [[ "${_MOLE_OPLOG_RUN_COMMAND:-}" == "uninstall" ]]; then
+        log_operation_session_end "uninstall" "${files_cleaned:-0}" "${total_size_cleaned:-0}"
+    fi
     cleanup_temp_files
     show_cursor
     exit "$exit_code"
