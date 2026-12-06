@@ -474,19 +474,16 @@ func scanLiveTarget(ctx context.Context, target liveScanTarget, largeFileChan ch
 			}
 		}
 	case liveScanTargetFoldedDirectory:
-		size, err := getDirectorySizeFromDuWithLimiter(ctx, target.path, limiter)
+		size, shared, err := measureFoldedDirWithLimiter(ctx, target.path, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
 		if ctx.Err() != nil {
 			return scanResult{}, ctx.Err()
 		}
-		if size <= 0 && err != nil {
-			size, err = calculateDirSizeFastWithLimiter(ctx, target.path, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
-		} else {
-			atomic.AddInt64(bytesScanned, size)
-		}
-		if ctx.Err() != nil {
-			return scanResult{}, ctx.Err()
-		}
-		return scanResult{TotalSize: size, State: measurementState(size, err), transientFailure: isTransientFailure(err)}, nil
+		return scanResult{
+			TotalSize:        size,
+			State:            measurementState(size, err),
+			hasSharedFiles:   shared,
+			transientFailure: isTransientFailure(err),
+		}, nil
 	}
 
 	if err := ctx.Err(); err != nil {

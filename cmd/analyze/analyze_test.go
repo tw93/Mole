@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -118,6 +119,20 @@ func installBlockingDuProbe(t *testing.T) string {
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	useDuStub(t, duStub)
 	t.Setenv("MOLE_TEST_DU_STARTED", started)
+	return started
+}
+
+func installBlockingFoldedDirProbe(t *testing.T) string {
+	t.Helper()
+
+	started := filepath.Join(t.TempDir(), "folded-started")
+	previous := foldedDirSizeFn
+	foldedDirSizeFn = func(ctx context.Context, root string, limiter *scanLimiter, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value) (int64, bool, error) {
+		_ = os.WriteFile(started, []byte("started"), 0o644)
+		<-ctx.Done()
+		return 0, false, ctx.Err()
+	}
+	t.Cleanup(func() { foldedDirSizeFn = previous })
 	return started
 }
 
@@ -2112,7 +2127,7 @@ func TestLiveScanInitialListingShowsImmediateChildren(t *testing.T) {
 func TestLiveFoldedScanWaitsForDuPermit(t *testing.T) {
 	for _, cancelWaiting := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cancel_waiting_%t", cancelWaiting), func(t *testing.T) {
-			started := installBlockingDuProbe(t)
+			started := installBlockingFoldedDirProbe(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			limiter := newScanLimiter(1)
@@ -2157,7 +2172,7 @@ func TestLiveScanCancellationStopsFoldedDirectoryProbe(t *testing.T) {
 		t.Fatalf("create folded directory: %v", err)
 	}
 
-	started := installBlockingDuProbe(t)
+	started := installBlockingFoldedDirProbe(t)
 
 	ctx, cancelContext := context.WithCancel(context.Background())
 	publication := newScanPublication(ctx, cancelContext)
@@ -2203,7 +2218,7 @@ func TestLiveScanCancellationStopsNestedFoldedDirectoryProbe(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(target, ".git"), 0o755); err != nil {
 		t.Fatalf("create nested folded directory: %v", err)
 	}
-	started := installBlockingDuProbe(t)
+	started := installBlockingFoldedDirProbe(t)
 
 	ctx, cancelContext := context.WithCancel(context.Background())
 	publication := newScanPublication(ctx, cancelContext)
@@ -2323,7 +2338,7 @@ func TestCanceledLiveScanPublishesNoResultsOrCache(t *testing.T) {
 			t.Fatalf("write cacheable file: %v", err)
 		}
 	}
-	started := installBlockingDuProbe(t)
+	started := installBlockingFoldedDirProbe(t)
 
 	m := newModel(root, false)
 	start, ok := m.scanFreshCmd(root)().(liveScanStartMsg)
@@ -4279,17 +4294,22 @@ func TestDeniedFolderPartialIsServedFromDiskCacheOnRevisit(t *testing.T) {
 }
 
 func TestTransientPartialIsNotCachedAndDenialOnlyPartialIs(t *testing.T) {
+	var mixedFailures scanFailures
+	mixedFailures.record(os.ErrPermission)
+	mixedFailures.record(syscall.EDEADLK)
+
 	for _, tc := range []struct {
 		name      string
 		stderr    string
+		walkerErr error
 		transient bool
 	}{
-		{name: "permission denied", stderr: "du: /x/locked: Permission denied"},
-		{name: "operation not permitted", stderr: "du: /x/Mail: Operation not permitted"},
-		{name: "io error", stderr: "du: /x/disk: Input/output error", transient: true},
-		{name: "dataless directory", stderr: "du: /x/placeholder: Resource deadlock avoided", transient: true},
-		{name: "mixed failures", stderr: "du: /x/locked: Permission denied\ndu: /x/placeholder: Resource deadlock avoided", transient: true},
-		{name: "no diagnostic", transient: true},
+		{name: "permission denied", stderr: "du: /x/locked: Permission denied", walkerErr: os.ErrPermission},
+		{name: "operation not permitted", stderr: "du: /x/Mail: Operation not permitted", walkerErr: syscall.EPERM},
+		{name: "io error", stderr: "du: /x/disk: Input/output error", walkerErr: syscall.EIO, transient: true},
+		{name: "dataless directory", stderr: "du: /x/placeholder: Resource deadlock avoided", walkerErr: syscall.EDEADLK, transient: true},
+		{name: "mixed failures", stderr: "du: /x/locked: Permission denied\ndu: /x/placeholder: Resource deadlock avoided", walkerErr: mixedFailures.err(), transient: true},
+		{name: "no diagnostic", walkerErr: errors.New("unknown failure"), transient: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -4305,6 +4325,12 @@ func TestTransientPartialIsNotCachedAndDenialOnlyPartialIs(t *testing.T) {
 			t.Setenv("PATH", stubDir)
 			useDuStub(t, filepath.Join(stubDir, "du"))
 
+			previous := foldedDirSizeFn
+			foldedDirSizeFn = func(context.Context, string, *scanLimiter, *int64, *int64, *int64, *atomic.Value) (int64, bool, error) {
+				return 8192, false, tc.walkerErr
+			}
+			t.Cleanup(func() { foldedDirSizeFn = previous })
+
 			var files, dirs, bytes int64
 			current := &atomic.Value{}
 			current.Store("")
@@ -4313,7 +4339,7 @@ func TestTransientPartialIsNotCachedAndDenialOnlyPartialIs(t *testing.T) {
 				t.Fatal(err)
 			}
 			if result.State != scanPartial || result.TotalSize != 8192 {
-				t.Fatalf("partial du result lost: state=%s size=%d", result.State, result.TotalSize)
+				t.Fatalf("partial folded walk result lost: state=%s size=%d", result.State, result.TotalSize)
 			}
 			if err := saveCacheToDisk(root, result); err != nil {
 				t.Fatal(err)
