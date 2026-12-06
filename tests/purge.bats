@@ -3929,6 +3929,25 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "purge keeps an untracked source project that is named like an artifact" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+root=$(mktemp -d "$HOME/source-named-build.XXXXXX")
+mkdir -p "$root/team/build/src" "$root/app/build/classes"
+printf '[package]\nname = "build"\n' > "$root/team/build/Cargo.toml"
+printf 'fn main() {}\n' > "$root/team/build/src/main.rs"
+printf 'plugins {}\n' > "$root/app/build.gradle"
+printf fixture > "$root/app/build/classes/Main.class"
+mkdir -p "$root/linked/build"
+ln -s "$root/missing/go.mod" "$root/linked/build/go.mod"
+is_protected_purge_artifact "$root/team/build" || exit 11
+if is_protected_purge_artifact "$root/app/build"; then exit 12; fi
+is_protected_purge_artifact "$root/linked/build" || exit 13
+EOF
+    [ "$status" -eq 0 ]
+}
+
 @test "purge protects artifacts when Git inspection fails" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'EOF'
 set -euo pipefail
