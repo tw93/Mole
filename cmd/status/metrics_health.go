@@ -225,6 +225,19 @@ func diskIsCritical(disk DiskStatus) bool {
 	return free < diskCriticalFreeBytes
 }
 
+// batteryReportsService reports whether the condition macOS gives for the
+// battery asks for service: the IOKit condition values
+// ("Check Battery", "Permanent Battery Failure" in IOPSKeys.h) and the
+// wording macOS shows users ("Service Recommended", "Replace Soon", ...).
+func batteryReportsService(health string) bool {
+	switch strings.ToLower(strings.TrimSpace(health)) {
+	case "check battery", "permanent battery failure", "service recommended",
+		"service battery", "replace soon", "replace now":
+		return true
+	}
+	return false
+}
+
 // batteryHealthLabel returns a human-readable health label and severity based on cycle count and capacity.
 // Severity is "ok", "warn", "danger", or "unknown" (no label).
 func batteryHealthLabel(cycles int, capacity int) (string, string) {

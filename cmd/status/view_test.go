@@ -1227,6 +1227,38 @@ func TestStatusDiagnosisLineFallsBackToAllClear(t *testing.T) {
 	}
 }
 
+func TestBatteryServiceConditionOutranksHealthyCapacity(t *testing.T) {
+	// An IOKit service condition (IOPSKeys.h) and the wording macOS shows users.
+	for _, condition := range []string{"Check Battery", "Service Recommended"} {
+		battery := BatteryStatus{Percent: 50, Capacity: 89, CycleCount: 175, Health: condition, Status: "Discharging"}
+		card := renderBatteryCard([]BatteryStatus{battery}, ThermalStatus{}, true)
+		rendered := strings.Join(card.lines, "\n")
+		if !strings.Contains(rendered, condition) || strings.Contains(rendered, "Healthy") {
+			t.Fatalf("battery card hid the macOS service condition %q: %q", condition, rendered)
+		}
+
+		m := MetricsSnapshot{
+			CPU:            CPUStatus{Usage: 10},
+			Memory:         MemoryStatus{UsedPercent: 20, Pressure: "normal"},
+			Batteries:      []BatteryStatus{battery},
+			HealthScoreMsg: "Excellent",
+		}
+		if got := statusDiagnosisLine(m); got != "Battery condition: "+condition {
+			t.Fatalf("statusDiagnosisLine() = %q, want the macOS service condition %q", got, condition)
+		}
+	}
+
+	battery := BatteryStatus{Percent: 50, Capacity: 89, CycleCount: 175, Status: "Discharging"}
+
+	for _, condition := range []string{"Good", "Normal"} {
+		battery.Health = condition
+		card := renderBatteryCard([]BatteryStatus{battery}, ThermalStatus{}, true)
+		if rendered := strings.Join(card.lines, "\n"); !strings.Contains(rendered, "Healthy") {
+			t.Fatalf("%q condition lost the capacity label: %q", condition, rendered)
+		}
+	}
+}
+
 func TestRenderProcessCardAddsInlineMemoryWithoutExtraRows(t *testing.T) {
 	card := renderProcessCard([]ProcessInfo{
 		{Name: "Chrome", CPU: 12, Memory: 22, MemoryBytes: 2 * 1024 * 1024 * 1024},
