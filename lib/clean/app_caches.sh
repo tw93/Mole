@@ -2282,7 +2282,6 @@ clean_shell_utils() {
     safe_clean ~/.zcompdump* "Zsh completion cache"
     safe_clean ~/.lesshst "less history"
     safe_clean ~/.viminfo.tmp "Vim temporary files"
-    safe_clean ~/.wget-hsts "wget HSTS cache"
     safe_clean ~/.cacher/logs/* "Cacher logs"
     safe_clean ~/.kite/logs/* "Kite logs"
     safe_clean ~/Library/Caches/dev.warp.Warp-Stable/* "Warp cache"

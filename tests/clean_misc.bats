@@ -653,15 +653,16 @@ EOF
     [[ "$output" == *"WakaTime cache"* ]]
 }
 
-@test "clean_shell_utils calls expected caches" {
+@test "clean_shell_utils calls expected caches and keeps wget's HSTS database" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
-safe_clean() { echo "$2"; }
+safe_clean() { echo "$*"; }
 clean_shell_utils
 EOF
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"Zsh completion cache"* ]] || return 1
-    [[ "$output" == *"wget HSTS cache"* ]]
+    # ~/.wget-hsts holds the HSTS policies sites sent wget, not cached data.
+    [[ "$output" != *".wget-hsts"* ]]
 }
