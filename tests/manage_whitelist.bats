@@ -181,6 +181,27 @@ SH
     [ "$status" -ne 0 ]
 }
 
+@test "optimize whitelist protects a path written with ~" {
+    local optimize_path="$HOME/.config/mole/whitelist_optimize"
+    mkdir -p "$(dirname "$optimize_path")"
+    # shellcheck disable=SC2088 # The literal ~ is the case under test.
+    printf '%s\n' '~/Library/Preferences/com.example.keep.plist' > "$optimize_path"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/whitelist.sh"
+load_whitelist optimize
+is_path_whitelisted "$HOME/Library/Preferences/com.example.keep.plist" || exit 11
+if is_path_whitelisted "$HOME/Library/Preferences/com.example.other.plist"; then exit 12; fi
+printf 'saved:%s\n' "${CURRENT_WHITELIST_PATTERNS[@]}"
+EOF
+
+    rm -f "$optimize_path"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *'saved:~/Library/Preferences/com.example.keep.plist'* ]]
+}
+
 @test "optimize whitelist ignores and does not resave removed task ids" {
     local optimize_path="$HOME/.config/mole/whitelist_optimize"
     mkdir -p "$(dirname "$optimize_path")"
