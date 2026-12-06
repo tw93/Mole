@@ -4661,6 +4661,82 @@ EOF
     [[ "$output" != *"ROW NuGet plugins cache"* && "$output" != *"SAFE Bazel cache"* ]] || { echo "$output"; return 1; }
 }
 
+@test "clean_arduino_staging_cache clears downloaded archives only while Arduino is not running (#2259)" {
+    run env HOME="$BATS_TEST_TMPDIR/arduino-home" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
+        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/bin/clean.sh"
+load_mole_whitelist "$HOME"
+DRY_RUN=false
+export DRY_RUN
+mole_pgrep_any() { echo "PROBE $*"; return 1; }
+arduino_process_state || true
+arduino="$HOME/Library/Arduino15"
+staging="$arduino/staging"
+seed() {
+    mkdir -p "$staging/packages" "$staging/libraries" \
+        "$arduino/packages/esp32/hardware/esp32/3.0.0" \
+        "$HOME/Documents/Arduino/Blink"
+    printf 'pkg' > "$staging/packages/esp32-3.0.0.tar.gz"
+    printf 'lib' > "$staging/libraries/WiFi-1.2.7.zip"
+    printf 'idx' > "$arduino/package_index.json"
+    printf 'core' > "$arduino/packages/esp32/hardware/esp32/3.0.0/boards.txt"
+    printf 'sketch' > "$HOME/Documents/Arduino/Blink/Blink.ino"
+}
+report() {
+    local p
+    for p in "$staging/packages/esp32-3.0.0.tar.gz" "$staging/libraries/WiFi-1.2.7.zip" \
+        "$staging/packages" "$staging/libraries" \
+        "$arduino/package_index.json" \
+        "$arduino/packages/esp32/hardware/esp32/3.0.0/boards.txt" \
+        "$HOME/Documents/Arduino/Blink/Blink.ino"; do
+        if [[ -e "$p" ]]; then printf ' kept'; else printf ' gone'; fi
+    done
+}
+arduino_process_state() { return "$OWNER_STATE"; }
+for OWNER_STATE in 0 1 2; do
+    seed
+    out=$(clean_arduino_staging_cache 2>&1) || { echo "RC:$OWNER_STATE:$?"; exit 1; }
+    unknown=$(printf '%s\n' "$out" | grep -c 'stopped (process state unknown)' || true)
+    echo "STATE=$OWNER_STATE$(report) UNKNOWN=$unknown"
+done
+# Linked staging, Arduino15, or packages/libraries folders are never followed.
+seed
+mv "$staging" "$HOME/elsewhere-staging"
+ln -s "$HOME/elsewhere-staging" "$staging"
+OWNER_STATE=1
+clean_arduino_staging_cache > /dev/null 2>&1 || { echo "RC:linked-staging:$?"; exit 1; }
+staging="$HOME/elsewhere-staging"
+echo "LINKED_STAGING$(report)"
+rm "$HOME/Library/Arduino15/staging"
+mv "$HOME/elsewhere-staging" "$HOME/Library/Arduino15/staging"
+staging="$HOME/Library/Arduino15/staging"
+seed
+mkdir -p "$HOME/elsewhere-sub"
+for sub in packages libraries; do
+    mv "$staging/$sub" "$HOME/elsewhere-sub/$sub"
+    ln -s "$HOME/elsewhere-sub/$sub" "$staging/$sub"
+done
+clean_arduino_staging_cache > /dev/null 2>&1 || { echo "RC:linked-sub:$?"; exit 1; }
+for sub in packages libraries; do
+    [[ -L "$staging/$sub" ]] || { echo "UNLINKED:$sub"; exit 1; }
+done
+staging="$HOME/elsewhere-sub"
+echo "LINKED_SUB$(report)"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"PROBE -x Arduino IDE -x Arduino -x arduino-cli -f /Arduino( IDE)?[.]app/"* ]] || { echo "$output"; return 1; }
+    # Order: pkg archive, lib archive, staging/packages dir, staging/libraries dir,
+    # package_index.json, installed core, user sketch.
+    [[ "$output" == *"STATE=0 kept kept kept kept kept kept kept UNKNOWN=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"STATE=1 gone gone kept kept kept kept kept UNKNOWN=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"STATE=2 kept kept kept kept kept kept kept UNKNOWN=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"LINKED_STAGING kept kept kept kept kept kept kept"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"LINKED_SUB kept kept kept kept kept kept kept"* ]] || { echo "$output"; return 1; }
+}
+
 @test "clean_project_caches cleans flutter .dart_tool and build directories" {
     mkdir -p "$HOME/Code/flutter_app/.dart_tool" "$HOME/Code/flutter_app/build"
     touch "$HOME/Code/flutter_app/.dart_tool/cache.bin"

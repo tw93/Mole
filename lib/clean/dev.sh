@@ -4994,6 +4994,57 @@ clean_nuget_http_cache() {
     fi
 }
 
+arduino_process_state() {
+    # Arduino IDE 2.x spawns arduino-cli as a daemon; Arduino IDE 1.x runs as
+    # Arduino. Check exact process names and app bundle paths so an active
+    # board or library download is never touched.
+    mole_pgrep_any \
+        -x "Arduino IDE" \
+        -x "Arduino" \
+        -x "arduino-cli" \
+        -f '/Arduino( IDE)?[.]app/'
+}
+
+_arduino_staging_ancestors_safe() {
+    local staging_root="$HOME/Library/Arduino15/staging"
+    [[ -d "$staging_root" && ! -L "$staging_root" && ! -L "$HOME/Library" && ! -L "$HOME/Library/Arduino15" ]]
+}
+
+_arduino_staging_guard_state() {
+    local item="${_MOLE_DEV_GUARDED_PATH:-}"
+    if [[ -n "$item" ]]; then
+        _arduino_staging_ancestors_safe || return 2
+        local staging_root="$HOME/Library/Arduino15/staging"
+        local parent="${item%/*}"
+        case "$parent" in
+            "$staging_root/packages" | "$staging_root/libraries")
+                [[ -d "$parent" && ! -L "$parent" ]] || return 2
+                ;;
+            *)
+                return 2
+                ;;
+        esac
+    fi
+    arduino_process_state
+}
+
+# Arduino IDE and arduino-cli download board/tool and library archives into
+# ~/Library/Arduino15/staging/{packages,libraries} and leave them behind after
+# extracting into ~/Library/Arduino15/packages and ~/Documents/Arduino.
+# Installed cores, config files, and user sketches stay untouched. Removed
+# only while Arduino IDE and arduino-cli are not running.
+clean_arduino_staging_cache() {
+    local staging_root="$HOME/Library/Arduino15/staging"
+    _arduino_staging_ancestors_safe || return 0
+    local -a targets=()
+    [[ -d "$staging_root/packages" && ! -L "$staging_root/packages" ]] && targets+=("$staging_root"/packages/*)
+    [[ -d "$staging_root/libraries" && ! -L "$staging_root/libraries" ]] && targets+=("$staging_root"/libraries/*)
+    if [[ ${#targets[@]} -gt 0 ]]; then
+        _dev_safe_clean_owner_absent_cache _arduino_staging_guard_state "Arduino" \
+            "${targets[@]}" "Arduino staging cache"
+    fi
+}
+
 clean_dev_other_langs() {
     safe_clean ~/.composer/cache/* "PHP Composer cache (legacy)"
     safe_clean ~/Library/Caches/composer/* "PHP Composer cache"
@@ -5011,6 +5062,7 @@ clean_dev_other_langs() {
     # payloads. The owner clean command resets the whole root, so Mole keeps it
     # review-only and the generic user-cache sweep excludes it as well.
     clean_clang_module_cache || return $?
+    clean_arduino_staging_cache || return $?
 }
 # CI/CD and DevOps caches.
 clean_dev_cicd() {
