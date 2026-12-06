@@ -35,6 +35,9 @@ func statusDiagnosisLine(m MetricsSnapshot) string {
 		return fmt.Sprintf("Disk low, %s free", humanBytesShort(free))
 	}
 	for _, battery := range m.Batteries {
+		if batteryReportsService(battery.Health) {
+			return "Battery condition: " + battery.Health
+		}
 		if battery.Capacity > 0 && battery.Capacity < batteryCapWarn {
 			return "Battery health low"
 		}

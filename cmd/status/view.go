@@ -906,8 +906,11 @@ func renderBatteryCard(batts []BatteryStatus, thermal ThermalStatus, probed bool
 
 		healthParts := []string{}
 
-		// Battery health assessment label.
-		if b.CycleCount > 0 || b.Capacity > 0 {
+		// Battery health assessment label. A service condition from macOS
+		// outranks the label inferred from capacity and cycles.
+		if batteryReportsService(b.Health) {
+			healthParts = append(healthParts, warnStyle.Render(b.Health))
+		} else if b.CycleCount > 0 || b.Capacity > 0 {
 			label, severity := batteryHealthLabel(b.CycleCount, b.Capacity)
 			switch severity {
 			case "danger":
