@@ -1847,6 +1847,19 @@ clean_orphaned_system_services() {
             return 1 # Binary exists and not in PrivilegedHelperTools, plist is healthy
         fi
 
+        # A program on /Volumes reads as missing while its disk is unplugged,
+        # which proves nothing about the service; the LaunchAgent claim check
+        # (_mole_launch_agent_path_provably_missing) keeps it for that reason,
+        # along with spellings that hide where a path leads.
+        case "$binary" in
+            */./* | */../* | */. | */.. | *//* | /.*) return 1 ;;
+        esac
+        local folded_binary=""
+        _mole_launch_agent_fold_path folded_binary "$binary"
+        case "$folded_binary" in
+            /volumes | /volumes/*) return 1 ;;
+        esac
+
         # If the binary is in a package-manager / system path, skip.
         _is_package_managed_binary "$binary" && return 1
 

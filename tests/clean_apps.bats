@@ -4553,6 +4553,53 @@ EOF
     [[ "$output" != *"Would remove orphaned service: "*"com.example.vendorapp.status.agent.plist"* ]] || return 1
 }
 
+@test "a service whose program is on an unplugged /Volumes disk is not orphaned" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+debug_log() { echo "debug: $*"; }
+should_protect_path() { return 1; }
+scan_installed_apps() { printf '%s\n' com.other.app > "$1"; }
+
+tmp_dir="$(mktemp -d)"
+offline="$tmp_dir/com.example.backuptool.daemon.plist"
+gone="$tmp_dir/com.example.goneapp.daemon.plist"
+doubled="$tmp_dir/com.example.syncagent.daemon.plist"
+/usr/libexec/PlistBuddy -c "Add :Program string /Volumes/MoleOfflineDisk/BackupTool.app/Contents/MacOS/backupd" "$offline" > /dev/null
+/usr/libexec/PlistBuddy -c "Add :Program string //Volumes/MoleOfflineDisk/SyncAgent/syncd" "$doubled" > /dev/null
+/usr/libexec/PlistBuddy -c "Add :Program string $tmp_dir/missing-daemon" "$gone" > /dev/null
+[[ ! -e /Volumes/MoleOfflineDisk ]] || exit 1
+
+sudo() {
+  if [[ "$1" == "-n" && "$2" == "true" ]]; then
+    return 0
+  fi
+  [[ "${1:-}" == "-n" ]] && shift
+  if [[ "$1" == "find" ]]; then
+    case "$2" in
+      /Library/LaunchDaemons) printf '%s\0' "$offline" "$doubled" "$gone" ;;
+      *) : ;;
+    esac
+    return 0
+  fi
+  command "$@"
+}
+
+clean_orphaned_system_services
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Found 1 orphaned"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"Would remove orphaned service: "*"com.example.goneapp.daemon.plist"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Would remove orphaned service: "*"com.example.backuptool.daemon.plist"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Would remove orphaned service: "*"com.example.syncagent.daemon.plist"* ]] || { echo "$output"; return 1; }
+}
+
 @test "an unreadable installed-app list keeps a service whose program is gone, and a signal cancels (#2111)" {
     # Positive control: a scan that succeeds and claims nothing leaves the
     # helper orphaned, so the fixture does reach the label check.
