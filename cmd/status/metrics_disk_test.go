@@ -58,6 +58,36 @@ func TestShouldSkipDiskPartition(t *testing.T) {
 			},
 			want: true,
 		},
+		{
+			name: "skip hidden simulator runtime image",
+			part: disk.PartitionStat{
+				Device:     "/dev/disk9s1",
+				Mountpoint: "/Library/Developer/CoreSimulator/Volumes/iOS_23F77",
+				Fstype:     "apfs",
+				Opts:       []string{"ro", "nosuid", "nobrowse", "journaled", "noatime", "nodev"},
+			},
+			want: true,
+		},
+		{
+			name: "keep browsable external disk",
+			part: disk.PartitionStat{
+				Device:     "/dev/disk4s1",
+				Mountpoint: "/Volumes/Backup",
+				Fstype:     "apfs",
+				Opts:       []string{"rw", "journaled"},
+			},
+			want: false,
+		},
+		{
+			name: "keep writable nobrowse disk such as a Time Machine backup",
+			part: disk.PartitionStat{
+				Device:     "/dev/disk5s2",
+				Mountpoint: "/Volumes/Backups of Mac",
+				Fstype:     "apfs",
+				Opts:       []string{"rw", "nodev", "nosuid", "journaled", "nobrowse"},
+			},
+			want: false,
+		},
 	}
 
 	for _, tt := range tests {
