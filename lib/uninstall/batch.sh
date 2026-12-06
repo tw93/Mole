@@ -2113,6 +2113,7 @@ _batch_scan_app_details_impl() {
             sibling_guard="guard_login"
             discovery_app_name=""
             if [[ $live_sibling_rc -eq 0 ]]; then
+                leftover_notes+=("$app_path|Shared leftovers kept because another copy of this app was found")
                 debug_log "Bundle id $bundle_id is shared with a live sibling; removing only the selected app bundle for $app_name"
             else
                 debug_log "Could not rule out other copies of bundle id $bundle_id (scan exit $live_sibling_rc); removing only the selected app bundle for $app_name"
