@@ -323,7 +323,12 @@ load_whitelist() {
         done
         if [[ ${#unique_patterns[@]} -gt 0 ]]; then
             CURRENT_WHITELIST_PATTERNS=("${unique_patterns[@]}")
-            WHITELIST_PATTERNS=("${unique_patterns[@]}")
+            # is_path_whitelisted compares expanded paths, as the clean loader
+            # in lib/core/base.sh provides; CURRENT_ keeps the saved spelling.
+            WHITELIST_PATTERNS=()
+            for pattern in "${unique_patterns[@]}"; do
+                WHITELIST_PATTERNS+=("${pattern/#\~/$HOME}")
+            done
         else
             CURRENT_WHITELIST_PATTERNS=()
             WHITELIST_PATTERNS=()
