@@ -104,24 +104,6 @@ func cancelAndDrainLiveScan(start liveScanStartMsg) {
 	}
 }
 
-func installBlockingDuProbe(t *testing.T) string {
-	t.Helper()
-
-	binDir := t.TempDir()
-	started := filepath.Join(binDir, "du-started")
-	duStub := filepath.Join(binDir, "du")
-	stub := "#!/bin/sh\n" +
-		"printf started > \"$MOLE_TEST_DU_STARTED\"\n" +
-		"exec /usr/bin/tail -f /dev/null\n"
-	if err := os.WriteFile(duStub, []byte(stub), 0o755); err != nil {
-		t.Fatalf("write du stub: %v", err)
-	}
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	useDuStub(t, duStub)
-	t.Setenv("MOLE_TEST_DU_STARTED", started)
-	return started
-}
-
 func installBlockingFoldedDirProbe(t *testing.T) string {
 	t.Helper()
 
