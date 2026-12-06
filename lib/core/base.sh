@@ -993,11 +993,21 @@ _mole_escape_log_value() {
 
 # Wait in the owning shell so Bash 3.2 can reap any completed scan worker.
 # The first argument names a caller variable receiving the completed PID;
-# the return status belongs to that worker, or to an interrupted polling sleep.
+# the return status belongs to that worker, or to an interrupted wait/sleep.
+# Wait directly on a single remaining worker so a trapped signal interrupts
+# immediately instead of polling external sleep in Bash 3.2.
 mole_wait_for_any_worker() {
     local _wait_output_name="$1"
     shift
     local _wait_pid _wait_status
+    if [[ $# -eq 1 ]]; then
+        _wait_status=0
+        { wait "$1"; } 2> /dev/null || _wait_status=$?
+        if [[ $_wait_status -lt 128 ]] || ! kill -0 "$1" 2> /dev/null; then
+            printf -v "$_wait_output_name" '%s' "$1"
+        fi
+        return "$_wait_status"
+    fi
     while [[ $# -gt 0 ]]; do
         for _wait_pid in "$@"; do
             if kill -0 "$_wait_pid" 2> /dev/null; then
@@ -1005,7 +1015,7 @@ mole_wait_for_any_worker() {
             fi
             printf -v "$_wait_output_name" '%s' "$_wait_pid"
             _wait_status=0
-            wait "$_wait_pid" 2> /dev/null || _wait_status=$?
+            { wait "$_wait_pid"; } 2> /dev/null || _wait_status=$?
             return "$_wait_status"
         done
         sleep 0.02 || return $?
