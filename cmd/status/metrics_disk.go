@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -159,6 +160,14 @@ func shouldSkipDiskPartition(part disk.PartitionStat) bool {
 		return true
 	}
 	if strings.HasPrefix(part.Mountpoint, "/private/") {
+		return true
+	}
+	// Read-only hidden mounts are sealed images, not disks the user manages:
+	// Xcode mounts each iOS simulator runtime that way under
+	// /Library/Developer/CoreSimulator/Volumes, which otherwise showed as an
+	// almost full EXTR disk. Both flags are required because Time Machine
+	// mounts its writable backup disks nobrowse, and those must stay visible.
+	if slices.Contains(part.Opts, "nobrowse") && slices.Contains(part.Opts, "ro") {
 		return true
 	}
 
