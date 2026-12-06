@@ -246,9 +246,17 @@ disable_touchid() {
 
     # Check sudo_local first
     if [[ -f "$PAM_SUDO_LOCAL_FILE" ]] && mole_pam_enables_touchid "$PAM_SUDO_LOCAL_FILE"; then
-        # Remove from sudo_local
+        # Remove from sudo_local. A sudo_local holding only the pam_tid line
+        # leaves nothing, so grep -v exits 1 and set -e used to stop here
+        # without a word; an empty sudo_local is what disabling it means.
+        # The rewrites of the sudo file below are unchanged.
         temp_file=$(create_temp_file)
-        grep -v "pam_tid.so" "$PAM_SUDO_LOCAL_FILE" > "$temp_file"
+        local strip_rc=0
+        grep -v "pam_tid.so" "$PAM_SUDO_LOCAL_FILE" > "$temp_file" || strip_rc=$?
+        if [[ $strip_rc -gt 1 ]]; then
+            log_error "Failed to read $PAM_SUDO_LOCAL_FILE"
+            return 1
+        fi
 
         if secure_install_pam "$temp_file" "$PAM_SUDO_LOCAL_FILE" 2> /dev/null; then
             # Since we modified sudo_local, we should also check if it's in sudo file (legacy cleanup)
