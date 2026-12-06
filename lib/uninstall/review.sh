@@ -68,6 +68,7 @@ _uninstall_data_preselect_holdback() {
             "$support/chromium" | "$support/chromium/"* | \
             "$support/vivaldi" | "$support/vivaldi/"* | \
             "$support/arc" | "$support/arc/"* | \
+            "$support/dia" | "$support/dia/"* | \
             "$support/firefox" | "$support/firefox/"* | \
             "$support/zen" | "$support/zen/"* | \
             "$support/orion" | "$support/orion/"* | \

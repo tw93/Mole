@@ -2165,7 +2165,7 @@ EOF
     }
 }
 
-@test "batch scan narrows a live same-bundle plan to the selected app bundle" {
+@test "batch preview explains why a live same-bundle plan keeps shared leftovers" {
     run env HOME="$HOME/live-bundle-only" PROJECT_ROOT="$PROJECT_ROOT" \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -2209,6 +2209,7 @@ sudo_apps=()
 brew_cask_apps=()
 blocked_apps=()
 manual_removal_apps=()
+leftover_notes=()
 app_details=()
 total_estimated_size=0
 
@@ -2219,13 +2220,18 @@ IFS='|' read -r _ _ stored_bundle _ _ _ _ _ _ _ _ _ _ stored_guard _ \
 [[ "$stored_guard" == "guard_login" ]] || exit 1
 [[ "$stored_original" == "com.example.shared" ]] || exit 1
 [[ -n "$stored_fingerprint" ]] || exit 1
-[[ ! -e "$HOME/unexpected-discovery" ]]
+[[ ! -e "$HOME/unexpected-discovery" ]] || exit 1
+
+preview_status=0
+MOLE_DRY_RUN=1 MOLE_TEST_MODE=0 _batch_preview_and_confirm < /dev/null || preview_status=$?
+[[ "$preview_status" -eq 4 ]]
 EOF
 
     [ "$status" -eq 0 ] || {
         echo "$output"
         return 1
     }
+    [[ "$output" == *"Files to be removed"*"Shared leftovers kept because another copy of this app was found"* ]] || { echo "$output"; return 1; }
 }
 
 @test "batch execution protects an earlier app when a later same-bundle selection changes" {

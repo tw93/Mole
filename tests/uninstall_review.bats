@@ -472,12 +472,13 @@ one_group="$HOME/Library/Group Containers/group.com.example.one"
 two_data="$HOME/Library/Preferences/com.example.two.plist"
 # Upper case on purpose: APFS folds case, so the holdback must too.
 two_profile="$HOME/Library/Application Support/GOOGLE/Chrome"
+dia_profile="$HOME/Library/Application Support/DIA"
 one_app="$HOME/Applications/One.app"
 two_app="$HOME/Applications/Two.app"
-mkdir -p "$one_data" "$one_group" "$two_profile" "$one_app" "$two_app" "$HOME/Library/Preferences"
+mkdir -p "$one_data" "$one_group" "$two_profile" "$dia_profile/User Data/Default" "$one_app" "$two_app" "$HOME/Library/Preferences"
 touch "$two_data"
 one=$(printf '%s\n' "$one_data" "$one_group" | base64 | tr -d '\n')
-two=$(printf '%s\n' "$two_data" "$two_profile" | base64 | tr -d '\n')
+two=$(printf '%s\n' "$two_data" "$two_profile" "$dia_profile" | base64 | tr -d '\n')
 app_details=(
     "One|$one_app|com.example.one|12|$one||true|false|false|||||none||||"
     "Two|$two_app|com.example.two|12|$two||true|false|false|||||none||||"
@@ -497,11 +498,12 @@ IFS='|' read -r _ _ _ _ result _ <<< "${app_details[1]}"
 files=$(decode_file_list "$result" Two)
 [[ "$files" == *"$two_data"* ]] || exit 1
 [[ "$files" != *"$two_profile"* ]] || exit 1
+[[ "$files" != *"$dia_profile"* ]] || exit 1
 [[ -d "$one_data" && -f "$two_data" && -d "$two_profile" ]] || exit 1
 SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     local kept="${output##*Personal data kept:}"
-    [[ "$kept" == *"group.com.example.one"* && "$kept" == *"GOOGLE/Chrome"* ]] || { echo "$output"; return 1; }
+    [[ "$kept" == *"group.com.example.one"* && "$kept" == *"GOOGLE/Chrome"* && "$kept" == *"Application Support/DIA"* ]] || { echo "$output"; return 1; }
     [[ "$kept" != *"Application Support/One"* && "$kept" != *"com.example.two.plist"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *", including personal data"* ]] || { echo "$output"; return 1; }
 }
