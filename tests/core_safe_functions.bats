@@ -1534,6 +1534,9 @@ EOF
         should_protect_path '$HOME/Library/Caches/Coursier' || exit 1
         should_protect_path '$HOME/Library/Caches/Coursier/arc/https/github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13%252B9/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13_9.tar.gz/jdk-21.0.13+9/Contents/Home/bin/java' || exit 1
         should_protect_path '$HOME/Library/Caches/Coursier/v1/https/repo1.maven.org/maven2/org/scala-lang/scala-library/2.13.16/scala-library-2.13.16.jar' || exit 1
+        should_protect_path '$HOME/Library/Caches/cua-driver' || exit 1
+        should_protect_path '$HOME/Library/Caches/cua-driver/cua-driver.sock' || exit 1
+        should_protect_path '$HOME/Library/Caches/cua-driver/cua-driver.pid' || exit 1
         should_protect_path '$HOME/Library/Caches/org.Zellij-Contributors.Zellij' || exit 1
         should_protect_path '$HOME/Library/Caches/org.Zellij-Contributors.Zellij/contract_version_1/session_info/k7x2/session-layout.kdl' || exit 1
         should_protect_path '$HOME/Library/Caches/org.Zellij-Contributors.Zellij/permissions.kdl' || exit 1
