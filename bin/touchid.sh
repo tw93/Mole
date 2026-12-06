@@ -249,10 +249,14 @@ disable_touchid() {
         # Remove from sudo_local. A sudo_local holding only the pam_tid line
         # leaves nothing, so grep -v exits 1 and set -e used to stop here
         # without a word; an empty sudo_local is what disabling it means.
+        # A redirect that cannot open the temp file also exits 1, so it sits
+        # outside the grep and counts as a failure instead of that empty
+        # result. `>|` lets an inherited noclobber overwrite the temp file
+        # mktemp just created.
         # The rewrites of the sudo file below are unchanged.
         temp_file=$(create_temp_file)
         local strip_rc=0
-        grep -v "pam_tid.so" "$PAM_SUDO_LOCAL_FILE" > "$temp_file" || strip_rc=$?
+        { grep -v "pam_tid.so" "$PAM_SUDO_LOCAL_FILE" || strip_rc=$?; } >| "$temp_file" || strip_rc=2
         if [[ $strip_rc -gt 1 ]]; then
             log_error "Failed to read $PAM_SUDO_LOCAL_FILE"
             return 1
