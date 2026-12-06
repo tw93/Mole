@@ -707,6 +707,33 @@ EOF
 	[ "$status" -ne 0 ]
 }
 
+@test "disable_touchid empties a sudo_local that holds only the pam_tid line" {
+	pam_file="$HOME/pam_lone_line"
+	pam_local="$HOME/sudo_local_lone_line"
+	cat >"$pam_file" <<'EOF'
+# sudo: auth account password session
+auth       include        sudo_local
+auth       sufficient     pam_opendirectory.so
+EOF
+	# What `echo "auth sufficient pam_tid.so" | sudo tee /etc/pam.d/sudo_local`
+	# leaves: grep -v keeps no line, exits 1, and set -e stopped the command.
+	printf 'auth       sufficient     pam_tid.so\n' >"$pam_local"
+
+	fake_bin="$HOME/fake-bin-lone-line"
+	create_fake_utils "$fake_bin"
+
+	cp "$pam_file" "$pam_file.before"
+
+	run env PATH="$fake_bin:$PATH" MOLE_TEST_MODE=1 \
+		MOLE_PAM_SUDO_FILE="$pam_file" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$pam_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" disable
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"Touch ID disabled"* ]] || { echo "$output"; return 1; }
+	[ -f "$pam_local" ] && [ ! -s "$pam_local" ] || { cat "$pam_local"; return 1; }
+	cmp -s "$pam_file" "$pam_file.before"
+}
+
 @test "touchid enable and disable each leave an operations.log row" {
 	pam_file="$HOME/pam_logged"
 	cat >"$pam_file" <<'EOF'
