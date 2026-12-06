@@ -163,6 +163,47 @@ EOF
     rm -rf "$test_cache"
 }
 
+@test "clean_service_worker_cache protects a domain named only in the origin index" {
+    # Chromium's layout: <origin hash>/<cache UUID>/, with the origin kept in
+    # <origin hash>/index.txt (protobuf fields 2 and 3), never in a folder name.
+    local test_cache="$HOME/sw_origin_index"
+    local kept="$test_cache/0123456789abcdef0123456789abcdef01234567"
+    local other="$test_cache/fedcba9876543210fedcba9876543210fedcba98"
+    mkdir -p "$kept/11111111-2222-4333-8444-555555555555" "$other/66666666-7777-4888-9999-aaaaaaaaaaaa"
+    printf x > "$kept/11111111-2222-4333-8444-555555555555/entry"
+    printf x > "$other/66666666-7777-4888-9999-aaaaaaaaaaaa/entry"
+    printf '\x0a\x13offline-asset-cache\x12\x18https://mail.google.com/\x1a\x18https://mail.google.com/' \
+        > "$kept/index.txt"
+    printf '\x0a\x05cache\x12\x14https://example.com/\x1a\x14https://example.com/' > "$other/index.txt"
+    # An index that cannot be read leaves the origin unknown, so it stays too.
+    local unread="$test_cache/9b1f6d0c2e5a4b7f8c3d1e0a9f8b7c6d5e4f3a2b"
+    mkdir -p "$unread/3c1f8e2a-5b4d-4e6f-9a7b-1c2d3e4f5a6b"
+    printf x > "$unread/3c1f8e2a-5b4d-4e6f-9a7b-1c2d3e4f5a6b/entry"
+    printf '\x0a\x05cache\x12\x15https://example.org/' > "$unread/index.txt"
+    chmod 000 "$unread/index.txt"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" CACHE="$test_cache" \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+DRY_RUN=true
+PROTECTED_SW_DOMAINS=(mail.google.com)
+app_support_path_held_by_singleton() { return 1; }
+record_dry_run_cleanup_target() { :; }
+mole_record_user_sink_dry_run_target() { echo "RECORD:${1#"$CACHE"/}"; }
+clean_service_worker_cache "TestBrowser" "$CACHE"
+EOF
+
+    chmod 600 "$unread/index.txt"
+    rm -rf "$test_cache"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RECORD:fedcba9876543210fedcba9876543210fedcba98/66666666-7777-4888-9999-aaaaaaaaaaaa"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"RECORD:0123456789abcdef0123456789abcdef01234567/"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"RECORD:9b1f6d0c2e5a4b7f8c3d1e0a9f8b7c6d5e4f3a2b/"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"2 protected"* ]] || { echo "$output"; return 1; }
+}
+
 # Regression for #724: MV3 extension SW caches are keyed by origin hash,
 # so the PROTECTED_SW_DOMAINS domain-match never fires for them. The
 # whitelist is the only escape hatch users have, respect it here.
