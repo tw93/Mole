@@ -1788,6 +1788,24 @@ trap 'cleanup 143' TERM
 # Match app names from scan data against user-provided search terms.
 # Performs case-insensitive substring matching on app display names.
 # Returns matched entries from apps_data in selected_apps.
+# A native app and the Chrome or Comet web app of the same name answer to one
+# exact name. Taking the first row uninstalled whichever the scan listed first,
+# so the name is skipped instead; each path is shown and the interactive picker
+# decides. Another name in the same command may still select one of them.
+# Args: the query as typed, then the apps_data indices it exactly names.
+uninstall_warn_ambiguous_name() {
+    local query="$1" ambiguous_idx ambiguous_path
+    shift
+    MOLE_UNINSTALL_NAME_AMBIGUOUS=true
+    printf '%b %s\n' "${YELLOW}Warning:${NC}" \
+        "'$(mole_terminal_safe_text "$query")' matches $# applications; skipping this name:"
+    for ambiguous_idx in "$@"; do
+        IFS='|' read -r _ ambiguous_path _ <<< "${apps_data[$ambiguous_idx]}"
+        echo "  $(mole_terminal_safe_text "$ambiguous_path")"
+    done
+    echo "Run mo uninstall without a name to choose one."
+}
+
 match_apps_by_name() {
     # A blank word is a substring of every name, so it would select every app.
     local -a search_terms=()
@@ -1870,14 +1888,21 @@ match_apps_by_name() {
         done
         if [[ "$every_word_exact" == "false" ]]; then
             local joined_lower joined_app joined_idx=0
+            local -a joined_exact=()
             joined_lower=$(echo "${search_terms[*]}" | /usr/bin/tr '[:upper:]' '[:lower:]')
             for joined_app in "${apps_data[@]}"; do
                 if [[ "${app_names_lower[$joined_idx]}" == "$joined_lower" || "${app_dirs_lower[$joined_idx]}" == "$joined_lower" ]]; then
-                    selected_apps=("$joined_app")
-                    return 0
+                    joined_exact+=("$joined_idx")
                 fi
                 joined_idx=$((joined_idx + 1))
             done
+            if [[ ${#joined_exact[@]} -eq 1 ]]; then
+                selected_apps=("${apps_data[${joined_exact[0]}]}")
+                return 0
+            elif [[ ${#joined_exact[@]} -gt 1 ]]; then
+                uninstall_warn_ambiguous_name "${search_terms[*]}" "${joined_exact[@]}"
+                return 0
+            fi
             joined_idx=0
             for joined_app in "${apps_data[@]}"; do
                 if [[ "${app_names_lower[$joined_idx]}" == *"$joined_lower"* || "${app_dirs_lower[$joined_idx]}" == *"$joined_lower"* ]]; then
@@ -1899,28 +1924,32 @@ match_apps_by_name() {
         search_lower=${search_lower//\[/\\[}
         local found=false
         local idx=0
+        local -a exact_indices=()
         for app_data in "${apps_data[@]}"; do
-            local name_lower="${app_names_lower[$idx]}"
-            # Also try matching against the .app directory base name
-            local dir_lower="${app_dirs_lower[$idx]}"
-
-            if [[ "$name_lower" == "$search_lower" || "$dir_lower" == "$search_lower" ]]; then
-                # Exact match - prefer this
-                local already=false
-                local mi
-                for mi in "${matched_indices[@]+"${matched_indices[@]}"}"; do
-                    [[ -z "$mi" ]] && continue
-                    [[ "$mi" == "$idx" ]] && already=true && break
-                done
-                if [[ "$already" == "false" ]]; then
-                    selected_apps+=("$app_data")
-                    matched_indices+=("$idx")
-                fi
-                found=true
-                break
+            # Also match the .app directory base name; an exact match is preferred.
+            if [[ "${app_names_lower[$idx]}" == "$search_lower" || "${app_dirs_lower[$idx]}" == "$search_lower" ]]; then
+                exact_indices+=("$idx")
             fi
             idx=$((idx + 1))
         done
+        if [[ ${#exact_indices[@]} -gt 1 ]]; then
+            # found stays true so the substring pass cannot take them all.
+            uninstall_warn_ambiguous_name "$search_term" "${exact_indices[@]}"
+            found=true
+        elif [[ ${#exact_indices[@]} -eq 1 ]]; then
+            idx="${exact_indices[0]}"
+            local already=false
+            local mi
+            for mi in "${matched_indices[@]+"${matched_indices[@]}"}"; do
+                [[ -z "$mi" ]] && continue
+                [[ "$mi" == "$idx" ]] && already=true && break
+            done
+            if [[ "$already" == "false" ]]; then
+                selected_apps+=("${apps_data[$idx]}")
+                matched_indices+=("$idx")
+            fi
+            found=true
+        fi
 
         # If no exact match, try substring match
         if [[ "$found" == "false" ]]; then
@@ -2118,7 +2147,8 @@ uninstall_list_apps() {
             "$size_display"
     done
 
-    printf '\n%d application(s)  |  Remove with: mo uninstall <UNINSTALL NAME>\n\n' "$total"
+    printf '\n%d application(s)  |  Remove with: mo uninstall <UNINSTALL NAME>\n' "$total"
+    printf 'For a name several apps share, run mo uninstall without a name and choose one.\n\n'
     [[ -z "$brew_inventory_dir" ]] || rm -rf -- "$brew_inventory_dir" # SAFE: private read-only Homebrew inventory directory created above
     return 0
 }
@@ -2215,17 +2245,21 @@ main() {
             return 1
         fi
 
+        local MOLE_UNINSTALL_NAME_AMBIGUOUS=false
         match_apps_by_name "${app_name_args[@]}"
         rm -f "$apps_file" "${apps_file}.inventory" # SAFE: exact scan output and inventory sidecar
 
         if [[ ${#selected_apps[@]} -eq 0 ]]; then
             show_cursor
-            echo "No matching applications found."
+            # An ambiguous name already listed the apps it fits.
+            [[ "$MOLE_UNINSTALL_NAME_AMBIGUOUS" == true ]] || echo "No matching applications found."
             return 1
         fi
 
         show_cursor
-        clear_screen
+        # Clearing would wipe the skipped name's list of matching apps before
+        # the preview of what the other names selected.
+        [[ "$MOLE_UNINSTALL_NAME_AMBIGUOUS" == true ]] || clear_screen
         local selection_count=${#selected_apps[@]}
         echo -e "${BLUE}${ICON_CONFIRM}${NC} Matched ${selection_count} app(s):"
         local index=1

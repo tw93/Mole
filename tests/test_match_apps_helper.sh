@@ -1,5 +1,6 @@
 #!/bin/bash
-# Test helper: load match_apps_by_name directly from bin/uninstall.sh for unit testing.
+# Test helper: load match_apps_by_name and its ambiguity warning directly from
+# bin/uninstall.sh for unit testing.
 # Requires apps_data and selected_apps arrays to be defined before sourcing.
 
 # Declared by caller before sourcing this file
@@ -19,7 +20,8 @@ YELLOW=""
 NC=""
 
 eval "$(
-    sed -n '/^match_apps_by_name()[[:space:]]*{/,/^}$/p' "${_uninstall_script}"
+    sed -n -e '/^uninstall_warn_ambiguous_name()[[:space:]]*{/,/^}$/p' \
+        -e '/^match_apps_by_name()[[:space:]]*{/,/^}$/p' "${_uninstall_script}"
 )"
 
 unset _test_helper_dir
