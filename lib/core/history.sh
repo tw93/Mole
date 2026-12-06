@@ -347,6 +347,9 @@ history_start_session() {
 
 history_finish_session() {
     [[ -z "$HISTORY_ACTIVE_COMMAND" ]] && return 0
+    if [[ -n "$HISTORY_ACTIVE_RUN_ID" ]]; then
+        HISTORY_ENDED_KEYS+=$'\x1e'"${HISTORY_ACTIVE_COMMAND}"$'\x1f'"${HISTORY_ACTIVE_RUN_ID}"$'\x1f'
+    fi
 
     HISTORY_SESSION_COMMANDS+=("$HISTORY_ACTIVE_COMMAND")
     HISTORY_SESSION_RUN_IDS+=("$HISTORY_ACTIVE_RUN_ID")
@@ -368,13 +371,63 @@ history_finish_session() {
     history_reset_active_session
 }
 
+# Index of the ended run the last operation line was added to, so the counts
+# condensed after that line go to the same run. Empty otherwise.
+HISTORY_LATE_INDEX=""
+# Every ended identified run as \x1e<command>\x1f<run id>\x1f, so a row of a
+# run that never ended is not checked against every ended session.
+HISTORY_ENDED_KEYS=""
+
+# Find an ended run with this identity. Uninstall starts Homebrew autoremove
+# and the Dock refresh in the background, so their rows can follow the run's
+# end marker; they still belong to that run, not to a new open session.
+history_find_ended_run() {
+    local command="$1" run_id="$2" idx
+    [[ -n "$run_id" ]] || return 1
+    [[ "$HISTORY_ENDED_KEYS" == *$'\x1e'"${command}"$'\x1f'"${run_id}"$'\x1f'* ]] || return 1
+    for ((idx = ${#HISTORY_SESSION_COMMANDS[@]} - 1; idx >= 0; idx--)); do
+        [[ "${HISTORY_SESSION_RUN_IDS[$idx]}" == "$run_id" &&
+            "${HISTORY_SESSION_COMMANDS[$idx]}" == "$command" ]] || continue
+        HISTORY_LATE_INDEX=$idx
+        return 0
+    done
+    return 1
+}
+
+# Add per-action counts (removed trashed skipped failed failed_tasks rebuilt
+# other) to the ended run at HISTORY_LATE_INDEX.
+history_add_ended_run_counts() {
+    local idx=$HISTORY_LATE_INDEX
+    HISTORY_SESSION_REMOVED[idx]=$((HISTORY_SESSION_REMOVED[idx] + $1))
+    HISTORY_SESSION_TRASHED[idx]=$((HISTORY_SESSION_TRASHED[idx] + $2))
+    HISTORY_SESSION_SKIPPED[idx]=$((HISTORY_SESSION_SKIPPED[idx] + $3))
+    HISTORY_SESSION_FAILED[idx]=$((HISTORY_SESSION_FAILED[idx] + $4))
+    HISTORY_SESSION_FAILED_TASKS[idx]=$((HISTORY_SESSION_FAILED_TASKS[idx] + $5))
+    HISTORY_SESSION_REBUILT[idx]=$((HISTORY_SESSION_REBUILT[idx] + $6))
+    HISTORY_SESSION_OTHER[idx]=$((HISTORY_SESSION_OTHER[idx] + $7))
+    HISTORY_SESSION_OPERATIONS[idx]=$((HISTORY_SESSION_OPERATIONS[idx] + $1 + $2 + $3 + $4 + $5 + $6 + $7))
+}
+
 history_record_operation() {
     local command="$1"
     local action="$2"
     local timestamp="$3"
     local run_id="${4:-}"
 
+    HISTORY_LATE_INDEX=""
     if ! history_activate_session "$command" "$run_id"; then
+        if history_find_ended_run "$command" "$run_id"; then
+            case "$action" in
+                REMOVED) history_add_ended_run_counts 1 0 0 0 0 0 0 ;;
+                TRASHED) history_add_ended_run_counts 0 1 0 0 0 0 0 ;;
+                SKIPPED) history_add_ended_run_counts 0 0 1 0 0 0 0 ;;
+                FAILED) history_add_ended_run_counts 0 0 0 1 0 0 0 ;;
+                TASK_FAILED) history_add_ended_run_counts 0 0 0 0 1 0 0 ;;
+                REBUILT) history_add_ended_run_counts 0 0 0 0 0 1 0 ;;
+                *) history_add_ended_run_counts 0 0 0 0 0 0 1 ;;
+            esac
+            return 0
+        fi
         history_start_session "$command" "$timestamp" 0 "$run_id"
     fi
 
@@ -481,6 +534,8 @@ history_parse_operation_line() {
 
 history_reset_sessions() {
     history_reset_active_session
+    HISTORY_LATE_INDEX=""
+    HISTORY_ENDED_KEYS=""
     HISTORY_PARKED_SESSIONS=()
     HISTORY_PARKED_KEYS=""
     HISTORY_PARKED_UNMARKED=0
@@ -515,6 +570,11 @@ history_reset_deletions() {
 # in the run had the identity of the operation line just before it, which made
 # that identity active, so this is what history_record_operation would add.
 history_add_operation_counts() {
+    if [[ -n "$HISTORY_LATE_INDEX" ]]; then
+        # shellcheck disable=SC2086  # intentional word splitting of digits
+        history_add_ended_run_counts $1
+        return 0
+    fi
     [[ -n "$HISTORY_ACTIVE_COMMAND" ]] || return 0
     # Seven decimal counts printed by awk; split them without a here-string,
     # which costs Bash 3.2 a temporary file per call.
