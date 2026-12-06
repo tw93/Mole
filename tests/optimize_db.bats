@@ -112,6 +112,29 @@ EOF
 	[[ "$output" == *"busy or locked"* ]]
 }
 
+@test "opt_notification_cleanup keeps notifications delivered in the last 30 days" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/tasks.sh"
+db="$HOME/nc-dates.db"
+rm -f "$db"
+# delivered_date holds Cocoa time: seconds since 2001-01-01.
+sqlite3 "$db" "CREATE TABLE record (rec_id INTEGER PRIMARY KEY, delivered_date REAL);
+INSERT INTO record (rec_id, delivered_date) VALUES
+  (1, strftime('%s','now','-1 day') - strftime('%s','2001-01-01')),
+  (2, strftime('%s','now','-31 days') - strftime('%s','2001-01-01'));"
+resolve_notification_center_db() { printf '%s\n' "$db"; }
+opt_existing_file_size_kb_strict() { echo 60000; }
+run_with_timeout() { :; }
+execute_optimization notification_cleanup
+printf 'LEFT=%s\n' "$(sqlite3 "$db" "SELECT group_concat(rec_id) FROM record;")"
+rm -f "$db"
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "${lines[${#lines[@]}-1]}" == "LEFT=1" ]] || { echo "$output"; return 1; }
+}
+
 @test "notification refresh targets only its current-user launchd service" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
