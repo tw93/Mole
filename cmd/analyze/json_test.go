@@ -3,9 +3,12 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -154,5 +157,64 @@ func TestOverviewJSONTotalCountsCoveredRowsOnce(t *testing.T) {
 	withoutLibrary := performOverviewScanForJSONWithEntries("/", rows[2:3], []dirEntry{rows[0], rows[2]})
 	if len(withoutLibrary.Entries) != 2 || withoutLibrary.TotalSize != 350 {
 		t.Fatalf("expected Docker to count when Library is absent, got %+v", withoutLibrary)
+	}
+}
+
+func TestWriteJSONResultsSinglePathPrettyAndMultiPathJSONL(t *testing.T) {
+	first := t.TempDir()
+	second := t.TempDir()
+	if err := os.WriteFile(filepath.Join(first, "a.txt"), []byte("alpha"), 0o644); err != nil {
+		t.Fatalf("write a.txt: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(second, "b.txt"), []byte("beta-data"), 0o644); err != nil {
+		t.Fatalf("write b.txt: %v", err)
+	}
+
+	var singleBuf bytes.Buffer
+	if err := writeJSONResults(&singleBuf, []string{first}, false); err != nil {
+		t.Fatalf("writeJSONResults single: %v", err)
+	}
+	if !strings.Contains(singleBuf.String(), "\n  \"path\":") {
+		t.Fatalf("single-path output should stay pretty-printed, got:\n%s", singleBuf.String())
+	}
+	var singleRaw map[string]any
+	if err := json.Unmarshal(singleBuf.Bytes(), &singleRaw); err != nil {
+		t.Fatalf("unmarshal single JSON: %v", err)
+	}
+	if _, ok := singleRaw["duration_ms"]; !ok {
+		t.Fatalf("single JSON missing duration_ms: %#v", singleRaw)
+	}
+
+	var multiBuf bytes.Buffer
+	if err := writeJSONResults(&multiBuf, []string{first, second}, false); err != nil {
+		t.Fatalf("writeJSONResults multi: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(multiBuf.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 JSONL lines, got %d:\n%s", len(lines), multiBuf.String())
+	}
+	wantPaths := []string{first, second}
+	for i, line := range lines {
+		var rec struct {
+			ScanStatus string `json:"scan_status"`
+			Path       string `json:"path"`
+			Overview   bool   `json:"overview"`
+			DurationMs int64  `json:"duration_ms"`
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("line %d invalid JSON: %v\nline=%s", i, err, line)
+		}
+		if rec.ScanStatus != "complete" {
+			t.Errorf("line %d scan_status = %q, want complete", i, rec.ScanStatus)
+		}
+		if rec.Path != wantPaths[i] {
+			t.Errorf("line %d path = %q, want %q", i, rec.Path, wantPaths[i])
+		}
+		if rec.Overview {
+			t.Errorf("line %d overview = true, want false", i)
+		}
+		if rec.DurationMs < 0 {
+			t.Errorf("line %d duration_ms = %d, want >= 0", i, rec.DurationMs)
+		}
 	}
 }

@@ -101,13 +101,41 @@ mole_dispatch_early() {
     fi
 
     mole_collect_cli_args "$@"
-    [[ "${MOLE_CLI_ARGS[0]:-}" == "history" ]] || return 0
-
-    [[ "$MOLE_CLI_DEBUG" == "true" ]] && export MO_DEBUG=1
-    if [[ "${#MOLE_CLI_ARGS[@]}" -gt 1 ]]; then
-        exec "$SCRIPT_DIR/bin/history.sh" "${MOLE_CLI_ARGS[@]:1}"
-    fi
-    exec "$SCRIPT_DIR/bin/history.sh"
+    local cmd="${MOLE_CLI_ARGS[0]:-}"
+    case "$cmd" in
+        "history")
+            [[ "$MOLE_CLI_DEBUG" == "true" ]] && export MO_DEBUG=1
+            if [[ "${#MOLE_CLI_ARGS[@]}" -gt 1 ]]; then
+                exec "$SCRIPT_DIR/bin/history.sh" "${MOLE_CLI_ARGS[@]:1}"
+            fi
+            exec "$SCRIPT_DIR/bin/history.sh"
+            ;;
+        "analyze" | "analyse" | "status")
+            local early_bin="$SCRIPT_DIR/bin/analyze-go"
+            [[ "$cmd" == "status" ]] && early_bin="$SCRIPT_DIR/bin/status-go"
+            [[ -x "$early_bin" ]] || return 0
+            local direct_exec=false
+            if [[ ! -t 0 || ! -t 1 || ! -t 2 ]]; then
+                direct_exec=true
+            elif [[ "${#MOLE_CLI_ARGS[@]}" -gt 1 ]]; then
+                local arg
+                for arg in "${MOLE_CLI_ARGS[@]:1}"; do
+                    case "$arg" in
+                        --json | -json | --json=* | -json=* | --ndjson | --watch | -watch | --watch=* | -watch=* | --help | -h | --version | -V | --list | --list=*)
+                            direct_exec=true
+                            break
+                            ;;
+                    esac
+                done
+            fi
+            [[ "$direct_exec" == "true" ]] || return 0
+            [[ "$MOLE_CLI_DEBUG" == "true" ]] && export MO_DEBUG=1
+            if [[ "${#MOLE_CLI_ARGS[@]}" -gt 1 ]]; then
+                exec "$early_bin" "${MOLE_CLI_ARGS[@]:1}"
+            fi
+            exec "$early_bin"
+            ;;
+    esac
 }
 
 mole_dispatch_early "$@"

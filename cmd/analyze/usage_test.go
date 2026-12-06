@@ -105,3 +105,23 @@ func TestParseArgsAcceptsKnownFlagsAndPath(t *testing.T) {
 		t.Errorf("a valid invocation printed stdout=%q stderr=%q, want both empty", stdout.String(), stderr.String())
 	}
 }
+
+func TestResolveScanTargetsMultiplePathsRequireJSON(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	if _, _, err := resolveScanTargets("", []string{dirA, dirB}, false); err == nil {
+		t.Fatal("expected error for multiple paths without --json")
+	}
+
+	targets, isOverview, err := resolveScanTargets("", []string{dirA, dirB}, true)
+	if err != nil {
+		t.Fatalf("resolveScanTargets with --json: %v", err)
+	}
+	if isOverview {
+		t.Fatal("expected isOverview=false for explicit paths")
+	}
+	if len(targets) != 2 || targets[0] != dirA || targets[1] != dirB {
+		t.Fatalf("targets = %v, want [%s %s]", targets, dirA, dirB)
+	}
+}

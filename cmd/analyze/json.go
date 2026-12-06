@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -21,6 +22,7 @@ type jsonOutput struct {
 	LargeFiles []jsonFileEntry `json:"large_files,omitempty"`
 	TotalSize  int64           `json:"total_size"`
 	TotalFiles int64           `json:"total_files,omitempty"`
+	DurationMs int64           `json:"duration_ms"`
 }
 
 type jsonEntry struct {
@@ -40,33 +42,72 @@ type jsonFileEntry struct {
 	Size int64  `json:"size"`
 }
 
-func runJSONMode(path string, isOverview bool) {
-	result := performScanForJSON(path, isOverview)
-
-	encoder := json.NewEncoder(os.Stdout)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(result); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to encode JSON: %v\n", err)
+func runJSONMode(targets []string, isOverview bool) {
+	if err := writeJSONResults(os.Stdout, targets, isOverview); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func performScanForJSON(path string, isOverview bool) jsonOutput {
-	if isOverview {
-		return performOverviewScanForJSON(path)
+func writeJSONResults(w io.Writer, targets []string, isOverview bool) error {
+	encoder := json.NewEncoder(w)
+	if len(targets) <= 1 {
+		encoder.SetIndent("", "  ")
 	}
-	return performDirectoryScanForJSON(path)
+	for _, target := range targets {
+		result, err := performScanForJSONE(target, isOverview)
+		if err != nil {
+			return fmt.Errorf("failed to scan directory: %w", err)
+		}
+		if err := encoder.Encode(result); err != nil {
+			return fmt.Errorf("failed to encode JSON: %w", err)
+		}
+	}
+	return nil
+}
+
+func performScanForJSON(path string, isOverview bool) jsonOutput {
+	result, err := performScanForJSONE(path, isOverview)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to scan directory: %v\n", err)
+		os.Exit(1)
+	}
+	return result
+}
+
+func performScanForJSONE(path string, isOverview bool) (jsonOutput, error) {
+	start := time.Now()
+	var result jsonOutput
+	if isOverview {
+		result = performOverviewScanForJSON(path)
+	} else {
+		var err error
+		result, err = performDirectoryScanForJSONE(path)
+		if err != nil {
+			return jsonOutput{}, err
+		}
+	}
+	result.DurationMs = time.Since(start).Milliseconds()
+	return result, nil
 }
 
 func performDirectoryScanForJSON(path string) jsonOutput {
+	result, err := performDirectoryScanForJSONE(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "failed to scan directory: %v\n", err)
+		os.Exit(1)
+	}
+	return result
+}
+
+func performDirectoryScanForJSONE(path string) (jsonOutput, error) {
 	var filesScanned, dirsScanned, bytesScanned int64
 	currentPath := &atomic.Value{}
 	currentPath.Store("")
 
 	result, err := scanPathConcurrentAllEntries(context.Background(), path, &filesScanned, &dirsScanned, &bytesScanned, currentPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to scan directory: %v\n", err)
-		os.Exit(1)
+		return jsonOutput{}, err
 	}
 
 	return jsonOutput{
@@ -77,7 +118,7 @@ func performDirectoryScanForJSON(path string) jsonOutput {
 		LargeFiles: jsonFileEntriesFromFileEntries(result.LargeFiles),
 		TotalSize:  result.TotalSize,
 		TotalFiles: result.TotalFiles,
-	}
+	}, nil
 }
 
 func performOverviewScanForJSON(path string) jsonOutput {

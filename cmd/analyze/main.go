@@ -25,18 +25,19 @@ var (
 // usageText is the help every other Mole subcommand prints by hand. The Go flag
 // package would otherwise render "Usage of /usr/local/bin/analyze-go:", naming a
 // bundled binary the user never typed, so the text is written out here instead.
-const usageText = `Usage: mo analyze [OPTIONS] [PATH]
+const usageText = `Usage: mo analyze [OPTIONS] [PATH...]
 
 Explore disk usage. Without PATH, scans a machine-wide overview.
 
 Options:
-  --json          Output the analysis as JSON instead of the interactive TUI
+  --json          Output the analysis as JSON (JSONL for multiple paths)
   -h, --help      Show this help message
 
 Examples:
-  mo analyze                 Machine-wide overview
-  mo analyze ~/Library       Scan one directory
-  mo analyze --json /Volumes Machine-readable output
+  mo analyze                     Machine-wide overview
+  mo analyze ~/Library           Scan one directory
+  mo analyze --json /Volumes     Machine-readable output
+  mo analyze --json ~/A ~/B      Scan multiple directories as JSONL
 `
 
 // parseArgs applies Mole's CLI conventions to the flag package: help goes to
@@ -68,7 +69,7 @@ func main() {
 		os.Exit(code)
 	}
 
-	abs, isOverview, err := resolveScanTarget(os.Getenv("MO_ANALYZE_PATH"), flag.Args())
+	targets, isOverview, err := resolveScanTargets(os.Getenv("MO_ANALYZE_PATH"), flag.Args(), *jsonMode)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -76,16 +77,16 @@ func main() {
 
 	go pruneAnalyzerCache()
 	if *jsonMode {
-		runJSONMode(abs, isOverview)
+		runJSONMode(targets, isOverview)
 	} else {
-		runTUIMode(abs, isOverview)
+		runTUIMode(targets[0], isOverview)
 	}
 }
 
-// resolveScanTarget decides which scan a given invocation asks for. Kept
-// separate from main so the overview-vs-directory routing has a test that fails
-// when it flips: an end-to-end overview scan measures the real /Applications
-// and /Library, which cost 106s of a single CI test file's 134s.
+// resolveScanTarget decides which scan a single-target invocation asks for.
+// Kept separate from main so the overview-vs-directory routing has a test that
+// fails when it flips: an end-to-end overview scan measures the real
+// /Applications and /Library, which cost 106s of a single CI test file's 134s.
 func resolveScanTarget(envPath string, args []string) (string, bool, error) {
 	target := envPath
 	if target == "" && len(args) > 0 {
@@ -103,6 +104,33 @@ func resolveScanTarget(envPath string, args []string) (string, bool, error) {
 		return "", false, fmt.Errorf("cannot resolve %q: %v", target, err)
 	}
 	return abs, false, nil
+}
+
+// resolveScanTargets resolves one or more targets. Multiple positional paths
+// are accepted only in --json mode, where each path is emitted as one JSONL
+// line; the interactive TUI always browses a single root or the overview.
+func resolveScanTargets(envPath string, args []string, isJSON bool) ([]string, bool, error) {
+	if envPath != "" || len(args) <= 1 {
+		abs, isOverview, err := resolveScanTarget(envPath, args)
+		if err != nil {
+			return nil, false, err
+		}
+		return []string{abs}, isOverview, nil
+	}
+
+	if !isJSON {
+		return nil, false, errors.New("multiple paths are only supported with --json\nUse 'mo analyze --help' for usage information")
+	}
+
+	targets := make([]string, 0, len(args))
+	for _, arg := range args {
+		abs, err := filepath.Abs(arg)
+		if err != nil {
+			return nil, false, fmt.Errorf("cannot resolve %q: %v", arg, err)
+		}
+		targets = append(targets, abs)
+	}
+	return targets, false, nil
 }
 
 func runTUIMode(path string, isOverview bool) {

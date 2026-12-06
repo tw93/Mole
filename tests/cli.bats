@@ -909,8 +909,54 @@ assert 'overview' in data, 'missing overview'
 assert 'entries' in data, 'missing entries'
 assert 'total_size' in data, 'missing total_size'
 assert 'total_files' in data, 'missing total_files'
+assert 'duration_ms' in data and isinstance(data['duration_ms'], int) and data['duration_ms'] >= 0, 'missing or invalid duration_ms'
 assert isinstance(data['entries'], list), 'entries is not a list'
 "
+}
+
+@test "mo analyze --json with multiple paths outputs JSONL" {
+	if [[ ! -x "${ANALYZE_BIN:-}" ]]; then
+		skip "analyze binary not available (go not installed?)"
+	fi
+
+	local dir_a="$HOME/analyze-multi-a"
+	local dir_b="$HOME/analyze-multi-b"
+	mkdir -p "$dir_a" "$dir_b"
+	printf 'hello' > "$dir_a/one.txt"
+	printf 'world!' > "$dir_b/two.txt"
+
+	run "$ANALYZE_BIN" --json "$dir_a" "$dir_b"
+	[ "$status" -eq 0 ]
+
+	printf '%s\n' "$output" | python3 -c "
+import sys, json
+lines = [l for l in sys.stdin.read().splitlines() if l.strip()]
+assert len(lines) == 2, f'expected 2 JSONL lines, got {len(lines)}'
+for line in lines:
+    rec = json.loads(line)
+    assert rec['overview'] is False
+    assert isinstance(rec['duration_ms'], int) and rec['duration_ms'] >= 0
+"
+}
+
+@test "mole fast-dispatches analyze --json without sourcing common.sh" {
+	local fake_root="$HOME/fast-dispatch-root"
+	mkdir -p "$fake_root/bin" "$fake_root/lib/core"
+	cp "$PROJECT_ROOT/mole" "$fake_root/mole"
+	chmod +x "$fake_root/mole"
+	cat > "$fake_root/lib/core/common.sh" << 'EOF'
+echo "ERROR: common.sh should not be sourced for analyze --json" >&2
+exit 99
+EOF
+	cat > "$fake_root/bin/analyze-go" << 'EOF'
+#!/bin/bash
+printf 'FAST:%s\n' "$*"
+EOF
+	chmod +x "$fake_root/bin/analyze-go"
+
+	run "$fake_root/mole" analyze --json /tmp /var
+	[ "$status" -eq 0 ]
+	[[ "$output" == "FAST:--json /tmp /var" ]]
 }
 
 @test "mo analyze --json entries contain required fields" {
