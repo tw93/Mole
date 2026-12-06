@@ -289,14 +289,23 @@ assert sorted(s["command"] for s in sessions) == ["clean", "clean-dry-run"], ses
 '
 }
 
-@test "uninstall help and rejected flags open no operation session" {
+@test "uninstall help and rejected flags open or end no operation session" {
     local log_file="$HOME/Library/Logs/mole/operations.log"
     rm -f "$log_file"
     run env HOME="$HOME" MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" uninstall --help
     [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
     run env HOME="$HOME" MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" uninstall --bogus-flag
     [[ "$status" -ne 0 ]] || return 1
-    ! grep -q "session started" "$log_file" 2> /dev/null || { cat "$log_file"; return 1; }
+    # The command's EXIT cleanup still runs; an end marker without a start
+    # was listed by mo history as an uninstall run.
+    ! grep -q "session" "$log_file" 2> /dev/null || { cat "$log_file"; return 1; }
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json
+    [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+sessions = json.load(sys.stdin)["sessions"]
+assert sessions == [], sessions
+'
 }
 
 @test "mo history keeps the final deletion row without a newline" {

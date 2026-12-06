@@ -7446,6 +7446,8 @@ stop_uninstall_interactive_screen() { printf 'screen-restored\n'; }
 log_operation_session_end() { printf 'session-ended\n'; }
 cleanup_temp_files() { printf 'scratch-reclaimed\n'; }
 show_cursor() { :; }
+# A cancellation lands in an open session; cleanup ends only that one.
+log_operation_session_start uninstall
 kill -INT "$$"
 printf 'unexpected-continuation\n'
 EOF
@@ -7461,6 +7463,8 @@ stop_uninstall_interactive_screen() { printf 'screen-restored\n'; }
 log_operation_session_end() { printf 'session-ended\n'; }
 cleanup_temp_files() { printf 'scratch-reclaimed\n'; }
 show_cursor() { :; }
+# A cancellation lands in an open session; cleanup ends only that one.
+log_operation_session_start uninstall
 kill -TERM "$$"
 printf 'unexpected-continuation\n'
 EOF
