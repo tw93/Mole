@@ -70,6 +70,39 @@ _completion_rc_target() {
     return 1
 }
 
+# Rewrite the resolved config $1 without Mole's completion lines. grep exits 1
+# when no line is left, which is still a complete copy; any higher status means
+# the copy is short (a full disk, for one), so the config is left as it was.
+_completion_strip_mole_lines() {
+    local target="$1" original_mode="" temp_file="" grep_rc=0
+    original_mode="$("$STAT_BSD" -f '%Mp%Lp' "$target" 2> /dev/null || true)"
+    # Beside the target, so the final mv is a rename within one file system.
+    temp_file="$(mktemp "${target%/*}/.mole-completion.XXXXXX")" || {
+        log_error "Could not create a temporary file, so $target was left unchanged"
+        return 1
+    }
+    # >| because mktemp already created the file and noclobber may be set.
+    grep -Ev "$MOLE_COMPLETION_LINE_PATTERN" "$target" >| "$temp_file" || grep_rc=$?
+    # A redirect that cannot open the file also returns 1, like a grep that
+    # kept no line, so 1 only counts when the target has nothing else to keep.
+    if [[ $grep_rc -eq 1 ]] && grep -Eqv "$MOLE_COMPLETION_LINE_PATTERN" "$target"; then
+        grep_rc=2
+    fi
+    if [[ $grep_rc -gt 1 ]]; then
+        rm -f "$temp_file" || true # SAFE: exact mktemp-created scratch file
+        log_error "Could not rewrite $target, so it was left unchanged"
+        return 1
+    fi
+    if ! mv "$temp_file" "$target"; then
+        rm -f "$temp_file" || true # SAFE: exact mktemp-created scratch file
+        log_error "Could not replace $target, so it was left unchanged"
+        return 1
+    fi
+    if [[ -n "$original_mode" ]]; then
+        chmod "$original_mode" "$target" 2> /dev/null || true
+    fi
+}
+
 remove_stale_completion_entries() {
     local config_file="$1"
     local success_message="$2"
@@ -78,13 +111,9 @@ remove_stale_completion_entries() {
         return 1
     fi
 
-    local original_mode="" temp_file target
+    local target
     target="$(_completion_rc_target "$config_file")" || return 1
-    original_mode="$("$STAT_BSD" -f '%Mp%Lp' "$target" 2> /dev/null || true)"
-    temp_file="$(mktemp)"
-    grep -Ev "$MOLE_COMPLETION_LINE_PATTERN" "$target" > "$temp_file" || true
-    mv "$temp_file" "$target"
-    [[ -n "$original_mode" ]] && chmod "$original_mode" "$target" 2> /dev/null || true
+    _completion_strip_mole_lines "$target" || return 1
     [[ -n "$success_message" ]] && echo -e "${GREEN}${ICON_SUCCESS}${NC} $success_message"
     return 0
 }
@@ -226,15 +255,8 @@ if [[ $# -eq 0 ]]; then
                 echo -e "${GRAY}${ICON_REVIEW} [DRY RUN] Would remove stale completion entries from $config_file${NC}"
                 echo ""
             else
-                original_mode=""
                 target="$(_completion_rc_target "$config_file")" || exit 1
-                original_mode="$("$STAT_BSD" -f '%Mp%Lp' "$target" 2> /dev/null || true)"
-                temp_file="$(mktemp)"
-                grep -Ev "$MOLE_COMPLETION_LINE_PATTERN" "$target" > "$temp_file" || true
-                mv "$temp_file" "$target"
-                if [[ -n "$original_mode" ]]; then
-                    chmod "$original_mode" "$target" 2> /dev/null || true
-                fi
+                _completion_strip_mole_lines "$target" || exit 1
                 echo -e "${GREEN}${ICON_SUCCESS}${NC} Removed stale completion entries from $config_file"
                 echo ""
             fi
@@ -251,15 +273,8 @@ if [[ $# -eq 0 ]]; then
             exit 0
         fi
 
-        original_mode=""
         target="$(_completion_rc_target "$config_file")" || exit 1
-        original_mode="$("$STAT_BSD" -f '%Mp%Lp' "$target" 2> /dev/null || true)"
-        temp_file="$(mktemp)"
-        grep -Ev "$MOLE_COMPLETION_LINE_PATTERN" "$target" > "$temp_file" || true
-        mv "$temp_file" "$target"
-        if [[ -n "$original_mode" ]]; then
-            chmod "$original_mode" "$target" 2> /dev/null || true
-        fi
+        _completion_strip_mole_lines "$target" || exit 1
         {
             echo ""
             echo "# Mole shell completion"
@@ -310,15 +325,8 @@ if [[ $# -eq 0 ]]; then
 
     # Remove previous Mole completion lines to avoid duplicates
     if [[ -f "$config_file" ]]; then
-        original_mode=""
         target="$(_completion_rc_target "$config_file")" || exit 1
-        original_mode="$("$STAT_BSD" -f '%Mp%Lp' "$target" 2> /dev/null || true)"
-        temp_file="$(mktemp)"
-        grep -Ev "$MOLE_COMPLETION_LINE_PATTERN" "$target" > "$temp_file" || true
-        mv "$temp_file" "$target"
-        if [[ -n "$original_mode" ]]; then
-            chmod "$original_mode" "$target" 2> /dev/null || true
-        fi
+        _completion_strip_mole_lines "$target" || exit 1
     fi
 
     # Add completion line

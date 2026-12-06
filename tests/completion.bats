@@ -284,3 +284,60 @@ RC
 	! grep -qE 'complete .* -n .* -n ' <<< "$output" || return 1
 	[[ "$output" != *"__fish_see_subcommand_path"* ]]
 }
+
+@test "completion leaves the shell config unchanged when rewriting it fails" {
+    cat > "$HOME/expected-zshrc" <<'RC'
+export KEEP_FIRST=yes
+export KEEP_LAST=yes
+# Mole shell completion
+eval "$(mole completion zsh)"
+RC
+    cp "$HOME/expected-zshrc" "$HOME/.zshrc"
+    # A grep that stops after one line and fails, like a copy cut short by a
+    # full disk. Every other grep call goes to the real one.
+    mkdir -p "$HOME/failing-bin"
+    cat > "$HOME/failing-bin/grep" <<'SH'
+#!/bin/bash
+if [[ "${1:-}" == "-Ev" ]]; then
+    /usr/bin/head -n 1 "$3"
+    exit 2
+fi
+exec /usr/bin/grep "$@"
+SH
+    chmod +x "$HOME/failing-bin/grep"
+    run env SHELL=/bin/zsh PATH="$HOME/failing-bin:$PATH" "$PROJECT_ROOT/bin/completion.sh"
+    [ "$status" -ne 0 ] || { echo "$output"; return 1; }
+    cmp -s "$HOME/expected-zshrc" "$HOME/.zshrc" || { cat "$HOME/.zshrc"; return 1; }
+}
+
+@test "completion leaves the shell config unchanged when the temporary file cannot be written" {
+    cat > "$HOME/expected-zshrc" <<'RC'
+export KEEP_FIRST=yes
+# Mole shell completion
+eval "$(mole completion zsh)"
+RC
+    cp "$HOME/expected-zshrc" "$HOME/.zshrc"
+    # The redirect then fails with status 1, the same status as a grep that kept no line.
+    mkdir -p "$HOME/readonly-bin"
+    cat > "$HOME/readonly-bin/mktemp" <<'SH'
+#!/bin/bash
+file=$(/usr/bin/mktemp "$@") || exit
+[[ "$file" != */.mole-completion.* ]] || chmod 400 "$file"
+printf '%s\n' "$file"
+SH
+    chmod +x "$HOME/readonly-bin/mktemp"
+    run env SHELL=/bin/zsh PATH="$HOME/readonly-bin:$PATH" "$PROJECT_ROOT/bin/completion.sh"
+    [ "$status" -ne 0 ] || { echo "$output"; return 1; }
+    cmp -s "$HOME/expected-zshrc" "$HOME/.zshrc" || { cat "$HOME/.zshrc"; return 1; }
+}
+
+@test "completion keeps the shell config when noclobber is inherited" {
+    # shellcheck disable=SC2016 # Literal shell configuration, not execution.
+    printf '%s\n' 'export KEEP_FIRST=yes' 'export KEEP_LAST=yes' '# Mole shell completion' 'eval "$(mole completion zsh)"' > "$HOME/.zshrc"
+    run env SHELL=/bin/zsh SHELLOPTS=noclobber "$PROJECT_ROOT/bin/completion.sh"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep -Fxq 'export KEEP_FIRST=yes' "$HOME/.zshrc" || { cat "$HOME/.zshrc"; return 1; }
+    grep -Fxq 'export KEEP_LAST=yes' "$HOME/.zshrc" || { cat "$HOME/.zshrc"; return 1; }
+    # shellcheck disable=SC2016 # Assert literal shell configuration.
+    grep -Fxq 'if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi' "$HOME/.zshrc"
+}
