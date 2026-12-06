@@ -101,17 +101,44 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/base.sh"
 sleep 10 &
-worker=$!
-trap 'kill "$worker" 2>/dev/null || true; wait "$worker" 2>/dev/null || true' EXIT
+w1=$!
+sleep 10 &
+w2=$!
+trap 'kill "$w1" "$w2" 2>/dev/null || true; wait "$w1" "$w2" 2>/dev/null || true' EXIT
 sleep() { return 130; }
 finished=""
 rc=0
-mole_wait_for_any_worker finished "$worker" || rc=$?
+mole_wait_for_any_worker finished "$w1" "$w2" || rc=$?
 [[ "$rc" == 130 && -z "$finished" ]] || exit 1
 printf 'interruption-propagated\n'
 EOF
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 0 ] || return 1
     [[ "$output" == *"interruption-propagated"* ]] || return 1
+}
+
+@test "mole_wait_for_any_worker propagates trapped signal on single worker" {
+    run /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/base.sh"
+trap 'trap_seen=143' TERM
+trap_seen=0
+sleep 10 &
+worker=$!
+trap 'kill "$worker" 2>/dev/null || true; wait "$worker" 2>/dev/null || true' EXIT
+(
+    sleep 0.05
+    kill -TERM "$$"
+) &
+killer=$!
+finished=""
+rc=0
+mole_wait_for_any_worker finished "$worker" || rc=$?
+wait "$killer" 2>/dev/null || true
+[[ "$rc" == 143 && "$trap_seen" == 143 && -z "$finished" ]] || exit 1
+printf 'single-worker-signal-propagated\n'
+EOF
+    [ "$status" -eq 0 ] || return 1
+    [[ "$output" == *"single-worker-signal-propagated"* ]] || return 1
 }
 
 @test "bytes_to_human handles large values efficiently" {
