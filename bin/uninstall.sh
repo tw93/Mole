@@ -1921,11 +1921,9 @@ match_apps_by_name() {
     for search_term in "${search_terms[@]}"; do
         local search_lower
         search_lower=$(echo "$search_term" | /usr/bin/tr '[:upper:]' '[:lower:]')
-        # Escape glob characters to prevent pattern injection
-        search_lower=${search_lower//\\/\\\\}
-        search_lower=${search_lower//\*/\\*}
-        search_lower=${search_lower//\?/\\?}
-        search_lower=${search_lower//\[/\\[}
+        # Every comparison below quotes the query, so [, *, ? and \ already
+        # match only themselves. Escaping them as well added backslashes the
+        # names do not contain, and "Example [Beta]" matched nothing.
         local found=false
         local idx=0
         local -a exact_indices=()
@@ -1980,7 +1978,8 @@ match_apps_by_name() {
         fi
 
         if [[ "$found" == "false" ]]; then
-            echo -e "${YELLOW}Warning:${NC} No application found matching '$search_term'"
+            # %s, not echo -e: a typed \c would cut the line short.
+            printf '%b %s\n' "${YELLOW}Warning:${NC}" "No application found matching '$search_term'"
         fi
     done
 }

@@ -4866,6 +4866,60 @@ EOF
     [[ "$output" == *"count=0"* ]]
 }
 
+@test "match_apps_by_name matches names holding glob characters as written" {
+    run /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+apps_data=(
+	"1000|/Applications/Example [Beta].app|Example [Beta]|com.example.beta|1 MB|1000000|1024"
+	"1001|/Applications/Ask Me?.app|Ask Me?|com.example.ask|1 MB|1000001|1024"
+	"1002|/Applications/Star*Tool.app|Star*Tool|com.example.star|1 MB|1000002|1024"
+	"1003|/Applications/Back\Slash.app|Back\Slash|com.example.back|1 MB|1000003|1024"
+	"1004|/Applications/Example X.app|Example X|com.example.x|1 MB|1000004|1024"
+)
+selected_apps=()
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+for query in 'Example [Beta]' 'ask me?' 'Star*Tool' 'Back\Slash' '[Beta]' 'Ex*' 'Example ?'; do
+    selected_apps=()
+    match_apps_by_name "$query" > /dev/null
+    names=""
+    for app in "${selected_apps[@]+"${selected_apps[@]}"}"; do
+        IFS='|' read -r _ _ name _ <<< "$app"
+        names+="<$name>"
+    done
+    printf '%s=%s\n' "$query" "$names"
+done
+EOF
+
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    # Whole lines, so one query's result cannot satisfy another's. Ex* and
+    # Example ? stay literal: no wildcard reaches Example X.
+    local expected
+    expected='Example [Beta]=<Example [Beta]>
+ask me?=<Ask Me?>
+Star*Tool=<Star*Tool>
+Back\Slash=<Back\Slash>
+[Beta]=<Example [Beta]>
+Ex*=
+Example ?='
+    [ "$output" = "$expected" ] || { printf '%s\n' "$output"; return 1; }
+}
+
+@test "match_apps_by_name prints a backslash in an unmatched name as typed" {
+    run /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+apps_data=(
+	"1000|$HOME/Applications/TestApp.app|TestApp|com.example.TestApp|1.2 GB|1000000|1258291"
+)
+selected_apps=()
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+match_apps_by_name 'No\cMatch'
+echo "done"
+EOF
+
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"Warning: No application found matching 'No\\cMatch'"$'\n'"done"* ]]
+}
+
 @test "match_apps_by_name handles multiple app names" {
     run /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
