@@ -354,6 +354,22 @@ find_app_files 'invalid_bundle' ''"
     [[ "$result" != *".config/codex"* ]]
 }
 
+@test "find_app_files preserves shared Kiro dotdirs when uninstalling Kiro.app" {
+    mkdir -p "$HOME/.kiro/crew"
+    mkdir -p "$HOME/.config/kiro"
+    mkdir -p "$HOME/.cache/kiro"
+    mkdir -p "$HOME/.local/share/kiro"
+    mkdir -p "$HOME/Library/Application Support/Kiro"
+
+    result=$(find_app_files "dev.kiro.desktop" "Kiro")
+
+    [[ "$result" == *"Library/Application Support/Kiro"* ]] || return 1
+    [[ "$result" != *"$HOME/.kiro"* ]] || return 1
+    [[ "$result" != *".config/kiro"* ]] || return 1
+    [[ "$result" != *".cache/kiro"* ]] || return 1
+    [[ "$result" != *".local/share/kiro"* ]]
+}
+
 @test "find_app_files still removes Zed XDG state (independent-CLI list must not over-protect)" {
     # Sanity check that the deny-list does not break legitimate GUI-app XDG
     # cleanup added for #377. Zed is a GUI app that owns ~/.config/zed and
