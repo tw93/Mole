@@ -816,6 +816,70 @@ assert all(s["run_id"] and s["ended_at"] for s in sessions), sessions
 '
 }
 
+@test "mo history keeps sessions the log rotation moved to operations.log.old" {
+    # Past 5 MB, rotate_log_once renames operations.log to operations.log.old
+    # when the next command starts, even while another run is still writing.
+    cat > "$HOME/Library/Logs/mole/operations.log.old" <<'EOF'
+# ========== clean session started at 2026-05-24 10:00:00 ==========
+[2026-05-24 10:00:01] [clean] REMOVED /tmp/cache (2KB)
+# ========== clean session ended at 2026-05-24 10:00:02, 1 items, 2KB ==========
+# ========== uninstall session started at 2026-05-24 11:00:00 ==========
+[2026-05-24 11:00:01] [uninstall] TRASHED /tmp/Old App.app (4KB)
+EOF
+    cat > "$HOME/Library/Logs/mole/operations.log" <<'EOF'
+# ========== uninstall session ended at 2026-05-24 11:00:03, 1 items, 4KB ==========
+# ========== purge session started at 2026-05-24 12:00:00 ==========
+[2026-05-24 12:00:01] [purge] REMOVED /tmp/build (10KB)
+# ========== purge session ended at 2026-05-24 12:00:02, 1 items, 10KB ==========
+EOF
+
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json
+    [ "$status" -eq 0 ] || return 1
+
+    printf '%s\n' "$output" | python3 -c '
+import json
+import sys
+
+sessions = json.load(sys.stdin)["sessions"]
+assert [s["command"] for s in sessions] == ["purge", "uninstall", "clean"], sessions
+assert sessions[1]["actions"]["trashed"] == 1, sessions[1]
+assert sessions[1]["ended_at"] == "2026-05-24 11:00:03", sessions[1]
+assert sessions[2]["actions"]["removed"] == 1, sessions[2]
+'
+}
+
+@test "mo history reads each rotated log file on its own" {
+    # A last line without a newline must not swallow the next file's first
+    # line, and an unreadable file must not drop the other one.
+    printf '%s\n%s' \
+        '# ========== uninstall session started at 2026-05-24 11:00:00 ==========' \
+        '[2026-05-24 11:00:01] [uninstall] TRASHED /tmp/Old App.app (4KB)' \
+        > "$HOME/Library/Logs/mole/operations.log.old"
+    printf '%s\n' '# ========== uninstall session ended at 2026-05-24 11:00:03, 1 items, 4KB ==========' \
+        > "$HOME/Library/Logs/mole/operations.log"
+
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json
+    [ "$status" -eq 0 ] || return 1
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+sessions = json.load(sys.stdin)["sessions"]
+assert len(sessions) == 1, sessions
+assert sessions[0]["ended_at"] == "2026-05-24 11:00:03", sessions[0]
+assert sessions[0]["actions"]["trashed"] == 1, sessions[0]
+'
+
+    chmod 000 "$HOME/Library/Logs/mole/operations.log"
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json
+    chmod 644 "$HOME/Library/Logs/mole/operations.log"
+    [ "$status" -eq 0 ] || return 1
+    printf '%s\n' "$output" | sed -n '/^{/,$p' | python3 -c '
+import json, sys
+sessions = json.load(sys.stdin)["sessions"]
+assert len(sessions) == 1 and sessions[0]["actions"]["trashed"] == 1, sessions
+assert sessions[0]["ended_at"] == "", sessions[0]
+'
+}
+
 @test "mo history orders sessions started in the same second by their markers" {
     cat > "$HOME/Library/Logs/mole/operations.log" <<'EOF'
 # ========== clean session started at 2026-05-24 10:00:00 ==========
