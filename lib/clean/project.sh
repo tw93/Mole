@@ -533,6 +533,15 @@ purge_artifact_has_authored_content() {
     [[ -d "$path" ]] || return 1
     # A configured root can cross a symlink before reaching the candidate.
     path=$(cd "$path" 2> /dev/null && /bin/pwd -P) || return 2
+    # A package manifest at the candidate's own top level is treated as
+    # authored content, even when the folder is named build or target and is
+    # not in Git yet. It is evidence to keep, not proof of a source root: an
+    # output folder that does hold one of these files is kept, not removed.
+    # A linked manifest counts without being followed, like the walk below.
+    local manifest
+    for manifest in Cargo.toml go.mod pom.xml build.gradle build.gradle.kts Package.swift pyproject.toml; do
+        [[ ! -L "$path/$manifest" && ! -f "$path/$manifest" ]] || return 0
+    done
     local evidence=""
     # Do not follow links or read key contents. This walks the whole artifact
     # when nothing matches, so it takes the tree-walk budget, not the
