@@ -1939,9 +1939,13 @@ discover_project_cache_roots() { printf '%s\n' "$HOME/root"; }
 get_optimal_parallel_jobs() { printf '1\n'; }
 scan_project_cache_root() {
 	: > "$2"
+	local sleep_pid=""
+	trap 'if [[ -n "$sleep_pid" ]]; then kill "$sleep_pid" 2> /dev/null || true; wait "$sleep_pid" 2> /dev/null || true; fi; exit 143' TERM
+	sleep 10 &
+	sleep_pid=$!
+	printf '%s\n' "$sleep_pid" > "$HOME/worker-sleep.pid"
 	touch "$HOME/worker-started"
-	trap 'exit 143' TERM
-	sleep 1
+	wait "$sleep_pid" || true
 	touch "$HOME/worker-survived"
 }
 process_project_cache_matches() { :; }
@@ -1961,9 +1965,13 @@ done
 kill -TERM "$parent_pid"
 parent_rc=0
 wait "$parent_pid" || parent_rc=$?
-sleep 0.1
-printf 'PARENT_RC=%s WORKER_SURVIVED=%s\n' \
-	"$parent_rc" "$([[ -e "$HOME/worker-survived" ]] && printf yes || printf no)"
+worker_sleep_pid=$(cat "$HOME/worker-sleep.pid")
+worker_survived=no
+if [[ -e "$HOME/worker-survived" ]] || kill -0 "$worker_sleep_pid" 2> /dev/null; then
+	kill "$worker_sleep_pid" 2> /dev/null || true
+	worker_survived=yes
+fi
+printf 'PARENT_RC=%s WORKER_SURVIVED=%s\n' "$parent_rc" "$worker_survived"
 EOF
 
 	[ "$status" -eq 0 ] || return 1
