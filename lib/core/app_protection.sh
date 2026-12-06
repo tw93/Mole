@@ -1203,9 +1203,10 @@ _path_belongs_to_independent_cli() {
         # Standalone CLI tools shipped independently of a same-named GUI app:
         # never delete their dotdirs when uninstalling the GUI namesake.
         # Issue #993: uninstalling Claude.app wiped ~/.claude (Claude Code CLI),
-        # OpenCode.app wiped ~/.local/share/opencode. Case-insensitive APFS makes
-        # the collision worse. Add new GUI/CLI namesakes here.
-        claude | opencode | codex | gemini) ;;
+        # OpenCode.app wiped ~/.local/share/opencode. Kiro IDE shares ~/.kiro
+        # and XDG kiro folders with Kiro Crew and kiro-cli. Case-insensitive
+        # APFS makes the collision worse. Add new GUI/CLI namesakes here.
+        claude | opencode | codex | gemini | kiro) ;;
         *) return 1 ;;
     esac
 
