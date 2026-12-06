@@ -4847,6 +4847,310 @@ clean_dev_automation_browsers() {
     return 0
 }
 
+# Dev servers and emulators left running after the agent or terminal that
+# started them went away.
+#
+# A candidate needs three facts, never age alone:
+#   1. ppid 1 and the current user's uid: the launching shell or agent is gone;
+#   2. a known dev-server or emulator command line (the awk table below);
+#   3. an abandoned working directory:
+#      - folder deleted (stat reports ENOENT/ENOTDIR or a different inode; an
+#        unreadable/EPERM path is unknown and never treated as deleted): safe
+#        to stop after re-verifying pid + lstart + cwd at kill time, with
+#        TERM-then-KILL (and "would stop" in dry runs);
+#      - agent worktree, temp folder, or go-build temp binary: report only via
+#        mole_review_row, never signalled, since a user may still be using it.
+# A server run from an ordinary project folder is never reported or stopped.
+# The one-hour floor keeps the scan off a process mid-handoff between parents.
+# adb's fork-server is ppid 1 for its whole normal life, so it is not a target.
+#
+# stdin: ps -Ao pid=,ppid=,uid=,etime=,rss=,lstart=,command= -ww
+# stdout: pid|rss_kb|etime|lstart|label|command
+_orphan_dev_server_records() {
+    local uid="$1"
+    local wanted_pid="${2:-}"
+    awk -v uid="$uid" -v wanted_pid="$wanted_pid" '
+        NF < 11 { next }
+        $1 !~ /^[0-9]+$/ || $2 != 1 || $3 != uid { next }
+        wanted_pid != "" && $1 != wanted_pid { next }
+        $4 !~ /-/ && $4 !~ /^[0-9]+:[0-9][0-9]:[0-9][0-9]$/ { next }
+        {
+            lstart = $6 " " $7 " " $8 " " $9 " " $10
+            command = $11
+            for (i = 12; i <= NF; i++) command = command " " $i
+            label = ""
+            if (command ~ /\/go-build[0-9]+\/.*\/exe\//) label = "go run"
+            else if (command ~ /(^|[ \/])vite(\.js)?( |$)/) label = "vite"
+            else if (command ~ /(^|[ \/])next(\.js)? (dev|start)( |$)|next-server/) label = "next"
+            else if (command ~ /(^|[ \/])(webpack(-dev-server)?|storybook|nodemon|astro|nuxt|nuxi)( |$)/) label = "node dev server"
+            else if (command ~ /python[0-9.]* +(-[A-Za-z]+ +)*-m +http\.server( |$)/) label = "http.server"
+            else if (command ~ /(^|[ \/])(uvicorn|gunicorn)( |$)|manage\.py runserver( |$)|flask run( |$)/) label = "python dev server"
+            else if (command ~ /(^|\/)tilt up( |$)/) label = "tilt up"
+            else if (command ~ /qemu-system-[A-Za-z0-9_]+ .*-no-window|(^|\/)emulator[0-9]* .*-no-window/) label = "headless emulator"
+            if (label == "") next
+            print $1 "|" $5 "|" $4 "|" lstart "|" label "|" command
+        }'
+}
+
+# stdin: lsof -Fpin output for cwd descriptors. stdout: pid|inode|path
+_orphan_dev_server_cwds() {
+    awk '
+        /^p/ { pid = substr($0, 2); inode = ""; next }
+        /^i/ { inode = substr($0, 2); next }
+        /^n\// && pid != "" { print pid "|" inode "|" substr($0, 2) }'
+}
+
+# Prints why a cwd counts as abandoned, or nothing when it does not.
+# Uses stat under LC_ALL=C rather than `[[ ! -d ]]` so TCC/EPERM errors stay
+# unknown instead of being misread as "folder deleted".
+_orphan_dev_server_cwd_reason() {
+    local cwd="$1" inode="$2" command="$3"
+    [[ "$cwd" == /* ]] || return 1
+
+    local stat_out="" stat_rc=0
+    stat_out=$(LC_ALL=C "$STAT_BSD" -f %i "$cwd" 2>&1) || stat_rc=$?
+    if [[ $stat_rc -ne 0 ]]; then
+        case "$stat_out" in
+            *"No such file or directory"* | *"Not a directory"*)
+                echo "folder deleted"
+                return 0
+                ;;
+            *)
+                return 1
+                ;;
+        esac
+    fi
+    if [[ -n "$inode" && "$stat_out" =~ ^[0-9]+$ && "$inode" != "$stat_out" ]]; then
+        echo "folder deleted"
+        return 0
+    fi
+    case "$cwd/" in
+        "$HOME"/.t3/worktrees/* | "$HOME"/.codex/worktrees/* | */.claude/worktrees/*)
+            echo "agent worktree"
+            return 0
+            ;;
+        "$HOME"/*)
+            # Ordinary folders under HOME stay out of the temp-folder rule
+            # even when HOME itself lives under /var/folders or /tmp (e.g. CI).
+            ;;
+        /private/tmp/* | /tmp/* | /private/var/folders/* | /var/folders/*)
+            echo "temp folder"
+            return 0
+            ;;
+    esac
+    if [[ "$command" =~ /go-build[0-9]+/ ]]; then
+        echo "temp build"
+        return 0
+    fi
+    return 1
+}
+
+# Re-verify pid, lstart, command, and deleted-folder cwd before signalling so
+# PID reuse or a recreated directory can never stop an unrelated process.
+_orphan_dev_server_matches_deleted_record() {
+    local pid="$1" expected_start="$2" uid="$3"
+    [[ "$pid" =~ ^[0-9]+$ && -n "$expected_start" ]] || return 1
+
+    local process_row="" ps_rc=0
+    process_row=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        ps -p "$pid" -o pid=,ppid=,uid=,etime=,rss=,lstart=,command= -ww 2> /dev/null) || ps_rc=$?
+    if mole_rc_timeout_or_signal "$ps_rc"; then
+        return "$ps_rc"
+    fi
+    [[ $ps_rc -eq 0 && -n "$process_row" ]] || return 1
+
+    local current_record=""
+    current_record=$(printf '%s\n' "$process_row" | _orphan_dev_server_records "$uid" "$pid") || return 1
+    [[ -n "$current_record" ]] || return 1
+    local rest="${current_record#*|}"
+    rest="${rest#*|}"
+    rest="${rest#*|}"
+    local current_start="${rest%%|*}"
+    [[ "$current_start" == "$expected_start" ]] || return 1
+    rest="${rest#*|}"
+    local current_command="${rest#*|}"
+
+    local cwd_rows="" lsof_rc=0
+    cwd_rows=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        lsof -a -d cwd -p "$pid" -Fpin 2> /dev/null) || lsof_rc=$?
+    if mole_rc_timeout_or_signal "$lsof_rc"; then
+        return "$lsof_rc"
+    fi
+    [[ -n "$cwd_rows" ]] || return 1
+
+    local cwd_row=""
+    cwd_row=$(printf '%s\n' "$cwd_rows" | _orphan_dev_server_cwds | head -n 1)
+    [[ -n "$cwd_row" ]] || return 1
+    local inode="${cwd_row#*|}"
+    local cwd="${inode#*|}"
+    inode="${inode%%|*}"
+    local reason=""
+    reason=$(_orphan_dev_server_cwd_reason "$cwd" "$inode" "$current_command") || return 1
+    [[ "$reason" == "folder deleted" ]]
+}
+
+clean_dev_orphan_servers() {
+    local process_rows="" ps_rc=0
+    process_rows=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        ps -Ao pid=,ppid=,uid=,etime=,rss=,lstart=,command= -ww 2> /dev/null) || ps_rc=$?
+    if mole_rc_timeout_or_signal "$ps_rc"; then
+        return "$ps_rc"
+    fi
+    [[ $ps_rc -eq 0 && -n "$process_rows" ]] || return 0
+
+    local uid
+    uid=$(id -u)
+    local -a records=()
+    local record pid_list=""
+    while IFS= read -r record; do
+        [[ -n "$record" ]] || continue
+        records+=("$record")
+        pid_list+="${pid_list:+,}${record%%|*}"
+    done < <(printf '%s\n' "$process_rows" | _orphan_dev_server_records "$uid" | sort -n)
+    [[ ${#records[@]} -gt 0 ]] || return 0
+
+    # One lsof call for every candidate. lsof exits 1 when one of the PIDs
+    # exited meanwhile, so its status is not trusted, only its records: a
+    # process with no cwd record is unknown and stays untouched.
+    local cwd_rows="" lsof_rc=0
+    cwd_rows=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        lsof -a -d cwd -p "$pid_list" -Fpin 2> /dev/null) || lsof_rc=$?
+    if mole_rc_timeout_or_signal "$lsof_rc"; then
+        return "$lsof_rc"
+    fi
+    [[ -n "$cwd_rows" ]] || return 0
+
+    local parsed_cwds=""
+    parsed_cwds=$(printf '%s\n' "$cwd_rows" | _orphan_dev_server_cwds)
+    [[ -n "$parsed_cwds" ]] || return 0
+
+    local -a stop_candidates=()
+    local -a review_rows=()
+    local stop_rss_kb=0
+    local rest pid rss_kb etime lstart label command cwd_row cwd inode reason age
+    for record in "${records[@]}"; do
+        pid="${record%%|*}"
+        rest="${record#*|}"
+        rss_kb="${rest%%|*}"
+        rest="${rest#*|}"
+        etime="${rest%%|*}"
+        rest="${rest#*|}"
+        lstart="${rest%%|*}"
+        rest="${rest#*|}"
+        label="${rest%%|*}"
+        command="${rest#*|}"
+        cwd_row=""
+        while IFS= read -r cwd_row; do
+            [[ "${cwd_row%%|*}" == "$pid" ]] && break
+            cwd_row=""
+        done <<< "$parsed_cwds"
+        [[ -n "$cwd_row" ]] || continue
+        inode="${cwd_row#*|}"
+        cwd="${inode#*|}"
+        inode="${inode%%|*}"
+        reason=$(_orphan_dev_server_cwd_reason "$cwd" "$inode" "$command") || continue
+        [[ "$rss_kb" =~ ^[0-9]+$ ]] || rss_kb=0
+        if [[ "$reason" == "folder deleted" ]]; then
+            stop_candidates+=("${pid}|${lstart}|${rss_kb}|${label}")
+            stop_rss_kb=$((stop_rss_kb + rss_kb))
+        else
+            # ps etime: dd-hh:mm:ss or hh:mm:ss; show the largest unit only.
+            if [[ "$etime" == *-* ]]; then
+                age="$((10#${etime%%-*}))d"
+            else
+                age="$((10#${etime%%:*}))h"
+            fi
+            review_rows+=("${label}|${cwd}|${rss_kb}|${pid}|${age}|${reason}")
+        fi
+    done
+
+    local activity=0
+    if [[ ${#stop_candidates[@]} -gt 0 ]]; then
+        stop_section_spinner 2> /dev/null || true
+        if [[ "$DRY_RUN" == "true" ]]; then
+            local dry_noun="processes"
+            [[ ${#stop_candidates[@]} -eq 1 ]] && dry_noun="process"
+            local dry_mem=""
+            [[ $stop_rss_kb -gt 0 ]] && dry_mem=", $(bytes_to_human "$((stop_rss_kb * 1024))") RAM"
+            echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Orphaned dev servers · would stop ${#stop_candidates[@]} ${dry_noun}${dry_mem} ${YELLOW}dry${NC}"
+            activity=1
+        else
+            local stopped=0 stopped_rss_kb=0
+            local -a term_processes=()
+            local candidate match_rc
+            for candidate in "${stop_candidates[@]}"; do
+                pid="${candidate%%|*}"
+                rest="${candidate#*|}"
+                lstart="${rest%%|*}"
+                rest="${rest#*|}"
+                rss_kb="${rest%%|*}"
+                label="${rest#*|}"
+                match_rc=0
+                _orphan_dev_server_matches_deleted_record "$pid" "$lstart" "$uid" || match_rc=$?
+                if mole_rc_timeout_or_signal "$match_rc"; then
+                    return "$match_rc"
+                elif [[ $match_rc -ne 0 ]]; then
+                    continue
+                fi
+                if kill -TERM "$pid" 2> /dev/null; then
+                    stopped=$((stopped + 1))
+                    stopped_rss_kb=$((stopped_rss_kb + rss_kb))
+                    term_processes+=("${pid}|${lstart}")
+                    if declare -f log_operation > /dev/null 2>&1; then
+                        log_operation "clean" "REMOVED" "pid:${pid}:${label}" "orphaned dev server (folder deleted)"
+                    fi
+                fi
+            done
+            if [[ ${#term_processes[@]} -gt 0 ]]; then
+                sleep 1
+                for candidate in "${term_processes[@]}"; do
+                    pid="${candidate%%|*}"
+                    lstart="${candidate#*|}"
+                    match_rc=0
+                    _orphan_dev_server_matches_deleted_record "$pid" "$lstart" "$uid" || match_rc=$?
+                    if mole_rc_timeout_or_signal "$match_rc"; then
+                        return "$match_rc"
+                    elif [[ $match_rc -eq 0 ]]; then
+                        kill -9 "$pid" 2> /dev/null || true
+                    fi
+                done
+            fi
+            if [[ $stopped -gt 0 ]]; then
+                local stop_noun="processes"
+                [[ $stopped -eq 1 ]] && stop_noun="process"
+                local stop_mem=""
+                [[ $stopped_rss_kb -gt 0 ]] && stop_mem=", $(bytes_to_human "$((stopped_rss_kb * 1024))") RAM"
+                echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Orphaned dev servers · stopped ${stopped} ${stop_noun}${stop_mem}"
+                activity=1
+            fi
+        fi
+    fi
+
+    if [[ ${#review_rows[@]} -gt 0 ]]; then
+        stop_section_spinner 2> /dev/null || true
+        local row
+        for row in "${review_rows[@]}"; do
+            label="${row%%|*}"
+            rest="${row#*|}"
+            cwd="${rest%%|*}"
+            rest="${rest#*|}"
+            rss_kb="${rest%%|*}"
+            rest="${rest#*|}"
+            pid="${rest%%|*}"
+            rest="${rest#*|}"
+            age="${rest%%|*}"
+            reason="${rest#*|}"
+            mole_review_row "Orphaned ${label}" "$cwd" \
+                "$(bytes_to_human "$((rss_kb * 1024))")" \
+                "pid ${pid} · ${age} · ${reason}"
+            activity=1
+        done
+    fi
+
+    [[ $activity -gt 0 ]] && note_activity
+    return 0
+}
+
 clean_dev_ai_agents() {
     local keep_previous="${MOLE_AI_AGENTS_KEEP:-1}"
     [[ "$keep_previous" =~ ^[0-9]+$ ]] || keep_previous=1
@@ -7185,6 +7489,7 @@ clean_developer_tools() {
     _run_developer_cleanup_step clean_dev_jetbrains_logs || return $?
     _run_developer_cleanup_step --strict clean_dev_ai_agents || return $?
     _run_developer_cleanup_step clean_dev_automation_browsers || return $?
+    _run_developer_cleanup_step clean_dev_orphan_servers || return $?
     _run_developer_cleanup_step clean_dev_other_langs || return $?
     _run_developer_cleanup_step clean_dev_cicd || return $?
     _run_developer_cleanup_step clean_dev_database || return $?
