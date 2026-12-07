@@ -33,11 +33,58 @@ readonly OPERATIONS_LOG_FILE="${HOME}/Library/Logs/mole/operations.log"
 readonly LOG_MAX_SIZE_DEFAULT=1048576   # 1MB
 readonly OPLOG_MAX_SIZE_DEFAULT=5242880 # 5MB
 
-# Ensure log directory and file exist with correct ownership
+# Strip group/other permissions from existing regular audit log files without
+# adding owner-write bits, so an intentionally read-only 0444 log stays
+# unwritable (0400) and write failures still surface.
+_mole_restrict_audit_log_permissions() {
+    local -a targets=()
+    local path
+    for path in "$@"; do
+        if [[ -f "$path" && ! -L "$path" ]]; then
+            targets+=("$path")
+        fi
+    done
+    if [[ ${#targets[@]} -gt 0 ]]; then
+        chmod go-rwx "${targets[@]}" 2> /dev/null || true
+    fi
+}
+
+# Ensure a private user-owned audit log exists (0600 on creation) and strip
+# group/other bits on existing files without adding owner-write bits.
+_mole_ensure_private_file() {
+    local raw_path="$1"
+    [[ -n "$raw_path" ]] || return 0
+
+    local target_path="$raw_path"
+    if [[ "$target_path" == "~"* ]]; then
+        target_path="${target_path/#\~/$HOME}"
+    fi
+
+    [[ ! -L "$target_path" ]] || return 0
+
+    if [[ ! -e "$target_path" ]]; then
+        local parent_dir="."
+        if [[ "$target_path" == */* ]]; then
+            parent_dir="${target_path%/*}"
+            [[ -n "$parent_dir" ]] || parent_dir="/"
+        fi
+        ensure_user_dir "$parent_dir"
+        (
+            umask 077
+            ensure_user_file "$target_path"
+        )
+        return 0
+    fi
+
+    ensure_user_file "$target_path"
+    _mole_restrict_audit_log_permissions "$target_path"
+}
+
+# Ensure log directory and file exist with correct ownership.
+# Do not eagerly create operations.log before the first write: leaving it
+# absent after rotation prevents a concurrent startup from recreating a 0-byte
+# file that another rotating process would move over the .old archive.
 ensure_user_file "$LOG_FILE"
-if [[ "${MO_NO_OPLOG:-}" != "1" ]]; then
-    ensure_user_file "$OPERATIONS_LOG_FILE"
-fi
 
 # ============================================================================
 # Log Rotation
@@ -50,7 +97,11 @@ _mole_prepare_log_append() {
     if [[ -f "$1" && -w "$1" && ${EUID:-0} -ne 0 ]]; then
         return 0
     fi
-    ensure_user_file "$1"
+    if [[ "$1" == "$OPERATIONS_LOG_FILE" ]]; then
+        _mole_ensure_private_file "$1"
+    else
+        ensure_user_file "$1"
+    fi
 }
 
 # Surface audit-log write failures once per session. operations.log and
@@ -69,9 +120,16 @@ append_log_line() {
     local line="${2:-}"
 
     if [[ "$file_path" == "$OPERATIONS_LOG_FILE" ]]; then
+        if [[ -L "$file_path" ]]; then
+            _mole_warn_log_broken "symlink: $file_path"
+            return 0
+        fi
         _mole_escape_log_value line "$line"
         _mole_prepare_log_append "$file_path" 2> /dev/null || true
-        printf '%s\n' "$line" >> "$file_path" 2> /dev/null ||
+        (
+            umask 077
+            printf '%s\n' "$line" >> "$file_path"
+        ) 2> /dev/null ||
             _mole_warn_log_broken "write to: $file_path"
         return 0
     fi
@@ -84,6 +142,10 @@ append_log_lines() {
     shift
 
     if [[ "$file_path" == "$OPERATIONS_LOG_FILE" ]]; then
+        if [[ -L "$file_path" ]]; then
+            _mole_warn_log_broken "symlink: $file_path"
+            return 0
+        fi
         _mole_prepare_log_append "$file_path" 2> /dev/null || true
         local record
         local -a operation_records=()
@@ -91,12 +153,38 @@ append_log_lines() {
             _mole_escape_log_value record "$record"
             operation_records+=("$record")
         done
-        printf '%s\n' "${operation_records[@]+"${operation_records[@]}"}" >> "$file_path" 2> /dev/null ||
+        (
+            umask 077
+            printf '%s\n' "${operation_records[@]+"${operation_records[@]}"}" >> "$file_path"
+        ) 2> /dev/null ||
             _mole_warn_log_broken "write to: $file_path"
         return 0
     fi
     _mole_prepare_log_append "$file_path"
     printf '%s\n' "$@" >> "$file_path" 2> /dev/null || true
+}
+
+# Rotate an audit log (operations.log or deletions.log) once it exceeds
+# max_size. Skips non-writable logs, symlinks, and non-regular .old targets
+# (such as a directory or symlink at .old). Uses `mv -f` so a read-only 0400
+# .old archive never prompts on a PTY, and does not eagerly recreate a 0-byte
+# replacement file so concurrent rotations hit ENOENT instead of clobbering
+# .old; the next write creates the log at 0600.
+_mole_rotate_audit_log() {
+    local log_file="$1"
+    local max_size="$2"
+
+    if [[ -f "$log_file" && ! -L "$log_file" && -w "$log_file" && -s "$log_file" ]]; then
+        if [[ ! -L "${log_file}.old" ]] && { [[ ! -e "${log_file}.old" ]] || [[ -f "${log_file}.old" ]]; }; then
+            local size
+            size=$(get_file_size "$log_file")
+            if [[ "$size" -gt "$max_size" ]]; then
+                mv -f "$log_file" "${log_file}.old" 2> /dev/null || true
+            fi
+        fi
+    fi
+
+    _mole_restrict_audit_log_permissions "$log_file" "${log_file}.old"
 }
 
 # Rotate log file if it exceeds maximum size
@@ -117,15 +205,15 @@ rotate_log_once() {
 
     # Rotate operations log (5MB limit)
     if [[ "${MO_NO_OPLOG:-}" != "1" ]]; then
-        local oplog_max_size="$OPLOG_MAX_SIZE_DEFAULT"
-        if [[ -s "$OPERATIONS_LOG_FILE" ]]; then
-            local size
-            size=$(get_file_size "$OPERATIONS_LOG_FILE")
-            if [[ "$size" -gt "$oplog_max_size" ]]; then
-                mv "$OPERATIONS_LOG_FILE" "${OPERATIONS_LOG_FILE}.old" 2> /dev/null || true
-                ensure_user_file "$OPERATIONS_LOG_FILE"
-            fi
-        fi
+        _mole_rotate_audit_log "$OPERATIONS_LOG_FILE" "$OPLOG_MAX_SIZE_DEFAULT"
+    fi
+
+    # Rotate deletions log (5MB limit, same cap as operations.log).
+    # Never create deletions.log eagerly when it does not exist yet.
+    local deletions_log="${MOLE_DELETE_LOG:-${HOME}/Library/Logs/mole/deletions.log}"
+    if [[ -e "$deletions_log" || -e "${deletions_log}.old" ]]; then
+        _mole_rotate_audit_log "$deletions_log" "$OPLOG_MAX_SIZE_DEFAULT"
+        export _MOLE_DELETE_LOG_ROTATED_PATH="$deletions_log"
     fi
 }
 
@@ -569,8 +657,14 @@ print_summary_block() {
 # Initialize Logging
 # ============================================================================
 
-# Perform log rotation check on module load
-rotate_log_once
+# Perform log rotation check on module load. When a child shell inherits
+# MOLE_LOG_ROTATED=1 (possibly under a new HOME), still tighten an existing
+# operations.log without duplicating the chmod run during rotate_log_once.
+if [[ -z "${MOLE_LOG_ROTATED:-}" ]]; then
+    rotate_log_once
+elif [[ "${MO_NO_OPLOG:-}" != "1" ]]; then
+    _mole_restrict_audit_log_permissions "$OPERATIONS_LOG_FILE"
+fi
 
 # If debug mode is enabled, log system info immediately
 if [[ "${MO_DEBUG:-}" == "1" ]]; then

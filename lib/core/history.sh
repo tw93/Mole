@@ -703,22 +703,33 @@ history_load_deletions() {
 
     history_reset_deletions
 
-    [[ -f "$log_file" ]] || return 0
+    [[ (-f "$log_file" && ! -L "$log_file") || (-f "$log_file.old" && ! -L "$log_file.old") ]] || return 0
 
-    # Keep the newest valid rows in a ring when the caller supplies a limit.
-    # An unterminated final row still counts, and malformed rows consume no slot.
-    while IFS=$'\t' read -r timestamp mode size_kb status path || [[ -n "$timestamp" ]]; do
-        [[ -n "${timestamp:-}" && -n "${mode:-}" && -n "${status:-}" ]] || continue
-        HISTORY_DELETE_TIMESTAMPS[next]="$timestamp"
-        HISTORY_DELETE_MODES[next]="$mode"
-        HISTORY_DELETE_SIZE_KB[next]="${size_kb:-unknown}"
-        HISTORY_DELETE_STATUSES[next]="$status"
-        HISTORY_DELETE_PATHS[next]="${path:-}"
-        next=$((next + 1))
-        if [[ "$next" -eq "$limit" ]]; then
-            next=0
-        fi
-    done < "$log_file"
+    # rotate_log_once moves deletions.log to .old once it passes 5 MB, so read
+    # .old first to keep chronological order across rotations. Skip missing,
+    # symlinked, or unreadable files without dropping the other one.
+    local part
+    for part in "$log_file.old" "$log_file"; do
+        [[ -f "$part" && ! -L "$part" ]] || continue
+        mole_file_openable "$part" || continue
+        timestamp=""
+        # Keep the newest valid rows in a ring when the caller supplies a limit.
+        # An unterminated final row still counts, and malformed rows consume no slot.
+        {
+            while IFS=$'\t' read -r timestamp mode size_kb status path || [[ -n "${timestamp:-}" ]]; do
+                [[ -n "${timestamp:-}" && -n "${mode:-}" && -n "${status:-}" ]] || continue
+                HISTORY_DELETE_TIMESTAMPS[next]="$timestamp"
+                HISTORY_DELETE_MODES[next]="$mode"
+                HISTORY_DELETE_SIZE_KB[next]="${size_kb:-unknown}"
+                HISTORY_DELETE_STATUSES[next]="$status"
+                HISTORY_DELETE_PATHS[next]="${path:-}"
+                next=$((next + 1))
+                if [[ "$next" -eq "$limit" ]]; then
+                    next=0
+                fi
+            done < "$part"
+        } 2> /dev/null || true
+    done
 
     # A partially overwritten ring starts at the next write slot. Callers and
     # both renderers expect the retained rows in their original file order.

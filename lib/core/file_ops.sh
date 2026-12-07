@@ -3564,6 +3564,10 @@ _mole_delete_log() {
     local target="$4"
 
     local log_file="${MOLE_DELETE_LOG:-$HOME/Library/Logs/mole/deletions.log}"
+    if [[ -L "$log_file" ]]; then
+        _mole_warn_log_broken "symlink: $log_file"
+        return 0
+    fi
     local log_dir
     log_dir="${log_file%/*}"
     [[ "$log_dir" != "$log_file" ]] || log_dir="."
@@ -3577,6 +3581,15 @@ _mole_delete_log() {
         return 0
     fi
 
+    # Rotate and restrict permissions once per deletions log path, including
+    # custom MOLE_DELETE_LOG overrides set after rotate_log_once ran.
+    if [[ "${_MOLE_DELETE_LOG_ROTATED_PATH:-}" != "$log_file" ]]; then
+        if [[ -e "$log_file" || -e "${log_file}.old" ]]; then
+            _mole_rotate_audit_log "$log_file" "$OPLOG_MAX_SIZE_DEFAULT"
+        fi
+        export _MOLE_DELETE_LOG_ROTATED_PATH="$log_file"
+    fi
+
     local ts
     ts=$(date '+%Y-%m-%dT%H:%M:%S%z' 2> /dev/null || echo "unknown")
 
@@ -3584,9 +3597,12 @@ _mole_delete_log() {
     _mole_escape_log_value size_kb "$size_kb"
     _mole_escape_log_value status "$status"
     _mole_escape_log_value target "$target"
-    if ! printf '%s\t%s\t%s\t%s\t%s\n' \
-        "$ts" "$mode" "$size_kb" "$status" "$target" \
-        >> "$log_file" 2> /dev/null; then
+    if ! (
+        umask 077
+        printf '%s\t%s\t%s\t%s\t%s\n' \
+            "$ts" "$mode" "$size_kb" "$status" "$target" \
+            >> "$log_file"
+    ) 2> /dev/null; then
         _mole_warn_log_broken "write to: $log_file"
     fi
 }
