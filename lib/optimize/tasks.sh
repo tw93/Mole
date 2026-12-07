@@ -997,7 +997,7 @@ opt_prune_spotlight_orphan_rules() {
 
     # Parse one complete immutable snapshot before resolving any apps. An
     # indexed read failure against the live file is not an end-of-array marker.
-    local snapshot="" count="" entry="" i=0
+    local snapshot="" array_xml="" count="" entry="" i=0
     local -a rules=() keep=() removed=()
     if ! snapshot=$(/usr/bin/plutil -convert xml1 -o - "$plist" 2> /dev/null) ||
         ! count=$(printf '%s' "$snapshot" | /usr/bin/plutil -extract EnabledPreferenceRules raw -expect array -o - - 2> /dev/null) ||
@@ -1006,20 +1006,64 @@ opt_prune_spotlight_orphan_rules() {
         optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
         return 0
     fi
-    for ((i = 0; i < count; i++)); do
-        # The sentinel preserves trailing newlines in a stored string.
-        if ! entry=$(
-            printf '%s' "$snapshot" | /usr/bin/plutil -extract "EnabledPreferenceRules.$i" raw -expect string -o - - 2> /dev/null || exit $?
-            printf '\001'
-        ); then
-            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect Spotlight search rules"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
-            return 0
+    # Stream root EnabledPreferenceRules string items via NUL-delimited process
+    # substitution ($(...) strips NUL bytes in Bash), falling back to indexed
+    # plutil on extraction failure or non-string entries.
+    if [[ $count -gt 0 ]] && [[ -x /usr/bin/perl ]] &&
+        array_xml=$(printf '%s' "$snapshot" | /usr/bin/plutil -extract EnabledPreferenceRules xml1 -expect array -o - - 2> /dev/null); then
+        while IFS= read -r -d '' entry; do
+            rules+=("$entry")
+        done < <(
+            # shellcheck disable=SC2016 # Perl expands its own variables inside single quotes.
+            printf '%s' "$array_xml" | /usr/bin/perl -0777 -ne '
+                my $unescape = sub {
+                    my ($s) = @_;
+                    $s =~ s/&lt;/</g;
+                    $s =~ s/&gt;/>/g;
+                    $s =~ s/&quot;/"/g;
+                    $s =~ s/&apos;/\x27/g;
+                    $s =~ s/&#(\d+);/chr($1)/ge;
+                    $s =~ s/&#x([0-9a-fA-F]+);/chr(hex($1))/ge;
+                    $s =~ s/&amp;/&/g;
+                    return $s;
+                };
+                if (m{<plist\b[^>]*>\s*<array>(.*)</array>\s*</plist>}s) {
+                    my $body = $1;
+                    my $rest = $body;
+                    $rest =~ s{<string>(?:(?!</string>).)*</string>|<string\s*/>}{}gs;
+                    if ($rest !~ /\S/) {
+                        my @items;
+                        while ($body =~ m{<string>((?:(?!</string>).)*)</string>|<string\s*/>}gs) {
+                            push @items, defined $1 ? $unescape->($1) : "";
+                        }
+                        if (@items == '"$count"' && !grep { /\0|\n/ } @items) {
+                            print join("\0", @items), "\0";
+                        }
+                    }
+                }
+            ' 2> /dev/null
+        )
+        if [[ ${#rules[@]} -ne $count ]]; then
+            rules=()
         fi
-        entry="${entry%$'\001'}"
-        entry="${entry%$'\n'}" # plutil's terminating newline, not string content.
-        rules+=("$entry")
-    done
+    fi
+
+    if [[ $count -gt 0 && ${#rules[@]} -ne $count ]]; then
+        for ((i = 0; i < count; i++)); do
+            # The sentinel preserves trailing newlines in a stored string.
+            if ! entry=$(
+                printf '%s' "$snapshot" | /usr/bin/plutil -extract "EnabledPreferenceRules.$i" raw -expect string -o - - 2> /dev/null || exit $?
+                printf '\001'
+            ); then
+                echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect Spotlight search rules"
+                optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+                return 0
+            fi
+            entry="${entry%$'\001'}"
+            entry="${entry%$'\n'}" # plutil's terminating newline, not string content.
+            rules+=("$entry")
+        done
+    fi
     for entry in "${rules[@]+"${rules[@]}"}"; do
         case "$entry" in
             # Never touch system or Apple rules (e.g. System.iphoneApps); these
