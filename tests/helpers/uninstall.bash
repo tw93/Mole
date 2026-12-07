@@ -29,3 +29,21 @@ mole_test_select_all_uninstall_data() {
         return 0
     }
 }
+
+# Create a standard fixture set of user-level app leftovers under $HOME.
+create_app_artifacts() {
+    mkdir -p "$HOME/Applications/TestApp.app"
+    mkdir -p "$HOME/Library/Application Support/TestApp"
+    mkdir -p "$HOME/Library/Caches/TestApp"
+    mkdir -p "$HOME/Library/Containers/com.example.TestApp"
+    mkdir -p "$HOME/Library/Preferences"
+    touch "$HOME/Library/Preferences/com.example.TestApp.plist"
+    touch "$HOME/Library/Preferences/TestApp.plist"
+    mkdir -p "$HOME/Library/Preferences/ByHost"
+    touch "$HOME/Library/Preferences/ByHost/com.example.TestApp.ABC123.plist"
+    mkdir -p "$HOME/Library/Saved Application State/com.example.TestApp.savedState"
+    mkdir -p "$HOME/Library/Saved Application State/TestApp.savedState"
+    mkdir -p "$HOME/Library/LaunchAgents"
+    touch "$HOME/Library/LaunchAgents/com.example.TestApp.plist"
+    mkdir -p "$HOME/.cache/testapp"
+}

@@ -3,8 +3,12 @@
 # Removes heavy project build artifacts and dependencies.
 set -euo pipefail
 
-PROJECT_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CORE_LIB_DIR="$(cd "$PROJECT_LIB_DIR/../core" && pwd)"
+_mole_src="${BASH_SOURCE[0]}"
+_mole_dir="${_mole_src%/*}"
+[[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
+PROJECT_LIB_DIR="$(cd "$_mole_dir" && pwd)"
+unset _mole_src _mole_dir
+CORE_LIB_DIR="${PROJECT_LIB_DIR%/*}/core"
 if ! command -v ensure_user_dir > /dev/null 2>&1; then
     # shellcheck disable=SC1090
     source "$CORE_LIB_DIR/common.sh"

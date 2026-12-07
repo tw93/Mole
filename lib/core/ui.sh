@@ -9,8 +9,16 @@ if [[ -n "${MOLE_UI_LOADED:-}" ]]; then
 fi
 readonly MOLE_UI_LOADED=1
 
-_MOLE_CORE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[[ -z "${MOLE_BASE_LOADED:-}" ]] && source "$_MOLE_CORE_DIR/base.sh"
+if [[ -z "${MOLE_BASE_LOADED:-}" ]]; then
+    if [[ -z "${_MOLE_CORE_DIR:-}" ]]; then
+        _mole_src="${BASH_SOURCE[0]}"
+        _mole_dir="${_mole_src%/*}"
+        [[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
+        _MOLE_CORE_DIR="$(cd "$_mole_dir" && pwd)"
+        unset _mole_src _mole_dir
+    fi
+    source "$_MOLE_CORE_DIR/base.sh"
+fi
 
 # Timeout for the second key of a multi-key sequence (e.g. gg -> jump to top).
 # Bash 4.0+ accepts fractional `read -t` values; macOS default Bash 3.2 rejects

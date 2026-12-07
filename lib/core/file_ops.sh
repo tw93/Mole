@@ -21,7 +21,13 @@ readonly MOLE_ERR_OWNER_UNVERIFIED=16
 readonly MOLE_ERR_APP_REAPPEARED=17
 
 # Ensure dependencies are loaded
-_MOLE_CORE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${_MOLE_CORE_DIR:-}" ]]; then
+    _mole_src="${BASH_SOURCE[0]}"
+    _mole_dir="${_mole_src%/*}"
+    [[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
+    _MOLE_CORE_DIR="$(cd "$_mole_dir" && pwd)"
+    unset _mole_src _mole_dir
+fi
 if [[ -z "${MOLE_BASE_LOADED:-}" ]]; then
     # shellcheck source=lib/core/base.sh
     source "$_MOLE_CORE_DIR/base.sh"

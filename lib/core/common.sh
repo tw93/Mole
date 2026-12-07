@@ -10,7 +10,11 @@ if [[ -n "${MOLE_COMMON_LOADED:-}" ]]; then
 fi
 readonly MOLE_COMMON_LOADED=1
 
-_MOLE_CORE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_mole_src="${BASH_SOURCE[0]}"
+_mole_dir="${_mole_src%/*}"
+[[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
+_MOLE_CORE_DIR="$(cd "$_mole_dir" && pwd)"
+unset _mole_src _mole_dir
 
 # Load core modules
 source "$_MOLE_CORE_DIR/base.sh"

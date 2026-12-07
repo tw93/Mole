@@ -12,7 +12,13 @@ readonly MOLE_LOG_LOADED=1
 
 # Ensure base.sh is loaded for colors and icons
 if [[ -z "${MOLE_BASE_LOADED:-}" ]]; then
-    _MOLE_CORE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    if [[ -z "${_MOLE_CORE_DIR:-}" ]]; then
+        _mole_src="${BASH_SOURCE[0]}"
+        _mole_dir="${_mole_src%/*}"
+        [[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
+        _MOLE_CORE_DIR="$(cd "$_mole_dir" && pwd)"
+        unset _mole_src _mole_dir
+    fi
     # shellcheck source=lib/core/base.sh
     source "$_MOLE_CORE_DIR/base.sh"
 fi
@@ -100,7 +106,7 @@ rotate_log_once() {
     export MOLE_LOG_ROTATED=1
 
     local max_size="$LOG_MAX_SIZE_DEFAULT"
-    if [[ -f "$LOG_FILE" ]]; then
+    if [[ -s "$LOG_FILE" ]]; then
         local size
         size=$(get_file_size "$LOG_FILE")
         if [[ "$size" -gt "$max_size" ]]; then
@@ -112,7 +118,7 @@ rotate_log_once() {
     # Rotate operations log (5MB limit)
     if [[ "${MO_NO_OPLOG:-}" != "1" ]]; then
         local oplog_max_size="$OPLOG_MAX_SIZE_DEFAULT"
-        if [[ -f "$OPERATIONS_LOG_FILE" ]]; then
+        if [[ -s "$OPERATIONS_LOG_FILE" ]]; then
             local size
             size=$(get_file_size "$OPERATIONS_LOG_FILE")
             if [[ "$size" -gt "$oplog_max_size" ]]; then

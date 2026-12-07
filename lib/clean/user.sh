@@ -2,7 +2,11 @@
 # User Data Cleanup Module
 set -euo pipefail
 
-_mole_user_module_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_mole_src="${BASH_SOURCE[0]}"
+_mole_dir="${_mole_src%/*}"
+[[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
+_mole_user_module_dir="$(cd "$_mole_dir" && pwd)"
+unset _mole_src _mole_dir
 # shellcheck disable=SC1090
 source "$_mole_user_module_dir/purge_shared.sh"
 # shellcheck disable=SC1090

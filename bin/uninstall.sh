@@ -21,7 +21,11 @@ export LC_ALL=C
 export LANG=C
 
 # Load shared helpers.
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_mole_src="${BASH_SOURCE[0]}"
+_mole_dir="${_mole_src%/*}"
+[[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
+SCRIPT_DIR="$(cd "$_mole_dir" && pwd)"
+unset _mole_src _mole_dir
 source "$SCRIPT_DIR/../lib/core/common.sh"
 
 # Clean temp files on exit.
@@ -127,9 +131,17 @@ uninstall_inline_du_size_kb() {
 # result (no `defaults`, or a fresh account with no array) simply skips the
 # localized lookup and leaves the bundle's unlocalized names in charge.
 mole_uninstall_preferred_languages() {
-    defaults read -g AppleLanguages 2> /dev/null |
-        sed -e 's/[()"]//g' -e 's/,//g' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' |
-        grep -v '^$'
+    local raw="" line=""
+    raw=$(defaults read -g AppleLanguages 2> /dev/null || true)
+    while IFS= read -r line; do
+        line="${line//(/}"
+        line="${line//)/}"
+        line="${line//\"/}"
+        line="${line//,/}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ -n "$line" ]] && printf '%s\n' "$line"
+    done <<< "$raw"
 }
 
 # Directory names to try inside Contents/Resources for one BCP-47 tag, most
@@ -166,7 +178,11 @@ readonly MOLE_UNINSTALL_PREFERRED_LANGS="$(mole_uninstall_preferred_languages)"
 # Display names depend on the ordered language list. Keep the fingerprint in
 # each cache row so a language change invalidates only the derived name while
 # size and last-used metadata remain reusable.
-readonly MOLE_UNINSTALL_LANGUAGE_SIGNATURE="$(printf '%s' "$MOLE_UNINSTALL_PREFERRED_LANGS" | cksum | awk '{print $1 ":" $2}')"
+_mole_lang_crc=""
+_mole_lang_bytes=""
+read -r _mole_lang_crc _mole_lang_bytes _ < <(printf '%s' "$MOLE_UNINSTALL_PREFERRED_LANGS" | cksum)
+readonly MOLE_UNINSTALL_LANGUAGE_SIGNATURE="${_mole_lang_crc}:${_mole_lang_bytes}"
+unset _mole_lang_crc _mole_lang_bytes
 
 # The bundle's own name for a locale, read from the same InfoPlist.strings that
 # Finder consults. Prints nothing when the bundle does not localize the name,

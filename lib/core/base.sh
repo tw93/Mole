@@ -1120,11 +1120,13 @@ ensure_user_dir() {
         target_path="${target_path/#\~/$HOME}"
     fi
 
-    mkdir -p "$target_path" 2> /dev/null || true
-
     if ! is_root_user; then
+        [[ -d "$target_path" ]] && return 0
+        mkdir -p "$target_path" 2> /dev/null || true
         return 0
     fi
+
+    mkdir -p "$target_path" 2> /dev/null || true
 
     local sudo_user="${SUDO_USER:-}"
     if [[ -z "$sudo_user" || "$sudo_user" == "root" ]]; then
@@ -1187,8 +1189,19 @@ ensure_user_file() {
         target_path="${target_path/#\~/$HOME}"
     fi
 
-    ensure_user_dir "$(dirname "$target_path")"
-    touch "$target_path" 2> /dev/null || true
+    if ! is_root_user && [[ -f "$target_path" && -w "$target_path" ]]; then
+        return 0
+    fi
+
+    local parent_dir="."
+    if [[ "$target_path" == */* ]]; then
+        parent_dir="${target_path%/*}"
+        [[ -n "$parent_dir" ]] || parent_dir="/"
+    fi
+    ensure_user_dir "$parent_dir"
+    if [[ ! -e "$target_path" ]]; then
+        : >> "$target_path" 2> /dev/null || touch "$target_path" 2> /dev/null || true
+    fi
 
     if ! is_root_user; then
         return 0

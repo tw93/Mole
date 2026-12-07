@@ -57,7 +57,9 @@ jobs:
           # call while still leaving several times the local measurement.
           MOLE_PERF_BYTES_TO_HUMAN_LIMIT_MS: "1000"
           MOLE_PERF_NORMALIZE_PATHS_LIMIT_MS: "10000"
-          MOLE_TEST_JOBS: "6"
+          # Hosted macos-26 has 3 vCPUs; 4 workers overlap I/O waits without
+          # 2x fork-lock thrashing when heavy suites start concurrently via LPT.
+          MOLE_TEST_JOBS: "4"
           # Emits a "Slowest test files" table at the end of the run. Parallel
           # TAP output cannot be attributed to a file, so without this a single
           # slow file that sets the whole job's wall clock stays invisible.

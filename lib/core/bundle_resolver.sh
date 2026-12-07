@@ -11,8 +11,12 @@ if [[ -n "${_MOLE_BUNDLE_RESOLVER_LOADED:-}" ]]; then
 fi
 readonly _MOLE_BUNDLE_RESOLVER_LOADED=1
 
-_MOLE_BUNDLE_RESOLVER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -z "${MOLE_TIMEOUTS_LOADED:-}" ]]; then
+    _mole_src="${BASH_SOURCE[0]}"
+    _mole_dir="${_mole_src%/*}"
+    [[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
+    _MOLE_BUNDLE_RESOLVER_DIR="$(cd "$_mole_dir" && pwd)"
+    unset _mole_src _mole_dir
     # shellcheck source=lib/core/timeouts.sh
     source "$_MOLE_BUNDLE_RESOLVER_DIR/timeouts.sh"
 fi
