@@ -1051,6 +1051,44 @@ EOF
 	[[ "$output" == "FAST:--json /tmp /var" ]]
 }
 
+@test "mole fast-dispatch appends /usr/sbin and /sbin to PATH without duplicating" {
+	local fake_root="$HOME/fast-dispatch-path-root"
+	mkdir -p "$fake_root/bin" "$fake_root/lib/core"
+	cp "$PROJECT_ROOT/mole" "$fake_root/mole"
+	chmod +x "$fake_root/mole"
+	cat > "$fake_root/lib/core/common.sh" << 'EOF'
+echo "ERROR: common.sh should not be sourced during early dispatch" >&2
+exit 99
+EOF
+	cat > "$fake_root/bin/status-go" << 'EOF'
+#!/bin/bash
+printf 'BIN=status PATH=%s ARGS=%s\n' "$PATH" "$*"
+EOF
+	cat > "$fake_root/bin/analyze-go" << 'EOF'
+#!/bin/bash
+printf 'BIN=analyze PATH=%s ARGS=%s\n' "$PATH" "$*"
+EOF
+	chmod +x "$fake_root/bin/status-go" "$fake_root/bin/analyze-go"
+
+	run env HOME="$HOME" PATH="/usr/bin:/bin" "$fake_root/mole" status --json
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == "BIN=status PATH=/usr/bin:/bin:/usr/sbin:/sbin ARGS=--json" ]] || { echo "$output"; return 1; }
+
+	run env HOME="$HOME" PATH="/usr/bin:/bin" "$fake_root/mole" analyze --json /tmp
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == "BIN=analyze PATH=/usr/bin:/bin:/usr/sbin:/sbin ARGS=--json /tmp" ]] || { echo "$output"; return 1; }
+
+	# Existing entries stay in order without duplicating /usr/sbin or /sbin.
+	run env HOME="$HOME" PATH="/custom/bin:/usr/sbin:/usr/bin:/sbin:/bin" "$fake_root/mole" status --json
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == "BIN=status PATH=/custom/bin:/usr/sbin:/usr/bin:/sbin:/bin ARGS=--json" ]] || { echo "$output"; return 1; }
+
+	# Prefix-similar entries must not suppress appending /usr/sbin or /sbin.
+	run env HOME="$HOME" PATH="/usr/sbin/custom:/sbin/custom:/usr/bin:/bin" "$fake_root/mole" status --json
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == "BIN=status PATH=/usr/sbin/custom:/sbin/custom:/usr/bin:/bin:/usr/sbin:/sbin ARGS=--json" ]] || { echo "$output"; return 1; }
+}
+
 @test "mo analyze --json entries contain required fields" {
 	if [[ ! -x "${ANALYZE_BIN:-}" ]]; then
 		skip "analyze binary not available (go not installed?)"
