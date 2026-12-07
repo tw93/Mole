@@ -3031,8 +3031,8 @@ clean_application_support_logs() {
                             mole_record_user_sink_dry_run_target "$candidate" 0 1 false || continue
                         fi
                     else
-                        # Remove entire candidate directory in one go; skip fallback du sizing.
-                        safe_remove "$candidate" true "unknown" > /dev/null 2>&1 || true
+                        # Remove entire candidate directory in one go
+                        safe_remove "$candidate" true > /dev/null 2>&1 || true
                     fi
                     found_any=true
                     cleaned_count=$((cleaned_count + 1))
@@ -3089,7 +3089,7 @@ clean_application_support_logs() {
                         if [[ "$item_size_known" == "true" ]]; then
                             safe_remove "$item" true "$item_size_kb" > /dev/null 2>&1 || true
                         else
-                            safe_remove "$item" true "unknown" > /dev/null 2>&1 || true
+                            safe_remove "$item" true > /dev/null 2>&1 || true
                         fi
                     fi
                 done < <(command find "$candidate" -mindepth 1 -maxdepth 1 -print0 2> /dev/null || true)
@@ -3126,7 +3126,7 @@ clean_application_support_logs() {
                             mole_record_user_sink_dry_run_target "$candidate" 0 1 false || continue
                         fi
                     else
-                        safe_remove "$candidate" true "unknown" > /dev/null 2>&1 || true
+                        safe_remove "$candidate" true > /dev/null 2>&1 || true
                     fi
                     found_any=true
                     cleaned_count=$((cleaned_count + 1))
@@ -3180,7 +3180,7 @@ clean_application_support_logs() {
                         if [[ "$item_size_known" == "true" ]]; then
                             safe_remove "$item" true "$item_size_kb" > /dev/null 2>&1 || true
                         else
-                            safe_remove "$item" true "unknown" > /dev/null 2>&1 || true
+                            safe_remove "$item" true > /dev/null 2>&1 || true
                         fi
                     fi
                 done < <(command find "$candidate" -mindepth 1 -maxdepth 1 -print0 2> /dev/null || true)
