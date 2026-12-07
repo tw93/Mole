@@ -1027,12 +1027,16 @@ opt_prune_spotlight_orphan_rules() {
                 };
                 if (m{<key>\s*EnabledPreferenceRules\s*</key>\s*<array>(.*?)</array>}s) {
                     my $body = $1;
-                    my @items;
-                    while ($body =~ m{<string>(.*?)</string>}gs) {
-                        push @items, $unescape->($1);
-                    }
-                    if (@items == '"$count"' && !grep { /\0|\n/ } @items) {
-                        print join("\0", @items), "\0";
+                    my $rest = $body;
+                    $rest =~ s{<string>(?:(?!</string>).)*</string>}{}gs;
+                    if ($rest !~ /\S/) {
+                        my @items;
+                        while ($body =~ m{<string>((?:(?!</string>).)*)</string>}gs) {
+                            push @items, $unescape->($1);
+                        }
+                        if (@items == '"$count"' && !grep { /\0|\n/ } @items) {
+                            print join("\0", @items), "\0";
+                        }
                     }
                 }
             ' 2> /dev/null

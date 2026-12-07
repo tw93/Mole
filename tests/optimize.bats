@@ -2645,3 +2645,46 @@ EOF
 	[[ "$output" == *"Custom.rule&test"* ]] || { echo "$output"; return 1; }
 }
 
+@test "opt_prune_spotlight_orphan_rules falls back to plutil on non-string rule entries" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/tasks.sh"
+
+mkdir -p "$HOME/Library/Preferences"
+cat > "$HOME/Library/Preferences/com.apple.Spotlight.plist" << 'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>EnabledPreferenceRules</key>
+<array>
+  <dict>
+    <key>nested</key>
+    <string>com.example.nested</string>
+  </dict>
+</array>
+</dict></plist>
+PLIST
+
+PLUTIL_LOG="$HOME/plutil.log"
+: > "$PLUTIL_LOG"
+eval "$(declare -f opt_prune_spotlight_orphan_rules | sed 's|/usr/bin/plutil|mock_plutil|g')"
+mock_plutil() {
+    printf '%s\n' "$*" >> "$PLUTIL_LOG"
+    command /usr/bin/plutil "$@"
+}
+bundle_has_installed_app() {
+    printf 'CHECKED=%s\n' "$1"
+    return 1
+}
+optimize_task_result() { printf 'OUTCOME=%s\n' "$1"; }
+opt_msg() { printf 'MSG=%s\n' "$1"; }
+DRY_RUN=true
+opt_prune_spotlight_orphan_rules
+printf 'PLUTIL_INDEX_CALLS=%s\n' "$(grep -c 'EnabledPreferenceRules\.' "$PLUTIL_LOG" || true)"
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"PLUTIL_INDEX_CALLS=1"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"Failed to inspect Spotlight search rules"* ]] || { echo "$output"; return 1; }
+	[[ "$output" != *"CHECKED="* ]] || { echo "$output"; return 1; }
+}
+
