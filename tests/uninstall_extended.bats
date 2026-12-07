@@ -3922,6 +3922,150 @@ EOF
     cmp "$HOME/expected-user-lines" "$HOME/.zshrc" || return 1
 }
 
+@test "_remove_completion_integration preserves unrelated lines when noclobber is inherited" {
+    local iso="$BATS_TEST_TMPDIR/remove-noclobber"
+    mkdir -p "$iso/dotfiles"
+    cat > "$iso/expected-zshrc" <<'RC'
+export KEEP_FIRST=yes
+export KEEP_LAST=yes
+RC
+    cat "$iso/expected-zshrc" > "$iso/dotfiles/zshrc"
+    cat >> "$iso/dotfiles/zshrc" <<'RC'
+# Mole shell completion
+if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi
+RC
+    chmod 640 "$iso/dotfiles/zshrc"
+    ln -s dotfiles/zshrc "$iso/.zshrc"
+
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" SHELLOPTS=noclobber MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/remove.sh"
+_remove_completion_integration
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -L "$iso/.zshrc" ] || return 1
+    cmp -s "$iso/expected-zshrc" "$iso/dotfiles/zshrc" || { cat "$iso/dotfiles/zshrc"; return 1; }
+    [ "$(/usr/bin/stat -f '%Lp' "$iso/dotfiles/zshrc")" = "640" ] || return 1
+    [[ -z "$(find "$iso/dotfiles" -maxdepth 1 -name '.mole-completion-clean.*')" ]] || return 1
+    [[ "$output" == *"Removed shell completion from $iso/.zshrc"* ]]
+}
+
+@test "_remove_completion_integration preserves the shell config when rewriting fails" {
+    local iso="$BATS_TEST_TMPDIR/remove-rewrite-fail"
+    mkdir -p "$iso/dotfiles" "$iso/readonly-bin" "$iso/failing-bin"
+    cat > "$iso/expected-zshrc" <<'RC'
+export KEEP_FIRST=yes
+export KEEP_LAST=yes
+# Mole shell completion
+if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi
+RC
+    cp "$iso/expected-zshrc" "$iso/dotfiles/zshrc"
+    ln -s dotfiles/zshrc "$iso/.zshrc"
+
+    # Case 1: temp file cannot be written (redirection fails with status 1).
+    # Also verify the scratch file is created beside the resolved target.
+    cat > "$iso/readonly-bin/mktemp" <<'SH'
+#!/bin/bash
+file=$(/usr/bin/mktemp "$@") || exit
+printf '%s\n' "$file" >> "${MOLE_TEST_MKTEMP_LOG:?}"
+chmod 400 "$file"
+printf '%s\n' "$file"
+SH
+    chmod +x "$iso/readonly-bin/mktemp"
+
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        MOLE_TEST_MKTEMP_LOG="$iso/mktemp.log" PATH="$iso/readonly-bin:$PATH" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/remove.sh"
+_remove_completion_integration
+EOF
+
+    [ "$status" -ne 0 ] || { echo "$output"; return 1; }
+    cmp -s "$iso/expected-zshrc" "$iso/dotfiles/zshrc" || { cat "$iso/dotfiles/zshrc"; return 1; }
+    [[ "$output" != *"Removed shell completion"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"$iso/.zshrc"* ]] || { echo "$output"; return 1; }
+    grep -Fq "$iso/dotfiles/.mole-completion-clean." "$iso/mktemp.log" || { cat "$iso/mktemp.log"; return 1; }
+    [[ -z "$(find "$iso/dotfiles" -maxdepth 1 -name '.mole-completion-clean.*')" ]] || return 1
+
+    # Case 2: grep stops after a partial copy and exits nonzero (e.g. full disk).
+    cat > "$iso/failing-bin/grep" <<'SH'
+#!/bin/bash
+if [[ "${1:-}" == "-Ev" ]]; then
+    /usr/bin/head -n 1 "$3"
+    exit 2
+fi
+exec /usr/bin/grep "$@"
+SH
+    chmod +x "$iso/failing-bin/grep"
+
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        PATH="$iso/failing-bin:$PATH" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/remove.sh"
+_remove_completion_integration
+EOF
+
+    [ "$status" -ne 0 ] || { echo "$output"; return 1; }
+    cmp -s "$iso/expected-zshrc" "$iso/dotfiles/zshrc" || { cat "$iso/dotfiles/zshrc"; return 1; }
+    [[ "$output" != *"Removed shell completion"* ]] || { echo "$output"; return 1; }
+    [[ -z "$(find "$iso/dotfiles" -maxdepth 1 -name '.mole-completion-clean.*')" ]]
+}
+
+@test "_remove_completion_integration empties a config with only Mole completion lines" {
+    local iso="$BATS_TEST_TMPDIR/remove-only-mole"
+    mkdir -p "$iso" "$iso/readonly-bin"
+    cat > "$iso/expected-only-mole" <<'RC'
+# Mole shell completion
+if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi
+RC
+    cp "$iso/expected-only-mole" "$iso/.zshrc"
+    chmod 640 "$iso/.zshrc"
+
+    # Unwritable temp file must still fail closed even when no user lines exist.
+    cat > "$iso/readonly-bin/mktemp" <<'SH'
+#!/bin/bash
+file=$(/usr/bin/mktemp "$@") || exit
+chmod 400 "$file"
+printf '%s\n' "$file"
+SH
+    chmod +x "$iso/readonly-bin/mktemp"
+
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        PATH="$iso/readonly-bin:$PATH" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/remove.sh"
+_remove_completion_integration
+EOF
+
+    [ "$status" -ne 0 ] || { echo "$output"; return 1; }
+    cmp -s "$iso/expected-only-mole" "$iso/.zshrc" || { cat "$iso/.zshrc"; return 1; }
+    [[ "$output" != *"Removed shell completion"* ]] || { echo "$output"; return 1; }
+
+    # Normal rewrite (even with noclobber active) cleanly empties the file.
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" SHELLOPTS=noclobber MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/remove.sh"
+_remove_completion_integration
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -f "$iso/.zshrc" ] || return 1
+    [ ! -s "$iso/.zshrc" ] || { cat "$iso/.zshrc"; return 1; }
+    [ "$(/usr/bin/stat -f '%Lp' "$iso/.zshrc")" = "640" ] || return 1
+    [[ "$output" == *"Removed shell completion from $iso/.zshrc"* ]]
+}
+
 @test "remove_mole without a terminal exits nonzero and removes nothing" {
     local iso="$BATS_TEST_TMPDIR/no-tty-remove"
     mkdir -p "$iso/.local/bin" "$iso/.config/mole" "$iso/.cache/mole"

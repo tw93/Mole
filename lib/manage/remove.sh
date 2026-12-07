@@ -73,7 +73,7 @@ _remove_completion_fish_files() {
 # through its target so the user's dotfile link survives, and the original mode
 # is preserved. Returns nonzero when anything could not be cleaned.
 _remove_completion_integration() {
-    local rc_file target original_mode temp_file grep_rc helper_rc=0
+    local rc_file target target_dir original_mode temp_file redirect_rc grep_rc check_rc helper_rc=0
     while IFS= read -r rc_file; do
         [[ -n "$rc_file" ]] || continue
         if ! target=$(mole_resolve_link_chain "$rc_file"); then
@@ -82,15 +82,31 @@ _remove_completion_integration() {
             continue
         fi
         original_mode=$("$STAT_BSD" -f '%Mp%Lp' "$target" 2> /dev/null || true)
-        temp_file=$(mktemp "${TMPDIR:-/tmp}/mole-completion-clean.XXXXXX") || {
+        target_dir="${target%/*}"
+        [[ "$target_dir" != "$target" ]] || target_dir="."
+        # Beside the target so the final mv is a rename within one file system.
+        temp_file=$(mktemp "${target_dir}/.mole-completion-clean.XXXXXX") || {
             log_warning "Could not prepare a temporary file to clean shell completion in $rc_file"
             helper_rc=1
             continue
         }
+        redirect_rc=0
         grep_rc=0
-        grep -Ev "$MOLE_COMPLETION_LINE_PATTERN" "$target" > "$temp_file" || grep_rc=$?
-        if [[ "$grep_rc" -gt 1 ]]; then
-            log_warning "Could not read shell completion entries from $target"
+        # Use >| because mktemp already created the file and noclobber may be set.
+        # Redirecting the compound command keeps a redirect open failure distinct
+        # from grep exiting 1 when no non-Mole lines remain.
+        {
+            grep -Ev "$MOLE_COMPLETION_LINE_PATTERN" "$target" || grep_rc=$?
+        } >| "$temp_file" || redirect_rc=$?
+        if [[ "$redirect_rc" -eq 0 && "$grep_rc" -eq 1 ]]; then
+            check_rc=0
+            grep -Eqv "$MOLE_COMPLETION_LINE_PATTERN" "$target" || check_rc=$?
+            if [[ "$check_rc" -ne 1 ]]; then
+                grep_rc=2
+            fi
+        fi
+        if [[ "$redirect_rc" -ne 0 || "$grep_rc" -gt 1 ]]; then
+            log_warning "Could not rewrite shell completion file: $rc_file"
             rm -f "$temp_file" || true # SAFE: exact mktemp-created scratch file
             helper_rc=1
             continue
