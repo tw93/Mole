@@ -562,6 +562,10 @@ create_inline_spinner_control_dir() {
     MOLE_TEMP_DIRS+=("$INLINE_SPINNER_CONTROL_DIR")
 }
 
+_MOLE_SPINNER_COLS=""
+_MOLE_SPINNER_COLS_SECOND=""
+_INLINE_SPINNER_LAST_MSG=""
+
 # Keep spinner message on one line and avoid wrapping/noisy output on narrow terminals.
 format_spinner_message() {
     local message="$1"
@@ -569,8 +573,17 @@ format_spinner_message() {
     message="${message//$'\n'/ }"
 
     local cols=80
-    if command -v tput > /dev/null 2>&1; then
-        cols=$(tput cols 2> /dev/null || echo "80")
+    if [[ -n "${COLUMNS:-}" && "$COLUMNS" =~ ^[0-9]+$ && "$COLUMNS" -gt 0 ]]; then
+        cols="$COLUMNS"
+    elif [[ -n "$_MOLE_SPINNER_COLS" && "$_MOLE_SPINNER_COLS_SECOND" =~ ^[0-9]+$ && $((SECONDS - _MOLE_SPINNER_COLS_SECOND)) -lt 2 ]]; then
+        cols="$_MOLE_SPINNER_COLS"
+    else
+        if command -v tput > /dev/null 2>&1; then
+            cols=$(tput cols 2> /dev/null || echo "80")
+        fi
+        [[ "$cols" =~ ^[0-9]+$ && "$cols" -gt 0 ]] || cols=80
+        _MOLE_SPINNER_COLS="$cols"
+        _MOLE_SPINNER_COLS_SECOND="$SECONDS"
     fi
     [[ "$cols" =~ ^[0-9]+$ ]] || cols=80
 
@@ -599,6 +612,7 @@ start_inline_spinner() {
     local message="$1"
     local display_message
     display_message=$(format_spinner_message "$message")
+    _INLINE_SPINNER_LAST_MSG="$display_message"
 
     if [[ -t 1 ]]; then
         if ! create_inline_spinner_control_dir; then
@@ -622,6 +636,8 @@ start_inline_spinner() {
         (
             local stop_file="$INLINE_SPINNER_STOP_FILE"
             local msg_file="$INLINE_SPINNER_MSG_FILE"
+            local _sleep_pid=""
+            trap '[[ -n "$_sleep_pid" ]] && kill "$_sleep_pid" 2> /dev/null || true; rm -f "$stop_file" 2> /dev/null || true; exit 0' TERM
             mo_load_spinner_frames
             local i=0
             local current_message="$display_message"
@@ -630,7 +646,7 @@ start_inline_spinner() {
             # Clear line on first output to prevent text remnants from previous messages
             printf "\r\033[2K" >&2 || true
 
-            # Cooperative exit: check for stop file instead of relying on signals
+            # Cooperative exit on stop_file, interrupted immediately via SIGTERM.
             while [[ ! -f "$stop_file" ]]; do
                 local c="${MO_SPINNER_FRAMES[$((i % ${#MO_SPINNER_FRAMES[@]}))]}"
                 # Re-read the message each frame; erase the line only when the
@@ -647,7 +663,10 @@ start_inline_spinner() {
                 # Output to stderr to avoid interfering with stdout
                 printf "${frame_lead}${MOLE_SPINNER_PREFIX:-}${BLUE}%s${NC} %s" "$c" "$current_message" >&2 || break
                 i=$((i + 1))
-                /bin/sleep 0.08
+                /bin/sleep 0.08 &
+                _sleep_pid=$!
+                wait "$_sleep_pid" 2> /dev/null || true
+                _sleep_pid=""
             done
 
             # Clean up stop file before exiting
@@ -663,22 +682,11 @@ start_inline_spinner() {
 
 stop_inline_spinner() {
     if [[ -n "$INLINE_SPINNER_PID" ]]; then
-        # Cooperative stop: create stop file to signal spinner to exit
+        # Cooperative stop plus SIGTERM interrupts the frame sleep immediately.
         if [[ -n "$INLINE_SPINNER_STOP_FILE" ]]; then
             touch "$INLINE_SPINNER_STOP_FILE" 2> /dev/null || true
         fi
-
-        # Wait briefly for cooperative exit
-        local wait_count=0
-        while kill -0 "$INLINE_SPINNER_PID" 2> /dev/null && [[ $wait_count -lt 5 ]]; do
-            /bin/sleep 0.05 2> /dev/null || true
-            wait_count=$((wait_count + 1))
-        done
-
-        # Only use SIGKILL as last resort if process is stuck
-        if kill -0 "$INLINE_SPINNER_PID" 2> /dev/null; then
-            kill -KILL "$INLINE_SPINNER_PID" 2> /dev/null || true
-        fi
+        kill -TERM "$INLINE_SPINNER_PID" 2> /dev/null || true
 
         wait "$INLINE_SPINNER_PID" 2> /dev/null || true
 
@@ -692,6 +700,7 @@ stop_inline_spinner() {
         INLINE_SPINNER_STOP_FILE=""
         INLINE_SPINNER_MSG_FILE=""
         INLINE_SPINNER_CONTROL_DIR=""
+        _INLINE_SPINNER_LAST_MSG=""
 
         # Clear the line - use \033[2K to clear entire line, not just to end
         [[ -t 2 ]] && printf "\r\033[2K" >&2 || true
@@ -708,6 +717,9 @@ update_inline_spinner_message() {
 
     local display_message
     display_message=$(format_spinner_message "$message")
+    if [[ "$display_message" == "$_INLINE_SPINNER_LAST_MSG" ]]; then
+        return 0
+    fi
 
     # Write-then-rename so the spinner never reads a half-truncated file.
     local tmp_file
@@ -720,6 +732,7 @@ update_inline_spinner_message() {
         rm -f "$tmp_file" 2> /dev/null || true
         return 1
     fi
+    _INLINE_SPINNER_LAST_MSG="$display_message"
     return 0
 }
 
