@@ -81,8 +81,10 @@ func padViewToHeight(view string, height int) string {
 }
 
 func newModel() model {
+	collector := NewCollector(processWatchOptionsFromFlags())
+	collector.skipTUIUnused = true
 	return model{
-		collector: NewCollector(processWatchOptionsFromFlags()),
+		collector: collector,
 		catHidden: loadCatHidden(),
 		cpuCores:  loadCPUCores(),
 	}
