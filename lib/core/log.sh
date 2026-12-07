@@ -240,23 +240,32 @@ readonly _MOLE_INVISIBLE_MARKS=(
 # is nothing but marks keeps them, so a row never renders empty. No subshell.
 mole_strip_invisible_marks() {
     local _strip_value="$2" _strip_mark
-    for _strip_mark in "${_MOLE_INVISIBLE_MARKS[@]}"; do
-        _strip_value="${_strip_value//"$_strip_mark"/}"
-    done
-    [[ -n "$_strip_value" ]] || _strip_value="$2"
+    if [[ "$_strip_value" == *[![:ascii:]]* ]]; then
+        for _strip_mark in "${_MOLE_INVISIBLE_MARKS[@]}"; do
+            _strip_value="${_strip_value//"$_strip_mark"/}"
+        done
+        [[ -n "$_strip_value" ]] || _strip_value="$2"
+    fi
     printf -v "$1" '%s' "$_strip_value"
 }
 
-mole_terminal_safe_text() {
-    local value="${1:-}"
+mole_terminal_safe_text_into() {
+    local _mole_mts_dest="$1"
+    local _mole_mts_val="${2:-}"
     # Most names hold no control byte; skip the two tr processes for them.
-    if [[ "$value" == *[[:cntrl:]]* ]]; then
-        value=$(printf '%s' "$value" |
+    if [[ "$_mole_mts_val" == *[[:cntrl:]]* ]]; then
+        _mole_mts_val=$(printf '%s' "$_mole_mts_val" |
             LC_ALL=C tr '\r\n\t' '   ' |
-            LC_ALL=C tr '\001-\010\013\014\016-\037\177' '?') || value=""
+            LC_ALL=C tr '\001-\010\013\014\016-\037\177' '?') || _mole_mts_val=""
     fi
-    mole_strip_invisible_marks value "$value"
-    printf '%s' "$value"
+    mole_strip_invisible_marks _mole_mts_val "$_mole_mts_val"
+    printf -v "$_mole_mts_dest" '%s' "$_mole_mts_val"
+}
+
+mole_terminal_safe_text() {
+    local _mole_mts_out=""
+    mole_terminal_safe_text_into _mole_mts_out "${1:-}"
+    printf '%s' "$_mole_mts_out"
 }
 
 # Phase-level performance timing, gated behind MO_DEBUG=1.

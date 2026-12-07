@@ -52,14 +52,28 @@ mole_report_program_status() {
 # can still differ. Bash 3.2's printf "'c" yields only the first byte, so
 # UTF-8 is decoded by hand in the C locale; no forks. Locked by
 # "get_display_width matches the Go width table" in core_common.bats.
-get_display_width() {
-    local str="$1"
+_mole_get_display_width_into() {
+    local _gdw_dest="$1"
+    local str="$2"
     local had_lc=${LC_ALL+x} old_lc="${LC_ALL:-}"
+
+    export LC_ALL=C
+    local byte_count=${#str}
+    # Pure ASCII always has byte width == char width == display width; avoid
+    # switching locales twice per row in tight selector/spinner loops.
+    if [[ "$str" != *[![:ascii:]]* ]]; then
+        if [[ -n "$had_lc" ]]; then
+            export LC_ALL="$old_lc"
+        else
+            unset LC_ALL
+        fi
+        printf -v "$_gdw_dest" '%d' "$byte_count"
+        return 0
+    fi
 
     export LC_ALL=en_US.UTF-8
     local char_count=${#str}
     export LC_ALL=C
-    local byte_count=${#str}
 
     local width=$char_count
     if ((byte_count != char_count)); then
@@ -267,19 +281,32 @@ get_display_width() {
     else
         unset LC_ALL
     fi
-    echo "$width"
+    printf -v "$_gdw_dest" '%d' "$width"
+}
+
+get_display_width() {
+    local _gdw_out=0
+    _mole_get_display_width_into _gdw_out "$1"
+    echo "$_gdw_out"
 }
 
 # Truncate string by display width (handles CJK)
-truncate_by_display_width() {
-    local str="$1"
-    local max_width="$2"
-    local current_width
-    current_width=$(get_display_width "$str")
+_mole_truncate_by_display_width_into() {
+    local _tbw_dest="$1"
+    local str="$2"
+    local max_width="$3"
+    local _tbw_current_width=0
+    _mole_get_display_width_into _tbw_current_width "$str"
 
-    if [[ $current_width -le $max_width ]]; then
-        # printf, not echo: a string such as "-n" or "-e" is an echo option.
-        printf '%s\n' "$str"
+    if [[ $_tbw_current_width -le $max_width ]]; then
+        printf -v "$_tbw_dest" '%s' "$str"
+        return
+    fi
+
+    if [[ "$str" != *[![:ascii:]]* ]]; then
+        local _tbw_cut=$((max_width - 3))
+        ((_tbw_cut < 0)) && _tbw_cut=0
+        printf -v "$_tbw_dest" '%s...' "${str:0:_tbw_cut}"
         return
     fi
 
@@ -341,7 +368,14 @@ truncate_by_display_width() {
         unset LC_ALL
     fi
 
-    printf '%s...\n' "$truncated"
+    printf -v "$_tbw_dest" '%s...' "$truncated"
+}
+
+truncate_by_display_width() {
+    local _tbw_out=""
+    _mole_truncate_by_display_width_into _tbw_out "$1" "$2"
+    # printf, not echo: a string such as "-n" or "-e" is an echo option.
+    printf '%s\n' "$_tbw_out"
 }
 
 # Shorten to max_width columns by cutting the middle and joining the ends with
@@ -605,8 +639,10 @@ format_spinner_message() {
     # counts bytes under LC_ALL=C or characters otherwise, neither of which is
     # the width a CJK name takes, and a byte slice splits a character.
     if [[ "$message" == *[![:ascii:]]* ]]; then
-        if (($(get_display_width "$message") > available)); then
-            message=$(truncate_by_display_width "$message" "$available")
+        local _fsm_width=0
+        _mole_get_display_width_into _fsm_width "$message"
+        if ((_fsm_width > available)); then
+            _mole_truncate_by_display_width_into message "$message" "$available"
         fi
     elif [[ ${#message} -gt $available ]]; then
         message="${message:0:$((available - 3))}..."
@@ -762,41 +798,41 @@ mo_load_spinner_frames() {
 }
 
 # Format relative time for compact display (e.g., 3d ago)
-format_last_used_summary() {
-    local value="$1"
+_mole_format_last_used_summary_into() {
+    local _flus_dest="$1"
+    local _flus_val="$2"
+    local _flus_out=""
 
-    case "$value" in
+    case "$_flus_val" in
         "" | "Unknown")
-            echo "Unknown"
-            return 0
+            _flus_out="Unknown"
             ;;
         "Never" | "Recent" | "Today" | "Yesterday" | "This year" | "Old")
-            echo "$value"
-            return 0
+            _flus_out="$_flus_val"
+            ;;
+        *)
+            if [[ $_flus_val =~ ^([0-9]+)[[:space:]]+days?\ ago$ ]]; then
+                _flus_out="${BASH_REMATCH[1]}d ago"
+            elif [[ $_flus_val =~ ^([0-9]+)[[:space:]]+weeks?\ ago$ ]]; then
+                _flus_out="${BASH_REMATCH[1]}w ago"
+            elif [[ $_flus_val =~ ^([0-9]+)[[:space:]]+months?\ ago$ ]]; then
+                _flus_out="${BASH_REMATCH[1]}m ago"
+            elif [[ $_flus_val =~ ^([0-9]+)[[:space:]]+month\(s\)\ ago$ ]]; then
+                _flus_out="${BASH_REMATCH[1]}m ago"
+            elif [[ $_flus_val =~ ^([0-9]+)[[:space:]]+years?\ ago$ ]]; then
+                _flus_out="${BASH_REMATCH[1]}y ago"
+            else
+                _flus_out="$_flus_val"
+            fi
             ;;
     esac
+    printf -v "$_flus_dest" '%s' "$_flus_out"
+}
 
-    if [[ $value =~ ^([0-9]+)[[:space:]]+days?\ ago$ ]]; then
-        echo "${BASH_REMATCH[1]}d ago"
-        return 0
-    fi
-    if [[ $value =~ ^([0-9]+)[[:space:]]+weeks?\ ago$ ]]; then
-        echo "${BASH_REMATCH[1]}w ago"
-        return 0
-    fi
-    if [[ $value =~ ^([0-9]+)[[:space:]]+months?\ ago$ ]]; then
-        echo "${BASH_REMATCH[1]}m ago"
-        return 0
-    fi
-    if [[ $value =~ ^([0-9]+)[[:space:]]+month\(s\)\ ago$ ]]; then
-        echo "${BASH_REMATCH[1]}m ago"
-        return 0
-    fi
-    if [[ $value =~ ^([0-9]+)[[:space:]]+years?\ ago$ ]]; then
-        echo "${BASH_REMATCH[1]}y ago"
-        return 0
-    fi
-    echo "$value"
+format_last_used_summary() {
+    local _flus_res=""
+    _mole_format_last_used_summary_into _flus_res "$1"
+    echo "$_flus_res"
 }
 
 # Check if terminal has Full Disk Access
