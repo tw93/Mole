@@ -60,14 +60,14 @@ clean_ds_store_tree() {
         local ds_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
         local size
         size=$(get_file_size "$ds_file")
+        local size_kb=$(((size + 1023) / 1024))
         if [[ "$DRY_RUN" == "true" ]] && declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
             if ! _mole_path_matches_identity \
                 "$ds_file" "$ds_parent" "$ds_parent_id" "$ds_target_id"; then
                 continue
             fi
-            local preview_size_kb=$(((size + 1023) / 1024))
             local preview_rc=0
-            mole_record_user_sink_dry_run_target "$ds_file" "$preview_size_kb" 1 true || preview_rc=$?
+            mole_record_user_sink_dry_run_target "$ds_file" "$size_kb" 1 true || preview_rc=$?
             if mole_rc_timeout_or_signal "$preview_rc"; then
                 delete_rc=$preview_rc
                 break
@@ -77,7 +77,7 @@ clean_ds_store_tree() {
         fi
         if [[ "$DRY_RUN" != "true" ]]; then
             local remove_rc=0
-            safe_remove "$ds_file" true "" "" \
+            safe_remove "$ds_file" true "$size_kb" "" \
                 "$ds_parent" "$ds_parent_id" "$ds_target_id" \
                 2> /dev/null || remove_rc=$?
             if mole_rc_timeout_or_signal "$remove_rc"; then

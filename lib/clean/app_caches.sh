@@ -2190,7 +2190,7 @@ clean_neatdm_stale_segments() {
         [[ $size_rc -eq 0 && "$size_kb" =~ ^[0-9]+$ ]] || size_kb=0
 
         if [[ "$DRY_RUN" != "true" ]]; then
-            if safe_remove "$seg_dir" true; then
+            if safe_remove "$seg_dir" true "$size_kb"; then
                 stale_count=$((stale_count + 1))
                 stale_kb=$((stale_kb + size_kb))
             fi

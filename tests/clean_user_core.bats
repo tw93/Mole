@@ -5974,3 +5974,32 @@ BASH
     [[ "$output" != *"cargo-home"* ]] || return 1
     [[ "$output" != *"rustup-home"* ]] || return 1
 }
+
+@test "clean_application_support_logs skips empty cache folders without probing process use" {
+    local support_home="$HOME/support-empty-fast"
+    rm -rf "$support_home"
+    local support="$support_home/Library/Application Support"
+    mkdir -p "$support/EmptyApp/Code Cache" "$support/EmptyApp/GPUCache" "$support/EmptyApp/Crashpad/completed"
+    local probe_log="$BATS_TEST_TMPDIR/in-use.calls"
+    : > "$probe_log"
+
+    run env HOME="$support_home" PROJECT_ROOT="$PROJECT_ROOT" PROBE_LOG="$probe_log" DRY_RUN=true \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+update_progress_if_needed() { return 1; }
+should_protect_data() { return 1; }
+is_critical_system_component() { return 1; }
+app_support_dir_in_use() { printf '%s\n' "$1" >> "$PROBE_LOG"; return 1; }
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+clean_application_support_logs
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$(wc -l < "$probe_log" | tr -d ' ')" -eq 0 ]
+}
