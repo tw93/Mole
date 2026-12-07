@@ -1275,14 +1275,24 @@ MOLE_DRY_RUN=1 clean_project_artifacts < /dev/null || true
 WHITELIST_PATTERNS=("$PATTERN")
 echo "--- with entry"
 is_path_whitelisted "$HOME/www/kept/.build"
+is_path_whitelisted "$HOME/www/kept/.build/out"
+MOLE_DRY_RUN=1 clean_project_artifacts < /dev/null || true
+echo "--- with root-only entry"
+is_path_whitelisted() { [[ "$1" == "$HOME/www/kept/.build" ]]; }
+is_path_whitelisted "$HOME/www/kept/.build"
 is_path_whitelisted "$HOME/www/kept/.build/out" && exit 1
 MOLE_DRY_RUN=1 clean_project_artifacts < /dev/null || true
 SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"--- with entry"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"--- with root-only entry"* ]] || { echo "$output"; return 1; }
     local without="${output%%--- with entry*}"
-    local with="${output##*--- with entry}"
+    local after_without="${output#*--- with entry}"
+    local with_glob="${after_without%%--- with root-only entry*}"
+    local with_root_only="${after_without#*--- with root-only entry}"
     [[ "$without" == *".build/out"* ]] || { echo "$output"; return 1; }
-    [[ "$with" != *".build/out"* ]] || { echo "$output"; return 1; }
+    [[ "$with_glob" != *".build/out"* ]] || { echo "$output"; return 1; }
+    [[ "$with_root_only" != *".build/out"* ]] || { echo "$output"; return 1; }
     [ -f "$project/.build/out/Products/app" ]
 }
 

@@ -158,7 +158,11 @@ wal_file="$knowledge_dir/knowledgeC.db-wal"
 mkdir -p "$knowledge_dir"
 touch "$knowledge_dir/knowledgeC.db" "$wal_file"
 run_with_timeout() { echo "112640 total"; }
-awk() { echo "112640"; }
+awk() {
+    local _line=""
+    while IFS= read -r _line || [[ -n "$_line" ]]; do :; done
+    echo "112640"
+}
 safe_remove() {
     echo "UNEXPECTED_REMOVE:$1"
     return 0

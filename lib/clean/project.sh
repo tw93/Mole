@@ -3381,8 +3381,8 @@ clean_project_artifacts() {
         if is_path_whitelisted "$item"; then
             continue
         fi
-        # A glob entry gives children no inheritance, so an entry on the scratch
-        # root has to be asked for the outputs decomposed from it.
+        # Also check the SwiftPM scratch root (and parent root for index-build)
+        # so decomposed outputs stay protected even if only the root matches.
         if is_swiftpm_build_output_artifact "$item"; then
             local swiftpm_scratch="${item%/*}"
             is_path_whitelisted "$swiftpm_scratch" && continue
