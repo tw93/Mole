@@ -688,6 +688,13 @@ cleanup() {
 
     show_cursor
 
+    # Close any open clean session started before an early exit, prompt cancel,
+    # or signal trap. Normal runs already called log_operation_session_end and
+    # cleared _MOLE_OPLOG_RUN_COMMAND.
+    if [[ "${_MOLE_OPLOG_RUN_COMMAND:-}" == "clean" ]]; then
+        log_operation_session_end "clean" "${files_cleaned:-0}" "${total_size_cleaned:-0}"
+    fi
+
     [[ -n "$CLEAN_STATUS_ON_SUCCESS" ]] || return 0
     case "$exit_code" in
         0) mole_report_program_status "$CLEAN_STATUS_ON_SUCCESS" ;;
