@@ -481,6 +481,46 @@ EOF
 	[[ "$output" == *"calls=1"* ]] || return 1
 }
 
+@test "fix_broken_preferences binary-splits failing batches and excludes com.apple plists in find" {
+	local test_home="$HOME/fixprefs-split"
+	run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/maintenance.sh"
+
+prefs="$HOME/Library/Preferences"
+mkdir -p "$prefs"
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    printf '<?xml version="1.0"?><plist version="1.0"><dict/></plist>' > "$prefs/com.example.ok${i}.plist"
+done
+printf '<?xml version="1.0"?><plist version="1.0"><dict/></plist>' > "$prefs/com.apple.Finder.plist"
+printf 'not valid xml' > "$prefs/com.example.broken.plist"
+
+CALL_LOG="$HOME/split-calls.log"
+_mole_plutil_lint() {
+    printf 'lint:%d\n' "$#" >> "$CALL_LOG"
+    [[ "$*" != *"com.apple.Finder.plist"* ]] || exit 1
+    /usr/bin/plutil -lint "$@"
+}
+safe_remove() { mv "$1" "$1.removed"; printf '%s\n' "${1##*/}" >> "$HOME/removed.log"; }
+
+count=$(fix_broken_preferences)
+printf 'COUNT=%s\n' "$count"
+printf 'REMOVED=%s\n' "$(cat "$HOME/removed.log")"
+printf 'CALLS=%s\n' "$(wc -l < "$CALL_LOG" | tr -d ' ')"
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"REMOVED=com.example.broken.plist"* ]] || return 1
+	[[ "$output" == *"COUNT=1"* ]] || return 1
+	local calls
+	calls=$(printf '%s\n' "$output" | awk -F= '/^CALLS=/{print $2}')
+	[ "$calls" -le 9 ] || return 1
+	[ ! -e "$test_home/Library/Preferences/com.example.broken.plist" ]
+	[ -e "$test_home/Library/Preferences/com.apple.Finder.plist" ]
+}
+
+
 @test "opt_fix_broken_configs reports partial results when scan hits its time budget" {
 	local test_home="$HOME/fixprefs-budget"
 	run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TIMEOUT_HINT_SCAN_SEC=0 /bin/bash --noprofile --norc <<'EOF'

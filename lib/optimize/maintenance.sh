@@ -29,6 +29,58 @@ _mole_plutil_lint() {
     /usr/bin/plutil -lint "$@"
 }
 
+_repair_preference_plists_lint_batch() {
+    local protect_loginwindow="$1"
+    local deadline="$2"
+    shift 2
+    local -a batch=("$@")
+    local count=${#batch[@]}
+    [[ $count -gt 0 ]] || return 0
+
+    if [[ $SECONDS -ge $deadline ]]; then
+        return 2
+    fi
+
+    if _mole_plutil_lint "${batch[@]}" > /dev/null 2>&1; then
+        return 0
+    fi
+
+    if ((count > 1)); then
+        local half=$((count / 2))
+        local rc=0
+        _repair_preference_plists_lint_batch "$protect_loginwindow" "$deadline" "${batch[@]:0:$half}" || rc=$?
+        [[ $rc -eq 0 ]] || return "$rc"
+        _repair_preference_plists_lint_batch "$protect_loginwindow" "$deadline" "${batch[@]:$half}" || return $?
+        return 0
+    fi
+
+    local candidate="${batch[0]}"
+    [[ -f "$candidate" ]] || return 0
+    _preference_plist_is_protected "$candidate" "$protect_loginwindow" && return 0
+
+    # A file the current user cannot read is unknown, never corrupt.
+    # Deleting it would destroy settings that may be perfectly valid.
+    if [[ ! -r "$candidate" ]]; then
+        debug_log "Kept unreadable preference plist: $candidate"
+        if declare -f log_operation > /dev/null 2>&1; then
+            log_operation "optimize" "SKIPPED" "$candidate" "unreadable preference"
+        fi
+        return 0
+    fi
+    _mole_plutil_lint "$candidate" > /dev/null 2>&1 && return 0
+    if declare -f should_protect_path > /dev/null 2>&1 && should_protect_path "$candidate"; then
+        return 0
+    fi
+    if declare -f is_path_whitelisted > /dev/null 2>&1 && is_path_whitelisted "$candidate"; then
+        return 0
+    fi
+    if safe_remove "$candidate" true > /dev/null 2>&1; then
+        debug_file_action "Removed corrupted preference" "$candidate"
+        _repaired_broken_count=$((_repaired_broken_count + 1))
+    fi
+    return 0
+}
+
 _repair_preference_plists_in_dir() {
     local search_dir="$1"
     local maxdepth="$2"
@@ -42,74 +94,52 @@ _repair_preference_plists_in_dir() {
     if [[ "$maxdepth" -gt 0 ]]; then
         find_args+=("-maxdepth" "$maxdepth")
     fi
-    find_args+=("-name" "*.plist" "-type" "f")
+    find_args+=("-name" "*.plist" "-type" "f" "!" "-name" "com.apple.*" "!" "-name" ".GlobalPreferences*")
+    if [[ "$protect_loginwindow" == "true" ]]; then
+        find_args+=("!" "-name" "loginwindow.plist")
+    fi
 
-    # Preferences dirs can hold hundreds of thousands of plists (leaky test
-    # suites write one per run; 515k on one Mac took 314s just to list and
-    # filter), so the HINT_SCAN budget covers collection as well as linting.
-    # Without it the scan looked hung before the first lint batch started.
+    # Preferences dirs can hold hundreds of thousands of plists; stream 512-plist
+    # batches while find enumerates and binary-split only failing batches.
     # Returns 1 when it stopped early so callers can report partial results.
     local deadline=$((SECONDS + ${MOLE_TIMEOUT_HINT_SCAN_SEC:-15}))
     local partial=0
-    local -a candidates=()
-    local plist_file=""
+    local batch_size=512
+    local -a batch=()
+    local _repaired_broken_count=0
+    local plist_file="" batch_rc=0
+
     while IFS= read -r plist_file; do
         if [[ $SECONDS -ge $deadline ]]; then
             partial=1
+            batch=()
             break
         fi
         [[ -f "$plist_file" ]] || continue
         _preference_plist_is_protected "$plist_file" "$protect_loginwindow" && continue
-        candidates+=("$plist_file")
+        batch+=("$plist_file")
+        if ((${#batch[@]} >= batch_size)); then
+            batch_rc=0
+            _repair_preference_plists_lint_batch "$protect_loginwindow" "$deadline" "${batch[@]}" || batch_rc=$?
+            batch=()
+            if [[ $batch_rc -eq 2 ]]; then
+                partial=1
+                break
+            fi
+        fi
     done < <(command find "${find_args[@]}" 2> /dev/null || true)
 
-    # A collection that hit the budget leaves the deadline already passed, so
-    # the loop below lints and removes nothing from that partial list.
-    # Lint in large batches: plutil exits non-zero only when a file in the
-    # batch fails, and only failing batches pay a per-file fallback pass.
-    # Protection checks run on broken files only, right before removal.
-    local broken_count=0
-    local total=${#candidates[@]}
-    local batch_size=512
-    local start=0
-
-    while [[ $start -lt $total ]]; do
+    if [[ $partial -eq 0 && ${#batch[@]} -gt 0 ]]; then
         if [[ $SECONDS -ge $deadline ]]; then
             partial=1
-            break
+        else
+            batch_rc=0
+            _repair_preference_plists_lint_batch "$protect_loginwindow" "$deadline" "${batch[@]}" || batch_rc=$?
+            [[ $batch_rc -ne 2 ]] || partial=1
         fi
-        local -a batch=("${candidates[@]:start:batch_size}")
-        start=$((start + batch_size))
-        if _mole_plutil_lint "${batch[@]}" > /dev/null 2>&1; then
-            continue
-        fi
-        local candidate=""
-        for candidate in "${batch[@]}"; do
-            [[ -f "$candidate" ]] || continue
-            # A file the current user cannot read is unknown, never corrupt.
-            # Deleting it would destroy settings that may be perfectly valid.
-            if [[ ! -r "$candidate" ]]; then
-                debug_log "Kept unreadable preference plist: $candidate"
-                if declare -f log_operation > /dev/null 2>&1; then
-                    log_operation "optimize" "SKIPPED" "$candidate" "unreadable preference"
-                fi
-                continue
-            fi
-            _mole_plutil_lint "$candidate" > /dev/null 2>&1 && continue
-            if declare -f should_protect_path > /dev/null 2>&1 && should_protect_path "$candidate"; then
-                continue
-            fi
-            if declare -f is_path_whitelisted > /dev/null 2>&1 && is_path_whitelisted "$candidate"; then
-                continue
-            fi
-            if safe_remove "$candidate" true > /dev/null 2>&1; then
-                debug_file_action "Removed corrupted preference" "$candidate"
-                broken_count=$((broken_count + 1))
-            fi
-        done
-    done
+    fi
 
-    echo "$broken_count"
+    echo "$_repaired_broken_count"
     return "$partial"
 }
 
