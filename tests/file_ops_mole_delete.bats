@@ -1307,6 +1307,65 @@ EOF
     [ "$warn_count" = "1" ]
 }
 
+@test "audit log appends avoid subshell forks once log files exist" {
+    local perf_home="$SANDBOX/hot-log-home"
+    local log_dir="$perf_home/Library/Logs/mole"
+    local del_log="$log_dir/deletions.log"
+    local trace="$SANDBOX/hot-log-subshell.trace"
+    mkdir -p "$log_dir"
+
+    run env -u MOLE_LOG_ROTATED -u _MOLE_DELETE_LOG_ROTATED_PATH \
+        HOME="$perf_home" MOLE_DELETE_LOG="$del_log" \
+        HOT_TRACE="$trace" PROJECT_ROOT="$PROJECT_ROOT" \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+umask 022
+source "$PROJECT_ROOT/lib/core/common.sh"
+
+# First writes create absent audit logs at 0600 without mutating caller umask.
+append_log_line "$OPERATIONS_LOG_FILE" "[2026-05-24 10:00:00] [clean] REMOVED /tmp/first (1KB)"
+_mole_delete_log "trash" "1" "ok" "/tmp/first"
+[[ "$(/usr/bin/stat -f%Lp "$OPERATIONS_LOG_FILE")" == "600" ]] || exit 1
+[[ "$(/usr/bin/stat -f%Lp "$MOLE_DELETE_LOG")" == "600" ]] || exit 1
+[[ "$(umask)" == "0022" ]] || exit 1
+
+# Wrap printf and umask to catch any subshell fork or umask call on the hot path.
+printf() {
+    if [[ $BASH_SUBSHELL -gt 0 ]]; then
+        builtin printf 'printf:%s\n' "$BASH_SUBSHELL" >> "$HOT_TRACE"
+    fi
+    builtin printf "$@"
+}
+umask() {
+    builtin printf 'umask:%s\n' "$BASH_SUBSHELL" >> "$HOT_TRACE"
+    builtin umask "$@"
+}
+
+append_log_line "$OPERATIONS_LOG_FILE" "[2026-05-24 10:00:01] [clean] REMOVED /tmp/second (1KB)"
+append_log_lines "$OPERATIONS_LOG_FILE" \
+    "[2026-05-24 10:00:02] [clean] REMOVED /tmp/third (1KB)" \
+    "[2026-05-24 10:00:03] [clean] REMOVED /tmp/fourth (1KB)"
+_mole_delete_log "trash" "2" "ok" "/tmp/second"
+[[ ! -e "$HOT_TRACE" ]] || { cat "$HOT_TRACE"; exit 1; }
+grep -Fq "/tmp/second" "$OPERATIONS_LOG_FILE" || exit 1
+grep -Fq "/tmp/fourth" "$OPERATIONS_LOG_FILE" || exit 1
+grep -Fq "/tmp/second" "$MOLE_DELETE_LOG" || exit 1
+
+# Removing either log right before append falls back to umask 077 -> 0600 once
+# per missing file (without double-forking or mutating the caller umask).
+rm -f "$OPERATIONS_LOG_FILE" "$MOLE_DELETE_LOG"
+append_log_lines "$OPERATIONS_LOG_FILE" "[2026-05-24 10:00:04] [clean] REMOVED /tmp/recreated (1KB)"
+_mole_delete_log "trash" "3" "ok" "/tmp/recreated"
+[[ "$(/usr/bin/stat -f%Lp "$OPERATIONS_LOG_FILE")" == "600" ]] || exit 1
+[[ "$(/usr/bin/stat -f%Lp "$MOLE_DELETE_LOG")" == "600" ]] || exit 1
+[[ "$(grep -c '^umask:1$' "$HOT_TRACE")" == "2" ]] || { cat "$HOT_TRACE"; exit 1; }
+[[ "$(builtin umask)" == "0022" ]] || exit 1
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep -Fq "/tmp/recreated" "$log_dir/operations.log" || return 1
+    grep -Fq "/tmp/recreated" "$del_log"
+}
+
 @test "audit log rotation skips directory or symlink .old targets and oversized read-only logs" {
     local guard_home="$SANDBOX/guard-home"
     mkdir -p "$guard_home/Library/Logs/mole"

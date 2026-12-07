@@ -3597,12 +3597,9 @@ _mole_delete_log() {
     _mole_escape_log_value size_kb "$size_kb"
     _mole_escape_log_value status "$status"
     _mole_escape_log_value target "$target"
-    if ! (
-        umask 077
-        printf '%s\t%s\t%s\t%s\t%s\n' \
-            "$ts" "$mode" "$size_kb" "$status" "$target" \
-            >> "$log_file"
-    ) 2> /dev/null; then
+    local log_line
+    printf -v log_line '%s\t%s\t%s\t%s\t%s' "$ts" "$mode" "$size_kb" "$status" "$target"
+    if ! _mole_append_private_lines "$log_file" "$log_line"; then
         _mole_warn_log_broken "write to: $log_file"
     fi
 }

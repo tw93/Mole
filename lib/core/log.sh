@@ -115,6 +115,27 @@ _mole_warn_log_broken() {
     printf 'Warning: audit log unavailable (%s). Forensic trail incomplete this session.\n' "$1" >&2
 }
 
+# Append one or more pre-escaped lines to a private audit log.
+# Avoids forking a subshell on the hot path when the log already exists
+# (umask only affects file creation); falls back to a umask 077 subshell only
+# when the file does not exist yet (first write or right after rotation).
+_mole_append_private_lines() {
+    local file_path="$1"
+    shift
+
+    [[ ! -L "$file_path" ]] || return 1
+    if [[ -e "$file_path" ]]; then
+        {
+            printf '%s\n' "$@" >> "$file_path"
+        } 2> /dev/null
+    else
+        (
+            umask 077
+            printf '%s\n' "$@" >> "$file_path"
+        ) 2> /dev/null
+    fi
+}
+
 append_log_line() {
     local file_path="$1"
     local line="${2:-}"
@@ -126,10 +147,7 @@ append_log_line() {
         fi
         _mole_escape_log_value line "$line"
         _mole_prepare_log_append "$file_path" 2> /dev/null || true
-        (
-            umask 077
-            printf '%s\n' "$line" >> "$file_path"
-        ) 2> /dev/null ||
+        _mole_append_private_lines "$file_path" "$line" ||
             _mole_warn_log_broken "write to: $file_path"
         return 0
     fi
@@ -153,10 +171,7 @@ append_log_lines() {
             _mole_escape_log_value record "$record"
             operation_records+=("$record")
         done
-        (
-            umask 077
-            printf '%s\n' "${operation_records[@]+"${operation_records[@]}"}" >> "$file_path"
-        ) 2> /dev/null ||
+        _mole_append_private_lines "$file_path" "${operation_records[@]+"${operation_records[@]}"}" ||
             _mole_warn_log_broken "write to: $file_path"
         return 0
     fi
