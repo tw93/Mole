@@ -755,6 +755,7 @@ EOF
         rm -f \"\$HOME/.config/mole/whitelist\"
         load_whitelist
         is_path_whitelisted \"\$HOME/Library/Caches/tealdeer\" &&
+            is_path_whitelisted \"\$HOME/Library/Caches/tlrc\" &&
             is_path_whitelisted \"\$HOME/Library/Caches/kitty\" &&
             is_path_whitelisted \"\$HOME/Library/Caches/kitty/graphics-cache\"
     "; then
@@ -763,6 +764,57 @@ EOF
         status=$?
     fi
     [ "$status" -eq 0 ]
+}
+
+@test "tlrc tldr pages cache appears in whitelist inventory and skips user cache sweep (#2280)" {
+    local test_home="$HOME/tlrc-default-protection"
+    rm -rf "$test_home"
+    mkdir -p "$test_home/Library/Caches/tlrc/pages.en" "$test_home/Library/Caches/disposable-cache"
+    touch "$test_home/Library/Caches/tlrc/pages.en/git.md" "$test_home/Library/Caches/disposable-cache/item.tmp"
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/whitelist.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+load_whitelist
+all_items=$(get_all_cache_items)
+# shellcheck disable=SC2016  # Literal $HOME spelling, as the inventory prints it.
+grep -Fqx 'tlrc tldr pages cache|$HOME/Library/Caches/tlrc|package_manager' <<< "$all_items"
+is_path_whitelisted "$HOME/Library/Caches/tlrc"
+is_path_whitelisted "$HOME/Library/Caches/tlrc/pages.en"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+safe_clean() {
+    local label="${!#}" arg
+    for ((i = 1; i < $#; i++)); do
+        arg="${!i}"
+        if ! is_path_whitelisted "$arg"; then
+            printf 'CLEAN|%s|%s\n' "$label" "$arg"
+        fi
+    done
+}
+safe_clean_guarded() {
+    local guard="$1"
+    shift
+    local label="${!#}"
+    local -a targets=("${@:1:$#-1}") kept=()
+    local target
+    for target in "${targets[@]}"; do
+        if "$guard" "$target"; then
+            kept+=("$target")
+        fi
+    done
+    [[ ${#kept[@]} -eq 0 ]] && return 0
+    safe_clean "${kept[@]}" "$label"
+}
+clean_user_essentials
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"CLEAN|User app cache|$test_home/Library/Caches/disposable-cache"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Library/Caches/tlrc"* ]]
 }
 
 # Regression for #724: when a caller concats a glob expansion that ends
