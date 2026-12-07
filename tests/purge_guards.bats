@@ -2161,3 +2161,40 @@ is_protected_purge_artifact "$protected_cache" || { echo "protected .claude/skil
 SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "is_protected_purge_artifact checks node_modules authored content and newer edits in one find walk" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+find_log="$HOME/find-calls"
+: > "$find_log"
+proj="$HOME/www/single-walk"
+mkdir -p "$proj/node_modules/.vite" "$proj/node_modules/pkg"
+touch -t 202401010000 "$proj/package.json" "$proj/package-lock.json" "$proj/node_modules/.package-lock.json" "$proj/node_modules/pkg/index.js"
+touch -t 202402010000 "$proj/node_modules/.vite/deps.json"
+run_with_timeout() {
+    shift
+    case "$1" in
+        /usr/bin/find)
+            echo "find $*" >> "$find_log"
+            "$@"
+            ;;
+        /usr/sbin/lsof) printf 'p123\nfcwd\nn/unrelated\n' ;;
+        pgrep) return 1 ;;
+        *) "$@" ;;
+    esac
+}
+rc=0
+is_protected_purge_artifact "$proj/node_modules" || rc=$?
+[[ $rc -eq 1 ]] || { echo "expected idle node_modules rc=1, got $rc"; exit 1; }
+find_calls=$(wc -l < "$find_log" | tr -d ' ')
+[[ "$find_calls" -eq 1 ]] || { echo "expected 1 merged find walk, got $find_calls"; cat "$find_log"; exit 1; }
+
+touch -t 202403010000 "$proj/node_modules/pkg/index.js"
+rc=0
+is_protected_purge_artifact "$proj/node_modules" || rc=$?
+[[ $rc -eq 0 ]] || { echo "expected modified node_modules rc=0, got $rc"; exit 1; }
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
