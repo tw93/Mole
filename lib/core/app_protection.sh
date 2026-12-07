@@ -839,6 +839,194 @@ should_protect_path() {
     return 1
 }
 
+# Match one path segment $1 against glob/escaped pattern segment $2 without
+# letting Bash 3.2 extglob syntax like @(foo) reinterpret literal parentheses.
+_mole_glob_segment_matches() {
+    local t_seg="$1"
+    local p_seg="$2"
+    case "$p_seg" in
+        *\** | *\?* | *\[* | *\\*) ;;
+        *)
+            [[ "$t_seg" == "$p_seg" ]]
+            return
+            ;;
+    esac
+    [[ "$p_seg" != *\\* && "$t_seg" == "$p_seg" ]] && return 0
+    if [[ "$p_seg" == *"("* ]]; then
+        local out="" i=0 len=${#p_seg} ch j close_idx
+        while ((i < len)); do
+            ch="${p_seg:i:1}"
+            if [[ "$ch" == "\\" && $((i + 1)) -lt len ]]; then
+                out+="${p_seg:i:2}"
+                i=$((i + 2))
+                continue
+            fi
+            if [[ "$ch" == "[" ]]; then
+                # Only treat "[" as opening a bracket class when an unescaped
+                # closing "]" exists later in the segment; otherwise "[" is
+                # literal and later "(" characters must still be escaped.
+                j=$((i + 1))
+                if ((j < len)) && [[ "${p_seg:j:1}" == "!" || "${p_seg:j:1}" == "^" ]]; then
+                    j=$((j + 1))
+                fi
+                if ((j < len)) && [[ "${p_seg:j:1}" == "]" ]]; then
+                    j=$((j + 1))
+                fi
+                close_idx=-1
+                while ((j < len)); do
+                    if [[ "${p_seg:j:1}" == "\\" && $((j + 1)) -lt len ]]; then
+                        j=$((j + 2))
+                        continue
+                    fi
+                    if [[ "${p_seg:j:1}" == "]" ]]; then
+                        close_idx=$j
+                        break
+                    fi
+                    j=$((j + 1))
+                done
+                if ((close_idx >= 0)); then
+                    out+="${p_seg:i:close_idx-i+1}"
+                    i=$((close_idx + 1))
+                    continue
+                fi
+            fi
+            if [[ "$ch" == "(" ]]; then
+                out+="\\("
+            else
+                out+="$ch"
+            fi
+            i=$((i + 1))
+        done
+        p_seg="$out"
+    fi
+    # shellcheck disable=SC2053
+    [[ "$t_seg" == $p_seg ]]
+}
+
+# Unescape odd backslashes before "/" (e.g. folder\/keep*.dat -> folder/keep*.dat)
+# while preserving even backslashes (folder\\/keep*.dat -> literal \ + / separator).
+_mole_glob_unescape_slashes() {
+    local raw="$1"
+    local out="" i=0 len=${#raw} ch
+    while ((i < len)); do
+        ch="${raw:i:1}"
+        if [[ "$ch" == "\\" && $((i + 1)) -lt len ]]; then
+            if [[ "${raw:i+1:1}" == "/" ]]; then
+                out+="/"
+            else
+                out+="${raw:i:2}"
+            fi
+            i=$((i + 2))
+            continue
+        fi
+        out+="$ch"
+        i=$((i + 1))
+    done
+    local _s="/" _d="//"
+    while [[ "$out" == *"$_d"* ]]; do
+        out="${out//$_d/$_s}"
+    done
+    [[ "$out" != "/" ]] && out="${out%/}"
+    printf '%s\n' "$out"
+}
+
+# Match segment arrays _mole_glob_t_segs[ti..] against _mole_glob_p_segs[pi..]
+# (exact, parent, or child), resolving "**" across 0+ segments while still
+# requiring any trailing suffix segments after "**" to match.
+_mole_glob_match_from() {
+    local ti="$1"
+    local pi="$2"
+    local t_len="${#_mole_glob_t_segs[@]}"
+    local p_len="${#_mole_glob_p_segs[@]}"
+
+    while ((ti < t_len && pi < p_len)); do
+        if [[ "${_mole_glob_p_segs[pi]}" == "**" ]]; then
+            while ((pi < p_len)) && [[ "${_mole_glob_p_segs[pi]}" == "**" ]]; do
+                pi=$((pi + 1))
+            done
+            ((pi >= p_len)) && return 0
+            local k
+            for ((k = ti; k < t_len; k++)); do
+                if _mole_glob_match_from "$k" "$pi"; then
+                    return 0
+                fi
+            done
+            return 1
+        fi
+
+        _mole_glob_segment_matches "${_mole_glob_t_segs[ti]}" "${_mole_glob_p_segs[pi]}" || return 1
+        ti=$((ti + 1))
+        pi=$((pi + 1))
+    done
+
+    return 0
+}
+
+# Match normalized absolute path $1 against normalized absolute glob/escaped
+# whitelist pattern $2 (exact, parent, or child) segment by segment so "*"
+# never crosses "/" and escaped wildcards like keep\* keep child protection.
+_mole_glob_path_matches() {
+    local target="$1"
+    local pattern="$2"
+    local p_before_meta="${pattern%%[*?\\[]*}"
+    local p_lit_dir="${p_before_meta%/*}"
+    local t_rest p_rest
+
+    if [[ -n "$p_lit_dir" ]]; then
+        if [[ "$p_lit_dir" == "$target" || "$p_lit_dir" == "$target"/* ]]; then
+            return 0
+        fi
+        [[ "$target" == "$p_lit_dir"/* ]] || return 1
+        t_rest="${target#"$p_lit_dir"/}"
+        p_rest="${pattern#"$p_lit_dir"/}"
+    else
+        t_rest="${target#/}"
+        p_rest="${pattern#/}"
+    fi
+
+    if [[ "/$p_rest/" == *"/**/"* ]]; then
+        local -a _mole_glob_t_segs=()
+        local -a _mole_glob_p_segs=()
+        while [[ "$t_rest" == */* ]]; do
+            _mole_glob_t_segs+=("${t_rest%%/*}")
+            t_rest="${t_rest#*/}"
+        done
+        _mole_glob_t_segs+=("$t_rest")
+        while [[ "$p_rest" == */* ]]; do
+            _mole_glob_p_segs+=("${p_rest%%/*}")
+            p_rest="${p_rest#*/}"
+        done
+        _mole_glob_p_segs+=("$p_rest")
+        _mole_glob_match_from 0 0
+        return
+    fi
+
+    local t_seg p_seg t_done p_done
+    while :; do
+        if [[ "$p_rest" == */* ]]; then
+            p_seg="${p_rest%%/*}"
+            p_rest="${p_rest#*/}"
+            p_done=0
+        else
+            p_seg="$p_rest"
+            p_done=1
+        fi
+
+        if [[ "$t_rest" == */* ]]; then
+            t_seg="${t_rest%%/*}"
+            t_rest="${t_rest#*/}"
+            t_done=0
+        else
+            t_seg="$t_rest"
+            t_done=1
+        fi
+
+        _mole_glob_segment_matches "$t_seg" "$p_seg" || return 1
+
+        ((t_done || p_done)) && return 0
+    done
+}
+
 # Check if a path is protected by whitelist patterns
 # Args: $1 - path to check
 # Returns: 0 if whitelisted, 1 if not
@@ -846,55 +1034,113 @@ is_path_whitelisted() {
     local target_path="$1"
     [[ -z "$target_path" ]] && return 1
 
-    # Normalize path (remove trailing slash, collapse consecutive slashes).
-    # Callers sometimes concat a glob expansion that already ends in `/`
-    # with a sub-path that begins with `/`, producing `.../Default//Service
-    # Worker/...`. Without collapsing, those never match a whitelist entry
-    # written with single separators. See #724.
+    # Empty whitelist means nothing is protected
+    [[ ${#WHITELIST_PATTERNS[@]} -eq 0 ]] && return 1
+
+    # Normalize path (collapse consecutive slashes, remove trailing slash while
+    # preserving "/"). Callers sometimes concat a glob expansion that already
+    # ends in `/` with a sub-path that begins with `/`, producing
+    # `.../Default//Service Worker/...`. Without collapsing, those never match
+    # a whitelist entry written with single separators. See #724.
     #
     # Note: on bash 3.2 (macOS default), `${var//\/\//\/}` leaves a literal
     # backslash in the replacement. Indirect variables sidestep that.
     local _slash_single="/"
     local _slash_double="//"
-    local normalized_target="${target_path%/}"
+    local normalized_target="$target_path"
     while [[ "$normalized_target" == *"$_slash_double"* ]]; do
         normalized_target="${normalized_target//$_slash_double/$_slash_single}"
     done
-
-    # Empty whitelist means nothing is protected
-    [[ ${#WHITELIST_PATTERNS[@]} -eq 0 ]] && return 1
-
-    for pattern in "${WHITELIST_PATTERNS[@]}"; do
-        # Pattern is already expanded/normalized in bin/clean.sh
-        local check_pattern="${pattern%/}"
-        while [[ "$check_pattern" == *"$_slash_double"* ]]; do
-            check_pattern="${check_pattern//$_slash_double/$_slash_single}"
+    normalized_target="${normalized_target%/}"
+    local pattern
+    if [[ -z "$normalized_target" ]]; then
+        for pattern in "${WHITELIST_PATTERNS[@]}"; do
+            [[ "$pattern" == /* ]] && return 0
         done
-        local has_glob="false"
-        case "$check_pattern" in
-            *\** | *\?* | *\[*)
-                has_glob="true"
+        return 1
+    fi
+
+    local target_prefix="${normalized_target}/"
+    local target_is_abs=0
+    [[ "$normalized_target" == /* ]] && target_is_abs=1
+
+    local check_pattern lit
+    for pattern in "${WHITELIST_PATTERNS[@]}"; do
+        case "$pattern" in
+            "")
+                continue
+                ;;
+            *\?* | *\[* | *\**?*)
+                # General glob pattern (?, [, mid-path *, **, or * before suffix).
+                check_pattern="$pattern"
+                [[ "$check_pattern" == *"\\/"* ]] && check_pattern=$(_mole_glob_unescape_slashes "$check_pattern")
+                while [[ "$check_pattern" == *"$_slash_double"* ]]; do
+                    check_pattern="${check_pattern//$_slash_double/$_slash_single}"
+                done
+                check_pattern="${check_pattern%/}"
+                if ((target_is_abs)); then
+                    [[ "$check_pattern" == /* ]] || continue
+                    if [[ "$check_pattern" != *\\* ]]; then
+                        lit="${check_pattern%%[*?[]*}"
+                        [[ "$lit" == "$target_prefix"* ]] && return 0
+                        [[ "$normalized_target" == "$lit"* ]] || continue
+                    fi
+                    _mole_glob_path_matches "$normalized_target" "$check_pattern" && return 0
+                else
+                    [[ "$check_pattern" == /* ]] && continue
+                    _mole_glob_segment_matches "$normalized_target" "$check_pattern" && return 0
+                fi
+                ;;
+            *\*)
+                # Single trailing "*": handle escaped \* via segment matcher, and
+                # common <literal>* rules inline with zero function calls.
+                if [[ "$pattern" == *\\* ]]; then
+                    check_pattern="$pattern"
+                    [[ "$check_pattern" == *"\\/"* ]] && check_pattern=$(_mole_glob_unescape_slashes "$check_pattern")
+                    while [[ "$check_pattern" == *"$_slash_double"* ]]; do
+                        check_pattern="${check_pattern//$_slash_double/$_slash_single}"
+                    done
+                    if ((target_is_abs)); then
+                        [[ "$check_pattern" == /* ]] || continue
+                        _mole_glob_path_matches "$normalized_target" "$check_pattern" && return 0
+                    else
+                        [[ "$check_pattern" == /* ]] && continue
+                        _mole_glob_segment_matches "$normalized_target" "$check_pattern" && return 0
+                    fi
+                    continue
+                fi
+                lit="${pattern%\*}"
+                while [[ "$lit" == *"$_slash_double"* ]]; do
+                    lit="${lit//$_slash_double/$_slash_single}"
+                done
+                if ((target_is_abs)); then
+                    [[ "$lit" == /* ]] || continue
+                    if [[ "$normalized_target" == "$lit"* || "$lit" == "$target_prefix"* ]]; then
+                        return 0
+                    fi
+                else
+                    [[ "$lit" == /* ]] && continue
+                    [[ "$normalized_target" == "$lit"* ]] && return 0
+                fi
+                ;;
+            *)
+                # Hot non-glob fast path (including literal backslashes like foo\ or escaped\/item.dat).
+                check_pattern="$pattern"
+                while [[ "$check_pattern" == *"$_slash_double"* ]]; do
+                    check_pattern="${check_pattern//$_slash_double/$_slash_single}"
+                done
+                check_pattern="${check_pattern%/}"
+                if [[ -z "$check_pattern" ]]; then
+                    ((target_is_abs)) && return 0
+                    continue
+                fi
+                if [[ "$normalized_target" == "$check_pattern" ||
+                    "$check_pattern" == "$target_prefix"* ||
+                    "$normalized_target" == "$check_pattern"/* ]]; then
+                    return 0
+                fi
                 ;;
         esac
-
-        # Check for exact match or glob pattern match
-        # shellcheck disable=SC2053
-        if [[ "$normalized_target" == "$check_pattern" ]] ||
-            [[ "$normalized_target" == $check_pattern ]]; then
-            return 0
-        fi
-
-        # Check if target is a parent directory of a whitelisted path
-        # e.g., if pattern is /path/to/dir/subdir and target is /path/to/dir,
-        # the target should be protected to preserve its whitelisted children
-        if [[ "$check_pattern" == "$normalized_target"/* ]]; then
-            return 0
-        fi
-
-        # Check if target is a child of a whitelisted directory path
-        if [[ "$has_glob" == "false" && "$normalized_target" == "$check_pattern"/* ]]; then
-            return 0
-        fi
     done
 
     return 1
