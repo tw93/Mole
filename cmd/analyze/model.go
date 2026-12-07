@@ -276,6 +276,8 @@ type model struct {
 	liveScanningPaths   map[string]bool
 	liveEntryIndex      map[string]int
 	liveEntriesDirty    bool
+	liveScanStatusPath  string
+	liveScanStatus      string
 	autoSortLiveEntries bool
 	liveSortMode        liveSortMode
 	simulators          map[string]simulatorInfo
@@ -548,13 +550,12 @@ func fileEntryName(f fileEntry) string { return f.Name }
 func fileEntryPath(f fileEntry) string { return f.Path }
 func dirEntryPath(e dirEntry) string   { return e.Path }
 
-// filterMatches reports whether an item with the given name and path matches a
-// case-insensitive substring query. Single source of truth for both the
-// Top-files and directory filters so their match semantics cannot drift.
-func filterMatches(name, path, query string) bool {
-	needle := strings.ToLower(query)
+// filterMatchesPrepared reports whether an item with the given name and path
+// matches a pre-lowercased substring query using a cached home prefix.
+// Single source of truth for both the Top-files and directory filters.
+func filterMatchesPrepared(name, path, needle, home string) bool {
 	return strings.Contains(strings.ToLower(name), needle) ||
-		strings.Contains(strings.ToLower(displayPath(path)), needle)
+		strings.Contains(strings.ToLower(displayPathWithHome(path, home)), needle)
 }
 
 // filterByQuery returns the items matching query, or the original slice
@@ -563,9 +564,11 @@ func filterByQuery[T any](all []T, query string, nameOf, pathOf func(T) string) 
 	if query == "" {
 		return all
 	}
-	out := make([]T, 0, len(all))
+	needle := strings.ToLower(query)
+	home := resolveDisplayHome()
+	out := make([]T, 0, min(len(all), 64))
 	for _, item := range all {
-		if filterMatches(nameOf(item), pathOf(item), query) {
+		if filterMatchesPrepared(nameOf(item), pathOf(item), needle, home) {
 			out = append(out, item)
 		}
 	}

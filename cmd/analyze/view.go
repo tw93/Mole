@@ -331,10 +331,20 @@ func (m model) View() string {
 				// up to 60 cols before leaving room for trailing hints (🧹/>1yr).
 				// Reserve just enough space for visible hints while keeping at
 				// least 24 cols for the name column.
+				var hintBuf [64]string
+				var visibleHints []string
 				if m.width >= 90 {
+					visibleCount := end - start
+					if visibleCount <= len(hintBuf) {
+						visibleHints = hintBuf[:visibleCount]
+					} else {
+						visibleHints = make([]string, visibleCount)
+					}
 					maxHintWidth := 0
 					for idx := start; idx < end; idx++ {
-						if hw := displayWidth(entryHintLabel(m.entries[idx])); hw > maxHintWidth {
+						label := entryHintLabel(m.entries[idx])
+						visibleHints[idx-start] = label
+						if hw := displayWidth(label); hw > maxHintWidth {
 							maxHintWidth = hw
 						}
 					}
@@ -402,7 +412,12 @@ func (m model) View() string {
 
 					displayIndex := idx + 1
 
-					hintLabel := entryHintLabel(entry)
+					var hintLabel string
+					if visibleHints != nil {
+						hintLabel = visibleHints[idx-start]
+					} else {
+						hintLabel = entryHintLabel(entry)
+					}
 					if m.width > 0 && m.width < (indexWidth-2)+nameWidth+barW+37+displayWidth(hintLabel) {
 						hintLabel = ""
 					}

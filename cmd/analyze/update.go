@@ -237,7 +237,11 @@ func (m *model) applyLiveChildSize(entry dirEntry, complete bool, result scanRes
 	// once per existing display tick, rather than once per child event.
 	m.liveEntriesDirty = true
 	m.clampEntrySelection()
-	m.status = fmt.Sprintf("Scanning %s...", displayPath(m.path))
+	if m.liveScanStatus == "" || m.liveScanStatusPath != m.path {
+		m.liveScanStatusPath = m.path
+		m.liveScanStatus = fmt.Sprintf("Scanning %s...", displayPath(m.path))
+	}
+	m.status = m.liveScanStatus
 }
 
 func (m *model) flushLiveEntryUpdates() {
