@@ -1589,6 +1589,22 @@ clean_handoff_pasteboard_cache() {
     note_activity
 }
 
+# Return 0 when readable dir $1 has at least one child (or cannot be inspected cheaply).
+_mole_dir_has_entries() {
+    local dir="$1"
+    [[ -d "$dir" && ! -L "$dir" ]] || return 1
+    if [[ -r "$dir" && -x "$dir" ]]; then
+        local glob_state
+        glob_state=$(shopt -p nullglob dotglob || true)
+        shopt -s nullglob dotglob
+        local -a children=("$dir"/*)
+        eval "$glob_state"
+        [[ ${#children[@]} -gt 0 ]]
+        return $?
+    fi
+    return 0
+}
+
 # Process a single container cache directory.
 process_container_cache() {
     local container_dir="$1"
@@ -1602,21 +1618,7 @@ process_container_cache() {
         return 0
     fi
     local cache_dir="$container_dir/Data/Library/Caches"
-    [[ -d "$cache_dir" ]] || return 0
-    [[ -L "$cache_dir" ]] && return 0
-    # Most sandboxed apps keep an empty Caches folder (232 of the 249 that
-    # reached this scan on one Mac). The bounded find and sort below cost
-    # about 15ms per folder, 3.4s of that Mac's App caches section. A readable
-    # folder whose glob matches nothing has nothing to clean; anything else
-    # still takes the full scan.
-    if [[ -r "$cache_dir" && -x "$cache_dir" ]]; then
-        local glob_state
-        glob_state=$(shopt -p nullglob dotglob || true)
-        shopt -s nullglob dotglob
-        local -a cache_children=("$cache_dir"/*)
-        eval "$glob_state"
-        [[ ${#cache_children[@]} -gt 0 ]] || return 0
-    fi
+    _mole_dir_has_entries "$cache_dir" || return 0
     local -a _MOLE_CONTAINER_CACHE_ENTRIES=()
     local scan_rc=0
     _container_cache_list_entries "$cache_dir" "${2:-}" || scan_rc=$?
@@ -1747,8 +1749,41 @@ clean_group_container_caches() {
                 ;;
         esac
 
-        # Skip Safari Web Extension containers: cleaning their caches triggers
-        # extension reinitialization and can launch Safari unexpectedly.
+        local normalized_id="$container_id"
+        [[ "$normalized_id" == group.* ]] && normalized_id="${normalized_id#group.}"
+
+        local protected_container=false
+        if should_protect_data "$container_id" 2> /dev/null ||
+            { [[ "$normalized_id" != "$container_id" ]] && should_protect_data "$normalized_id" 2> /dev/null; }; then
+            protected_container=true
+        fi
+
+        local -a candidates=(
+            "$container_dir/Logs"
+            "$container_dir/Library/Logs"
+        )
+        if [[ "$protected_container" != "true" ]]; then
+            candidates+=(
+                "$container_dir/tmp"
+                "$container_dir/Library/tmp"
+                "$container_dir/Caches"
+                "$container_dir/Library/Caches"
+            )
+        fi
+
+        local candidate
+        local -a active_candidates=()
+        for candidate in "${candidates[@]}"; do
+            _mole_dir_has_entries "$candidate" || continue
+            if is_path_whitelisted "$candidate" 2> /dev/null; then
+                continue
+            fi
+            active_candidates+=("$candidate")
+        done
+        [[ ${#active_candidates[@]} -gt 0 ]] || continue
+
+        # Skip Safari Web Extension containers only when this group container actually
+        # has non-empty cache/log directories to inspect.
         if [[ -d "$HOME/Library/Containers/$container_id" ]]; then
             local _ext_match=false
             local _ext_entry
@@ -1778,37 +1813,11 @@ clean_group_container_caches() {
                 continue
             fi
         fi
-        local normalized_id="$container_id"
-        [[ "$normalized_id" == group.* ]] && normalized_id="${normalized_id#group.}"
 
-        local protected_container=false
-        if should_protect_data "$container_id" 2> /dev/null || should_protect_data "$normalized_id" 2> /dev/null; then
-            protected_container=true
-        fi
-
-        local -a candidates=(
-            "$container_dir/Logs"
-            "$container_dir/Library/Logs"
-        )
-        if [[ "$protected_container" != "true" ]]; then
-            candidates+=(
-                "$container_dir/tmp"
-                "$container_dir/Library/tmp"
-                "$container_dir/Caches"
-                "$container_dir/Library/Caches"
-            )
-        fi
-
-        local candidate
-        for candidate in "${candidates[@]}"; do
+        for candidate in "${active_candidates[@]}"; do
             if _mole_clean_section_budget_spent; then
                 total_size_partial=true
                 break
-            fi
-            [[ -d "$candidate" ]] || continue
-            [[ -L "$candidate" ]] && continue
-            if is_path_whitelisted "$candidate" 2> /dev/null; then
-                continue
             fi
 
             local item
@@ -2960,7 +2969,7 @@ clean_application_support_logs() {
         else
             local app_name_lower
             mole_ascii_lowercase app_name_lower "$app_name"
-            if should_protect_data "$app_name_lower"; then
+            if [[ "$app_name_lower" != "$app_name" ]] && should_protect_data "$app_name_lower"; then
                 is_protected=true
             fi
         fi
@@ -2970,14 +2979,6 @@ clean_application_support_logs() {
         if is_critical_system_component "$app_name"; then
             continue
         fi
-        if app_support_dir_in_use "$app_dir"; then
-            debug_log "Application Support: kept $app_name caches, the app is running"
-            continue
-        fi
-        # Application Support can hold licenses, databases, offline assets and
-        # session state. Keep this generic pass to explicit, regenerable cache
-        # subtrees only; app-specific log/cache cleanup belongs in allowlisted
-        # app modules above.
         local -a start_candidates=(
             "$app_dir/Code Cache"
             "$app_dir/GPUCache"
@@ -2994,11 +2995,25 @@ clean_application_support_logs() {
                 "$app_dir/CachedData"
             )
         fi
+        local -a non_empty_candidates=()
         for candidate in "${start_candidates[@]}"; do
+            _mole_dir_has_entries "$candidate" || continue
+            if should_protect_path "$candidate" 2> /dev/null || is_path_whitelisted "$candidate" 2> /dev/null; then
+                continue
+            fi
+            non_empty_candidates+=("$candidate")
+        done
+        [[ ${#non_empty_candidates[@]} -gt 0 ]] || continue
+        if app_support_dir_in_use "$app_dir"; then
+            debug_log "Application Support: kept $app_name caches, the app is running"
+            continue
+        fi
+        # Application Support can hold licenses, databases, offline assets and
+        # session state. Keep this generic pass to explicit, regenerable cache
+        # subtrees only; app-specific log/cache cleanup belongs in allowlisted
+        # app modules above.
+        for candidate in "${non_empty_candidates[@]}"; do
             if [[ -d "$candidate" ]]; then
-                if should_protect_path "$candidate" 2> /dev/null || is_path_whitelisted "$candidate" 2> /dev/null; then
-                    continue
-                fi
                 # The app may have started while earlier candidates were sized.
                 if app_support_dir_in_use "$app_dir"; then
                     debug_log "Application Support: kept $app_name caches, the app started"
@@ -3099,7 +3114,7 @@ clean_application_support_logs() {
         local container_path="$HOME/Library/Group Containers/$container"
         local -a gc_candidates=("$container_path/Logs" "$container_path/Library/Logs")
         for candidate in "${gc_candidates[@]}"; do
-            if [[ -d "$candidate" ]]; then
+            if _mole_dir_has_entries "$candidate"; then
                 # Quick count check - skip if too many items
                 local quick_count
                 quick_count=$(app_support_entry_count_capped "$candidate" 1 101)
@@ -3686,7 +3701,9 @@ agent_worktree_containers() {
             [[ "$already_scanned" == "false" ]] || continue
             listed_containers+=("$container")
             _mole_print_container_once "$container"
-        done < <(run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" command find "$physical_root" -maxdepth 6 -type d -path "*/.claude/worktrees" -prune -print0 2> /dev/null)
+        done < <(run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" command find "$physical_root" -maxdepth 6 \
+            -type d \( -name node_modules -o -name .git -o -name target -o -name .build -o -name Pods -o -name .venv -o -name venv -o -name DerivedData -o -name __pycache__ \) -prune -o \
+            -type d -path "*/.claude/worktrees" -prune -print0 2> /dev/null)
     done
 
     # Repositories outside every root: a user's two clean worktrees held 2.5 GB

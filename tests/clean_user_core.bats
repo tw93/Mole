@@ -2176,6 +2176,51 @@ EOF
     [ -f "$support/Plain Folder/Crashpad/completed/report.dmp" ] || { echo "$output"; return 1; }
 }
 
+@test "clean_application_support_logs preserves safe_remove fallback sizing when item or bulk size is unknown" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+update_progress_if_needed() { return 1; }
+should_protect_data() { return 1; }
+is_critical_system_component() { return 1; }
+app_support_item_size_bytes() { return 1; }
+safe_remove() { printf 'REMOVE=%s SILENT=%s ARG3=%s\n' "$1" "$2" "${3-<unset>}" >> "$HOME/remove-calls"; }
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+
+item_file="$HOME/Library/Application Support/TestUnknownApp/Code Cache/single.bin"
+bulk_dir="$HOME/Library/Application Support/TestUnknownBulkApp/Crashpad/completed"
+group_item="$HOME/Library/Group Containers/group.com.apple.contentdelivery/Logs/small.log"
+group_bulk="$HOME/Library/Group Containers/group.com.apple.contentdelivery/Library/Logs"
+mkdir -p "${item_file%/*}" "$bulk_dir" "${group_item%/*}" "$group_bulk"
+printf 'x\n' > "$item_file"
+printf 'y\n' > "$group_item"
+for i in $(seq 1 101); do
+    touch "$bulk_dir/f-$i.dmp"
+    touch "$group_bulk/g-$i.log"
+done
+
+clean_application_support_logs
+cat "$HOME/remove-calls"
+command rm -rf "$HOME/Library/Application Support/TestUnknownApp" \
+    "$HOME/Library/Application Support/TestUnknownBulkApp" \
+    "$HOME/Library/Group Containers/group.com.apple.contentdelivery" \
+    "$HOME/remove-calls"
+EOF
+
+    [ "$status" -eq 0 ] || return 1
+    [[ "$output" == *"REMOVE=$HOME/Library/Application Support/TestUnknownApp/Code Cache/single.bin SILENT=true ARG3=<unset>"* ]] || return 1
+    [[ "$output" == *"REMOVE=$HOME/Library/Application Support/TestUnknownBulkApp/Crashpad/completed SILENT=true ARG3=<unset>"* ]] || return 1
+    [[ "$output" == *"REMOVE=$HOME/Library/Group Containers/group.com.apple.contentdelivery/Logs/small.log SILENT=true ARG3=<unset>"* ]] || return 1
+    [[ "$output" == *"REMOVE=$HOME/Library/Group Containers/group.com.apple.contentdelivery/Library/Logs SILENT=true ARG3=<unset>"* ]] || return 1
+    [[ "$output" != *"ARG3=unknown"* ]] || return 1
+}
+
 @test "clean_application_support_logs uses bulk clean for large Application Support directories" {
     local support_home="$HOME/support-appsupport-bulk"
     run env HOME="$support_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=true /bin/bash --noprofile --norc << 'EOF'
@@ -5972,4 +6017,33 @@ BASH
     [[ "$output" != *"typescript"* ]] || return 1
     [[ "$output" != *"cargo-home"* ]] || return 1
     [[ "$output" != *"rustup-home"* ]] || return 1
+}
+
+@test "clean_application_support_logs skips empty cache folders without probing process use" {
+    local support_home="$HOME/support-empty-fast"
+    rm -rf "$support_home"
+    local support="$support_home/Library/Application Support"
+    mkdir -p "$support/EmptyApp/Code Cache" "$support/EmptyApp/GPUCache" "$support/EmptyApp/Crashpad/completed"
+    local probe_log="$BATS_TEST_TMPDIR/in-use.calls"
+    : > "$probe_log"
+
+    run env HOME="$support_home" PROJECT_ROOT="$PROJECT_ROOT" PROBE_LOG="$probe_log" DRY_RUN=true \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+update_progress_if_needed() { return 1; }
+should_protect_data() { return 1; }
+is_critical_system_component() { return 1; }
+app_support_dir_in_use() { printf '%s\n' "$1" >> "$PROBE_LOG"; return 1; }
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+clean_application_support_logs
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$(wc -l < "$probe_log" | tr -d ' ')" -eq 0 ]
 }

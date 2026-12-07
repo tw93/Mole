@@ -3587,39 +3587,41 @@ clean_dev_mobile() {
                     printf '%s\n' "$unavailable_devices_output" |
                         command sed -nE 's/.*\(([0-9A-Fa-f-]{36})\).*\(unavailable.*/\1/p' || true
                 )
+                local -a unavailable_sizes_kb=() unavailable_sizes_known=()
                 if [[ ${#unavailable_udids[@]} -gt 0 ]]; then
-                    local udid
+                    local udid idx=0
                     for udid in "${unavailable_udids[@]}"; do
                         local simulator_device_path="$HOME/Library/Developer/CoreSimulator/Devices/$udid"
+                        local simulator_size_kb="" size_known="true" size_rc=0
                         if [[ -d "$simulator_device_path" ]]; then
-                            local simulator_size_kb=""
-                            local size_rc=0
                             simulator_size_kb=$(get_path_size_kb "$simulator_device_path" "" readable) || size_rc=$?
                             mole_item_size_continues "$size_rc" || return $?
-                            [[ $size_rc -eq 0 && "$simulator_size_kb" =~ ^[0-9]+$ ]] || simulator_size_kb=0
+                            if [[ $size_rc -ne 0 || ! "$simulator_size_kb" =~ ^[0-9]+$ ]]; then
+                                simulator_size_kb=0
+                                size_known="false"
+                            fi
                             unavailable_size_kb=$((unavailable_size_kb + simulator_size_kb))
+                        else
+                            simulator_size_kb=0
+                            size_known="false"
                         fi
+                        unavailable_sizes_kb[idx]="$simulator_size_kb"
+                        unavailable_sizes_known[idx]="$size_known"
+                        idx=$((idx + 1))
                     done
                 fi
                 unavailable_size_human=$(bytes_to_human "$((unavailable_size_kb * 1024))")
 
                 if [[ "$DRY_RUN" == "true" ]]; then
                     if ((unavailable_before > 0)); then
+                        local idx=0
                         for unavailable_udid in "${unavailable_udids[@]}"; do
                             local unavailable_path="$HOME/Library/Developer/CoreSimulator/Devices/$unavailable_udid"
-                            [[ -d "$unavailable_path" ]] || continue
-                            local unavailable_path_size_kb
-                            size_rc=0
-                            unavailable_path_size_kb=$(get_path_size_kb "$unavailable_path" "" readable 2> /dev/null) || size_rc=$?
-                            mole_item_size_continues "$size_rc" || return $?
-                            local unavailable_size_known=true
-                            [[ $size_rc -eq 0 && "$unavailable_path_size_kb" =~ ^[0-9]+$ ]] || {
-                                unavailable_path_size_kb=0
-                                unavailable_size_known=false
-                            }
-                            if declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
-                                record_dry_run_cleanup_target "$unavailable_path" "$unavailable_path_size_kb" 1 "$unavailable_size_known" || true
+                            if [[ -d "$unavailable_path" ]] && declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
+                                record_dry_run_cleanup_target "$unavailable_path" \
+                                    "${unavailable_sizes_kb[$idx]:-0}" 1 "${unavailable_sizes_known[$idx]:-false}" || true
                             fi
+                            idx=$((idx + 1))
                         done
                         stop_section_spinner
                         echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Xcode unavailable simulators · would clean ${unavailable_before}, ${unavailable_size_human}"
