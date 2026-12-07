@@ -720,17 +720,18 @@ clean_pnpm_stores() {
     local pruned_any=false
     local pnpm_bin store_path store_identity
     for pnpm_bin in "${pnpm_bins[@]}"; do
-        # Corepack may download without prompting. Allow installed versions only.
-        if ! COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 run_with_timeout \
-            "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$pnpm_bin" --version > /dev/null 2>&1; then
+        start_section_spinner "Checking pnpm store path..."
+        # Corepack may download without prompting; query store path directly
+        # under offline settings rather than paying an extra Node startup for --version.
+        local store_rc=0
+        store_path=$(COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 run_with_timeout \
+            "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$pnpm_bin" store path 2> /dev/null) || store_rc=$?
+        stop_section_spinner
+        mole_rc_signal "$store_rc" && return "$store_rc"
+        if [[ $store_rc -ne 0 ]]; then
             debug_log "Skipping unusable pnpm binary: $pnpm_bin"
             continue
         fi
-
-        start_section_spinner "Checking pnpm store path..."
-        store_path=$(COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 run_with_timeout \
-            "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$pnpm_bin" store path 2> /dev/null) || store_path=""
-        stop_section_spinner
 
         if ! is_safe_pnpm_store_path "$store_path"; then
             debug_log "Rejecting unsafe or empty pnpm store path from $pnpm_bin: ${store_path:-<empty>}"
