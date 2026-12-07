@@ -130,6 +130,11 @@ mole_dispatch_early() {
             fi
             [[ "$direct_exec" == "true" ]] || return 0
             [[ "$MOLE_CLI_DEBUG" == "true" ]] && export MO_DEBUG=1
+            # Preserve the base.sh PATH invariant for fast-dispatched Go binaries
+            # without sourcing common.sh or spawning a subprocess.
+            case ":${PATH:-}:" in *:/usr/sbin:*) ;; *) PATH="${PATH:+$PATH:}/usr/sbin" ;; esac
+            case ":$PATH:" in *:/sbin:*) ;; *) PATH="$PATH:/sbin" ;; esac
+            export PATH
             if [[ "${#MOLE_CLI_ARGS[@]}" -gt 1 ]]; then
                 exec "$early_bin" "${MOLE_CLI_ARGS[@]:1}"
             fi
