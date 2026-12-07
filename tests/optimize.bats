@@ -2688,3 +2688,61 @@ EOF
 	[[ "$output" != *"CHECKED="* ]] || { echo "$output"; return 1; }
 }
 
+@test "opt_prune_spotlight_orphan_rules scopes batch parse to root EnabledPreferenceRules" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/tasks.sh"
+
+mkdir -p "$HOME/Library/Preferences"
+cat > "$HOME/Library/Preferences/com.apple.Spotlight.plist" << 'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>DisplayPreferences</key>
+<dict>
+  <key>EnabledPreferenceRules</key>
+  <array>
+    <string>System.nested</string>
+    <string>com.example.nested.orphan</string>
+  </array>
+</dict>
+<key>EnabledPreferenceRules</key>
+<array>
+  <string>com.example.root.installed</string>
+  <string>com.example.root.orphan</string>
+</array>
+</dict></plist>
+PLIST
+
+defaults() {
+    if [[ "$1" == "write" ]]; then
+        printf 'WRITTEN=%s\n' "$*"
+    fi
+    return 0
+}
+PLUTIL_LOG="$HOME/plutil.log"
+: > "$PLUTIL_LOG"
+eval "$(declare -f opt_prune_spotlight_orphan_rules | sed 's|/usr/bin/plutil|mock_plutil|g')"
+mock_plutil() {
+    printf '%s\n' "$*" >> "$PLUTIL_LOG"
+    command /usr/bin/plutil "$@"
+}
+bundle_has_installed_app() {
+    printf 'CHECKED=%s\n' "$1"
+    [[ "$1" == *.orphan ]] && return 1
+    return 0
+}
+optimize_task_result() { printf 'OUTCOME=%s\n' "$1"; }
+opt_msg() { printf 'MSG=%s\n' "$1"; }
+MOLE_DRY_RUN=0
+opt_prune_spotlight_orphan_rules
+printf 'PLUTIL_INDEX_CALLS=%s\n' "$(grep -c 'EnabledPreferenceRules\.' "$PLUTIL_LOG" || true)"
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"PLUTIL_INDEX_CALLS=0"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"CHECKED=com.example.root.installed"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"CHECKED=com.example.root.orphan"* ]] || { echo "$output"; return 1; }
+	[[ "$output" != *"com.example.nested.orphan"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"WRITTEN=write com.apple.Spotlight EnabledPreferenceRules -array com.example.root.installed"* ]] || { echo "$output"; return 1; }
+}
+
