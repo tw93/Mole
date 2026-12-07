@@ -3877,6 +3877,9 @@ _mole_pnpm_review_paths() {
 }
 
 _large_prefetch_queue_rows() {
+    # Multi-GB pnpm stores have the slowest du walk; start them at t=0 so
+    # lighter rows overlap inside their wall-clock shadow.
+    _mole_pnpm_review_paths
     local android_avd_root="$HOME/.android/avd"
     [[ "${ANDROID_AVD_HOME:-}" == /* ]] && android_avd_root="$ANDROID_AVD_HOME"
     local android_sdk_root="$HOME/Library/Android/sdk"
@@ -3925,7 +3928,14 @@ _large_prefetch_queue_rows() {
         [[ -d "$path" && ! -L "$path" ]] || continue
         printf '%s\n' "$path"
     done
-    _mole_pnpm_review_paths
+    local jetbrains_support="$HOME/Library/Application Support/JetBrains"
+    if [[ -d "$jetbrains_support" && ! -L "$jetbrains_support" ]]; then
+        local jb_stale
+        while IFS= read -r jb_stale; do
+            [[ -n "$jb_stale" && -d "$jetbrains_support/$jb_stale" && ! -L "$jetbrains_support/$jb_stale" ]] || continue
+            printf '%s\n' "$jetbrains_support/$jb_stale"
+        done < <(jetbrains_stale_version_dirs "$jetbrains_support")
+    fi
 }
 
 # Measure the queued rows before the report runs, at most four at a time,
