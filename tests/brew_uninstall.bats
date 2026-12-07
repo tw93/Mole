@@ -257,6 +257,185 @@ EOF
     }
 }
 
+@test "_extract_cask_token_from_path accepts versioned @ and punctuation tokens and rejects invalid ones" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/brew.sh"
+
+token=$(_extract_cask_token_from_path "/opt/homebrew/Caskroom/zed@preview/0.180.0/Zed Preview.app")
+[[ "$token" == "zed@preview" ]] || exit 1
+token=$(_extract_cask_token_from_path "/usr/local/Caskroom/visual-studio-code@insiders/1.99.0/Visual Studio Code - Insiders.app")
+[[ "$token" == "visual-studio-code@insiders" ]] || exit 1
+token=$(_extract_cask_token_from_path "/opt/homebrew/Caskroom/firefox@developer-edition/135.0/Firefox Developer Edition.app")
+[[ "$token" == "firefox@developer-edition" ]] || exit 1
+token=$(_extract_cask_token_from_path "/opt/homebrew/Caskroom/ghostty@tip/1.0/Ghostty.app")
+[[ "$token" == "ghostty@tip" ]] || exit 1
+token=$(_extract_cask_token_from_path "/opt/homebrew/Caskroom/temurin@21/21.0/Temurin.app")
+[[ "$token" == "temurin@21" ]] || exit 1
+token=$(_extract_cask_token_from_path "/opt/homebrew/Caskroom/iterm2@beta/3.5/iTerm.app")
+[[ "$token" == "iterm2@beta" ]] || exit 1
+token=$(_extract_cask_token_from_path "/opt/homebrew/Caskroom/app.name_1+2/1.0/App.app")
+[[ "$token" == "app.name_1+2" ]] || exit 1
+
+! _extract_cask_token_from_path "/opt/homebrew/Caskroom/../Applications/Evil.app" || exit 1
+! _extract_cask_token_from_path "/opt/homebrew/Caskroom/zed@preview/1.0/../../other/App.app" || exit 1
+! _extract_cask_token_from_path "/opt/homebrew/Caskroom/zed@preview/.." || exit 1
+! _extract_cask_token_from_path "/opt/homebrew/Caskroom/./Evil.app" || exit 1
+! _extract_cask_token_from_path "/opt/homebrew/Caskroom/-flag/1.0/Flag.app" || exit 1
+! _extract_cask_token_from_path "/opt/homebrew/Caskroom/Zed@Preview/1.0/Zed.app" || exit 1
+! _extract_cask_token_from_path "/opt/homebrew/Caskroom/bad token/1.0/Bad.app" || exit 1
+! _extract_cask_token_from_path "/opt/homebrew/Caskroom//1.0/Empty.app" || exit 1
+! _extract_cask_token_from_path "/Applications/Zed Preview.app"
+EOF
+
+    [ "$status" -eq 0 ] || {
+        echo "$output"
+        return 1
+    }
+}
+
+@test "Homebrew cask detection recognizes @-channel casks across Caskroom stages" {
+    mkdir -p "$HOME/Applications/Visual Studio Code - Insiders.app" \
+        "$HOME/outside/App.app" \
+        "$HOME/Caskroom/zed@preview/1.0" \
+        "$HOME/Caskroom/stable/1.0/inner/Nested.app"
+    ln -s "/opt/homebrew/Caskroom/zed@preview/0.180.0/Zed Preview.app" "$HOME/Applications/Zed Preview.app"
+    ln -s "/opt/homebrew/Caskroom/zed@preview/1.0/../../other/Escaped.app" "$HOME/Applications/Escaped.app"
+    # On-disk two-hop escape: App.app -> Caskroom/zed@preview/1.0/App.app -> outside/App.app (basename preserved)
+    ln -s "$HOME/outside/App.app" "$HOME/Caskroom/zed@preview/1.0/App.app"
+    ln -s "$HOME/Caskroom/zed@preview/1.0/App.app" "$HOME/Applications/App.app"
+    # On-disk dangling leaf under a symlinked parent inside Caskroom pointing outside
+    ln -s "$HOME/outside" "$HOME/Caskroom/zed@preview/1.0/linkdir"
+    ln -s "$HOME/Caskroom/zed@preview/1.0/linkdir/Missing.app" "$HOME/Applications/Missing.app"
+    # On-disk two-hop positive fixture staying inside Caskroom: Nested.app -> Caskroom/stable/1.0/Nested.app -> inner/Nested.app
+    ln -s "$HOME/Caskroom/stable/1.0/inner/Nested.app" "$HOME/Caskroom/stable/1.0/Nested.app"
+    ln -s "$HOME/Caskroom/stable/1.0/Nested.app" "$HOME/Applications/Nested.app"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/brew.sh"
+
+phys_caskroom=$(cd -P "$HOME/Caskroom" && pwd -P)
+phys_outside=$(cd -P "$HOME/outside" && pwd -P)
+
+# Stage 3 (direct symlink) against real /opt/homebrew/Caskroom paths (no mocks)
+symlink_token=$(_detect_cask_via_symlink_check "$HOME/Applications/Zed Preview.app")
+[[ "$symlink_token" == "zed@preview" ]] || exit 1
+! _detect_cask_via_symlink_check "$HOME/Applications/Escaped.app" || exit 1
+
+# Translate only the fixture Caskroom root into /opt/homebrew/Caskroom when
+# calling the real _extract_cask_token_from_path, keeping all symlink resolution
+# (resolve_path, _mole_resolve_physical_link_target, mole_resolve_link_chain)
+# 100% real and on disk without mutating /opt/homebrew/Caskroom. Run in a
+# subshell so none of these overrides leak into later stages.
+(
+    eval "_orig_$(declare -f _extract_cask_token_from_path)"
+    _extract_cask_token_from_path() {
+        local p="$1"
+        if [[ "$p" == "$phys_caskroom/"* ]]; then
+            p="/opt/homebrew/Caskroom/${p#"$phys_caskroom/"}"
+        elif [[ "$p" == "$HOME/Caskroom/"* ]]; then
+            p="/opt/homebrew/Caskroom/${p#"$HOME/Caskroom/"}"
+        fi
+        _orig__extract_cask_token_from_path "$p"
+    }
+    is_homebrew_available() { return 0; }
+    _mole_brew_caskroom_roots() { return 0; }
+    _mole_brew_detection_list() { printf '%s\n' "zed@preview" "stable"; }
+    _mole_brew_cask_info() { return 1; }
+
+    # On-disk two-hop escape (first hop enters Caskroom, second hop leaves Caskroom)
+    # must be rejected by Stage 1, Stage 3, and get_brew_cask_name — both with
+    # normal realpath and when realpath is unavailable.
+    [[ "$(resolve_path "$HOME/Applications/App.app")" == "$phys_outside/App.app" ]] || exit 1
+    ! _detect_cask_via_resolved_path "$HOME/Applications/App.app" || exit 1
+    ! _detect_cask_via_symlink_check "$HOME/Applications/App.app" || exit 1
+    ! get_brew_cask_name "$HOME/Applications/App.app" || exit 1
+    ! get_brew_cask_name "$HOME/Caskroom/zed@preview/1.0/App.app" || exit 1
+
+    # On-disk dangling target under a symlinked parent inside Caskroom escaping outside
+    [[ "$(_mole_resolve_physical_link_target "$HOME/Applications/Missing.app")" == "$phys_outside/Missing.app" ]] || exit 1
+    ! _detect_cask_via_symlink_check "$HOME/Applications/Missing.app" || exit 1
+
+    # With realpath unavailable, both Stage 1 (resolve_path fallback) and Stage 3
+    # must still reject the Caskroom-to-outside symlink escape AND detect the real
+    # two-hop Nested.app bundle staying inside Caskroom.
+    realpath() { return 127; }
+    [[ "$(resolve_path "$HOME/Applications/App.app")" == "$phys_outside/App.app" ]] || exit 1
+    [[ "$(resolve_path "$HOME/Caskroom/zed@preview/1.0/App.app")" == "$phys_outside/App.app" ]] || exit 1
+    ! _detect_cask_via_resolved_path "$HOME/Applications/App.app" || exit 1
+    ! _detect_cask_via_symlink_check "$HOME/Applications/App.app" || exit 1
+    ! get_brew_cask_name "$HOME/Applications/App.app" || exit 1
+    ! get_brew_cask_name "$HOME/Caskroom/zed@preview/1.0/App.app" || exit 1
+    [[ "$(resolve_path "$HOME/Applications/Nested.app")" == "$phys_caskroom/stable/1.0/inner/Nested.app" ]] || exit 1
+    [[ "$(_detect_cask_via_resolved_path "$HOME/Applications/Nested.app")" == "stable" ]] || exit 1
+    [[ "$(_detect_cask_via_symlink_check "$HOME/Applications/Nested.app")" == "stable" ]] || exit 1
+    [[ "$(get_brew_cask_name "$HOME/Applications/Nested.app")" == "stable" ]] || exit 1
+) || exit 1
+
+# Stage 1 (resolved path) against /opt/homebrew/Caskroom/@-channel path
+resolve_path() { printf '%s\n' "/opt/homebrew/Caskroom/zed@preview/0.180.0/Zed Preview.app"; }
+resolved_token=$(_detect_cask_via_resolved_path "$HOME/Applications/Zed Preview.app")
+[[ "$resolved_token" == "zed@preview" ]] || exit 1
+
+# Stage 2 (Caskroom search)
+_mole_brew_caskroom_roots() { printf '%s\n' "$HOME/Caskroom"; }
+find() {
+    printf '%s\0' "/opt/homebrew/Caskroom/visual-studio-code@insiders/1.99.0/Visual Studio Code - Insiders.app"
+}
+run_with_timeout() { shift; "$@"; }
+_mole_brew_probe() {
+    shift
+    case "$*" in
+        "list --cask") printf '%s\n' "visual-studio-code@insiders" ;;
+        "info --cask visual-studio-code@insiders")
+            printf '==> visual-studio-code@insiders: 1.99.0\n%s\n' "$HOME/Applications/Visual Studio Code - Insiders.app"
+            ;;
+        *) return 99 ;;
+    esac
+}
+search_token=$(_detect_cask_via_caskroom_search "Visual Studio Code - Insiders.app" "$HOME/Applications/Visual Studio Code - Insiders.app")
+[[ "$search_token" == "visual-studio-code@insiders" ]] || exit 1
+
+# Batch prefetch (_mole_brew_prefetch_cask_info) with @-channel casks
+_MOLE_BREW_BATCH_INFO_DIR="$HOME/prefetch-at-info"
+mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR"
+_MOLE_BREW_BATCH_LIST_READY=1
+_MOLE_BREW_BATCH_LIST_RC=0
+_MOLE_BREW_BATCH_LIST=$(printf '%s\n' "zed@preview" "visual-studio-code@insiders")
+_MOLE_BREW_BATCH_ROOM_READY=1
+_MOLE_BREW_BATCH_ROOM_RC=0
+_MOLE_BREW_BATCH_ROOM_FILE="$HOME/prefetch-at-room"
+printf '%s\0%s\0' \
+    "/opt/homebrew/Caskroom/zed@preview/0.180.0/Zed Preview.app" \
+    "/usr/local/Caskroom/visual-studio-code@insiders/1.99.0/Visual Studio Code - Insiders.app" \
+    > "$_MOLE_BREW_BATCH_ROOM_FILE"
+_mole_brew_probe() {
+    shift
+    printf '%s\n' "$*" >> "$HOME/prefetch-at-calls"
+    case "$*" in
+        "info --cask zed@preview visual-studio-code@insiders")
+            printf '==> zed@preview: 0.180.0\nZed Preview.app (App)\n\n==> visual-studio-code@insiders: 1.99.0\nVisual Studio Code - Insiders.app (App)\n'
+            ;;
+        *) return 99 ;;
+    esac
+}
+_mole_brew_prefetch_cask_info "/Applications/Zed Preview.app" "/Applications/Visual Studio Code - Insiders.app"
+grep -qxF "info --cask zed@preview visual-studio-code@insiders" "$HOME/prefetch-at-calls" || exit 1
+[[ -f "$_MOLE_BREW_BATCH_INFO_DIR/ok/zed@preview" ]] || exit 1
+[[ -f "$_MOLE_BREW_BATCH_INFO_DIR/ok/visual-studio-code@insiders" ]] || exit 1
+[[ "$(_mole_brew_cask_info "zed@preview")" == *"Zed Preview.app (App)"* ]] || exit 1
+[[ "$(_mole_brew_cask_info "visual-studio-code@insiders")" == *"Visual Studio Code - Insiders.app (App)"* ]]
+EOF
+
+    [ "$status" -eq 0 ] || {
+        echo "$output"
+        return 1
+    }
+}
+
 @test "batch_uninstall_applications uses brew uninstall for casks (mocked)" {
     local fixture_home
     fixture_home=$(mktemp -d "$HOME/inventory-fixture.XXXXXX")
