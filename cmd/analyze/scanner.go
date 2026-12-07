@@ -640,8 +640,10 @@ scanChildren:
 		largeFiles[i] = heap.Pop(largeFilesHeap).(fileEntry)
 	}
 
-	// Use Spotlight for large files when it expands the list.
-	if useSpotlight {
+	// Use Spotlight only when the walk found fewer than maxLargeFiles;
+	// findLargeFilesWithSpotlight returns at most maxLargeFiles items, so it
+	// can never replace a full largeFiles slice via len(spotlightFiles) > len(largeFiles).
+	if useSpotlight && len(largeFiles) < maxLargeFiles {
 		spotlightFiles, _ := findLargeFilesWithSpotlight(ctx, root, spotlightMinFileSize)
 		if err := ctx.Err(); err != nil {
 			return scanResult{}, err
