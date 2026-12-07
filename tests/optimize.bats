@@ -2593,3 +2593,55 @@ EOF
 	[[ "$output" == *"VALID_PRESENT"* ]] || return 1
 	[[ ! -e "$test_home/removed.log" ]] || return 1
 }
+
+@test "opt_prune_spotlight_orphan_rules parses rules in one Perl pass without per-index plutil forks" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/tasks.sh"
+
+mkdir -p "$HOME/Library/Preferences"
+cat > "$HOME/Library/Preferences/com.apple.Spotlight.plist" << 'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>EnabledPreferenceRules</key>
+<array>
+  <string>System.apps</string>
+  <string>Custom.rule&amp;test</string>
+  <string>com.example.kept</string>
+  <string>com.example.removed.spotlight</string>
+</array>
+</dict></plist>
+PLIST
+
+defaults() {
+    if [[ "$1" == "write" ]]; then
+        printf 'WRITTEN=%s\n' "$*"
+    fi
+    return 0
+}
+PLUTIL_LOG="$HOME/plutil.log"
+: > "$PLUTIL_LOG"
+eval "$(declare -f opt_prune_spotlight_orphan_rules | sed 's|/usr/bin/plutil|mock_plutil|g')"
+mock_plutil() {
+    printf '%s\n' "$*" >> "$PLUTIL_LOG"
+    command /usr/bin/plutil "$@"
+}
+bundle_has_installed_app() {
+    printf 'CHECKED=%s\n' "$1"
+    [[ "$1" == "com.example.removed.spotlight" ]] && return 1
+    return 0
+}
+optimize_task_result() { printf 'OUTCOME=%s\n' "$1"; }
+opt_msg() { printf 'MSG=%s\n' "$1"; }
+DRY_RUN=false
+opt_prune_spotlight_orphan_rules
+printf 'PLUTIL_INDEX_CALLS=%s\n' "$(grep -c 'EnabledPreferenceRules\.' "$PLUTIL_LOG" || true)"
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"PLUTIL_INDEX_CALLS=0"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"CHECKED=com.example.kept"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"CHECKED=com.example.removed.spotlight"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"Custom.rule&test"* ]] || { echo "$output"; return 1; }
+}
+
