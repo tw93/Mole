@@ -30,15 +30,16 @@ func isCleanableDir(path string) bool {
 
 	baseName := filepath.Base(path)
 
+	// Check exact project/build directory names first (O(1) map lookup) before
+	// opening and reading CACHEDIR.TAG files on disk.
+	if projectDependencyDirs[baseName] {
+		return true
+	}
+
 	// A CACHEDIR.TAG says "leave this out of backups", not "this can be
 	// rebuilt": restic, borg and Kopia users tag a Downloads or VM folder with
 	// it. Only the tag a build tool wrote counts, as in mo purge.
 	if hasBuildToolCacheDirTag(path) {
-		return true
-	}
-
-	// Project dependencies and build outputs are safe.
-	if projectDependencyDirs[baseName] {
 		return true
 	}
 

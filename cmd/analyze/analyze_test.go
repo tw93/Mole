@@ -1857,6 +1857,49 @@ func TestScanPathConcurrentWarmsChildCachesWithoutRecursiveSpotlight(t *testing.
 	}
 }
 
+func TestScanPathConcurrentSkipsSpotlightWhenLargeFilesFull(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	root := filepath.Join(home, "root")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatalf("mkdir root: %v", err)
+	}
+	payload := make([]byte, largeFileWarmupMinSize)
+	for i := range maxLargeFiles + 1 {
+		payload[0] = byte(i + 1)
+		p := filepath.Join(root, fmt.Sprintf("large-%02d.bin", i))
+		if err := os.WriteFile(p, payload, 0o644); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+
+	originalRunner := spotlightQueryRunner
+	var spotlightCalls atomic.Int32
+	spotlightQueryRunner = func(_ context.Context, _, _ string) ([]byte, error) {
+		spotlightCalls.Add(1)
+		return nil, nil
+	}
+	t.Cleanup(func() {
+		spotlightQueryRunner = originalRunner
+	})
+
+	var filesScanned, dirsScanned, bytesScanned int64
+	current := &atomic.Value{}
+	current.Store("")
+
+	res, err := scanPathConcurrent(context.Background(), root, &filesScanned, &dirsScanned, &bytesScanned, current)
+	if err != nil {
+		t.Fatalf("scanPathConcurrent: %v", err)
+	}
+	if len(res.LargeFiles) != maxLargeFiles {
+		t.Fatalf("large files len = %d, want %d", len(res.LargeFiles), maxLargeFiles)
+	}
+	if got := spotlightCalls.Load(); got != 0 {
+		t.Fatalf("spotlightQueryRunner called %d times when large files already full, want 0", got)
+	}
+}
+
 func TestSpotlightConsumerStopsWhenScanIsCanceled(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "large.bin")
