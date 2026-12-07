@@ -329,9 +329,22 @@ opt_diag_offer_detach_candidates() {
 
 run_optimize_diagnostics() {
     local sample1 sample2 totals1 totals2 threshold delay
+    local runaway_out="" vm_out=""
+    local _diag_vm_file="" _diag_run_file="" _diag_vm_pid="" _diag_run_pid=""
     sample1=$(opt_diag_get_ps_sample 1)
     delay=$MOLE_OPTIMIZE_DIAG_SAMPLE_DELAY_DEFAULT
     if [[ -z "${MOLE_OPTIMIZE_PS_SAMPLE_1:-}" || -z "${MOLE_OPTIMIZE_PS_SAMPLE_2:-}" ]]; then
+        # Overlap independent idle-VM and runaway-process ps scans with the 1s CPU window.
+        _diag_vm_file=$(create_temp_file 2> /dev/null || true)
+        _diag_run_file=$(create_temp_file 2> /dev/null || true)
+        if [[ -n "$_diag_vm_file" ]]; then
+            (opt_diag_idle_vm > "$_diag_vm_file" || true) < /dev/null &
+            _diag_vm_pid=$!
+        fi
+        if [[ -n "$_diag_run_file" ]]; then
+            (opt_diag_runaway_process > "$_diag_run_file" || true) < /dev/null &
+            _diag_run_pid=$!
+        fi
         sleep "$delay"
     fi
     sample2=$(opt_diag_get_ps_sample 2)
@@ -372,9 +385,20 @@ run_optimize_diagnostics() {
     # Each stays silent when healthy, so a clean machine still prints one
     # reassuring line below. Memory prints earlier, under the System line.
     local extra_findings=0
-    local runaway_out vm_out
-    vm_out=$(opt_diag_idle_vm) || true
-    runaway_out=$(opt_diag_runaway_process) || true
+    if [[ -n "$_diag_vm_pid" ]]; then
+        wait "$_diag_vm_pid" 2> /dev/null || true
+        vm_out=$(< "$_diag_vm_file")
+        rm -f -- "$_diag_vm_file" 2> /dev/null || true # SAFE: exact temporary diagnostic probe file
+    else
+        vm_out=$(opt_diag_idle_vm) || true
+    fi
+    if [[ -n "$_diag_run_pid" ]]; then
+        wait "$_diag_run_pid" 2> /dev/null || true
+        runaway_out=$(< "$_diag_run_file")
+        rm -f -- "$_diag_run_file" 2> /dev/null || true # SAFE: exact temporary diagnostic probe file
+    else
+        runaway_out=$(opt_diag_runaway_process) || true
+    fi
     [[ -n "$vm_out" || -n "$runaway_out" ]] && extra_findings=1
 
     if [[ -z "$primary_family" && "$extra_findings" -eq 0 ]]; then
@@ -513,12 +537,14 @@ function opt_secs(t,   n, a, p, d, first, h, m, s) {
 # showing 64% memory free and a normal level (2026-11-21). A free figure
 # under 15% still counts when the level cannot be read.
 opt_diag_memory_pressure() {
-    local level free_pct
+    local level free_pct=100
     level=$(opt_diag_get_pressure_level)
-    free_pct=$(opt_diag_get_mem_free_pct)
-    [[ "$free_pct" =~ ^[0-9]+$ ]] || free_pct=100
-    if [[ "$level" != "2" && "$level" != "4" && "$free_pct" -ge "$MOLE_OPTIMIZE_FREE_PCT_DEFAULT" ]]; then
-        return 0
+    if [[ "$level" != "2" && "$level" != "4" ]]; then
+        free_pct=$(opt_diag_get_mem_free_pct)
+        [[ "$free_pct" =~ ^[0-9]+$ ]] || free_pct=100
+        if [[ "$free_pct" -ge "$MOLE_OPTIMIZE_FREE_PCT_DEFAULT" ]]; then
+            return 0
+        fi
     fi
 
     # One entry per program name: helpers share one, and three "claude" rows
