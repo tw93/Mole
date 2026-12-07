@@ -202,39 +202,49 @@ EOF
 }
 
 @test "Postman cleanup retains directory replacements during probes sizing and final removal" {
-    for seam in probe sizing final; do
-        for component in app partitions partition cache; do
-            run env HOME="$POSTMAN_TEST_HOME/$seam-$component" PROJECT_ROOT="$PROJECT_ROOT" SEAM="$seam" COMPONENT="$component" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    # Source bin/clean.sh once and run each (seam, component) tuple in its own
+    # subshell and HOME instead of sourcing bin/clean.sh 12 times.
+    run env POSTMAN_TEST_HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
-app="$HOME/Library/Application Support/Postman"
-root="$app/Partitions/alpha/Cache"
-mkdir -p "$root"
-printf cache > "$root/data"
 source "$PROJECT_ROOT/bin/clean.sh"
-postman_test_swap() {
-    [[ ! -e "$HOME/swapped" ]] || return 0
-    touch "$HOME/swapped"
-    case "$COMPONENT" in
-        app) moved="$app" ;;
-        partitions) moved="$app/Partitions" ;;
-        partition) moved="$app/Partitions/alpha" ;;
-        cache) moved="$root" ;;
-    esac
-    mv "$moved" "$HOME/original"
-    mkdir -p "$root"
-    printf replacement > "$root/data"
-}
-pgrep() { if [[ "$SEAM" == probe ]]; then postman_test_swap; fi; return 1; }
-if [[ "$SEAM" == sizing ]]; then get_cleanup_path_size_kb() { postman_test_swap; echo 1; }; fi
-if [[ "$SEAM" == final ]]; then _MOLE_SAFE_REMOVE_FINAL_GUARD=postman_test_swap; fi
-DRY_RUN=false
-MOLE_DRY_RUN=0
-clean_postman_partition_caches
-[[ -f "$HOME/swapped" && "$(cat "$root/data")" == replacement && "$files_cleaned" == 0 ]] || exit 1
-EOF
-            [ "$status" -eq 0 ] || { echo "$seam/$component: $output"; return 1; }
-        done
+for seam in probe sizing final; do
+    for component in app partitions partition cache; do
+        (
+            export HOME="$POSTMAN_TEST_HOME/$seam-$component"
+            SEAM="$seam"
+            COMPONENT="$component"
+            app="$HOME/Library/Application Support/Postman"
+            root="$app/Partitions/alpha/Cache"
+            mkdir -p "$root"
+            printf cache > "$root/data"
+            postman_test_swap() {
+                [[ ! -e "$HOME/swapped" ]] || return 0
+                touch "$HOME/swapped"
+                case "$COMPONENT" in
+                    app) moved="$app" ;;
+                    partitions) moved="$app/Partitions" ;;
+                    partition) moved="$app/Partitions/alpha" ;;
+                    cache) moved="$root" ;;
+                esac
+                mv "$moved" "$HOME/original"
+                mkdir -p "$root"
+                printf replacement > "$root/data"
+            }
+            pgrep() { if [[ "$SEAM" == probe ]]; then postman_test_swap; fi; return 1; }
+            if [[ "$SEAM" == sizing ]]; then get_cleanup_path_size_kb() { postman_test_swap; echo 1; }; fi
+            if [[ "$SEAM" == final ]]; then _MOLE_SAFE_REMOVE_FINAL_GUARD=postman_test_swap; fi
+            DRY_RUN=false
+            MOLE_DRY_RUN=0
+            clean_postman_partition_caches
+            [[ -f "$HOME/swapped" && "$(cat "$root/data")" == replacement && "$files_cleaned" == 0 ]] || {
+                printf 'FAIL %s/%s\n' "$SEAM" "$COMPONENT" >&2
+                exit 1
+            }
+        ) || exit $?
     done
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "Postman cleanup notices an owner starting after sizing in preview and real mode" {

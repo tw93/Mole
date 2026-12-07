@@ -697,6 +697,8 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$SRC_PATH"
 
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
 uninstall_print_app_search_dirs() { printf '%s\n' "$APPS_ROOT"; }
 mdls() {
     if [[ "${2:-}" == "kMDItemPhysicalSize" ]]; then
@@ -748,6 +750,8 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$SRC_PATH"
 
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
 uninstall_print_app_search_dirs() { printf '%s\n' "$APPS_ROOT"; }
 # Spotlight has not indexed the freshly installed app yet.
 mdls() { printf '(null)\n'; }
@@ -782,6 +786,8 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$SRC_PATH"
 
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
 uninstall_print_app_search_dirs() { printf '%s\n' "$APPS_ROOT"; }
 mdls() { printf '(null)\n'; }
 du() { printf '2048\t/mocked\n'; }
@@ -823,6 +829,8 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$SRC_PATH"
 
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
 uninstall_print_app_search_dirs() { printf '%s\n' "$APPS_ROOT"; }
 
 apps_file=$(scan_applications)
@@ -853,6 +861,8 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$SRC_PATH"
 
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
 uninstall_print_app_search_dirs() { printf '%s\n' "$APPS_ROOT"; }
 
 apps_file=$(scan_applications)
@@ -884,6 +894,8 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$SRC_PATH"
 
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
 uninstall_print_app_search_dirs() { printf '%s\n' "$APPS_ROOT" "$BACKUP_ROOT"; }
 
 apps_file=$(scan_applications)
@@ -917,6 +929,8 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$SRC_PATH"
 
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
 uninstall_print_app_search_dirs() { printf '%s\n' "$APPS_ROOT"; }
 
 apps_file=$(scan_applications)
@@ -948,6 +962,8 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$SRC_PATH"
 
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
 uninstall_print_app_search_dirs() { printf '%s\n' "$APPS_ROOT"; }
 
 apps_file=$(scan_applications)
@@ -975,6 +991,8 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$SRC_PATH"
 
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
 uninstall_print_app_search_dirs() { printf '%s\n' "$BACKUP_ROOT"; }
 
 apps_file=$(scan_applications)
@@ -1046,6 +1064,8 @@ set -euo pipefail
 # shellcheck source=/dev/null
 source "$SRC_PATH"
 
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
 uninstall_print_app_search_dirs() { printf '%s\n' "$APPS_ROOT"; }
 
 apps_file=$(scan_applications)

@@ -53,11 +53,14 @@ for expected in (124, 130):
             while time.monotonic() < deadline:
                 if select.select([master], [], [], .1)[0]:
                     try:
-                        output += os.read(master, 65536)
+                        chunk = os.read(master, 65536)
                     except OSError as exc:
                         if exc.errno == errno.EIO:
                             break
                         raise
+                    if not chunk:
+                        break
+                    output += chunk
                 if process.poll() is not None and not select.select([master], [], [], 0)[0]:
                     break
             process.wait(timeout=2)

@@ -117,6 +117,9 @@ def check_notice(script, expected_status=0, wait_marker=None, keys=b'', required
                   'print("CASE_EXIT="+str(p.returncode),flush=True); time.sleep(10)')
 
         def terminal():
+            # bash cannot trap a signal it inherited ignored from a backgrounded runner.
+            for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+                signal.signal(sig, signal.SIG_DFL)
             os.setsid()
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 

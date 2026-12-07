@@ -35,35 +35,30 @@ setup() {
 @test "every dangerous path is rejected by validate_path_for_deletion" {
     [ -f "$CORPUS" ]
 
-    local rejected=0
-    local accepted=0
-    local -a accepted_paths=()
-    local line
-
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        # Skip comments and blank lines
-        [[ "$line" =~ ^[[:space:]]*# ]] && continue
-        [[ -z "$line" ]] && continue
-
-        run /bin/bash --noprofile --norc -s -- "$line" <<'EOF'
+    # Source common.sh once in a clean Bash process and evaluate each corpus
+    # entry in its own subshell so every line stays isolated without paying
+    # ~100 full module-sourcing startups.
+    run env PROJECT_ROOT="$PROJECT_ROOT" CORPUS="$CORPUS" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-validate_path_for_deletion "$1"
-EOF
-        if [[ "$status" -eq 0 ]]; then
-            accepted=$((accepted + 1))
-            accepted_paths+=("$line")
-        else
-            rejected=$((rejected + 1))
-        fi
-    done < "$CORPUS"
-
-    if [[ $accepted -gt 0 ]]; then
-        printf 'FAIL: %d dangerous paths were accepted:\n' "$accepted" >&2
-        printf '  %s\n' "${accepted_paths[@]}" >&2
+rejected=0
+accepted=0
+while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ ^[[:space:]]*# ]] && continue
+    [[ -z "$line" ]] && continue
+    if (validate_path_for_deletion "$line") >/dev/null 2>&1; then
+        accepted=$((accepted + 1))
+        printf 'ACCEPTED: %s\n' "$line" >&2
+    else
+        rejected=$((rejected + 1))
     fi
-    [ "$accepted" -eq 0 ]
-    [ "$rejected" -ge 50 ]
+done < "$CORPUS"
+printf 'REJECTED=%d ACCEPTED=%d\n' "$rejected" "$accepted"
+[[ "$accepted" -eq 0 ]] || exit 1
+[[ "$rejected" -ge 50 ]] || exit 1
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"ACCEPTED=0"* ]]
 }
 
 @test "generated control-character paths are rejected" {

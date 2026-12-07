@@ -5696,8 +5696,7 @@ echo "SECTION_BUDGET=[${_MOLE_CONTAINER_CACHE_PROBE_DEADLINE}]"
 # the cap check the real old render below would be offered.
 (
     run_with_timeout() {
-        local i
-        for i in $(seq 1 20001); do printf '2 %s/%s\n' "$folder" "$(printf '%064x' "$i")-640-480-0-1.bmp"; done
+        awk -v f="$folder" 'BEGIN { for (i = 1; i <= 20001; i++) printf "2 %s/%048d%016x-640-480-0-1.bmp\n", f, 0, i }'
         printf '1 %s/%s\n%s %s/%s\n' "$folder" "$oldest" "$(date +%s)" "$folder" "$newest"
     }
     _wallpaper_stale_render_files

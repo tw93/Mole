@@ -547,6 +547,32 @@ SCRIPT
     done
 }
 
+@test "test runner schedules parallel Bats files largest-first without dropping any file" {
+    local lpt_script="$HOME/bats-lpt.sh"
+    python3 - "$PROJECT_ROOT/scripts/test.sh" "$lpt_script" <<'PYTHON'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+start = '\n    # Longest-processing-time-first (LPT) scheduling for parallel Bats runs:'
+end = '\n    # Main run (parallel when bats_opts has --jobs, skipped if no files remain).'
+assert source.count(start) == source.count(end) == 1
+Path(sys.argv[2]).write_text(start + source.split(start, 1)[1].split(end, 1)[0])
+PYTHON
+    printf 'small\n' > "$HOME/a_small.bats"
+    printf 'medium content here\n' > "$HOME/m_medium.bats"
+    printf 'largest file content right here for LPT scheduling\n' > "$HOME/z_large.bats"
+
+    run env LPT_SCRIPT="$lpt_script" HOME="$HOME" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+bats_opts=(--jobs 4 --no-parallelize-within-files)
+set -- "$HOME/a_small.bats" "$HOME/m_medium.bats" "$HOME/z_large.bats"
+source "$LPT_SCRIPT"
+printf '%s\n' "$@"
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == "$HOME/z_large.bats"$'\n'"$HOME/m_medium.bats"$'\n'"$HOME/a_small.bats" ]] || { echo "$output"; return 1; }
+}
+
 @test "skill command audit rejects commands and flags the CLI does not have" {
     local audit="$PROJECT_ROOT/scripts/audit_skill_commands.py"
     local skill="$BATS_TEST_TMPDIR/skill"

@@ -345,6 +345,26 @@ if command -v bats > /dev/null 2>&1 && [ -d "tests" ]; then
     # Accumulate pass/fail across all bats invocations.
     _unit_rc=0
 
+    # Longest-processing-time-first (LPT) scheduling for parallel Bats runs:
+    # alphabetical order starts the largest suites (purge.bats, uninstall*.bats)
+    # near the end and strands workers idle during the tail. Sorting by file
+    # size descending launches the heaviest files first and lets small files
+    # backfill the remaining slots without changing coverage or file selection.
+    if [[ ${#bats_opts[@]} -gt 0 && $# -gt 1 ]]; then
+        _lpt_files=()
+        while IFS= read -r _f; do
+            [[ -n "$_f" ]] && _lpt_files+=("$_f")
+        done < <(
+            for _f in "$@"; do
+                printf '%s\t%s\n' "$(wc -c < "$_f" | tr -d ' ')" "$_f"
+            done | sort -t $'\t' -k1,1nr -k2,2 | cut -f2-
+        )
+        if [[ ${#_lpt_files[@]} -eq $# ]]; then
+            set -- "${_lpt_files[@]}"
+        fi
+        unset _lpt_files _f
+    fi
+
     # Main run (parallel when bats_opts has --jobs, skipped if no files remain).
     if [[ $# -gt 0 ]]; then
         if $bats_has_formatter; then

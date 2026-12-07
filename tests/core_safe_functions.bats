@@ -26,219 +26,255 @@ teardown() {
 }
 
 # Exercise production guards and sinks with only lsof's response scripted.
-# Each case gets a separate home, and the later ordinary file is independently
-# removable, so a preserved file cannot mask a sticky-cancellation regression.
-check_handle_probe_outcome() {
-    local kind="$1" scripted_rc="$2" stage="$3" dry_run="${4:-0}"
-    local fixture="$TEST_DIR/probe-$kind-$scripted_rc-$stage-$dry_run"
-    mkdir -p "$fixture"
-    run env HOME="$fixture" PROJECT_ROOT="$PROJECT_ROOT" kind="$kind" \
-        scripted_rc="$scripted_rc" stage="$stage" MOLE_DRY_RUN="$dry_run" \
+# Accepts one or more "kind:scripted_rc:stage[:dry_run]" specs and sources
+# bin/clean.sh once, running each spec in its own subshell and HOME so every
+# case stays isolated without repeating full module startup per tuple.
+check_handle_probe_outcomes() {
+    local specs
+    specs=$(printf '%s\n' "$@")
+    run env TEST_DIR="$TEST_DIR" PROJECT_ROOT="$PROJECT_ROOT" SPECS="$specs" \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
-[[ "$MOLE_DRY_RUN" == 0 ]] || DRY_RUN=true
-case "$kind" in
-    download) target="$HOME/Downloads/first.crdownload" ;;
-    container) target="$HOME/Library/Containers/com.example.Probe/Data/Library/Caches/First" ;;
-    group) target="$HOME/Library/Group Containers/TEAM.com.example.probe/Library/Caches/first.log" ;;
-esac
-mkdir -p "$(dirname "$target")"
-if [[ "$kind" == container ]]; then
-    mkdir -p "$target"
-    printf 'keep\n' > "$target/state"
-else
-    printf 'keep\n' > "$target"
-fi
-next="$HOME/next.log"
-printf 'later\n' > "$next"
-: > "$HOME/probes"
-: > "$HOME/sinks"
-: > "$HOME/previews"
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
-_mole_user_cache_owner_process_state() { return 1; }
-[[ "$stage" == visibility ]] || _MOLE_COMPLETE_LSOF_MODE=direct
-lsof() {
-    printf '%s\n' "$*" >> "$HOME/probes"
-    # Return a genuinely idle result until sizing completes in the final case.
-    if [[ "$stage" == final && ! -f "$HOME/sized" ]]; then
-        return 1
-    fi
-    return "$scripted_rc"
-}
-run_with_timeout() { shift; "$@"; }
-oplog_enabled() { return 0; }
-get_path_size_kb() { touch "$HOME/sized"; printf '1\n'; }
-rm() {
-    printf '%s\n' "$*" >> "$HOME/sinks"
-    command rm "$@" # SAFE: production safe_remove validates isolated fixture paths before this mock
-}
-register_dry_run_cleanup_target() { printf '%s\n' "$*" >> "$HOME/previews"; }
-first_rc=0
-safe_remove "$target" true || first_rc=$?
-second_rc=0
-safe_remove "$next" true 1 || second_rc=$?
-printf 'CASE=%s/%s/%s DRY=%s\n' "$kind" "$scripted_rc" "$stage" "$MOLE_DRY_RUN"
-printf 'FIRST=%s SECOND=%s CANCEL=%s TARGET=%s NEXT=%s\n' \
-    "$first_rc" "$second_rc" "$MOLE_CLEAN_CANCEL_STATUS" \
-    "$(test -e "$target" && echo kept || echo removed)" \
-    "$(test -e "$next" && echo kept || echo removed)"
-[[ -s "$HOME/probes" ]] || exit 1
-if [[ "$stage" == visibility ]]; then
-    grep -q -- '-F pu -p 1' "$HOME/probes" || exit 1
-else
-    grep -qF -- "$target" "$HOME/probes" || exit 1
-fi
-if [[ "$stage" == final ]]; then
-    [[ -f "$HOME/sized" ]] || exit 1
-fi
-if [[ "$MOLE_DRY_RUN" == 1 ]]; then
-    [[ ! -s "$HOME/sinks" ]] || exit 1
-    grep -qF -- "$next" "$HOME/previews" || exit 1
-    if grep -qF -- "$target" "$HOME/previews"; then exit 1; fi
-elif [[ "$scripted_rc" == 124 ]]; then
-    grep -qF -- "$next" "$HOME/sinks" || exit 1
-    if grep -qF -- "$target" "$HOME/sinks"; then exit 1; fi
-else
-    [[ ! -s "$HOME/sinks" ]] || exit 1
-fi
+while IFS=: read -r kind scripted_rc stage dry_run; do
+    [[ -n "$kind" ]] || continue
+    dry_run="${dry_run:-0}"
+    fixture="$TEST_DIR/probe-$kind-$scripted_rc-$stage-$dry_run"
+    mkdir -p "$fixture"
+    (
+        export HOME="$fixture"
+        export MOLE_DRY_RUN="$dry_run"
+        [[ "$MOLE_DRY_RUN" == 0 ]] || DRY_RUN=true
+        case "$kind" in
+            download) target="$HOME/Downloads/first.crdownload" ;;
+            container) target="$HOME/Library/Containers/com.example.Probe/Data/Library/Caches/First" ;;
+            group) target="$HOME/Library/Group Containers/TEAM.com.example.probe/Library/Caches/first.log" ;;
+        esac
+        mkdir -p "$(dirname "$target")"
+        if [[ "$kind" == container ]]; then
+            mkdir -p "$target"
+            printf 'keep\n' > "$target/state"
+        else
+            printf 'keep\n' > "$target"
+        fi
+        next="$HOME/next.log"
+        printf 'later\n' > "$next"
+        : > "$HOME/probes"
+        : > "$HOME/sinks"
+        : > "$HOME/previews"
+        MOLE_CURRENT_COMMAND=clean
+        MOLE_CLEAN_CANCEL_STATUS=0
+        _mole_user_cache_owner_process_state() { return 1; }
+        [[ "$stage" == visibility ]] || _MOLE_COMPLETE_LSOF_MODE=direct
+        lsof() {
+            printf '%s\n' "$*" >> "$HOME/probes"
+            # Return a genuinely idle result until sizing completes in the final case.
+            if [[ "$stage" == final && ! -f "$HOME/sized" ]]; then
+                return 1
+            fi
+            return "$scripted_rc"
+        }
+        run_with_timeout() { shift; "$@"; }
+        oplog_enabled() { return 0; }
+        get_path_size_kb() { touch "$HOME/sized"; printf '1\n'; }
+        rm() {
+            printf '%s\n' "$*" >> "$HOME/sinks"
+            command rm "$@" # SAFE: production safe_remove validates isolated fixture paths before this mock
+        }
+        register_dry_run_cleanup_target() { printf '%s\n' "$*" >> "$HOME/previews"; }
+        first_rc=0
+        safe_remove "$target" true || first_rc=$?
+        second_rc=0
+        safe_remove "$next" true 1 || second_rc=$?
+        target_state=$(test -e "$target" && echo kept || echo removed)
+        next_state=$(test -e "$next" && echo kept || echo removed)
+        printf 'CASE=%s/%s/%s DRY=%s FIRST=%s SECOND=%s CANCEL=%s TARGET=%s NEXT=%s\n' \
+            "$kind" "$scripted_rc" "$stage" "$MOLE_DRY_RUN" \
+            "$first_rc" "$second_rc" "$MOLE_CLEAN_CANCEL_STATUS" \
+            "$target_state" "$next_state"
+        [[ -s "$HOME/probes" ]] || exit 1
+        if [[ "$stage" == visibility ]]; then
+            grep -q -- '-F pu -p 1' "$HOME/probes" || exit 1
+        else
+            grep -qF -- "$target" "$HOME/probes" || exit 1
+        fi
+        if [[ "$stage" == final ]]; then
+            [[ -f "$HOME/sized" ]] || exit 1
+        fi
+        if [[ "$MOLE_DRY_RUN" == 1 ]]; then
+            [[ ! -s "$HOME/sinks" ]] || exit 1
+            grep -qF -- "$next" "$HOME/previews" || exit 1
+            if grep -qF -- "$target" "$HOME/previews"; then exit 1; fi
+        elif [[ "$scripted_rc" == 124 ]]; then
+            grep -qF -- "$next" "$HOME/sinks" || exit 1
+            if grep -qF -- "$target" "$HOME/sinks"; then exit 1; fi
+        else
+            [[ ! -s "$HOME/sinks" ]] || exit 1
+        fi
+        if [[ "$scripted_rc" == 124 ]]; then
+            expected_next=removed
+            [[ "$MOLE_DRY_RUN" == 0 ]] || expected_next=kept
+            [[ "$first_rc" == 1 && "$second_rc" == 0 && "$MOLE_CLEAN_CANCEL_STATUS" == 0 && "$target_state" == kept && "$next_state" == "$expected_next" ]] || exit 1
+        else
+            [[ "$first_rc" == "$scripted_rc" && "$second_rc" == "$scripted_rc" && "$MOLE_CLEAN_CANCEL_STATUS" == "$scripted_rc" && "$target_state" == kept && "$next_state" == kept ]] || exit 1
+        fi
+    ) || exit $?
+done <<< "$SPECS"
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    if [[ "$scripted_rc" == 124 ]]; then
-        local next_state=removed
-        [[ "$dry_run" == 0 ]] || next_state=kept
-        [[ "$output" == *"FIRST=1 SECOND=0 CANCEL=0 TARGET=kept NEXT=$next_state"* ]] || { echo "$output"; return 1; }
-    else
-        [[ "$output" == *"FIRST=$scripted_rc SECOND=$scripted_rc CANCEL=$scripted_rc TARGET=kept NEXT=kept"* ]] || { echo "$output"; return 1; }
-    fi
+}
+
+check_handle_probe_outcome() {
+    check_handle_probe_outcomes "$1:$2:$3:${4:-0}"
 }
 
 # Keep the no-auth guard enabled in the environment. Only the loaded helper's
 # test-mode early return is bypassed, with every privileged boundary mocked.
-check_find_delete_cancellation() {
-    local helper="$1" stage="$2" probe_rc="$3" dry_run="$4"
-    local fixture="$TEST_DIR/find-cancel-$helper-$stage-$probe_rc-$dry_run"
-    mkdir -p "$fixture"
-    touch "$fixture/first.log" "$fixture/middle.db" "$fixture/last.log"
-    run env PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$fixture" \
-        HELPER="$helper" STAGE="$stage" PROBE_RC="$probe_rc" \
-        MOLE_DRY_RUN="$dry_run" MOLE_TEST_NO_AUTH=1 \
-        /bin/bash --noprofile --norc <<'SCRIPT'
+# Accepts one or more "helper:stage:probe_rc:dry_run" specs and sources
+# common.sh once, running each spec in its own subshell.
+check_find_delete_cancellations() {
+    local specs
+    specs=$(printf '%s\n' "$@")
+    run env TEST_DIR="$TEST_DIR" PROJECT_ROOT="$PROJECT_ROOT" SPECS="$specs" \
+        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
-[[ "$STAGE" != pending ]] || MOLE_CLEAN_CANCEL_STATUS=$PROBE_RC
-should_protect_path() { return 1; }
-is_path_whitelisted() { return 1; }
-record_dry_run_cleanup_target() {
-    [[ "$STAGE" != preview ]] || return "$PROBE_RC"
-    printf 'PREVIEW:%s\n' "$1"
-}
-safe_remove() { printf 'REMOVE:%s\n' "$1"; }
-safe_sudo_remove() { printf 'REMOVE:%s\n' "$1"; }
-get_path_size_kb() {
-    [[ "$STAGE" != size ]] || return "$PROBE_RC"
-    printf '1\n'
-}
-_mole_sqlite_database_in_use() {
-    [[ "$STAGE" == validation ]] || return 1
-    return "$PROBE_RC"
-}
-if [[ "$STAGE" == validation_timeout ]]; then
-    validate_path_for_deletion() {
-        if [[ "$1" == "$TARGET_DIR/middle.db" ]]; then
-            printf 'VALIDATION_TIMEOUT\n'
-            return 124
+# Pre-build the test-mode-bypassed safe_sudo_find_delete once with awk rather
+# than Bash 3.2's O(N*M) parameter substitution (~750ms per call on 15KB text).
+# shellcheck disable=SC2016 # Match the literal production guard.
+_safe_sudo_test_guard='[[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]'
+_safe_sudo_patched_source=$(declare -f safe_sudo_find_delete | awk -v pat="$_safe_sudo_test_guard" '
+    !done && (i = index($0, pat)) > 0 {
+        $0 = substr($0, 1, i - 1) "false" substr($0, i + length(pat))
+        done = 1
+    }
+    { print }
+    END { exit(done ? 0 : 1) }
+')
+while IFS=: read -r HELPER STAGE PROBE_RC MOLE_DRY_RUN; do
+    [[ -n "$HELPER" ]] || continue
+    fixture="$TEST_DIR/find-cancel-$HELPER-$STAGE-$PROBE_RC-$MOLE_DRY_RUN"
+    mkdir -p "$fixture"
+    touch "$fixture/first.log" "$fixture/middle.db" "$fixture/last.log"
+    case_rc=0
+    (
+        TARGET_DIR="$fixture"
+        export MOLE_DRY_RUN
+        MOLE_CURRENT_COMMAND=clean
+        MOLE_CLEAN_CANCEL_STATUS=0
+        [[ "$STAGE" != pending ]] || MOLE_CLEAN_CANCEL_STATUS=$PROBE_RC
+        should_protect_path() { return 1; }
+        is_path_whitelisted() { return 1; }
+        record_dry_run_cleanup_target() {
+            [[ "$STAGE" != preview ]] || return "$PROBE_RC"
+            printf 'PREVIEW:%s\n' "$1"
+        }
+        safe_remove() { printf 'REMOVE:%s\n' "$1"; }
+        safe_sudo_remove() { printf 'REMOVE:%s\n' "$1"; }
+        get_path_size_kb() {
+            [[ "$STAGE" != size ]] || return "$PROBE_RC"
+            printf '1\n'
+        }
+        _mole_sqlite_database_in_use() {
+            [[ "$STAGE" == validation ]] || return 1
+            return "$PROBE_RC"
+        }
+        if [[ "$STAGE" == validation_timeout ]]; then
+            validate_path_for_deletion() {
+                if [[ "$1" == "$TARGET_DIR/middle.db" ]]; then
+                    printf 'VALIDATION_TIMEOUT\n'
+                    return 124
+                fi
+                return 0
+            }
         fi
-        return 0
-    }
-fi
-emit_scan() {
-    printf '%s\0%s\0%s\0' "$TARGET_DIR/first.log" "$TARGET_DIR/middle.db" "$TARGET_DIR/last.log"
-    [[ "$STAGE" != scan ]] || return "$PROBE_RC"
-}
-run_with_timeout() {
-    [[ "$2" == find ]] || return 99
-    emit_scan
-}
-if [[ "$HELPER" == sudo ]]; then
-    helper_source=$(declare -f safe_sudo_find_delete)
-    # shellcheck disable=SC2016 # Match the literal production guard.
-    test_guard='[[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]'
-    [[ "$helper_source" == *"$test_guard"* ]] || exit 1
-    helper_source=${helper_source/"$test_guard"/false}
-    eval "$helper_source"
-    sudo() { printf 'UNEXPECTED_SUDO\n' >&2; return 99; }
-    _mole_bounded_sudo_until() {
-        [[ "$STAGE" != preflight ]] || return "$PROBE_RC"
-        [[ "$*" != *'test -L'* ]]
-    }
-    _mole_materialize_bounded_sudo_find() { emit_scan > "$1"; }
-    _mole_privileged_path_has_mutable_ancestor() { return 1; }
-    _mole_bounded_sudo() {
-        shift
-        case "$2" in
-            du)
-                [[ "$STAGE" != size ]] || return "$PROBE_RC"
-                printf '1\n'
-                ;;
-            "$STAT_BSD")
-                [[ "$STAGE" != identity ]] || return "$PROBE_RC"
-                printf 'IDENTITY:%s\n' "${*: -1}" >> "$TARGET_DIR/trace"
-                printf '1:2:3\n'
-                ;;
-            xargs)
-                printf 'BATCH\n' >> "$TARGET_DIR/trace"
-                # Consume the producer's pipe before returning, like xargs.
-                cat > /dev/null
-                # Acknowledge the mocked batch without executing its command.
-                printf '%s\0%s\0' "$TARGET_DIR/first.log" "$TARGET_DIR/last.log"
-                ;;
-            *) return 99 ;;
-        esac
-    }
-    helper_name=safe_sudo_find_delete
-else
-    helper_name=safe_find_delete
-fi
-: > "$TARGET_DIR/trace"
-rc=0
-"$helper_name" "$TARGET_DIR" '*' 0 f || rc=$?
-printf 'RC=%s STICKY=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}"
-cat "$TARGET_DIR/trace"
-printf 'NO_AUTH=%s\n' "$MOLE_TEST_NO_AUTH"
-SCRIPT
-    printf 'find/delete case %s/%s/%s/%s, exit %s\n%s\n' \
-        "$helper" "$stage" "$probe_rc" "$dry_run" "$status" "$output"
-    [ "$status" -eq 0 ] || return 1
-    [[ "$output" == *"NO_AUTH=1"* ]] || return 1
-    [[ "$output" != *"UNEXPECTED_SUDO"* ]] || return 1
-    [ -f "$fixture/first.log" ] || return 1
-    [ -f "$fixture/middle.db" ] || return 1
-    [ -f "$fixture/last.log" ] || return 1
-    if [[ "$stage" == validation_timeout || ("$stage" == validation && "$probe_rc" -lt 128) ]]; then
-        [[ "$output" == *"RC=0 STICKY=0"* ]] || return 1
-        [[ "$output" == *"BATCH"* ]] || return 1
-        [[ "$output" == *"IDENTITY:$fixture/first.log"* ]] || return 1
-        [[ "$output" == *"IDENTITY:$fixture/last.log"* ]] || return 1
-        [[ "$output" != *"IDENTITY:$fixture/middle.db"* ]] || return 1
-        if [[ "$stage" == validation_timeout ]]; then
-            [[ "$output" == *"VALIDATION_TIMEOUT"* ]] || return 1
+        emit_scan() {
+            printf '%s\0%s\0%s\0' "$TARGET_DIR/first.log" "$TARGET_DIR/middle.db" "$TARGET_DIR/last.log"
+            [[ "$STAGE" != scan ]] || return "$PROBE_RC"
+        }
+        run_with_timeout() {
+            [[ "$2" == find ]] || return 99
+            emit_scan
+        }
+        if [[ "$HELPER" == sudo ]]; then
+            eval "$_safe_sudo_patched_source"
+            sudo() { printf 'UNEXPECTED_SUDO\n' >&2; return 99; }
+            _mole_bounded_sudo_until() {
+                [[ "$STAGE" != preflight ]] || return "$PROBE_RC"
+                [[ "$*" != *'test -L'* ]]
+            }
+            _mole_materialize_bounded_sudo_find() { emit_scan > "$1"; }
+            _mole_privileged_path_has_mutable_ancestor() { return 1; }
+            _mole_bounded_sudo() {
+                shift
+                case "$2" in
+                    du)
+                        [[ "$STAGE" != size ]] || return "$PROBE_RC"
+                        printf '1\n'
+                        ;;
+                    "$STAT_BSD")
+                        [[ "$STAGE" != identity ]] || return "$PROBE_RC"
+                        printf 'IDENTITY:%s\n' "${*: -1}" >> "$TARGET_DIR/trace"
+                        printf '1:2:3\n'
+                        ;;
+                    xargs)
+                        printf 'BATCH\n' >> "$TARGET_DIR/trace"
+                        # Consume the producer's pipe before returning, like xargs.
+                        cat > /dev/null
+                        # Acknowledge the mocked batch without executing its command.
+                        printf '%s\0%s\0' "$TARGET_DIR/first.log" "$TARGET_DIR/last.log"
+                        ;;
+                    *) return 99 ;;
+                esac
+            }
+            helper_name=safe_sudo_find_delete
+        else
+            helper_name=safe_find_delete
+        fi
+        : > "$TARGET_DIR/trace"
+        rc=0
+        "$helper_name" "$TARGET_DIR" '*' 0 f || rc=$?
+        printf 'RC=%s STICKY=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+        cat "$TARGET_DIR/trace"
+        printf 'NO_AUTH=%s\n' "$MOLE_TEST_NO_AUTH"
+    ) > "$fixture/case.out" 2>&1 || case_rc=$?
+    case_out=$(cat "$fixture/case.out")
+    if [[ "$case_rc" -ne 0 ]]; then
+        printf 'find/delete case %s/%s/%s/%s failed\n%s\n' "$HELPER" "$STAGE" "$PROBE_RC" "$MOLE_DRY_RUN" "$case_out"
+        exit 1
+    fi
+    printf 'find/delete case %s/%s/%s/%s\n%s\n' "$HELPER" "$STAGE" "$PROBE_RC" "$MOLE_DRY_RUN" "$case_out"
+    [[ "$case_out" == *"NO_AUTH=1"* ]] || exit 1
+    [[ "$case_out" != *"UNEXPECTED_SUDO"* ]] || exit 1
+    [[ -f "$fixture/first.log" && -f "$fixture/middle.db" && -f "$fixture/last.log" ]] || exit 1
+    if [[ "$STAGE" == validation_timeout || ("$STAGE" == validation && "$PROBE_RC" -lt 128) ]]; then
+        [[ "$case_out" == *"RC=0 STICKY=0"* ]] || exit 1
+        [[ "$case_out" == *"BATCH"* ]] || exit 1
+        [[ "$case_out" == *"IDENTITY:$fixture/first.log"* ]] || exit 1
+        [[ "$case_out" == *"IDENTITY:$fixture/last.log"* ]] || exit 1
+        [[ "$case_out" != *"IDENTITY:$fixture/middle.db"* ]] || exit 1
+        if [[ "$STAGE" == validation_timeout ]]; then
+            [[ "$case_out" == *"VALIDATION_TIMEOUT"* ]] || exit 1
         fi
     else
-        local expected_sticky=0
-        [[ "$probe_rc" -lt 128 ]] || expected_sticky=$probe_rc
-        [[ "$output" == *"RC=$probe_rc STICKY=$expected_sticky"* ]] || return 1
-        [[ "$output" != *"BATCH"* ]] || return 1
-        [[ "$output" != *"PREVIEW:"* ]] || return 1
-        [[ "$output" != *"REMOVE:"* ]] || return 1
-        [[ "$output" != *"IDENTITY:$fixture/last.log"* ]] || return 1
-        if [[ "$stage" == validation ]]; then
-            [[ "$output" == *"IDENTITY:$fixture/first.log"* ]] || return 1
+        expected_sticky=0
+        [[ "$PROBE_RC" -lt 128 ]] || expected_sticky=$PROBE_RC
+        [[ "$case_out" == *"RC=$PROBE_RC STICKY=$expected_sticky"* ]] || exit 1
+        [[ "$case_out" != *"BATCH"* ]] || exit 1
+        [[ "$case_out" != *"PREVIEW:"* ]] || exit 1
+        [[ "$case_out" != *"REMOVE:"* ]] || exit 1
+        [[ "$case_out" != *"IDENTITY:$fixture/last.log"* ]] || exit 1
+        if [[ "$STAGE" == validation ]]; then
+            [[ "$case_out" == *"IDENTITY:$fixture/first.log"* ]] || exit 1
         fi
     fi
+done <<< "$SPECS"
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+check_find_delete_cancellation() {
+    check_find_delete_cancellations "$1:$2:$3:$4"
 }
 
 @test "validate_path_for_deletion rejects empty path" {
@@ -1915,51 +1951,37 @@ EOF
 }
 
 @test "safe_find_delete preserves scan signals in real and dry-run cleanup" {
-    local dry_run signal
-    for dry_run in 0 1; do
-        for signal in 130 143; do
-            check_find_delete_cancellation user scan "$signal" "$dry_run" || return 1
-        done
-    done
+    check_find_delete_cancellations \
+        user:scan:130:0 user:scan:143:0 user:scan:130:1 user:scan:143:1
 }
 
 @test "safe_find_delete preserves dry-run sizing signals" {
-    check_find_delete_cancellation user size 130 1 || return 1
-    check_find_delete_cancellation user size 143 1
+    check_find_delete_cancellations user:size:130:1 user:size:143:1
 }
 
 @test "safe_find_delete read-only timeouts remain local" {
-    check_find_delete_cancellation user scan 124 0 || return 1
-    check_find_delete_cancellation user size 124 1
+    check_find_delete_cancellations user:scan:124:0 user:size:124:1
 }
 
 @test "safe_sudo_find_delete preserves scan signals in real and dry-run cleanup" {
-    local dry_run signal
-    for dry_run in 0 1; do
-        for signal in 130 143; do
-            check_find_delete_cancellation sudo scan "$signal" "$dry_run" || return 1
-        done
-    done
+    check_find_delete_cancellations \
+        sudo:scan:130:0 sudo:scan:143:0 sudo:scan:130:1 sudo:scan:143:1
 }
 
 @test "safe_sudo_find_delete preserves dry-run sizing signals" {
-    check_find_delete_cancellation sudo size 130 1 || return 1
-    check_find_delete_cancellation sudo size 143 1
+    check_find_delete_cancellations sudo:size:130:1 sudo:size:143:1
 }
 
 @test "safe_sudo_find_delete read-only timeouts remain local" {
-    check_find_delete_cancellation sudo scan 124 0 || return 1
-    check_find_delete_cancellation sudo size 124 1
+    check_find_delete_cancellations sudo:scan:124:0 sudo:size:124:1
 }
 
 @test "safe_sudo_find_delete stops accumulated batches on validation signals" {
-    check_find_delete_cancellation sudo validation 130 0 || return 1
-    check_find_delete_cancellation sudo validation 143 0
+    check_find_delete_cancellations sudo:validation:130:0 sudo:validation:143:0
 }
 
 @test "safe_sudo_find_delete ordinary validation refusals remain local" {
-    check_find_delete_cancellation sudo validation 0 0 || return 1
-    check_find_delete_cancellation sudo validation 2 0
+    check_find_delete_cancellations sudo:validation:0:0 sudo:validation:2:0
 }
 
 @test "safe_sudo_find_delete validation timeout skips only its target" {
@@ -1967,13 +1989,11 @@ EOF
 }
 
 @test "safe_find_delete preserves preview validation signals" {
-    check_find_delete_cancellation user preview 130 1 || return 1
-    check_find_delete_cancellation user preview 143 1
+    check_find_delete_cancellations user:preview:130:1 user:preview:143:1
 }
 
 @test "safe_sudo_find_delete preserves preview validation signals" {
-    check_find_delete_cancellation sudo preview 130 1 || return 1
-    check_find_delete_cancellation sudo preview 143 1
+    check_find_delete_cancellations sudo:preview:130:1 sudo:preview:143:1
 }
 
 @test "safe_find_delete stops before work after sticky cancellation" {
@@ -1985,13 +2005,11 @@ EOF
 }
 
 @test "safe_sudo_find_delete preserves preflight signals" {
-    check_find_delete_cancellation sudo preflight 130 0 || return 1
-    check_find_delete_cancellation sudo preflight 143 0
+    check_find_delete_cancellations sudo:preflight:130:0 sudo:preflight:143:0
 }
 
 @test "safe_sudo_find_delete preserves identity signals" {
-    check_find_delete_cancellation sudo identity 130 0 || return 1
-    check_find_delete_cancellation sudo identity 143 0
+    check_find_delete_cancellations sudo:identity:130:0 sudo:identity:143:0
 }
 
 @test "safe_find_delete dry run records each target once without removal fallthrough (#1865)" {
@@ -2096,10 +2114,16 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
 
-helper_source=$(declare -f safe_sudo_find_delete)
 # shellcheck disable=SC2016 # Match the literal production guard.
 test_guard='[[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]'
-helper_source=${helper_source/"$test_guard"/false}
+helper_source=$(declare -f safe_sudo_find_delete | awk -v pat="$test_guard" '
+    !done && (i = index($0, pat)) > 0 {
+        $0 = substr($0, 1, i - 1) "false" substr($0, i + length(pat))
+        done = 1
+    }
+    { print }
+    END { exit(done ? 0 : 1) }
+')
 eval "$helper_source"
 
 _mole_privileged_path_has_mutable_ancestor() { return 1; }
@@ -4349,44 +4373,35 @@ EOF
 
 
 @test "container probe timeout keeps its target and permits later cleanup (#1653)" {
-    local stage
-    for stage in visibility query final; do
-        check_handle_probe_outcome container 124 "$stage" || return 1
-    done
+    check_handle_probe_outcomes container:124:visibility container:124:query container:124:final
 }
 
 @test "group container probe timeout keeps its target and permits later cleanup (#1653)" {
-    local stage
-    for stage in visibility query final; do
-        check_handle_probe_outcome group 124 "$stage" || return 1
-    done
+    check_handle_probe_outcomes group:124:visibility group:124:query group:124:final
 }
 
 @test "download probe timeout keeps its target and permits later cleanup (#1653)" {
-    local stage
-    for stage in visibility query final; do
-        check_handle_probe_outcome download 124 "$stage" || return 1
-    done
+    check_handle_probe_outcomes download:124:visibility download:124:query download:124:final
 }
 
 @test "handle probe timeouts keep targets out of dry-run previews (#1653)" {
-    local kind stage
-    for kind in container group download; do
-        for stage in visibility query final; do
-            check_handle_probe_outcome "$kind" 124 "$stage" 1 || return 1
-        done
-    done
+    check_handle_probe_outcomes \
+        container:124:visibility:1 container:124:query:1 container:124:final:1 \
+        group:124:visibility:1 group:124:query:1 group:124:final:1 \
+        download:124:visibility:1 download:124:query:1 download:124:final:1
 }
 
 @test "handle probe signals remain sticky and prevent a later eligible sink (#1653)" {
-    local kind stage scripted_rc
-    for kind in container group download; do
-        for stage in visibility query final; do
-            for scripted_rc in 130 143; do
-                check_handle_probe_outcome "$kind" "$scripted_rc" "$stage" || return 1
-            done
-        done
-    done
+    check_handle_probe_outcomes \
+        container:130:visibility container:143:visibility \
+        container:130:query container:143:query \
+        container:130:final container:143:final \
+        group:130:visibility group:143:visibility \
+        group:130:query group:143:query \
+        group:130:final group:143:final \
+        download:130:visibility download:143:visibility \
+        download:130:query download:143:query \
+        download:130:final download:143:final
 }
 
 @test "read-only handle timeouts retain paths without cancelling cleanup (#1653)" {

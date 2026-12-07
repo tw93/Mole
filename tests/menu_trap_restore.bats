@@ -175,6 +175,12 @@ import os
 import re
 import subprocess
 
+browse_cols = (35, 36, 37, 39, 40, 46, 47, 48, 53, 54, 55, 56, 57, 59, 60, 67, 68, 69, 79, 80, 81, 82, 83, 84, 120)
+browse_modes = (('size', 'false'), ('name', 'false'), ('size', 'true'))
+search_cols = (23, 24, 34, 35, 36, 39, 40, 49, 50, 51, 54, 80)
+
+# Source common.sh and menu_paginated.sh once and run every layout inside an
+# isolated subshell instead of spawning 87 separate bash+source startups.
 script = r'''
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/ui/menu_paginated.sh"
@@ -186,17 +192,41 @@ read_key() { echo QUIT; }
 items=()
 for ((i=0; i<40; i++)); do items+=("App $i"); done
 MOLE_MENU_META_SIZEKB=1
-paginated_multi_select Pick "${items[@]}" || true
+LINES=12
+while IFS=$'\t' read -r kind cols mode select_all; do
+    printf '===CASE:%s:%s:%s:%s===\n' "$kind" "$cols" "$mode" "$select_all" >&2
+    (
+        export COLUMNS="$cols" LINES=12 LC_ALL=C
+        if [[ "$kind" == browse ]]; then
+            export MOLE_MENU_SORT_MODE="$mode" _MOLE_MENU_SELECT_ALL="$select_all"
+            unset MOLE_READ_KEY_FORCE_CHAR
+        else
+            export MOLE_READ_KEY_FORCE_CHAR=1
+            unset MOLE_MENU_SORT_MODE _MOLE_MENU_SELECT_ALL
+        fi
+        paginated_multi_select Pick "${items[@]}" || true
+    ) < /dev/null
+done
 '''
+case_lines = []
+for columns in browse_cols:
+    for mode, select_all in browse_modes:
+        case_lines.append(f'browse\t{columns}\t{mode}\t{select_all}')
+for columns in search_cols:
+    case_lines.append(f'search\t{columns}\t-\t-')
+
+env = dict(os.environ, LC_ALL='C')
+result = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-c', script],
+                        input='\n'.join(case_lines) + '\n',
+                        env=env, capture_output=True, text=True, check=True)
 ansi = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+chunks = re.split(r'===CASE:(browse|search):(\d+):([^:]+):([^=]+)===\n', result.stderr)
 cases = 0
-for columns in (35, 36, 37, 39, 40, 46, 47, 48, 53, 54, 55, 56, 57, 59, 60, 67, 68, 69, 79, 80, 81, 82, 83, 84, 120):
-    for mode, select_all in (('size', 'false'), ('name', 'false'), ('size', 'true')):
-        env = dict(os.environ, COLUMNS=str(columns), LINES='12', LC_ALL='C',
-                   MOLE_MENU_SORT_MODE=mode, _MOLE_MENU_SELECT_ALL=select_all)
-        result = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-c', script],
-                                env=env, capture_output=True, text=True, check=True)
-        lines = ansi.sub('', result.stderr).splitlines()
+for idx in range(1, len(chunks), 5):
+    kind, cols_s, mode, select_all, stderr = chunks[idx:idx + 5]
+    columns = int(cols_s)
+    if kind == 'browse':
+        lines = ansi.sub('', stderr).splitlines()
         controls = [line for line in lines if re.match(
             r'(?:↑↓|Space Select|A All|Enter Save|Q Cancel|S |O |/ Search|h/l Page)', line)]
         footer = ' | '.join(controls)
@@ -219,20 +249,16 @@ for columns in (35, 36, 37, 39, 40, 46, 47, 48, 53, 54, 55, 56, 57, 59, 60, 67, 
             assert ('A All' in footer) == (select_all == 'true'), controls
         item_rows = [line for line in lines if 'App ' in line]
         assert len(item_rows) == 12 - 4 - len(controls), (columns, mode, len(item_rows), controls)
-        cases += 1
-for columns in (23, 24, 34, 35, 36, 39, 40, 49, 50, 51, 54, 80):
-    env = dict(os.environ, COLUMNS=str(columns), LINES='12', LC_ALL='C',
-               MOLE_READ_KEY_FORCE_CHAR='1')
-    result = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-c', script],
-                            env=env, capture_output=True, text=True, check=True)
-    frame = next(frame for frame in result.stderr.split('\x1b[H') if 'Enter Apply' in frame)
-    lines = ansi.sub('', frame).splitlines()
-    controls = [line for line in lines if line.startswith('Enter Apply')]
-    assert len(controls) == 1 and len(controls[0]) <= columns, (columns, controls)
-    assert 'Esc Clear' in controls[0], (columns, controls)
-    if columns >= 50:
-        assert 'Backspace' in controls[0] and 'Ctrl+U Clear' in controls[0], controls
+    else:
+        frame = next(frame for frame in stderr.split('\x1b[H') if 'Enter Apply' in frame)
+        lines = ansi.sub('', frame).splitlines()
+        controls = [line for line in lines if line.startswith('Enter Apply')]
+        assert len(controls) == 1 and len(controls[0]) <= columns, (columns, controls)
+        assert 'Esc Clear' in controls[0], (columns, controls)
+        if columns >= 50:
+            assert 'Backspace' in controls[0] and 'Ctrl+U Clear' in controls[0], controls
     cases += 1
+assert cases == len(case_lines), (cases, len(case_lines))
 print(f'PASS: {cases} browse/search footer layouts under LC_ALL=C')
 PY
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
