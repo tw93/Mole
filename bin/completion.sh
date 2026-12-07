@@ -218,9 +218,9 @@ if [[ $# -eq 0 ]]; then
         fi
 
         mkdir -p "$fish_dir"
-        "$completion_name" completion fish > "$mole_file"
+        "$completion_name" completion fish >| "$mole_file"
         # mo.fish sources mole.fish so Fish loads mo completions on `mo<Tab>`
-        printf '# Mole completions for mo (alias) -- auto-generated, do not edit\n' > "$mo_file"
+        printf '# Mole completions for mo (alias) -- auto-generated, do not edit\n' >| "$mo_file"
         printf 'source %s\n' "$mole_file" >> "$mo_file"
 
         if [[ -f "$mole_file" ]]; then

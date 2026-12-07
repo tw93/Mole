@@ -341,3 +341,15 @@ SH
     # shellcheck disable=SC2016 # Assert literal shell configuration.
     grep -Fxq 'if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi' "$HOME/.zshrc"
 }
+
+@test "completion fish updates existing completion files when noclobber is inherited" {
+    local fish_dir="$HOME/.config/fish/completions"
+    mkdir -p "$fish_dir"
+    printf 'stale mole completion\n' > "$fish_dir/mole.fish"
+    printf 'stale mo completion\n' > "$fish_dir/mo.fish"
+
+    run env SHELL=/bin/fish SHELLOPTS=noclobber "$PROJECT_ROOT/bin/completion.sh"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep -Fq '# Completions for mole' "$fish_dir/mole.fish" || { cat "$fish_dir/mole.fish"; return 1; }
+    grep -Fxq "source $fish_dir/mole.fish" "$fish_dir/mo.fish" || { cat "$fish_dir/mo.fish"; return 1; }
+}

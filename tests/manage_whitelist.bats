@@ -1603,3 +1603,31 @@ SH
     [[ "$output" == *"$HOME/Library/Caches/ms-playwright"* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"ms-playwright*"* ]] || { echo "$output"; return 1; }
 }
+
+@test "save_whitelist_patterns succeeds when noclobber is inherited" {
+    mkdir -p "$HOME/.config/mole"
+    printf '%s\n' "$HOME/Library/Caches/existing-rule" > "$WHITELIST_PATH"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" SHELLOPTS=noclobber /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/manage/whitelist.sh"
+save_whitelist_patterns clean "$HOME/Library/Caches/keep-me"
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep -Fxq "$HOME/Library/Caches/keep-me" "$WHITELIST_PATH" || { cat "$WHITELIST_PATH"; return 1; }
+}
+
+@test "save_whitelist_patterns leaves existing list untouched when staging write fails" {
+    mkdir -p "$HOME/.config/mole"
+    printf '%s\n' "$HOME/Library/Caches/existing-rule" > "$WHITELIST_PATH"
+    chmod 444 "$WHITELIST_PATH"
+    cp "$WHITELIST_PATH" "$WHITELIST_PATH.before"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/manage/whitelist.sh"
+save_whitelist_patterns clean "$HOME/Library/Caches/new-rule"
+SH
+    [ "$status" -ne 0 ] || { echo "$output"; return 1; }
+    cmp -s "$WHITELIST_PATH" "$WHITELIST_PATH.before" || { chmod 644 "$WHITELIST_PATH"; cat "$WHITELIST_PATH"; return 1; }
+    chmod 644 "$WHITELIST_PATH"
+}
