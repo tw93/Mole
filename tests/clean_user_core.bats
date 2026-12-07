@@ -6047,3 +6047,74 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [ "$(wc -l < "$probe_log" | tr -d ' ')" -eq 0 ]
 }
+
+@test "clean_user_essentials retains cache folders holding UNIX sockets and handles probe states" {
+    command -v python3 > /dev/null 2>&1 || skip "python3 required"
+    local sock_home="$HOME/sock-cache-home"
+    rm -rf "$sock_home"
+    mkdir -p "$sock_home/Library/Caches/daemon-d1" \
+        "$sock_home/Library/Caches/daemon-d2/run" \
+        "$sock_home/Library/Caches/ordinary-app"
+    printf 'junk\n' > "$sock_home/Library/Caches/ordinary-app/blob.tmp"
+    printf 'pid\n' > "$sock_home/Library/Caches/daemon-d1/pid"
+    python3 - "$sock_home/Library/Caches/daemon-d1" "$sock_home/Library/Caches/daemon-d2/run" << 'PY'
+import os, socket, sys
+for d in sys.argv[1:]:
+    os.chdir(d)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.bind("daemon.sock")
+    s.close()
+PY
+
+    # 1. End-to-end real mode through bin/clean.sh: socket roots kept, ordinary root cleaned.
+    run env HOME="$sock_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+_user_cache_root_held_by_singleton() { return 1; }
+clean_application_support_logs() { :; }
+_clean_user_log_directory() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+clean_user_essentials
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -S "$sock_home/Library/Caches/daemon-d1/daemon.sock" ] || { echo "depth-1 socket deleted"; return 1; }
+    [ -S "$sock_home/Library/Caches/daemon-d2/run/daemon.sock" ] || { echo "depth-2 socket deleted"; return 1; }
+    [ ! -e "$sock_home/Library/Caches/ordinary-app" ] || { echo "ordinary cache should be cleaned"; return 1; }
+
+    # 2. Timeout/error on socket probe retains only the failing candidate; signal cancels.
+    mkdir -p "$sock_home/Library/Caches/slow-app" "$sock_home/Library/Caches/cleanable-app"
+    run env HOME="$sock_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+_user_cache_deno_delete_guard() { return 0; }
+_user_cache_root_held_by_singleton() { return 1; }
+
+run_with_timeout() { return 124; }
+_MOLE_SAFE_CLEAN_SKIP_PATH=""
+rc=0
+_user_cache_delete_guard "$HOME/Library/Caches/slow-app" || rc=$?
+printf 'TIMEOUT=%s|%s|\n' "$rc" "${_MOLE_SAFE_CLEAN_SKIP_PATH##*/}"
+
+run_with_timeout() { return 130; }
+_MOLE_SAFE_CLEAN_SKIP_PATH=""
+rc=0
+_user_cache_delete_guard "$HOME/Library/Caches/slow-app" || rc=$?
+printf 'SIGNAL=%s|%s|\n' "$rc" "$_MOLE_SAFE_CLEAN_SKIP_PATH"
+
+run_with_timeout() { shift; "$@"; }
+rc=0
+_user_cache_final_guard "$HOME/Library/Caches/daemon-d1" || rc=$?
+printf 'FINAL_SOCK=%s\n' "$rc"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"TIMEOUT=1|slow-app|"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"SIGNAL=130||"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"FINAL_SOCK=1"* ]] || { echo "$output"; return 1; }
+    rm -rf "$sock_home"
+}
