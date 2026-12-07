@@ -152,6 +152,7 @@ npm package cache|$HOME/.npm/_cacache/*|package_manager
 pip Python package cache|$HOME/Library/Caches/pip/*|package_manager
 uv Python package cache|$HOME/.cache/uv/*|package_manager
 tealdeer tldr pages cache|$HOME/Library/Caches/tealdeer/tldr-pages|package_manager
+tlrc tldr pages cache|$HOME/Library/Caches/tlrc|package_manager
 Homebrew downloaded packages|$HOME/Library/Caches/Homebrew/*|package_manager
 Yarn v1 package cache|$HOME/Library/Caches/Yarn/*|package_manager
 pnpm package store|$HOME/Library/pnpm/store/*|package_manager

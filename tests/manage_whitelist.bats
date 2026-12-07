@@ -765,6 +765,34 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "tlrc page cache is protected by default and configurable in the whitelist" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/manage/whitelist.sh"
+cache="$HOME/Library/Caches/tlrc"
+
+load_mole_whitelist "$HOME"
+is_path_whitelisted "$cache" || { echo "The tlrc cache is missing from the default whitelist"; exit 1; }
+if is_path_whitelisted "${cache}-other"; then
+    echo "The tlrc default also matches a sibling cache"
+    exit 1
+fi
+get_all_cache_items | grep -Fx 'tlrc tldr pages cache|$HOME/Library/Caches/tlrc|package_manager'
+
+save_whitelist_patterns clean "$HOME/.cache/other"
+load_mole_whitelist "$HOME"
+if is_path_whitelisted "$cache"; then
+    echo "The tlrc default overrode the saved selection"
+    exit 1
+fi
+save_whitelist_patterns clean '~/Library/Caches/tlrc'
+load_mole_whitelist "$HOME"
+is_path_whitelisted "$cache"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 # Regression for #724: when a caller concats a glob expansion that ends
 # in `/` with a sub-path that starts with `/`, the result contains `//`.
 # Without slash collapsing, the comparison with a single-slash whitelist
