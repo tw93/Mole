@@ -469,7 +469,7 @@ func scanLiveTarget(ctx context.Context, target liveScanTarget, largeFileChan ch
 	switch target.kind {
 	case liveScanTargetHomeLibrary:
 		if cachePolicy == scanCacheReuse {
-			if cached, state, err := loadStoredOverviewMeasurement(target.path); err == nil && cached > 0 {
+			if cached, state, err := loadUnfilteredOverviewMeasurement(target.path); err == nil && cached > 0 {
 				return scanResult{TotalSize: cached, State: state}, nil
 			}
 		}

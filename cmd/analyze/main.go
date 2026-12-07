@@ -222,6 +222,7 @@ func createOverviewEntriesWithInsights(insightEntries []dirEntry) []dirEntry {
 
 	// Separate Home and ~/Library to avoid double counting.
 	if home != "" {
+		home = filepath.Clean(home)
 		entries = append(entries, dirEntry{Name: "Home", Path: home, IsDir: true, Size: -1})
 
 		userLibrary := filepath.Join(home, "Library")

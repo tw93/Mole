@@ -157,7 +157,12 @@ func performOverviewScanForJSONWithEntries(path string, insightEntries, overview
 // its children. Home's measurement explicitly excludes Library.
 func overviewTotalSize(entries []dirEntry) int64 {
 	home := os.Getenv("HOME")
-	library := filepath.Join(home, "Library")
+	cleanHome := ""
+	library := ""
+	if home != "" {
+		cleanHome = filepath.Clean(home)
+		library = filepath.Join(cleanHome, "Library")
+	}
 	var total int64
 	for _, entry := range entries {
 		covered := false
@@ -165,7 +170,7 @@ func overviewTotalSize(entries []dirEntry) int64 {
 			if parent.Size <= 0 || parent.Path == entry.Path || !pathIsWithin(entry.Path, parent.Path) {
 				continue
 			}
-			if home != "" && parent.Path == home && pathIsWithin(entry.Path, library) {
+			if cleanHome != "" && filepath.Clean(parent.Path) == cleanHome && pathIsWithin(entry.Path, library) {
 				continue
 			}
 			covered = true

@@ -296,7 +296,7 @@ func (m *model) finishLiveScan(result scanResult) {
 	result.Entries = cached.Entries
 	result.LargeFiles = cached.LargeFiles
 	publication := m.newBackgroundCacheWrite(context.Background(), m.path)
-	if m.scanState == scanComplete && m.totalSize > 0 {
+	if m.scanState == scanComplete && m.totalSize > 0 && !overviewUsesFilteredMeasurement(m.path) && !isOldDownloadsOverviewPath(m.path) {
 		if m.overviewSizeCache == nil {
 			m.overviewSizeCache = make(map[string]int64)
 		}
@@ -498,7 +498,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyLargeFilter()
 		m.selectEntryPath(selectedPath)
 		m.cache[m.path] = historyEntryFromScanResult(m.path, result, m.cache[m.path], msg.stale)
-		if !msg.stale && m.scanState == scanComplete && m.totalSize > 0 {
+		if !msg.stale && m.scanState == scanComplete && m.totalSize > 0 && !overviewUsesFilteredMeasurement(m.path) && !isOldDownloadsOverviewPath(m.path) {
 			if m.overviewSizeCache == nil {
 				m.overviewSizeCache = make(map[string]int64)
 			}

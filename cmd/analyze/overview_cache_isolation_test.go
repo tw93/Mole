@@ -1,0 +1,549 @@
+//go:build darwin
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestFullBrowseDoesNotOverwriteHomeAndLibraryOverviewCaches(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+
+	docs := filepath.Join(home, "Docs")
+	library := filepath.Join(home, "Library")
+	cloud := filepath.Join(library, "CloudStorage")
+	project := filepath.Join(home, "Project")
+	for _, dir := range []string{docs, library, cloud, project} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFileWithSize(t, filepath.Join(docs, "doc.bin"), 16*1024)
+	writeFileWithSize(t, filepath.Join(library, "app.bin"), 32*1024)
+	writeFileWithSize(t, filepath.Join(cloud, "drive.bin"), 256*1024)
+	writeFileWithSize(t, filepath.Join(project, "proj.bin"), 24*1024)
+
+	const (
+		homeOverviewSize = int64(16 * 1024)
+		homeFullSize     = int64(328 * 1024)
+		libOverviewSize  = int64(32 * 1024)
+		libFullSize      = int64(288 * 1024)
+		projectSize      = int64(24 * 1024)
+	)
+	if err := storeOverviewSize(home, homeOverviewSize); err != nil {
+		t.Fatalf("storeOverviewSize(home): %v", err)
+	}
+	if err := storeOverviewSize(library, libOverviewSize); err != nil {
+		t.Fatalf("storeOverviewSize(library): %v", err)
+	}
+
+	assertProtected := func(t *testing.T, target string, wantOverview, fullSize int64) {
+		t.Helper()
+
+		// 1. finishLiveScan (live directory browse completion)
+		m := newModel(target, false)
+		m.overviewSizeCache[target] = wantOverview
+		m.finishLiveScan(scanResult{
+			State:      scanComplete,
+			TotalSize:  fullSize,
+			TotalFiles: 5,
+			Entries:    []dirEntry{{Name: "item", Path: filepath.Join(target, "item"), Size: fullSize}},
+		})
+		m.cancelBackgroundCacheWrites(nil)
+
+		if got := m.overviewSizeCache[target]; got != wantOverview {
+			t.Fatalf("finishLiveScan(%s) overwrote overviewSizeCache = %d, want %d", target, got, wantOverview)
+		}
+		resetOverviewSnapshotForTest()
+		if got, _, err := loadStoredOverviewMeasurement(target); err != nil || got != wantOverview {
+			t.Fatalf("finishLiveScan(%s) overwrote disk overview snapshot = (%d, %v), want %d", target, got, err, wantOverview)
+		}
+
+		// 2. scanResultMsg (cached full-browse hit)
+		m2 := newModel(target, false)
+		m2.overviewSizeCache[target] = wantOverview
+		m2.liveScanID = 42
+		updated, _ := m2.Update(scanResultMsg{
+			id:   42,
+			path: target,
+			result: scanResult{
+				State:      scanComplete,
+				TotalSize:  fullSize,
+				TotalFiles: 5,
+				Entries:    []dirEntry{{Name: "item", Path: filepath.Join(target, "item"), Size: fullSize}},
+			},
+		})
+		gotModel := updated.(model)
+		gotModel.cancelBackgroundCacheWrites(nil)
+
+		if got := gotModel.overviewSizeCache[target]; got != wantOverview {
+			t.Fatalf("scanResultMsg(%s) overwrote overviewSizeCache = %d, want %d", target, got, wantOverview)
+		}
+		resetOverviewSnapshotForTest()
+		if got, _, err := loadStoredOverviewMeasurement(target); err != nil || got != wantOverview {
+			t.Fatalf("scanResultMsg(%s) overwrote disk overview snapshot = (%d, %v), want %d", target, got, err, wantOverview)
+		}
+	}
+
+	t.Run("Home", func(t *testing.T) {
+		assertProtected(t, home, homeOverviewSize, homeFullSize)
+	})
+	t.Run("User Library", func(t *testing.T) {
+		assertProtected(t, library, libOverviewSize, libFullSize)
+	})
+	t.Run("Ordinary directory still updates overviewSizeCache", func(t *testing.T) {
+		m := newModel(project, false)
+		m.finishLiveScan(scanResult{
+			State:      scanComplete,
+			TotalSize:  projectSize,
+			TotalFiles: 1,
+			Entries:    []dirEntry{{Name: "proj.bin", Path: filepath.Join(project, "proj.bin"), Size: projectSize}},
+		})
+		m.cancelBackgroundCacheWrites(nil)
+		if got := m.overviewSizeCache[project]; got != projectSize {
+			t.Fatalf("finishLiveScan(project) overviewSizeCache = %d, want %d", got, projectSize)
+		}
+	})
+}
+
+func TestLoadOverviewCachedMeasurementSkipsFullBrowseFallbackForHomeAndLibrary(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+
+	docs := filepath.Join(home, "Docs")
+	library := filepath.Join(home, "Library")
+	cloud := filepath.Join(library, "CloudStorage")
+	project := filepath.Join(home, "Project")
+	for _, dir := range []string{docs, library, cloud, project} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFileWithSize(t, filepath.Join(docs, "doc.bin"), 16*1024)
+	writeFileWithSize(t, filepath.Join(library, "app.bin"), 32*1024)
+	writeFileWithSize(t, filepath.Join(cloud, "drive.bin"), 512*1024)
+	writeFileWithSize(t, filepath.Join(project, "proj.bin"), 24*1024)
+
+	const (
+		homeFullSize = int64(900 * 1024)
+		libFullSize  = int64(600 * 1024)
+		projectSize  = int64(24 * 1024)
+	)
+	if err := saveCacheToDisk(home, scanResult{State: scanComplete, TotalSize: homeFullSize, TotalFiles: 3}); err != nil {
+		t.Fatalf("saveCacheToDisk(home): %v", err)
+	}
+	if err := saveCacheToDisk(library, scanResult{State: scanComplete, TotalSize: libFullSize, TotalFiles: 2}); err != nil {
+		t.Fatalf("saveCacheToDisk(library): %v", err)
+	}
+	if err := saveCacheToDisk(project, scanResult{State: scanComplete, TotalSize: projectSize, TotalFiles: 1}); err != nil {
+		t.Fatalf("saveCacheToDisk(project): %v", err)
+	}
+
+	// Without an overview_sizes.json entry, Home and ~/Library must NOT fall back to full-browse .cache files.
+	for _, target := range []string{home, library} {
+		if size, _, err := loadOverviewCachedMeasurement(target); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("loadOverviewCachedMeasurement(%s) = (%d, %v), want os.ErrNotExist", target, size, err)
+		}
+		if size, _, err := loadStoredOverviewMeasurement(target); err == nil {
+			t.Fatalf("loadOverviewCachedMeasurement(%s) unexpectedly persisted fallback snapshot %d", target, size)
+		}
+	}
+
+	// Ordinary directories keep the full-browse .cache fallback.
+	if size, state, err := loadOverviewCachedMeasurement(project); err != nil || size != projectSize || state != scanComplete {
+		t.Fatalf("loadOverviewCachedMeasurement(project) = (%d, %s, %v), want (%d, complete, nil)", size, state, err, projectSize)
+	}
+
+	// JSON overview measurement ignores full-browse .cache for Home and ~/Library
+	// and measures excluded sizes instead.
+	overviewRows := []dirEntry{
+		{Name: "Home", Path: home, IsDir: true, Size: -1},
+		{Name: "User Library", Path: library, IsDir: true, Size: -1},
+	}
+	jsonOut := performOverviewScanForJSONWithEntries("/", nil, overviewRows)
+	byPath := make(map[string]int64, len(jsonOut.Entries))
+	for _, entry := range jsonOut.Entries {
+		byPath[entry.Path] = entry.Size
+	}
+	if byPath[home] <= 0 || byPath[home] >= 256*1024 {
+		t.Fatalf("JSON Home overview size = %d, expected ~/Library (including CloudStorage) to be excluded", byPath[home])
+	}
+	if byPath[library] <= 0 || byPath[library] >= 256*1024 {
+		t.Fatalf("JSON User Library overview size = %d, expected CloudStorage to be excluded", byPath[library])
+	}
+
+	// Once overview_sizes.json holds genuine overview snapshots, loadOverviewCachedMeasurement returns them.
+	if size, state, err := loadOverviewCachedMeasurement(home); err != nil || size != byPath[home] || state != scanComplete {
+		t.Fatalf("warm loadOverviewCachedMeasurement(home) = (%d, %s, %v), want %d", size, state, err, byPath[home])
+	}
+	if size, state, err := loadOverviewCachedMeasurement(library); err != nil || size != byPath[library] || state != scanComplete {
+		t.Fatalf("warm loadOverviewCachedMeasurement(library) = (%d, %s, %v), want %d", size, state, err, byPath[library])
+	}
+}
+
+func TestTrailingSlashHomeStillIsolatesOverviewMeasurementAndTotal(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home+string(os.PathSeparator))
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+
+	docs := filepath.Join(home, "Docs")
+	library := filepath.Join(home, "Library")
+	for _, dir := range []string{docs, library} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFileWithSize(t, filepath.Join(docs, "doc.bin"), 16*1024)
+	writeFileWithSize(t, filepath.Join(library, "heavy.bin"), 512*1024)
+
+	for _, candidate := range []string{home, home + string(os.PathSeparator), library, library + string(os.PathSeparator)} {
+		if !overviewUsesFilteredMeasurement(candidate) {
+			t.Fatalf("overviewUsesFilteredMeasurement(%q) = false, want true", candidate)
+		}
+	}
+
+	homeSize, err := measureOverviewSize(context.Background(), home+string(os.PathSeparator))
+	if err != nil {
+		t.Fatalf("measureOverviewSize(home): %v", err)
+	}
+	if homeSize <= 0 || homeSize >= 512*1024 {
+		t.Fatalf("measureOverviewSize with trailing-slash HOME = %d, expected ~/Library (512 KiB) excluded", homeSize)
+	}
+
+	total := overviewTotalSize([]dirEntry{
+		{Name: "Home", Path: home + string(os.PathSeparator), Size: 100},
+		{Name: "User Library", Path: library, Size: 500},
+	})
+	if total != 600 {
+		t.Fatalf("overviewTotalSize with trailing-slash HOME = %d, want 600", total)
+	}
+}
+
+func TestFullBrowseScannersSkipFilteredLibraryOverviewSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		trailingSlash bool
+	}{
+		{name: "clean HOME", trailingSlash: false},
+		{name: "trailing-slash HOME", trailingSlash: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			envHome := home
+			if tc.trailingSlash {
+				envHome = home + string(os.PathSeparator)
+			}
+			t.Setenv("HOME", envHome)
+			resetOverviewSnapshotForTest()
+			t.Cleanup(resetOverviewSnapshotForTest)
+
+			docs := filepath.Join(home, "Docs")
+			library := filepath.Join(home, "Library")
+			cloud := filepath.Join(library, "CloudStorage")
+			for _, dir := range []string{docs, library, cloud} {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const (
+				docSize   = 16 * 1024
+				appSize   = 32 * 1024
+				cloudSize = 512 * 1024
+			)
+			writeFileWithSize(t, filepath.Join(docs, "doc.bin"), docSize)
+			writeFileWithSize(t, filepath.Join(library, "app.bin"), appSize)
+			writeFileWithSize(t, filepath.Join(cloud, "drive.bin"), cloudSize)
+
+			// Warm the overview snapshot for ~/Library (which intentionally excludes CloudStorage).
+			libOverview, err := measureOverviewSize(context.Background(), library)
+			if err != nil {
+				t.Fatalf("measureOverviewSize(library): %v", err)
+			}
+			if libOverview <= 0 || libOverview >= cloudSize {
+				t.Fatalf("overview snapshot for Library = %d, expected CloudStorage (%d) excluded", libOverview, cloudSize)
+			}
+
+			// 1. Concurrent full-browse scanner (scanner.go) must count CloudStorage.
+			var filesScanned, dirsScanned, bytesScanned int64
+			current := &atomic.Value{}
+			current.Store("")
+			ctx := context.Background()
+			concurrentResult, err := scanPathConcurrentWithLimiter(
+				ctx, home, &filesScanned, &dirsScanned, &bytesScanned, current,
+				false, maxEntries, nil, scanCacheReuse, newScanPublication(ctx, nil),
+			)
+			if err != nil {
+				t.Fatalf("scanPathConcurrentWithLimiter(home): %v", err)
+			}
+			var concurrentLibSize int64
+			for _, entry := range concurrentResult.Entries {
+				if entry.Path == library {
+					concurrentLibSize = entry.Size
+					break
+				}
+			}
+			if concurrentLibSize < appSize+cloudSize {
+				t.Fatalf("scanner.go Library row = %d, want >= %d (must not reuse filtered overview snapshot %d)",
+					concurrentLibSize, appSize+cloudSize, libOverview)
+			}
+
+			// Drop any subdir .cache written by scanner.go so live_scan.go exercises the overview snapshot guard directly.
+			removeCacheEntry(library)
+
+			// 2. Live full-browse scanner (live_scan.go) must also count CloudStorage.
+			var liveFiles, liveDirs, liveBytes int64
+			liveCurrent := &atomic.Value{}
+			liveCurrent.Store("")
+			liveMsg := drainLiveScanToResultMsg(
+				t,
+				startLiveScanCmd(1, home, newScanPublication(ctx, nil), &liveFiles, &liveDirs, &liveBytes, liveCurrent, scanCacheReuse)().(liveScanStartMsg),
+			)
+			if liveMsg.err != nil {
+				t.Fatalf("startLiveScanCmd(home): %v", liveMsg.err)
+			}
+			var liveLibSize int64
+			for _, entry := range liveMsg.result.Entries {
+				if entry.Path == library {
+					liveLibSize = entry.Size
+					break
+				}
+			}
+			if liveLibSize < appSize+cloudSize {
+				t.Fatalf("live_scan.go Library row = %d, want >= %d (must not reuse filtered overview snapshot %d)",
+					liveLibSize, appSize+cloudSize, libOverview)
+			}
+
+			// Confirm the genuine filtered overview snapshot on disk was left intact.
+			resetOverviewSnapshotForTest()
+			if stored, _, err := loadStoredOverviewMeasurement(library); err != nil || stored != libOverview {
+				t.Fatalf("stored Library overview snapshot = (%d, %v), want %d", stored, err, libOverview)
+			}
+		})
+	}
+}
+
+func TestFullBrowseScannersSkipRenamedFilteredLibraryOverviewSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		trailingSlash bool
+	}{
+		{name: "clean HOME", trailingSlash: false},
+		{name: "trailing-slash HOME", trailingSlash: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			envHome := home
+			if tc.trailingSlash {
+				envHome = home + string(os.PathSeparator)
+			}
+			t.Setenv("HOME", envHome)
+			resetOverviewSnapshotForTest()
+			t.Cleanup(resetOverviewSnapshotForTest)
+
+			library := filepath.Join(home, "Library")
+			cloud := filepath.Join(library, "CloudStorage")
+			if err := os.MkdirAll(cloud, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const (
+				appSize   = 32 * 1024
+				cloudSize = 512 * 1024
+			)
+			writeFileWithSize(t, filepath.Join(library, "app.bin"), appSize)
+			writeFileWithSize(t, filepath.Join(cloud, "drive.bin"), cloudSize)
+
+			// Capture the filtered overview snapshot while CloudStorage exists,
+			// then reload from disk to verify the Filtered bit round-trips.
+			libOverview, err := measureOverviewSize(context.Background(), library)
+			if err != nil {
+				t.Fatalf("measureOverviewSize(library): %v", err)
+			}
+			if libOverview <= 0 || libOverview >= cloudSize {
+				t.Fatalf("overview snapshot for Library = %d, expected CloudStorage (%d) excluded", libOverview, cloudSize)
+			}
+			resetOverviewSnapshotForTest()
+
+			// Rename CloudStorage inside ~/Library so current directory inspection
+			// no longer sees an overview-ignored name.
+			if err := os.Rename(cloud, filepath.Join(library, "LocalArchive")); err != nil {
+				t.Fatalf("rename CloudStorage: %v", err)
+			}
+
+			// 1. scanner.go must still reject the filtered overview snapshot.
+			var filesScanned, dirsScanned, bytesScanned int64
+			current := &atomic.Value{}
+			current.Store("")
+			ctx := context.Background()
+			concurrentResult, err := scanPathConcurrentWithLimiter(
+				ctx, home, &filesScanned, &dirsScanned, &bytesScanned, current,
+				false, maxEntries, nil, scanCacheReuse, newScanPublication(ctx, nil),
+			)
+			if err != nil {
+				t.Fatalf("scanPathConcurrentWithLimiter(home): %v", err)
+			}
+			var concurrentLibSize int64
+			for _, entry := range concurrentResult.Entries {
+				if entry.Path == library {
+					concurrentLibSize = entry.Size
+					break
+				}
+			}
+			if concurrentLibSize < appSize+cloudSize {
+				t.Fatalf("scanner.go Library row after rename = %d, want >= %d (filtered overview snapshot %d reused)",
+					concurrentLibSize, appSize+cloudSize, libOverview)
+			}
+
+			// Drop subdir .cache so live_scan.go exercises the overview snapshot guard directly.
+			removeCacheEntry(library)
+
+			// 2. live_scan.go must also reject the filtered overview snapshot.
+			var liveFiles, liveDirs, liveBytes int64
+			liveCurrent := &atomic.Value{}
+			liveCurrent.Store("")
+			liveMsg := drainLiveScanToResultMsg(
+				t,
+				startLiveScanCmd(1, home, newScanPublication(ctx, nil), &liveFiles, &liveDirs, &liveBytes, liveCurrent, scanCacheReuse)().(liveScanStartMsg),
+			)
+			if liveMsg.err != nil {
+				t.Fatalf("startLiveScanCmd(home): %v", liveMsg.err)
+			}
+			var liveLibSize int64
+			for _, entry := range liveMsg.result.Entries {
+				if entry.Path == library {
+					liveLibSize = entry.Size
+					break
+				}
+			}
+			if liveLibSize < appSize+cloudSize {
+				t.Fatalf("live_scan.go Library row after rename = %d, want >= %d (filtered overview snapshot %d reused)",
+					liveLibSize, appSize+cloudSize, libOverview)
+			}
+
+			// Overview mode itself still reads the stored overview snapshot.
+			if got, _, err := loadOverviewCachedMeasurement(library); err != nil || got != libOverview {
+				t.Fatalf("loadOverviewCachedMeasurement(library) = (%d, %v), want %d", got, err, libOverview)
+			}
+		})
+	}
+}
+
+func TestTrailingSlashHomeDeduplicatesHardlinkAcrossDocumentsAndLibrary(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home+string(os.PathSeparator))
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+
+	docs := filepath.Join(home, "Documents")
+	library := filepath.Join(home, "Library")
+	for _, dir := range []string{docs, library} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	original := filepath.Join(docs, "shared.bin")
+	linked := filepath.Join(library, "shared.bin")
+	writeFileWithSize(t, original, 128*1024)
+	if err := os.Link(original, linked); err != nil {
+		t.Fatalf("os.Link: %v", err)
+	}
+	info, err := os.Stat(original)
+	if err != nil {
+		t.Fatalf("stat original: %v", err)
+	}
+	wantTotal := getActualFileSize(original, info)
+
+	// Warm an unfiltered ~/Library overview snapshot (no CloudStorage/Mobile Documents).
+	if _, err := measureOverviewSize(context.Background(), library); err != nil {
+		t.Fatalf("measureOverviewSize(library): %v", err)
+	}
+
+	sumDocsAndLibrary := func(entries []dirEntry) int64 {
+		var sum int64
+		for _, entry := range entries {
+			if entry.Path == docs || entry.Path == library {
+				sum += entry.Size
+			}
+		}
+		return sum
+	}
+
+	// 1. Concurrent full-browse scanner (scanner.go) must count the hardlink once
+	// across Documents + Library (excluding ~/.cache created by the overview store).
+	var filesScanned, dirsScanned, bytesScanned int64
+	current := &atomic.Value{}
+	current.Store("")
+	ctx := context.Background()
+	concurrentResult, err := scanPathConcurrentWithLimiter(
+		ctx, home, &filesScanned, &dirsScanned, &bytesScanned, current,
+		false, maxEntries, nil, scanCacheReuse, newScanPublication(ctx, nil),
+	)
+	if err != nil {
+		t.Fatalf("scanPathConcurrentWithLimiter(home): %v", err)
+	}
+	if got := sumDocsAndLibrary(concurrentResult.Entries); got != wantTotal {
+		t.Fatalf("scanner.go Documents+Library = %d, want %d (cross-dir hardlink double-counted)", got, wantTotal)
+	}
+
+	// 2. Live full-browse scanner (live_scan.go) must also count the hardlink once.
+	var liveFiles, liveDirs, liveBytes int64
+	liveCurrent := &atomic.Value{}
+	liveCurrent.Store("")
+	liveMsg := drainLiveScanToResultMsg(
+		t,
+		startLiveScanCmd(1, home, newScanPublication(ctx, nil), &liveFiles, &liveDirs, &liveBytes, liveCurrent, scanCacheReuse)().(liveScanStartMsg),
+	)
+	if liveMsg.err != nil {
+		t.Fatalf("startLiveScanCmd(home): %v", liveMsg.err)
+	}
+	if got := sumDocsAndLibrary(liveMsg.result.Entries); got != wantTotal {
+		t.Fatalf("live_scan.go Documents+Library = %d, want %d (cross-dir hardlink double-counted)", got, wantTotal)
+	}
+}
+
+func TestPriorSchemaVersionOverviewSnapshotsRejected(t *testing.T) {
+	const previousSchemaVersion = 15
+	if cacheSchemaVersion <= previousSchemaVersion {
+		t.Fatalf("cacheSchemaVersion = %d, want > %d to invalidate pre-fix overview snapshots", cacheSchemaVersion, previousSchemaVersion)
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+
+	storePath, err := getOverviewSizeStorePath()
+	if err != nil {
+		t.Fatalf("getOverviewSizeStorePath: %v", err)
+	}
+	stale := map[string]overviewSizeSnapshot{
+		home: {
+			Size:          999 << 20,
+			Updated:       time.Now(),
+			SchemaVersion: previousSchemaVersion,
+		},
+	}
+	data, err := json.Marshal(stale)
+	if err != nil {
+		t.Fatalf("marshal stale snapshot: %v", err)
+	}
+	if err := os.WriteFile(storePath, data, 0o644); err != nil {
+		t.Fatalf("write stale snapshot: %v", err)
+	}
+
+	if size, _, err := loadStoredOverviewMeasurement(home); err == nil {
+		t.Fatalf("expected schema v%d snapshot to be rejected, got size %d", previousSchemaVersion, size)
+	}
+}
