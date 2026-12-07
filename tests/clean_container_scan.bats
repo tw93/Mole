@@ -145,23 +145,6 @@ fi
 EOF
 }
 
-@test "container scans reuse complete NUL listings and preserve hidden cache entries (#1973)" {
-    local mode
-    for mode in true false; do
-        run_container_scan_fixture none 0 "$mode"
-        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-        [[ "$output" == *"FINDS=6"* ]] || return 1
-        [[ "$output" == *"TEMP_FILES=2"* ]] || return 1
-        [[ "$output" == *"ITEMS=6 SIZE=42"* ]] || return 1
-        [[ "$output" == *"ACTION=Library/Containers/com.example.z/Data/Library/Caches/.hidden"* ]] || return 1
-        [[ "$output" == *$'Caches/line\nbreak'* ]] || return 1
-        [[ "$output" != *"ACTION=Library/Containers/.hidden-container"* ]] || return 1
-        [[ "$output" != *"ACTION="*"Caches/link"* ]] || return 1
-        [[ "$output" == *"RC=0 CANCEL=0 SPINNER=off"* ]] || return 1
-        [[ "$output" != *"time limit reached"* ]] || return 1
-    done
-}
-
 # Run one or more "scope:scan_status:dry_run" container scan cases in a single
 # bash process that sources common.sh and user.sh once, running each case in
 # its own subshell and HOME directory.
@@ -320,6 +303,23 @@ FIND
 done <<< "$SPECS"
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "container scans reuse complete NUL listings and preserve hidden cache entries (#1973)" {
+    local mode
+    for mode in true false; do
+        run_container_scan_fixture none 0 "$mode"
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+        [[ "$output" == *"FINDS=6"* ]] || return 1
+        [[ "$output" == *"TEMP_FILES=2"* ]] || return 1
+        [[ "$output" == *"ITEMS=6 SIZE=42"* ]] || return 1
+        [[ "$output" == *"ACTION=Library/Containers/com.example.z/Data/Library/Caches/.hidden"* ]] || return 1
+        [[ "$output" == *$'Caches/line\nbreak'* ]] || return 1
+        [[ "$output" != *"ACTION=Library/Containers/.hidden-container"* ]] || return 1
+        [[ "$output" != *"ACTION="*"Caches/link"* ]] || return 1
+        [[ "$output" == *"RC=0 CANCEL=0 SPINNER=off"* ]] || return 1
+        [[ "$output" != *"time limit reached"* ]] || return 1
+    done
 }
 
 @test "failed container enumerations discard partial candidates and continue (#1973)" {
