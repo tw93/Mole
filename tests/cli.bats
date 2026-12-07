@@ -734,6 +734,98 @@ EOF
 	cmp -s "$pam_file" "$pam_file.before"
 }
 
+@test "disable_touchid keeps other sudo_local rules when noclobber is inherited" {
+	pam_file="$HOME/pam_noclobber"
+	pam_local="$HOME/sudo_local_noclobber"
+	cat >"$pam_file" <<'EOF'
+auth       include        sudo_local
+auth       sufficient     pam_opendirectory.so
+EOF
+	cat >"$pam_local" <<'EOF'
+auth       optional       pam_reattach.so
+auth       sufficient     pam_tid.so
+EOF
+
+	fake_bin="$HOME/fake-bin-noclobber"
+	create_fake_utils "$fake_bin"
+
+	# noclobber makes `>` refuse the file mktemp just created; Bash reports
+	# that as status 1, the same status grep -v gives when it keeps no line.
+	run env PATH="$fake_bin:$PATH" MOLE_TEST_MODE=1 SHELLOPTS=noclobber \
+		MOLE_PAM_SUDO_FILE="$pam_file" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$pam_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" disable
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	grep -Fxq 'auth       optional       pam_reattach.so' "$pam_local" || { cat "$pam_local"; return 1; }
+	run grep "pam_tid.so" "$pam_local"
+	[ "$status" -ne 0 ]
+}
+
+@test "disable_touchid leaves sudo_local unchanged when the temp file cannot be written" {
+	pam_file="$HOME/pam_unwritable_temp"
+	pam_local="$HOME/sudo_local_unwritable_temp"
+	cat >"$pam_file" <<'EOF'
+auth       include        sudo_local
+auth       sufficient     pam_opendirectory.so
+EOF
+	cat >"$pam_local" <<'EOF'
+auth       optional       pam_reattach.so
+auth       sufficient     pam_tid.so
+EOF
+	cp "$pam_local" "$pam_local.before"
+
+	fake_bin="$HOME/fake-bin-unwritable-temp"
+	create_fake_utils "$fake_bin"
+	# The redirect onto a read-only temp file fails with status 1.
+	cat >"$fake_bin/mktemp" <<'SCRIPT'
+#!/usr/bin/env bash
+path=$(/usr/bin/mktemp "$@") || exit
+[[ -f "$path" ]] && chmod 400 "$path"
+printf '%s\n' "$path"
+SCRIPT
+	chmod +x "$fake_bin/mktemp"
+
+	run env PATH="$fake_bin:$PATH" MOLE_TEST_MODE=1 \
+		MOLE_PAM_SUDO_FILE="$pam_file" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$pam_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" disable
+	[ "$status" -ne 0 ] || { echo "$output"; return 1; }
+	cmp -s "$pam_local" "$pam_local.before" || { cat "$pam_local"; return 1; }
+}
+
+@test "disable_touchid leaves sudo_local unchanged when grep reports an error" {
+	pam_file="$HOME/pam_read_error"
+	pam_local="$HOME/sudo_local_read_error"
+	cat >"$pam_file" <<'EOF'
+auth       include        sudo_local
+auth       sufficient     pam_opendirectory.so
+EOF
+	cat >"$pam_local" <<'EOF'
+auth       sufficient     pam_tid.so
+auth       optional       pam_reattach.so
+EOF
+	cp "$pam_local" "$pam_local.before"
+
+	fake_bin="$HOME/fake-bin-read-error"
+	create_fake_utils "$fake_bin"
+	# grep exits 2 when it reports an error.
+	cat >"$fake_bin/grep" <<'SCRIPT'
+#!/usr/bin/env bash
+if [[ "$1" == "-v" ]]; then
+	exit 2
+fi
+exec /usr/bin/grep "$@"
+SCRIPT
+	chmod +x "$fake_bin/grep"
+
+	run env PATH="$fake_bin:$PATH" MOLE_TEST_MODE=1 \
+		MOLE_PAM_SUDO_FILE="$pam_file" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$pam_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" disable
+	[ "$status" -ne 0 ] || { echo "$output"; return 1; }
+	cmp -s "$pam_local" "$pam_local.before" || { cat "$pam_local"; return 1; }
+}
+
 @test "touchid enable and disable each leave an operations.log row" {
 	pam_file="$HOME/pam_logged"
 	cat >"$pam_file" <<'EOF'
