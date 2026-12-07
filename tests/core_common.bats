@@ -1880,3 +1880,28 @@ PROBE
     while IFS=: read -r _ count; do total=$((total + count)); done <<< "$output"
     [ "$total" -ge 20 ]
 }
+
+@test "update_inline_spinner_message skips identical message and stop_inline_spinner clears quickly" {
+    if ! /usr/bin/script -q /dev/null /usr/bin/true < /dev/null > /dev/null 2>&1; then
+        skip "script cannot allocate a TTY in this environment"
+    fi
+    local trace="$BATS_TEST_TMPDIR/spinner-mktemp.trace"
+    : > "$trace"
+    # shellcheck disable=SC2016  # inner bash expands these from its environment
+    PROJECT_ROOT="$PROJECT_ROOT" HOME="$HOME" TERM=xterm-256color COLUMNS=80 TRACE="$trace" \
+        /usr/bin/script -q /dev/null /bin/bash --noprofile --norc -c '
+            source "$PROJECT_ROOT/lib/core/common.sh"
+            mktemp() { echo call >> "$TRACE"; command mktemp "$@"; }
+            start_inline_spinner "Working..."
+            before=$(wc -l < "$TRACE" | tr -d " ")
+            update_inline_spinner_message "Working..."
+            after_same=$(wc -l < "$TRACE" | tr -d " ")
+            update_inline_spinner_message "Finishing..."
+            after_diff=$(wc -l < "$TRACE" | tr -d " ")
+            stop_inline_spinner
+            printf "COUNTS=%s:%s:%s\n" "$before" "$after_same" "$after_diff"
+        ' < /dev/null > "$BATS_TEST_TMPDIR/spinner.out" 2>&1
+    local out
+    out=$(cat "$BATS_TEST_TMPDIR/spinner.out")
+    [[ "$out" == *"COUNTS=1:1:2"* ]] || { echo "$out"; return 1; }
+}
