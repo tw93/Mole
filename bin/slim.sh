@@ -110,17 +110,49 @@ slim_signing_team() {
     printf '%s\n' "$team"
 }
 
+_SLIM_UID=""
+_SLIM_UNAME=""
+_SLIM_ROSETTA_CACHE_HOME=""
+_SLIM_ROSETTA_CACHE_LOADED=false
+_SLIM_ROSETTA_IDS=""
+_SLIM_PS_COMMS=""
+
 slim_app_is_running() {
     local app="${1%/}" comm
+    if [[ -n "${_SLIM_PS_COMMS:-}" ]]; then
+        while IFS= read -r comm; do
+            [[ "$comm" == "$app/"* ]] && return 0
+        done <<< "$_SLIM_PS_COMMS"
+        return 1
+    fi
     while IFS= read -r comm; do
         [[ "$comm" == "$app/"* ]] && return 0
     done < <(ps -axww -o comm= 2> /dev/null || true)
     return 1
 }
 
+slim_load_rosetta_cache() {
+    _SLIM_ROSETTA_CACHE_HOME="$HOME"
+    _SLIM_ROSETTA_CACHE_LOADED=true
+    _SLIM_ROSETTA_IDS=$'\n'
+    local plist="$HOME/Library/Preferences/com.apple.LaunchServices/com.apple.LaunchServices.plist"
+    [[ -f "$plist" ]] || return 0
+    local xml ids
+    xml=$(plutil -extract LSArchitecturesForX86_64 xml1 -o - "$plist" 2> /dev/null) || return 0
+    ids=$(printf '%s\n' "$xml" | awk '
+        { line = $0; gsub(/^[ \t]+|[ \t]+$/, "", line) }
+        line ~ /^<key>.*<\/key>$/ { print substr(line, 6, length(line) - 11) }
+    ')
+    [[ -n "$ids" ]] && _SLIM_ROSETTA_IDS+="${ids}"$'\n'
+}
+
 # "Open using Rosetta" in Finder's Get Info is stored per bundle id.
 slim_app_prefers_rosetta() {
     local bundle_id="$1"
+    if [[ "${_SLIM_ROSETTA_CACHE_LOADED:-false}" == "true" && "${_SLIM_ROSETTA_CACHE_HOME:-}" == "$HOME" ]]; then
+        [[ "$_SLIM_ROSETTA_IDS" == *$'\n'"$bundle_id"$'\n'* ]]
+        return
+    fi
     local plist="$HOME/Library/Preferences/com.apple.LaunchServices/com.apple.LaunchServices.plist"
     [[ -f "$plist" ]] || return 1
     local xml
@@ -152,20 +184,18 @@ slim_skip_reason() {
         echo "App Store app"
         return
     }
-    local owner
+    local owner uid="${_SLIM_UID:-$(id -u)}"
     owner=$("$STAT_BSD" -f %u "$app" 2> /dev/null || echo "")
-    [[ "$owner" == "$(id -u)" ]] || {
+    [[ "$owner" == "$uid" ]] || {
         echo "not owned by you"
         return
     }
-    [[ -w "$(dirname "$app")" ]] || {
+    local parent="${app%/*}"
+    [[ -n "$parent" ]] || parent="/"
+    [[ -w "$parent" ]] || {
         echo "folder not writable"
         return
     }
-    if [[ -n "$(find "$app" ! -user "$(id -un)" -print -quit 2> /dev/null)" ]]; then
-        echo "contains files owned by another user"
-        return
-    fi
     local bundle_id
     bundle_id=$(slim_plist_value "$app/Contents/Info.plist" CFBundleIdentifier || echo "")
     [[ -n "$bundle_id" ]] || {
@@ -185,6 +215,13 @@ slim_skip_reason() {
         echo "set to open using Rosetta"
         return
     }
+    # Recursive ownership walk last so App Store, Apple, Rosetta, and protected
+    # apps are skipped on cheap bundle metadata without scanning every file.
+    local uname="${_SLIM_UNAME:-$(id -un)}"
+    if [[ -n "$(find "$app" ! -user "$uname" -print -quit 2> /dev/null)" ]]; then
+        echo "contains files owned by another user"
+        return
+    fi
     if [[ "$check_running" == true ]] && slim_app_is_running "$app"; then
         echo "still running"
         return
@@ -233,28 +270,45 @@ slim_sealed_keys() {
 # app-like bundles, Versions/<v>/ for frameworks.
 slim_sealing_root() {
     local file="$1" app="${2%/}" dir
-    dir=$(dirname "$file")
+    dir="${file%/*}"
     while [[ "$dir" == "$app"/* || "$dir" == "$app" ]]; do
         if [[ -f "$dir/_CodeSignature/CodeResources" ]]; then
             printf '%s\n' "$dir"
             return 0
         fi
         [[ "$dir" == "$app" ]] && break
-        dir=$(dirname "$dir")
+        dir="${dir%/*}"
     done
     return 1
+}
+
+_SLIM_EXE_CACHE_ROOTS=()
+_SLIM_EXE_CACHE_VALS=()
+
+_slim_bundle_executable() {
+    local plist="$1" i exe=""
+    for ((i = 0; i < ${#_SLIM_EXE_CACHE_ROOTS[@]}; i++)); do
+        if [[ "${_SLIM_EXE_CACHE_ROOTS[i]}" == "$plist" ]]; then
+            printf '%s' "${_SLIM_EXE_CACHE_VALS[i]}"
+            return 0
+        fi
+    done
+    exe=$(slim_plist_value "$plist" CFBundleExecutable || echo "")
+    _SLIM_EXE_CACHE_ROOTS+=("$plist")
+    _SLIM_EXE_CACHE_VALS+=("$exe")
+    printf '%s' "$exe"
 }
 
 # A bundle's main executable carries the bundle signature itself, so the
 # seal never lists it.
 slim_is_main_executable() {
-    local file="$1" root="$2" exe=""
-    if [[ "$(dirname "$file")" == "$root/MacOS" ]]; then
-        exe=$(slim_plist_value "$root/Info.plist" CFBundleExecutable || echo "")
-    elif [[ "$(dirname "$file")" == "$root" && "$root" == *.framework/Versions/* ]]; then
-        exe=$(slim_plist_value "$root/Resources/Info.plist" CFBundleExecutable || echo "")
+    local file="$1" root="$2" exe="" dir="${1%/*}"
+    if [[ "$dir" == "$root/MacOS" ]]; then
+        exe=$(_slim_bundle_executable "$root/Info.plist")
+    elif [[ "$dir" == "$root" && "$root" == *.framework/Versions/* ]]; then
+        exe=$(_slim_bundle_executable "$root/Resources/Info.plist")
     fi
-    [[ -n "$exe" && "$(basename "$file")" == "$exe" ]]
+    [[ -n "$exe" && "${file##*/}" == "$exe" ]]
 }
 
 # Fat headers are read with od, so slimming needs no developer tools: lipo
@@ -263,8 +317,9 @@ slim_is_main_executable() {
 slim_fat_slices() {
     local file="$1" entry n i p cpu sub arch off size file_size
     local -a b=()
-    read -r -a b <<< "$(od -An -v -tu1 -N 8 "$file" 2> /dev/null | tr '\n' ' ')"
-    [[ ${#b[@]} -eq 8 ]] || return 1
+    # Read up to max nfat (16) * 32-byte fat64 entries + 8-byte header in one od call.
+    IFS=$' \t\n' read -r -d '' -a b < <(od -An -v -tu1 -N 520 "$file" 2> /dev/null) || true
+    [[ ${#b[@]} -ge 8 ]] || return 1
     case "${b[0]} ${b[1]} ${b[2]} ${b[3]}" in
         "202 254 186 190") entry=20 ;; # FAT_MAGIC
         "202 254 186 191") entry=32 ;; # FAT_MAGIC_64
@@ -272,8 +327,7 @@ slim_fat_slices() {
     esac
     n=$(((b[4] << 24) | (b[5] << 16) | (b[6] << 8) | b[7]))
     ((n >= 1 && n <= 16)) || return 1
-    read -r -a b <<< "$(od -An -v -tu1 -N $((8 + n * entry)) "$file" 2> /dev/null | tr '\n' ' ')"
-    [[ ${#b[@]} -eq $((8 + n * entry)) ]] || return 1
+    [[ ${#b[@]} -ge $((8 + n * entry)) ]] || return 1
     file_size=$("$STAT_BSD" -f %z "$file" 2> /dev/null) || return 1
 
     for ((i = 0; i < n; i++)); do
@@ -336,7 +390,9 @@ slim_intel_bytes() {
 # A thin 64-bit Mach-O for Apple Silicon: MH_MAGIC_64 then CPU_TYPE_ARM64,
 # both little-endian.
 slim_is_thin_arm() {
-    [[ "$(od -An -v -tu1 -N 8 "$1" 2> /dev/null | tr -s ' \n' ' ')" == " 207 250 237 254 12 0 0 1 " ]]
+    local -a b=()
+    IFS=$' \t\n' read -r -d '' -a b < <(od -An -v -tu1 -N 8 "$1" 2> /dev/null) || true
+    [[ "${b[*]:-}" == "207 250 237 254 12 0 0 1" ]]
 }
 
 # Set keys_file to the cached slim_sealed_keys output for a sealing root;
@@ -355,11 +411,44 @@ slim_seal_keys_file() {
     root_keys+=("$keys_file")
 }
 
+_slim_list_universal_macho() {
+    local contents_dir="$1"
+    if command -v /usr/bin/perl > /dev/null 2>&1; then
+        # Prune Resources and _CodeSignature without descending, then read the
+        # first 8 bytes per file to skip non-Mach-O assets before spawning file(1).
+        # shellcheck disable=SC2016 # Perl expands its own variables inside single quotes.
+        find "$contents_dir" -type d \( -name 'Resources' -o -name '_CodeSignature' \) -prune -o \
+            -type f -size +27c -print0 2> /dev/null |
+            /usr/bin/perl -e '
+                local $/ = "\0";
+                while (my $p = <STDIN>) {
+                    chomp $p;
+                    open(my $fh, "<:raw", $p) or next;
+                    my $buf;
+                    my $n = read($fh, $buf, 8);
+                    close($fh);
+                    next unless defined($n) && $n == 8;
+                    my ($magic, $nfat) = unpack("N2", $buf);
+                    if (($magic == 0xCAFEBABE || $magic == 0xCAFEBABF) && $nfat >= 2 && $nfat <= 16) {
+                        print $p, "\0";
+                    }
+                }
+            ' 2> /dev/null | xargs -0 file -N -F $'\t' 2> /dev/null |
+            awk -F'\t' '$2 ~ /Mach-O universal/ { print $1 }'
+    else
+        find "$contents_dir" -type d \( -name 'Resources' -o -name '_CodeSignature' \) -prune -o \
+            -type f -size +27c -print0 2> /dev/null | xargs -0 file -N -F $'\t' 2> /dev/null |
+            awk -F'\t' '$2 ~ /Mach-O universal/ { print $1 }'
+    fi
+}
+
 # Write "<path relative to the app>\t<intel bytes>" for every file that can
 # be thinned without breaking a seal; print the total.
 slim_plan_app() {
     local app="${1%/}" plan_file="$2"
     local -a roots=() root_keys=()
+    _SLIM_EXE_CACHE_ROOTS=()
+    _SLIM_EXE_CACHE_VALS=()
     local total=0 file
     : > "$plan_file"
 
@@ -389,10 +478,7 @@ slim_plan_app() {
         bytes=$(slim_intel_bytes "$file") || continue
         printf '%s\t%s\n' "${file#"$app"/}" "$bytes" >> "$plan_file"
         total=$((total + bytes))
-    done < <(find "$app/Contents" -type f \
-        -not -path '*/Resources/*' -not -path '*/_CodeSignature/*' \
-        -print0 2> /dev/null | xargs -0 file -N -F $'\t' 2> /dev/null |
-        awk -F'\t' '$2 ~ /Mach-O universal/ { print $1 }')
+    done < <(_slim_list_universal_macho "$app/Contents")
 
     printf '%s\n' "$total"
 }
@@ -404,6 +490,10 @@ collect_slim_candidates() {
     SLIM_APP_IDENTITIES=()
     SLIM_APP_TEAMS=()
     SLIM_APP_PLANS=()
+
+    _SLIM_UID=$(id -u)
+    _SLIM_UNAME=$(id -un)
+    slim_load_rosetta_cache
 
     local -a apps=()
     local root dir app
@@ -422,7 +512,8 @@ collect_slim_candidates() {
         done
     done < <(slim_app_roots)
 
-    local -a unsorted=() pids=()
+    local -a unsorted=() gk_statuses=() active_gk_pids=() active_gk_indices=()
+    local max_gk_jobs=6 done_gk_pid done_slot gk_rc
     for app in "${apps[@]+"${apps[@]}"}"; do
         local reason
         reason=$(slim_skip_reason "$app" false)
@@ -446,7 +537,27 @@ collect_slim_candidates() {
         identity=$(mole_deletion_identity "$app") || continue
         unsorted+=("$bytes"$'\t'"$app"$'\t'"$identity"$'\t'"$team"$'\t'"$plan_file")
         run_with_timeout "$SLIM_SCAN_GATEKEEPER_TIMEOUT_SEC" spctl --assess --type execute "$app" > /dev/null 2>&1 < /dev/null &
-        pids+=("$!")
+        active_gk_pids+=("$!")
+        active_gk_indices+=("$((${#unsorted[@]} - 1))")
+        if [[ ${#active_gk_pids[@]} -ge $max_gk_jobs ]]; then
+            done_gk_pid=""
+            mole_wait_for_any_worker done_gk_pid "${active_gk_pids[@]}" || true
+            for done_slot in "${!active_gk_pids[@]}"; do
+                if [[ "${active_gk_pids[done_slot]}" == "$done_gk_pid" ]]; then
+                    gk_rc=0
+                    wait "$done_gk_pid" || gk_rc=$?
+                    gk_statuses[active_gk_indices[done_slot]]="$gk_rc"
+                    unset 'active_gk_pids[done_slot]' 'active_gk_indices[done_slot]'
+                    break
+                fi
+            done
+        fi
+    done
+
+    for done_slot in "${!active_gk_pids[@]}"; do
+        gk_rc=0
+        wait "${active_gk_pids[done_slot]}" || gk_rc=$?
+        gk_statuses[active_gk_indices[done_slot]]="$gk_rc"
     done
 
     [[ ${#unsorted[@]} -gt 0 ]] || return 1
@@ -459,8 +570,7 @@ collect_slim_candidates() {
     local -a accepted=()
     local i gk
     for ((i = 0; i < ${#unsorted[@]}; i++)); do
-        gk=0
-        wait "${pids[i]}" || gk=$?
+        gk="${gk_statuses[i]:-0}"
         if [[ $gk -eq 3 ]]; then
             app="${unsorted[i]#*$'\t'}"
             debug_log "slim: skipping ${app%%$'\t'*} (Gatekeeper rejects the original)"
@@ -741,6 +851,8 @@ select_slim_apps() {
 confirm_slim_selection() {
     local -a indices=("$@")
     local idx total=0 running=false tag
+    local _SLIM_PS_COMMS=""
+    _SLIM_PS_COMMS=$(ps -axww -o comm= 2> /dev/null || true)
     echo -e "\n${PURPLE_BOLD}Apps to slim:${NC}"
     for idx in "${indices[@]}"; do
         tag=""

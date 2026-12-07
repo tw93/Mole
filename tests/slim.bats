@@ -808,3 +808,30 @@ exec /usr/bin/codesign \"\$@\""
 	[ -L "$file.mole-slim" ]
 	[[ "$(lipo -archs "$file")" == arm64 ]]
 }
+
+@test "slim_plan_app prefilters non-fat assets before file and ignores Resources" {
+	[[ "$SLIM_HAVE_FAT_TOOLCHAIN" == "1" ]] || skip "needs clang and a developer directory"
+	local app file_log="$BATS_TEST_TMPDIR/file-calls"
+	app=$(make_fixture_app)
+	mkdir -p "$app/Contents/Resources"
+	printf 'plain asset text longer than 27 bytes for prefilter\n' > "$app/Contents/MacOS/readme.txt"
+	printf '\xca\xfe\xba\xbe\x00\x00\x00\x41%.0s' {1..8} > "$app/Contents/MacOS/Fake.class"
+	cp "$FIXTURE_BIN_DIR/fat-exe" "$app/Contents/Resources/UniversalRes"
+	: > "$file_log"
+
+	run slim_env /bin/bash -c '
+		source "$1"
+		file() {
+			printf "%s\n" "$*" >> "$3"
+			command file "$@"
+		}
+		plan=$(mktemp)
+		bytes=$(slim_plan_app "$2" "$plan")
+		printf "BYTES=%s\n" "$bytes"
+		cut -f1 "$plan" | sort
+	' bash "$PROJECT_ROOT/bin/slim.sh" "$app" "$file_log"
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"Contents/MacOS/Fixture"* ]] || { echo "$output"; return 1; }
+	[[ "$output" != *"UniversalRes"* ]] || { echo "$output"; return 1; }
+	[[ "$(cat "$file_log")" != *"readme.txt"* ]] || { cat "$file_log"; return 1; }
+}
