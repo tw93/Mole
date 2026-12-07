@@ -21,10 +21,16 @@ import (
 // eighths. Index 0 is unused: no eighths means nothing to draw.
 var subCellBlocks = [8]string{"", "▏", "▎", "▍", "▌", "▋", "▊", "▉"}
 
-func displayPath(path string) string {
+func resolveDisplayHome() string {
 	home, err := os.UserHomeDir()
-	home = strings.TrimSuffix(home, "/")
-	if err != nil || home == "" {
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(home, "/")
+}
+
+func displayPathWithHome(path, home string) string {
+	if home == "" {
 		return path
 	}
 	if path == home {
@@ -34,6 +40,10 @@ func displayPath(path string) string {
 		return "~/" + rest
 	}
 	return path
+}
+
+func displayPath(path string) string {
+	return displayPathWithHome(path, resolveDisplayHome())
 }
 
 // truncateMiddle trims the middle, keeping head and tail.
