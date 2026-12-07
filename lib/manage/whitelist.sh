@@ -90,13 +90,17 @@ save_whitelist_patterns() {
     if [[ -n "$original_mode" ]]; then
         chmod "$original_mode" "$tmp_file" 2> /dev/null || true
     fi
-    # set -e does not apply inside this condition, so chain every write.
-    if ! {
+    # Capture the write status directly instead of `! { ... }` because Bash 3.2
+    # drops the negation on a brace-group redirect error, which would proceed to
+    # mv and replace the live list with an empty file. Use >| for noclobber.
+    local write_rc=0
+    {
         echo -e "$header_text" &&
             if [[ ${#unique_patterns[@]} -gt 0 ]]; then
                 printf '\n' && printf '%s\n' "${unique_patterns[@]}"
             fi
-    } > "$tmp_file" || ! mv -f "$tmp_file" "$target"; then
+    } >| "$tmp_file" || write_rc=$?
+    if [[ $write_rc -ne 0 ]] || ! mv -f "$tmp_file" "$target"; then
         rm -f "$tmp_file" # SAFE: exact mktemp-created whitelist scratch file
         return 1
     fi
