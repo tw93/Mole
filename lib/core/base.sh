@@ -1560,6 +1560,18 @@ _mole_darwin_user_temp_dir() {
 # file with one link or an empty folder. Only the Darwin temp root qualifies,
 # never /tmp or a TMPDIR pointed at a user folder. Mole Mac's
 # TemporaryRootLeftoverPolicy applies the same contract.
+_mole_prune_stamp_is_fresh() {
+    local stamp="$1"
+    local max_age_minutes="$2"
+    [[ -f "$stamp" && ! -L "$stamp" ]] || return 1
+    local stamp_mtime stamp_now stamp_age
+    stamp_mtime=$(get_file_mtime "$stamp")
+    stamp_now=$(get_epoch_seconds)
+    [[ "$stamp_mtime" =~ ^[0-9]+$ && "$stamp_now" =~ ^[0-9]+$ && $stamp_mtime -gt 0 && $stamp_now -gt 0 ]] || return 1
+    stamp_age=$((stamp_now - stamp_mtime))
+    [[ $stamp_age -ge 0 && $stamp_age -lt $((max_age_minutes * 60)) ]]
+}
+
 prune_stale_mole_tmpdir_leftovers() {
     local root="${1:-}"
     local max_age_minutes="${MOLE_TEMP_STALE_MINUTES:-1440}"
@@ -1568,6 +1580,13 @@ prune_stale_mole_tmpdir_leftovers() {
     [[ "$max_age_minutes" =~ ^[0-9]+$ ]] || max_age_minutes=1440
     is_root_user && return 0
     [[ -n "$root" && -d "$root" && ! -L "$root" && -O "$root" ]] || return 0
+
+    # Check an owned non-/tmp stamp before running getconf/ps/id on every CLI start.
+    if [[ "$root" != /tmp && "$root" != /private/tmp ]] &&
+        [[ -O "$root/mole.prune-stamp" ]] &&
+        _mole_prune_stamp_is_fresh "$root/mole.prune-stamp" "$max_age_minutes"; then
+        return 0
+    fi
 
     darwin_temp=$(_mole_darwin_user_temp_dir) || return 0
     [[ -n "$darwin_temp" ]] || return 0
@@ -1581,7 +1600,8 @@ prune_stale_mole_tmpdir_leftovers() {
     local live_pids uid
     live_pids=$(ps -axo pid= 2> /dev/null | tr -d ' ') || return 0
     [[ "$live_pids" =~ [0-9] ]] || return 0
-    uid=$(id -u 2> /dev/null) || return 0
+    uid="${EUID:-}"
+    [[ "$uid" =~ ^[0-9]+$ ]] || uid=$(id -u 2> /dev/null) || return 0
     [[ "$uid" =~ ^[0-9]+$ ]] || return 0
 
     # Names stay relative to the root so no path is rebuilt from text. Each
@@ -1600,16 +1620,8 @@ prune_stale_mole_tmpdir_leftovers() {
         # A stamp from the future (the clock was set back) is expired, not
         # fresh, so the age must be 0 <= age < window.
         local stamp="mole.prune-stamp"
-        if [[ -f "$stamp" && ! -L "$stamp" ]]; then
-            local stamp_mtime stamp_now stamp_age
-            stamp_mtime=$(get_file_mtime "$stamp")
-            stamp_now=$(get_epoch_seconds)
-            if [[ "$stamp_mtime" =~ ^[0-9]+$ && "$stamp_now" =~ ^[0-9]+$ && $stamp_mtime -gt 0 && $stamp_now -gt 0 ]]; then
-                stamp_age=$((stamp_now - stamp_mtime))
-                if [[ $stamp_age -ge 0 && $stamp_age -lt $((max_age_minutes * 60)) ]]; then
-                    exit 0
-                fi
-            fi
+        if _mole_prune_stamp_is_fresh "$stamp" "$max_age_minutes"; then
+            exit 0
         fi
 
         # One listing of the root that also answers every attribute question,
