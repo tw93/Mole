@@ -275,18 +275,58 @@ format_uninstall_preview_path() {
     fi
 }
 
+_uninstall_measure_preview_path_line() {
+    local path="$1"
+    local size_kb="0"
+    local size_rc=0
+    if ! mole_sizing_would_ask_for_app_data "$path"; then
+        size_kb=$(get_path_size_kb "$path" 2> /dev/null) || size_rc=$?
+        mole_rc_timeout_or_signal "$size_rc" && return "$size_rc"
+        [[ $size_rc -eq 0 ]] || size_kb="0"
+    fi
+    local formatted=""
+    formatted=$(format_uninstall_preview_path "$path" "$size_kb") || return $?
+    printf '%s\t%s' "$size_kb" "$formatted"
+}
+
+_uninstall_preview_cache_lookup() {
+    local path="$1" i=0
+    local count=${#_MOLE_PREVIEW_SIZE_KEYS[@]}
+    while ((i < count)); do
+        if [[ "${_MOLE_PREVIEW_SIZE_KEYS[$i]}" == "$path" ]]; then
+            printf '%s\n' "${_MOLE_PREVIEW_SIZE_VALS[$i]}"
+            return 0
+        fi
+        i=$((i + 1))
+    done
+    return 1
+}
+
 # Each invocation measures fresh paths and publishes rows in the reviewed order.
 # Workers only prepare display text; deletion authority is never shared here.
 _uninstall_print_preview_paths() {
     local files="$1" prefix="$2" path text rc=0 finished="" pid index=0
-    local -a paths=() pids=()
+    local cache_active="${_MOLE_PREVIEW_SIZE_CACHE_ACTIVE:-0}"
+    local -a paths=() pids=() worker_paths=() worker_slots=() outputs=()
     while IFS= read -r path; do
         [[ -z "$path" || ! -e "$path" ]] || paths+=("$path")
     done <<< "$files"
     [[ ${#paths[@]} -gt 0 ]] || return 0
     if [[ ${#paths[@]} -le 3 ]]; then
         for path in "${paths[@]}"; do
-            text=$(format_uninstall_preview_path "$path") || return $?
+            local cached_kb=""
+            if [[ "$cache_active" == "1" ]] && cached_kb=$(_uninstall_preview_cache_lookup "$path"); then
+                text=$(format_uninstall_preview_path "$path" "$cached_kb") || return $?
+            elif [[ "$cache_active" == "1" ]]; then
+                local measured_line=""
+                measured_line=$(_uninstall_measure_preview_path_line "$path") || return $?
+                cached_kb="${measured_line%%$'\t'*}"
+                text="${measured_line#*$'\t'}"
+                _MOLE_PREVIEW_SIZE_KEYS+=("$path")
+                _MOLE_PREVIEW_SIZE_VALS+=("$cached_kb")
+            else
+                text=$(format_uninstall_preview_path "$path") || return $?
+            fi
             printf '%b%s\n' "$prefix" "$text"
         done
         return 0
@@ -298,9 +338,24 @@ _uninstall_print_preview_paths() {
     trap 'rc=130' INT
     trap 'rc=143' TERM
     for path in "${paths[@]}"; do
+        local cached_kb=""
+        if [[ "$cache_active" == "1" ]] && cached_kb=$(_uninstall_preview_cache_lookup "$path"); then
+            outputs[index]=$(format_uninstall_preview_path "$path" "$cached_kb") || {
+                rc=$?
+                break
+            }
+            index=$((index + 1))
+            continue
+        fi
         [[ $rc -eq 0 ]] || break
-        (format_uninstall_preview_path "$path" > "$result_dir/$index") < /dev/null &
+        if [[ "$cache_active" == "1" ]]; then
+            (_uninstall_measure_preview_path_line "$path" > "$result_dir/$index") < /dev/null &
+        else
+            (format_uninstall_preview_path "$path" > "$result_dir/$index") < /dev/null &
+        fi
         pids+=("$!")
+        worker_paths+=("$path")
+        worker_slots+=("$index")
         index=$((index + 1))
         if [[ ${#pids[@]} -ge 4 ]]; then
             worker_rc=0
@@ -325,13 +380,27 @@ _uninstall_print_preview_paths() {
         done
     done
     if [[ $rc -eq 0 ]]; then
-        for ((index = 0; index < ${#paths[@]}; index++)); do
-            if [[ ! -f "$result_dir/$index" ]]; then
+        local w_i=0 w_slot
+        while ((w_i < ${#worker_slots[@]})); do
+            w_slot="${worker_slots[$w_i]}"
+            if [[ ! -f "$result_dir/$w_slot" ]]; then
                 rc=1
                 break
             fi
-            text=$(< "$result_dir/$index")
-            printf '%b%s\n' "$prefix" "$text"
+            text=$(< "$result_dir/$w_slot")
+            if [[ "$cache_active" == "1" ]]; then
+                local measured_kb="${text%%$'\t'*}"
+                text="${text#*$'\t'}"
+                _MOLE_PREVIEW_SIZE_KEYS+=("${worker_paths[$w_i]}")
+                _MOLE_PREVIEW_SIZE_VALS+=("$measured_kb")
+            fi
+            outputs[w_slot]="$text"
+            w_i=$((w_i + 1))
+        done
+    fi
+    if [[ $rc -eq 0 ]]; then
+        for ((index = 0; index < ${#paths[@]}; index++)); do
+            printf '%b%s\n' "$prefix" "${outputs[$index]}"
         done
     fi
     rm -rf -- "$result_dir" # SAFE: private temporary worker-output directory created in this invocation
@@ -2420,6 +2489,8 @@ _batch_preview_and_confirm() {
     local -a _review_original_details=("${app_details[@]}")
     local -a _review_auto_files=() _review_personal_files=() _review_app_sizes=()
     local -a _review_personal_paths=() _review_selected_paths=()
+    local -a _MOLE_PREVIEW_SIZE_KEYS=() _MOLE_PREVIEW_SIZE_VALS=()
+    local _MOLE_PREVIEW_SIZE_CACHE_ACTIVE=1
     _uninstall_prepare_data_review || return $?
     while true; do
         local size_display=$(bytes_to_human "$((total_estimated_size * 1024))")
