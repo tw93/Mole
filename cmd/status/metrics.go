@@ -334,12 +334,21 @@ func NewCollector(options ProcessWatchOptions) *Collector {
 	return c
 }
 
-func collectHostInfo() *host.InfoStat {
+var collectHostInfoFunc = collectGopsutilHostInfo
+
+func collectGopsutilHostInfo() *host.InfoStat {
 	hostInfo, _ := host.Info()
 	if hostInfo == nil {
 		hostInfo = &host.InfoStat{}
 	}
 	return hostInfo
+}
+
+func collectHostInfo() *host.InfoStat {
+	if info := collectHostInfoFunc(); info != nil {
+		return info
+	}
+	return &host.InfoStat{}
 }
 
 func collectConcurrently(tasks ...func() error) error {
