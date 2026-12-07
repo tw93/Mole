@@ -607,10 +607,20 @@ history_load_operations() {
 
     history_reset_sessions
 
-    [[ -f "$log_file" ]] || return 0
+    [[ -f "$log_file" || -f "$log_file.old" ]] || return 0
 
-    # An unreadable log reads as empty, as the line loop's redirect did.
-    condensed=$(history_condense_operations_log < "$log_file") || condensed=""
+    # rotate_log_once moves the log to .old once it passes 5 MB, so the
+    # recent sessions, and the start of one still running, are read from
+    # there first. `awk 1` ends each file's last line, so the two files never
+    # join into one line. An unreadable file reads as empty, as the line
+    # loop's redirect did, without dropping the other one.
+    local part
+    condensed=$(
+        for part in "$log_file.old" "$log_file"; do
+            [[ -f "$part" ]] || continue
+            awk 1 "$part" || true
+        done | history_condense_operations_log
+    ) || condensed=""
     while IFS= read -r line; do
         case "$line" in
             L*)
