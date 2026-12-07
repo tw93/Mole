@@ -1968,12 +1968,27 @@ _batch_selected_app_plan_matches() {
 _batch_scan_app_details() {
     local _MOLE_BREW_BATCH_LIST_READY=0 _MOLE_BREW_BATCH_LIST="" _MOLE_BREW_BATCH_LIST_RC=0
     local _MOLE_BREW_BATCH_ROOM_READY=0 _MOLE_BREW_BATCH_ROOM_FILE="" _MOLE_BREW_BATCH_ROOM_RC=0
+    local _MOLE_BREW_BATCH_INFO_READY=0 _MOLE_BREW_BATCH_INFO_DIR=""
     local inventory_dir="" scan_rc=0
     local _MOLE_UNINSTALL_DISCOVERY_DEADLINE=$((SECONDS + (2 * MOLE_TIMEOUT_DISK_VERIFY_SEC)))
     if [[ ${#selected_apps[@]} -gt 1 ]] && is_homebrew_available; then
         inventory_dir=$(create_temp_dir) || return 1
         _MOLE_BREW_BATCH_ROOM_FILE="$inventory_dir/caskroom"
         _mole_brew_prepare_batch_inventory || scan_rc=$?
+        if [[ $scan_rc -eq 0 ]]; then
+            local -a _batch_brew_paths=()
+            local _batch_sel _batch_app_path
+            for _batch_sel in "${selected_apps[@]}"; do
+                [[ -n "$_batch_sel" ]] || continue
+                IFS='|' read -r _ _batch_app_path _ <<< "$_batch_sel"
+                [[ -n "$_batch_app_path" ]] && _batch_brew_paths+=("$_batch_app_path")
+            done
+            _MOLE_BREW_BATCH_INFO_DIR="$inventory_dir/info"
+            mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR" || _MOLE_BREW_BATCH_INFO_DIR=""
+            if [[ -n "$_MOLE_BREW_BATCH_INFO_DIR" && ${#_batch_brew_paths[@]} -gt 0 ]]; then
+                _mole_brew_prefetch_cask_info "${_batch_brew_paths[@]}" || scan_rc=$?
+            fi
+        fi
     fi
     if [[ $scan_rc -eq 0 ]]; then
         _batch_scan_app_details_impl || scan_rc=$?
