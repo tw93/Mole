@@ -755,13 +755,13 @@ assert sum(s["operation_count"] for s in sessions) == 3, sessions
     printf '%s\n' "$output" | python3 -c '
 import json, sys
 sessions = json.load(sys.stdin)["sessions"]
-assert len(sessions) == 3, sessions
-first, purge, later = sorted(sessions, key=lambda s: (s["started_at"], s["command"]))
+assert len(sessions) == 2, sessions
+first, purge = sorted(sessions, key=lambda s: (s["started_at"], s["command"]))
 assert first["run_id"] == "a" and first["ended_at"] == "2026-05-24 10:01:00", first
-assert first["actions"] == {"removed": 3, "trashed": 1, "skipped": 1, "failed": 1, "rebuilt": 1, "other": 2}, first
-assert first["failed_tasks"] == 1 and first["operation_count"] == 10, first
+# The row after the end marker, read without its newline, joins run a.
+assert first["actions"] == {"removed": 4, "trashed": 1, "skipped": 1, "failed": 1, "rebuilt": 1, "other": 2}, first
+assert first["failed_tasks"] == 1 and first["operation_count"] == 11, first
 assert purge["run_id"] == "b" and purge["actions"]["removed"] == 1 and purge["operation_count"] == 1, purge
-assert later["run_id"] == "a" and later["ended_at"] == "" and later["operation_count"] == 1, later
 '
 }
 
@@ -1078,4 +1078,36 @@ echo sourced
     [ "$status" -eq 1 ]
     [[ "$output" == *"Invalid value for --limit"* ]] || return 1
     [[ "$output" != *"value too great for base"* ]]
+}
+
+@test "mo history adds rows logged after a run's end marker to that run" {
+    # Uninstall starts Homebrew autoremove and the Dock refresh in the
+    # background, so their rows can follow the end marker of their run.
+    cat > "$HOME/Library/Logs/mole/operations.log" <<'EOF'
+# ========== uninstall run=20260524100000-1-2-3 session started at 2026-05-24 10:00:00 ==========
+[2026-05-24 10:00:01] [uninstall run=20260524100000-1-2-3] TRASHED /tmp/Old App.app (4KB)
+# ========== uninstall run=20260524100000-1-2-3 session ended at 2026-05-24 10:00:02, 1 items, 4KB ==========
+# ========== clean run=20260524100003-4-5-6 session started at 2026-05-24 10:00:03 ==========
+[2026-05-24 10:00:04] [uninstall run=20260524100000-1-2-3] REMOVED /tmp/Cellar/dep/1.0 (20KB)
+[2026-05-24 10:00:04] [uninstall run=20260524100000-1-2-3] REMOVED /tmp/Cellar/dep2/1.0 (20KB)
+[2026-05-24 10:00:05] [clean run=20260524100003-4-5-6] REMOVED /tmp/cache (1KB)
+EOF
+
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json
+    [ "$status" -eq 0 ] || return 1
+
+    printf '%s\n' "$output" | python3 -c '
+import json
+import sys
+
+sessions = json.load(sys.stdin)["sessions"]
+assert [s["command"] for s in sessions] == ["clean", "uninstall"], sessions
+uninstall = sessions[1]
+assert uninstall["ended_at"] == "2026-05-24 10:00:02", uninstall
+assert uninstall["items"] == 1, uninstall
+assert uninstall["actions"]["trashed"] == 1, uninstall
+assert uninstall["actions"]["removed"] == 2, uninstall
+assert uninstall["operation_count"] == 3, uninstall
+assert sessions[0]["actions"]["removed"] == 1, sessions[0]
+'
 }
