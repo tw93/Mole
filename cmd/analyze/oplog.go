@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // deleteAudit writes one analyze delete batch into the logs the shell side
@@ -120,9 +122,14 @@ func appendLogLines(path string, lines ...string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
+	}
+	// Strip group/other bits from pre-existing regular logs without adding
+	// owner-write bits (a read-only 0444 log already failed OpenFile above).
+	if info, statErr := file.Stat(); statErr == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o077 != 0 {
+		_ = file.Chmod(info.Mode().Perm() &^ 0o077)
 	}
 	_, writeErr := file.WriteString(strings.Join(lines, "\n") + "\n")
 	closeErr := file.Close()

@@ -880,6 +880,106 @@ assert sessions[0]["ended_at"] == "", sessions[0]
 '
 }
 
+@test "mo history keeps deletions the log rotation moved to deletions.log.old" {
+    {
+        printf '2026-05-24T10:00:00+0000\ttrash\t4\tok\t/tmp/old-1\n'
+        printf '2026-05-24T10:00:01+0000\tpermanent\t8\tok\t/tmp/old-2\n'
+    } > "$HOME/Library/Logs/mole/deletions.log.old"
+    {
+        printf '2026-05-24T11:00:00+0000\ttrash\t12\tok\t/tmp/new-1\n'
+        printf '2026-05-24T11:00:01+0000\tpermanent\t16\tdry-run\t/tmp/new-2\n'
+    } > "$HOME/Library/Logs/mole/deletions.log"
+
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)["deletions"]
+assert [r["path"] for r in rows] == ["/tmp/new-2", "/tmp/new-1", "/tmp/old-2", "/tmp/old-1"], rows
+'
+
+    # Limit wraps across .old and current, retaining the newest rows in order.
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json --limit 3
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)["deletions"]
+assert [r["path"] for r in rows] == ["/tmp/new-2", "/tmp/new-1", "/tmp/old-2"], rows
+'
+
+    # Custom MOLE_DELETE_LOG reads its sibling .old file too.
+    local custom_log="$HOME/custom-logs/deletions.log"
+    mkdir -p "$(dirname "$custom_log")"
+    printf '2026-05-24T09:00:00+0000\ttrash\t2\tok\t/tmp/custom-old\n' > "${custom_log}.old"
+    printf '2026-05-24T09:05:00+0000\ttrash\t3\tok\t/tmp/custom-new\n' > "$custom_log"
+    run env HOME="$HOME" MOLE_DELETE_LOG="$custom_log" "$PROJECT_ROOT/mole" history --json
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)["deletions"]
+assert [r["path"] for r in rows] == ["/tmp/custom-new", "/tmp/custom-old"], rows
+'
+}
+
+@test "mo history reads each rotated deletions log file on its own" {
+    # An unterminated final row in .old must not merge with the first row of
+    # the active log, and an unreadable or missing file must not drop the other.
+    printf '2026-05-24T10:00:00+0000\ttrash\t4\tok\t/tmp/old-unterminated' \
+        > "$HOME/Library/Logs/mole/deletions.log.old"
+    printf '2026-05-24T11:00:00+0000\tpermanent\t8\tok\t/tmp/current-row\n' \
+        > "$HOME/Library/Logs/mole/deletions.log"
+
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)["deletions"]
+assert [r["path"] for r in rows] == ["/tmp/current-row", "/tmp/old-unterminated"], rows
+'
+
+    chmod 000 "$HOME/Library/Logs/mole/deletions.log.old"
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json
+    chmod 644 "$HOME/Library/Logs/mole/deletions.log.old"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)["deletions"]
+assert [r["path"] for r in rows] == ["/tmp/current-row"], rows
+'
+
+    chmod 000 "$HOME/Library/Logs/mole/deletions.log"
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json
+    chmod 644 "$HOME/Library/Logs/mole/deletions.log"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)["deletions"]
+assert [r["path"] for r in rows] == ["/tmp/old-unterminated"], rows
+'
+
+    rm -f "$HOME/Library/Logs/mole/deletions.log"
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)["deletions"]
+assert [r["path"] for r in rows] == ["/tmp/old-unterminated"], rows
+'
+
+    # A symlinked deletions.log.old -> deletions.log must not be read twice.
+    printf '2026-05-24T12:00:00+0000\ttrash\t4\tok\t/tmp/only-once\n' \
+        > "$HOME/Library/Logs/mole/deletions.log"
+    rm -f "$HOME/Library/Logs/mole/deletions.log.old"
+    ln -s "$HOME/Library/Logs/mole/deletions.log" "$HOME/Library/Logs/mole/deletions.log.old"
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)["deletions"]
+assert [r["path"] for r in rows] == ["/tmp/only-once"], rows
+'
+}
+
 @test "mo history orders sessions started in the same second by their markers" {
     cat > "$HOME/Library/Logs/mole/operations.log" <<'EOF'
 # ========== clean session started at 2026-05-24 10:00:00 ==========
