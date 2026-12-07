@@ -276,3 +276,98 @@ bundle_has_installed_app() {
 
     return 1
 }
+
+# Batch-extract CFBundleIdentifier from existing Info.plist files while handling
+# mixed chunks that include broken plists or bundles lacking CFBundleIdentifier.
+# Writes one line per input plist path in order to <out_file>; an empty line
+# means that plist was not batch-resolved and callers should fall back per-file.
+_mole_plutil_batch_extract_chunk() {
+    local out_file="$1"
+    local deadline_seconds="$2"
+    shift 2
+    local -a chunk=("$@")
+    local count=${#chunk[@]}
+    [[ $count -gt 0 ]] || return 0
+
+    local raw="" rc=0 plist_timeout=""
+    if [[ -n "$deadline_seconds" ]] && declare -f _mole_timeout_with_deadline > /dev/null 2>&1; then
+        plist_timeout=$(_mole_timeout_with_deadline \
+            "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || rc=$?
+        if [[ $rc -eq 0 ]]; then
+            raw=$(run_with_timeout "$plist_timeout" plutil \
+                -extract CFBundleIdentifier raw "${chunk[@]}" 2> /dev/null) || rc=$?
+        fi
+    else
+        raw=$(plutil -extract CFBundleIdentifier raw "${chunk[@]}" 2> /dev/null) || rc=$?
+    fi
+
+    if declare -f mole_rc_signal > /dev/null 2>&1; then
+        mole_rc_signal "$rc" && return "$rc"
+    elif [[ $rc -ge 128 ]]; then
+        return "$rc"
+    fi
+
+    # Chunk timeout: bisect when more than one plist remains so a shared
+    # MOLE_TIMEOUT_QUICK_DETECT_SEC budget does not mark every sibling unknown.
+    if declare -f mole_rc_timeout > /dev/null 2>&1 && mole_rc_timeout "$rc"; then
+        if ((count > 1)); then
+            local half=$((count / 2))
+            _mole_plutil_batch_extract_chunk "$out_file" "$deadline_seconds" \
+                "${chunk[@]:0:$half}" || return $?
+            _mole_plutil_batch_extract_chunk "$out_file" "$deadline_seconds" \
+                "${chunk[@]:$half}" || return $?
+            return 0
+        fi
+        return "$rc"
+    fi
+
+    if [[ $rc -eq 0 ]]; then
+        local -a values=()
+        local val="" valid=true
+        while IFS= read -r val || [[ -n "$val" ]]; do
+            if [[ -z "$val" || "$val" == *": Could not extract value"* ]]; then
+                valid=false
+                break
+            fi
+            values+=("$val")
+        done <<< "$raw"
+        if [[ "$valid" == true && ${#values[@]} -eq $count ]]; then
+            printf '%s\n' "${values[@]}" >> "$out_file" || return 1
+            return 0
+        fi
+    fi
+
+    if ((count >= 4)); then
+        local half=$((count / 2))
+        _mole_plutil_batch_extract_chunk "$out_file" "$deadline_seconds" \
+            "${chunk[@]:0:$half}" || return $?
+        _mole_plutil_batch_extract_chunk "$out_file" "$deadline_seconds" \
+            "${chunk[@]:$half}" || return $?
+        return 0
+    fi
+
+    local i=0
+    while ((i < count)); do
+        printf '\n' >> "$out_file" || return 1
+        i=$((i + 1))
+    done
+    return 0
+}
+
+_mole_plutil_batch_extract_cfbundle_ids() {
+    local out_file="$1"
+    local deadline_seconds="$2"
+    shift 2
+    : > "$out_file" || return 1
+    [[ $# -gt 0 ]] || return 0
+
+    local -a all_plists=("$@")
+    local total=${#all_plists[@]}
+    local start=0 chunk_size=32
+    while ((start < total)); do
+        _mole_plutil_batch_extract_chunk "$out_file" "$deadline_seconds" \
+            "${all_plists[@]:$start:$chunk_size}" || return $?
+        start=$((start + chunk_size))
+    done
+    return 0
+}
