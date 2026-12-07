@@ -4124,3 +4124,322 @@ EOF
     [[ "$output" != *"CALLED:"* ]] || { echo "$output"; return 1; }
 }
 
+@test "obsidian_running sees Obsidian and its helpers but not look-alike names" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/app_caches.sh"
+pgrep() {
+    local selector="$1" pattern="$2" line
+    for line in "${PROC_LINES[@]}"; do
+        if [[ "$selector" == "-x" ]]; then
+            [[ "${line##*/}" == "$pattern" ]] && return 0
+        elif printf '%s\n' "$line" | grep -Eq -- "$pattern"; then
+            return 0
+        fi
+    done
+    return 1
+}
+probe() {
+    PROC_LINES=("$@")
+    local rc=0
+    obsidian_running || rc=$?
+    echo "$rc"
+}
+echo "main=$(probe '/Applications/Obsidian.app/Contents/MacOS/Obsidian')"
+echo "helper=$(probe '/Users/test/Applications/Obsidian.app/Contents/Frameworks/Obsidian Helper (Renderer).app/Contents/MacOS/Obsidian Helper (Renderer) --type=renderer')"
+echo "other=$(probe '/Applications/Other.app/Contents/MacOS/ObsidianSync' '/usr/bin/vim notes-about-Obsidian.md')"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"main=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"helper=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"other=1"* ]]
+}
+
+@test "clean_obsidian_electron_caches targets only Cache and Code Cache and preserves vault data" {
+    local base="$HOME/iso-obsidian-electron"
+    run env HOME="$base" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+support="$HOME/Library/Application Support/obsidian"
+mkdir -p "$support/Cache/Cache_Data" "$support/Code Cache/js"
+touch "$support/Cache/Cache_Data/f_0001" "$support/Code Cache/js/bytecode"
+# Vault and app state that must survive.
+mkdir -p "$support/IndexedDB/app_obsidian.indexeddb.leveldb" \
+    "$support/Partitions/persist" "$support/Local Storage" "$support/Session Storage" \
+    "$support/GPUCache"
+touch "$support/obsidian.json" "$support/Cookies" \
+    "$support/IndexedDB/app_obsidian.indexeddb.leveldb/0001.ldb" \
+    "$support/Partitions/persist/data"
+
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/app_caches.sh"
+obsidian_running() { return 1; }
+safe_clean_guarded() {
+    local guard="$1"
+    shift
+    "$guard" "$1" || return 75
+    local arg
+    for arg in "$@"; do
+        printf 'CLEAN:%s\n' "$arg"
+    done
+    printf 'FINAL:%s\n' "${_MOLE_SAFE_REMOVE_FINAL_GUARD:-none}"
+}
+clean_obsidian_electron_caches
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local support="$base/Library/Application Support/obsidian"
+    [[ "$output" == *"FINAL:_dev_final_process_delete_guard_allows"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"CLEAN:$support/Cache/Cache_Data"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"CLEAN:$support/Code Cache/js"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"CLEAN:Obsidian web cache"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"IndexedDB"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Partitions"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"obsidian.json"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Local Storage"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Session Storage"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Cookies"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"GPUCache"* ]]
+}
+
+@test "clean_obsidian_electron_caches guards running, unknown, mid-run launch, and symlinked targets" {
+    local base="$HOME/iso-obsidian-electron-guards"
+    local state
+    for state in idle running unknown sink-flip root-symlink leaf-symlink; do
+        run env HOME="$base-$state" PROJECT_ROOT="$PROJECT_ROOT" STATE="$state" \
+            PATH="/usr/bin:/bin" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+support="$HOME/Library/Application Support/obsidian"
+if [[ "$STATE" == "root-symlink" ]]; then
+    mkdir -p "$HOME/Library/Application Support" "$HOME/outside/Cache/Cache_Data"
+    printf 'keep' > "$HOME/outside/Cache/Cache_Data/f_0001"
+    ln -s "$HOME/outside" "$support"
+elif [[ "$STATE" == "leaf-symlink" ]]; then
+    mkdir -p "$support" "$HOME/outside/Cache_Data"
+    printf 'keep' > "$HOME/outside/Cache_Data/f_0001"
+    ln -s "$HOME/outside" "$support/Cache"
+else
+    mkdir -p "$support/Cache/Cache_Data" "$support/Code Cache/js" "$support/IndexedDB"
+    printf 'cache' > "$support/Cache/Cache_Data/f_0001"
+    printf 'code' > "$support/Code Cache/js/bytecode"
+    printf 'vault' > "$support/IndexedDB/index.ldb"
+    printf '{}' > "$support/obsidian.json"
+fi
+
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=false
+MOLE_DRY_RUN=0
+note_activity() { :; }
+obsidian_calls=0
+obsidian_running() {
+    obsidian_calls=$((obsidian_calls + 1))
+    case "$STATE" in
+        running) return 0 ;;
+        unknown) return 2 ;;
+        sink-flip)
+            # First probe in _dev_process_delete_guard_allows sees idle, then
+            # final sink guard inside safe_remove sees Obsidian launched.
+            if [[ $obsidian_calls -ge 2 ]]; then
+                return 0
+            fi
+            return 1
+            ;;
+        *) return 1 ;;
+    esac
+}
+clean_obsidian_electron_caches
+printf 'DEFERRED:%s\n' "${DEFERRED_CLEANUP_FAMILIES[*]:-none}"
+EOF
+
+        [ "$status" -eq 0 ] || { echo "$state: $output"; return 1; }
+        local support="$base-$state/Library/Application Support/obsidian"
+        case "$state" in
+            idle)
+                [[ "$output" == *"Obsidian web cache"* ]] || { echo "$state: $output"; return 1; }
+                [[ ! -e "$support/Cache/Cache_Data" ]] || { echo "$state: Cache_Data survived"; return 1; }
+                [[ ! -e "$support/Code Cache/js" ]] || { echo "$state: Code Cache survived"; return 1; }
+                [[ -f "$support/IndexedDB/index.ldb" && -f "$support/obsidian.json" ]] || { echo "$state: vault data removed"; return 1; }
+                ;;
+            running)
+                [[ "$output" == *"DEFERRED:Obsidian"* ]] || { echo "$state: $output"; return 1; }
+                [[ -f "$support/Cache/Cache_Data/f_0001" && -f "$support/Code Cache/js/bytecode" ]] || { echo "$state: cache removed while running"; return 1; }
+                ;;
+            unknown)
+                [[ "$output" == *"Obsidian web cache · stopped (process state unknown)"* ]] || { echo "$state: $output"; return 1; }
+                [[ "$output" == *"DEFERRED:none"* ]] || { echo "$state: $output"; return 1; }
+                [[ -f "$support/Cache/Cache_Data/f_0001" && -f "$support/Code Cache/js/bytecode" ]] || { echo "$state: cache removed on unknown state"; return 1; }
+                ;;
+            sink-flip)
+                [[ -f "$support/Cache/Cache_Data/f_0001" ]] || { echo "$state: first cache removed after launch"; return 1; }
+                [[ -f "$support/Code Cache/js/bytecode" ]] || { echo "$state: second cache removed after launch"; return 1; }
+                ;;
+            root-symlink | leaf-symlink)
+                [[ -f "$base-$state/outside/Cache/Cache_Data/f_0001" || -f "$base-$state/outside/Cache_Data/f_0001" ]] || { echo "$state: symlink target touched"; return 1; }
+                [[ "$output" == *"DEFERRED:none"* ]] || { echo "$state: $output"; return 1; }
+                ;;
+        esac
+    done
+}
+
+@test "clean_obsidian_service_worker_caches targets CacheStorage and preserves ScriptCache and Database" {
+    local base="$HOME/iso-obsidian-sw"
+    run env HOME="$base" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+sw="$HOME/Library/Application Support/obsidian/Service Worker"
+mkdir -p "$sw/CacheStorage/origin-1/cache-1" "$sw/ScriptCache" "$sw/Database" \
+    "$HOME/Library/Application Support/obsidian/IndexedDB"
+touch "$sw/CacheStorage/origin-1/cache-1/payload" "$sw/ScriptCache/script" \
+    "$sw/Database/db" "$HOME/Library/Application Support/obsidian/IndexedDB/vault.ldb"
+
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+source "$PROJECT_ROOT/lib/clean/app_caches.sh"
+obsidian_running() { return 1; }
+clean_service_worker_cache() {
+    echo "SW|$1|$2|$3|${_MOLE_SAFE_REMOVE_FINAL_GUARD:-none}"
+}
+clean_obsidian_service_worker_caches
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local expected="$base/Library/Application Support/obsidian/Service Worker/CacheStorage"
+    [[ "$output" == *"SW|Obsidian|$expected|_obsidian_service_worker_delete_guard_allows|_obsidian_service_worker_delete_guard_allows"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"ScriptCache"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Database"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"IndexedDB"* ]]
+}
+
+@test "clean_obsidian_service_worker_caches handles running, unknown, empty, and symlinked states" {
+    local base="$HOME/iso-obsidian-sw-guards"
+    local state
+    for state in idle running unknown mid-run index-only root-symlink child-symlink; do
+        run env HOME="$base-$state" PROJECT_ROOT="$PROJECT_ROOT" STATE="$state" \
+            PATH="/usr/bin:/bin" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+support="$HOME/Library/Application Support/obsidian"
+sw="$support/Service Worker"
+if [[ "$STATE" == "root-symlink" ]]; then
+    mkdir -p "$HOME/Library/Application Support" "$HOME/outside/Service Worker/CacheStorage/origin-1/cache-1"
+    printf 'keep' > "$HOME/outside/Service Worker/CacheStorage/origin-1/cache-1/payload"
+    ln -s "$HOME/outside" "$support"
+elif [[ "$STATE" == "child-symlink" ]]; then
+    mkdir -p "$sw" "$HOME/outside/origin-1/cache-1"
+    printf 'keep' > "$HOME/outside/origin-1/cache-1/payload"
+    ln -s "$HOME/outside" "$sw/CacheStorage"
+elif [[ "$STATE" == "index-only" ]]; then
+    mkdir -p "$sw/CacheStorage/origin-1"
+    printf 'https://example.com/' > "$sw/CacheStorage/origin-1/index.txt"
+else
+    mkdir -p "$sw/CacheStorage/origin-1/cache-1" "$sw/ScriptCache" "$sw/Database" "$support/IndexedDB"
+    dd if=/dev/zero of="$sw/CacheStorage/origin-1/cache-1/payload" bs=1024 count=2 2> /dev/null
+    printf 'script' > "$sw/ScriptCache/js"
+    printf 'db' > "$sw/Database/db"
+    printf 'vault' > "$support/IndexedDB/index.ldb"
+fi
+
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=false
+MOLE_DRY_RUN=0
+note_activity() { :; }
+sw_calls=0
+obsidian_running() {
+    sw_calls=$((sw_calls + 1))
+    case "$STATE" in
+        running | index-only) return 0 ;;
+        unknown) return 2 ;;
+        mid-run)
+            if [[ $sw_calls -ge 2 ]]; then
+                return 0
+            fi
+            return 1
+            ;;
+        *) return 1 ;;
+    esac
+}
+clean_obsidian_service_worker_caches
+printf 'DEFERRED:%s\n' "${DEFERRED_CLEANUP_FAMILIES[*]:-none}"
+EOF
+
+        [ "$status" -eq 0 ] || { echo "$state: $output"; return 1; }
+        local support="$base-$state/Library/Application Support/obsidian"
+        local sw="$support/Service Worker"
+        case "$state" in
+            idle)
+                [[ "$output" == *"Obsidian Service Worker"* ]] || { echo "$state: $output"; return 1; }
+                [[ ! -e "$sw/CacheStorage/origin-1/cache-1" ]] || { echo "$state: CacheStorage dir survived"; return 1; }
+                [[ -f "$sw/ScriptCache/js" && -f "$sw/Database/db" && -f "$support/IndexedDB/index.ldb" ]] || { echo "$state: protected data removed"; return 1; }
+                ;;
+            running | mid-run)
+                [[ "$output" == *"DEFERRED:Obsidian"* ]] || { echo "$state: $output"; return 1; }
+                [[ -f "$sw/CacheStorage/origin-1/cache-1/payload" ]] || { echo "$state: CacheStorage removed while active"; return 1; }
+                ;;
+            unknown)
+                [[ "$output" == *"Obsidian Service Worker · stopped (process state unknown)"* ]] || { echo "$state: $output"; return 1; }
+                [[ "$output" == *"DEFERRED:none"* ]] || { echo "$state: $output"; return 1; }
+                [[ -f "$sw/CacheStorage/origin-1/cache-1/payload" ]] || { echo "$state: CacheStorage removed on unknown state"; return 1; }
+                ;;
+            index-only)
+                [[ "$output" == *"DEFERRED:none"* ]] || { echo "$state: index-only CacheStorage deferred running app: $output"; return 1; }
+                [[ -f "$sw/CacheStorage/origin-1/index.txt" ]] || { echo "$state: index.txt removed"; return 1; }
+                ;;
+            root-symlink | child-symlink)
+                [[ -f "$base-$state/outside/Service Worker/CacheStorage/origin-1/cache-1/payload" || -f "$base-$state/outside/origin-1/cache-1/payload" ]] || { echo "$state: symlink target touched"; return 1; }
+                [[ "$output" == *"DEFERRED:none"* ]] || { echo "$state: $output"; return 1; }
+                ;;
+        esac
+    done
+}
+
+@test "clean_note_apps cleans Obsidian Electron and Service Worker caches in dry-run and real mode and stops on signal" {
+    local base="$HOME/iso-obsidian-note-apps"
+    run env HOME="$base" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+support="$HOME/Library/Application Support/obsidian"
+mkdir -p "$HOME/Library/Caches/md.obsidian" \
+    "$support/Cache/Cache_Data" \
+    "$support/Code Cache/js" \
+    "$support/Service Worker/CacheStorage/origin-1/cache-1" \
+    "$support/IndexedDB" \
+    "$support/Partitions/default"
+dd if=/dev/zero of="$HOME/Library/Caches/md.obsidian/app.cache" bs=1024 count=2 2> /dev/null
+dd if=/dev/zero of="$support/Cache/Cache_Data/f_0001" bs=1024 count=2 2> /dev/null
+dd if=/dev/zero of="$support/Code Cache/js/bytecode" bs=1024 count=2 2> /dev/null
+dd if=/dev/zero of="$support/Service Worker/CacheStorage/origin-1/cache-1/payload" bs=1024 count=2 2> /dev/null
+printf 'vault' > "$support/IndexedDB/index.ldb"
+printf 'part' > "$support/Partitions/default/state"
+printf '{}' > "$support/obsidian.json"
+
+source "$PROJECT_ROOT/bin/clean.sh"
+obsidian_running() { return 1; }
+DRY_RUN=true
+MOLE_DRY_RUN=1
+note_activity() { :; }
+echo "=== DRY RUN ==="
+clean_note_apps
+[[ -f "$support/Cache/Cache_Data/f_0001" && -f "$support/Code Cache/js/bytecode" && -f "$support/Service Worker/CacheStorage/origin-1/cache-1/payload" ]] || exit 1
+
+DRY_RUN=false
+MOLE_DRY_RUN=0
+echo "=== REAL RUN ==="
+clean_note_apps
+
+# Signal from clean_obsidian_service_worker_caches must stop clean_note_apps before later note apps.
+clean_obsidian_service_worker_caches() { return 130; }
+safe_clean() { echo "AFTER_CANCEL:$2"; }
+rc=0
+clean_note_apps || rc=$?
+echo "CANCEL_RC=$rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local support="$base/Library/Application Support/obsidian"
+    [[ "$output" == *"Obsidian cache"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"Obsidian web cache"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"Obsidian Service Worker"* ]] || { echo "$output"; return 1; }
+    [[ ! -e "$support/Cache/Cache_Data" && ! -e "$support/Code Cache/js" && ! -e "$support/Service Worker/CacheStorage/origin-1/cache-1" ]] || { echo "$output"; return 1; }
+    [[ -f "$support/IndexedDB/index.ldb" && -f "$support/Partitions/default/state" && -f "$support/obsidian.json" ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"CANCEL_RC=130"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"AFTER_CANCEL:Logseq cache"* ]]
+}

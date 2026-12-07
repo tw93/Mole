@@ -2310,10 +2310,125 @@ clean_system_utils() {
     # Stash proxy tool
     safe_clean ~/Library/Caches/ws.stash.app.mac/* "Stash cache"
 }
+# Obsidian (Electron) caches community plugin/theme downloads in `Cache`, V8
+# bytecode in `Code Cache`, and Web Viewer offline precaches in
+# `Service Worker/CacheStorage` under ~/Library/Application Support/obsidian/.
+# ~/Library/Caches/md.obsidian reaches none of them (measured ~1.15 GB in
+# #2299: Cache 740 MB, Service Worker/CacheStorage 229 MB, Code Cache 188 MB).
+#
+# Never touch IndexedDB (vault metadata and search indexes), Partitions,
+# obsidian.json, Local Storage, Cookies, Session Storage, or the sibling
+# Service Worker ScriptCache / Database.
+obsidian_running() {
+    mole_pgrep_any \
+        -x "Obsidian" \
+        -f '/Obsidian[.]app/'
+}
+
+_obsidian_service_worker_delete_guard_allows() {
+    mole_clean_process_guard obsidian_running "Obsidian started"
+}
+
+_obsidian_resolve_support_root() {
+    local support_root="$HOME/Library/Application Support/obsidian"
+    [[ -d "$support_root" && ! -L "$support_root" ]] || return 1
+    local physical_root
+    physical_root=$(cd -P "$support_root" 2> /dev/null && pwd -P) || return 1
+    if [[ "$physical_root" != "$support_root" ]]; then
+        debug_log "Refusing symlinked Obsidian support root: $support_root -> $physical_root"
+        return 1
+    fi
+    _OBSIDIAN_SUPPORT_ROOT="$physical_root"
+    return 0
+}
+
+clean_obsidian_service_worker_caches() {
+    local _OBSIDIAN_SUPPORT_ROOT=""
+    _obsidian_resolve_support_root || return 0
+
+    local cache_path="$_OBSIDIAN_SUPPORT_ROOT/Service Worker/CacheStorage"
+    [[ -d "$cache_path" && ! -L "$cache_path" ]] || return 0
+    local physical_cache
+    physical_cache=$(cd -P "$cache_path" 2> /dev/null && pwd -P) || return 0
+    if [[ "$physical_cache" != "$cache_path" ]]; then
+        debug_log "Refusing symlinked Obsidian Service Worker cache: $cache_path -> $physical_cache"
+        return 0
+    fi
+
+    # clean_service_worker_cache only removes depth-2 cache directories, leaving
+    # <origin>/index.txt behind; check for an eligible depth-2 directory before
+    # probing Obsidian so an already-cleaned CacheStorage does not defer it.
+    local has_sw_entries=false
+    local _origin _sw_entry
+    for _origin in "$physical_cache"/*; do
+        [[ -d "$_origin" && ! -L "$_origin" ]] || continue
+        for _sw_entry in "$_origin"/*; do
+            [[ -d "$_sw_entry" && ! -L "$_sw_entry" ]] || continue
+            if mole_cleanup_targets_exist "$_sw_entry"; then
+                has_sw_entries=true
+                break 2
+            fi
+        done
+    done
+    [[ "$has_sw_entries" == "true" ]] || return 0
+
+    local _MOLE_CLEAN_GUARD_REASON=""
+    if ! _obsidian_service_worker_delete_guard_allows; then
+        mole_report_guard_stop "Obsidian Service Worker" \
+            mole_defer_cleanup_family "Obsidian"
+        return 0
+    fi
+
+    local cleanup_deadline=$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))
+    local _MOLE_SAFE_REMOVE_FINAL_GUARD=_obsidian_service_worker_delete_guard_allows
+    local guarded_rc=0
+    clean_service_worker_cache "Obsidian" "$physical_cache" \
+        _obsidian_service_worker_delete_guard_allows \
+        "$cleanup_deadline" || guarded_rc=$?
+    if [[ $guarded_rc -eq 75 ]]; then
+        mole_report_guard_stop "Obsidian Service Worker" \
+            mole_defer_cleanup_family "Obsidian"
+        return 0
+    fi
+    [[ $guarded_rc -eq 0 ]] || return "$guarded_rc"
+}
+
+clean_obsidian_electron_caches() {
+    local _OBSIDIAN_SUPPORT_ROOT=""
+    _obsidian_resolve_support_root || return 0
+
+    local -a cache_targets=()
+    local _leaf candidate physical_leaf
+    for _leaf in "Cache" "Code Cache"; do
+        candidate="$_OBSIDIAN_SUPPORT_ROOT/$_leaf"
+        [[ -d "$candidate" && ! -L "$candidate" ]] || continue
+        physical_leaf=$(cd -P "$candidate" 2> /dev/null && pwd -P) || continue
+        if [[ "$physical_leaf" != "$candidate" ]]; then
+            debug_log "Refusing symlinked Obsidian cache leaf: $candidate -> $physical_leaf"
+            continue
+        fi
+        if mole_cleanup_targets_exist "$physical_leaf"/*; then
+            cache_targets+=("$physical_leaf"/*)
+        fi
+    done
+    [[ ${#cache_targets[@]} -gt 0 ]] || return 0
+
+    local rc=0
+    _dev_safe_clean_process_guarded obsidian_running "Obsidian" "Obsidian web cache" \
+        "${cache_targets[@]}" "Obsidian web cache" || rc=$?
+    [[ $rc -le 1 ]] || return "$rc"
+}
+
 # Note-taking apps.
 clean_note_apps() {
     safe_clean ~/Library/Caches/notion.id/* "Notion cache"
     safe_clean ~/Library/Caches/md.obsidian/* "Obsidian cache"
+    local obsidian_rc=0
+    clean_obsidian_service_worker_caches || obsidian_rc=$?
+    if [[ $obsidian_rc -gt 1 ]]; then
+        return "$obsidian_rc"
+    fi
+    clean_obsidian_electron_caches || return $?
     safe_clean ~/Library/Caches/com.logseq.*/* "Logseq cache"
     safe_clean ~/Library/Caches/com.bear-writer.*/* "Bear cache"
     safe_clean ~/Library/Caches/com.evernote.*/* "Evernote cache"
@@ -2394,15 +2509,12 @@ clean_user_gui_applications() {
         clean_note_apps clean_launcher_apps clean_remote_desktop \
         clean_update_package_leftovers; do
         start_section_spinner "Scanning apps..."
-        if [[ "$app_group" == "clean_download_managers" ]]; then
-            group_rc=0
-            "$app_group" || group_rc=$?
-            if [[ $group_rc -ne 0 ]]; then
-                stop_section_spinner
-                return "$group_rc"
-            fi
-        else
-            "$app_group"
+        group_rc=0
+        "$app_group" || group_rc=$?
+        if [[ ("$app_group" == "clean_download_managers" && $group_rc -ne 0) ]] ||
+            { declare -f mole_rc_timeout_or_signal > /dev/null 2>&1 && mole_rc_timeout_or_signal "$group_rc"; }; then
+            stop_section_spinner
+            return "$group_rc"
         fi
     done
     stop_section_spinner
