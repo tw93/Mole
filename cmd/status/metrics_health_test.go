@@ -322,6 +322,82 @@ func TestHealthScoreBatteryPenalty(t *testing.T) {
 	}
 }
 
+func TestCalculateHealthScoreBatteryServiceCondition(t *testing.T) {
+	run := func(batts []BatteryStatus) (int, string) {
+		return calculateHealthScore(
+			CPUStatus{Usage: 10},
+			MemoryStatus{UsedPercent: 20, Pressure: "normal"},
+			[]DiskStatus{{UsedPercent: 30}},
+			DiskIOStatus{ReadRate: 5, WriteRate: 5},
+			ThermalStatus{CPUTemp: 40},
+			batts,
+			0,
+		)
+	}
+
+	tests := []struct {
+		name      string
+		batteries []BatteryStatus
+		wantScore int
+		wantMsg   string
+	}{
+		{
+			name:      "service recommended with high capacity",
+			batteries: []BatteryStatus{{CycleCount: 300, Capacity: 82, Health: "Service Recommended"}},
+			wantScore: 95,
+			wantMsg:   "Excellent: Battery Service Soon",
+		},
+		{
+			name:      "service recommended with unknown capacity",
+			batteries: []BatteryStatus{{CycleCount: 300, Capacity: 0, Health: "Service Recommended"}},
+			wantScore: 95,
+			wantMsg:   "Excellent: Battery Service Soon",
+		},
+		{
+			name:      "check battery condition with warn capacity applies danger once",
+			batteries: []BatteryStatus{{CycleCount: 300, Capacity: 75, Health: "Check Battery"}},
+			wantScore: 95,
+			wantMsg:   "Excellent: Battery Service Soon",
+		},
+		{
+			name:      "replace now condition with low capacity applies danger once",
+			batteries: []BatteryStatus{{CycleCount: 300, Capacity: 55, Health: "Replace Now"}},
+			wantScore: 95,
+			wantMsg:   "Excellent: Battery Service Soon",
+		},
+		{
+			name: "secondary battery reporting service still applies danger",
+			batteries: []BatteryStatus{
+				{CycleCount: 100, Capacity: 95, Health: "Normal"},
+				{CycleCount: 250, Capacity: 88, Health: "Service Recommended"},
+			},
+			wantScore: 95,
+			wantMsg:   "Excellent: Battery Service Soon",
+		},
+		{
+			name:      "normal healthy battery keeps score 100",
+			batteries: []BatteryStatus{{CycleCount: 175, Capacity: 89, Health: "Normal"}},
+			wantScore: 100,
+			wantMsg:   "Excellent",
+		},
+		{
+			name:      "good healthy battery keeps score 100",
+			batteries: []BatteryStatus{{CycleCount: 175, Capacity: 89, Health: "Good"}},
+			wantScore: 100,
+			wantMsg:   "Excellent",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			score, msg := run(tt.batteries)
+			if score != tt.wantScore || msg != tt.wantMsg {
+				t.Fatalf("calculateHealthScore() = (%d, %q), want (%d, %q)", score, msg, tt.wantScore, tt.wantMsg)
+			}
+		})
+	}
+}
+
 func TestFormatUptimeEdgeCases(t *testing.T) {
 	tests := []struct {
 		name string
