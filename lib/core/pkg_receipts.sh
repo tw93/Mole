@@ -150,52 +150,58 @@ pkg_receipt_nonstandard_app_paths() {
             [[ $pkg_files_rc -eq 0 ]] || scan_complete=0
         fi
         [[ -n "$pkg_files" ]] || continue
+        case "$pkg_files" in
+            *.[aA][pP][pP]*) ;;
+            *) continue ;;
+        esac
 
-        local rel_path app_path duplicate
-        while IFS= read -r rel_path; do
-            if [[ "$scan_timeout" =~ ^[0-9]+$ && $scan_timeout -gt 0 && $((SECONDS - scan_start)) -ge $scan_timeout ]]; then
-                [[ "$require_complete" == "1" ]] && return 124
-                scan_complete=0
-                break 2
-            fi
+        if [[ "$scan_timeout" =~ ^[0-9]+$ && $scan_timeout -gt 0 && $((SECONDS - scan_start)) -ge $scan_timeout ]]; then
+            [[ "$require_complete" == "1" ]] && return 124
+            scan_complete=0
+            break
+        fi
 
-            local stripped="${rel_path#/}"
-            [[ -n "$stripped" ]] || continue
-            local candidate="/$stripped"
+        local pkg_extracted="" app_path
+        # Record every /usr/local/.../*.app and /opt/.../*.app whether or not it
+        # exists now: the cache can outlive this scan, and an app that is
+        # briefly missing must not disappear until its receipt changes.
+        pkg_extracted=$(LC_ALL=C /usr/bin/awk -v usr_prefix="/usr/local/" -v opt_prefix="/opt/" '
+            {
+                line = $0
+                sub(/^\//, "", line)
+                if (line == "") next
+                cand = "/" line
+                if (index(cand, usr_prefix) != 1 && index(cand, opt_prefix) != 1) next
+                lc = tolower(cand)
+                pos = index(lc, ".app")
+                while (pos > 0) {
+                    next_ch = substr(lc, pos + 4, 1)
+                    if (next_ch == "" || next_ch == "/") {
+                        app_path = substr(cand, 1, pos + 3)
+                        if (!(app_path in seen)) {
+                            seen[app_path] = 1
+                            print app_path
+                        }
+                        break
+                    }
+                    rest = substr(lc, pos + 4)
+                    rest_pos = index(rest, ".app")
+                    if (rest_pos == 0) break
+                    pos = pos + 3 + rest_pos
+                }
+            }
+        ' <<< "$pkg_files") || pkg_extracted=""
 
-            case "$candidate" in
-                /usr/local/*.[aA][pP][pP]) app_path="$candidate" ;;
-                /opt/*.[aA][pP][pP]) app_path="$candidate" ;;
-                /usr/local/*.[aA][pP][pP]/* | /opt/*.[aA][pP][pP]/*)
-                    local app_prefix app_suffix_and_rest app_suffix
-                    app_prefix="${candidate%%.[aA][pP][pP]/*}"
-                    app_suffix_and_rest="${candidate#"$app_prefix"}"
-                    app_suffix="${app_suffix_and_rest%%/*}"
-                    app_path="${app_prefix}${app_suffix}"
-                    ;;
-                *) continue ;;
-            esac
-
-            # Record the path whether or not it exists now: the cache can
-            # outlive this scan, and an app that is briefly missing (in the
-            # Trash, mid self-update) must not disappear from a complete
-            # answer until its receipt changes. Existence is checked on output.
-            [[ -n "$app_path" ]] || continue
-
-            duplicate=false
-            local seen
-            # First candidate runs with seen_apps still empty, and bash 3.2
-            # under set -u aborts on an empty-array expansion (#1354).
-            for seen in ${seen_apps[@]+"${seen_apps[@]}"}; do
-                if [[ "$seen" == "$app_path" ]]; then
-                    duplicate=true
-                    break
-                fi
-            done
-            [[ "$duplicate" == "true" ]] && continue
-
-            seen_apps+=("$app_path")
-        done <<< "$pkg_files"
+        if [[ -n "$pkg_extracted" ]]; then
+            while IFS= read -r app_path; do
+                [[ -n "$app_path" ]] || continue
+                case $'\n'"${_pkg_seen_set:-}"$'\n' in
+                    *$'\n'"$app_path"$'\n'*) continue ;;
+                esac
+                _pkg_seen_set="${_pkg_seen_set:+${_pkg_seen_set}$'\n'}${app_path}"
+                seen_apps+=("$app_path")
+            done <<< "$pkg_extracted"
+        fi
     done <<< "$pkgs_output"
 
     if [[ ${#seen_apps[@]} -gt 0 ]]; then

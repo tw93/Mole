@@ -1471,3 +1471,46 @@ EOF
 	[[ "$output" == *"FOREIGN=listed"* ]] || return 1
 	[[ "$output" == *"FLAT=unknown"* ]]
 }
+
+@test "receipt discovery skips non-app packages and preserves outermost .app paths" {
+	local mock_bin="$HOME/mock-pkgutil-awk"
+	mkdir -p "$mock_bin" \
+		"$HOME/usr-local/Vendor.appstore/Real.app/Contents/Inner.app"
+	cat > "$mock_bin/pkgutil" << MOCK
+#!/bin/bash
+case "\$1" in
+    --pkgs) printf 'com.example.sdk\ncom.example.mixed\n' ;;
+    --files)
+        case "\$2" in
+            com.example.sdk)
+                printf 'usr/local/include/foo.h\nusr/local/lib/libfoo.a\n'
+                ;;
+            com.example.mixed)
+                printf '%s\n' \
+                    '${HOME#/}/usr-local/Vendor.appstore/Real.app/Contents/Inner.app/MacOS/X' \
+                    '${HOME#/}/usr-local/Vendor.appstore/Real.app/Contents/Info.plist' \
+                    '${HOME#/}/usr-local/Vendor.appstore/script.applescript'
+                ;;
+        esac
+        ;;
+esac
+MOCK
+	chmod +x "$mock_bin/pkgutil"
+
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_AWK_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_awk_test.sh"
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		PATH="$mock_bin:/usr/bin:/bin" \
+		MOLE_PKG_RECEIPT_CACHE_DISABLE=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_awk_test.sh"
+
+pkg_receipt_nonstandard_app_paths --require-complete
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[ "$output" = "$HOME/usr-local/Vendor.appstore/Real.app" ]
+}
