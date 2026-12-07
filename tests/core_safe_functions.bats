@@ -4649,3 +4649,53 @@ EOF
 
     [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
 }
+
+@test "_mole_should_refuse_live_user_cache_path skips process table rebuild when container lsof visibility is already unknown" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/core/file_ops.sh"
+
+container_item="$HOME/Library/Containers/com.example.demo/Data/Library/Caches/item.tmp"
+standard_item="$HOME/Library/Caches/com.example.demo/item.tmp"
+missing_item="$HOME/Library/Containers/com.example.demo/Data/Library/Caches/missing.tmp"
+mkdir -p "${container_item%/*}" "${standard_item%/*}"
+: > "$container_item"
+: > "$standard_item"
+
+_MOLE_COMPLETE_LSOF_MODE="unknown"
+_mole_reset_process_snapshot
+_mole_load_process_table() {
+    echo "PS_CALLED"
+    _MOLE_PROCESS_TABLE=""
+    _MOLE_PROCESS_TABLE_STATE="ok"
+    return 0
+}
+
+container_out=""
+rc=0
+container_out=$(_mole_should_refuse_live_user_cache_path "$container_item") || rc=$?
+printf 'CONTAINER_RC=%s CONTAINER_OUT=%s\n' "$rc" "$container_out"
+
+standard_out=""
+rc=0
+standard_out=$(_mole_should_refuse_live_user_cache_path "$standard_item") || rc=$?
+printf 'STANDARD_RC=%s STANDARD_OUT=%s\n' "$rc" "$standard_out"
+
+_MOLE_DEFER_CONTAINER_HANDLE_PROBE=true
+defer_out=""
+rc=0
+defer_out=$(_mole_should_refuse_live_user_cache_path "$container_item") || rc=$?
+_MOLE_DEFER_CONTAINER_HANDLE_PROBE=false
+printf 'DEFER_RC=%s DEFER_OUT=%s\n' "$rc" "$defer_out"
+
+rc=0
+_mole_should_refuse_live_user_cache_path "$missing_item" > /dev/null || rc=$?
+printf 'MISSING_RC=%s\n' "$rc"
+EOF
+    [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"CONTAINER_RC=0 CONTAINER_OUT="* && "$output" != *"CONTAINER_OUT=PS_CALLED"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"STANDARD_RC=1 STANDARD_OUT=PS_CALLED"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"DEFER_RC=1 DEFER_OUT=PS_CALLED"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"MISSING_RC=1"* ]] || { echo "$output"; return 1; }
+}

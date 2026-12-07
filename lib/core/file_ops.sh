@@ -995,6 +995,17 @@ _mole_should_refuse_live_user_cache_path() {
     local owner="${scope%%|*}"
     local scope_type="${scope#*|}"
 
+    # When complete lsof visibility is already memoized as unknown, a container
+    # cache handle probe cannot prove idleness, so skip rebuilding the process
+    # table for an existing target that is already guaranteed to be retained.
+    # Never probe _mole_complete_lsof_mode here so its memoization ordering stays intact.
+    if [[ -e "$path" && "$scope_type" == "container" &&
+        "${_MOLE_DEFER_CONTAINER_HANDLE_PROBE:-false}" != "true" &&
+        "${_MOLE_COMPLETE_LSOF_MODE:-}" == "unknown" ]]; then
+        debug_log "Container cache handle not conclusively idle, keep: $path"
+        return 0
+    fi
+
     local process_state=0
     _mole_user_cache_owner_process_state "$owner" || process_state=$?
     if [[ $process_state -eq 0 ]]; then
