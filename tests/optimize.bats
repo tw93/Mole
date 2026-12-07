@@ -2786,3 +2786,117 @@ EOF
 	[[ "$output" == *"WRITTEN=write com.apple.Spotlight EnabledPreferenceRules -array com.example.root.installed"* ]] || { echo "$output"; return 1; }
 }
 
+
+@test "login item metadata batch maps mixed valid and corrupt plists to the right apps" {
+	setup_login_item_fixture
+	local root="$HOME/Applications"
+	mkdir -p "$root/GoodA.app/Contents" "$root/Bad.app/Contents" \
+		"$root/GoodB.app/Contents" "$root/GoodC.app/Contents"
+	cat > "$root/GoodA.app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0"?><plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.a</string>
+<key>CFBundleName</key><string>GoodA</string>
+<key>CFBundleExecutable</key><string>GoodA</string>
+</dict></plist>
+PLIST
+	printf 'not a plist' > "$root/Bad.app/Contents/Info.plist"
+	cat > "$root/GoodB.app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0"?><plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.b</string>
+<key>CFBundleName</key><string>GoodB</string>
+<key>CFBundleExecutable</key><string>GoodB</string>
+</dict></plist>
+PLIST
+	cat > "$root/GoodC.app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0"?><plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.c</string>
+<key>CFBundleName</key><string>GoodC</string>
+<key>CFBundleExecutable</key><string>GoodC</string>
+</dict></plist>
+PLIST
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" ROOT="$root" /bin/bash --noprofile --norc <<'INNER'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/tasks.sh"
+scan=$(mktemp)
+meta=$(mktemp)
+printf '%s\0' "$ROOT/GoodA.app" "$ROOT/Bad.app" "$ROOT/GoodB.app" "$ROOT/GoodC.app" > "$scan"
+_login_item_build_metadata_inventory "$scan" "$meta" ""
+python3 - "$meta" <<'PY'
+import sys
+data = open(sys.argv[1], "rb").read().split(b"\0")
+fields = [p.decode() for p in data]
+recs = []
+i = 0
+while i + 4 < len(fields):
+    path, st, dn, bn, ex = fields[i:i+5]
+    if not path:
+        break
+    recs.append((path, st, dn, bn, ex))
+    i += 5
+by = {r[0].rsplit("/", 1)[-1]: r for r in recs}
+assert by["GoodA.app"][1] == "ready" and by["GoodA.app"][3] == "GoodA", by.get("GoodA.app")
+assert by["Bad.app"][1] == "invalid", by.get("Bad.app")
+assert by["GoodB.app"][1] == "ready" and by["GoodB.app"][3] == "GoodB", by.get("GoodB.app")
+assert by["GoodC.app"][1] == "ready" and by["GoodC.app"][3] == "GoodC", by.get("GoodC.app")
+print("mapped-ok")
+PY
+rm -f "$scan" "$meta"
+INNER
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"mapped-ok"* ]]
+}
+
+@test "login item metadata skips bisecting CFBundleDisplayName" {
+	setup_login_item_fixture
+	local root="$HOME/Applications"
+	local i
+	for i in 1 2 3 4 5; do
+		mkdir -p "$root/App$i.app/Contents"
+		cat > "$root/App$i.app/Contents/Info.plist" <<PLIST
+<?xml version="1.0"?><plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.n$i</string>
+<key>CFBundleName</key><string>App$i</string>
+<key>CFBundleExecutable</key><string>App$i</string>
+</dict></plist>
+PLIST
+	done
+
+	# Hardcoded /usr/bin/plutil in the worker cannot be PATH-mocked; lock the
+	# no-bisect guard in source and the semantic mapping for absent DisplayName.
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" ROOT="$root" /bin/bash --noprofile --norc <<'INNER'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/tasks.sh"
+grep -F '[[ "$key" != "CFBundleDisplayName" ]]' "$PROJECT_ROOT/lib/optimize/tasks.sh" >/dev/null
+scan=$(mktemp); meta=$(mktemp)
+printf '%s\0' "$ROOT/App1.app" "$ROOT/App2.app" "$ROOT/App3.app" "$ROOT/App4.app" "$ROOT/App5.app" > "$scan"
+_login_item_build_metadata_inventory "$scan" "$meta" ""
+python3 - "$meta" <<'PY'
+import sys
+data = open(sys.argv[1], "rb").read().split(b"\0")
+fields = [p.decode() for p in data]
+recs = []
+i = 0
+while i + 4 < len(fields):
+    path, st, dn, bn, ex = fields[i:i+5]
+    if not path:
+        break
+    recs.append((path, st, dn, bn, ex))
+    i += 5
+assert len(recs) == 5, recs
+for path, st, dn, bn, ex in recs:
+    assert st == "ready", (path, st)
+    assert dn == "", (path, dn)
+    assert bn.startswith("App"), (path, bn)
+    assert ex.startswith("App"), (path, ex)
+print("display-skip-ok")
+PY
+rm -f "$scan" "$meta"
+INNER
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"display-skip-ok"* ]]
+}

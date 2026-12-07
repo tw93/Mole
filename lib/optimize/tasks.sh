@@ -1767,25 +1767,132 @@ _login_item_build_metadata_inventory() {
     # the caller discards the entire partial record stream on any failure.
     # shellcheck disable=SC2016 # The child expands its own positional data.
     run_with_timeout "$probe_timeout" /bin/bash --noprofile --norc -c '
-        while IFS= read -r -d "" app_path; do
-            info="$app_path/Contents/Info.plist"
-            state=ready
-            display_name=""
-            bundle_name=""
-            executable=""
-            if [[ ! -f "$info" ]]; then
-                state=missing
-            elif [[ ! -r "$info" ]]; then
-                state=unreadable
-            elif ! /usr/bin/plutil -lint "$info" > /dev/null 2>&1; then
-                state=invalid
-            else
-                display_name=$(/usr/bin/plutil -extract CFBundleDisplayName raw "$info" 2> /dev/null || true)
-                bundle_name=$(/usr/bin/plutil -extract CFBundleName raw "$info" 2> /dev/null || true)
-                executable=$(/usr/bin/plutil -extract CFBundleExecutable raw "$info" 2> /dev/null || true)
+        _set_extracted() {
+            case "$1" in
+                _disp) _disp[$2]="$3" ;;
+                _bname) _bname[$2]="$3" ;;
+                _exec) _exec[$2]="$3" ;;
+            esac
+        }
+
+        _batch_extract_key() {
+            local key="$1" dest_var="$2" start=$3 count=$4
+            ((count > 0)) || return 0
+            local -a slice=()
+            local i
+            for ((i = start; i < start + count; i++)); do
+                slice+=("${_ready_infos[$i]}")
+            done
+            local raw="" rc=0
+            raw=$(/usr/bin/plutil -extract "$key" raw "${slice[@]}" 2> /dev/null) || rc=$?
+            if [[ $rc -eq 0 ]]; then
+                local -a vals=()
+                local v valid=true
+                while IFS= read -r v || [[ -n "$v" ]]; do
+                    [[ -n "$v" ]] || { valid=false; break; }
+                    vals+=("$v")
+                done <<< "$raw"
+                if [[ "$valid" == true && ${#vals[@]} -eq $count ]]; then
+                    for ((i = 0; i < count; i++)); do
+                        _set_extracted "$dest_var" "$((start + i))" "${vals[$i]}"
+                    done
+                    return 0
+                fi
             fi
-            printf "%s\0%s\0%s\0%s\0%s\0" \
-                "$app_path" "$state" "$display_name" "$bundle_name" "$executable"
+            # DisplayName is usually absent; one failed batch is enough to
+            # justify per-file extraction instead of bisecting to leaves.
+            if [[ "$key" != "CFBundleDisplayName" ]] && ((count >= 4)); then
+                local half=$((count / 2))
+                _batch_extract_key "$key" "$dest_var" "$start" "$half"
+                _batch_extract_key "$key" "$dest_var" "$((start + half))" "$((count - half))"
+                return 0
+            fi
+            for ((i = start; i < start + count; i++)); do
+                local single=""
+                single=$(/usr/bin/plutil -extract "$key" raw "${_ready_infos[$i]}" 2> /dev/null || true)
+                _set_extracted "$dest_var" "$i" "$single"
+            done
+        }
+
+        _apps=() _states=() _lint_infos=() _lint_indices=()
+        while IFS= read -r -d "" app_path; do
+            idx=${#_apps[@]}
+            _apps+=("$app_path")
+            info="$app_path/Contents/Info.plist"
+            if [[ ! -f "$info" ]]; then
+                _states+=("missing")
+            elif [[ ! -r "$info" ]]; then
+                _states+=("unreadable")
+            else
+                _states+=("pending")
+                _lint_infos+=("$info")
+                _lint_indices+=("$idx")
+            fi
+        done
+
+        _mark_range_mapped() {
+            local s=$1 c=$2
+            local -a sub=()
+            local k
+            for ((k = s; k < s + c; k++)); do sub+=("${_lint_infos[$k]}"); done
+            if /usr/bin/plutil -lint "${sub[@]}" > /dev/null 2>&1; then
+                for ((k = s; k < s + c; k++)); do _states[${_lint_indices[$k]}]=ready; done
+                return 0
+            fi
+            if ((c > 1)); then
+                local h=$((c / 2))
+                _mark_range_mapped "$s" "$h"
+                _mark_range_mapped "$((s + h))" "$((c - h))"
+                return 0
+            fi
+            _states[${_lint_indices[$s]}]=invalid
+        }
+
+        total_lint=${#_lint_infos[@]}
+        for ((pos = 0; pos < total_lint; pos += 32)); do
+            chunk=$((total_lint - pos))
+            ((chunk <= 32)) || chunk=32
+            # Map dense lint slice results back onto original app indices.
+            _mark_range_mapped "$pos" "$chunk"
+        done
+
+        _ready_infos=() _ready_slots=()
+        for ((idx = 0; idx < ${#_apps[@]}; idx++)); do
+            if [[ "${_states[$idx]}" == "ready" ]]; then
+                _ready_infos+=("${_apps[$idx]}/Contents/Info.plist")
+                _ready_slots+=("$idx")
+            fi
+        done
+
+        _disp=() _bname=() _exec=()
+        nready=${#_ready_infos[@]}
+        for ((idx = 0; idx < nready; idx++)); do
+            _disp+=("")
+            _bname+=("")
+            _exec+=("")
+        done
+        for ((pos = 0; pos < nready; pos += 32)); do
+            chunk=$((nready - pos))
+            ((chunk <= 32)) || chunk=32
+            _batch_extract_key CFBundleDisplayName _disp "$pos" "$chunk"
+            _batch_extract_key CFBundleName _bname "$pos" "$chunk"
+            _batch_extract_key CFBundleExecutable _exec "$pos" "$chunk"
+        done
+
+        _ready_rev=()
+        for ((r = 0; r < nready; r++)); do
+            _ready_rev[${_ready_slots[$r]}]=$r
+        done
+        for ((idx = 0; idx < ${#_apps[@]}; idx++)); do
+            st="${_states[$idx]}"
+            dn="" bn="" ex=""
+            if [[ "$st" == "ready" ]]; then
+                ri="${_ready_rev[$idx]}"
+                dn="${_disp[$ri]}"
+                bn="${_bname[$ri]}"
+                ex="${_exec[$ri]}"
+            fi
+            printf "%s\0%s\0%s\0%s\0%s\0" "${_apps[$idx]}" "$st" "$dn" "$bn" "$ex"
         done
     ' < "$app_scan_file" > "$metadata_file" 2> /dev/null || metadata_rc=$?
     if [[ $metadata_rc -ne 0 ]]; then
@@ -1991,11 +2098,21 @@ _login_item_app_exists() {
             return "$sudo_ready_rc"
         elif [[ $sudo_ready_rc -eq 0 ]]; then
             local btm_output=""
-            probe_timeout=$(_mole_timeout_with_deadline \
-                "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return $?
-            probe_rc=0
-            btm_output=$(run_with_timeout "$probe_timeout" \
-                sudo -n sfltool dumpbtm 2> /dev/null) || probe_rc=$?
+            if [[ "${_MOLE_LOGIN_ITEM_BTM_READY:-0}" == "1" ]]; then
+                probe_rc="${_MOLE_LOGIN_ITEM_BTM_RC:-0}"
+                btm_output="${_MOLE_LOGIN_ITEM_BTM_OUT:-}"
+            else
+                probe_timeout=$(_mole_timeout_with_deadline \
+                    "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return $?
+                probe_rc=0
+                btm_output=$(run_with_timeout "$probe_timeout" \
+                    sudo -n sfltool dumpbtm 2> /dev/null) || probe_rc=$?
+                if ! mole_rc_timeout_or_signal "$probe_rc"; then
+                    _MOLE_LOGIN_ITEM_BTM_READY=1
+                    _MOLE_LOGIN_ITEM_BTM_RC="$probe_rc"
+                    _MOLE_LOGIN_ITEM_BTM_OUT="$btm_output"
+                fi
+            fi
             if mole_rc_timeout_or_signal "$probe_rc"; then
                 return "$probe_rc"
             elif [[ $probe_rc -ne 0 ]]; then
@@ -2111,6 +2228,7 @@ opt_login_items_audit() {
         fi
     fi
 
+    local _MOLE_LOGIN_ITEM_BTM_READY=0 _MOLE_LOGIN_ITEM_BTM_RC=0 _MOLE_LOGIN_ITEM_BTM_OUT=""
     local broken=0
     local checked=0
     local audit_status=0
