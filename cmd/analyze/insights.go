@@ -106,8 +106,11 @@ func measureInsightSizeWithPublication(ctx context.Context, path string, publica
 }
 
 func isOldDownloadsOverviewPath(path string) bool {
+	if path == "" {
+		return false
+	}
 	home := os.Getenv("HOME")
-	return home != "" && path == filepath.Join(home, "Downloads")
+	return home != "" && filepath.Clean(path) == filepath.Join(filepath.Clean(home), "Downloads")
 }
 
 // measureOldDownloads calculates total size of files in a directory

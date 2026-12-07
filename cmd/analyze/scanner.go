@@ -459,7 +459,7 @@ scanChildren:
 					}
 					result := scanResult{}
 					if cachePolicy == scanCacheReuse {
-						if cached, state, err := loadStoredOverviewMeasurement(path); err == nil && cached > 0 {
+						if cached, state, err := loadUnfilteredOverviewMeasurement(path); err == nil && cached > 0 {
 							result.TotalSize = cached
 							result.State = state
 						}
@@ -990,8 +990,11 @@ func measureOverviewSizeWithPublication(ctx context.Context, path string, public
 	// Determine if we should exclude ~/Library (when scanning Home)
 	home := os.Getenv("HOME")
 	excludePath := ""
-	if home != "" && path == home {
-		excludePath = filepath.Join(home, "Library")
+	if home != "" {
+		cleanHome := filepath.Clean(home)
+		if path == cleanHome {
+			excludePath = filepath.Join(cleanHome, "Library")
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, overviewDuTimeout)
@@ -1002,7 +1005,8 @@ func measureOverviewSizeWithPublication(ctx context.Context, path string, public
 		size, err = getDirectoryLogicalSizeWithExclude(ctx, path, excludePath, ignoreNames)
 	}
 	if overviewMeasurementStorable(size, err) {
-		store := func() error { return storeOverviewMeasurement(path, size, err != nil) }
+		filtered := excludePath != "" || len(ignoreNames) > 0
+		store := func() error { return storeOverviewSnapshot(path, size, err != nil, filtered) }
 		if publication != nil {
 			if storeErr := publication.commit(store); errors.Is(storeErr, context.Canceled) || errors.Is(storeErr, context.DeadlineExceeded) {
 				return 0, storeErr
@@ -1222,6 +1226,31 @@ func overviewIgnoreNamesForPath(path string) []string {
 		}
 	}
 	return ignoreNames
+}
+
+// overviewMeasurementExcludesSubtrees reports whether an overview measurement
+// of path omits subtrees that a full directory browse counts (Home excludes
+// ~/Library; any directory containing overviewDuIgnoreNames excludes them, and
+// unreadable directories fail closed). Full-browse scanners must not reuse an
+// overview snapshot when this returns true.
+func overviewMeasurementExcludesSubtrees(path string) bool {
+	if path == "" {
+		return false
+	}
+	cleanPath := filepath.Clean(path)
+	if home := os.Getenv("HOME"); home != "" && cleanPath == filepath.Clean(home) {
+		return true
+	}
+	entries, err := os.ReadDir(cleanPath)
+	if err != nil {
+		return true
+	}
+	for _, entry := range entries {
+		if overviewDuIgnoreNames[entry.Name()] && entry.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func getDirectorySizeFromDuSkippingImmediateChild(ctx context.Context, path string, excludePath string, runDuSize func(...string) (int64, error)) (int64, error) {
