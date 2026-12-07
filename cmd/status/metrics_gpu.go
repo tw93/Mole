@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -165,6 +166,10 @@ func (c *Collector) getMacGPUUsage(now time.Time) float64 {
 
 // getMacGPUUsage reads GPU active residency from powermetrics.
 func getMacGPUUsage() float64 {
+	// powermetrics requires root privileges; avoid spawning a doomed subprocess.
+	if os.Geteuid() != 0 {
+		return -1
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), powermetricsTimeout)
 	defer cancel()
 
