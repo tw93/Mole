@@ -826,6 +826,104 @@ SCRIPT
 	cmp -s "$pam_local" "$pam_local.before" || { cat "$pam_local"; return 1; }
 }
 
+@test "disable_touchid strips a single-line legacy sudo file under noclobber" {
+	pam_file="$HOME/pam_legacy_lone_noclobber"
+	printf 'auth       sufficient     pam_tid.so\n' >"$pam_file"
+
+	fake_bin="$HOME/fake-bin-legacy-lone"
+	create_fake_utils "$fake_bin"
+
+	run env PATH="$fake_bin:$PATH" MOLE_TEST_MODE=1 SHELLOPTS=noclobber \
+		MOLE_PAM_SUDO_FILE="$pam_file" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$HOME/missing_sudo_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" disable
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"Touch ID disabled"* ]] || { echo "$output"; return 1; }
+	[ -f "$pam_file" ] && [ ! -s "$pam_file" ] || { cat "$pam_file"; return 1; }
+}
+
+@test "disable_touchid strips legacy sudo alongside sudo_local under noclobber" {
+	pam_file="$HOME/pam_both_noclobber"
+	pam_local="$HOME/sudo_local_both_noclobber"
+	cat >"$pam_file" <<'EOF'
+auth       include        sudo_local
+auth       sufficient     pam_tid.so
+EOF
+	printf 'auth       sufficient     pam_tid.so\n' >"$pam_local"
+
+	fake_bin="$HOME/fake-bin-both-noclobber"
+	create_fake_utils "$fake_bin"
+
+	run env PATH="$fake_bin:$PATH" MOLE_TEST_MODE=1 SHELLOPTS=noclobber \
+		MOLE_PAM_SUDO_FILE="$pam_file" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$pam_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" disable
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	grep -Fxq 'auth       include        sudo_local' "$pam_file" || { cat "$pam_file"; return 1; }
+	run grep "pam_tid.so" "$pam_file"
+	[ "$status" -ne 0 ]
+}
+
+@test "enable_touchid inserts and migrates legacy sudo rules under noclobber" {
+	pam_legacy="$HOME/pam_enable_legacy_noclobber"
+	cat >"$pam_legacy" <<'EOF'
+# sudo: auth account password session
+auth       sufficient     pam_opendirectory.so
+EOF
+	fake_bin="$HOME/fake-bin-enable-noclobber"
+	create_fake_utils "$fake_bin"
+
+	run env PATH="$fake_bin:$PATH" MOLE_TEST_MODE=1 SHELLOPTS=noclobber \
+		MOLE_PAM_SUDO_FILE="$pam_legacy" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$HOME/missing_sudo_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" enable
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	grep -q "pam_tid.so" "$pam_legacy" || { cat "$pam_legacy"; return 1; }
+
+	pam_migrate="$HOME/pam_migrate_noclobber"
+	pam_local="$HOME/sudo_local_migrate_noclobber"
+	cat >"$pam_migrate" <<'EOF'
+auth       include        sudo_local
+auth       sufficient     pam_tid.so
+EOF
+	printf '# sudo_local: local customizations for sudo\n' >"$pam_local"
+
+	run env PATH="$fake_bin:$PATH" MOLE_TEST_MODE=1 SHELLOPTS=noclobber \
+		MOLE_PAM_SUDO_FILE="$pam_migrate" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$pam_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" enable
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	grep -q "pam_tid.so" "$pam_local" || { cat "$pam_local"; return 1; }
+	run grep "pam_tid.so" "$pam_migrate"
+	[ "$status" -ne 0 ]
+}
+
+@test "disable_touchid leaves legacy sudo unchanged when temp write fails" {
+	pam_file="$HOME/pam_legacy_unwritable_temp"
+	cat >"$pam_file" <<'EOF'
+auth       sufficient     pam_tid.so
+auth       sufficient     pam_opendirectory.so
+EOF
+	cp "$pam_file" "$pam_file.before"
+
+	fake_bin="$HOME/fake-bin-legacy-unwritable"
+	create_fake_utils "$fake_bin"
+	cat >"$fake_bin/mktemp" <<'SCRIPT'
+#!/usr/bin/env bash
+path=$(/usr/bin/mktemp "$@") || exit
+[[ -f "$path" ]] && chmod 400 "$path"
+printf '%s\n' "$path"
+SCRIPT
+	chmod +x "$fake_bin/mktemp"
+
+	run env PATH="$fake_bin:$PATH" MOLE_TEST_MODE=1 \
+		MOLE_PAM_SUDO_FILE="$pam_file" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$HOME/missing_sudo_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" disable
+	[ "$status" -ne 0 ] || { echo "$output"; return 1; }
+	cmp -s "$pam_file" "$pam_file.before" || { cat "$pam_file"; return 1; }
+}
+
 @test "touchid enable and disable each leave an operations.log row" {
 	pam_file="$HOME/pam_logged"
 	cat >"$pam_file" <<'EOF'
