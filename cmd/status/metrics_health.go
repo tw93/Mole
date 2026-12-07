@@ -165,16 +165,30 @@ func calculateHealthScore(cpu CPUStatus, mem MemoryStatus, disks []DiskStatus, d
 	score -= ioPenalty
 
 	// Battery health penalty (only when battery present).
-	if len(batteries) > 0 {
-		b := batteries[0]
-		_, sev := batteryHealthLabel(b.CycleCount, b.Capacity)
-		switch sev {
-		case "danger":
-			score -= 5
-			issues = append(issues, "Battery Service Soon")
-		case "warn":
-			score -= 2
+	// A service condition reported by macOS outranks capacity/cycles,
+	// matching renderBatteryCard and statusDiagnosisLine.
+	batterySev := ""
+	for _, b := range batteries {
+		var sev string
+		if batteryReportsService(b.Health) {
+			sev = "danger"
+		} else {
+			_, sev = batteryHealthLabel(b.CycleCount, b.Capacity)
 		}
+		if sev == "danger" {
+			batterySev = "danger"
+			break
+		}
+		if sev == "warn" {
+			batterySev = "warn"
+		}
+	}
+	switch batterySev {
+	case "danger":
+		score -= 5
+		issues = append(issues, "Battery Service Soon")
+	case "warn":
+		score -= 2
 	}
 
 	// Uptime penalty (long uptime without restart).
