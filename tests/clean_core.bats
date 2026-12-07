@@ -2719,7 +2719,7 @@ SCRIPT
     touch "$caches/com.example.refused/blob"
     chmod 555 "$caches" "$logs"
 
-    run env HOME="$HOME" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh"
+    run env HOME="$HOME" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
     chmod 755 "$caches" "$logs"
 
     [ "$status" -eq 1 ]
@@ -2735,7 +2735,7 @@ SCRIPT
     mkdir -p "$caches" "$logs"
     chmod 555 "$caches"
 
-    run env HOME="$HOME" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh"
+    run env HOME="$HOME" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
     chmod 755 "$caches"
 
     [ "$status" -eq 0 ]
@@ -2766,7 +2766,7 @@ SH
     local bin_dir
     bin_dir=$(_failing_write_check_tool mktemp "No space left on device")
 
-    run env HOME="$HOME" PATH="$bin_dir:$PATH" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh"
+    run env HOME="$HOME" PATH="$bin_dir:$PATH" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
 
     [ "$status" -eq 0 ]
     [[ "$output" != *"was refused"* ]] || return 1
@@ -2776,7 +2776,7 @@ SH
     local bin_dir
     bin_dir=$(_failing_write_check_tool rmdir "No space left on device")
 
-    run env HOME="$HOME" PATH="$bin_dir:$PATH" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh"
+    run env HOME="$HOME" PATH="$bin_dir:$PATH" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
     find "$HOME/Library" -maxdepth 2 -name '.mole-write-check.*' -exec /bin/rmdir {} +
 
     [ "$status" -eq 0 ]
@@ -2787,7 +2787,7 @@ SH
     local bin_dir
     bin_dir=$(_failing_write_check_tool rmdir "Operation not permitted")
 
-    run env HOME="$HOME" PATH="$bin_dir:$PATH" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh"
+    run env HOME="$HOME" PATH="$bin_dir:$PATH" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
     find "$HOME/Library" -maxdepth 2 -name '.mole-write-check.*' -exec /bin/rmdir {} +
 
     [ "$status" -eq 1 ]
@@ -2795,7 +2795,7 @@ SH
 }
 
 @test "the write check ignores stderr noise from a healthy mktemp and refusal words in a path" {
-    run env HOME="$HOME" MallocStackLogging=1 MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh"
+    run env HOME="$HOME" MallocStackLogging=1 MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
     [ "$status" -eq 0 ]
     [[ "$output" != *"was refused"* ]] || return 1
 
