@@ -6118,3 +6118,26 @@ EOF
     [[ "$output" == *"FINAL_SOCK=1"* ]] || { echo "$output"; return 1; }
     rm -rf "$sock_home"
 }
+
+@test "_large_prefetch_queue_rows schedules pnpm stores first and queues stale JetBrains dirs" {
+    local order_home="$HOME/large-prefetch-order"
+    rm -rf "$order_home"
+    mkdir -p "$order_home/Library/pnpm/store" \
+        "$order_home/Library/Mail" \
+        "$order_home/.m2/repository" \
+        "$order_home/Library/Application Support/JetBrains/PyCharm2024.3" \
+        "$order_home/Library/Application Support/JetBrains/PyCharm2025.2"
+
+    run env HOME="$order_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+_large_prefetch_queue_rows
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local first_line=""
+    first_line=$(printf '%s\n' "$output" | head -n 1)
+    [[ "$first_line" == "$order_home/Library/pnpm/store" ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"$order_home/Library/Application Support/JetBrains/PyCharm2024.3"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"$order_home/Library/Application Support/JetBrains/PyCharm2025.2"* ]] || { echo "$output"; return 1; }
+}
