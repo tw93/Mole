@@ -2560,6 +2560,11 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
+# Row colors are under test, not activity: the real probes read the whole
+# host's lsof and process table, where any process touching the fresh fixture
+# files reads as "in use" and drops a row.
+purge_artifact_in_use() { return 1; }
+purge_node_project_running() { return 1; }
 for project in colors-gb colors-mb colors-kb; do
     artifact="$HOME/www/$project/node_modules"
     mkdir -p "$artifact"
