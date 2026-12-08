@@ -2183,3 +2183,229 @@ EOF
 	[[ "$output" == *"NEW_TAG_COUNTS=2,2"* ]] || return 1
 	[[ "$output" == *"TAMPER_REJECTED=yes"* ]] || return 1
 }
+
+@test "install_files chmods only Mole-installed bin scripts in a shared config dir" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+mole_source_installer
+SOURCE_DIR="$HOME/source"
+INSTALL_DIR="$HOME/install"
+CONFIG_DIR="$HOME/shared-local"
+EXTERNAL_DIR="$HOME/external"
+mkdir -p "$SOURCE_DIR/bin" "$CONFIG_DIR/bin" "$CONFIG_DIR/lib" "$INSTALL_DIR" "$EXTERNAL_DIR"
+printf '%s\n' '#!/bin/bash' 'SCRIPT_DIR="old"' > "$SOURCE_DIR/mole"
+printf '%s\n' '#!/bin/bash' 'echo clean' > "$SOURCE_DIR/bin/clean.sh"
+printf '%s\n' '#!/bin/bash' 'echo status' > "$SOURCE_DIR/bin/status.sh"
+chmod 644 "$SOURCE_DIR/bin/clean.sh" "$SOURCE_DIR/bin/status.sh"
+
+printf 'unrelated config\n' > "$CONFIG_DIR/bin/unrelated.conf"
+chmod 644 "$CONFIG_DIR/bin/unrelated.conf"
+printf 'private key\n' > "$CONFIG_DIR/bin/private.key"
+chmod 600 "$CONFIG_DIR/bin/private.key"
+
+printf 'external secret\n' > "$EXTERNAL_DIR/secret.dat"
+chmod 600 "$EXTERNAL_DIR/secret.dat"
+ln -s "$EXTERNAL_DIR/secret.dat" "$CONFIG_DIR/bin/external-link"
+
+resolve_source_dir() { :; }
+needs_sudo() { return 1; }
+maybe_sudo() { "$@"; }
+download_binary() { return 0; }
+
+install_files
+
+[[ -x "$CONFIG_DIR/bin/clean.sh" ]] || { echo "clean.sh not executable"; exit 1; }
+[[ -x "$CONFIG_DIR/bin/status.sh" ]] || { echo "status.sh not executable"; exit 1; }
+[[ "$(/usr/bin/stat -f %Lp "$CONFIG_DIR/bin/unrelated.conf")" == "644" ]] || {
+	echo "unrelated.conf mode changed: $(/usr/bin/stat -f %Lp "$CONFIG_DIR/bin/unrelated.conf")"
+	exit 1
+}
+[[ "$(/usr/bin/stat -f %Lp "$CONFIG_DIR/bin/private.key")" == "600" ]] || {
+	echo "private.key mode changed: $(/usr/bin/stat -f %Lp "$CONFIG_DIR/bin/private.key")"
+	exit 1
+}
+[[ "$(/usr/bin/stat -f %Lp "$EXTERNAL_DIR/secret.dat")" == "600" ]] || {
+	echo "external symlink target mode changed: $(/usr/bin/stat -f %Lp "$EXTERNAL_DIR/secret.dat")"
+	exit 1
+}
+EOF
+	[ "$status" -eq 0 ] || {
+		echo "$output"
+		return 1
+	}
+}
+
+@test "install_files does not follow a pre-existing symlink at a Mole bin target" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -uo pipefail
+mole_source_installer
+SOURCE_DIR="$HOME/source"
+INSTALL_DIR="$HOME/install"
+CONFIG_DIR="$HOME/shared-local"
+EXTERNAL_DIR="$HOME/external"
+mkdir -p "$SOURCE_DIR/bin" "$CONFIG_DIR/bin" "$CONFIG_DIR/lib" "$INSTALL_DIR" "$EXTERNAL_DIR"
+printf '%s\n' '#!/bin/bash' 'SCRIPT_DIR="old"' > "$SOURCE_DIR/mole"
+printf '%s\n' '#!/bin/bash' 'echo new-clean' > "$SOURCE_DIR/bin/clean.sh"
+chmod 644 "$SOURCE_DIR/bin/clean.sh"
+
+printf 'keep-secret\n' > "$EXTERNAL_DIR/target.dat"
+chmod 600 "$EXTERNAL_DIR/target.dat"
+ln -s "$EXTERNAL_DIR/target.dat" "$CONFIG_DIR/bin/clean.sh"
+
+resolve_source_dir() { :; }
+needs_sudo() { return 1; }
+maybe_sudo() { "$@"; }
+download_binary() { return 0; }
+
+rc=0
+install_files > /dev/null 2>&1 || rc=$?
+[[ "$rc" -ne 0 ]] || { echo "expected failure on pre-existing symlink"; exit 1; }
+[[ "$(cat "$EXTERNAL_DIR/target.dat")" == "keep-secret" ]] || { echo "external target overwritten"; exit 1; }
+[[ "$(/usr/bin/stat -f %Lp "$EXTERNAL_DIR/target.dat")" == "600" ]] || {
+	echo "external target mode changed: $(/usr/bin/stat -f %Lp "$EXTERNAL_DIR/target.dat")"
+	exit 1
+}
+EOF
+	[ "$status" -eq 0 ] || {
+		echo "$output"
+		return 1
+	}
+}
+
+@test "install_files refuses symlinked CONFIG_DIR/install.sh without touching its target" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -uo pipefail
+mole_source_installer
+SOURCE_DIR="$HOME/source"
+INSTALL_DIR="$HOME/install"
+CONFIG_DIR="$HOME/shared-local"
+EXTERNAL_DIR="$HOME/external"
+mkdir -p "$SOURCE_DIR/bin" "$CONFIG_DIR/bin" "$CONFIG_DIR/lib" "$INSTALL_DIR" "$EXTERNAL_DIR"
+printf '%s\n' '#!/bin/bash' 'SCRIPT_DIR="old"' > "$SOURCE_DIR/mole"
+printf '%s\n' '#!/bin/bash' 'echo new-installer' > "$SOURCE_DIR/install.sh"
+printf '%s\n' '#!/bin/bash' 'echo clean' > "$SOURCE_DIR/bin/clean.sh"
+
+printf 'external-install-secret\n' > "$EXTERNAL_DIR/install-target.dat"
+chmod 600 "$EXTERNAL_DIR/install-target.dat"
+ln -s "$EXTERNAL_DIR/install-target.dat" "$CONFIG_DIR/install.sh"
+
+resolve_source_dir() { :; }
+needs_sudo() { return 1; }
+maybe_sudo() { "$@"; }
+download_binary() { return 0; }
+
+rc=0
+install_files > /dev/null 2>&1 || rc=$?
+[[ "$rc" -ne 0 ]] || { echo "expected failure on symlinked CONFIG_DIR/install.sh"; exit 1; }
+[[ "$(cat "$EXTERNAL_DIR/install-target.dat")" == "external-install-secret" ]] || {
+	echo "external install.sh target overwritten"
+	exit 1
+}
+[[ "$(/usr/bin/stat -f %Lp "$EXTERNAL_DIR/install-target.dat")" == "600" ]] || {
+	echo "external install.sh target mode changed: $(/usr/bin/stat -f %Lp "$EXTERNAL_DIR/install-target.dat")"
+	exit 1
+}
+[[ ! -e "$INSTALL_DIR/mole" ]] || { echo "launcher was written despite symlink refusal"; exit 1; }
+EOF
+	[ "$status" -eq 0 ] || {
+		echo "$output"
+		return 1
+	}
+}
+
+@test "installer refuses symlinked CONFIG_DIR/bin without modifying the external directory" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -uo pipefail
+mole_source_installer
+SOURCE_DIR="$HOME/source"
+INSTALL_DIR="$HOME/missing-install-dir"
+CONFIG_DIR="$HOME/shared-local"
+EXTERNAL_BIN="$HOME/external-bin"
+mkdir -p "$SOURCE_DIR/bin" "$CONFIG_DIR/lib" "$EXTERNAL_BIN"
+printf '%s\n' '#!/bin/bash' 'SCRIPT_DIR="old"' > "$SOURCE_DIR/mole"
+printf '%s\n' '#!/bin/bash' 'echo clean' > "$SOURCE_DIR/bin/clean.sh"
+chmod 644 "$SOURCE_DIR/bin/clean.sh"
+
+printf 'unrelated-secret\n' > "$EXTERNAL_BIN/keep.key"
+chmod 600 "$EXTERNAL_BIN/keep.key"
+ln -s "$EXTERNAL_BIN" "$CONFIG_DIR/bin"
+
+resolve_source_dir() { :; }
+needs_sudo() { return 1; }
+maybe_sudo() { "$@"; }
+download_binary() { return 0; }
+
+create_rc=0
+(create_directories > /dev/null 2>&1) || create_rc=$?
+[[ "$create_rc" -ne 0 ]] || { echo "create_directories accepted symlinked CONFIG_DIR/bin"; exit 1; }
+[[ ! -e "$INSTALL_DIR" ]] || { echo "create_directories created INSTALL_DIR before symlink refusal"; exit 1; }
+
+mkdir -p "$INSTALL_DIR"
+install_rc=0
+install_files > /dev/null 2>&1 || install_rc=$?
+[[ "$install_rc" -ne 0 ]] || { echo "install_files accepted symlinked CONFIG_DIR/bin"; exit 1; }
+
+[[ ! -e "$EXTERNAL_BIN/clean.sh" ]] || { echo "clean.sh copied into external directory"; exit 1; }
+[[ "$(cat "$EXTERNAL_BIN/keep.key")" == "unrelated-secret" ]] || { echo "external file changed"; exit 1; }
+[[ "$(/usr/bin/stat -f %Lp "$EXTERNAL_BIN/keep.key")" == "600" ]] || {
+	echo "external file mode changed: $(/usr/bin/stat -f %Lp "$EXTERNAL_BIN/keep.key")"
+	exit 1
+}
+EOF
+	[ "$status" -eq 0 ] || {
+		echo "$output"
+		return 1
+	}
+}
+
+@test "install_files refuses a directory colliding with CONFIG_DIR/install.sh without modifying launcher" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -uo pipefail
+mole_source_installer
+SOURCE_DIR="$HOME/source"
+INSTALL_DIR="$HOME/install"
+CONFIG_DIR="$HOME/shared-local"
+mkdir -p "$SOURCE_DIR/bin" "$CONFIG_DIR/bin" "$CONFIG_DIR/lib" "$CONFIG_DIR/install.sh" "$INSTALL_DIR"
+printf '%s\n' '#!/bin/bash' 'SCRIPT_DIR="old"' 'new launcher' > "$SOURCE_DIR/mole"
+printf '%s\n' '#!/bin/bash' 'echo new-installer' > "$SOURCE_DIR/install.sh"
+printf '%s\n' '#!/bin/bash' 'SCRIPT_DIR=/pinned/old' 'old launcher' > "$INSTALL_DIR/mole"
+
+resolve_source_dir() { :; }
+needs_sudo() { return 1; }
+maybe_sudo() { "$@"; }
+download_binary() { return 0; }
+
+rc=0
+install_files > /dev/null 2>&1 || rc=$?
+[[ "$rc" -ne 0 ]] || { echo "expected failure on directory colliding with CONFIG_DIR/install.sh"; exit 1; }
+grep -qx 'old launcher' "$INSTALL_DIR/mole" || { echo "launcher was modified despite directory collision"; exit 1; }
+[[ ! -e "$CONFIG_DIR/install.sh/install.sh" ]] || { echo "install.sh copied inside colliding directory"; exit 1; }
+EOF
+	[ "$status" -eq 0 ] || {
+		echo "$output"
+		return 1
+	}
+}
+
+@test "install_files tolerates empty source bin and lib dirs under nullglob and set -u" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+shopt -s nullglob
+mole_source_installer
+SOURCE_DIR="$HOME/source"
+INSTALL_DIR="$HOME/install"
+CONFIG_DIR="$HOME/config"
+mkdir -p "$SOURCE_DIR/bin" "$SOURCE_DIR/lib" "$CONFIG_DIR/bin" "$CONFIG_DIR/lib" "$INSTALL_DIR"
+printf '%s\n' '#!/bin/bash' 'SCRIPT_DIR="old"' > "$SOURCE_DIR/mole"
+resolve_source_dir() { :; }
+needs_sudo() { return 1; }
+maybe_sudo() { "$@"; }
+download_binary() { return 0; }
+install_files
+[[ -x "$INSTALL_DIR/mole" ]] || exit 1
+EOF
+	[ "$status" -eq 0 ] || {
+		echo "$output"
+		return 1
+	}
+}
