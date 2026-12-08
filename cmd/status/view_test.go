@@ -608,7 +608,7 @@ func TestDesktopPowerCardShowsSystemWatts(t *testing.T) {
 	}
 }
 
-func TestRenderBatteryCardShowsAdapterInputOnly(t *testing.T) {
+func TestRenderBatteryCardFoldsAdapterWattsIntoStatus(t *testing.T) {
 	card := renderBatteryCard([]BatteryStatus{{
 		Percent:    80,
 		Status:     "AC",
@@ -625,20 +625,20 @@ func TestRenderBatteryCardShowsAdapterInputOnly(t *testing.T) {
 	}
 	got := strings.Join(joined, "\n")
 
-	if len(card.lines) != 4 {
-		t.Fatalf("expected compact 4-line power card, got %d lines:\n%s", len(card.lines), got)
+	// On AC the card keeps the three rows it has on battery, so it lines up
+	// with the Disk card beside it; the always-full Input bar carried only
+	// the adapter's wattage, which now sits after the power source.
+	if len(card.lines) != 3 {
+		t.Fatalf("expected 3-line power card on AC, got %d lines:\n%s", len(card.lines), got)
 	}
-	if !strings.Contains(got, "Input") || !strings.Contains(got, "94W max") {
-		t.Fatalf("expected input line with adapter max watts, got:\n%s", got)
+	if strings.Contains(got, "Input") || strings.Contains(got, "W max") {
+		t.Fatalf("expected no Input row, got:\n%s", got)
 	}
 	if strings.Contains(got, "Draw") || strings.Contains(got, "Charge") {
 		t.Fatalf("expected no live draw or charge watt row, got:\n%s", got)
 	}
-	if strings.Contains(got, "94W adapter") {
-		t.Fatalf("expected adapter watts only on the Input line, got:\n%s", got)
-	}
-	if !strings.Contains(got, "AC · Healthy · 4 cycles · 30.7°C") {
-		t.Fatalf("expected compact AC health summary, got:\n%s", got)
+	if !strings.Contains(got, "AC 94W · Healthy · 4 cycles · 30.7°C") {
+		t.Fatalf("expected adapter watts after AC in the summary, got:\n%s", got)
 	}
 	if strings.Contains(got, "Battery 30.7°C") {
 		t.Fatalf("expected compact temperature without Battery prefix, got:\n%s", got)
@@ -648,6 +648,39 @@ func TestRenderBatteryCardShowsAdapterInputOnly(t *testing.T) {
 	}
 	if strings.Contains(got, "⚡") {
 		t.Fatalf("expected no charging glyph, got:\n%s", got)
+	}
+
+	onBattery := renderBatteryCard([]BatteryStatus{{
+		Percent: 80, Status: "Discharging", Capacity: 100, CycleCount: 4,
+	}}, ThermalStatus{AdapterPower: 94}, true)
+	if summary := stripANSI(onBattery.lines[len(onBattery.lines)-1]); strings.Contains(summary, "94W") {
+		t.Fatalf("expected no adapter watts on battery, got %q", summary)
+	}
+}
+
+// The Disk row is label, bar and "used, free" text. A card narrower than the
+// full row (two columns on an 81 to 93 column terminal) shortens the bar, never
+// the text, so the free figure stays readable; a wide card keeps the 16-cell bar.
+func TestDiskCardShortensBarBeforeText(t *testing.T) {
+	disk := DiskStatus{Mount: "/", Total: 926 << 30, Used: 627 << 30, Purgeable: 96 << 30, UsedPercent: 67.7, Fstype: "apfs"}
+	wide := stripANSI(renderDiskCard([]DiskStatus{disk}, DiskIOStatus{}, 0, false, 80).lines[0])
+	if !strings.Contains(wide, strings.Repeat("█", 10)+strings.Repeat("░", 6)) {
+		t.Fatalf("wide card should keep the 16-cell bar, got %q", wide)
+	}
+	for _, width := range []int{38, 40, 43} {
+		card := renderDiskCard([]DiskStatus{disk}, DiskIOStatus{}, 0, false, width)
+		for row := range strings.SplitSeq(stripANSI(renderCard(card, width)), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(row), "INTR") && !strings.HasSuffix(strings.TrimRight(row, " "), "203G free") {
+				t.Fatalf("width %d: disk row lost its free text: %q", width, row)
+			}
+		}
+	}
+
+	external := DiskStatus{Mount: "/Volumes/Backup", Total: 2000 << 30, Used: 1500 << 30, UsedPercent: 75, External: true}
+	card := renderDiskCard([]DiskStatus{disk, external}, DiskIOStatus{}, 0, false, 40)
+	barCells := func(line string) int { return strings.Count(line, "█") + strings.Count(line, "░") }
+	if a, b := barCells(stripANSI(card.lines[0])), barCells(stripANSI(card.lines[1])); a != b {
+		t.Fatalf("disk rows should share one bar width so their text lines up, got %d and %d", a, b)
 	}
 }
 
@@ -840,7 +873,7 @@ func TestRenderDiskCardAddsMetaLineForSingleDisk(t *testing.T) {
 		Used:        263 << 30,
 		Total:       926 << 30,
 		Fstype:      "apfs",
-	}}, DiskIOStatus{ReadRate: 0, WriteRate: 0.1}, 0, false)
+	}}, DiskIOStatus{ReadRate: 0, WriteRate: 0.1}, 0, false, 0)
 
 	if len(card.lines) != 3 {
 		t.Fatalf("renderDiskCard() single disk expected 3 lines, got %d", len(card.lines))
@@ -859,7 +892,7 @@ func TestRenderDiskCardMetaLineShowsPurgeable(t *testing.T) {
 		Total:       926 << 30,
 		Fstype:      "apfs",
 		Purgeable:   141 << 30,
-	}}, DiskIOStatus{}, 0, false)
+	}}, DiskIOStatus{}, 0, false, 0)
 
 	meta := stripANSI(card.lines[1])
 	if meta != "Total  926G · APFS · 141G purgeable" {
@@ -871,7 +904,7 @@ func TestRenderDiskCardDoesNotAddMetaLineForMultipleDisks(t *testing.T) {
 	card := renderDiskCard([]DiskStatus{
 		{UsedPercent: 28.4, Used: 263 << 30, Total: 926 << 30, Fstype: "apfs"},
 		{UsedPercent: 50.0, Used: 500 << 30, Total: 1000 << 30, Fstype: "apfs"},
-	}, DiskIOStatus{}, 0, false)
+	}, DiskIOStatus{}, 0, false, 0)
 
 	if len(card.lines) != 3 {
 		t.Fatalf("renderDiskCard() multiple disks expected 3 lines, got %d", len(card.lines))
@@ -897,7 +930,7 @@ func TestRenderDiskCardOmitsTrashFromMainView(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			card := renderDiskCard([]DiskStatus{disk}, DiskIOStatus{}, tt.trashSize, tt.approx)
+			card := renderDiskCard([]DiskStatus{disk}, DiskIOStatus{}, tt.trashSize, tt.approx, 0)
 			ioLine := ""
 			trashLine := ""
 			for _, line := range card.lines {
@@ -924,7 +957,7 @@ func TestRenderDiskCardUsesGraphicIOLine(t *testing.T) {
 		{UsedPercent: 50.0, Used: 500 << 30, Total: 1000 << 30},
 		{UsedPercent: 95.0, Used: 18 << 30, Total: 18<<30 + 472<<20, External: true},
 		{UsedPercent: 95.0, Used: 16 << 30, Total: 16<<30 + 444<<20, External: true},
-	}, DiskIOStatus{ReadRate: 0, WriteRate: 24.6}, 101<<20, false)
+	}, DiskIOStatus{ReadRate: 0, WriteRate: 24.6}, 101<<20, false, 0)
 
 	if len(card.lines) != 4 {
 		t.Fatalf("renderDiskCard() expected 4 lines without trash, got %d", len(card.lines))
@@ -941,7 +974,7 @@ func TestRenderDiskCardShowsSMARTOnlyWhenFailing(t *testing.T) {
 	healthy := renderDiskCard([]DiskStatus{
 		{UsedPercent: 30, Used: 30 << 30, Total: 100 << 30, SmartStatus: smartStatusVerified},
 		{UsedPercent: 20, Used: 20 << 30, Total: 100 << 30, External: true, SmartStatus: smartStatusUnsupported},
-	}, DiskIOStatus{}, 0, false)
+	}, DiskIOStatus{}, 0, false, 0)
 	for _, line := range healthy.lines {
 		if strings.Contains(stripANSI(line), "SMART") {
 			t.Fatalf("healthy disks should not render a SMART row, got %q", stripANSI(line))
@@ -953,7 +986,7 @@ func TestRenderDiskCardShowsSMARTOnlyWhenFailing(t *testing.T) {
 		Used:        30 << 30,
 		Total:       100 << 30,
 		SmartStatus: smartStatusFailing,
-	}}, DiskIOStatus{}, 0, false)
+	}}, DiskIOStatus{}, 0, false, 0)
 	var smartLine string
 	for _, line := range failing.lines {
 		if strings.Contains(stripANSI(line), "SMART") {
@@ -972,7 +1005,7 @@ func TestRenderDiskCardHighlightsFailingSMARTAndFitsNarrowWidth(t *testing.T) {
 	card := renderDiskCard([]DiskStatus{
 		{UsedPercent: 30, Used: 30 << 30, Total: 100 << 30, SmartStatus: smartStatusFailing},
 		{UsedPercent: 20, Used: 20 << 30, Total: 100 << 30, External: true, SmartStatus: smartStatusUnknown},
-	}, DiskIOStatus{}, 0, false)
+	}, DiskIOStatus{}, 0, false, 0)
 
 	smartLine := card.lines[2]
 	if !strings.Contains(smartLine, dangerStyle.Render("FAIL")) ||

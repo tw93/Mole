@@ -493,23 +493,36 @@ func formatMemoryDetailLine(label string, value string, available uint64, cardWi
 	return fmt.Sprintf("%-6s %s · Avail %s", label, value, humanBytesCompact(available))
 }
 
-func renderDiskCard(disks []DiskStatus, io DiskIOStatus, _ uint64, _ bool) cardData {
+func renderDiskCard(disks []DiskStatus, io DiskIOStatus, _ uint64, _ bool, cardWidth int) cardData {
 	var lines []string
 	if len(disks) == 0 {
 		lines = append(lines, subtleStyle.Render("Collecting..."))
 	} else {
 		internal, external := splitDisks(disks)
+		type diskRow struct {
+			label string
+			disk  DiskStatus
+		}
+		var rows []diskRow
 		addGroup := func(prefix string, list []DiskStatus) {
-			if len(list) == 0 {
-				return
-			}
 			for i, d := range list {
-				label := diskLabel(prefix, i, len(list))
-				lines = append(lines, formatDiskLine(label, d))
+				rows = append(rows, diskRow{diskLabel(prefix, i, len(list)), d})
 			}
 		}
 		addGroup("INTR", internal)
 		addGroup("EXTR", external)
+		// One bar width for every row keeps their text columns aligned. A
+		// narrow card shortens the bar, never the "used, free" text.
+		barWidth := diskBarMaxWidth
+		if cardWidth > 0 {
+			for _, r := range rows {
+				fixed := ansi.StringWidth(fmt.Sprintf("%-6s   %s", r.label, diskUsageText(r.disk)))
+				barWidth = min(barWidth, max(cardWidth-fixed, diskBarMinWidth))
+			}
+		}
+		for _, r := range rows {
+			lines = append(lines, formatDiskLineWidth(r.label, r.disk, barWidth))
+		}
 		if len(lines) == 0 {
 			lines = append(lines, subtleStyle.Render("No disks detected"))
 		} else if len(disks) == 1 {
@@ -541,11 +554,24 @@ func diskLabel(prefix string, index int, total int) string {
 	return fmt.Sprintf("%s%d", prefix, index+1)
 }
 
+const (
+	diskBarMaxWidth = 16
+	diskBarMinWidth = 8
+)
+
 func formatDiskLine(label string, d DiskStatus) string {
+	return formatDiskLineWidth(label, d, diskBarMaxWidth)
+}
+
+func formatDiskLineWidth(label string, d DiskStatus, barWidth int) string {
 	if label == "" {
 		label = "DISK"
 	}
-	bar := progressBar(d.UsedPercent)
+	bar := colorizePercent(d.UsedPercent, plainProgressBarWidth(d.UsedPercent, barWidth))
+	return fmt.Sprintf("%-6s %s  %s", label, bar, diskUsageText(d))
+}
+
+func diskUsageText(d DiskStatus) string {
 	used := humanBytesShort(d.Used)
 	free := uint64(0)
 	if d.Total > d.Used {
@@ -559,7 +585,7 @@ func formatDiskLine(label string, d DiskStatus) string {
 	} else {
 		free = 0
 	}
-	return fmt.Sprintf("%-6s %s  %s used, %s free", label, bar, used, humanBytesShort(free))
+	return fmt.Sprintf("%s used, %s free", used, humanBytesShort(free))
 }
 
 func formatDiskMetaLine(d DiskStatus) string {
@@ -717,7 +743,7 @@ func buildCards(m MetricsSnapshot, width int, cpuCores int, batteryProbed bool) 
 	cards := []cardData{
 		renderCPUCard(m.CPU, m.Thermal, cpuCores),
 		renderMemoryCard(m.Memory, width),
-		renderDiskCard(m.Disks, m.DiskIO, m.TrashSize, m.TrashApprox),
+		renderDiskCard(m.Disks, m.DiskIO, m.TrashSize, m.TrashApprox, width),
 		renderBatteryCard(m.Batteries, m.Thermal, batteryProbed),
 		processCard,
 		renderNetworkCard(m.Network, m.NetworkHistory, m.Proxy, width),
@@ -872,14 +898,6 @@ func renderBatteryCard(batts []BatteryStatus, thermal ThermalStatus, probed bool
 			lines = append(lines, fmt.Sprintf("Health %s  %s", batteryProgressBar(float64(b.Capacity)), capacityText))
 		}
 
-		if thermal.AdapterPower > 0 && isPoweredByAC(statusLower) {
-			lines = append(lines, fmt.Sprintf("%-6s %s  %6s",
-				"Input",
-				okStyle.Render(plainProgressBar(100)),
-				fmt.Sprintf("%.0fW max", thermal.AdapterPower),
-			))
-		}
-
 		statusStyle := subtleStyle
 		if isPoweredByAC(statusLower) {
 			statusStyle = okStyle
@@ -887,6 +905,12 @@ func renderBatteryCard(batts []BatteryStatus, thermal ThermalStatus, probed bool
 			statusStyle = dangerStyle
 		}
 		statusText := formatBatteryStatus(b.Status)
+		// The adapter's rating follows the power source instead of taking a
+		// row of its own, so the card keeps the same three rows on AC and on
+		// battery and lines up with the Disk card beside it.
+		if thermal.AdapterPower > 0 && isPoweredByAC(statusLower) {
+			statusText += fmt.Sprintf(" %.0fW", thermal.AdapterPower)
+		}
 		if b.TimeLeft != "" && b.TimeLeft != "0:00" {
 			statusText += " · " + b.TimeLeft
 		}
@@ -996,7 +1020,10 @@ func progressBar(percent float64) string {
 }
 
 func plainProgressBar(percent float64) string {
-	total := 16
+	return plainProgressBarWidth(percent, 16)
+}
+
+func plainProgressBarWidth(percent float64, total int) string {
 	if percent < 0 {
 		percent = 0
 	}
