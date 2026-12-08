@@ -1287,6 +1287,11 @@ check_requirements() {
 }
 
 create_directories() {
+    if [[ -L "$CONFIG_DIR/bin" || -L "$CONFIG_DIR/lib" ]]; then
+        log_error "Refusing to install into symlinked config subdirectory under $CONFIG_DIR"
+        exit 1
+    fi
+
     if [[ ! -d "$INSTALL_DIR" ]]; then
         maybe_sudo mkdir -p "$INSTALL_DIR"
     fi
@@ -1531,6 +1536,32 @@ install_files() {
         fi
     fi
 
+    # Refuse symlinked destinations before copying anything so cp/chmod cannot
+    # follow a symlink out of $CONFIG_DIR or leave a half-updated install.
+    if [[ -L "$CONFIG_DIR/bin" ]]; then
+        log_error "Refusing to install Mole scripts into symlinked directory: $CONFIG_DIR/bin"
+        return 1
+    fi
+    if [[ -L "$CONFIG_DIR/lib" ]]; then
+        log_error "Refusing to install Mole libraries into symlinked directory: $CONFIG_DIR/lib"
+        return 1
+    fi
+    if [[ "$config_dir_abs" != "$source_dir_abs" ]]; then
+        local config_meta
+        for config_meta in README.md LICENSE install.sh appfiles.json; do
+            if [[ -f "$SOURCE_DIR/$config_meta" ]]; then
+                if [[ -L "$CONFIG_DIR/$config_meta" ]]; then
+                    log_error "Refusing to overwrite symlink in config directory: $CONFIG_DIR/$config_meta"
+                    return 1
+                fi
+                if [[ -d "$CONFIG_DIR/$config_meta" ]]; then
+                    log_error "Refusing to install file over directory in config directory: $CONFIG_DIR/$config_meta"
+                    return 1
+                fi
+            fi
+        done
+    fi
+
     # Copy the modules before the launcher is replaced. A refused copy then
     # returns while the old launcher is still in place and pinned to this
     # config directory, so `mo` keeps working and the retry can run. Copying
@@ -1541,7 +1572,7 @@ install_files() {
         local config_bin_abs="$(cd "$CONFIG_DIR/bin" && pwd)"
         if [[ "$source_bin_abs" != "$config_bin_abs" ]]; then
             local -a bin_files=("$SOURCE_DIR/bin"/*)
-            if [[ -e "${bin_files[0]}" ]]; then
+            if [[ ${#bin_files[@]} -gt 0 && -e "${bin_files[0]}" ]]; then
                 # -f replaces a read-only file in a writable directory; a
                 # directory an earlier sudo install left root-owned still
                 # refuses, and without this check the update reported success
@@ -1550,8 +1581,14 @@ install_files() {
                     report_config_copy_failure "$CONFIG_DIR/bin"
                     return 1
                 fi
-                for file in "$CONFIG_DIR/bin/"*; do
-                    [[ -e "$file" ]] && chmod +x "$file"
+                # Scope +x to Mole's copied files only: a custom --config root
+                # such as ~/.local shares bin/ with other tools and symlinks.
+                local bin_src bin_target
+                for bin_src in "${bin_files[@]}"; do
+                    bin_target="$CONFIG_DIR/bin/${bin_src##*/}"
+                    if [[ -f "$bin_target" && ! -L "$bin_target" ]]; then
+                        chmod +x "$bin_target" || return 1
+                    fi
                 done
             fi
         fi
@@ -1562,7 +1599,7 @@ install_files() {
         local config_lib_abs="$(cd "$CONFIG_DIR/lib" && pwd)"
         if [[ "$source_lib_abs" != "$config_lib_abs" ]]; then
             local -a lib_files=("$SOURCE_DIR/lib"/*)
-            if [[ -e "${lib_files[0]}" ]]; then
+            if [[ ${#lib_files[@]} -gt 0 && -e "${lib_files[0]}" ]]; then
                 if ! cp -Rf "${lib_files[@]}" "$CONFIG_DIR/lib/"; then
                     report_config_copy_failure "$CONFIG_DIR/lib"
                     return 1
@@ -1594,13 +1631,24 @@ install_files() {
     if [[ "$config_dir_abs" != "$source_dir_abs" ]]; then
         for file in README.md LICENSE install.sh appfiles.json; do
             if [[ -f "$SOURCE_DIR/$file" ]]; then
-                cp -f "$SOURCE_DIR/$file" "$CONFIG_DIR/"
+                if [[ -L "$CONFIG_DIR/$file" ]]; then
+                    log_error "Refusing to overwrite symlink in config directory: $CONFIG_DIR/$file"
+                    return 1
+                fi
+                if [[ -d "$CONFIG_DIR/$file" ]]; then
+                    log_error "Refusing to install file over directory in config directory: $CONFIG_DIR/$file"
+                    return 1
+                fi
+                if ! cp -f "$SOURCE_DIR/$file" "$CONFIG_DIR/$file"; then
+                    report_config_copy_failure "$CONFIG_DIR"
+                    return 1
+                fi
             fi
         done
     fi
 
-    if [[ -f "$CONFIG_DIR/install.sh" ]]; then
-        chmod +x "$CONFIG_DIR/install.sh"
+    if [[ -f "$SOURCE_DIR/install.sh" && -f "$CONFIG_DIR/install.sh" && ! -L "$CONFIG_DIR/install.sh" ]]; then
+        chmod +x "$CONFIG_DIR/install.sh" || return 1
     fi
 
     if [[ "$source_dir_abs" != "$install_dir_abs" ]]; then
