@@ -474,14 +474,15 @@ func scanLiveTarget(ctx context.Context, target liveScanTarget, largeFileChan ch
 			}
 		}
 	case liveScanTargetFoldedDirectory:
-		size, shared, err := measureFoldedDirWithLimiter(ctx, target.path, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
+		folded, err := measureFoldedDirWithLimiter(ctx, target.path, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
 		if ctx.Err() != nil {
 			return scanResult{}, ctx.Err()
 		}
 		return scanResult{
-			TotalSize:        size,
-			State:            measurementState(size, err),
-			hasSharedFiles:   shared,
+			TotalSize:        folded.size,
+			TotalFiles:       folded.files,
+			State:            measurementState(folded.size, err),
+			hasSharedFiles:   folded.hasShared,
 			transientFailure: isTransientFailure(err),
 		}, nil
 	}

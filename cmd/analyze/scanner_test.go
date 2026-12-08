@@ -506,7 +506,7 @@ func BenchmarkFoldedDirNativeVsDu(b *testing.B) {
 			limiter := newScanLimiter(12)
 			for i := range 12 {
 				dir := filepath.Join(root, fmt.Sprintf("p%d", i), "node_modules")
-				if _, _, err := measureFoldedDirWithLimiter(context.Background(), dir, limiter, &files, &dirs, &bytes, current); err != nil {
+				if _, err := measureFoldedDirWithLimiter(context.Background(), dir, limiter, &files, &dirs, &bytes, current); err != nil {
 					b.Fatal(err)
 				}
 			}
