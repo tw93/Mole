@@ -469,3 +469,250 @@ EOF
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$BATS_TEST_TMPDIR/scan-output"
     [ "$status" -eq 0 ]
 }
+
+@test "is_installer_zip: escapes Info-ZIP wildcards in basename only across zipinfo and unzip" {
+    if ! require_zip_support; then
+        return 0
+    fi
+
+    local work="$BATS_TEST_TMPDIR/glob-edge"
+    mkdir -p "$work/app_src/MyApp.app" "$work/plain_src" "$work/dir[1]"
+    touch "$work/app_src/MyApp.app/binary" "$work/plain_src/readme.txt"
+
+    # Non-installer archives whose basenames would glob onto installer siblings without escaping.
+    (cd "$work/app_src" && zip -q -r "$work/notes1.zip" MyApp.app)
+    (cd "$work/plain_src" && zip -q -r "$work/notes[1].zip" readme.txt)
+
+    (cd "$work/app_src" && zip -q -r "$work/nega.zip" MyApp.app)
+    (cd "$work/plain_src" && zip -q -r "$work/neg[!x].zip" readme.txt)
+
+    (cd "$work/app_src" && zip -q -r "$work/axb1c\\d1.zip" MyApp.app)
+    (cd "$work/plain_src" && zip -q -r "$work/a*b?c\\d[1].zip" readme.txt)
+
+    (cd "$work/plain_src" && zip -q -r "$work/broken[name.zip" readme.txt)
+    (cd "$work/app_src" && zip -q -r "$work/MyApp[2].zip" MyApp.app)
+
+    # Literal backslash without wildcard trigger must stay untouched for Info-ZIP.
+    (cd "$work/app_src" && zip -q -r "$work/a\\b.zip" MyApp.app)
+    (cd "$work/app_src" && zip -q -r "$work/plainb.zip" MyApp.app)
+    (cd "$work/plain_src" && zip -q -r "$work/plain\\b.zip" readme.txt)
+
+    # Parent directory containing [...] must NOT enable backslash unescaping in basename.
+    (cd "$work/app_src" && zip -q -r "$work/dir[1]/MyApp.zip" MyApp.app)
+    (cd "$work/app_src" && zip -q -r "$work/dir[1]/MyApp[2].zip" MyApp.app)
+    (cd "$work/app_src" && zip -q -r "$work/dir[1]/notes1.zip" MyApp.app)
+    (cd "$work/plain_src" && zip -q -r "$work/dir[1]/notes[1].zip" readme.txt)
+    (cd "$work/app_src" && zip -q -r "$work/dir[1]/foobar.zip" MyApp.app)
+    (cd "$work/plain_src" && zip -q -r "$work/dir[1]/foo\\bar.zip" readme.txt)
+
+    # Leading-hyphen basenames (both inside wildcard parent dirs and bare relative names).
+    (cd "$work/app_src" && zip -q -r "$work/-dash.zip" MyApp.app)
+    (cd "$work/app_src" && zip -q -r "$work/dir[1]/-dashbar.zip" MyApp.app)
+    (cd "$work/plain_src" && zip -q -r "$work/dir[1]/-dash\\bar.zip" readme.txt)
+    (cd "$work/app_src" && zip -q -r "$work/dir[1]/-dash1.zip" MyApp.app)
+    (cd "$work/plain_src" && zip -q -r "$work/dir[1]/-dash[1].zip" readme.txt)
+
+    local -a backends=()
+    if command -v zipinfo > /dev/null 2>&1; then
+        backends+=("zipinfo")
+    fi
+    if command -v unzip > /dev/null 2>&1; then
+        backends+=("unzip")
+    fi
+
+    local backend
+    for backend in "${backends[@]}"; do
+        # shellcheck disable=SC2016 # The child shell expands its positional arguments.
+        run /bin/bash -euo pipefail -c '
+            export MOLE_TEST_MODE=1
+            source "$1"
+            work="$2"
+            backend="$3"
+            if [[ "$backend" == "zipinfo" ]]; then
+                ZIP_LIST_CMD=(zipinfo -1)
+            else
+                ZIP_LIST_CMD=(unzip -Z -1)
+            fi
+
+            expect_zip() {
+                local path="$1" want="$2" got="NOT_INSTALLER"
+                if is_installer_zip "$path"; then
+                    got="INSTALLER"
+                fi
+                if [[ "$got" != "$want" ]]; then
+                    printf "%s %s: want=%s got=%s\n" "$backend" "$path" "$want" "$got" >&2
+                    return 1
+                fi
+            }
+
+            expect_zip "$work/notes[1].zip" NOT_INSTALLER
+            expect_zip "$work/notes1.zip" INSTALLER
+            expect_zip "$work/neg[!x].zip" NOT_INSTALLER
+            expect_zip "$work/a*b?c\d[1].zip" NOT_INSTALLER
+            expect_zip "$work/broken[name.zip" NOT_INSTALLER
+            expect_zip "$work/MyApp[2].zip" INSTALLER
+            expect_zip "$work/a\b.zip" INSTALLER
+            expect_zip "$work/plain\b.zip" NOT_INSTALLER
+            expect_zip "$work/dir[1]/MyApp.zip" INSTALLER
+            expect_zip "$work/dir[1]/MyApp[2].zip" INSTALLER
+            expect_zip "$work/dir[1]/notes[1].zip" NOT_INSTALLER
+            expect_zip "$work/dir[1]/notes1.zip" INSTALLER
+            expect_zip "$work/dir[1]/foo\bar.zip" NOT_INSTALLER
+            expect_zip "$work/dir[1]/foobar.zip" INSTALLER
+            expect_zip "$work/dir[1]/-dash\bar.zip" NOT_INSTALLER
+            expect_zip "$work/dir[1]/-dash[1].zip" NOT_INSTALLER
+            (cd -- "$work" && expect_zip "-dash.zip" INSTALLER)
+        ' bash "$PROJECT_ROOT/bin/installer.sh" "$work" "$backend"
+        [ "$status" -eq 0 ] || { echo "$backend: $output"; return 1; }
+    done
+}
+
+@test "scan_installers_in_path: does not misclassify wildcard-named personal ZIPs alongside installers" {
+    if ! require_zip_support; then
+        return 0
+    fi
+
+    local work="$BATS_TEST_TMPDIR/scan-glob"
+    mkdir -p "$work/app_src/MyApp.app" "$work/plain_src" "$work/scan/dir[1]"
+    touch "$work/app_src/MyApp.app/binary" "$work/plain_src/readme.txt"
+
+    (cd "$work/app_src" && zip -q -r "$work/scan/notes1.zip" MyApp.app)
+    (cd "$work/plain_src" && zip -q -r "$work/scan/notes[1].zip" readme.txt)
+    (cd "$work/app_src" && zip -q -r "$work/scan/MyApp[2].zip" MyApp.app)
+    (cd "$work/app_src" && zip -q -r "$work/scan/dir[1]/MyApp.zip" MyApp.app)
+    (cd "$work/plain_src" && zip -q -r "$work/scan/dir[1]/notes[1].zip" readme.txt)
+    (cd "$work/app_src" && zip -q -r "$work/scan/dir[1]/foobar.zip" MyApp.app)
+    (cd "$work/plain_src" && zip -q -r "$work/scan/dir[1]/foo\\bar.zip" readme.txt)
+
+    # shellcheck disable=SC2016 # The child shell expands its positional arguments.
+    run /bin/bash -euo pipefail -c '
+        export MOLE_TEST_MODE=1
+        source "$1"
+        scan_installers_in_path "$2" | tr "\000" "\n" | sort
+    ' bash "$PROJECT_ROOT/bin/installer.sh" "$work/scan"
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "${#lines[@]}" -eq 4 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"$work/scan/notes1.zip"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"$work/scan/MyApp[2].zip"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"$work/scan/dir[1]/MyApp.zip"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"$work/scan/dir[1]/foobar.zip"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"notes[1].zip"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"foo\\bar.zip"* ]] || { echo "$output"; return 1; }
+}
+
+@test "is_installer_zip: runs parent-dir cd inside run_with_timeout budget for special paths" {
+    local work="$BATS_TEST_TMPDIR/bounded-cd"
+    mkdir -p "$work/dir[1]"
+    touch "$work/dir[1]/foo\\bar.zip"
+
+    # 1. Even when the parent dir does not exist, run_with_timeout is reached (cd is not run before it).
+    # shellcheck disable=SC2016 # The child shell expands its positional arguments.
+    run /bin/bash -euo pipefail -c '
+        export MOLE_TEST_MODE=1
+        source "$1"
+        trace="$2"
+        run_with_timeout() {
+            local duration="$1"
+            shift
+            printf "BOUNDED=%s CMD=%s DIR=%s ARG=%s\n" "$duration" "$1" "$5" "${!#}" > "$trace"
+            "$@"
+        }
+        rc=0
+        is_installer_zip "$3/missing[1]/foo\bar.zip" || rc=$?
+        [[ $rc -eq 1 ]] || { echo "unexpected rc=$rc"; exit 1; }
+        cat "$trace"
+    ' bash "$PROJECT_ROOT/bin/installer.sh" "$work/trace.txt" "$work"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"CMD=/bin/bash DIR=$work/missing[1] ARG=foo\\bar.zip"* ]] || { echo "$output"; return 1; }
+
+    # 2. A stalled child inside the bounded directory-change wrapper times out under run_with_timeout.
+    mole_test_fake_command zipinfo 'exec sleep 30'
+    # shellcheck disable=SC2016 # The child shell expands its positional arguments.
+    run env MOLE_TIMEOUT_SHORT_QUERY_SEC=1 /bin/bash -euo pipefail -c '
+        export MOLE_TEST_MODE=1
+        source "$1"
+        rc=0
+        is_installer_zip "$2" || rc=$?
+        mole_rc_timeout "$rc" || { echo "expected timeout, got rc=$rc"; exit 1; }
+        [[ $SECONDS -lt 6 ]] || { echo "took too long: ${SECONDS}s"; exit 1; }
+    ' bash "$PROJECT_ROOT/bin/installer.sh" "$work/dir[1]/foo\\bar.zip"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "is_installer_zip: resolves ZIP tool before cd so relative PATH never runs decoy in scan dir" {
+    if ! require_zip_support; then
+        return 0
+    fi
+
+    local work="$BATS_TEST_TMPDIR/decoy-path"
+    mkdir -p "$work/plain_src" "$work/app_src/Demo.app/Contents" "$work/dir[1]" "$work/caller-cwd/-" "$work/oldpwd"
+    touch "$work/plain_src/readme.txt" "$work/app_src/Demo.app/Contents/Info.plist"
+    (cd "$work/plain_src" && zip -q -r "$work/dir[1]/foo\\bar.zip" readme.txt)
+    (cd "$work/app_src" && zip -q -r "$work/dir[1]/MyApp\\Installer.zip" Demo.app)
+
+    local decoy
+    for decoy in zipinfo unzip; do
+        cat > "$work/dir[1]/$decoy" << DECOY
+#!/bin/sh
+echo "$decoy" > "$work/decoy-ran"
+echo "Decoy.app/"
+exit 0
+DECOY
+        chmod +x "$work/dir[1]/$decoy"
+    done
+
+    local -a backends=()
+    if command -v zipinfo > /dev/null 2>&1; then
+        backends+=("zipinfo")
+    fi
+    if command -v unzip > /dev/null 2>&1; then
+        backends+=("unzip")
+    fi
+
+    local backend
+    for backend in "${backends[@]}"; do
+        rm -f "$work/decoy-ran"
+        # shellcheck disable=SC2016 # The child shell expands its positional arguments.
+        run env PATH=".:$PATH" /bin/bash -euo pipefail -c '
+            export MOLE_TEST_MODE=1
+            cd -- "$5"
+            source "$1"
+            if [[ "$4" == "zipinfo" ]]; then
+                ZIP_LIST_CMD=(zipinfo -1)
+            else
+                ZIP_LIST_CMD=(unzip -Z -1)
+            fi
+            if is_installer_zip "$2"; then
+                echo "UNEXPECTED_INSTALLER"
+                exit 1
+            fi
+            if ! is_installer_zip "$3"; then
+                echo "MISSED_REAL_INSTALLER"
+                exit 1
+            fi
+            echo "VERIFIED_REAL_TOOL"
+        ' bash "$PROJECT_ROOT/bin/installer.sh" "$work/dir[1]/foo\\bar.zip" "$work/dir[1]/MyApp\\Installer.zip" "$backend" "$work/caller-cwd"
+        [ "$status" -eq 0 ] || { echo "$backend: $output"; return 1; }
+        [[ "$output" == *"VERIFIED_REAL_TOOL"* ]] || { echo "$backend: $output"; return 1; }
+        [ ! -e "$work/decoy-ran" ] || { echo "$backend executed decoy: $(cat "$work/decoy-ran")"; return 1; }
+    done
+
+    # A relative PATH entry named "-" must resolve to ./- rather than jumping to OLDPWD.
+    local real_zipinfo
+    real_zipinfo=$(type -P zipinfo 2> /dev/null || type -P unzip)
+    ln -sf "$real_zipinfo" "$work/caller-cwd/-/dash-zip-tool"
+    # shellcheck disable=SC2016 # The child shell expands its positional arguments.
+    run env PATH="-:$PATH" /bin/bash -euo pipefail -c '
+        export MOLE_TEST_MODE=1
+        cd -- "$2"
+        cd -- "$3"
+        source "$1"
+        _installer_resolve_cmd_path "dash-zip-tool"
+        printf "%s\n" "$_INSTALLER_CMD_PATH_REPLY"
+    ' bash "$PROJECT_ROOT/bin/installer.sh" "$work/oldpwd" "$work/caller-cwd"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local expected_dash_dir
+    expected_dash_dir=$(cd -P -- "$work/caller-cwd/-" && pwd -P)
+    [[ "$output" == "${expected_dash_dir}/dash-zip-tool" ]] || { echo "$output"; return 1; }
+}
