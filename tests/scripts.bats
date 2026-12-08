@@ -453,6 +453,13 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "release ledger check fails stale SYNC rows and only reports uncited fixes" {
+    command -v python3 > /dev/null 2>&1 || skip "python3 not available"
+    command -v git > /dev/null 2>&1 || skip "git not available"
+    run env PYTHONDONTWRITEBYTECODE=1 python3 "$PROJECT_ROOT/tests/release_ledger_check_test.py"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "Validation serial shard lists exactly the files test.sh runs sequentially" {
     command -v python3 > /dev/null 2>&1 || skip "python3 not available"
     run python3 - "$PROJECT_ROOT" <<'EOF'
