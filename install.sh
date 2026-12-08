@@ -1251,7 +1251,10 @@ check_requirements() {
         fi
 
         if [[ "$is_homebrew_binary" == "true" ]]; then
-            if [[ "$ACTION" == "update" ]]; then
+            # Updating or reinstalling a manual copy whose directory already
+            # holds the launcher pinned to CONFIG_DIR targets that copy, not
+            # the Homebrew keg earlier in PATH.
+            if [[ "$ACTION" == "update" ]] || install_dir_holds_this_launcher; then
                 return 0
             fi
 
@@ -1762,22 +1765,68 @@ homebrew_owns_mole() {
     return 1
 }
 
-# Whether INSTALL_DIR holds the launcher this run would write: install_files
-# pins its `SCRIPT_DIR=` line to CONFIG_DIR, serialized as below, and
-# `mo update` passes the running copy's directory and config as --prefix and
-# --config. A Homebrew link, a keg's own file or an unrelated `mole` does not
-# carry that pin, and a link to the launcher is left alone because install_files
-# would replace the link itself. The file is read, never run.
+# Whether INSTALL_DIR holds the genuine Mole launcher this run would write:
+# install_files pins its `SCRIPT_DIR=` line to CONFIG_DIR, serialized as below,
+# and `mo update` passes the running copy's directory and config as --prefix
+# and --config. Require Mole's launcher markers alongside the exact pin so an
+# unrelated `mole` script with a matching `SCRIPT_DIR=` line is refused, reject
+# any target or config whose physical path sits inside a Homebrew keg, and leave
+# symlinked launchers alone because install_files would replace the link itself.
+# The file is read byte-wise under LC_ALL=C, never run.
 install_dir_holds_this_launcher() {
-    local launcher="$INSTALL_DIR/mole" config_dir_abs config_word
+    local launcher="$INSTALL_DIR/mole" install_dir_phys config_dir_abs config_dir_phys config_word
     [[ -f "$launcher" && ! -L "$launcher" ]] || return 1
+    install_dir_phys=$(cd -P "$INSTALL_DIR" 2> /dev/null && pwd) || return 1
     config_dir_abs=$(cd "$CONFIG_DIR" 2> /dev/null && pwd) || return 1
+    config_dir_phys=$(cd -P "$CONFIG_DIR" 2> /dev/null && pwd) || return 1
+
+    case "$install_dir_phys" in
+        */Cellar/mole | */Cellar/mole/*) return 1 ;;
+    esac
+    case "$config_dir_phys" in
+        */Cellar/mole | */Cellar/mole/*) return 1 ;;
+    esac
+
+    local -a brew_prefixes=("${HOMEBREW_PREFIX:-}" /opt/homebrew /usr/local)
+    local brew_bin=""
+    brew_bin=$(command -v brew 2> /dev/null || true)
+    if [[ -n "$brew_bin" ]]; then
+        brew_prefixes+=("$(dirname "$(dirname "$brew_bin")")")
+    fi
+    local brew_prefix keg_phys
+    for brew_prefix in "${brew_prefixes[@]}"; do
+        [[ -n "$brew_prefix" && -d "$brew_prefix/Cellar/mole" ]] || continue
+        keg_phys=$(cd -P "$brew_prefix/Cellar/mole" 2> /dev/null && pwd) || continue
+        if [[ "$install_dir_phys" == "$keg_phys" || "$install_dir_phys" == "$keg_phys"/* ||
+            "$config_dir_phys" == "$keg_phys" || "$config_dir_phys" == "$keg_phys"/* ]]; then
+            return 1
+        fi
+    done
+
     # shellcheck disable=SC2031 # each command substitution sets its own C locale
     config_word=$(
         export LC_ALL=C
         printf '%q' "$config_dir_abs"
     )
-    LC_ALL=C /usr/bin/grep -Fqx -- "SCRIPT_DIR=$config_word" "$launcher"
+    # Older installers wrote SCRIPT_DIR="$config_dir_abs" verbatim; accept that
+    # legacy form only when the path needs no double-quote escaping.
+    local expected_quoted=""
+    case "$config_dir_abs" in
+        *'"'* | *\\* | *'$'* | *'`'*) ;;
+        *) expected_quoted="SCRIPT_DIR=\"$config_dir_abs\"" ;;
+    esac
+    MOLE_EXPECTED_SCRIPT_DIR="SCRIPT_DIR=$config_word" \
+        MOLE_EXPECTED_SCRIPT_DIR_QUOTED="$expected_quoted" \
+        LC_ALL=C /usr/bin/awk '
+        NR == 1 { bash = ($0 == "#!/bin/bash") }
+        $0 == "# Mole - Main CLI entrypoint." || $0 == "# Mole - Main Entry Point" { main = 1 }
+        $0 == ENVIRON["MOLE_EXPECTED_SCRIPT_DIR"] ||
+            (ENVIRON["MOLE_EXPECTED_SCRIPT_DIR_QUOTED"] != "" && $0 == ENVIRON["MOLE_EXPECTED_SCRIPT_DIR_QUOTED"]) { pinned = 1 }
+        /^VERSION=/ { version = 1 }
+        $0 == "source \"$SCRIPT_DIR/lib/core/common.sh\"" || $0 == "source \"$SCRIPT_DIR/lib/common.sh\"" { library = 1 }
+        NR >= 256 { exit }
+        END { exit !(bash && main && pinned && version && library) }
+    ' "$launcher" 2> /dev/null
 }
 
 # Main install/update flows

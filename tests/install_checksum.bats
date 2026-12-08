@@ -1869,6 +1869,185 @@ EOF
 	done
 }
 
+@test "installer allows manual reinstall beside a Homebrew keg when install dir holds the pinned launcher" {
+	# Reinstall paths (mo update --force, --nightly, nightly->stable, repair,
+	# fallback, self-heal) invoke install.sh with ACTION=install plus --prefix
+	# and --config. When Homebrew's mole precedes the manual copy in PATH,
+	# check_requirements must allow reinstalling the pinned manual copy while
+	# still refusing empty, foreign, or Homebrew-owned target directories.
+	local layout trace
+	for layout in pinned-manual legacy-double-quoted; do
+		trace="$HOME/brew-reinstall-$layout.calls"
+		run_installer_check_beside_keg "$layout" "$trace"
+		[ "$status" -eq 0 ] || {
+			echo "$layout: $output"
+			return 1
+		}
+		[[ "$output" == *"CHECK_PASSED=yes"* ]] || {
+			echo "$layout: $output"
+			return 1
+		}
+		[[ "$output" != *"Mole is installed via Homebrew"* ]] || {
+			echo "$layout: $output"
+			return 1
+		}
+		[[ ! -s "$trace" ]] || {
+			echo "$layout: brew ran: $(tr '\n' ';' < "$trace")"
+			return 1
+		}
+	done
+
+	for layout in empty foreign-mole foreign-pinned foreign-double-quoted keg-prefix keg-pinned keg-symlinked-dir keg-config-pinned brew-bin stale-brew-launcher linked-launcher; do
+		trace="$HOME/brew-reinstall-$layout.calls"
+		run_installer_check_beside_keg "$layout" "$trace"
+		[ "$status" -eq 1 ] || {
+			echo "$layout: expected exit 1, got $status: $output"
+			return 1
+		}
+		[[ "$output" == *"Mole is installed via Homebrew"* ]] || {
+			echo "$layout: missing Homebrew refusal: $output"
+			return 1
+		}
+		[[ "$output" != *"CHECK_PASSED=yes"* ]] || {
+			echo "$layout: unexpectedly passed: $output"
+			return 1
+		}
+		[[ ! -s "$trace" ]] || {
+			echo "$layout: brew ran: $(tr '\n' ';' < "$trace")"
+			return 1
+		}
+	done
+}
+
+run_installer_check_beside_keg() {
+	local layout="$1" trace="$2"
+	rm -f "$trace"
+	rm -rf "$HOME/manual-reinstall" "$HOME/fakebrew-reinstall" "$HOME/fake-bin-reinstall"
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" BREW_TRACE="$trace" LAYOUT="$layout" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+mole_source_installer
+
+log_error() { printf 'ERROR:%s\n' "$*"; }
+log_warning() { printf 'WARNING:%s\n' "$*"; }
+log_info() { :; }
+run_install_probe_with_timeout() {
+	[[ "$1" == 2 && "$2" == "/usr/bin/sw_vers" ]] || return 98
+	printf '14.0\n'
+}
+manual="$HOME/manual-reinstall/bin"
+CONFIG_DIR="$HOME/manual-reinstall/config"
+keg="$HOME/fakebrew-reinstall/Cellar/mole/1.0.0"
+mkdir -p "$manual" "$CONFIG_DIR" "$keg/bin" "$keg/libexec" "$HOME/fakebrew-reinstall/bin" "$HOME/fake-bin-reinstall"
+cp "$PROJECT_ROOT/mole" "$keg/libexec/mole"
+chmod +x "$keg/libexec/mole"
+ln -s ../libexec/mole "$keg/bin/mole"
+ln -s ../Cellar/mole/1.0.0/bin/mole "$HOME/fakebrew-reinstall/bin/mole"
+
+pin_reinstall_launcher() {
+	local word
+	word=$(LC_ALL=C printf '%q' "$2")
+	word=${word//\\/\\\\}
+	word=${word//&/\\&}
+	word=${word//|/\\|}
+	cp "$PROJECT_ROOT/mole" "$1"
+	/usr/bin/sed -i '' "s|^SCRIPT_DIR=.*|SCRIPT_DIR=$word|" "$1"
+	chmod +x "$1"
+}
+
+cat > "$HOME/fake-bin-reinstall/brew" << 'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "$BREW_TRACE"
+exit 0
+STUB
+chmod +x "$HOME/fake-bin-reinstall/brew"
+
+# Brew-first PATH: `command -v mole` resolves Homebrew's Cellar symlink.
+export PATH="$HOME/fakebrew-reinstall/bin:$manual:$HOME/fake-bin-reinstall:/usr/bin:/bin"
+export HOMEBREW_PREFIX="$HOME/fakebrew-reinstall"
+
+case "$LAYOUT" in
+	pinned-manual)
+		pin_reinstall_launcher "$manual/mole" "$CONFIG_DIR"
+		INSTALL_DIR="$manual"
+		;;
+	legacy-double-quoted)
+		# Older installers (e.g. V1.55.0) pinned SCRIPT_DIR with double quotes.
+		cat > "$manual/mole" << LEGACY
+#!/bin/bash
+# Mole - Main Entry Point
+SCRIPT_DIR="$CONFIG_DIR"
+source "\$SCRIPT_DIR/lib/core/common.sh"
+VERSION="1.55.0"
+LEGACY
+		chmod +x "$manual/mole"
+		INSTALL_DIR="$manual"
+		;;
+	empty)
+		INSTALL_DIR="$manual"
+		;;
+	foreign-mole)
+		printf '#!/bin/sh\necho not mole\n' > "$manual/mole"
+		chmod +x "$manual/mole"
+		INSTALL_DIR="$manual"
+		;;
+	foreign-pinned)
+		config_word=$(
+			export LC_ALL=C
+			printf '%q' "$CONFIG_DIR"
+		)
+		printf '#!/bin/bash\nSCRIPT_DIR=%s\nVERSION="1.0.0"\necho not mole\n' "$config_word" > "$manual/mole"
+		chmod +x "$manual/mole"
+		INSTALL_DIR="$manual"
+		;;
+	foreign-double-quoted)
+		printf '#!/bin/bash\nSCRIPT_DIR="%s"\nVERSION="1.55.0"\necho not mole\n' "$CONFIG_DIR" > "$manual/mole"
+		chmod +x "$manual/mole"
+		INSTALL_DIR="$manual"
+		;;
+	keg-prefix)
+		INSTALL_DIR="$keg/libexec"
+		;;
+	keg-pinned)
+		pin_reinstall_launcher "$keg/libexec/mole" "$CONFIG_DIR"
+		INSTALL_DIR="$keg/libexec"
+		;;
+	keg-symlinked-dir)
+		pin_reinstall_launcher "$keg/libexec/mole" "$CONFIG_DIR"
+		ln -s "$keg/libexec" "$HOME/manual-reinstall/keg-link"
+		INSTALL_DIR="$HOME/manual-reinstall/keg-link"
+		;;
+	keg-config-pinned)
+		CONFIG_DIR="$keg/libexec"
+		pin_reinstall_launcher "$manual/mole" "$CONFIG_DIR"
+		INSTALL_DIR="$manual"
+		;;
+	brew-bin)
+		INSTALL_DIR="$HOME/fakebrew-reinstall/bin"
+		;;
+	stale-brew-launcher)
+		INSTALL_DIR="$HOME/manual-reinstall/stale"
+		mkdir -p "$INSTALL_DIR"
+		pin_reinstall_launcher "$INSTALL_DIR/mole" "$HOME/fakebrew-reinstall/Cellar/mole/0.9.0/libexec"
+		;;
+	linked-launcher)
+		pin_reinstall_launcher "$manual/mole" "$CONFIG_DIR"
+		INSTALL_DIR="$HOME/manual-reinstall/alias"
+		mkdir -p "$INSTALL_DIR"
+		ln -s "$manual/mole" "$INSTALL_DIR/mole"
+		;;
+	*)
+		printf 'unknown layout: %s\n' "$LAYOUT" >&2
+		exit 2
+		;;
+esac
+
+ACTION=install
+OSTYPE=darwin23
+check_requirements
+printf 'CHECK_PASSED=yes\n'
+EOF
+}
+
 run_installer_update_beside_keg() {
 	local layout="$1" trace="$2"
 	rm -f "$trace"
