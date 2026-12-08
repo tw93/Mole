@@ -3,11 +3,10 @@
 load helpers/common
 
 # Orphaned dev servers need ppid 1, the current uid, >= 1h age, a known
-# dev-server command, and an abandoned working directory.
-# - "folder deleted" (ENOENT/ENOTDIR or replaced inode) is stopped safely after
-#   re-verifying pid + lstart + cwd at kill time (or previewed in dry runs).
-# - "agent worktree", "temp folder", and "temp build" are report-only and never
-#   signalled.
+# dev-server command, and an abandoned working directory ("folder deleted",
+# "agent worktree", "temp folder" or "temp build"). Every candidate is a
+# review row only: mo clean signals no process here (maintainer 2026-12-08),
+# so dry runs and real runs print the same rows and log nothing.
 
 setup_file() {
     mole_test_setup_home orphan-dev-servers
@@ -19,19 +18,23 @@ teardown_file() {
 }
 
 # ps rows (pid ppid uid etime rss lstart(5 fields) command), UID filled at run time:
-#   701 vite in an agent worktree                 -> reported (agent worktree), never killed
-#   702 python http.server in a deleted folder    -> stopped (folder deleted)
-#   703 tilt up in a folder recreated at the path -> stopped (folder deleted)
-#   704 go run binary from an ordinary folder     -> reported (temp build), never killed
-#   705 headless emulator in /private/tmp         -> reported (temp folder), never killed
+#   701 vite in an agent worktree                 -> reported (agent worktree)
+#   702 python http.server in a deleted folder    -> reported (folder deleted)
+#   703 tilt up in a folder recreated at the path -> reported (folder deleted)
+#   704 go run binary from an ordinary folder     -> reported (temp build)
+#   705 headless emulator in /private/tmp         -> reported (temp folder)
 #   710 vite in an ordinary project folder        -> kept (detached on purpose)
 #   711 vite whose parent is alive                -> kept
 #   712 vite of another user                      -> kept
 #   713 vite started minutes ago                  -> kept
 #   714 adb fork-server, ppid 1 by design         -> kept
 #   715 vite with no cwd record from lsof         -> kept (unknown)
+# The ordinary project folder is /usr/share rather than a folder under HOME:
+# HOME lives inside the checkout, and a checkout under .claude/worktrees
+# matches the agent worktree rule for every path in it.
+ORDINARY_DIR=/usr/share
 make_fixtures() {
-    mkdir -p "$HOME/.t3/worktrees/app/feat-x" "$HOME/proj" "$HOME/recreated"
+    mkdir -p "$HOME/.t3/worktrees/app/feat-x" "$HOME/recreated"
     cat > "$HOME/ps.txt" << 'ROWS'
   701     1 UID 01-02:00:00  512000 Thu Dec  3 08:00:00 2026 node /x/node_modules/.bin/vite --port 5173
   702     1 UID 02-00:10:00   20480 Wed Dec  2 09:00:00 2026 /usr/bin/python3 -m http.server 8000
@@ -48,7 +51,7 @@ ROWS
     local worktree_inode recreated_inode proj_inode tmp_inode
     worktree_inode=$(/usr/bin/stat -f %i "$HOME/.t3/worktrees/app/feat-x")
     recreated_inode=$(/usr/bin/stat -f %i "$HOME/recreated")
-    proj_inode=$(/usr/bin/stat -f %i "$HOME/proj")
+    proj_inode=$(/usr/bin/stat -f %i "$ORDINARY_DIR")
     tmp_inode=$(/usr/bin/stat -f %i /private/tmp)
     cat > "$HOME/lsof.txt" << LSOF
 p701
@@ -66,7 +69,7 @@ n$HOME/recreated
 p704
 fcwd
 i$proj_inode
-n$HOME/proj
+n$ORDINARY_DIR
 p705
 fcwd
 i$tmp_inode
@@ -74,16 +77,16 @@ n/private/tmp
 p710
 fcwd
 i$proj_inode
-n$HOME/proj
+n$ORDINARY_DIR
 LSOF
 }
 
 run_clean_orphan_servers() {
     local dry_run="$1"
-    rm -f "$HOME/kill.trace" "$HOME/oplog.trace" "$HOME/702.exited"
+    rm -f "$HOME/kill.trace" "$HOME/oplog.trace" "$HOME/sleep.trace"
     run env HOME="$HOME" PATH="/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
         DRY_RUN="$dry_run" TRACE="$HOME/kill.trace" OPLOG="$HOME/oplog.trace" \
-        /bin/bash --noprofile --norc << 'EOF'
+        SLEEP_TRACE="$HOME/sleep.trace" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -91,15 +94,6 @@ run_with_timeout() { shift; "$@"; }
 ps() {
     local uid
     uid=$(id -u)
-    if [[ "${1:-}" == "-p" ]]; then
-        local target_pid="$2"
-        # Simulate 702 exiting cleanly after SIGTERM while 703 stays alive for SIGKILL.
-        if [[ "$target_pid" == "702" && -f "$HOME/702.exited" ]]; then
-            return 1
-        fi
-        sed "s/ UID / $uid /" "$HOME/ps.txt" | awk -v p="$target_pid" '$1 == p { print }'
-        return 0
-    fi
     sed "s/ UID / $uid /" "$HOME/ps.txt"
 }
 lsof() {
@@ -107,22 +101,18 @@ lsof() {
         cat "$HOME/lsof.txt"
         return 1
     fi
-    if [[ "$*" == "-a -d cwd -p 702 -Fpin" || "$*" == "-a -d cwd -p 703 -Fpin" ]]; then
-        local target_pid="${5}"
-        awk -v p="p$target_pid" '$0 == p { on = 1 } /^p/ && $0 != p { on = 0 } on { print }' "$HOME/lsof.txt"
-        return 0
-    fi
     echo "unexpected lsof $*" >&2
     return 99
 }
 kill() {
-    printf 'KILL %s\n' "$*" >> "$TRACE"
-    if [[ "$*" == "-TERM 702" ]]; then
-        : > "$HOME/702.exited"
+    if [[ "${1:-}" == "-l" ]]; then
+        builtin kill "$@"
+        return
     fi
+    printf 'KILL %s\n' "$*" >> "$TRACE"
     return 0
 }
-sleep() { :; }
+sleep() { printf 'SLEEP %s\n' "$*" >> "$SLEEP_TRACE"; }
 log_operation() { printf 'OPLOG %s\n' "$*" >> "$OPLOG"; }
 is_ansi_supported() { return 1; }
 note_activity() { :; }
@@ -130,69 +120,35 @@ clean_dev_orphan_servers
 EOF
 }
 
-@test "clean_dev_orphan_servers previews deleted-folder stops and reports other abandoned servers in dry run" {
+assert_orphan_review_rows() {
+    [[ "$output" == *"Orphaned vite"*"pid 701 · 1d · agent worktree"* ]] || return 1
+    [[ "$output" == *"Orphaned http.server"*"pid 702 · 2d · folder deleted"*"~/gone-scratchpad"* ]] || return 1
+    [[ "$output" == *"Orphaned tilt up"*"pid 703 · 3h · folder deleted"*"~/recreated"* ]] || return 1
+    [[ "$output" == *"Orphaned go run"*"pid 704 · 1d · temp build"* ]] || return 1
+    [[ "$output" == *"Orphaned headless emulator"*"6.44GB"*"pid 705 · 1d · temp folder"* ]] || return 1
+    [[ "$output" != *"would stop"* ]] || return 1
+    [[ "$output" != *"stopped"* ]] || return 1
+    local kept
+    for kept in 710 711 712 713 714 715; do
+        [[ "$output" != *"pid $kept "* ]] || return 1
+    done
+    [ ! -e "$HOME/kill.trace" ] || { cat "$HOME/kill.trace"; return 1; }
+    [ ! -e "$HOME/sleep.trace" ] || { cat "$HOME/sleep.trace"; return 1; }
+    [ ! -e "$HOME/oplog.trace" ] || { cat "$HOME/oplog.trace"; return 1; }
+}
+
+@test "clean_dev_orphan_servers reports every abandoned server, folder-deleted ones included, in a dry run" {
     make_fixtures
     run_clean_orphan_servers true
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [[ "$output" == *"Orphaned dev servers · would stop 2 processes"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"Orphaned vite"*"pid 701 · 1d · agent worktree"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"Orphaned go run"*"pid 704 · 1d · temp build"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"Orphaned headless emulator"*"6.44GB"*"pid 705 · 1d · temp folder"* ]] || { echo "$output"; return 1; }
-    for kept in 710 711 712 713 714 715; do
-        [[ "$output" != *"pid $kept "* ]] || { echo "$output"; return 1; }
-    done
-    [ ! -e "$HOME/kill.trace" ]
+    assert_orphan_review_rows || { echo "$output"; return 1; }
 }
 
-@test "clean_dev_orphan_servers stops only folder-deleted servers with TERM-then-KILL and reports others" {
+@test "clean_dev_orphan_servers signals no process and logs nothing in a real run" {
     make_fixtures
     run_clean_orphan_servers false
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [[ "$output" == *"Orphaned dev servers · stopped 2 processes"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"Orphaned vite"*"pid 701 · 1d · agent worktree"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"Orphaned go run"*"pid 704 · 1d · temp build"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"Orphaned headless emulator"*"6.44GB"*"pid 705 · 1d · temp folder"* ]] || { echo "$output"; return 1; }
-    [ -f "$HOME/kill.trace" ]
-    grep -qFx "KILL -TERM 702" "$HOME/kill.trace"
-    grep -qFx "KILL -TERM 703" "$HOME/kill.trace"
-    ! grep -qFx "KILL -9 702" "$HOME/kill.trace" || return 1
-    grep -qFx "KILL -9 703" "$HOME/kill.trace"
-    for not_killed in 701 704 705 710 711 712 713 714 715; do
-        ! grep -q " $not_killed$" "$HOME/kill.trace" || return 1
-    done
-    grep -q "OPLOG clean REMOVED pid:702:http.server orphaned dev server (folder deleted)" "$HOME/oplog.trace"
-    grep -q "OPLOG clean REMOVED pid:703:tilt up orphaned dev server (folder deleted)" "$HOME/oplog.trace"
-}
-
-@test "clean_dev_orphan_servers skips signalling when lstart changes before kill recheck" {
-    make_fixtures
-    rm -f "$HOME/kill.trace"
-    run env HOME="$HOME" PATH="/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
-        DRY_RUN=false TRACE="$HOME/kill.trace" /bin/bash --noprofile --norc << 'EOF'
-set -euo pipefail
-source "$PROJECT_ROOT/lib/core/common.sh"
-source "$PROJECT_ROOT/lib/clean/dev.sh"
-run_with_timeout() { shift; "$@"; }
-ps() {
-    local uid
-    uid=$(id -u)
-    if [[ "${1:-}" == "-p" ]]; then
-        printf '  702     1 %s 02-00:10:00 20480 Fri Dec  4 11:11:11 2026 /usr/bin/python3 -m http.server 8000\n' "$uid"
-        return 0
-    fi
-    printf '  702     1 %s 02-00:10:00 20480 Wed Dec  2 09:00:00 2026 /usr/bin/python3 -m http.server 8000\n' "$uid"
-}
-lsof() {
-    printf 'p702\nfcwd\ni12\nn%s/gone-scratchpad\n' "$HOME"
-}
-kill() { printf 'KILL %s\n' "$*" >> "$TRACE"; }
-is_ansi_supported() { return 1; }
-note_activity() { :; }
-clean_dev_orphan_servers
-EOF
-    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [ ! -e "$HOME/kill.trace" ]
-    [[ "$output" != *"stopped"* ]]
+    assert_orphan_review_rows || { echo "$output"; return 1; }
 }
 
 @test "_orphan_dev_server_cwd_reason never treats Permission denied as folder deleted" {
@@ -200,6 +156,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
+run_with_timeout() { shift; "$@"; }
 STAT_BSD="fake_stat"
 fake_stat() {
     echo "stat: $3: stat: Permission denied" >&2
@@ -229,7 +186,53 @@ EOF
     [ -z "$output" ]
 }
 
-@test "clean_dev_orphan_servers keeps a ps timeout or signal status" {
+@test "_orphan_dev_server_cwd_reason bounds stat and reads a timeout as unknown, keeping a signal" {
+    run env HOME="$HOME" PATH="/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+# A dead network mount hangs stat; the bounded call reports 124 or a signal.
+run_with_timeout() {
+    [[ "$2" == "$STAT_BSD" ]] || return 99
+    return "$STAT_RC"
+}
+for STAT_RC in 124 130; do
+    rc=0
+    reason=$(_orphan_dev_server_cwd_reason "$HOME/never-created" "" "vite") || rc=$?
+    printf 'STAT_RC=%s RC=%s REASON=[%s]\n' "$STAT_RC" "$rc" "$reason"
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"STAT_RC=124 RC=1 REASON=[]"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"STAT_RC=130 RC=130 REASON=[]"* ]] || { echo "$output"; return 1; }
+}
+
+@test "_orphan_dev_server_cwd_reason never reads a missing folder under /Volumes as deleted" {
+    run env HOME="$HOME" PATH="/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+run_with_timeout() { shift; "$@"; }
+STAT_BSD="fake_stat"
+fake_stat() {
+    echo "stat: $3: stat: No such file or directory" >&2
+    return 1
+}
+# An unmounted share answers ENOENT just like a deleted folder.
+rc=0
+reason=$(_orphan_dev_server_cwd_reason "/Volumes/share/app" "123" "vite") || rc=$?
+printf 'VOLUMES RC=%s REASON=[%s]\n' "$rc" "$reason"
+# The same answer outside /Volumes still means the folder was deleted.
+rc=0
+reason=$(_orphan_dev_server_cwd_reason "$HOME/gone" "123" "vite") || rc=$?
+printf 'HOME RC=%s REASON=[%s]\n' "$rc" "$reason"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"VOLUMES RC=1 REASON=[]"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"HOME RC=0 REASON=[folder deleted]"* ]] || { echo "$output"; return 1; }
+}
+
+@test "clean_dev_orphan_servers keeps a signal status from ps" {
     run env HOME="$HOME" PATH="/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -241,4 +244,60 @@ echo "rc=$rc"
 EOF
     [ "$status" -eq 0 ]
     [[ "$output" == *"rc=130"* ]]
+}
+
+# $1 = which probe the stub run_with_timeout fails (ps or lsof), $2 = its status.
+run_orphan_step_then_later_step() {
+    make_fixtures
+    run env HOME="$HOME" PATH="/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
+        FAIL_PROBE="$1" FAIL_RC="$2" MOLE_CURRENT_COMMAND=clean \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+run_with_timeout() {
+    shift
+    [[ "$1" == "$FAIL_PROBE" ]] && return "$FAIL_RC"
+    "$@"
+}
+ps() {
+    local uid
+    uid=$(id -u)
+    sed "s/ UID / $uid /" "$HOME/ps.txt"
+}
+lsof() { cat "$HOME/lsof.txt"; }
+kill() {
+    [[ "${1:-}" == "-l" ]] && { builtin kill "$@"; return; }
+    echo "UNEXPECTED_KILL $*"
+}
+is_ansi_supported() { return 1; }
+note_activity() { :; }
+later_step() { echo "LATER_STEP_RAN"; }
+rc=0
+{ _run_developer_cleanup_step clean_dev_orphan_servers &&
+    _run_developer_cleanup_step later_step; } || rc=$?
+printf 'RC=%s CANCEL=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+EOF
+}
+
+@test "a ps or lsof timeout skips the orphan dev server report without cancelling later cleanup" {
+    local probe
+    for probe in ps lsof; do
+        run_orphan_step_then_later_step "$probe" 124
+        [ "$status" -eq 0 ] || { echo "$probe: $output"; return 1; }
+        [[ "$output" == *"RC=0 CANCEL=0"* ]] || { echo "$probe: $output"; return 1; }
+        [[ "$output" == *"LATER_STEP_RAN"* ]] || { echo "$probe: $output"; return 1; }
+        [[ "$output" != *"Orphaned"* ]] || { echo "$probe: $output"; return 1; }
+        [[ "$output" != *"UNEXPECTED_KILL"* ]] || { echo "$probe: $output"; return 1; }
+    done
+}
+
+@test "a ps or lsof signal still cancels later cleanup" {
+    local probe
+    for probe in ps lsof; do
+        run_orphan_step_then_later_step "$probe" 130
+        [ "$status" -eq 0 ] || { echo "$probe: $output"; return 1; }
+        [[ "$output" == *"RC=130 CANCEL=130"* ]] || { echo "$probe: $output"; return 1; }
+        [[ "$output" != *"LATER_STEP_RAN"* ]] || { echo "$probe: $output"; return 1; }
+    done
 }

@@ -48,7 +48,10 @@ SCRIPT
 
 run_cleanup() {
     local dry_run="$1"
+    # kill is a recording stub here, so these cases opt in to the signal path
+    # that test mode otherwise keeps shut.
     run env HOME="$HOME" PATH="$HOME/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
+        MOLE_TEST_ALLOW_PROCESS_SIGNALS=1 \
         DRY="$dry_run" TRACE="$HOME/kill.trace" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -116,6 +119,7 @@ SCRIPT
     chmod +x "$HOME/bin/ps"
 
     run env HOME="$HOME" PATH="$HOME/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
+        MOLE_TEST_ALLOW_PROCESS_SIGNALS=1 \
         DRY=false TRACE="$HOME/kill.trace" TERM_MARKER="$TERM_MARKER" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -154,6 +158,37 @@ EOF
     ! grep -q ' 905' "$HOME/kill.trace" || return 1
     # The unrelated browser is never touched.
     ! grep -q ' 904' "$HOME/kill.trace" || return 1
+}
+
+@test "test mode sends no signal unless the test opts in" {
+    make_process_stubs
+    local mode
+    for mode in MOLE_TEST_MODE MOLE_TEST_NO_AUTH; do
+        : > "$HOME/kill.trace"
+        # kill records here, but a test that forgot to stub it would signal
+        # real host processes, so the guard must hold before kill is reached.
+        run env -u MOLE_TEST_MODE -u MOLE_TEST_NO_AUTH -u MOLE_TEST_ALLOW_PROCESS_SIGNALS \
+            "$mode=1" HOME="$HOME" PATH="$HOME/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
+            TRACE="$HOME/kill.trace" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+DRY_RUN=false
+run_with_timeout() { shift; "$@"; }
+kill() {
+    [[ "${1:-}" == "-l" ]] && { builtin kill "$@"; return; }
+    printf 'KILL %s\n' "$*" >> "$TRACE"
+}
+sleep() { :; }
+safe_clean() { :; }
+note_activity() { :; }
+clean_dev_automation_browsers
+EOF
+        [ "$status" -eq 0 ] || { echo "$mode: $output"; return 1; }
+        [ ! -s "$HOME/kill.trace" ] || { echo "$mode:"; cat "$HOME/kill.trace"; return 1; }
+        [[ "$output" != *"stopped"* ]] || { echo "$mode: $output"; return 1; }
+        [[ "$output" == *"would stop 1 processes"* ]] || { echo "$mode: $output"; return 1; }
+    done
 }
 
 @test "dry run reports but never signals a process" {

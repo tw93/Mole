@@ -3636,8 +3636,10 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 stop_section_spinner() { :; }
-# Signals real processes when not stubbed; tests/clean_automation_browsers.bats owns it.
+# Both read the host process list and may report or signal real processes;
+# tests/clean_automation_browsers.bats and tests/clean_orphan_dev_servers.bats own them.
 clean_dev_automation_browsers() { :; }
+clean_dev_orphan_servers() { :; }
 clean_sqlite_temp_files() { :; }
 clean_dev_npm() { echo "npm"; }
 clean_homebrew() { echo "brew"; }
@@ -5857,6 +5859,8 @@ else
     clean_dev_go() { :; }
 fi
 clean_dev_rust() { echo later-section >> "$HOME/trace"; return 143; }
+clean_dev_automation_browsers() { echo later-section >> "$HOME/trace"; }
+clean_dev_orphan_servers() { echo later-section >> "$HOME/trace"; }
 rc=0
 clean_developer_tools || rc=$?
 printf 'RC=%s CANCEL=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}"
@@ -6846,17 +6850,20 @@ EOF
     [[ "$output" == *"SIG_RC=130"* ]] || { echo "$output"; return 1; }
 }
 
-@test "mole_docker_endpoint_is_local caches deterministic results per environment and never caches unknown" {
-    local test_home="$HOME/docker-cache-home"
+@test "mole_docker_endpoint_is_local reads the current context on every call" {
+    local test_home="$HOME/docker-context-home"
     rm -rf "$test_home"
     mkdir -p "$test_home/bin"
     cat > "$test_home/bin/docker" <<'SCRIPT'
 #!/bin/bash
-printf '%s\n' "$*" >> "$DOCKER_CALLS"
-case "${DOCKER_MODE:-local}" in
+printf '%s\n' "$*" >> "$HOME/docker_endpoint.calls"
+# The selected context lives in docker config, as after docker context use.
+read -r context < "$HOME/docker_context"
+case "$context" in
     local) echo "unix:///var/run/docker.sock"; exit 0 ;;
     remote) echo "tcp://10.0.0.5:2376"; exit 0 ;;
     fail) exit 1 ;;
+    interrupted) exit 130 ;;
 esac
 SCRIPT
     chmod +x "$test_home/bin/docker"
@@ -6864,35 +6871,18 @@ SCRIPT
     run env HOME="$test_home" PATH="$test_home/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-
-export DOCKER_CALLS="$HOME/docker_endpoint.calls"
-: > "$DOCKER_CALLS"
-export DOCKER_MODE="local"
-
-rc=0; mole_docker_endpoint_is_local || rc=$?; [[ $rc -eq 0 ]] || { echo "first local rc=$rc"; exit 1; }
-rc=0; mole_docker_endpoint_is_local || rc=$?; [[ $rc -eq 0 ]] || { echo "second local rc=$rc"; exit 1; }
-calls_local=$(wc -l < "$DOCKER_CALLS" | tr -d ' ')
-printf 'LOCAL_CALLS=%s\n' "$calls_local"
-[[ "$calls_local" -eq 1 ]] || exit 1
-
-export DOCKER_MODE="remote"
-export DOCKER_HOST="tcp://10.0.0.5:2376"
-rc=0; mole_docker_endpoint_is_local || rc=$?; [[ $rc -eq 1 ]] || { echo "first remote rc=$rc"; exit 1; }
-rc=0; mole_docker_endpoint_is_local || rc=$?; [[ $rc -eq 1 ]] || { echo "second remote rc=$rc"; exit 1; }
-calls_remote=$(wc -l < "$DOCKER_CALLS" | tr -d ' ')
-printf 'REMOTE_CALLS=%s\n' "$calls_remote"
-[[ "$calls_remote" -eq 2 ]] || exit 1
-
-export DOCKER_MODE="fail"
-export DOCKER_HOST="unix:///var/run/fail.sock"
-rc=0; mole_docker_endpoint_is_local || rc=$?; [[ $rc -eq 2 ]] || { echo "first fail rc=$rc"; exit 1; }
-rc=0; mole_docker_endpoint_is_local || rc=$?; [[ $rc -eq 2 ]] || { echo "second fail rc=$rc"; exit 1; }
-calls_fail=$(wc -l < "$DOCKER_CALLS" | tr -d ' ')
-printf 'FAIL_CALLS=%s\n' "$calls_fail"
-[[ "$calls_fail" -eq 4 ]] || exit 1
+: > "$HOME/docker_endpoint.calls"
+# Same environment throughout: only the selected context changes between calls.
+for context in local remote local fail interrupted; do
+    echo "$context" > "$HOME/docker_context"
+    rc=0
+    mole_docker_endpoint_is_local || rc=$?
+    printf '%s=%s ' "$context" "$rc"
+done
+calls=$(wc -l < "$HOME/docker_endpoint.calls")
+printf '\nCALLS=%s\n' "${calls// /}"
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [[ "$output" == *"LOCAL_CALLS=1"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"REMOTE_CALLS=2"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"FAIL_CALLS=4"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"local=0 remote=1 local=0 fail=2 interrupted=130 "* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"CALLS=5"* ]] || { echo "$output"; return 1; }
 }

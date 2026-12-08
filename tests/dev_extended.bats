@@ -2117,6 +2117,10 @@ clean_dev_mobile() { :; }
 clean_dev_jvm() { :; }
 clean_dev_jetbrains_toolbox() { :; }
 clean_dev_ai_agents() { :; }
+# Both read the host process list and may report or signal real processes;
+# tests/clean_automation_browsers.bats and tests/clean_orphan_dev_servers.bats own them.
+clean_dev_automation_browsers() { :; }
+clean_dev_orphan_servers() { :; }
 clean_dev_other_langs() { :; }
 clean_dev_cicd() { :; }
 clean_dev_database() { :; }
@@ -3642,6 +3646,8 @@ clean_dev_ai_agents() {
     _mole_record_clean_cancellation 124
     return 124
 }
+clean_dev_automation_browsers() { echo "UNEXPECTED_LATER_DELETE"; }
+clean_dev_orphan_servers() { echo "UNEXPECTED_LATER_DELETE"; }
 clean_dev_other_langs() { echo "UNEXPECTED_LATER_DELETE"; }
 set +e
 clean_developer_tools
