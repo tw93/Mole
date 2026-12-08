@@ -25,12 +25,57 @@ source "$SCRIPT_DIR/../lib/core/common.sh"
 source "$SCRIPT_DIR/../lib/ui/menu_paginated.sh"
 
 # The selection menu manages its own alternate screen.
+SLIM_CLEANUP_DONE=false
+SLIM_SESSION_OPENED=false
+
+slim_install_signal_traps() {
+    trap 'trap "" INT TERM; trap - EXIT; cleanup; exit 130' INT
+    trap 'trap "" INT TERM; trap - EXIT; cleanup; exit 143' TERM
+}
+
+slim_start_operation_session() {
+    local _slim_session_signal=""
+    trap '_slim_session_signal=INT' INT
+    trap '_slim_session_signal=TERM' TERM
+    log_operation_session_start "$MOLE_CURRENT_COMMAND"
+    if [[ -n "${MOLE_CURRENT_COMMAND:-}" && "${_MOLE_OPLOG_RUN_COMMAND:-}" == "$MOLE_CURRENT_COMMAND" ]]; then
+        SLIM_SESSION_OPENED=true
+    fi
+    slim_install_signal_traps
+    [[ -z "$_slim_session_signal" ]] || kill -s "$_slim_session_signal" $$
+}
+
+slim_end_operation_session() {
+    # Ignore INT/TERM across the brief end-marker write so child processes like
+    # date(1) inherit SIG_IGN and cannot die mid-write on a process-group signal.
+    trap '' INT TERM
+    if [[ "$SLIM_SESSION_OPENED" == "true" ]]; then
+        if [[ -n "${MOLE_CURRENT_COMMAND:-}" && "${_MOLE_OPLOG_RUN_COMMAND:-}" == "$MOLE_CURRENT_COMMAND" ]]; then
+            log_operation_session_end "$MOLE_CURRENT_COMMAND" "${total_slimmed:-0}" "$((${total_freed_bytes:-0} / 1024))"
+        fi
+        SLIM_SESSION_OPENED=false
+    fi
+    slim_install_signal_traps
+}
+
 cleanup() {
+    trap '' INT TERM
+    if [[ "$SLIM_CLEANUP_DONE" == "true" ]]; then
+        return 0
+    fi
+    SLIM_CLEANUP_DONE=true
     show_cursor
     cleanup_temp_files
+    # Close any open slim session opened by this invocation before an early
+    # exit or signal trap. Normal runs already closed it via
+    # slim_end_operation_session and cleared SLIM_SESSION_OPENED.
+    if [[ "$SLIM_SESSION_OPENED" == "true" && -n "${MOLE_CURRENT_COMMAND:-}" && "${_MOLE_OPLOG_RUN_COMMAND:-}" == "$MOLE_CURRENT_COMMAND" ]]; then
+        log_operation_session_end "$MOLE_CURRENT_COMMAND" "${total_slimmed:-0}" "$((${total_freed_bytes:-0} / 1024))"
+        SLIM_SESSION_OPENED=false
+    fi
 }
 trap cleanup EXIT
-trap 'trap - EXIT; cleanup; exit 130' INT TERM
+slim_install_signal_traps
 
 readonly SLIM_EXIT_UNSUPPORTED=4
 # Signature and Gatekeeper checks read every file of a large app.
@@ -790,21 +835,24 @@ slim_one_app() {
     elif ! mv "$copy" "$app" 2> /dev/null; then
         swap_failed="original is in the Trash, drag it back to ${app%/*}"
     fi
-    trap 'trap - EXIT; cleanup; exit 130' INT TERM
     if [[ -n "$swap_failed" ]]; then
+        [[ -z "$swap_signal" ]] || trap '' INT TERM
         [[ "$swap_failed" == "could not move"* ]] && slim_discard_stage "$stage"
         record_slim_failure "$app" "$swap_failed"
+        slim_install_signal_traps
         [[ -z "$swap_signal" ]] || kill -s "$swap_signal" $$
         [[ "$swap_failed" == "could not move"* ]] && mole_rc_timeout_or_signal "$delete_rc" && return "$delete_rc"
         return 0
     fi
-    [[ -z "$swap_signal" ]] || kill -s "$swap_signal" $$
 
+    [[ -z "$swap_signal" ]] || trap '' INT TERM
     slim_discard_stage "$stage"
     total_slimmed=$((total_slimmed + 1))
     SLIM_DONE_NAMES+=("${SLIM_APP_NAMES[index]}")
     total_freed_bytes=$((total_freed_bytes + bytes))
     log_operation "$MOLE_CURRENT_COMMAND" "REBUILT" "$app" "removed Intel code, $(bytes_to_human "$bytes")"
+    slim_install_signal_traps
+    [[ -z "$swap_signal" ]] || kill -s "$swap_signal" $$
     return 0
 }
 
@@ -995,7 +1043,7 @@ main() {
     IFS=',' read -ra indices <<< "$MOLE_SELECTION_RESULT"
     confirm_slim_selection "${indices[@]}" || return 0
 
-    log_operation_session_start "$MOLE_CURRENT_COMMAND"
+    slim_start_operation_session
     local idx slim_rc=0 current=0 before failed_before name prefix=""
     for idx in "${indices[@]}"; do
         [[ "$idx" =~ ^[0-9]+$ && $idx -lt ${#SLIM_APP_PATHS[@]} ]] || continue
@@ -1018,7 +1066,7 @@ main() {
         fi
         [[ $slim_rc -eq 0 ]] || break
     done
-    log_operation_session_end "$MOLE_CURRENT_COMMAND" "$total_slimmed" "$((total_freed_bytes / 1024))"
+    slim_end_operation_session
 
     show_slim_summary
     [[ $slim_rc -eq 0 ]] || return "$slim_rc"
