@@ -482,6 +482,62 @@ EOF
 	[[ "$output" == *"UPDATE_CALLED"* ]]
 }
 
+@test "interactive_main_menu U shortcut runs the update the notice offers" {
+	# The nightly notice tells the user to run `mo update --nightly`. A plain
+	# update_mole on a nightly install switches it to stable, so U has to ask for
+	# the nightly update. Everything else keeps the plain update: a stable
+	# notice, a nightly notice another copy left in the shared cache for a stable
+	# install, and a Homebrew install, which has no nightly update to run.
+	run /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+HOME="$(mktemp -d)"
+export HOME MOLE_TEST_MODE=1 MOLE_SKIP_MAIN=1
+export MOLE_CONFIG_DIR="$HOME/config"
+mkdir -p "$HOME/.cache/mole" "$MOLE_CONFIG_DIR"
+msg_cache="$HOME/.cache/mole/update_message"
+receipt="$MOLE_CONFIG_DIR/install_channel"
+nightly_notice='New nightly commit bbbbbbb available, run mo update --nightly'
+source "$PROJECT_ROOT/mole"
+show_brand_banner() { :; }
+show_main_menu() { :; }
+hide_cursor() { :; }
+show_cursor() { :; }
+clear() { :; }
+update_mole() { echo "UPDATE_CALLED:$*"; }
+read_key() { echo "UPDATE"; }
+press_u() {
+    printf '%s\n' "$2" > "$msg_cache"
+    printf 'CHANNEL=%s\n' "$1" > "$receipt"
+    ( interactive_main_menu )
+}
+is_homebrew_install() { return 1; }
+press_u nightly "$nightly_notice"
+press_u nightly 'Update 9.8.7 available, run mo update'
+press_u stable "$nightly_notice"
+# No receipt of its own: the default one belongs to another install.
+mkdir -p "$HOME/.config/mole"
+printf 'CHANNEL=nightly\n' > "$HOME/.config/mole/install_channel"
+printf '%s\n' "$nightly_notice" > "$msg_cache"
+rm -f "$receipt"
+( interactive_main_menu )
+is_homebrew_install() { return 0; }
+press_u nightly "$nightly_notice"
+EOF
+
+	[ "$status" -eq 0 ] || {
+		echo "$output"
+		return 1
+	}
+	local expected=("UPDATE_CALLED:false true" "UPDATE_CALLED:" "UPDATE_CALLED:" "UPDATE_CALLED:" "UPDATE_CALLED:")
+	local i
+	for i in 0 1 2 3 4; do
+		[[ "${lines[$i]}" == "${expected[$i]}" ]] || {
+			echo "case $i: $output"
+			return 1
+		}
+	done
+}
+
 @test "interactive_main_menu quits on EOF but keeps running through idle ticks" {
 	# The body runs from a file: Bash 3.2 misreads a script fed on stdin once a
 	# function returns from inside a loop here, replaying the tail of a comment.
