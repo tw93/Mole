@@ -545,6 +545,29 @@ PLIST
 	[[ "$(lipo -archs "${trashed[0]}/Contents/MacOS/Fixture")" == *x86_64* ]]
 }
 
+@test "slim plans and thins its scratch files when noclobber is inherited" {
+	[[ "$SLIM_HAVE_FAT_TOOLCHAIN" == "1" ]] || skip "needs clang and a developer directory"
+	local app
+	app=$(make_fixture_app)
+	mole_test_fake_command spctl 'exit 0'
+
+	run slim_env SHELLOPTS=noclobber MOLE_SLIM_TEST_HOST_ARM64=1 /bin/bash -c '
+		source "$1"
+		slim_signing_team() { echo ABCDE12345; }
+		slim_preflight || exit 9
+		collect_slim_candidates || exit 8
+		cut -f1 "${SLIM_APP_PLANS[0]}" | sort
+		slim_one_app 0 || exit 7
+		echo "slimmed=$total_slimmed failed=${SLIM_FAILED_REASONS[*]:-}"
+	' bash "$PROJECT_ROOT/bin/slim.sh"
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"Contents/Frameworks/libfixture.dylib"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"slimmed=1 failed="* ]] || { echo "$output"; return 1; }
+	[[ "$(lipo -archs "$app/Contents/MacOS/Fixture")" == "arm64" ]] || return 1
+	[[ "$(lipo -archs "$app/Contents/Frameworks/libfixture.dylib")" == "arm64" ]]
+}
+
 @test "slim keeps the original untouched when the copy fails Gatekeeper" {
 	[[ "$SLIM_HAVE_FAT_TOOLCHAIN" == "1" ]] || skip "needs clang and a developer directory"
 	local app before
@@ -729,6 +752,36 @@ exec /usr/bin/codesign \"\$@\""
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"listed=1"* ]] || return 1
 	[[ "$output" == *"failed=Fixture (still running)"* ]] || return 1
+	[[ "$(lipo -archs "$app/Contents/MacOS/Fixture")" == *x86_64* ]] || return 1
+	[ -z "$(ls -A "$TRASH_DIR")" ]
+}
+
+@test "slim rereads Open using Rosetta when slimming starts, not the scan snapshot" {
+	[[ "$SLIM_HAVE_FAT_TOOLCHAIN" == "1" ]] || skip "needs clang and a developer directory"
+	local app
+	app=$(make_fixture_app)
+	mole_test_fake_command spctl 'exit 0'
+
+	run slim_env HOME="$BATS_TEST_TMPDIR/home-rosetta" MOLE_SLIM_TEST_HOST_ARM64=1 /bin/bash -c '
+		source "$1"
+		slim_signing_team() { echo ABCDE12345; }
+		slim_preflight || exit 9
+		collect_slim_candidates || exit 8
+		echo "listed=${#SLIM_APP_PATHS[@]}"
+		# The user ticks "Open using Rosetta" while the selector is open.
+		ls_dir="$HOME/Library/Preferences/com.apple.LaunchServices"
+		mkdir -p "$ls_dir"
+		plutil -create xml1 "$ls_dir/com.apple.LaunchServices.plist"
+		plutil -insert LSArchitecturesForX86_64 -dictionary "$ls_dir/com.apple.LaunchServices.plist"
+		plutil -insert LSArchitecturesForX86_64.com\\.example\\.molefixture -array "$ls_dir/com.apple.LaunchServices.plist"
+		slim_one_app 0 || exit 7
+		echo "slimmed=$total_slimmed failed=${SLIM_FAILED_NAMES[*]:-} (${SLIM_FAILED_REASONS[*]:-})"
+	' bash "$PROJECT_ROOT/bin/slim.sh"
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"listed=1"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"slimmed=0 "* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"failed=Fixture (set to open using Rosetta)"* ]] || { echo "$output"; return 1; }
 	[[ "$(lipo -archs "$app/Contents/MacOS/Fixture")" == *x86_64* ]] || return 1
 	[ -z "$(ls -A "$TRASH_DIR")" ]
 }

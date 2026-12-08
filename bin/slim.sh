@@ -282,31 +282,14 @@ slim_sealing_root() {
     return 1
 }
 
-_SLIM_EXE_CACHE_ROOTS=()
-_SLIM_EXE_CACHE_VALS=()
-
-_slim_bundle_executable() {
-    local plist="$1" i exe=""
-    for ((i = 0; i < ${#_SLIM_EXE_CACHE_ROOTS[@]}; i++)); do
-        if [[ "${_SLIM_EXE_CACHE_ROOTS[i]}" == "$plist" ]]; then
-            printf '%s' "${_SLIM_EXE_CACHE_VALS[i]}"
-            return 0
-        fi
-    done
-    exe=$(slim_plist_value "$plist" CFBundleExecutable || echo "")
-    _SLIM_EXE_CACHE_ROOTS+=("$plist")
-    _SLIM_EXE_CACHE_VALS+=("$exe")
-    printf '%s' "$exe"
-}
-
 # A bundle's main executable carries the bundle signature itself, so the
 # seal never lists it.
 slim_is_main_executable() {
     local file="$1" root="$2" exe="" dir="${1%/*}"
     if [[ "$dir" == "$root/MacOS" ]]; then
-        exe=$(_slim_bundle_executable "$root/Info.plist")
+        exe=$(slim_plist_value "$root/Info.plist" CFBundleExecutable || echo "")
     elif [[ "$dir" == "$root" && "$root" == *.framework/Versions/* ]]; then
-        exe=$(_slim_bundle_executable "$root/Resources/Info.plist")
+        exe=$(slim_plist_value "$root/Resources/Info.plist" CFBundleExecutable || echo "")
     fi
     [[ -n "$exe" && "${file##*/}" == "$exe" ]]
 }
@@ -406,7 +389,7 @@ slim_seal_keys_file() {
         fi
     done
     keys_file=$(create_temp_file) || return 1
-    slim_sealed_keys "$root/_CodeSignature/CodeResources" > "$keys_file" || true
+    slim_sealed_keys "$root/_CodeSignature/CodeResources" >| "$keys_file" || true
     roots+=("$root")
     root_keys+=("$keys_file")
 }
@@ -447,10 +430,10 @@ _slim_list_universal_macho() {
 slim_plan_app() {
     local app="${1%/}" plan_file="$2"
     local -a roots=() root_keys=()
-    _SLIM_EXE_CACHE_ROOTS=()
-    _SLIM_EXE_CACHE_VALS=()
     local total=0 file
-    : > "$plan_file"
+    # mktemp created the scratch files here, so >| keeps an inherited
+    # noclobber (exported SHELLOPTS or BASH_ENV) from refusing every write.
+    : >| "$plan_file"
 
     while IFS= read -r file; do
         local root
@@ -648,7 +631,7 @@ slim_thin_file() {
     # head stops reading once it has the slice, so when the slice is not the
     # last one tail dies of SIGPIPE; the size and Mach-O checks below are what
     # decide whether the copy is whole.
-    if ! { tail -c +"$((off + 1))" "$file" 2> /dev/null || true; } | head -c "$size" > "$out" 2> /dev/null; then
+    if ! { tail -c +"$((off + 1))" "$file" 2> /dev/null || true; } | head -c "$size" >| "$out" 2> /dev/null; then
         rm -f "$out" # SAFE: exclusively created slice output inside the staging copy
         return 1
     fi
@@ -710,6 +693,9 @@ slim_one_app() {
         record_slim_failure "$app" "whitelist unavailable"
         return 0
     fi
+    # The Rosetta snapshot only speeds up the scan. "Open using Rosetta" may be
+    # set while the selector is open, so each attempt reads the preference anew.
+    _SLIM_ROSETTA_CACHE_LOADED=false
     reason=$(slim_skip_reason "$app")
     if [[ -n "$reason" ]]; then
         record_slim_failure "$app" "$reason"
