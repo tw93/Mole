@@ -576,22 +576,23 @@ purge_artifact_has_authored_content() {
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
     local probe_rc=0
     local node_marker="${_PURGE_CHECK_NODE_MARKER:-}"
-    if [[ -n "$node_marker" ]]; then
-        # Single tree walk covering authored keys/repos and post-install edits
-        # outside pruned build-tool caches for node_modules candidates.
-        evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-            \( -name .git -o -name '*-keypair.json' \) -print -quit -o \
-            -type d \( -path "$path/.cache" -o -path "$path/.vite" -o -path "$path/.vite-temp" \
-            -o -path "$path/.vitest-cache" \) -prune -o \
-            -type f ! -name '.DS_Store' -newer "$node_marker" -print -quit 2> /dev/null) || probe_rc=$?
-    else
-        evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-            \( -name .git -o -name '*-keypair.json' \) -print -quit 2> /dev/null) || probe_rc=$?
-    fi
+    # Authored keys/repos must walk the full artifact, including build-tool
+    # caches. Pruning those directories would miss a nested .git or keypair.
+    evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
+        \( -name .git -o -name '*-keypair.json' \) -print -quit 2> /dev/null) || probe_rc=$?
     [[ $probe_rc -le 128 ]] || return "$probe_rc"
     [[ $probe_rc -eq 0 ]] || return 2
     [[ -z "$evidence" ]] || return 0
     if [[ -n "$node_marker" ]]; then
+        # Post-install edits still ignore disposable top-level tool caches.
+        probe_rc=0
+        evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
+            -type d \( -path "$path/.cache" -o -path "$path/.vite" -o -path "$path/.vite-temp" \
+            -o -path "$path/.vitest-cache" \) -prune -o \
+            -type f ! -name '.DS_Store' -newer "$node_marker" -print -quit 2> /dev/null) || probe_rc=$?
+        [[ $probe_rc -le 128 ]] || return "$probe_rc"
+        [[ $probe_rc -eq 0 ]] || return 2
+        [[ -z "$evidence" ]] || return 0
         _PURGE_NODE_MODULES_NEWER_CLEAN="$path"
     fi
 
@@ -1522,7 +1523,7 @@ is_protected_purge_artifact() {
     case "$base" in
         node_modules)
             local node_rc=0
-            purge_node_modules_is_protected "$path" "$deadline" || node_rc=$?
+            purge_node_modules_is_protected "$physical_path" "$deadline" || node_rc=$?
             [[ $node_rc -le 128 ]] || return "$node_rc"
             if [[ $node_rc -eq 2 ]]; then
                 PURGE_PROTECTION_UNVERIFIED=true
