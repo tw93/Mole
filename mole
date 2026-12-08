@@ -350,7 +350,22 @@ interactive_main_menu() {
                 show_cursor
                 mole_report_program_status working
                 clear
-                update_mole
+                # Run the nightly update the notice offers, since a plain update
+                # moves a nightly install to stable. The notice cache is shared by
+                # every copy under this HOME and Homebrew has no nightly update,
+                # so this copy's own receipt, not the default one another install
+                # may have written, must say nightly too.
+                local own_receipt="${MOLE_CONFIG_DIR:-${SCRIPT_DIR:-}}/install_channel"
+                local own_channel=""
+                if [[ "${MAIN_MENU_UPDATE_MESSAGE:-}" == *"mo update --nightly"* && -f "$own_receipt" ]]; then
+                    own_channel=$(LC_ALL=C sed -n 's/^CHANNEL=\(.*\)$/\1/p' "$own_receipt" 2> /dev/null |
+                        head -1) || own_channel=""
+                fi
+                if [[ "$own_channel" == "nightly" ]] && ! is_homebrew_install; then
+                    update_mole false true
+                else
+                    update_mole
+                fi
                 exit 0
                 ;;
             "QUIT") cleanup_and_exit ;;
