@@ -288,13 +288,53 @@ _user_cache_root_held_by_singleton() {
     return 1
 }
 
+# Return 0 if a user cache root directly is or shallowly holds a UNIX socket
+# (so daemon tools such as cua-driver or docker-secrets-engine keep their
+# active socket paths), 1 when conclusively socket-free, or signal status >=128.
+_user_cache_holds_socket() {
+    local candidate="${1:-}"
+    [[ -S "$candidate" ]] && return 0
+    [[ -d "$candidate" && ! -L "$candidate" ]] || return 1
+    local sock_path="" find_rc=0
+    sock_path=$(run_with_timeout "${MOLE_TIMEOUT_MEDIUM_PROBE_SEC:-2}" \
+        "$FIND_BSD" "$candidate" -maxdepth 2 -type s -print -quit 2> /dev/null) || find_rc=$?
+    if mole_rc_signal "$find_rc"; then
+        return "$find_rc"
+    fi
+    [[ $find_rc -eq 0 && -z "$sock_path" ]] && return 1
+    return 0
+}
+
+# Final-sink callback for User app cache removals: keep Deno/tool-home guards
+# and recheck shallow sockets after sizing before safe_remove unlinks.
+_user_cache_final_guard() {
+    local candidate="${1:-}"
+    _user_cache_deno_delete_guard "$candidate" || return $?
+    local sock_rc=0
+    _user_cache_holds_socket "$candidate" || sock_rc=$?
+    if [[ $sock_rc -eq 0 ]]; then
+        return 1
+    elif mole_rc_signal "$sock_rc"; then
+        return "$sock_rc"
+    fi
+    return 0
+}
+
 # Delete-time callback for the User app cache sweep: the Deno root check, whose
-# refusal stops the batch, then the browser lock of this root, whose refusal
-# skips only it, so a browser started during the sweep keeps its cache.
+# refusal stops the batch, then shallow UNIX sockets and the browser lock of
+# this root, whose refusals skip only this candidate.
 _user_cache_delete_guard() {
     local candidate="${1:-}"
     _MOLE_SAFE_CLEAN_SKIP_PATH=""
     _user_cache_deno_delete_guard "$candidate" || return $?
+    local sock_rc=0
+    _user_cache_holds_socket "$candidate" || sock_rc=$?
+    if [[ $sock_rc -eq 0 ]]; then
+        _MOLE_SAFE_CLEAN_SKIP_PATH="$candidate"
+        return 1
+    elif mole_rc_signal "$sock_rc"; then
+        return "$sock_rc"
+    fi
     _user_cache_root_held_by_singleton "$candidate" || return 0
     _MOLE_SAFE_CLEAN_SKIP_PATH="$candidate"
     return 1
@@ -431,7 +471,7 @@ clean_user_essentials() {
         # Ask twice on purpose: safe_clean_guarded filters the batch, and the
         # sink guard re-asks after every other check, immediately before rm,
         # because safe_remove does real work between the two.
-        local _MOLE_SAFE_REMOVE_FINAL_GUARD=_user_cache_deno_delete_guard
+        local _MOLE_SAFE_REMOVE_FINAL_GUARD=_user_cache_final_guard
         safe_clean_guarded _user_cache_delete_guard \
             "${user_cache_targets[@]}" "User app cache" || user_cache_rc=$?
         if [[ $user_cache_rc -eq 75 ]]; then
