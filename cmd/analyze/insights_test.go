@@ -3,9 +3,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -114,6 +116,50 @@ func TestMeasureOldDownloads(t *testing.T) {
 	// Size should be approximately the size of old.txt (16 bytes) but not new.txt.
 	if size > 1024 {
 		t.Errorf("size %d seems too large for a 16-byte file", size)
+	}
+}
+
+func TestMeasureOldDownloadsCountsAllocatedBytesOfSparseFiles(t *testing.T) {
+	dir := t.TempDir()
+	sparse := filepath.Join(dir, "partial.iso")
+	f, err := os.Create(sparse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Real data at the start, then a hole up to 1 GiB, so the expected size is
+	// neither zero nor the logical length.
+	if _, err := f.Write(bytes.Repeat([]byte{0xA5}, 64<<10)); err != nil {
+		t.Fatal(err)
+	}
+	const logical = int64(1) << 30
+	if err := f.Truncate(logical); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().AddDate(0, 0, -100)
+	if err := os.Chtimes(sparse, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	var st syscall.Stat_t
+	if err := syscall.Stat(sparse, &st); err != nil {
+		t.Fatal(err)
+	}
+	allocated := st.Blocks * 512
+	if allocated <= 0 || allocated >= logical {
+		t.Skipf("file system did not keep the file sparse: %d of %d bytes allocated", allocated, logical)
+	}
+
+	size, err := measureOldDownloads(context.Background(), dir, 30)
+	if err != nil {
+		t.Fatalf("measureOldDownloads: %v", err)
+	}
+	// Directories are measured with du, which counts allocated blocks, and the
+	// scanner uses allocated bytes when below the logical length, so a sparse
+	// file must not count at its logical length.
+	if size != allocated {
+		t.Fatalf("old downloads size = %d, want the %d allocated bytes, not the %d-byte logical length", size, allocated, logical)
 	}
 }
 

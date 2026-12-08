@@ -156,7 +156,9 @@ func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, e
 				failures.record(err)
 				total += size
 			} else {
-				total += info.Size()
+				// Size files as the scanner does, so a sparse file counts its
+				// allocated blocks, as du does for the directories above.
+				total += getActualFileSize(filepath.Join(dir, entry.Name()), info)
 			}
 		}
 	}
