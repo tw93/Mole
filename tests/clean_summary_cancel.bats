@@ -619,3 +619,64 @@ EOF
     [[ "$content" == *"RENDER_WHILE:Preparing summary..."* ]] || { echo "$content"; return 1; }
     [[ "$content" == *"SUMMARY_WHILE:none"* ]] || { echo "$content"; return 1; }
 }
+
+@test "clean writes session end marker on early abort and signal without duplicating normal exit" {
+    local log="$HOME/Library/Logs/mole/operations.log"
+    rm -f "$log"
+
+    # 1. Abort inside start_cleanup (preview file creation failure) after session start.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MOLE_DRY_RUN=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=true
+prepare_clean_preview_file() { return 1; }
+start_cleanup
+EOF
+    [ "$status" -ne 0 ] || { echo "$output"; return 1; }
+    [ -f "$log" ] || { echo "missing operations.log"; return 1; }
+    [ "$(grep -c 'session started' "$log")" -eq 1 ] || { cat "$log"; return 1; }
+    [ "$(grep -c 'session ended' "$log")" -eq 1 ] || { cat "$log"; return 1; }
+
+    # 2. Signal exit mid-cleanup also closes the session without duplicating normal exit.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+for fn in clean_user_essentials clean_finder_metadata clean_app_caches \
+    clean_browsers run_cloud_and_office_cleanup clean_developer_tools \
+    clean_user_gui_applications clean_virtualization_tools \
+    clean_application_support_logs clean_orphaned_app_data \
+    clean_orphaned_system_services clean_orphaned_container_stubs \
+    show_user_launch_agent_hint_notice \
+    clean_apple_silicon_caches clean_cached_device_firmware \
+    clean_time_machine_failed_backups check_large_file_candidates \
+    show_project_artifact_hint_notice; do
+    eval "$fn() { return 0; }"
+done
+clean_user_essentials() { kill -TERM "$$"; }
+start_cleanup
+perform_cleanup
+EOF
+    [ "$status" -eq 143 ] || { echo "$output"; return 1; }
+    [ "$(grep -c 'session started' "$log")" -eq 2 ] || { cat "$log"; return 1; }
+    [ "$(grep -c 'session ended' "$log")" -eq 2 ] || { cat "$log"; return 1; }
+
+    # 3. Normal completion logs exactly one session end marker (no duplicate in EXIT trap).
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+main --dry-run
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$(grep -c 'session started' "$log")" -eq 3 ] || { cat "$log"; return 1; }
+    [ "$(grep -c 'session ended' "$log")" -eq 3 ] || { cat "$log"; return 1; }
+
+    # 4. --help exits before start_cleanup and leaves zero extra session markers.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+main --help
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$(grep -c 'session started' "$log")" -eq 3 ] || { cat "$log"; return 1; }
+    [ "$(grep -c 'session ended' "$log")" -eq 3 ] || { cat "$log"; return 1; }
+}
