@@ -2,6 +2,43 @@
 
 One entry per run of `.claude/skills/weekly-audit`, newest first, covering Mole CLI (macOS) on `main`, Mole CLI (Windows) on `windows` and, since 2026-11-10, Mole CLI (Linux) on `linux`. The next run reads the newest entry for its commit window (`Next window from`), for the items it must not report again (`Decided, do not re-report`), and rechecks `Open` first. Facts here are a run record; lasting invariants live in `AGENTS.md` on each branch.
 
+## 2026-12-08 Pre-release review of main since V1.76.0
+
+- Frozen sources: main `f7588c89` (96 commits, 121 files since `V1.76.0`); windows and linux had no commits since `V1.48.0-windows` and `V0.9.0-linux`, so only main was audited. Five read-only passes (two deletion-safety, Go TUIs, over-design plus performance, stale plus codify), the main session's launcher fixture run (`find_app_files` for Steam, Epic, GOG, Battle.net, Parallels, UTM, Ollama, LM Studio) and owner-command check, then fixes in six worktrees, a ShellCheck pass, a rule simplification, an independent meaning review of the guidance and a second review of the code diff, which found one P2 (a test-mode row dropped silently), fixed.
+- Landed: main `3983dc47` (status), `c5bfac27` (analyze), `6d1e6b3d` (uninstall), `a6818ee7` (clean), `fe2a65c4` (slim), `fac2d337` (ui), `7ce08e5d` (noclobber), `206a78bc` (ShellCheck 0.12), `e7349d63` (purge test), `4a59c9ab` (release ledger check), `555186b1` (SYNC), `5a8876b9` (incidents), `d3610d46` (rules), plus this entry. Synced over `605d455c` (#2328) before committing; purge suites 276/276 and `check.sh --no-format` reran on the combined HEAD.
+- Verification on the integrated tree: `check.sh --no-format` exit 0 with ShellCheck 0.12.0, Go tests and `-race` pass, full `scripts/test.sh` 2857 tests 0 failures. CI at the pushed SHA is in the push report.
+- Next window from: main this entry's commit, windows `5056fbbc`, linux `origin/linux` at its `V0.9.0-linux` head.
+
+| Item | Disposition | Evidence |
+| --- | --- | --- |
+| macOS: `mo status` showed the startup disk about 5% used after the gopsutil v4.26.11 bump (Used is one APFS volume) | Fixed | Reproduced (13.8 GB vs Total-Free 760 GB); real-statfs test |
+| macOS: receipt scan dedupe set global, a later scan omitted apps and could cache the short list (2ab0f039) | Fixed | Reproduced by two agents; cache name v2 |
+| macOS: orphaned dev servers were killed, a test could signal host processes, a ps/lsof timeout cancelled mo clean (9e48f698) | Fixed | Maintainer: report only, no signals beyond automation browsers |
+| macOS: batched brew info timeout aborted a multi-app uninstall (#2294) | Fixed | Static; test with timed-out chunk |
+| macOS: 35 SC2337 sites; two real bugs (container plist removed on failed listing, brew "already installed" lost past 64 KB) | Fixed | I-202, I-203 |
+| macOS: noclobber class fixed five times one site at a time | Fixed at the source | `set +C` in base.sh and install.sh; I-204 |
+| macOS: `--with-data` preselected LM Studio's legacy model home | Fixed | Maintainer approved; I-205 |
+| macOS: slim Rosetta snapshot, two caches that never filled, docker memo, preview cache dead branches, selector forks, dead du helpers, analyze multi-path stop and flag order, mascot tick | Fixed | Tests red on old code where behavior changed |
+| SYNC.md 53 stale release rows, CloudStorage row, missing cross-CLI rows; 19 stale lock lines; 18 missing incident rows | Fixed | `scripts/release_ledger_check.py` added to the release runbook |
+| Purge color test flaky under host activity (real lsof) | Fixed | Stubbed host probes |
+
+### Decided, do not re-report
+
+- The 2026-11-10 and 2026-11-27 lists still hold.
+- CloudStorage stays out of default purge discovery (maintainer 2026-12-08).
+- `mo clean` signals no process except leaked automation browsers (maintainer 2026-12-08).
+- Uninstall preview sizes may be reused within one confirmation screen (maintainer 2026-12-08).
+- The preference plist repair may act on batches linted before its budget ends; each removal rests on per-file evidence (AGENTS.md Long cleanup scans).
+- A path starting with `-` must follow `--` in `mo analyze`, since flags may follow paths.
+
+### Open
+
+- Rule volume: the simplification found no rule whose code or lock had gone; merges and moved narration were outweighed by this window's new rules. AGENTS.md plus `.claude/rules` is 243,957 bytes (AGENTS.md 29,679, ceiling lowered from 29,896); next 20% trigger stays 251,000 against the 209,373 baseline. SYNC.md 92,260 bytes after archiving 52,669 to docs/sync-archive.md.
+- SYNC.md keeps three closed sections only because docs/weekly-audit.md and a sibling row point at them (2026-11-10, 2026-11-27 pre-release, 2026-11-22 invisible marks).
+- The 2026-12-08 SYNC rows are Pending for Mole CLI (Linux) and Mole CLI (Windows): rotated history log, sparse Old Downloads, analyze selection, overview cache, total_files, multi-path JSONL.
+- The risk breaker is on (66 incidents in seven days, 46 of them `review`); the maintainer reads each listed fix before the next release.
+- Not done: `uninstall_normalize_size_display` in bin/uninstall.sh still forks per row; the analyze TUI does not re-clamp scroll on resize (pre-existing).
+
 ## 2026-11-27 Three-CLI pre-release review
 
 - Frozen sources: main `3da229e1` (85 commits since `V1.74.0`), windows `7bc90036` (24 since `V1.46.0-windows`), linux `febde8ac` (14 since `V0.7.1-linux`). Scope: every change since each branch's last stable tag and its direct callers, at the maintainer's request before a release of all three, in five read-only passes: macOS deletion safety, macOS Shell and Go correctness, the Windows window, the Linux window with tw93/Mole#2124, and stale guidance on all three. A sixth agent reviewed the fix diffs without the first passes' conclusions.
