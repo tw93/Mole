@@ -85,6 +85,7 @@ func TestCollectFastAvoidsExternalCommands(t *testing.T) {
 			Path:        path,
 			Fstype:      "apfs",
 			Total:       2 * 1024 * 1024 * 1024,
+			Free:        1024 * 1024 * 1024,
 			Used:        1024 * 1024 * 1024,
 			UsedPercent: 50,
 		}, nil
@@ -126,6 +127,7 @@ func TestCollectProcessesKeepsLiveProcessesWithCachedEnrichment(t *testing.T) {
 			Path:        path,
 			Fstype:      "apfs",
 			Total:       2 * 1024 * 1024 * 1024,
+			Free:        1024 * 1024 * 1024,
 			Used:        1024 * 1024 * 1024,
 			UsedPercent: 50,
 		}, nil

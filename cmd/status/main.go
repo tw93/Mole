@@ -48,7 +48,11 @@ func shouldUseJSONOutput(forceJSON bool, stdout *os.File) bool {
 }
 
 type tickMsg struct{}
-type animTickMsg struct{}
+
+// animTickMsg carries the generation of the chain that scheduled it, so a tick
+// still in flight from before a hide/show toggle is dropped instead of
+// running alongside the new chain.
+type animTickMsg struct{ gen uint64 }
 
 type model struct {
 	collector     *Collector
@@ -61,8 +65,9 @@ type model struct {
 	lastUpdated   time.Time
 	collecting    bool
 	animFrame     int
-	catHidden     bool // true = hidden, false = visible
-	cpuCores      int  // how many CPU cores to list; 0 = all
+	animGen       uint64 // current animation chain; ticks from older chains are dropped
+	catHidden     bool   // true = hidden, false = visible
+	cpuCores      int    // how many CPU cores to list; 0 = all
 	metricsRev    uint64
 	bodyCache     *statusBodyCache
 }
@@ -127,7 +132,7 @@ func (m model) Init() tea.Cmd {
 	if m.catHidden {
 		return tickAfter(0)
 	}
-	return tea.Batch(tickAfter(0), animTick())
+	return tea.Batch(tickAfter(0), animTick(m.animGen))
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -140,8 +145,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Toggle cat visibility and persist preference
 			m.catHidden = !m.catHidden
 			saveCatHidden(m.catHidden)
+			// Retire any tick still in flight; showing starts one fresh chain.
+			m.animGen++
 			if !m.catHidden {
-				return m, animTick()
+				return m, animTick(m.animGen)
 			}
 			return m, nil
 		case "c":
@@ -178,11 +185,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		delay := m.schedule.recordCompletion(msg, refreshInterval)
 		return m, tickAfter(delay)
 	case animTickMsg:
-		if m.catHidden {
+		if m.catHidden || msg.gen != m.animGen {
 			return m, nil
 		}
 		m.animFrame++
-		return m, animTickWithSpeed(m.metrics.CPU.Usage)
+		return m, animTickWithSpeed(m.animGen, m.metrics.CPU.Usage)
 	}
 	return m, nil
 }
@@ -317,14 +324,14 @@ func tickAfter(delay time.Duration) tea.Cmd {
 	return tea.Tick(delay, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
-func animTick() tea.Cmd {
-	return tea.Tick(200*time.Millisecond, func(time.Time) tea.Msg { return animTickMsg{} })
+func animTick(gen uint64) tea.Cmd {
+	return tea.Tick(200*time.Millisecond, func(time.Time) tea.Msg { return animTickMsg{gen: gen} })
 }
 
-func animTickWithSpeed(cpuUsage float64) tea.Cmd {
+func animTickWithSpeed(gen uint64, cpuUsage float64) tea.Cmd {
 	// Higher CPU = faster animation.
 	interval := max(300-int(cpuUsage*2.5), 50)
-	return tea.Tick(time.Duration(interval)*time.Millisecond, func(time.Time) tea.Msg { return animTickMsg{} })
+	return tea.Tick(time.Duration(interval)*time.Millisecond, func(time.Time) tea.Msg { return animTickMsg{gen: gen} })
 }
 
 // runJSONMode collects metrics once and outputs as JSON.

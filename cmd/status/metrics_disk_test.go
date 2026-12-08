@@ -309,6 +309,7 @@ func TestCollectDisksFastSkipsSlowCorrections(t *testing.T) {
 			Path:        path,
 			Fstype:      "apfs",
 			Total:       rawTotal,
+			Free:        rawTotal - rawUsed,
 			Used:        rawUsed,
 			UsedPercent: 50,
 		}, nil

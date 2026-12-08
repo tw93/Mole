@@ -106,12 +106,12 @@ func collectDisksWithCorrections(useCorrections bool) ([]DiskStatus, error) {
 		if total < 1<<30 {
 			continue
 		}
-		used := usage.Used
-		usedPercent := usage.UsedPercent
+		rawUsed, usedPercent := rawDiskUsage(runtime.GOOS, usage)
+		used := rawUsed
 		purgeable := uint64(0)
 		if useCorrections && runtime.GOOS == "darwin" && strings.ToLower(part.Fstype) == "apfs" {
 			used, usedPercent, purgeable = correctAPFSDiskUsageWithProbe(
-				part.Mountpoint, total, usage.Used, usage.Free, plistProbe)
+				part.Mountpoint, total, rawUsed, usage.Free, plistProbe)
 		}
 
 		disks = append(disks, DiskStatus{
@@ -395,6 +395,25 @@ func (p *diskPlistProbe) containerFreeBytes() (uint64, error) {
 		return 0, err
 	}
 	return extractPlistUint(out, "APFSContainerFree")
+}
+
+// rawDiskUsage returns the statfs-based used bytes and percent before any APFS
+// correction. On darwin, gopsutil v4.26.11+ fills UsageStat.Used from
+// ATTR_VOL_SPACEUSED, the space this one APFS volume uses: about 14 GB for the
+// sealed system volume at "/" while the container holds hundreds of GB. Use
+// Total-Free instead, which is (Blocks-Bavail)*Bsize; APFS reports Bfree equal
+// to Bavail, so this equals the (Blocks-Bfree)*Bsize figure gopsutil returned
+// before. Other platforms keep gopsutil's values, where Used still excludes
+// the filesystem reserve.
+func rawDiskUsage(goos string, usage *disk.UsageStat) (used uint64, usedPercent float64) {
+	if goos != "darwin" {
+		return usage.Used, usage.UsedPercent
+	}
+	if usage.Total == 0 || usage.Free >= usage.Total {
+		return 0, 0
+	}
+	used = usage.Total - usage.Free
+	return used, float64(used) / float64(usage.Total) * 100.0
 }
 
 // correctDiskTotalBytesWithProbe uses diskutil's plist output when macOS
