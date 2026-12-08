@@ -261,30 +261,31 @@ func (m *model) flushLiveEntryUpdates() {
 }
 
 // applyScanFailure leaves nothing actionable that is not a listing of m.path:
-// rows kept only while a refresh was pending are dropped with the refresh.
+// stale rows, filters, selections, and cached snapshots for m.path are dropped
+// so View surfaces the scan error instead of outdated items.
 func (m *model) applyScanFailure(err error) {
 	m.scanErr = fmt.Sprintf("Scan failed: %v", err)
 	m.status = m.scanErr
-	if m.viewNeedsRefresh {
-		m.entriesAll = nil
-		m.entries = nil
-		m.largeFilesAll = nil
-		m.largeFiles = nil
-		m.totalSize = 0
-		m.totalFiles = 0
-		m.selected = 0
-		m.offset = 0
-		m.largeSelected = 0
-		m.largeOffset = 0
-		m.multiSelected = make(map[string]bool)
-		m.largeMultiSelected = make(map[string]bool)
-		m.deleteConfirm = false
-		m.deleteTarget = nil
-		m.viewNeedsRefresh = false
-	}
-	if len(m.entriesAll) == 0 && len(m.entries) == 0 {
-		m.scanState = scanUnavailable
-	}
+	m.entriesAll = nil
+	m.entries = nil
+	m.largeFilesAll = nil
+	m.largeFiles = nil
+	m.resetEntryFilter()
+	m.resetLargeFilter()
+	m.totalSize = 0
+	m.totalFiles = 0
+	m.selected = 0
+	m.offset = 0
+	m.largeSelected = 0
+	m.largeOffset = 0
+	m.multiSelected = make(map[string]bool)
+	m.largeMultiSelected = make(map[string]bool)
+	m.deleteConfirm = false
+	m.deleteTarget = nil
+	m.viewNeedsRefresh = false
+	m.scanTransient = isTransientFailure(err)
+	delete(m.cache, m.path)
+	m.scanState = scanUnavailable
 }
 
 func (m *model) finishLiveScan(result scanResult) {
@@ -418,6 +419,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		m.clampEntrySelection()
+		m.clampLargeSelection()
 		return m, nil
 	case deleteProgressMsg:
 		if msg.done {
@@ -922,6 +925,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cancelOverviewScans([]string{m.path})
 		m.cancelBackgroundCacheWrites([]string{m.path})
 		invalidateCacheTree(m.path)
+		delete(m.cache, m.path)
 		for path := range m.oldDownloadsSize {
 			if pathTouchesRemoved(path, []string{m.path}) {
 				delete(m.oldDownloadsSize, path)
