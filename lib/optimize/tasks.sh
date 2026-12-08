@@ -89,7 +89,7 @@ needs_permissions_repair() {
 }
 
 is_ac_power() {
-    pmset -g batt 2> /dev/null | grep -q "AC Power"
+    pmset -g batt 2> /dev/null | grep "AC Power" > /dev/null
 }
 
 # Return 0 when a VPN is active, 1 when probes completed without finding one,
@@ -126,7 +126,7 @@ has_active_vpn_interface() {
     if [[ $scutil_status -ne 0 ]]; then
         return 2
     fi
-    if echo "$scutil_output" | grep -Eq '^\* \(Connected\)'; then
+    if grep -Eq '^\* \(Connected\)' <<< "$scutil_output"; then
         return 0
     fi
 
@@ -888,13 +888,13 @@ opt_spotlight_index_optimize() {
         return 0
     fi
 
-    if echo "$spotlight_status" | grep -qi "Indexing disabled"; then
+    if grep -qi "Indexing disabled" <<< "$spotlight_status"; then
         echo -e "  ${GRAY}${ICON_EMPTY}${NC} Spotlight indexing is disabled"
         optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
         return 0
     fi
 
-    if echo "$spotlight_status" | grep -qi "Indexing enabled" && ! echo "$spotlight_status" | grep -qi "Indexing and searching disabled"; then
+    if grep -qi "Indexing enabled" <<< "$spotlight_status" && ! grep -qi "Indexing and searching disabled" <<< "$spotlight_status"; then
         # A rebuild is only offered on AC power, so skip the speed probe on
         # battery instead of measuring a result that would be discarded.
         if ! is_ac_power; then
@@ -1601,10 +1601,10 @@ opt_disk_verify() {
     elif [[ $verify_status -ne 0 ]]; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Disk verification failed (exit=$verify_status)"
         optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
-    elif echo "$output" | grep -qi "appears to be OK\|volume appears to be ok"; then
+    elif grep -qi "appears to be OK\|volume appears to be ok" <<< "$output"; then
         opt_msg "Disk filesystem verified OK"
         optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
-    elif echo "$output" | grep -qi "error\|corrupt\|invalid"; then
+    elif grep -qi "error\|corrupt\|invalid" <<< "$output"; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Disk issues detected · run: sudo diskutil repairVolume /"
         optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_ATTENTION"
     else

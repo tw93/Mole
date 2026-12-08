@@ -290,7 +290,7 @@ project_cache_has_indicators() {
     done
     find_args+=(")" "-print" "-quit")
 
-    run_with_timeout "$indicator_timeout" find "${find_args[@]}" 2> /dev/null | grep -q .
+    run_with_timeout "$indicator_timeout" find "${find_args[@]}" 2> /dev/null | grep . > /dev/null
 }
 
 # Discover candidate project roots without scanning the whole home directory.

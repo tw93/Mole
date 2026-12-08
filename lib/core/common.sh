@@ -283,7 +283,7 @@ update_via_homebrew() {
             printf 'brew upgrade mole exited with status %s\n' "$upgrade_status" >&2
         fi
         return 1
-    elif echo "$upgrade_output" | grep -q "already installed"; then
+    elif grep -q "already installed" <<< "$upgrade_output"; then
         local installed_version
         installed_version=$(HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 \
             run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew list --versions mole 2> /dev/null | awk '{print $2}')

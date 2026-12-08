@@ -4348,7 +4348,7 @@ _check_large_file_candidates_body() {
         command -v tmutil > /dev/null 2>&1; then
         # Snapshots from other backup apps exist without Time Machine (#1916).
         local snapshot_include_tm=false snapshot_list snapshot_rows=""
-        if defaults read /Library/Preferences/com.apple.TimeMachine AutoBackup 2> /dev/null | grep -qE '^[01]$'; then
+        if grep -qE '^[01]$' < <(defaults read /Library/Preferences/com.apple.TimeMachine AutoBackup 2> /dev/null); then
             snapshot_include_tm=true
         fi
         local snapshot_rc=0

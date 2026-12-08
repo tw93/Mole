@@ -109,8 +109,7 @@ _update_lock_path_has_unsafe_ancestor() {
             (((8#$mode & 0002) == 0)) || return 0
         fi
         acl_listing=$(/bin/ls -lde "$probe" 2> /dev/null) || return 0
-        if printf '%s\n' "$acl_listing" |
-            /usr/bin/grep -Eq '^[[:space:]]+[0-9]+:.*[[:space:]]allow[[:space:]]'; then
+        if /usr/bin/grep -Eq '^[[:space:]]+[0-9]+:.*[[:space:]]allow[[:space:]]' <<< "$acl_listing"; then
             return 0
         fi
         [[ "$probe" == "/" ]] && break
@@ -147,7 +146,7 @@ _update_lock_prepare_dir() {
         /bin/chmod -N "$lock_dir" 2> /dev/null || return 1
         acl_listing=$(/bin/ls -lde "$lock_dir" 2> /dev/null) || return 1
     fi
-    if printf '%s\n' "$acl_listing" | /usr/bin/grep -Eq '^[[:space:]]+[0-9]+:'; then
+    if /usr/bin/grep -Eq '^[[:space:]]+[0-9]+:' <<< "$acl_listing"; then
         return 1
     fi
     if [[ "$use_sudo" == "true" ]]; then
@@ -1493,7 +1492,7 @@ update_mole() (
             printf '%s\n' "$filtered_output"
         fi
 
-        if ! printf '%s\n' "$output" | grep -Eq "Updated to latest version|Already on latest version"; then
+        if ! grep -Eq "Updated to latest version|Already on latest version" <<< "$output"; then
             local new_version
             new_version=$(printf '%s\n' "$output" | sed -n 's/.*-> \([^[:space:]]\{1,\}\).*/\1/p' | head -1)
             if [[ -z "$new_version" ]]; then
@@ -1511,7 +1510,7 @@ update_mole() (
             [[ "$nightly_update" == "true" ]] || mole_print_release_highlights "${new_version:-}"
         else
             printf '\n'
-            if printf '%s\n' "$output" | grep -q "Updated to latest version"; then
+            if grep -q "Updated to latest version" <<< "$output"; then
                 log_operation "update" "REBUILT" "${mole_path:-mole}" "updated to ${fallback_version:-unknown}"
                 [[ "$nightly_update" == "true" ]] || mole_print_release_highlights "${fallback_version:-}"
             fi

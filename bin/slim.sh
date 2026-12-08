@@ -103,7 +103,7 @@ slim_plist_value() {
 slim_signing_team() {
     local app="$1" info
     info=$(run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" codesign -dv --verbose=2 "$app" 2>&1 < /dev/null) || return 1
-    printf '%s\n' "$info" | grep -q '^Authority=Developer ID Application: ' || return 1
+    grep -q '^Authority=Developer ID Application: ' <<< "$info" || return 1
     local team
     team=$(printf '%s\n' "$info" | awk -F= '$1 == "TeamIdentifier" { print $2; exit }')
     [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || return 1

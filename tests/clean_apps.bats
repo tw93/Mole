@@ -4885,6 +4885,35 @@ EOF
     [[ "$output" == *"validate_plist_rc=1"* ]] || return 1
 }
 
+@test "container stub sink keeps the metadata plist when its sibling listing fails" {
+    # The sink's own sibling check used to pipe find into grep -q under
+    # pipefail, so a failing find read as "no siblings" and the plist of a
+    # container that still held Data/ was removed before rmdir refused.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+
+stub="$HOME/Library/Containers/com.macpaw.CleanMyMac-sink-unknown"
+plist="$stub/.com.apple.containermanagerd.metadata.plist"
+mkdir -p "$stub/Data"
+touch "$plist"
+
+find() { return 1; }
+rc=0
+_remove_verified_container_stub "$stub" "$plist" > /dev/null 2>&1 || rc=$?
+unset -f find
+echo "rc=$rc"
+[[ -f "$plist" ]] && echo "plist=kept" || echo "plist=removed"
+[[ -d "$stub/Data" ]] && echo "data=kept" || echo "data=removed"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"rc=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"plist=kept"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"data=kept"* ]] || { echo "$output"; return 1; }
+}
+
 @test "clean_orphaned_container_stubs preserves container when app is installed" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail

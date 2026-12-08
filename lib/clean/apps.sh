@@ -2640,7 +2640,11 @@ _remove_verified_container_stub() {
     [[ "$metadata_plist" == "$container_dir/.com.apple.containermanagerd.metadata.plist" ]] || return 1
     [[ -f "$metadata_plist" ]] || return 1
 
-    if find "$container_dir" -mindepth 1 -maxdepth 1 ! -name ".com.apple.containermanagerd.metadata.plist" -print -quit 2> /dev/null | grep -q .; then
+    # A failed listing is unknown, not empty: keep the metadata plist.
+    local sibling_entry="" sibling_rc=0
+    sibling_entry=$(find "$container_dir" -mindepth 1 -maxdepth 1 ! -name ".com.apple.containermanagerd.metadata.plist" -print -quit 2> /dev/null) || sibling_rc=$?
+    mole_rc_signal "$sibling_rc" && return "$sibling_rc"
+    if [[ $sibling_rc -ne 0 || -n "$sibling_entry" ]]; then
         return 1
     fi
 

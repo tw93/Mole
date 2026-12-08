@@ -1061,6 +1061,38 @@ EOF
 	[[ "$output" == *"[update] REBUILT Homebrew mole (updated to 9.9.9)"* ]]
 }
 
+@test "Homebrew update reads already installed from an upgrade output larger than a pipe buffer" {
+	run env HOME="$HOME/large-homebrew-noop" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/lib/core/common.sh"
+run_with_timeout() {
+	shift
+	case "$*" in
+		"brew upgrade mole")
+			printf 'Warning: mole 9.9.9 already installed\n'
+			# Over the 64KB pipe buffer: an echo piped into grep -q took SIGPIPE
+			# after the first match and pipefail read the match as absent.
+			awk 'BEGIN { for (i = 0; i < 70000; i++) print "==> filler line" }'
+			;;
+		"brew list --versions mole") printf 'mole 9.9.9\n' ;;
+	esac
+}
+update_via_homebrew "9.9.9" > "$HOME/update.out" 2>&1
+grep -F -e "Already on latest version" -e "Updated to" "$HOME/update.out"
+EOF
+
+	[ "$status" -eq 0 ] || {
+		echo "$output"
+		return 1
+	}
+	[[ "$output" == *"Already on latest version, 9.9.9"* ]] || {
+		echo "$output"
+		return 1
+	}
+	[[ "$output" != *"Updated to"* ]]
+}
+
 @test "Ctrl-C stops a Homebrew update at once even with a timeout binary installed (#2121)" {
 	command -v perl > /dev/null || skip "perl is required"
 	local fakebin="$HOME/ctrlc-bin"

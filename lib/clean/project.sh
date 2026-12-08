@@ -488,7 +488,7 @@ is_dotnet_bin_dir() {
     # Check if parent directory has a .csproj/.fsproj/.vbproj file
     local parent_dir="${path%/*}"
     [[ -n "$parent_dir" ]] || parent_dir="/"
-    find "$parent_dir" -maxdepth 1 \( -name "*.csproj" -o -name "*.fsproj" -o -name "*.vbproj" \) 2> /dev/null | grep -q . || return 1
+    find "$parent_dir" -maxdepth 1 \( -name "*.csproj" -o -name "*.fsproj" -o -name "*.vbproj" \) 2> /dev/null | grep . > /dev/null || return 1
 
     # Check if bin directory contains Debug/ or Release/ subdirectories
     [[ -d "$path/Debug" || -d "$path/Release" ]] || return 1

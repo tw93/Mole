@@ -215,7 +215,7 @@ remove_mole() {
     if [[ "$test_mode" != "true" ]]; then
         found_mole=$(command -v mole 2> /dev/null || true)
         if [[ -n "$found_mole" ]] && _remove_is_mole_launcher "$found_mole"; then
-            if [[ ! -L "$found_mole" ]] || ! readlink "$found_mole" | grep -q "Cellar/mole"; then
+            if [[ ! -L "$found_mole" ]] || ! grep -q "Cellar/mole" < <(readlink "$found_mole"); then
                 manual_installs+=("$found_mole")
             fi
         fi
@@ -234,7 +234,7 @@ remove_mole() {
 
     for path in "${fallback_paths[@]}"; do
         if [[ "$path" != "$found_mole" ]] && _remove_is_mole_launcher "$path"; then
-            if [[ ! -L "$path" ]] || ! readlink "$path" | grep -q "Cellar/mole"; then
+            if [[ ! -L "$path" ]] || ! grep -q "Cellar/mole" < <(readlink "$path"); then
                 manual_installs+=("$path")
             fi
         fi
@@ -245,7 +245,7 @@ remove_mole() {
     if [[ "$test_mode" != "true" ]]; then
         found_mo=$(command -v mo 2> /dev/null || true)
         if [[ -n "$found_mo" ]] && _remove_is_mole_launcher "$found_mo"; then
-            if [[ ! -L "$found_mo" ]] || ! readlink "$found_mo" | grep -q "Cellar/mole"; then
+            if [[ ! -L "$found_mo" ]] || ! grep -q "Cellar/mole" < <(readlink "$found_mo"); then
                 alias_installs+=("$found_mo")
             fi
         fi
@@ -264,7 +264,7 @@ remove_mole() {
 
     for alias in "${alias_fallback[@]}"; do
         if [[ "$alias" != "$found_mo" ]] && _remove_is_mole_launcher "$alias"; then
-            if [[ ! -L "$alias" ]] || ! readlink "$alias" | grep -q "Cellar/mole"; then
+            if [[ ! -L "$alias" ]] || ! grep -q "Cellar/mole" < <(readlink "$alias"); then
                 alias_installs+=("$alias")
             fi
         fi

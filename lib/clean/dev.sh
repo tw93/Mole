@@ -3683,13 +3683,13 @@ clean_dev_mobile() {
                             # simctl reports a macOS privacy refusal as "You don't
                             # have permission" / "Operation not permitted" (NSCocoa
                             # 513), never as "permission denied".
-                            if echo "$delete_output" | grep -qi "permission denied\|have permission\|operation not permitted"; then
+                            if grep -qi "permission denied\|have permission\|operation not permitted" <<< "$delete_output"; then
                                 error_hint=" (macOS denied access)"
-                            elif echo "$delete_output" | grep -qi "in use\|busy"; then
+                            elif grep -qi "in use\|busy" <<< "$delete_output"; then
                                 error_hint=" (device in use)"
-                            elif echo "$delete_output" | grep -qi "unable to boot\|failed to boot"; then
+                            elif grep -qi "unable to boot\|failed to boot" <<< "$delete_output"; then
                                 error_hint=" (boot failure)"
-                            elif echo "$delete_output" | grep -qi "service"; then
+                            elif grep -qi "service" <<< "$delete_output"; then
                                 error_hint=" (CoreSimulator service issue)"
                             fi
 

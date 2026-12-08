@@ -333,8 +333,7 @@ install_lock_has_unsafe_ancestor() {
         INSTALL_LOCK_UNSAFE_ANCESTOR_REASON="unreadable"
         acl_listing=$(/bin/ls -lde "$probe" 2> /dev/null) || return 0
         INSTALL_LOCK_UNSAFE_ANCESTOR_REASON="acl"
-        if printf '%s\n' "$acl_listing" |
-            /usr/bin/grep -Eq '^[[:space:]]+[0-9]+:.*[[:space:]]allow[[:space:]]'; then
+        if /usr/bin/grep -Eq '^[[:space:]]+[0-9]+:.*[[:space:]]allow[[:space:]]' <<< "$acl_listing"; then
             return 0
         fi
         [[ "$probe" == "/" ]] && break
@@ -414,7 +413,7 @@ install_lock_prepare_dir() {
     # Once this succeeds, only the expected owner can mutate directory entries.
     install_lock_command "$use_sudo" /bin/chmod -N "$lock_dir" 2> /dev/null || return 1
     acl_listing=$(install_lock_command "$use_sudo" /bin/ls -lde "$lock_dir" 2> /dev/null) || return 1
-    if printf '%s\n' "$acl_listing" | /usr/bin/grep -Eq '^[[:space:]]+[0-9]+:'; then
+    if /usr/bin/grep -Eq '^[[:space:]]+[0-9]+:' <<< "$acl_listing"; then
         return 1
     fi
     owner_uid=$(install_lock_command "$use_sudo" /usr/bin/stat -f%u "$lock_dir" 2> /dev/null || true)
@@ -1246,7 +1245,7 @@ check_requirements() {
         local is_homebrew_binary=false
 
         if [[ -n "$mole_path" && -L "$mole_path" ]]; then
-            if readlink "$mole_path" | grep -q "Cellar/mole"; then
+            if grep -q "Cellar/mole" < <(readlink "$mole_path"); then
                 is_homebrew_binary=true
             fi
         fi
@@ -1544,7 +1543,7 @@ install_files() {
                 # directory an earlier sudo install left root-owned still
                 # refuses, and without this check the update reported success
                 # beside the stale files.
-                if ! cp -rf "${bin_files[@]}" "$CONFIG_DIR/bin/"; then
+                if ! cp -Rf "${bin_files[@]}" "$CONFIG_DIR/bin/"; then
                     report_config_copy_failure "$CONFIG_DIR/bin"
                     return 1
                 fi
@@ -1561,7 +1560,7 @@ install_files() {
         if [[ "$source_lib_abs" != "$config_lib_abs" ]]; then
             local -a lib_files=("$SOURCE_DIR/lib"/*)
             if [[ -e "${lib_files[0]}" ]]; then
-                if ! cp -rf "${lib_files[@]}" "$CONFIG_DIR/lib/"; then
+                if ! cp -Rf "${lib_files[@]}" "$CONFIG_DIR/lib/"; then
                     report_config_copy_failure "$CONFIG_DIR/lib"
                     return 1
                 fi

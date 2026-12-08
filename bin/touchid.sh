@@ -65,7 +65,7 @@ is_touchid_configured() {
 supports_touchid() {
     # Check if bioutil exists and has Touch ID capability
     if command -v bioutil &> /dev/null; then
-        bioutil -r 2> /dev/null | grep -q "Touch ID" && return 0
+        bioutil -r 2> /dev/null | grep "Touch ID" > /dev/null && return 0
     fi
 
     # Fallback: check if running on Apple Silicon or modern Intel Mac
