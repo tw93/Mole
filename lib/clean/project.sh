@@ -655,15 +655,22 @@ _purge_lsof_path_form() {
 # spelled through its macOS alias, and a non-ASCII name in the other Unicode form
 # than the disk. lsof reports the disk's spelling, so only this probe needs them.
 _purge_path_regex() {
-    local regex="" path spelling conversion form
+    local regex="" path spelling conversion form escaped
+    local LC_ALL=C
     for path in "$@"; do
         for spelling in "$path" "${path#/private}"; do
             case "$spelling" in
                 /tmp | /tmp/* | /var | /var/* | /etc | /etc/* | "$path") ;;
                 *) continue ;;
             esac
-            regex+="${regex:+|}$(_mole_regex_escape "$spelling")"
-            [[ -n "$(LC_ALL=C printf '%s' "$spelling" | LC_ALL=C /usr/bin/tr -d ' -~')" ]] || continue
+            case "$spelling" in
+                *'['* | *']'* | *'('* | *')'* | *'{'* | *'}'* | *'.'* | *'^'* | *'$'* | *'*'* | *'+'* | *'?'* | *'|'* | *\\*)
+                    escaped=$(_mole_regex_escape "$spelling")
+                    ;;
+                *) escaped="$spelling" ;;
+            esac
+            regex+="${regex:+|}$escaped"
+            [[ "$spelling" == *[!\ -~]* ]] || continue
             for conversion in "UTF-8-MAC UTF-8" "UTF-8 UTF-8-MAC"; do
                 form=$(printf '%s' "$spelling" | /usr/bin/iconv -f "${conversion% *}" -t "${conversion#* }" 2> /dev/null) || continue
                 [[ -z "$form" || "$form" == "$spelling" ]] || regex+="|$(_mole_regex_escape "$form")"

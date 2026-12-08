@@ -2238,3 +2238,59 @@ SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "_purge_path_regex ASCII fast path matches the escaped reference output" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/project.sh"
+
+# Pre-change body, kept as the byte-identical reference.
+_ref_regex() {
+    local regex="" path spelling conversion form
+    for path in "$@"; do
+        for spelling in "$path" "${path#/private}"; do
+            case "$spelling" in
+                /tmp | /tmp/* | /var | /var/* | /etc | /etc/* | "$path") ;;
+                *) continue ;;
+            esac
+            regex+="${regex:+|}$(_mole_regex_escape "$spelling")"
+            [[ -n "$(LC_ALL=C printf '%s' "$spelling" | LC_ALL=C /usr/bin/tr -d ' -~')" ]] || continue
+            for conversion in "UTF-8-MAC UTF-8" "UTF-8 UTF-8-MAC"; do
+                form=$(printf '%s' "$spelling" | /usr/bin/iconv -f "${conversion% *}" -t "${conversion#* }" 2> /dev/null) || continue
+                [[ -z "$form" || "$form" == "$spelling" ]] || regex+="|$(_mole_regex_escape "$form")"
+            done
+        done
+    done
+    printf '(%s)([^[:alnum:]._-]|$)' "$regex"
+}
+
+_assert_same() {
+    local new ref
+    new=$(_purge_path_regex "$@")
+    ref=$(_ref_regex "$@")
+    [[ "$new" == "$ref" ]] || {
+        printf 'mismatch for args:'
+        printf ' %q' "$@"
+        printf '\nnew=%q\nref=%q\n' "$new" "$ref"
+        exit 1
+    }
+}
+
+_assert_same /Users/me/www/app/node_modules
+_assert_same /Users/me/my.project/target
+_assert_same '/Users/me/a+b (copy)/build'
+_assert_same '/Users/me/x[1]/dist'
+_assert_same '/Users/me/q?/a|b/$HOME^/c{d}/e*f/g\h'
+_assert_same /Users/me/項目/node_modules
+_assert_same "/Users/me/caf$(printf '\xc3\xa9')/target"
+_assert_same "/Users/me/cafe$(printf '\xcc\x81')/target"
+_assert_same /private/tmp/proj/target
+_assert_same /private/var/folders/x/target
+_assert_same /Users/me/a /Users/me/b.c
+
+re=$(_purge_path_regex "/Users/me/my.project/target")
+printf '%s\n' "/Users/me/my.project/target" | grep -Eq "$re"
+! printf '%s\n' "/Users/me/myXproject/target" | grep -Eq "$re"
+SCRIPT
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
