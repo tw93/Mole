@@ -99,9 +99,16 @@ _repair_preference_plists_in_dir() {
         find_args+=("!" "-name" "loginwindow.plist")
     fi
 
-    # Preferences dirs can hold hundreds of thousands of plists; stream 512-plist
-    # batches while find enumerates and binary-split only failing batches.
-    # Returns 1 when it stopped early so callers can report partial results.
+    # Preferences dirs can hold hundreds of thousands of plists (515k on one
+    # Mac took 314s just to list), so lint 512-plist batches while find is
+    # still listing and binary-split only failing batches; the HINT_SCAN budget
+    # covers listing and linting together.
+    # When the budget runs out, batches linted before it are already repaired.
+    # That is allowed: no removal depends on the listing being complete. Each
+    # one rests on evidence about that exact file alone, which must be readable,
+    # fail plutil -lint on its own, and pass the protection and whitelist checks
+    # right before removal. Stopping early only leaves later files for the next
+    # run. Returns 1 when it stopped early so callers can report partial results.
     local deadline=$((SECONDS + ${MOLE_TIMEOUT_HINT_SCAN_SEC:-15}))
     local partial=0
     local batch_size=512

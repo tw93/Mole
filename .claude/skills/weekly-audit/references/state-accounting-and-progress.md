@@ -40,6 +40,11 @@ Accounting rules:
 
 A section that prints its own result row adds it with `mole_add_cleaned_row <count> <kb>` in `lib/core/file_ops.sh`, which adds the item count, the KB, and one category and treats non-numeric input as zero. Do not write `files_cleaned`, `total_size_cleaned`, or `total_items` directly outside the summary reset and the dry-run ledger render, and never merge the three intentional `start_section` implementations to get there.
 
+Cases behind the core sizing rules (`.claude/rules/core.md`):
+
+- An unlabeled `safe_find_delete` sweep added its matches to the preview's Potential space while the real run removed them uncounted: the Cursor Agent worker logs, 61 MB on the maintainer's Mac, 2026-11-23. The fifth-argument row label fixed it.
+- Before cleanup sizing kept readable-file totals, six unavailable simulators holding 7.73GB were counted as 0 and the run printed `At least`, which read as a timeout that never happened. Only a real timeout marks a total partial now.
+
 ## 10. Silence is read as a freeze
 
 Slow work outside the spinner window looks hung even when it is bounded. A removal loop once stopped its spinner before doing the expensive work (`8f064707`); dotdir, login-item, System Data, and large-file scans have had the same shape.

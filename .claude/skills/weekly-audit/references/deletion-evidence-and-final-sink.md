@@ -13,6 +13,8 @@ Past shapes:
 - Substring teardown removed a surviving `Foo-beta.app` sibling while uninstalling `Foo.app` (`ec1cd647`).
 - TeamID-prefix fallbacks in PR #874 and #875 were merged and then reverted (`229bd0f9`, `bc7f4c0a`).
 - A failed `brew info --cask` plus a basename or copied-bundle match is not ownership. The `#1558` Caskroom fallback needs the unique installed cask's app symlink pointing at the exact selected app, rechecked after the lookup. Timeout and signal still abort. `#1579` kept that bar for binary-only casks: name the refused app and send the user to `brew info --cask` instead of accepting `brew list --cask` as proof.
+- An exact name fit two apps: on one Mac `mo uninstall --dry-run Postman` selected the Comet web app, not the native app, because the first exact row won. `uninstall_warn_ambiguous_name` now skips the name (`.claude/rules/uninstall.md`).
+- A cask zap stanza is not reviewed evidence: 136 casks in the 2026-11 catalog name `~/Documents`, `~/Music`, `~/Pictures`, `~/Desktop` or `~/Movies`, which is why casks are removed without `--zap` (`.claude/rules/uninstall.md`).
 
 Probe the class:
 
@@ -129,4 +131,18 @@ Before adding a container cleanup target:
 A convenience marker or incidental file write is not proof that a folder is disposable or actively edited:
 
 - A bare `CACHEDIR.TAG` does not prove a directory is cleanable or build output (`84d597a5`, `#2153`). Backup exclusion tags appear in user-managed and third-party data trees; Analyze and Purge require a stronger owner or build-structure contract, never the tag file alone.
-- Finder metadata (`.DS_Store`, `3edd83a8`, `#2158`) and tool caches written inside `node_modules` (such as Vite and vitest caches, `6ed84009`, `#2197`) are synthetic timestamps, not authored source edits. Exclude them when judging whether a purge target was recently modified so old artifacts do not look freshly edited.
+- Finder metadata (`.DS_Store`, `3edd83a8`, `#2158`) and tool caches written inside `node_modules` (such as Vite and vitest caches, `6ed84009`, `#2197`) are synthetic timestamps, not authored source edits. Exclude them when judging whether a purge target was recently modified so old artifacts do not look freshly edited. Before the Vite and vitest folders were exempt, one `vitest run` after an install kept a 3.5 GB `node_modules` off the purge menu.
+
+## Clean: when a LaunchAgent job is provably gone
+
+Moved verbatim from the LaunchAgent bullet in `.claude/rules/clean.md`, which keeps the invariant (the claim stops only on a provably gone target; every doubt keeps it) and the lock. This is the per-case grammar `_mole_launch_agent_job_can_run` in `lib/clean/apps.sh` follows; change it together with the `scan_installed_apps` LaunchAgent cases in `tests/clean_apps.bats`, each red-run by breaking one guard alone.
+
+- The judged target is the absolute `Program`, or `ProgramArguments[0]` when the plist has no `Program` key at all, or for `open` and an interpreter (`sh`, `node`, `python3`, `osascript`, `env <cmd>` and the rest) the app or script it runs.
+- Provably gone means `/usr/bin/stat` under `LC_ALL=C` and a timeout fails with ENOENT ("No such file or directory"; `[[ -e ]]` reads a TCC or sandbox EPERM as missing), the nearest existing ancestor is a folder that really lists (`/bin/ls -f`), the path is plainly spelled and reached through no link, and, folded (lowercased, trailing slashes and the `/System/Volumes/Data` firmlink prefix removed, HOME folded the same way), it lies outside `/Volumes`, the prompting home folders (Desktop, Documents, Downloads, iCloud, CloudStorage, Containers, Group Containers) and every mount point `/etc/fstab` or `/etc/auto_master` (with its `/-` direct map file) names.
+- Before the script only an option on the interpreter's no-value list is passed, and a value-table option skips its value; any other option keeps the claim (an unknown option may take a value, and inline code, `-m`, the shells' `-s`, a bare `-` and perl's `-E` are never listed, while python's `-s` and `-E` are, since there they take no value; node's `--name=value` passes only for the listed names, so `--eval=`, `--print=` and `--run=` keep the claim); a path under `/.nofollow`, `/.resolve` or `/.vol` is another spelling of the whole tree and keeps the claim; npm, npx, bun, bunx, deno, uv and uvx keep on any option.
+- Not covered: directory-service automount maps and a disk mounted by hand on an arbitrary empty folder, which read as gone while unplugged.
+- Cost: one whole-plist `plutil -convert xml1` plus `-extract ... xml1` per key and a `stat` per judged path, about 23 ms a plist (10 plists in 0.23 s on the maintainer's Mac, 2026-11-11), in the background beside the app scan.
+
+## Clean: JetBrains installed-IDE selectors
+
+Moved from the JetBrains bullet in `.claude/rules/clean.md`, which keeps the review-row invariant, the unknown-hides-the-row rule and the locks. An installed IDE names a cache folder as `dataDirectoryName` in its `Contents/Resources/product-info.json` (every IntelliJ-platform build writes it from the system selector), or, for an IDE without that file (marked by `Contents/bin/idea.properties`), as `JVMOptions.Properties["idea.paths.selector"]` in its `Info.plist`. `jetbrains_installed_selectors` reads them in `/Applications` and `~/Applications` one folder deep and in Toolbox 1.x's `apps/<product>/ch-*/<build>/`. `_JETBRAINS_SYSTEM_APP_ROOT` is a plain variable a test points at a fixture, like `STAT_BSD`.
