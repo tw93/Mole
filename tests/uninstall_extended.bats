@@ -922,6 +922,282 @@ EOF
     [[ "$output" != *"Illegal byte sequence"* ]] || { printf '%s\n' "$output"; return 1; }
 }
 
+@test "match_apps_by_name restores user locale after bin/uninstall.sh forces LC_ALL=C" {
+    # bin/uninstall.sh exports LC_ALL=C and LANG=C at startup. Non-ASCII
+    # case-insensitive matching must still fold using the user's original
+    # LANG, LC_CTYPE, or LC_ALL without leaking that locale back into the script.
+    local mode
+    for mode in lang ctype lc_all helper; do
+        case "$mode" in
+            lang)
+                run env -u LC_ALL -u LC_CTYPE LANG=en_US.UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+[[ "$LC_ALL" == "C" && "$LANG" == "C" ]] || { echo "expected C locale in script"; exit 1; }
+apps_data=(
+    "1000|$HOME/Applications/Écrivain.app|Écrivain|com.example.ecrivain|1 MB|1000000|1024"
+    "1001|$HOME/Applications/Écrivain Pro.app|Écrivain Pro|com.example.ecrivain.pro|1 MB|1000001|1024"
+)
+selected_apps=()
+match_apps_by_name "écrivain"
+[[ "${#selected_apps[@]}" -eq 1 && "${selected_apps[0]}" == *"|Écrivain|"* ]] || { printf 'single failed: %s\n' "${selected_apps[*]-}"; exit 1; }
+selected_apps=()
+match_apps_by_name "écrivain" "pro"
+[[ "${#selected_apps[@]}" -eq 1 && "${selected_apps[0]}" == *"|Écrivain Pro|"* ]] || { printf 'multi failed: %s\n' "${selected_apps[*]-}"; exit 1; }
+[[ "$LC_ALL" == "C" && "$LANG" == "C" ]] || { echo "locale leaked after match_apps_by_name"; exit 1; }
+EOF
+                ;;
+            ctype)
+                run env -u LC_ALL -u LANG LC_CTYPE=UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+apps_data=(
+    "1000|$HOME/Applications/Écrivain.app|Écrivain|com.example.ecrivain|1 MB|1000000|1024"
+)
+selected_apps=()
+match_apps_by_name "écrivain"
+[[ "${#selected_apps[@]}" -eq 1 && "${selected_apps[0]}" == *"|Écrivain|"* ]] || { printf 'ctype failed: %s\n' "${selected_apps[*]-}"; exit 1; }
+[[ "$LC_ALL" == "C" ]] || { echo "locale leaked"; exit 1; }
+EOF
+                ;;
+            lc_all)
+                run env -u LC_CTYPE -u LANG LC_ALL=en_US.UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+apps_data=(
+    "1000|$HOME/Applications/Écrivain.app|Écrivain|com.example.ecrivain|1 MB|1000000|1024"
+)
+selected_apps=()
+match_apps_by_name "écrivain"
+[[ "${#selected_apps[@]}" -eq 1 && "${selected_apps[0]}" == *"|Écrivain|"* ]] || { printf 'lc_all failed: %s\n' "${selected_apps[*]-}"; exit 1; }
+[[ "$LC_ALL" == "C" ]] || { echo "locale leaked"; exit 1; }
+EOF
+                ;;
+            helper)
+                run env LC_ALL=C LANG=C HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+MOLE_UNINSTALL_USER_LC_ALL=""
+MOLE_UNINSTALL_USER_LC_CTYPE=""
+MOLE_UNINSTALL_USER_LANG="en_US.UTF-8"
+apps_data=(
+    "1000|$HOME/Applications/Écrivain.app|Écrivain|com.example.ecrivain|1 MB|1000000|1024"
+)
+selected_apps=()
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+match_apps_by_name "écrivain"
+[[ "${#selected_apps[@]}" -eq 1 && "${selected_apps[0]}" == *"|Écrivain|"* ]] || { printf 'helper failed: %s\n' "${selected_apps[*]-}"; exit 1; }
+[[ "$LC_ALL" == "C" && "$LANG" == "C" ]] || { echo "locale leaked"; exit 1; }
+EOF
+                ;;
+        esac
+        [ "$status" -eq 0 ] || { printf 'mode=%s failed:\n%s\n' "$mode" "$output"; return 1; }
+    done
+}
+
+@test "uninstall_resolve_display_name runs mdls with user locale instead of LC_ALL=C" {
+    local app_path="$HOME/Applications/LocaleProbe.app"
+    mkdir -p "$app_path/Contents"
+    cat > "$app_path/Contents/Info.plist" << 'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.localeprobe</string>
+<key>CFBundleDisplayName</key><string>LocaleProbe</string>
+</dict></plist>
+PLIST
+
+    local shim_bin="$HOME/mdls-locale-shim"
+    mkdir -p "$shim_bin"
+    cat > "$shim_bin/mdls" << 'SHIM'
+#!/bin/bash
+printf 'LC_ALL=%s;LC_CTYPE=%s;LANG=%s\n' "${LC_ALL-<unset>}" "${LC_CTYPE-<unset>}" "${LANG-<unset>}" > "$MDLS_ENV_LOG"
+printf 'LocalizedProbe\n'
+SHIM
+    chmod +x "$shim_bin/mdls"
+
+    local env_log="$HOME/mdls-env.log"
+
+    # Case 1: LANG only -> LC_ALL must be unset, not pinned to C.
+    : > "$env_log"
+    run env -u LC_ALL -u LC_CTYPE LANG=en_US.UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        PATH="$shim_bin:$PATH" MDLS_ENV_LOG="$env_log" APP_PATH="$app_path" \
+        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+defaults() { return 1; }
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+name=$(uninstall_resolve_display_name "$APP_PATH" "LocaleProbe.app")
+[[ "$name" == "LocalizedProbe" ]] || { echo "unexpected name: $name"; exit 1; }
+[[ "$LC_ALL" == "C" && "$LANG" == "C" ]] || { echo "locale leaked"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { printf 'LANG case failed:\n%s\n' "$output"; return 1; }
+    local recorded
+    recorded=$(cat "$env_log")
+    [[ "$recorded" == "LC_ALL=<unset>;LC_CTYPE=<unset>;LANG=en_US.UTF-8" ]] || { echo "LANG case got: $recorded"; return 1; }
+
+    # Case 2: LC_CTYPE only -> LC_ALL unset and LC_CTYPE restored.
+    : > "$env_log"
+    run env -u LC_ALL -u LANG LC_CTYPE=UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        PATH="$shim_bin:$PATH" MDLS_ENV_LOG="$env_log" APP_PATH="$app_path" \
+        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+defaults() { return 1; }
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+name=$(uninstall_resolve_display_name "$APP_PATH" "LocaleProbe.app")
+[[ "$name" == "LocalizedProbe" ]] || { echo "unexpected name: $name"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { printf 'LC_CTYPE case failed:\n%s\n' "$output"; return 1; }
+    recorded=$(cat "$env_log")
+    [[ "$recorded" == "LC_ALL=<unset>;LC_CTYPE=UTF-8;LANG=<unset>" ]] || { echo "LC_CTYPE case got: $recorded"; return 1; }
+
+    # Case 3: explicit LC_ALL -> restored with LANG.
+    : > "$env_log"
+    run env -u LC_CTYPE LC_ALL=fr_FR.UTF-8 LANG=en_US.UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        PATH="$shim_bin:$PATH" MDLS_ENV_LOG="$env_log" APP_PATH="$app_path" \
+        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+defaults() { return 1; }
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+name=$(uninstall_resolve_display_name "$APP_PATH" "LocaleProbe.app")
+[[ "$name" == "LocalizedProbe" ]] || { echo "unexpected name: $name"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { printf 'LC_ALL case failed:\n%s\n' "$output"; return 1; }
+    recorded=$(cat "$env_log")
+    [[ "$recorded" == "LC_ALL=fr_FR.UTF-8;LC_CTYPE=<unset>;LANG=en_US.UTF-8" ]] || { echo "LC_ALL case got: $recorded"; return 1; }
+
+    # Case 4: explicit user LC_ALL=C still takes POSIX precedence over LC_CTYPE/LANG.
+    : > "$env_log"
+    run env LC_ALL=C LC_CTYPE=UTF-8 LANG=en_US.UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        PATH="$shim_bin:$PATH" MDLS_ENV_LOG="$env_log" APP_PATH="$app_path" \
+        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+defaults() { return 1; }
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+name=$(uninstall_resolve_display_name "$APP_PATH" "LocaleProbe.app")
+[[ "$name" == "LocalizedProbe" ]] || { echo "unexpected name: $name"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { printf 'explicit C case failed:\n%s\n' "$output"; return 1; }
+    recorded=$(cat "$env_log")
+    [[ "$recorded" == "LC_ALL=C;LC_CTYPE=UTF-8;LANG=en_US.UTF-8" ]] || { echo "explicit C case got: $recorded"; return 1; }
+
+    # Case 5: explicitly empty locale variables stay empty instead of becoming unset.
+    : > "$env_log"
+    run env -u LC_CTYPE LC_ALL= LANG=en_US.UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        PATH="$shim_bin:$PATH" MDLS_ENV_LOG="$env_log" APP_PATH="$app_path" \
+        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+defaults() { return 1; }
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+name=$(uninstall_resolve_display_name "$APP_PATH" "LocaleProbe.app")
+[[ "$name" == "LocalizedProbe" ]] || { echo "unexpected name: $name"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { printf 'empty LC_ALL case failed:\n%s\n' "$output"; return 1; }
+    recorded=$(cat "$env_log")
+    [[ "$recorded" == "LC_ALL=;LC_CTYPE=<unset>;LANG=en_US.UTF-8" ]] || { echo "empty LC_ALL case got: $recorded"; return 1; }
+
+    : > "$env_log"
+    run env -u LC_ALL LC_CTYPE= LANG= HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        PATH="$shim_bin:$PATH" MDLS_ENV_LOG="$env_log" APP_PATH="$app_path" \
+        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+defaults() { return 1; }
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+name=$(uninstall_resolve_display_name "$APP_PATH" "LocaleProbe.app")
+[[ "$name" == "LocalizedProbe" ]] || { echo "unexpected name: $name"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { printf 'empty LC_CTYPE/LANG case failed:\n%s\n' "$output"; return 1; }
+    recorded=$(cat "$env_log")
+    [[ "$recorded" == "LC_ALL=<unset>;LC_CTYPE=;LANG=" ]] || { echo "empty LC_CTYPE/LANG case got: $recorded"; return 1; }
+}
+
+@test "scan_applications bypasses stale v5 cache so locale-fixed mdls refreshes display name" {
+    local apps_root="$HOME/Applications"
+    local app_path="$apps_root/LocaleUpgrade.app"
+    mkdir -p "$app_path/Contents"
+    cat > "$app_path/Contents/Info.plist" << 'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.localeupgrade</string>
+<key>CFBundleDisplayName</key><string>LocaleUpgrade</string>
+</dict></plist>
+PLIST
+
+    local shim_bin="$HOME/mdls-upgrade-shim"
+    mkdir -p "$shim_bin"
+    cat > "$shim_bin/mdls" << 'SHIM'
+#!/bin/bash
+if [[ "${2:-}" == "kMDItemPhysicalSize" ]]; then
+    printf '4096000\n'
+    exit 0
+fi
+if [[ "${LC_ALL:-}" == "C" ]]; then
+    printf 'StaleCName\n'
+elif [[ "${LANG:-}" == "en_US.UTF-8" ]]; then
+    printf 'LocalizedUpgradeName\n'
+else
+    printf 'LocaleUpgrade\n'
+fi
+SHIM
+    chmod +x "$shim_bin/mdls"
+
+    run env -u LC_ALL -u LC_CTYPE LANG=en_US.UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        PATH="$shim_bin:$PATH" APPS_ROOT="$apps_root" APP_PATH="$app_path" \
+        MOLE_TEST_NO_AUTH=1 MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=3 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+defaults() { return 1; }
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+
+uninstall_print_app_search_dirs() { printf '%s\n' "$APPS_ROOT"; }
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
+
+app_mtime=$(get_file_mtime "$APP_PATH")
+mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR"
+printf '%s|%s|4000|1700000000|1700000001|com.example.localeupgrade|StaleCName|%s\n' \
+    "$APP_PATH" "$app_mtime" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" \
+    > "$MOLE_UNINSTALL_META_CACHE_DIR/uninstall_app_metadata_v5"
+
+apps_file=$(scan_applications)
+result=$(cat "$apps_file")
+[[ "$result" == *"|$APP_PATH|LocalizedUpgradeName|com.example.localeupgrade|"* ]] || {
+    printf 'expected refreshed display name, got:\n%s\n' "$result" >&2
+    exit 1
+}
+[[ "$result" != *"|StaleCName|"* ]] || {
+    printf 'stale v5 display name leaked:\n%s\n' "$result" >&2
+    exit 1
+}
+[[ "$MOLE_UNINSTALL_META_CACHE_FILE" == */uninstall_app_metadata_v6 ]] || {
+    printf 'expected v6 cache path, got: %s\n' "$MOLE_UNINSTALL_META_CACHE_FILE" >&2
+    exit 1
+}
+cached_v6=$(cat "$MOLE_UNINSTALL_META_CACHE_FILE")
+[[ "$cached_v6" == *"|LocalizedUpgradeName|"* ]] || {
+    printf 'v6 cache missing refreshed name:\n%s\n' "$cached_v6" >&2
+    exit 1
+}
+EOF
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+}
+
 @test "main clears pending input before app selection after scan (#726)" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
