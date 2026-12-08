@@ -26,6 +26,10 @@ var (
 )
 
 func collectBatteries() (batts []BatteryStatus, err error) {
+	return collectBatteriesWith(nil)
+}
+
+func collectBatteriesWith(sb *smartBatteryReader) (batts []BatteryStatus, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			// Swallow panics to keep UI alive.
@@ -39,7 +43,7 @@ func collectBatteries() (batts []BatteryStatus, err error) {
 		defer cancel()
 		if out, err := runCmd(ctx, "pmset", "-g", "batt"); err == nil {
 			// Health/cycles/capacity from AppleSmartBattery and cached system_profiler.
-			health, cycles, capacity := getCachedPowerData()
+			health, cycles, capacity := getCachedPowerData(sb)
 			if batts := parsePMSet(out, health, cycles, capacity); len(batts) > 0 {
 				return batts, nil
 			}
@@ -127,9 +131,9 @@ func parsePMSet(raw string, health string, cycles int, capacity int) []BatterySt
 }
 
 // getCachedPowerData returns condition, cycles, and capacity from macOS power sources.
-func getCachedPowerData() (health string, cycles int, capacity int) {
+func getCachedPowerData(sb *smartBatteryReader) (health string, cycles int, capacity int) {
 	health, cycles, capacity = getCachedSystemPowerData()
-	ioregCycles, ioregCapacity := getAppleSmartBatteryHealthData()
+	ioregCycles, ioregCapacity := getAppleSmartBatteryHealthData(sb)
 	return mergeBatteryHealthData(health, cycles, capacity, ioregCycles, ioregCapacity)
 }
 
@@ -218,15 +222,32 @@ func parsePercentInt(raw string) int {
 	return value
 }
 
-func getAppleSmartBatteryHealthData() (cycles int, capacity int) {
+type smartBatteryReader struct {
+	once sync.Once
+	out  string
+	err  error
+}
+
+func (r *smartBatteryReader) read() (string, error) {
+	if r == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		return runCmd(ctx, "ioreg", "-rn", "AppleSmartBattery")
+	}
+	r.once.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		r.out, r.err = runCmd(ctx, "ioreg", "-rn", "AppleSmartBattery")
+	})
+	return r.out, r.err
+}
+
+func getAppleSmartBatteryHealthData(sb *smartBatteryReader) (cycles int, capacity int) {
 	if runtime.GOOS != "darwin" || !commandExists("ioreg") {
 		return 0, 0
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-
-	out, err := runCmd(ctx, "ioreg", "-rn", "AppleSmartBattery")
+	out, err := sb.read()
 	if err != nil {
 		return 0, 0
 	}
@@ -344,6 +365,10 @@ func getSystemPowerOutput() string {
 }
 
 func collectThermal() ThermalStatus {
+	return collectThermalWith(nil)
+}
+
+func collectThermalWith(sb *smartBatteryReader) ThermalStatus {
 	if runtime.GOOS != "darwin" {
 		return ThermalStatus{}
 	}
@@ -366,9 +391,7 @@ func collectThermal() ThermalStatus {
 	}
 
 	// Power telemetry can persist for a minute on a desktop Mac.
-	ctxPower, cancelPower := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancelPower()
-	if out, err := runCmd(ctxPower, "ioreg", "-rn", "AppleSmartBattery"); err == nil {
+	if out, err := sb.read(); err == nil {
 		powerThermal := parseAppleSmartBatteryThermal(out)
 		thermal.BatteryTemp = powerThermal.BatteryTemp
 		thermal.SystemPower = powerThermal.SystemPower

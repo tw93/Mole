@@ -450,6 +450,10 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 		next.cpuECores = collected.cpuStats.ECoreCount
 	}
 
+	// Share one AppleSmartBattery ioreg read across the concurrent battery
+	// and thermal collectors in this sweep.
+	sb := &smartBatteryReader{}
+
 	// Launch independent collection tasks.
 	tasks := []func() error{
 		func() error { return cpuErr },
@@ -478,12 +482,12 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			return nil
 		},
 		func() error {
-			collected.batteryStats, _ = collectBatteries()
+			collected.batteryStats, _ = collectBatteriesWith(sb)
 			next.batteries = slices.Clone(collected.batteryStats)
 			return nil
 		},
 		func() error {
-			collected.thermalStats = collectThermal()
+			collected.thermalStats = collectThermalWith(sb)
 			next.thermal = collected.thermalStats
 			return nil
 		},
