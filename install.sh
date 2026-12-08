@@ -1760,6 +1760,23 @@ homebrew_owns_mole() {
     return 1
 }
 
+# Whether INSTALL_DIR holds the launcher this run would write: install_files
+# pins its `SCRIPT_DIR=` line to CONFIG_DIR, serialized as below, and
+# `mo update` passes the running copy's directory and config as --prefix and
+# --config. A Homebrew link, a keg's own file or an unrelated `mole` does not
+# carry that pin, and a link to the launcher is left alone because install_files
+# would replace the link itself. The file is read, never run.
+install_dir_holds_this_launcher() {
+    local launcher="$INSTALL_DIR/mole" config_dir_abs config_word
+    [[ -f "$launcher" && ! -L "$launcher" ]] || return 1
+    config_dir_abs=$(cd "$CONFIG_DIR" 2> /dev/null && pwd) || return 1
+    config_word=$(
+        export LC_ALL=C
+        printf '%q' "$config_dir_abs"
+    )
+    LC_ALL=C /usr/bin/grep -Fqx -- "SCRIPT_DIR=$config_word" "$launcher"
+}
+
 # Main install/update flows
 perform_install() {
     check_requirements
@@ -1807,7 +1824,9 @@ perform_install() {
 perform_update() {
     check_requirements
 
-    if homebrew_owns_mole; then
+    # A keg beside the manual copy being updated is not this run's install:
+    # update the manual copy and leave brew out of it.
+    if homebrew_owns_mole && ! install_dir_holds_this_launcher; then
         if [[ "$EUID" -eq 0 ]]; then
             log_error "Run the Homebrew update without sudo."
             return 1

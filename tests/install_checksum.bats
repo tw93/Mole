@@ -1803,6 +1803,132 @@ EOF
 	[[ "$output" != *"BREW_CALLED"* ]]
 }
 
+@test "installer update leaves a Homebrew Mole it did not invoke alone" {
+	# `mo update` from a manual copy runs install.sh --update with that copy's
+	# directory as --prefix. A keg beside it must stay untouched whichever copy
+	# comes first in PATH: handing the run to update_via_homebrew ran brew update
+	# and brew upgrade mole on the keg.
+	local layout trace
+	for layout in manual-first brew-first; do
+		trace="$HOME/brew-update-$layout.calls"
+		run_installer_update_beside_keg "$layout" "$trace"
+		[ "$status" -eq 0 ] || {
+			echo "$layout: $output"
+			return 1
+		}
+		# Only the manual-first layout makes check_requirements report the keg.
+		if [[ "$layout" == manual-first ]]; then
+			[[ "$output" == *"brew uninstall --force mole"* ]] || {
+				echo "$layout: $output"
+				return 1
+			}
+		fi
+		[[ "$output" == *"Already on latest version, 1.0.0"* ]] || {
+			echo "$layout: $output"
+			return 1
+		}
+		[[ ! -s "$trace" ]] || {
+			echo "$layout: brew ran: $(tr '\n' ';' < "$trace")"
+			return 1
+		}
+	done
+
+	# Without the launcher this run would write in the target, the keg still
+	# updates through Homebrew: the keg's own launcher file, an unrelated file
+	# named mole, a stale launcher pinned to a removed keg (#1488), or a link to
+	# the manual launcher, which install_files would replace with a file.
+	for layout in keg-prefix foreign-mole stale-brew-launcher linked-launcher; do
+		trace="$HOME/brew-update-$layout.calls"
+		run_installer_update_beside_keg "$layout" "$trace"
+		[ "$status" -eq 0 ] || {
+			echo "$layout: $output"
+			return 1
+		}
+		grep -qx 'upgrade mole' "$trace" || {
+			echo "$layout: no brew upgrade: $output"
+			return 1
+		}
+	done
+}
+
+run_installer_update_beside_keg() {
+	local layout="$1" trace="$2"
+	rm -f "$trace"
+	rm -rf "$HOME/manual-update" "$HOME/fakebrew-update" "$HOME/fake-bin-update"
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" BREW_TRACE="$trace" LAYOUT="$layout" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+mole_source_installer
+
+log_error() { printf 'ERROR:%s\n' "$*"; }
+log_warning() { printf 'WARNING:%s\n' "$*"; }
+log_info() { :; }
+run_install_probe_with_timeout() {
+	[[ "$1" == 2 && "$2" == "/usr/bin/sw_vers" ]] || return 98
+	printf '14.0\n'
+}
+manual="$HOME/manual-update/bin"
+CONFIG_DIR="$HOME/manual-update/config"
+keg="$HOME/fakebrew-update/Cellar/mole/1.0.0"
+mkdir -p "$manual" "$CONFIG_DIR" "$keg/bin" "$keg/libexec" "$HOME/fakebrew-update/bin" "$HOME/fake-bin-update"
+cp "$PROJECT_ROOT/mole" "$keg/libexec/mole"
+chmod +x "$keg/libexec/mole"
+ln -s ../libexec/mole "$keg/bin/mole"
+# A launcher pinned the way install_files pins it, sed escaping included.
+pin_launcher() {
+	local word
+	word=$(LC_ALL=C printf '%q' "$2")
+	word=${word//\\/\\\\}
+	word=${word//&/\\&}
+	word=${word//|/\\|}
+	cp "$PROJECT_ROOT/mole" "$1"
+	/usr/bin/sed -i '' "s|^SCRIPT_DIR=.*|SCRIPT_DIR=$word|" "$1"
+	chmod +x "$1"
+}
+if [[ "$LAYOUT" == stale-brew-launcher ]]; then
+	pin_launcher "$HOME/fakebrew-update/bin/mole" "$HOME/fakebrew-update/Cellar/mole/0.9.0/libexec"
+else
+	ln -s ../Cellar/mole/1.0.0/bin/mole "$HOME/fakebrew-update/bin/mole"
+fi
+if [[ "$LAYOUT" == foreign-mole ]]; then
+	printf '#!/bin/sh\necho not mole\n' > "$manual/mole"
+	chmod +x "$manual/mole"
+else
+	pin_launcher "$manual/mole" "$CONFIG_DIR"
+fi
+cat > "$HOME/fake-bin-update/brew" << 'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "$BREW_TRACE"
+exit 0
+STUB
+chmod +x "$HOME/fake-bin-update/brew"
+case "$LAYOUT" in
+	brew-first | keg-prefix)
+		export PATH="$HOME/fakebrew-update/bin:$manual:$HOME/fake-bin-update:/usr/bin:/bin"
+		;;
+	*)
+		export PATH="$manual:$HOME/fakebrew-update/bin:$HOME/fake-bin-update:/usr/bin:/bin"
+		;;
+esac
+INSTALL_DIR="$manual"
+[[ "$LAYOUT" == keg-prefix ]] && INSTALL_DIR="$keg/libexec"
+[[ "$LAYOUT" == stale-brew-launcher ]] && INSTALL_DIR="$HOME/fakebrew-update/bin"
+if [[ "$LAYOUT" == linked-launcher ]]; then
+	INSTALL_DIR="$HOME/manual-update/alias"
+	mkdir -p "$INSTALL_DIR"
+	ln -s "$manual/mole" "$INSTALL_DIR/mole"
+fi
+export HOMEBREW_PREFIX="$HOME/fakebrew-update"
+# The manual copy is already current, so its update path ends at the version
+# check without installing anything.
+SOURCE_DIR="$PROJECT_ROOT"
+get_installed_version() { printf '1.0.0\n'; }
+get_source_version() { printf '1.0.0\n'; }
+ACTION=update
+OSTYPE=darwin23
+perform_update
+EOF
+}
+
 @test "release verification fetches SHA256SUMS and its attestation once per tag" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
