@@ -1373,48 +1373,56 @@ _uninstall_materialize_complete_pkg_apps() {
     return 0
 }
 
+_uninstall_resolve_candidate_info_plist() {
+    local app="$1"
+    local info="$app/Contents/Info.plist"
+    # PlayCover bundles are flat, with the plist at the bundle root (#1715).
+    mole_is_playcover_app "$app" && info="$app/Info.plist"
+    if [[ -f "$info" ]]; then
+        printf '%s\n' "$info"
+        return 0
+    fi
+    # iOS and iPadOS apps installed on Apple Silicon have no Contents/ at
+    # all: the real plist sits at Wrapper/<name>.app/Info.plist (#1339).
+    local wrapped=""
+    for wrapped in "$app"/Wrapper/*.[aA][pP][pP]/Info.plist; do
+        if [[ -f "$wrapped" ]]; then
+            printf '%s\n' "$wrapped"
+            return 0
+        fi
+    done
+    return 1
+}
+
 _uninstall_collect_live_sibling_candidate() {
     local app="$1"
     local selected_path="$2"
     local bundle_id_lower="$3"
     local deadline_seconds="$4"
     local missing_info_is_unknown="$5"
+    local pre_bundle="${6:-}"
 
     _uninstall_live_candidate_is_selected "$app" "$selected_path" && return 1
-    local info="$app/Contents/Info.plist"
-    # PlayCover bundles are flat, with the plist at the bundle root (#1715).
-    mole_is_playcover_app "$app" && info="$app/Info.plist"
-    if [[ ! -f "$info" ]]; then
-        # iOS and iPadOS apps installed on Apple Silicon have no Contents/ at
-        # all: the real plist sits at Wrapper/<name>.app/Info.plist. Reading
-        # only the Contents/ path classified every one of them as unreadable,
-        # and a single such app aborted the uninstall of every other app on
-        # the machine (#1339). They are ordinary installs, not a mystery.
-        local wrapped=""
-        for wrapped in "$app"/Wrapper/*.[aA][pP][pP]/Info.plist; do
-            if [[ -f "$wrapped" ]]; then
-                info="$wrapped"
-                break
-            fi
-        done
-        if [[ ! -f "$info" ]]; then
-            if [[ "$missing_info_is_unknown" == true ]]; then
-                debug_log "Sibling receipt app has no verifiable Info.plist: $(mole_terminal_safe_text "$app")"
-                return 2
-            fi
-            return 1
+    local info=""
+    if ! info=$(_uninstall_resolve_candidate_info_plist "$app"); then
+        if [[ "$missing_info_is_unknown" == true ]]; then
+            debug_log "Sibling receipt app has no verifiable Info.plist: $(mole_terminal_safe_text "$app")"
+            return 2
         fi
+        return 1
     fi
 
     local plist_timeout=""
     local plist_rc=0
-    plist_timeout=$(_mole_timeout_with_deadline \
-        "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || plist_rc=$?
-    local app_bundle=""
-    if [[ $plist_rc -eq 0 ]]; then
-        app_bundle=$(run_with_timeout "$plist_timeout" plutil \
-            -extract CFBundleIdentifier raw "$info" \
-            2> /dev/null) || plist_rc=$?
+    local app_bundle="$pre_bundle"
+    if [[ -z "$app_bundle" ]]; then
+        plist_timeout=$(_mole_timeout_with_deadline \
+            "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || plist_rc=$?
+        if [[ $plist_rc -eq 0 ]]; then
+            app_bundle=$(run_with_timeout "$plist_timeout" plutil \
+                -extract CFBundleIdentifier raw "$info" \
+                2> /dev/null) || plist_rc=$?
+        fi
     fi
     if [[ $plist_rc -ne 0 || -z "$app_bundle" ]]; then
         if mole_rc_timeout_or_signal "$plist_rc"; then
@@ -1709,7 +1717,7 @@ uninstall_live_bundle_has_other_install() {
         _uninstall_materialize_complete_find0 "$scan_file" \
             "$deadline_seconds" "$root" -maxdepth 3 \
             \( -type d -name '.*' ! -iname '*.app' ! -path "$root" -prune \) -o \
-            \( \( -type d -o -type l \) -iname '*.app' \) || scan_rc=$?
+            \( \( -type d -o -type l \) -iname '*.app' -prune \) || scan_rc=$?
         if [[ $scan_rc -eq $MOLE_UNINSTALL_SCAN_PARTIAL ]]; then
             debug_log "Sibling application root scan incomplete (exit $scan_rc): $(mole_terminal_safe_text "$root")"
             # Unreadable subpaths under an app root. The apps this listing did
@@ -1722,39 +1730,116 @@ uninstall_live_bundle_has_other_install() {
             break
         fi
 
+        local -a _sib_apps=() _sib_infos=() _sib_bundles=() _sib_app_slot=()
         while IFS= read -r -d '' app; do
             # Nested helpers belong to their containing app, not a distinct
             # installation root.
             _uninstall_live_candidate_is_nested_app "$root" "$app" && continue
+            _uninstall_live_candidate_is_selected "$app" "$selected_path" && continue
+            local cand_idx=${#_sib_apps[@]}
+            _sib_apps+=("$app")
+            _sib_bundles+=("")
+            local info=""
+            if info=$(_uninstall_resolve_candidate_info_plist "$app"); then
+                _sib_infos+=("$info")
+                _sib_app_slot+=("$cand_idx")
+            fi
+        done < "$scan_file"
+
+        if [[ ${#_sib_infos[@]} -gt 0 ]]; then
+            local _sib_batch_file="" _sib_batch_rc=0
+            _sib_batch_file=$(create_temp_file) || {
+                result=2
+                break
+            }
+            _mole_plutil_batch_extract_cfbundle_ids "$_sib_batch_file" "$deadline_seconds" "${_sib_infos[@]}" || _sib_batch_rc=$?
+            if [[ $_sib_batch_rc -eq 0 && -f "$_sib_batch_file" ]]; then
+                local _sib_bid="" _sib_bi=0
+                while IFS= read -r _sib_bid && [[ $_sib_bi -lt ${#_sib_app_slot[@]} ]]; do
+                    _sib_bundles[${_sib_app_slot[$_sib_bi]}]="$_sib_bid"
+                    _sib_bi=$((_sib_bi + 1))
+                done < "$_sib_batch_file"
+            fi
+            rm -f -- "$_sib_batch_file" 2> /dev/null || true # SAFE: exact temporary batch plutil output file
+            if mole_rc_timeout_or_signal "$_sib_batch_rc"; then
+                result=$_sib_batch_rc
+                break
+            elif [[ $_sib_batch_rc -ne 0 ]]; then
+                result=2
+                break
+            fi
+        fi
+
+        local _sib_i=0
+        while ((_sib_i < ${#_sib_apps[@]})); do
             local candidate_rc=0
             _uninstall_collect_live_sibling_candidate \
-                "$app" "$selected_path" "$bundle_id_lower" \
-                "$deadline_seconds" false || candidate_rc=$?
+                "${_sib_apps[$_sib_i]}" "$selected_path" "$bundle_id_lower" \
+                "$deadline_seconds" false "${_sib_bundles[$_sib_i]:-}" || candidate_rc=$?
             if [[ $candidate_rc -eq 0 ]]; then
                 result=0
             elif [[ $candidate_rc -ne 1 ]]; then
                 mole_rc_timeout_or_signal "$candidate_rc" && result=$candidate_rc || result=2
                 break
             fi
-        done < "$scan_file"
+            _sib_i=$((_sib_i + 1))
+        done
         { [[ $result -eq 2 ]] || mole_rc_timeout_or_signal "$result"; } && break
     done
 
     if [[ $result -ne 2 ]] && ! mole_rc_timeout_or_signal "$result"; then
         local pkg_app
+        local -a _pkg_apps=() _pkg_infos=() _pkg_bundles=() _pkg_app_slot=()
         while IFS= read -r pkg_app; do
             [[ -n "$pkg_app" ]] || continue
-            local candidate_rc=0
-            _uninstall_collect_live_sibling_candidate \
-                "$pkg_app" "$selected_path" "$bundle_id_lower" \
-                "$deadline_seconds" true || candidate_rc=$?
-            if [[ $candidate_rc -eq 0 ]]; then
-                result=0
-            elif [[ $candidate_rc -ne 1 ]]; then
-                mole_rc_timeout_or_signal "$candidate_rc" && result=$candidate_rc || result=2
-                break
+            _uninstall_live_candidate_is_selected "$pkg_app" "$selected_path" && continue
+            local pkg_idx=${#_pkg_apps[@]}
+            _pkg_apps+=("$pkg_app")
+            _pkg_bundles+=("")
+            local info=""
+            if info=$(_uninstall_resolve_candidate_info_plist "$pkg_app"); then
+                _pkg_infos+=("$info")
+                _pkg_app_slot+=("$pkg_idx")
             fi
         done < "$pkg_paths_file"
+
+        if [[ ${#_pkg_infos[@]} -gt 0 ]]; then
+            local _pkg_batch_file="" _pkg_batch_rc=0
+            _pkg_batch_file=$(create_temp_file) || result=2
+            if [[ $result -ne 2 ]]; then
+                _mole_plutil_batch_extract_cfbundle_ids "$_pkg_batch_file" "$deadline_seconds" "${_pkg_infos[@]}" || _pkg_batch_rc=$?
+                if [[ $_pkg_batch_rc -eq 0 && -f "$_pkg_batch_file" ]]; then
+                    local _pkg_bid="" _pkg_bi=0
+                    while IFS= read -r _pkg_bid && [[ $_pkg_bi -lt ${#_pkg_app_slot[@]} ]]; do
+                        _pkg_bundles[${_pkg_app_slot[$_pkg_bi]}]="$_pkg_bid"
+                        _pkg_bi=$((_pkg_bi + 1))
+                    done < "$_pkg_batch_file"
+                fi
+                rm -f -- "$_pkg_batch_file" 2> /dev/null || true # SAFE: exact temporary batch plutil output file
+                if mole_rc_timeout_or_signal "$_pkg_batch_rc"; then
+                    result=$_pkg_batch_rc
+                elif [[ $_pkg_batch_rc -ne 0 ]]; then
+                    result=2
+                fi
+            fi
+        fi
+
+        if [[ $result -ne 2 ]] && ! mole_rc_timeout_or_signal "$result"; then
+            local _pkg_i=0
+            while ((_pkg_i < ${#_pkg_apps[@]})); do
+                local candidate_rc=0
+                _uninstall_collect_live_sibling_candidate \
+                    "${_pkg_apps[$_pkg_i]}" "$selected_path" "$bundle_id_lower" \
+                    "$deadline_seconds" true "${_pkg_bundles[$_pkg_i]:-}" || candidate_rc=$?
+                if [[ $candidate_rc -eq 0 ]]; then
+                    result=0
+                elif [[ $candidate_rc -ne 1 ]]; then
+                    mole_rc_timeout_or_signal "$candidate_rc" && result=$candidate_rc || result=2
+                    break
+                fi
+                _pkg_i=$((_pkg_i + 1))
+            done
+        fi
     fi
 
     rm -f -- "$scan_file" "$pkg_paths_file" 2> /dev/null || true # SAFE: exact tracked temp files created above

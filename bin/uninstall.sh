@@ -640,7 +640,11 @@ uninstall_resolve_bundle_id() {
     fallback_bundle_id="${fallback_bundle_id//|/-}"
     fallback_bundle_id="${fallback_bundle_id//[$'\t\r\n']/}"
 
-    if [[ -f "$plist" ]]; then
+    if [[ -n "${_MOLE_PREFETCHED_PLIST_BUNDLE_ID:-}" && "${_MOLE_PREFETCHED_PLIST_BUNDLE_PATH:-}" == "$plist" ]]; then
+        bundle_id="$_MOLE_PREFETCHED_PLIST_BUNDLE_ID"
+        bundle_id="${bundle_id//|/-}"
+        bundle_id="${bundle_id//[$'\t\r\n']/}"
+    elif [[ -f "$plist" ]]; then
         bundle_id=$(plutil -extract CFBundleIdentifier raw "$plist" 2> /dev/null || echo "")
         bundle_id="${bundle_id//|/-}"
         bundle_id="${bundle_id//[$'\t\r\n']/}"
@@ -700,7 +704,7 @@ uninstall_app_is_currently_eligible() {
         return 1
     fi
 
-    if uninstall_app_is_background_only "$app_path" && ! uninstall_app_is_directly_in_search_root "$app_path"; then
+    if ! uninstall_app_is_directly_in_search_root "$app_path" && uninstall_app_is_background_only "$app_path"; then
         return 1
     fi
 
@@ -1062,16 +1066,70 @@ _scan_partition_cache() {
         if [[ -s "$cached_rows_file" ]]; then
             metadata_worker_output_dir=$(create_temp_dir) || return 1
         fi
+        local -a _warm_rows_app=() _warm_rows_mtime=() _warm_rows_bundle=() _warm_rows_display=() _warm_rows_size=()
+        local -a _warm_batch_plists=() _warm_batch_row_idx=() _warm_resolved_plist_path=() _warm_resolved_bundle_id=()
         local cached_app_path cached_app_mtime cached_bundle_id cached_display_name cached_size_kb
-        local completed_pid="" worker_slot warm_rc=0
+        local warm_idx=0
         while IFS='|' read -r cached_app_path cached_app_mtime cached_bundle_id cached_display_name cached_size_kb; do
+            _warm_rows_app+=("$cached_app_path")
+            _warm_rows_mtime+=("$cached_app_mtime")
+            _warm_rows_bundle+=("$cached_bundle_id")
+            _warm_rows_display+=("$cached_display_name")
+            _warm_rows_size+=("$cached_size_kb")
+            _warm_resolved_plist_path+=("")
+            _warm_resolved_bundle_id+=("")
+            local warm_plist="$cached_app_path/Contents/Info.plist"
+            mole_is_playcover_app "$cached_app_path" && warm_plist="$cached_app_path/Info.plist"
+            if [[ -f "$warm_plist" ]]; then
+                _warm_batch_plists+=("$warm_plist")
+                _warm_batch_row_idx+=("$warm_idx")
+                _warm_resolved_plist_path[warm_idx]="$warm_plist"
+            fi
+            warm_idx=$((warm_idx + 1))
+        done < "$cached_rows_file"
+
+        if [[ ${#_warm_batch_plists[@]} -gt 0 ]]; then
+            local _warm_batch_out="${metadata_worker_output_dir}/warm.plutil"
+            local _warm_batch_rc=0
+            _mole_plutil_batch_extract_cfbundle_ids "$_warm_batch_out" "" "${_warm_batch_plists[@]}" || _warm_batch_rc=$?
+            if [[ $_warm_batch_rc -eq 0 && -f "$_warm_batch_out" ]]; then
+                local _warm_bid="" _warm_bi=0
+                while IFS= read -r _warm_bid && [[ $_warm_bi -lt ${#_warm_batch_row_idx[@]} ]]; do
+                    if [[ -n "$_warm_bid" && "$_warm_bid" != "(null)" ]]; then
+                        _warm_resolved_bundle_id[${_warm_batch_row_idx[$_warm_bi]}]="$_warm_bid"
+                    fi
+                    _warm_bi=$((_warm_bi + 1))
+                done < "$_warm_batch_out"
+            fi
+            rm -f "$_warm_batch_out" # SAFE: exact batch plutil scratch file created above
+            if [[ $_warm_batch_rc -ge 128 ]]; then
+                rmdir "$metadata_worker_output_dir" 2> /dev/null || true
+                metadata_worker_output_dir=""
+                return "$_warm_batch_rc"
+            fi
+        fi
+
+        local completed_pid="" worker_slot warm_rc=0
+        warm_idx=0
+        while [[ $warm_idx -lt ${#_warm_rows_app[@]} ]]; do
             local warm_output="${metadata_worker_output_dir}/warm.${#metadata_worker_outputs[@]}"
             metadata_worker_outputs+=("$warm_output")
+            local _warm_pre_path="${_warm_resolved_plist_path[$warm_idx]:-}"
+            local _warm_pre_id="${_warm_resolved_bundle_id[$warm_idx]:-}"
             (
                 umask 077
-                use_cached_scan_metadata "$cached_app_path" "$cached_app_mtime" "$cached_bundle_id" "$cached_display_name" "$cached_size_kb" "$warm_output" || true
+                _MOLE_PREFETCHED_PLIST_BUNDLE_PATH="$_warm_pre_path" \
+                    _MOLE_PREFETCHED_PLIST_BUNDLE_ID="$_warm_pre_id" \
+                    use_cached_scan_metadata \
+                    "${_warm_rows_app[$warm_idx]}" \
+                    "${_warm_rows_mtime[$warm_idx]}" \
+                    "${_warm_rows_bundle[$warm_idx]}" \
+                    "${_warm_rows_display[$warm_idx]}" \
+                    "${_warm_rows_size[$warm_idx]}" \
+                    "$warm_output" || true
             ) < /dev/null &
             metadata_worker_pids+=("$!")
+            warm_idx=$((warm_idx + 1))
             if [[ ${#metadata_worker_pids[@]} -ge $max_parallel ]]; then
                 warm_rc=0
                 mole_wait_for_any_worker completed_pid "${metadata_worker_pids[@]}" || warm_rc=$?
@@ -1085,7 +1143,7 @@ _scan_partition_cache() {
                     fi
                 done
             fi
-        done < "$cached_rows_file"
+        done
         if [[ $warm_rc -ge 128 ]]; then
             _scan_stop_metadata_workers
         fi
