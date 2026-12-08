@@ -235,11 +235,6 @@ func (m model) View() string {
 		output := lipgloss.JoinVertical(lipgloss.Left, parts...)
 		if m.height > 0 && lipgloss.Height(output) > m.height {
 			output = renderTerminalTooSmall(termWidth, m.height)
-		} else if hints := renderKeyHints(termWidth); hints != "" {
-			withHints := lipgloss.JoinVertical(lipgloss.Left, output, "", hints)
-			if m.height <= 0 || lipgloss.Height(withHints) <= m.height {
-				output = withHints
-			}
 		}
 		return padViewToHeight(output, m.height)
 	}
@@ -290,26 +285,16 @@ func (m model) View() string {
 	}
 	if m.height > 0 && lipgloss.Height(output) > m.height {
 		output = renderTerminalTooSmall(termWidth, m.height)
-	} else {
-		if m.bodyCache != nil {
-			m.bodyCache.valid = true
-			m.bodyCache.rev = m.metricsRev
-			m.bodyCache.width = termWidth
-			m.bodyCache.height = m.height
-			m.bodyCache.cpuCores = m.cpuCores
-			m.bodyCache.fullCollected = m.fullCollected
-			m.bodyCache.catHidden = m.catHidden
-			m.bodyCache.errMessage = m.errMessage
-			m.bodyCache.body = body
-		}
-		if hints := renderKeyHints(termWidth); hints != "" {
-			// Hints only use spare rows, so they never cost core rows or trigger
-			// the resize message.
-			withHints := lipgloss.JoinVertical(lipgloss.Left, output, "", hints)
-			if m.height <= 0 || lipgloss.Height(withHints) <= m.height {
-				output = withHints
-			}
-		}
+	} else if m.bodyCache != nil {
+		m.bodyCache.valid = true
+		m.bodyCache.rev = m.metricsRev
+		m.bodyCache.width = termWidth
+		m.bodyCache.height = m.height
+		m.bodyCache.cpuCores = m.cpuCores
+		m.bodyCache.fullCollected = m.fullCollected
+		m.bodyCache.catHidden = m.catHidden
+		m.bodyCache.errMessage = m.errMessage
+		m.bodyCache.body = body
 	}
 	return padViewToHeight(output, m.height)
 }
