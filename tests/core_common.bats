@@ -1653,6 +1653,27 @@ assert b'Cleaning fixture...' not in raw.split(b'Error:', 1)[1], raw
 PY
 }
 
+@test "loading Mole turns off an inherited noclobber so scratch rewrites succeed" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" SHELLOPTS=noclobber /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+[[ $- == *C* ]] || { echo "fixture did not inherit noclobber"; exit 1; }
+source "$PROJECT_ROOT/lib/core/base.sh"
+tmp=$(mktemp "$HOME/noclobber.XXXXXX")
+printf 'rewritten\n' > "$tmp"
+cat "$tmp"
+rm -f "$tmp" # SAFE: mktemp file created above
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == "rewritten" ]]
+}
+
+@test "install.sh turns off an inherited noclobber before it writes anything" {
+    # install.sh runs without sourcing base.sh, so it carries its own `set +C`
+    # at top level, before the first function or command that writes a file.
+    run awk '/^set \+C$/ && !first_code { found = 1 } /^[a-z_]+\(\) *\{|^[a-z_]+=|^if |^for / { first_code = 1 } END { exit found ? 0 : 1 }' "$PROJECT_ROOT/install.sh"
+    [ "$status" -eq 0 ]
+}
+
 @test "loading Mole appends /usr/sbin and /sbin to a PATH without them" {
     run env -i HOME="$HOME" PATH="/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail

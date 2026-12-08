@@ -1281,6 +1281,24 @@ EOF
 	[ "$status" -eq 0 ]
 }
 
+@test "write_install_channel_metadata rewrites the receipt when noclobber is inherited" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" SHELLOPTS=noclobber /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+mole_source_installer
+CONFIG_DIR="$HOME/config"
+mkdir -p "$CONFIG_DIR"
+printf 'CHANNEL=nightly\nCOMMIT_HASH=old\n' >| "$CONFIG_DIR/install_channel"
+
+write_install_channel_metadata "stable" "" "update-123-456-789"
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	grep -qx 'CHANNEL=stable' "$HOME/config/install_channel" || { cat "$HOME/config/install_channel"; return 1; }
+	grep -qx 'INSTALL_RECEIPT=update-123-456-789' "$HOME/config/install_channel" || { cat "$HOME/config/install_channel"; return 1; }
+	! grep -q '^COMMIT_HASH=' "$HOME/config/install_channel" || { cat "$HOME/config/install_channel"; return 1; }
+	! ls "$HOME/config"/install_channel.?????? > /dev/null 2>&1 || { ls "$HOME/config"; return 1; }
+}
+
 @test "main source archives are pinned when a commit is known" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail

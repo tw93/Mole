@@ -168,7 +168,9 @@ write_purge_config() {
     local tmp_file
     tmp_file=$(mktemp_file "mole-purge-paths") || return 1
 
-    if ! printf '%s\n' "$header" > "$tmp_file"; then
+    # mktemp already created the file, so >| keeps an inherited noclobber
+    # (exported SHELLOPTS or BASH_ENV) from refusing the first write.
+    if ! printf '%s\n' "$header" >| "$tmp_file"; then
         rm -f "$tmp_file" 2> /dev/null || true
         return 1
     fi

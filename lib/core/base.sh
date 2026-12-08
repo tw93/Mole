@@ -3,6 +3,11 @@
 # Core definitions, constants, and basic utility functions used by all modules
 
 set -euo pipefail
+# An exported SHELLOPTS=noclobber or a BASH_ENV running `set -C` reaches every
+# Mole script, and `>` into a file mktemp already created then fails with
+# "cannot overwrite existing file". Mole writes its own scratch and rewrite
+# files that way in many places, so noclobber is turned off once at load.
+set +C
 
 # Prevent multiple sourcing
 if [[ -n "${MOLE_BASE_LOADED:-}" ]]; then

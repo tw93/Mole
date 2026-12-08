@@ -844,6 +844,21 @@ EOF
 	[ "$status" -eq 0 ]
 }
 
+@test "write_purge_config rewrites the config when noclobber is inherited" {
+	mkdir -p "$HOME/.config/mole"
+	printf '%s\n' "$HOME/Old" > "$HOME/.config/mole/purge_paths"
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" SHELLOPTS=noclobber /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+save_discovered_paths "$HOME/Projects"
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	# shellcheck disable=SC2088  # the config stores a literal ~ path
+	grep -Fxq '~/Projects' "$HOME/.config/mole/purge_paths" || { cat "$HOME/.config/mole/purge_paths"; return 1; }
+	! grep -Fq "$HOME/Old" "$HOME/.config/mole/purge_paths" || { cat "$HOME/.config/mole/purge_paths"; return 1; }
+}
+
 @test "purge terminal preserves focus across resize and supports project navigation" {
 	command -v python3 >/dev/null 2>&1 || skip "python3 not available"
 	run python3 "$PROJECT_ROOT/tests/purge_menu_pty.py"

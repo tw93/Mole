@@ -4,6 +4,9 @@
 # Supports update and edge installs.
 
 set -euo pipefail
+# An inherited SHELLOPTS=noclobber or BASH_ENV `set -C` would make `>` into a
+# file mktemp already created fail; turn noclobber off as lib/core/base.sh does.
+set +C
 
 # The installed entrypoint refuses to run as root, so a root install would
 # write every file and then fail its own verification probe with the wrong
@@ -1098,7 +1101,7 @@ write_install_channel_metadata() {
         if [[ -n "$install_receipt" ]]; then
             printf 'INSTALL_RECEIPT=%s\n' "$install_receipt"
         fi
-    } > "$tmp_file" || {
+    } >| "$tmp_file" || {
         rm -f "$tmp_file" 2> /dev/null || true
         return 1
     }
