@@ -2169,9 +2169,10 @@ source "$PROJECT_ROOT/lib/clean/project.sh"
 find_log="$HOME/find-calls"
 : > "$find_log"
 proj="$HOME/www/single-walk"
-mkdir -p "$proj/node_modules/.vite" "$proj/node_modules/pkg"
+mkdir -p "$proj/node_modules/.vite" "$proj/node_modules/.cache/nested" "$proj/node_modules/pkg"
 touch -t 202401010000 "$proj/package.json" "$proj/package-lock.json" "$proj/node_modules/.package-lock.json" "$proj/node_modules/pkg/index.js"
 touch -t 202402010000 "$proj/node_modules/.vite/deps.json"
+lsof_out=$'p123\nfcwd\nn/unrelated\n'
 run_with_timeout() {
     shift
     case "$1" in
@@ -2179,7 +2180,7 @@ run_with_timeout() {
             echo "find $*" >> "$find_log"
             "$@"
             ;;
-        /usr/sbin/lsof) printf 'p123\nfcwd\nn/unrelated\n' ;;
+        /usr/sbin/lsof) printf '%s' "$lsof_out" ;;
         pgrep) return 1 ;;
         *) "$@" ;;
     esac
@@ -2190,10 +2191,49 @@ is_protected_purge_artifact "$proj/node_modules" || rc=$?
 find_calls=$(wc -l < "$find_log" | tr -d ' ')
 [[ "$find_calls" -eq 1 ]] || { echo "expected 1 merged find walk, got $find_calls"; cat "$find_log"; exit 1; }
 
+# Symlinked project path reuses the resolved physical path and still walks once.
+ln -s "$proj" "$HOME/www/single-walk-link"
+: > "$find_log"
+rc=0
+is_protected_purge_artifact "$HOME/www/single-walk-link/node_modules" || rc=$?
+[[ $rc -eq 1 ]] || { echo "expected symlinked idle node_modules rc=1, got $rc"; exit 1; }
+find_calls=$(wc -l < "$find_log" | tr -d ' ')
+[[ "$find_calls" -eq 1 ]] || { echo "expected 1 merged find walk for symlinked path, got $find_calls"; cat "$find_log"; exit 1; }
+
+# Authored content nested inside build caches must still be caught.
+touch -t 202401010000 "$proj/node_modules/.vite/sol-keypair.json"
+: > "$find_log"
+rc=0
+is_protected_purge_artifact "$proj/node_modules" || rc=$?
+[[ $rc -eq 0 ]] || { echo "expected keypair inside .vite to protect node_modules, got $rc"; exit 1; }
+rm -f "$proj/node_modules/.vite/sol-keypair.json"
+
+mkdir -p "$proj/node_modules/.cache/nested/.git"
+rc=0
+is_protected_purge_artifact "$proj/node_modules" || rc=$?
+[[ $rc -eq 0 ]] || { echo "expected .git inside .cache to protect node_modules, got $rc"; exit 1; }
+rmdir "$proj/node_modules/.cache/nested/.git"
+
+# Newer package edit protects node_modules in one walk without masking in_use.
 touch -t 202403010000 "$proj/node_modules/pkg/index.js"
+: > "$find_log"
 rc=0
 is_protected_purge_artifact "$proj/node_modules" || rc=$?
 [[ $rc -eq 0 ]] || { echo "expected modified node_modules rc=0, got $rc"; exit 1; }
+find_calls=$(wc -l < "$find_log" | tr -d ' ')
+[[ "$find_calls" -eq 1 ]] || { echo "expected 1 merged find walk for modified node_modules, got $find_calls"; cat "$find_log"; exit 1; }
+
+phys_nm=$(cd "$proj/node_modules" && /bin/pwd -P)
+lsof_out=$'p99999\nfcwd\nn'"$phys_nm"$'\n'
+_purge_outside_process_among() { return 0; }
+_PURGE_SINK_LISTING=""
+_PURGE_SINK_LISTING_SECOND=""
+rc=0
+is_protected_purge_artifact "$proj/node_modules" || rc=$?
+[[ $rc -eq 0 && "$PURGE_PROTECTION_REASON" == "in_use" ]] || {
+    echo "expected in_use reason to take precedence, got rc=$rc reason=$PURGE_PROTECTION_REASON"
+    exit 1
+}
 SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }

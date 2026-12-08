@@ -576,25 +576,40 @@ purge_artifact_has_authored_content() {
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
     local probe_rc=0
     local node_marker="${_PURGE_CHECK_NODE_MARKER:-}"
-    # Authored keys/repos must walk the full artifact, including build-tool
-    # caches. Pruning those directories would miss a nested .git or keypair.
-    evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-        \( -name .git -o -name '*-keypair.json' \) -print -quit 2> /dev/null) || probe_rc=$?
+    if [[ -n "$node_marker" ]]; then
+        # Merge authored-content and post-install edit checks into one tree walk.
+        # Avoid -prune on the four disposable tool caches so nested .git
+        # directories or keypairs inside them are still caught, while excluding
+        # files under those caches from the -newer predicate.
+        local find_path="$path"
+        find_path="${find_path//\\/\\\\}"
+        find_path="${find_path//\*/\\*}"
+        find_path="${find_path//\?/\\?}"
+        find_path="${find_path//\[/\\[}"
+        evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
+            \( -name .git -o -name '*-keypair.json' \) -print -quit -o \
+            -type f ! -name '.DS_Store' -newer "$node_marker" \
+            ! -path "$find_path/.cache/*" ! -path "$find_path/.vite/*" \
+            ! -path "$find_path/.vite-temp/*" ! -path "$find_path/.vitest-cache/*" \
+            -print -quit 2> /dev/null) || probe_rc=$?
+    else
+        evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
+            \( -name .git -o -name '*-keypair.json' \) -print -quit 2> /dev/null) || probe_rc=$?
+    fi
     [[ $probe_rc -le 128 ]] || return "$probe_rc"
     [[ $probe_rc -eq 0 ]] || return 2
-    [[ -z "$evidence" ]] || return 0
-    if [[ -n "$node_marker" ]]; then
-        # Post-install edits still ignore disposable top-level tool caches.
-        probe_rc=0
-        evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-            -type d \( -path "$path/.cache" -o -path "$path/.vite" -o -path "$path/.vite-temp" \
-            -o -path "$path/.vitest-cache" \) -prune -o \
-            -type f ! -name '.DS_Store' -newer "$node_marker" -print -quit 2> /dev/null) || probe_rc=$?
-        [[ $probe_rc -le 128 ]] || return "$probe_rc"
-        [[ $probe_rc -eq 0 ]] || return 2
-        [[ -z "$evidence" ]] || return 0
-        _PURGE_NODE_MODULES_NEWER_CLEAN="$path"
+    if [[ -n "$evidence" ]]; then
+        local evidence_base="${evidence##*/}"
+        if [[ "$evidence_base" == ".git" || "$evidence_base" == *-keypair.json ]]; then
+            return 0
+        fi
+        # Matched a post-install edit under node_modules. Defer protection to
+        # purge_node_modules_is_protected so in_use/launch_agent can still set
+        # PURGE_PROTECTION_REASON first.
+        _PURGE_NODE_MODULES_NEWER_DIRTY="$path"
+        return 1
     fi
+    [[ -z "$node_marker" ]] || _PURGE_NODE_MODULES_NEWER_CLEAN="$path"
 
     local tracked_rc=0
     mole_path_has_git_tracked_files "$path" "$deadline" || tracked_rc=$?
@@ -813,6 +828,9 @@ purge_node_modules_is_protected() {
     _purge_node_modules_marker "$path" || return 0
     marker="$_PURGE_NODE_MARKER_OUT"
     project="${path%/*}"
+    if [[ "${_PURGE_NODE_MODULES_NEWER_DIRTY:-}" == "$path" ]]; then
+        return 0
+    fi
     if [[ "${_PURGE_NODE_MODULES_NEWER_CLEAN:-}" != "$path" ]]; then
         probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
         # Finder view metadata and the tool caches kept at the top of node_modules
@@ -1472,7 +1490,7 @@ is_protected_purge_artifact() {
         return 0
     fi
     local physical_path="$path" in_use_rc=0
-    local _PURGE_CHECK_NODE_MARKER="" _PURGE_NODE_MODULES_NEWER_CLEAN=""
+    local _PURGE_CHECK_NODE_MARKER="" _PURGE_NODE_MODULES_NEWER_CLEAN="" _PURGE_NODE_MODULES_NEWER_DIRTY=""
     local _PURGE_RESOLVED_INPUT="" _PURGE_RESOLVED_PHYSICAL=""
     if physical_path=$(cd "$path" 2> /dev/null && /bin/pwd -P); then
         _PURGE_RESOLVED_INPUT="$path"
