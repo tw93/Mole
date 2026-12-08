@@ -1462,7 +1462,7 @@ mole_review_row() {
     local line="  ${YELLOW}${ICON_REVIEW}${NC} ${shown}"
     [[ -n "$value" ]] && line+=" · ${GREEN}${value}${NC}"
     [[ -n "$fact" ]] && line+=" · ${GRAY}${fact}${NC}"
-    echo -e "${line}${tail}"
+    printf '%s\n' "${line}${tail}"
 }
 
 # "a", "a and b", "a, b and c", then "a, b, c and 2 more".
