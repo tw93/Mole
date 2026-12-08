@@ -148,25 +148,38 @@ enable_touchid() {
             is_legacy_configured=true
         fi
 
-        # Function to write to sudo_local
+        # Refuse a directory target before staging, installing, or migrating legacy rules.
+        if [[ -d "$PAM_SUDO_LOCAL_FILE" ]]; then
+            log_error "Refusing to write to directory: $PAM_SUDO_LOCAL_FILE"
+            return 1
+        fi
+
+        # Stage sudo_local into a temp file and install it via secure_install_pam
         local write_success=false
+        local staged=false
         if [[ ! -f "$PAM_SUDO_LOCAL_FILE" ]]; then
             # Create the file
-            echo "# sudo_local: local customizations for sudo" | sudo tee "$PAM_SUDO_LOCAL_FILE" > /dev/null
-            echo "$PAM_TID_LINE" | sudo tee -a "$PAM_SUDO_LOCAL_FILE" > /dev/null
-            sudo chmod 444 "$PAM_SUDO_LOCAL_FILE"
-            sudo chown root:wheel "$PAM_SUDO_LOCAL_FILE"
-            write_success=true
+            if temp_file=$(create_temp_file) &&
+                printf '%s\n%s\n' "# sudo_local: local customizations for sudo" "$PAM_TID_LINE" >| "$temp_file"; then
+                staged=true
+            fi
+        elif ! mole_pam_enables_touchid "$PAM_SUDO_LOCAL_FILE"; then
+            # Append if not present, guaranteeing a trailing newline after existing content
+            if temp_file=$(create_temp_file) && {
+                LC_ALL=C awk '1' < "$PAM_SUDO_LOCAL_FILE" &&
+                    printf '%s\n' "$PAM_TID_LINE"
+            } >| "$temp_file"; then
+                staged=true
+            fi
         else
-            # Append if not present
-            if ! mole_pam_enables_touchid "$PAM_SUDO_LOCAL_FILE"; then
-                temp_file=$(create_temp_file)
-                cp "$PAM_SUDO_LOCAL_FILE" "$temp_file"
-                echo "$PAM_TID_LINE" >> "$temp_file"
-                secure_install_pam "$temp_file" "$PAM_SUDO_LOCAL_FILE"
+            write_success=true # Already there (should be caught by first check, but safe fallback)
+        fi
+
+        if [[ -n "$temp_file" ]]; then
+            if $staged && secure_install_pam "$temp_file" "$PAM_SUDO_LOCAL_FILE"; then
                 write_success=true
             else
-                write_success=true # Already there (should be caught by first check, but safe fallback)
+                rm -f "$temp_file"
             fi
         fi
 
