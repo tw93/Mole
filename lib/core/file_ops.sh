@@ -1251,6 +1251,108 @@ _mole_record_uninstall_refusal() {
     _MOLE_UNINSTALL_REFUSAL_REASONS+=("$2")
 }
 
+# Resolve a symlink target component-by-component from the symlink's physical
+# parent directory. Expands intermediate symlinks (including dangling ones) up
+# to a hop cap so symlink loops fail closed and chains like `middle/child`
+# (where `middle -> /etc/missing`) still trip protected-path checks. Preserves
+# literal trailing newlines via sentinels on pwd/readlink.
+_MOLE_RESOLVED_SYMLINK_TARGET=""
+_mole_resolve_symlink_target_path() {
+    local link_path="$1"
+    local link_target="$2"
+    _MOLE_RESOLVED_SYMLINK_TARGET=""
+
+    local -a stack=()
+    local depth=0
+    local pending=""
+
+    if [[ "$link_target" == /* ]]; then
+        pending="${link_target#/}"
+    else
+        local link_dir="${link_path%/*}"
+        [[ -n "$link_dir" ]] || link_dir="/"
+        local physical_link_dir=""
+        physical_link_dir=$(CDPATH='' cd -P -- "$link_dir" 2> /dev/null && pwd -P && printf x) || return 1
+        physical_link_dir="${physical_link_dir%$'\n'x}"
+
+        local init_rest="${physical_link_dir#/}"
+        local init_seg=""
+        while [[ -n "$init_rest" ]]; do
+            if [[ "$init_rest" == */* ]]; then
+                init_seg="${init_rest%%/*}"
+                init_rest="${init_rest#*/}"
+            else
+                init_seg="$init_rest"
+                init_rest=""
+            fi
+            [[ -n "$init_seg" ]] || continue
+            stack[depth]="$init_seg"
+            depth=$((depth + 1))
+        done
+        pending="$link_target"
+    fi
+
+    local hops=0
+    local max_hops=40
+    local segment="" cur_path="" next_path="" next_target="" i=0
+    while [[ -n "$pending" ]]; do
+        if [[ "$pending" == */* ]]; then
+            segment="${pending%%/*}"
+            pending="${pending#*/}"
+        else
+            segment="$pending"
+            pending=""
+        fi
+        case "$segment" in
+            "" | ".")
+                continue
+                ;;
+            "..")
+                if [[ $depth -gt 0 ]]; then
+                    depth=$((depth - 1))
+                    unset "stack[$depth]"
+                fi
+                continue
+                ;;
+        esac
+
+        cur_path=""
+        i=0
+        while [[ $i -lt $depth ]]; do
+            cur_path+="/${stack[i]}"
+            i=$((i + 1))
+        done
+        next_path="${cur_path}/${segment}"
+
+        if [[ -L "$next_path" ]]; then
+            hops=$((hops + 1))
+            [[ $hops -le $max_hops ]] || return 1
+            next_target=$(readlink -n -- "$next_path" 2> /dev/null && printf x) || return 1
+            next_target="${next_target%x}"
+            if [[ "$next_target" == /* ]]; then
+                stack=()
+                depth=0
+                pending="${next_target#/}${pending:+/$pending}"
+            else
+                pending="${next_target}${pending:+/$pending}"
+            fi
+            continue
+        fi
+
+        stack[depth]="$segment"
+        depth=$((depth + 1))
+    done
+
+    local normalized=""
+    i=0
+    while [[ $i -lt $depth ]]; do
+        normalized+="/${stack[i]}"
+        i=$((i + 1))
+    done
+    [[ -n "$normalized" ]] || normalized="/"
+    _MOLE_RESOLVED_SYMLINK_TARGET="$normalized"
+}
+
 # Validate path for deletion (absolute, no traversal, not system dir)
 # A refusal leaves its fixed operations-log reason in _MOLE_VALIDATION_REASON
 # so the sink that asked can record why the path stayed.
@@ -1297,23 +1399,23 @@ validate_path_for_deletion() {
 
     # Check symlink target if path is a symbolic link
     if [[ -L "$path" ]]; then
-        local link_target
-        link_target=$(readlink "$path" 2> /dev/null) || {
+        local link_target=""
+        link_target=$(readlink -n -- "$path" 2> /dev/null && printf x) || {
             log_error "Cannot read symlink: $path"
             return 1
         }
+        link_target="${link_target%x}"
 
-        # Resolve relative symlinks to absolute paths for validation
-        local resolved_target="$link_target"
-        if [[ "$link_target" != /* ]]; then
-            local link_dir
-            link_dir=$(dirname "$path")
-            resolved_target=$(cd "$link_dir" 2> /dev/null && cd "$(dirname "$link_target")" 2> /dev/null && pwd)/$(basename "$link_target") || resolved_target=""
+        if ! _mole_resolve_symlink_target_path "$policy_path" "$link_target"; then
+            log_error "Cannot resolve symlink target: $path -> $link_target"
+            return 1
         fi
+        local resolved_target="$_MOLE_RESOLVED_SYMLINK_TARGET"
 
         # Validate resolved target against protected paths
         if [[ -n "$resolved_target" ]]; then
-            resolved_target=$(_mole_normalize_deletion_policy_path "$resolved_target")
+            resolved_target=$(_mole_normalize_deletion_policy_path "$resolved_target" && printf x)
+            resolved_target="${resolved_target%$'\n'x}"
             if _mole_is_critical_deletion_path "$resolved_target"; then
                 log_error "Symlink points to protected system path: $path -> $resolved_target"
                 return 1
@@ -1674,8 +1776,8 @@ safe_remove() {
         return 1
     fi
 
-    # Check if path exists
-    if [[ ! -e "$path" ]]; then
+    # Check if path exists (including dangling symlinks)
+    if [[ ! -e "$path" && ! -L "$path" ]]; then
         return 0
     fi
 
@@ -2172,7 +2274,7 @@ safe_sudo_remove() {
         return 1
     fi
 
-    if [[ ! -e "$path" ]]; then
+    if [[ ! -e "$path" && ! -L "$path" ]]; then
         return 0
     fi
 

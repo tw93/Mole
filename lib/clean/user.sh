@@ -75,7 +75,7 @@ clean_trash() {
             # Each item is measured; one large folder takes over a second.
             start_section_spinner "Measuring Trash..."
             while IFS= read -r -d '' trash_item; do
-                [[ -e "$trash_item" ]] || continue
+                [[ -e "$trash_item" || -L "$trash_item" ]] || continue
                 if is_path_whitelisted "$trash_item" 2> /dev/null ||
                     (declare -f holds_compiled_model_cache > /dev/null 2>&1 &&
                         holds_compiled_model_cache "$trash_item" 2> /dev/null); then
