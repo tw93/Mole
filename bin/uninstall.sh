@@ -30,30 +30,54 @@ export LANG=C
 # tests extracting helpers without running startup), keep the ambient locale.
 uninstall_run_with_user_locale() {
     if [[ "${MOLE_UNINSTALL_USER_LC_ALL_SET+set}" == "set" || "${MOLE_UNINSTALL_USER_LC_CTYPE_SET+set}" == "set" || "${MOLE_UNINSTALL_USER_LANG_SET+set}" == "set" || "${MOLE_UNINSTALL_USER_LC_ALL+set}" == "set" || "${MOLE_UNINSTALL_USER_LC_CTYPE+set}" == "set" || "${MOLE_UNINSTALL_USER_LANG+set}" == "set" ]]; then
-        (
-            if [[ "${MOLE_UNINSTALL_USER_LC_ALL_SET:-}" == "1" ]]; then
-                export LC_ALL="${MOLE_UNINSTALL_USER_LC_ALL:-}"
-            elif [[ -z "${MOLE_UNINSTALL_USER_LC_ALL_SET+set}" && -n "${MOLE_UNINSTALL_USER_LC_ALL:-}" ]]; then
-                export LC_ALL="$MOLE_UNINSTALL_USER_LC_ALL"
-            else
-                unset LC_ALL
-            fi
-            if [[ "${MOLE_UNINSTALL_USER_LC_CTYPE_SET:-}" == "1" ]]; then
-                export LC_CTYPE="${MOLE_UNINSTALL_USER_LC_CTYPE:-}"
-            elif [[ -z "${MOLE_UNINSTALL_USER_LC_CTYPE_SET+set}" && -n "${MOLE_UNINSTALL_USER_LC_CTYPE:-}" ]]; then
-                export LC_CTYPE="$MOLE_UNINSTALL_USER_LC_CTYPE"
-            else
-                unset LC_CTYPE
-            fi
-            if [[ "${MOLE_UNINSTALL_USER_LANG_SET:-}" == "1" ]]; then
-                export LANG="${MOLE_UNINSTALL_USER_LANG:-}"
-            elif [[ -z "${MOLE_UNINSTALL_USER_LANG_SET+set}" && -n "${MOLE_UNINSTALL_USER_LANG:-}" ]]; then
-                export LANG="$MOLE_UNINSTALL_USER_LANG"
-            else
-                unset LANG
-            fi
-            "$@"
-        )
+        local old_lc_all_set="${LC_ALL+1}"
+        local old_lc_all="${LC_ALL:-}"
+        local old_lc_ctype_set="${LC_CTYPE+1}"
+        local old_lc_ctype="${LC_CTYPE:-}"
+        local old_lang_set="${LANG+1}"
+        local old_lang="${LANG:-}"
+
+        if [[ "${MOLE_UNINSTALL_USER_LC_ALL_SET:-}" == "1" ]]; then
+            export LC_ALL="${MOLE_UNINSTALL_USER_LC_ALL:-}"
+        elif [[ -z "${MOLE_UNINSTALL_USER_LC_ALL_SET+set}" && -n "${MOLE_UNINSTALL_USER_LC_ALL:-}" ]]; then
+            export LC_ALL="$MOLE_UNINSTALL_USER_LC_ALL"
+        else
+            unset LC_ALL
+        fi
+        if [[ "${MOLE_UNINSTALL_USER_LC_CTYPE_SET:-}" == "1" ]]; then
+            export LC_CTYPE="${MOLE_UNINSTALL_USER_LC_CTYPE:-}"
+        elif [[ -z "${MOLE_UNINSTALL_USER_LC_CTYPE_SET+set}" && -n "${MOLE_UNINSTALL_USER_LC_CTYPE:-}" ]]; then
+            export LC_CTYPE="$MOLE_UNINSTALL_USER_LC_CTYPE"
+        else
+            unset LC_CTYPE
+        fi
+        if [[ "${MOLE_UNINSTALL_USER_LANG_SET:-}" == "1" ]]; then
+            export LANG="${MOLE_UNINSTALL_USER_LANG:-}"
+        elif [[ -z "${MOLE_UNINSTALL_USER_LANG_SET+set}" && -n "${MOLE_UNINSTALL_USER_LANG:-}" ]]; then
+            export LANG="$MOLE_UNINSTALL_USER_LANG"
+        else
+            unset LANG
+        fi
+
+        local rc=0
+        "$@" || rc=$?
+
+        if [[ "$old_lc_all_set" == "1" ]]; then
+            export LC_ALL="$old_lc_all"
+        else
+            unset LC_ALL
+        fi
+        if [[ "$old_lc_ctype_set" == "1" ]]; then
+            export LC_CTYPE="$old_lc_ctype"
+        else
+            unset LC_CTYPE
+        fi
+        if [[ "$old_lang_set" == "1" ]]; then
+            export LANG="$old_lang"
+        else
+            unset LANG
+        fi
+        return "$rc"
     else
         "$@"
     fi
