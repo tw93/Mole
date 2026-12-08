@@ -6845,3 +6845,54 @@ EOF
     [[ "$output" == *"CLEANED=pnpm cache|$test_home/store"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"SIG_RC=130"* ]] || { echo "$output"; return 1; }
 }
+
+@test "mole_docker_endpoint_is_local caches deterministic results per environment and never caches unknown" {
+    local test_home="$HOME/docker-cache-home"
+    rm -rf "$test_home"
+    mkdir -p "$test_home/bin"
+    cat > "$test_home/bin/docker" <<'SCRIPT'
+#!/bin/bash
+printf '%s\n' "$*" >> "$DOCKER_CALLS"
+case "${DOCKER_MODE:-local}" in
+    local) echo "unix:///var/run/docker.sock"; exit 0 ;;
+    remote) echo "tcp://10.0.0.5:2376"; exit 0 ;;
+    fail) exit 1 ;;
+esac
+SCRIPT
+    chmod +x "$test_home/bin/docker"
+
+    run env HOME="$test_home" PATH="$test_home/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+
+export DOCKER_CALLS="$HOME/docker_endpoint.calls"
+: > "$DOCKER_CALLS"
+export DOCKER_MODE="local"
+
+rc=0; mole_docker_endpoint_is_local || rc=$?; [[ $rc -eq 0 ]] || { echo "first local rc=$rc"; exit 1; }
+rc=0; mole_docker_endpoint_is_local || rc=$?; [[ $rc -eq 0 ]] || { echo "second local rc=$rc"; exit 1; }
+calls_local=$(wc -l < "$DOCKER_CALLS" | tr -d ' ')
+printf 'LOCAL_CALLS=%s\n' "$calls_local"
+[[ "$calls_local" -eq 1 ]] || exit 1
+
+export DOCKER_MODE="remote"
+export DOCKER_HOST="tcp://10.0.0.5:2376"
+rc=0; mole_docker_endpoint_is_local || rc=$?; [[ $rc -eq 1 ]] || { echo "first remote rc=$rc"; exit 1; }
+rc=0; mole_docker_endpoint_is_local || rc=$?; [[ $rc -eq 1 ]] || { echo "second remote rc=$rc"; exit 1; }
+calls_remote=$(wc -l < "$DOCKER_CALLS" | tr -d ' ')
+printf 'REMOTE_CALLS=%s\n' "$calls_remote"
+[[ "$calls_remote" -eq 2 ]] || exit 1
+
+export DOCKER_MODE="fail"
+export DOCKER_HOST="unix:///var/run/fail.sock"
+rc=0; mole_docker_endpoint_is_local || rc=$?; [[ $rc -eq 2 ]] || { echo "first fail rc=$rc"; exit 1; }
+rc=0; mole_docker_endpoint_is_local || rc=$?; [[ $rc -eq 2 ]] || { echo "second fail rc=$rc"; exit 1; }
+calls_fail=$(wc -l < "$DOCKER_CALLS" | tr -d ' ')
+printf 'FAIL_CALLS=%s\n' "$calls_fail"
+[[ "$calls_fail" -eq 4 ]] || exit 1
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"LOCAL_CALLS=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"REMOTE_CALLS=2"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"FAIL_CALLS=4"* ]] || { echo "$output"; return 1; }
+}
