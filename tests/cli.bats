@@ -954,6 +954,129 @@ EOF
 	[ "$status" -ne 0 ]
 }
 
+@test "enable_touchid appends cleanly when existing sudo_local PAM rule lacks a trailing newline" {
+	pam_file="$HOME/pam_nolf_rule"
+	pam_local="$HOME/sudo_local_nolf_rule"
+	cat >"$pam_file" <<'EOF'
+# sudo: auth account password session
+auth       include        sudo_local
+auth       sufficient     pam_opendirectory.so
+EOF
+	printf 'auth       optional       pam_reattach.so' >"$pam_local"
+
+	fake_bin="$HOME/fake-bin-nolf-rule"
+	create_fake_utils "$fake_bin"
+
+	run env PATH="$fake_bin:$PATH" MOLE_TEST_MODE=1 SHELLOPTS=noclobber \
+		MOLE_PAM_SUDO_FILE="$pam_file" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$pam_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" enable
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	grep -Fxq 'auth       optional       pam_reattach.so' "$pam_local" || { cat "$pam_local"; return 1; }
+	grep -Fxq 'auth       sufficient     pam_tid.so' "$pam_local" || { cat "$pam_local"; return 1; }
+	[ "$(wc -l < "$pam_local" | tr -d ' ')" -eq 2 ] || { cat "$pam_local"; return 1; }
+}
+
+@test "enable_touchid enables Touch ID when existing sudo_local comment lacks a trailing newline" {
+	pam_file="$HOME/pam_nolf_comment"
+	pam_local="$HOME/sudo_local_nolf_comment"
+	cat >"$pam_file" <<'EOF'
+# sudo: auth account password session
+auth       include        sudo_local
+auth       sufficient     pam_opendirectory.so
+EOF
+	printf '# sudo_local: local customizations for sudo' >"$pam_local"
+
+	fake_bin="$HOME/fake-bin-nolf-comment"
+	create_fake_utils "$fake_bin"
+
+	run env PATH="$fake_bin:$PATH" MOLE_TEST_MODE=1 \
+		MOLE_PAM_SUDO_FILE="$pam_file" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$pam_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" enable
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	grep -Fxq '# sudo_local: local customizations for sudo' "$pam_local" || { cat "$pam_local"; return 1; }
+	grep -Fxq 'auth       sufficient     pam_tid.so' "$pam_local" || { cat "$pam_local"; return 1; }
+
+	run env MOLE_TEST_MODE=1 \
+		MOLE_PAM_SUDO_FILE="$pam_file" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$pam_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" status
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"Touch ID is enabled for sudo"* ]] || { echo "$output"; return 1; }
+}
+
+@test "enable_touchid creates sudo_local via secure_install_pam without tee" {
+	pam_file="$HOME/pam_atomic_create"
+	pam_local="$HOME/sudo_local_atomic_create"
+	sudo_log="$HOME/sudo_atomic_create.log"
+	cat >"$pam_file" <<'EOF'
+# sudo: auth account password session
+auth       include        sudo_local
+auth       sufficient     pam_opendirectory.so
+EOF
+
+	fake_bin="$HOME/fake-bin-atomic-create"
+	create_fake_utils "$fake_bin"
+	cat >"$fake_bin/sudo" <<'SCRIPT'
+#!/usr/bin/env bash
+if [[ "$1" == "-n" || "$1" == "-v" ]]; then
+    exit 0
+fi
+printf '%s\n' "$*" >> "$SUDO_CALL_LOG"
+exec "$@"
+SCRIPT
+	chmod +x "$fake_bin/sudo"
+	cat >"$fake_bin/tee" <<'SCRIPT'
+#!/usr/bin/env bash
+echo "unexpected tee invocation" >&2
+exit 99
+SCRIPT
+	chmod +x "$fake_bin/tee"
+
+	run env PATH="$fake_bin:$PATH" SUDO_CALL_LOG="$sudo_log" MOLE_TEST_MODE=1 SHELLOPTS=noclobber \
+		MOLE_PAM_SUDO_FILE="$pam_file" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$pam_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" enable
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	grep -Fxq '# sudo_local: local customizations for sudo' "$pam_local" || { cat "$pam_local"; return 1; }
+	grep -Fxq 'auth       sufficient     pam_tid.so' "$pam_local" || { cat "$pam_local"; return 1; }
+	[ "$(wc -l < "$sudo_log" | tr -d ' ')" -eq 1 ] || { cat "$sudo_log"; return 1; }
+	local sudo_call
+	sudo_call=$(cat "$sudo_log")
+	[[ "$sudo_call" == "install -m 444 -o root -g wheel "*" $pam_local" ]] || { cat "$sudo_log"; return 1; }
+	! grep -q "tee" "$sudo_log" || { cat "$sudo_log"; return 1; }
+
+	local perms
+	perms=$(/usr/bin/stat -f "%Lp" "$pam_local" 2>/dev/null || stat -c "%a" "$pam_local" 2>/dev/null)
+	[ "$perms" = "444" ]
+}
+
+@test "enable_touchid refuses a directory at sudo_local and keeps legacy sudo intact" {
+	pam_file="$HOME/pam_dir_target"
+	pam_local="$HOME/sudo_local_dir_target"
+	cat >"$pam_file" <<'EOF'
+# sudo: auth account password session
+auth       include        sudo_local
+auth       sufficient     pam_tid.so
+auth       sufficient     pam_opendirectory.so
+EOF
+	cp "$pam_file" "$pam_file.before"
+	mkdir -p "$pam_local"
+
+	fake_bin="$HOME/fake-bin-dir-target"
+	create_fake_utils "$fake_bin"
+
+	run env PATH="$fake_bin:$PATH" MOLE_TEST_MODE=1 \
+		MOLE_PAM_SUDO_FILE="$pam_file" \
+		MOLE_PAM_SUDO_LOCAL_FILE="$pam_local" \
+		"$PROJECT_ROOT/bin/touchid.sh" enable
+	[ "$status" -ne 0 ] || { echo "$output"; return 1; }
+	[ -d "$pam_local" ] || return 1
+	[ -z "$(ls -A "$pam_local")" ] || { ls -la "$pam_local"; return 1; }
+	cmp -s "$pam_file" "$pam_file.before" || { cat "$pam_file"; return 1; }
+}
+
 @test "disable_touchid leaves legacy sudo unchanged when temp write fails" {
 	pam_file="$HOME/pam_legacy_unwritable_temp"
 	cat >"$pam_file" <<'EOF'
