@@ -109,10 +109,10 @@ func installBlockingFoldedDirProbe(t *testing.T) string {
 
 	started := filepath.Join(t.TempDir(), "folded-started")
 	previous := foldedDirSizeFn
-	foldedDirSizeFn = func(ctx context.Context, root string, limiter *scanLimiter, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value) (int64, bool, error) {
+	foldedDirSizeFn = func(ctx context.Context, root string, limiter *scanLimiter, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value) (foldedDirResult, error) {
 		_ = os.WriteFile(started, []byte("started"), 0o644)
 		<-ctx.Done()
-		return 0, false, ctx.Err()
+		return foldedDirResult{}, ctx.Err()
 	}
 	t.Cleanup(func() { foldedDirSizeFn = previous })
 	return started
@@ -4351,8 +4351,8 @@ func TestTransientPartialIsNotCachedAndDenialOnlyPartialIs(t *testing.T) {
 			useDuStub(t, filepath.Join(stubDir, "du"))
 
 			previous := foldedDirSizeFn
-			foldedDirSizeFn = func(context.Context, string, *scanLimiter, *int64, *int64, *int64, *atomic.Value) (int64, bool, error) {
-				return 8192, false, tc.walkerErr
+			foldedDirSizeFn = func(context.Context, string, *scanLimiter, *int64, *int64, *int64, *atomic.Value) (foldedDirResult, error) {
+				return foldedDirResult{size: 8192}, tc.walkerErr
 			}
 			t.Cleanup(func() { foldedDirSizeFn = previous })
 

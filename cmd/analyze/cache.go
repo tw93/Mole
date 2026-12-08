@@ -40,7 +40,8 @@ import (
 // v14: Home totals deduplicate hardlinks across immediate children.
 // v15: directory entries containing shared file identities are not reused.
 // v16: full Home and ~/Library browse totals no longer populate overview caches.
-const cacheSchemaVersion = 16
+// v17: folded directories include their file counts in TotalFiles.
+const cacheSchemaVersion = 17
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`

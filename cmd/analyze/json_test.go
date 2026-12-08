@@ -4,11 +4,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -54,6 +56,114 @@ func TestPerformScanForJSONIncludesAllEntriesAndLargeFiles(t *testing.T) {
 	if !foundHuge {
 		t.Fatalf("expected huge.bin in large_files, got %#v", result.LargeFiles)
 	}
+}
+
+func TestPerformScanForJSONCountsFilesInsideFoldedDirectories(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	scanJSON := func(path string) jsonOutput { return performScanForJSON(path, false) }
+
+	t.Run("folded directory alongside regular file and nested folded directory", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("hello"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		nm := filepath.Join(root, "node_modules", "pkg")
+		if err := os.MkdirAll(nm, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nm, "a.bin"), make([]byte, 8192), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nm, "b.bin"), make([]byte, 8192), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		nested := filepath.Join(root, "packages", "app", "node_modules")
+		if err := os.MkdirAll(nested, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nested, "c.bin"), make([]byte, 8192), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		result := scanJSON(root)
+		if result.ScanStatus != scanComplete {
+			t.Fatalf("scan_status = %q, want %q", result.ScanStatus, scanComplete)
+		}
+		if result.TotalSize <= 0 {
+			t.Fatalf("total_size = %d, want > 0", result.TotalSize)
+		}
+		if result.TotalFiles != 4 {
+			t.Fatalf("total_files = %d, want 4 (README.md + 3 files under node_modules)", result.TotalFiles)
+		}
+		// Persist and reload from disk cache to verify cached TotalFiles matches.
+		var filesScanned, dirsScanned, bytesScanned int64
+		var currentPath atomic.Value
+		currentPath.Store("")
+		scanned, err := scanPathConcurrentAllEntries(context.Background(), root, &filesScanned, &dirsScanned, &bytesScanned, &currentPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := saveCacheToDisk(root, scanned); err != nil {
+			t.Fatal(err)
+		}
+		cached, err := loadCacheFromDisk(root)
+		if err != nil {
+			t.Fatalf("loadCacheFromDisk() error = %v", err)
+		}
+		if cached.TotalFiles != 4 {
+			t.Fatalf("cached TotalFiles = %d, want 4", cached.TotalFiles)
+		}
+		if cacheSchemaVersion <= 16 {
+			t.Fatalf("cacheSchemaVersion = %d, want > 16 to invalidate pre-fix caches", cacheSchemaVersion)
+		}
+	})
+
+	t.Run("folded and direct scans count a symlink the same way", func(t *testing.T) {
+		root := t.TempDir()
+		nm := filepath.Join(root, "node_modules")
+		if err := os.MkdirAll(nm, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nm, "a.bin"), make([]byte, 4096), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("a.bin", filepath.Join(nm, "link")); err != nil {
+			t.Fatal(err)
+		}
+
+		folded := scanJSON(root)
+		direct := scanJSON(nm)
+		if folded.TotalFiles != direct.TotalFiles || folded.TotalFiles != 1 {
+			t.Fatalf("total_files through parent = %d, direct = %d, want 1 for both", folded.TotalFiles, direct.TotalFiles)
+		}
+	})
+
+	t.Run("folded directory only still emits non-zero total_files in JSON", func(t *testing.T) {
+		root := t.TempDir()
+		nm := filepath.Join(root, "node_modules")
+		if err := os.MkdirAll(nm, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nm, "a.bin"), make([]byte, 4096), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nm, "b.bin"), make([]byte, 4096), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		raw, err := json.Marshal(scanJSON(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		gotFiles, ok := decoded["total_files"].(float64)
+		if !ok || int64(gotFiles) != 2 {
+			t.Fatalf("JSON total_files = %v (present=%v), want 2; raw=%s", decoded["total_files"], ok, string(raw))
+		}
+	})
 }
 
 func TestJSONEntriesFromDirEntriesIncludesMetadata(t *testing.T) {
