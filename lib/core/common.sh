@@ -85,7 +85,17 @@ mole_identity_in_list() {
 # Returns 0 for a local unix socket, 1 for docker missing or any other
 # endpoint, 2 when the answer is unknown, and a signal status unchanged.
 mole_docker_endpoint_is_local() {
-    command -v docker > /dev/null 2>&1 || return 1
+    local docker_bin=""
+    docker_bin=$(command -v docker 2> /dev/null) || return 1
+    if [[ "$docker_bin" != /* ]]; then
+        docker_bin=$(declare -f docker 2> /dev/null || printf '%s' "$docker_bin")
+    fi
+    local cache_key="${DOCKER_HOST:-}|${DOCKER_CONTEXT:-}|${DOCKER_CONFIG:-}|${XDG_CONFIG_HOME:-}|${HOME:-}|${docker_bin}"
+    if [[ "${_MOLE_DOCKER_LOCAL_ENDPOINT_CACHE_KEY:-}" == "$cache_key" ]] &&
+        [[ "${_MOLE_DOCKER_LOCAL_ENDPOINT_CACHE_RC:-}" == "0" ||
+            "${_MOLE_DOCKER_LOCAL_ENDPOINT_CACHE_RC:-}" == "1" ]]; then
+        return "$_MOLE_DOCKER_LOCAL_ENDPOINT_CACHE_RC"
+    fi
     local host="" rc=0
     host=$(run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" docker context inspect --format '{{.Endpoints.docker.Host}}' 2> /dev/null) || rc=$?
     if [[ $rc -ne 0 ]]; then
@@ -93,8 +103,11 @@ mole_docker_endpoint_is_local() {
         return 2
     fi
     [[ -n "$host" && "$host" != *$'\n'* ]] || return 2
-    [[ "$host" == unix:///* ]] && return 0
-    return 1
+    local result=1
+    [[ "$host" == unix:///* ]] && result=0
+    _MOLE_DOCKER_LOCAL_ENDPOINT_CACHE_KEY="$cache_key"
+    _MOLE_DOCKER_LOCAL_ENDPOINT_CACHE_RC="$result"
+    return "$result"
 }
 
 # True when a launcher entry provably belongs to a REMOVED Homebrew keg: a
