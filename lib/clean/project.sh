@@ -530,13 +530,36 @@ is_protected_vendor_dir() {
 # Returns 0 when authored content is present, 1 when the walk completed and
 # found none, 2 when a probe timed out or failed; signals propagate. A 2 is not evidence either
 # way: callers keep the candidate but must say so instead of dropping it.
+# Return 0 if node_modules has a matching readable lockfile and package-manager
+# install record (setting _PURGE_NODE_MARKER_OUT), 1 otherwise.
+_purge_node_modules_marker() {
+    local path="${1%/}" project="" pair lock record
+    _PURGE_NODE_MARKER_OUT=""
+    project="${path%/*}"
+    [[ -f "$project/package.json" && -r "$project/package.json" && ! -L "$project/package.json" ]] || return 1
+    for pair in 'package-lock.json:.package-lock.json' 'npm-shrinkwrap.json:.package-lock.json' 'pnpm-lock.yaml:.modules.yaml' 'yarn.lock:.yarn-integrity' 'yarn.lock:.yarn-state.yml'; do
+        lock="${pair%%:*}"
+        record="${pair#*:}"
+        if [[ -f "$project/$lock" && -r "$project/$lock" && ! -L "$project/$lock" &&
+            -f "$path/$record" && -r "$path/$record" && ! -L "$path/$record" ]]; then
+            _PURGE_NODE_MARKER_OUT="$path/$record"
+            return 0
+        fi
+    done
+    return 1
+}
+
 purge_artifact_has_authored_content() {
     local path="${1%/}"
     local deadline="${2:-}"
     local probe_timeout=""
     [[ -d "$path" ]] || return 1
-    # A configured root can cross a symlink before reaching the candidate.
-    path=$(cd "$path" 2> /dev/null && /bin/pwd -P) || return 2
+    if [[ "${_PURGE_RESOLVED_INPUT:-}" == "$path" && -n "${_PURGE_RESOLVED_PHYSICAL:-}" ]]; then
+        path="$_PURGE_RESOLVED_PHYSICAL"
+    else
+        # A configured root can cross a symlink before reaching the candidate.
+        path=$(cd "$path" 2> /dev/null && /bin/pwd -P) || return 2
+    fi
     # A package manifest at the candidate's own top level is treated as
     # authored content, even when the folder is named build or target and is
     # not in Git yet. It is evidence to keep, not proof of a source root: an
@@ -552,11 +575,41 @@ purge_artifact_has_authored_content() {
     # command-probe one.
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
     local probe_rc=0
-    evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-        \( -name .git -o -name '*-keypair.json' \) -print -quit 2> /dev/null) || probe_rc=$?
+    local node_marker="${_PURGE_CHECK_NODE_MARKER:-}"
+    if [[ -n "$node_marker" ]]; then
+        # Merge authored-content and post-install edit checks into one tree walk.
+        # Avoid -prune on the four disposable tool caches so nested .git
+        # directories or keypairs inside them are still caught, while excluding
+        # files under those caches from the -newer predicate.
+        local find_path="$path"
+        find_path="${find_path//\\/\\\\}"
+        find_path="${find_path//\*/\\*}"
+        find_path="${find_path//\?/\\?}"
+        find_path="${find_path//\[/\\[}"
+        evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
+            \( -name .git -o -name '*-keypair.json' \) -print -quit -o \
+            -type f ! -name '.DS_Store' -newer "$node_marker" \
+            ! -path "$find_path/.cache/*" ! -path "$find_path/.vite/*" \
+            ! -path "$find_path/.vite-temp/*" ! -path "$find_path/.vitest-cache/*" \
+            -print -quit 2> /dev/null) || probe_rc=$?
+    else
+        evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
+            \( -name .git -o -name '*-keypair.json' \) -print -quit 2> /dev/null) || probe_rc=$?
+    fi
     [[ $probe_rc -le 128 ]] || return "$probe_rc"
     [[ $probe_rc -eq 0 ]] || return 2
-    [[ -z "$evidence" ]] || return 0
+    if [[ -n "$evidence" ]]; then
+        local evidence_base="${evidence##*/}"
+        if [[ "$evidence_base" == ".git" || "$evidence_base" == *-keypair.json ]]; then
+            return 0
+        fi
+        # Matched a post-install edit under node_modules. Defer protection to
+        # purge_node_modules_is_protected so in_use/launch_agent can still set
+        # PURGE_PROTECTION_REASON first.
+        _PURGE_NODE_MODULES_NEWER_DIRTY="$path"
+        return 1
+    fi
+    [[ -z "$node_marker" ]] || _PURGE_NODE_MODULES_NEWER_CLEAN="$path"
 
     local tracked_rc=0
     mole_path_has_git_tracked_files "$path" "$deadline" || tracked_rc=$?
@@ -765,33 +818,33 @@ purge_node_project_running() {
 # installed files from later local edits. An incomplete probe is not proof.
 # This is independent of the existing seven-day activity/selection policy.
 purge_node_modules_is_protected() {
-    local path="$1" deadline="${2:-}" project marker="" pair lock record
+    local path="$1" deadline="${2:-}" project marker=""
     local evidence probe_timeout rc=0
-    path=$(cd "$path" 2> /dev/null && /bin/pwd -P) || return 2
+    if [[ "${_PURGE_RESOLVED_INPUT:-}" == "$path" && -n "${_PURGE_RESOLVED_PHYSICAL:-}" ]]; then
+        path="$_PURGE_RESOLVED_PHYSICAL"
+    else
+        path=$(cd "$path" 2> /dev/null && /bin/pwd -P) || return 2
+    fi
+    _purge_node_modules_marker "$path" || return 0
+    marker="$_PURGE_NODE_MARKER_OUT"
     project="${path%/*}"
-    [[ -f "$project/package.json" && -r "$project/package.json" && ! -L "$project/package.json" ]] || return 0
-    for pair in 'package-lock.json:.package-lock.json' 'npm-shrinkwrap.json:.package-lock.json' 'pnpm-lock.yaml:.modules.yaml' 'yarn.lock:.yarn-integrity' 'yarn.lock:.yarn-state.yml'; do
-        lock="${pair%%:*}"
-        record="${pair#*:}"
-        if [[ -f "$project/$lock" && -r "$project/$lock" && ! -L "$project/$lock" &&
-            -f "$path/$record" && -r "$path/$record" && ! -L "$path/$record" ]]; then
-            marker="$path/$record"
-            break
-        fi
-    done
-    [[ -n "$marker" ]] || return 0
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
-    # Finder view metadata and the tool caches kept at the top of node_modules
-    # are not package edits: .cache, Vite's cacheDir .vite (vitest keeps its
-    # results there), Vite's bundled configs in .vite-temp, and vitest's module
-    # cache .vitest-cache. Running the tests once must not keep the folder.
-    evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-        -type d \( -path "$path/.cache" -o -path "$path/.vite" -o -path "$path/.vite-temp" \
-        -o -path "$path/.vitest-cache" \) -prune -o -type f ! -name '.DS_Store' \
-        -newer "$marker" -print -quit 2> /dev/null) || rc=$?
-    [[ $rc -le 128 ]] || return "$rc"
-    [[ $rc -eq 0 ]] || return 2
-    [[ -z "$evidence" ]] || return 0
+    if [[ "${_PURGE_NODE_MODULES_NEWER_DIRTY:-}" == "$path" ]]; then
+        return 0
+    fi
+    if [[ "${_PURGE_NODE_MODULES_NEWER_CLEAN:-}" != "$path" ]]; then
+        probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
+        # Finder view metadata and the tool caches kept at the top of node_modules
+        # are not package edits: .cache, Vite's cacheDir .vite (vitest keeps its
+        # results there), Vite's bundled configs in .vite-temp, and vitest's module
+        # cache .vitest-cache. Running the tests once must not keep the folder.
+        evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
+            -type d \( -path "$path/.cache" -o -path "$path/.vite" -o -path "$path/.vite-temp" \
+            -o -path "$path/.vitest-cache" \) -prune -o -type f ! -name '.DS_Store' \
+            -newer "$marker" -print -quit 2> /dev/null) || rc=$?
+        [[ $rc -le 128 ]] || return "$rc"
+        [[ $rc -eq 0 ]] || return 2
+        [[ -z "$evidence" ]] || return 0
+    fi
     purge_node_project_running "$project" "$deadline"
 }
 
@@ -1174,7 +1227,11 @@ purge_artifact_launch_agent_protected() {
     [[ "$_PURGE_LAUNCH_AGENT_SNAPSHOT_STATE" == "ok" ]] || return 2
 
     local physical_artifact="" ref=""
-    physical_artifact=$(_purge_canonicalize_existing_path "$artifact") || physical_artifact="$artifact"
+    if [[ "${_PURGE_RESOLVED_INPUT:-}" == "$artifact" && -n "${_PURGE_RESOLVED_PHYSICAL:-}" ]]; then
+        physical_artifact="$_PURGE_RESOLVED_PHYSICAL"
+    else
+        physical_artifact=$(_purge_canonicalize_existing_path "$artifact") || physical_artifact="$artifact"
+    fi
 
     if [[ -n "$_PURGE_LAUNCH_AGENT_DIRECT_SNAPSHOT" ]]; then
         while IFS= read -r ref; do
@@ -1432,6 +1489,18 @@ is_protected_purge_artifact() {
     if declare -f should_protect_path > /dev/null 2>&1 && should_protect_path "$path"; then
         return 0
     fi
+    local physical_path="$path" in_use_rc=0
+    local _PURGE_CHECK_NODE_MARKER="" _PURGE_NODE_MODULES_NEWER_CLEAN="" _PURGE_NODE_MODULES_NEWER_DIRTY=""
+    local _PURGE_RESOLVED_INPUT="" _PURGE_RESOLVED_PHYSICAL=""
+    if physical_path=$(cd "$path" 2> /dev/null && /bin/pwd -P); then
+        _PURGE_RESOLVED_INPUT="$path"
+        _PURGE_RESOLVED_PHYSICAL="$physical_path"
+        if [[ "$base" == "node_modules" ]] && _purge_node_modules_marker "$physical_path"; then
+            _PURGE_CHECK_NODE_MARKER="$_PURGE_NODE_MARKER_OUT"
+        fi
+    else
+        physical_path="$path"
+    fi
     local authored_rc=0
     purge_artifact_has_authored_content "$path" "$deadline" || authored_rc=$?
     [[ $authored_rc -le 128 ]] || return "$authored_rc"
@@ -1441,11 +1510,11 @@ is_protected_purge_artifact() {
     fi
     [[ $authored_rc -ne 0 ]] || return 0
 
-    local physical_path="$path" in_use_rc=0
-    physical_path=$(cd "$path" 2> /dev/null && /bin/pwd -P) || physical_path="$path"
     if [[ "$physical_path" != "$path" ]] && declare -f should_protect_path > /dev/null 2>&1 && should_protect_path "$physical_path"; then
         return 0
     fi
+    _PURGE_RESOLVED_INPUT="$physical_path"
+    _PURGE_RESOLVED_PHYSICAL="$physical_path"
     purge_artifact_in_use "$physical_path" "$deadline" || in_use_rc=$?
     [[ $in_use_rc -le 128 ]] || return "$in_use_rc"
     if [[ $in_use_rc -eq 2 ]]; then
@@ -1472,7 +1541,7 @@ is_protected_purge_artifact() {
     case "$base" in
         node_modules)
             local node_rc=0
-            purge_node_modules_is_protected "$path" "$deadline" || node_rc=$?
+            purge_node_modules_is_protected "$physical_path" "$deadline" || node_rc=$?
             [[ $node_rc -le 128 ]] || return "$node_rc"
             if [[ $node_rc -eq 2 ]]; then
                 PURGE_PROTECTION_UNVERIFIED=true
