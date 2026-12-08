@@ -3,12 +3,14 @@
 package main
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestGoBackClearsSelectionAndPreventsSilentChildDelete(t *testing.T) {
@@ -329,6 +331,233 @@ func TestDeleteConfirmPrunesStaleSelectionAndRequiresVisibleTarget(t *testing.T)
 		}
 		if m.status != "Nothing to move to Trash" {
 			t.Fatalf("status = %q, want %q", m.status, "Nothing to move to Trash")
+		}
+	})
+}
+
+func TestEnterUncachedDirClearsParentRowsAndScanFailureCannotDeleteParent(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	parentDir := t.TempDir()
+	keepPath := filepath.Join(parentDir, "keep.bin")
+	lockedPath := filepath.Join(parentDir, "locked")
+
+	newParentModel := func() model {
+		var filesScanned, dirsScanned, bytesScanned int64
+		entries := []dirEntry{
+			{Name: "locked", Path: lockedPath, Size: 512, IsDir: true},
+			{Name: "keep.bin", Path: keepPath, Size: 4096, IsDir: false},
+		}
+		large := []fileEntry{
+			{Name: "keep.bin", Path: keepPath, Size: 4096},
+		}
+		return model{
+			width:              100,
+			height:             30,
+			path:               parentDir,
+			isOverview:         false,
+			entriesAll:         entries,
+			entries:            entries,
+			largeFilesAll:      large,
+			largeFiles:         large,
+			totalSize:          4608,
+			totalFiles:         2,
+			selected:           0, // locked/
+			cache:              make(map[string]historyEntry),
+			multiSelected:      make(map[string]bool),
+			largeMultiSelected: make(map[string]bool),
+			filesScanned:       &filesScanned,
+			dirsScanned:        &dirsScanned,
+			bytesScanned:       &bytesScanned,
+		}
+	}
+
+	t.Run("liveScanStartMsg failure does not expose parent rows or allow deleting them", func(t *testing.T) {
+		m := newParentModel()
+		updated, _ := m.enterSelectedDir()
+		m = updated.(model)
+
+		if m.path != lockedPath {
+			t.Fatalf("path = %q, want %q", m.path, lockedPath)
+		}
+		if len(m.entries) != 0 || len(m.entriesAll) != 0 {
+			t.Fatalf("parent entries leaked into uncached child: entries=%+v entriesAll=%+v", m.entries, m.entriesAll)
+		}
+		if len(m.largeFiles) != 0 || len(m.largeFilesAll) != 0 {
+			t.Fatalf("parent largeFiles leaked into uncached child: largeFiles=%+v", m.largeFiles)
+		}
+		if m.totalSize != 0 || m.totalFiles != 0 {
+			t.Fatalf("parent totals leaked: totalSize=%d totalFiles=%d", m.totalSize, m.totalFiles)
+		}
+
+		updated, _ = m.Update(liveScanStartMsg{
+			id:   m.liveScanID,
+			path: lockedPath,
+			err:  fs.ErrPermission,
+		})
+		m = updated.(model)
+
+		view := m.View()
+		if strings.Contains(view, "keep.bin") {
+			t.Fatalf("parent file leaked into failed child view:\n%s", view)
+		}
+		if !strings.Contains(view, "Scan failed:") {
+			t.Fatalf("expected scan error in view, got:\n%s", view)
+		}
+		if strings.Contains(view, "Empty directory") {
+			t.Fatalf("failed scan must not render as Empty directory:\n%s", view)
+		}
+
+		updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		m = updated.(model)
+		if m.deleteConfirm || m.deleteTarget != nil {
+			t.Fatalf("Backspace after scan failure must not target parent file: confirm=%v target=%+v", m.deleteConfirm, m.deleteTarget)
+		}
+
+		// Navigating back must still restore the parent directory snapshot.
+		updated, _ = m.goBack()
+		m = updated.(model)
+		if m.path != parentDir || len(m.entries) != 2 {
+			t.Fatalf("goBack did not restore parent: path=%q entries=%d", m.path, len(m.entries))
+		}
+	})
+
+	t.Run("scanResultMsg failure does not expose parent rows or allow deleting them", func(t *testing.T) {
+		m := newParentModel()
+		updated, _ := m.enterSelectedDir()
+		m = updated.(model)
+
+		updated, _ = m.Update(scanResultMsg{
+			id:   m.liveScanID,
+			path: lockedPath,
+			err:  fs.ErrPermission,
+		})
+		m = updated.(model)
+
+		if len(m.entries) != 0 {
+			t.Fatalf("expected no entries after scanResultMsg failure, got %+v", m.entries)
+		}
+		view := m.View()
+		if strings.Contains(view, "keep.bin") {
+			t.Fatalf("parent file leaked into failed child view:\n%s", view)
+		}
+		if !strings.Contains(view, "Scan failed:") {
+			t.Fatalf("expected scan error in view, got:\n%s", view)
+		}
+
+		updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		m = updated.(model)
+		if m.deleteConfirm || m.deleteTarget != nil {
+			t.Fatalf("Backspace after scanResultMsg failure must not enter deleteConfirm: confirm=%v target=%+v", m.deleteConfirm, m.deleteTarget)
+		}
+	})
+
+	t.Run("stale cached rows are dropped when their refresh fails", func(t *testing.T) {
+		m := newParentModel()
+		oldPath := filepath.Join(lockedPath, "old.bin")
+		m.cache[lockedPath] = historyEntry{
+			Path:         lockedPath,
+			Entries:      []dirEntry{{Name: "old.bin", Path: oldPath, Size: 2048}},
+			TotalSize:    2048,
+			TotalFiles:   1,
+			NeedsRefresh: true,
+		}
+		updated, _ := m.enterSelectedDir()
+		m = updated.(model)
+		if !m.viewNeedsRefresh || len(m.entries) != 1 {
+			t.Fatalf("expected cached rows shown while refresh is pending: refresh=%v entries=%+v", m.viewNeedsRefresh, m.entries)
+		}
+
+		updated, _ = m.Update(liveScanStartMsg{
+			id:   m.liveScanID,
+			path: lockedPath,
+			err:  fs.ErrPermission,
+		})
+		m = updated.(model)
+
+		view := m.View()
+		if strings.Contains(view, "old.bin") {
+			t.Fatalf("stale cached row stayed visible after its refresh failed:\n%s", view)
+		}
+		if !strings.Contains(view, "Scan failed:") || !strings.Contains(view, "Total: unknown") {
+			t.Fatalf("expected scan error and unknown total after failed refresh, got:\n%s", view)
+		}
+		updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		m = updated.(model)
+		if m.deleteConfirm || m.deleteTarget != nil {
+			t.Fatalf("Backspace must not target a stale cached row after its refresh failed: confirm=%v target=%+v", m.deleteConfirm, m.deleteTarget)
+		}
+	})
+
+	t.Run("real unreadable child directory shows scan failure and blocks Backspace", func(t *testing.T) {
+		if err := os.WriteFile(keepPath, []byte("keep-me"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(lockedPath, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(lockedPath, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(lockedPath, 0o700) })
+		if _, err := os.ReadDir(lockedPath); err == nil {
+			t.Skip("current user can read 000 directory")
+		}
+
+		m := newParentModel()
+		updated, cmd := m.enterSelectedDir()
+		m = updated.(model)
+		if cmd == nil {
+			t.Fatal("expected scan command for uncached child")
+		}
+		var startMsg tea.Msg
+		if batch, ok := cmd().(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				if sub == nil {
+					continue
+				}
+				msg := sub()
+				if _, isStart := msg.(liveScanStartMsg); isStart {
+					startMsg = msg
+					break
+				}
+			}
+		}
+		if startMsg == nil {
+			t.Fatal("expected liveScanStartMsg from enterSelectedDir command batch")
+		}
+
+		updated, _ = m.Update(startMsg)
+		m = updated.(model)
+		if m.scanning {
+			t.Fatal("expected scanning to stop after unreadable child failure")
+		}
+		view := m.View()
+		if strings.Contains(view, "keep.bin") {
+			t.Fatalf("parent file leaked into real unreadable child view:\n%s", view)
+		}
+		if !strings.Contains(view, "Scan failed:") {
+			t.Fatalf("expected Scan failed in view, got:\n%s", view)
+		}
+		if !strings.Contains(view, "Total: unknown") {
+			t.Fatalf("expected unknown total after failed scan, got:\n%s", view)
+		}
+		// The renderer clips each line at the terminal width, so the reason
+		// after the long path must wrap instead of running off the edge.
+		var visible strings.Builder
+		for line := range strings.SplitSeq(view, "\n") {
+			if w := ansi.StringWidth(line); w > m.width {
+				t.Fatalf("line is %d cells wide in a %d-cell terminal and will be clipped: %q", w, m.width, ansi.Strip(line))
+			}
+			visible.WriteString(ansi.Strip(line))
+		}
+		if screen := strings.Join(strings.Fields(visible.String()), ""); !strings.Contains(screen, "permissiondenied") {
+			t.Fatalf("scan failure reason is not on screen:\n%s", view)
+		}
+
+		updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		m = updated.(model)
+		if m.deleteConfirm || m.deleteTarget != nil {
+			t.Fatalf("Backspace must not target parent entry after real scan failure: confirm=%v target=%+v", m.deleteConfirm, m.deleteTarget)
 		}
 	})
 }
