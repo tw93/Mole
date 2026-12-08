@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -71,11 +72,25 @@ func parseSPBluetooth(raw string) []BluetoothDevice {
 	var devices []BluetoothDevice
 	var currentName string
 	var connected bool
-	var battery string
+	var batteryParts map[string]string
 	// macOS lists devices under "Connected:" and "Not Connected:" group headers
 	// and prints no "Connected: Yes" line for each one, so the group a device
 	// sits in is its connection state (#1967).
 	var groupConnected bool
+
+	flush := func() {
+		if currentName == "" {
+			return
+		}
+		devices = append(devices, BluetoothDevice{
+			Name:      currentName,
+			Connected: connected,
+			Battery:   formatSPBluetoothBattery(batteryParts),
+		})
+		currentName = ""
+		connected = false
+		batteryParts = nil
+	}
 
 	for line := range strings.Lines(raw) {
 		trim := strings.TrimSpace(line)
@@ -86,43 +101,124 @@ func parseSPBluetooth(raw string) []BluetoothDevice {
 			// Reset at top-level sections.
 			currentName = ""
 			connected = false
-			battery = ""
+			batteryParts = nil
 			groupConnected = false
 			continue
 		}
 		if strings.HasPrefix(line, "        ") && strings.HasSuffix(trim, ":") {
-			if currentName != "" {
-				devices = append(devices, BluetoothDevice{Name: currentName, Connected: connected, Battery: battery})
+			if isSPBluetoothEmptyBatteryLine(trim) {
+				continue
 			}
+			flush()
 			currentName = strings.TrimSuffix(trim, ":")
 			connected = groupConnected
-			battery = ""
 			continue
 		}
 		if strings.HasSuffix(trim, ":") {
 			// A group header ends the device before it and decides the state
 			// of the devices after it. It is not an attribute of that device.
-			if currentName != "" {
-				devices = append(devices, BluetoothDevice{Name: currentName, Connected: connected, Battery: battery})
-				currentName = ""
-			}
+			flush()
 			groupConnected = trim == "Connected:"
 			continue
 		}
-		if strings.Contains(trim, "Connected:") {
-			connected = strings.Contains(trim, "Yes")
+		if currentName == "" {
+			continue
 		}
-		if strings.Contains(trim, "Battery Level:") {
-			battery = strings.TrimSpace(strings.TrimPrefix(trim, "Battery Level:"))
+		if val, ok := strings.CutPrefix(trim, "Connected:"); ok {
+			connected = strings.EqualFold(strings.TrimSpace(val), "Yes")
+			continue
+		}
+		if label, val, ok := parseSPBluetoothBattery(trim); ok {
+			if batteryParts == nil {
+				batteryParts = make(map[string]string)
+			}
+			batteryParts[label] = val
 		}
 	}
-	if currentName != "" {
-		devices = append(devices, BluetoothDevice{Name: currentName, Connected: connected, Battery: battery})
-	}
+	flush()
 	if len(devices) == 0 {
 		return []BluetoothDevice{{Name: "No devices", Connected: false}}
 	}
 	return devices
+}
+
+func parseSPBluetoothBatteryKey(key string) (label string, ok bool) {
+	key = strings.TrimSpace(key)
+	if key == "Battery Level" {
+		return "", true
+	}
+	if prefix, matched := strings.CutSuffix(key, " Battery Level"); matched {
+		label = strings.TrimSpace(prefix)
+		return label, label != ""
+	}
+	return "", false
+}
+
+func isSPBluetoothEmptyBatteryLine(trim string) bool {
+	key, val, ok := strings.Cut(trim, ":")
+	if !ok || strings.TrimSpace(val) != "" {
+		return false
+	}
+	_, matched := parseSPBluetoothBatteryKey(key)
+	return matched
+}
+
+func parseSPBluetoothBattery(trim string) (label, value string, ok bool) {
+	key, val, found := strings.Cut(trim, ":")
+	if !found {
+		return "", "", false
+	}
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return "", "", false
+	}
+	label, ok = parseSPBluetoothBatteryKey(key)
+	if !ok {
+		return "", "", false
+	}
+	return label, val, true
+}
+
+func formatSPBluetoothBattery(parts map[string]string) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	// Present components in a deterministic order regardless of
+	// system_profiler's line order: unlabeled main level first, then standard
+	// Bluetooth labels, then any other labels alphabetically.
+	knownOrder := []string{"", "Main", "Left", "Right", "Case"}
+	formatted := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+
+	appendPart := func(label, val string) {
+		if label == "" {
+			formatted = append(formatted, val)
+			return
+		}
+		formatted = append(formatted, label+" "+val)
+	}
+
+	for _, label := range knownOrder {
+		if val, ok := parts[label]; ok {
+			appendPart(label, val)
+			seen[label] = true
+		}
+	}
+
+	if len(seen) < len(parts) {
+		extra := make([]string, 0, len(parts)-len(seen))
+		for label := range parts {
+			if !seen[label] {
+				extra = append(extra, label)
+			}
+		}
+		slices.Sort(extra)
+		for _, label := range extra {
+			appendPart(label, parts[label])
+		}
+	}
+
+	return strings.Join(formatted, ", ")
 }
 
 func parseBluetoothctl(raw string) []BluetoothDevice {
