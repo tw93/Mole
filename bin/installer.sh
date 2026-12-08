@@ -64,6 +64,60 @@ elif command -v unzip > /dev/null 2>&1; then
     ZIP_LIST_CMD=(unzip -Z -1)
 fi
 
+# Info-ZIP zipinfo/unzip enable wildcard/backslash parsing for the whole archive
+# argument whenever *, ?, or [ appears anywhere in it (including parent dirs).
+# Escape only the basename (after cd into the parent directory when special
+# characters appear anywhere in the path) and guard leading hyphens with ./.
+_INSTALLER_ZIP_LIST_ARG_REPLY=""
+_installer_zip_escape_basename() {
+    local base="$1"
+    local arg="$base"
+    if [[ "$base" == *"["* || "$base" == *"*"* || "$base" == *"?"* ]]; then
+        local LC_ALL=C
+        local rest="$base" escaped="" ch=""
+        while [[ -n "$rest" ]]; do
+            ch="${rest:0:1}"
+            rest="${rest:1}"
+            case "$ch" in
+                \\) escaped+="\\\\" ;;
+                \[) escaped+='[[]' ;;
+                \*) escaped+='[*]' ;;
+                \?) escaped+='[?]' ;;
+                *) escaped+="$ch" ;;
+            esac
+        done
+        arg="$escaped"
+    fi
+    if [[ "$arg" == -* ]]; then
+        arg="./$arg"
+    fi
+    _INSTALLER_ZIP_LIST_ARG_REPLY="$arg"
+}
+
+# Resolve an external command to an absolute path before changing directories
+# so a relative PATH entry (such as ".") can never execute a decoy binary
+# inside an untrusted scan directory.
+_INSTALLER_CMD_PATH_REPLY=""
+_installer_resolve_cmd_path() {
+    local cmd="$1" resolved="" cmd_dir=""
+    if [[ "$cmd" != */* ]]; then
+        resolved=$(type -P -- "$cmd" 2> /dev/null) || return 1
+    else
+        resolved="$cmd"
+    fi
+    [[ -n "$resolved" ]] || return 1
+    if [[ "$resolved" != /* ]]; then
+        if [[ "$resolved" == */* ]]; then
+            cmd_dir="${resolved%/*}"
+            cmd_dir=$(CDPATH='' cd -P -- "./$cmd_dir" 2> /dev/null && pwd -P) || return 1
+        else
+            cmd_dir=$(pwd -P) || return 1
+        fi
+        resolved="${cmd_dir%/}/${resolved##*/}"
+    fi
+    _INSTALLER_CMD_PATH_REPLY="$resolved"
+}
+
 # Inspect the first N entries only after a complete ZIP listing.
 # Return 0 for an installer, 1 for an ordinary/unreadable/corrupt ZIP;
 # resource failures and timeout/signal statuses abort discovery.
@@ -75,7 +129,41 @@ is_installer_zip() {
     [[ ${#ZIP_LIST_CMD[@]} -gt 0 ]] || return 1
     duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_SHORT_QUERY_SEC" "$deadline") || return $?
     listing=$(create_temp_file) || return "$INSTALLER_EXIT_SCAN_FAILED"
-    run_with_timeout "$duration" "${ZIP_LIST_CMD[@]}" "$zip" > "$listing" 2> /dev/null || rc=$?
+    if [[ "$zip" == *"["* || "$zip" == *"*"* || "$zip" == *"?"* || "$zip" == *\\* || "$zip" == -* ]]; then
+        local base_arg="" dir=""
+        _installer_zip_escape_basename "${zip##*/}"
+        base_arg="$_INSTALLER_ZIP_LIST_ARG_REPLY"
+        if [[ "$zip" == */* ]]; then
+            dir="${zip%/*}"
+            if [[ -z "$dir" ]]; then
+                dir="/"
+            elif [[ "$dir" == "-" ]]; then
+                dir="./-"
+            fi
+            local zip_cmd_bin=""
+            if _installer_resolve_cmd_path "${ZIP_LIST_CMD[0]}"; then
+                zip_cmd_bin="$_INSTALLER_CMD_PATH_REPLY"
+                local -a zip_cmd=("$zip_cmd_bin")
+                if [[ ${#ZIP_LIST_CMD[@]} -gt 1 ]]; then
+                    zip_cmd+=("${ZIP_LIST_CMD[@]:1}")
+                fi
+                # Keep cd inside run_with_timeout so a stalled directory (e.g. a slow mount)
+                # shares the same timeout budget as the archive listing command.
+                # shellcheck disable=SC2016 # Evaluated by the bounded child shell.
+                run_with_timeout "$duration" /bin/bash -c '
+                    CDPATH="" cd -- "$1" > /dev/null 2>&1 || exit 1
+                    shift
+                    exec "$@"
+                ' bash "$dir" "${zip_cmd[@]}" "$base_arg" > "$listing" 2> /dev/null || rc=$?
+            else
+                rc=1
+            fi
+        else
+            run_with_timeout "$duration" "${ZIP_LIST_CMD[@]}" "$base_arg" > "$listing" 2> /dev/null || rc=$?
+        fi
+    else
+        run_with_timeout "$duration" "${ZIP_LIST_CMD[@]}" "$zip" > "$listing" 2> /dev/null || rc=$?
+    fi
     if [[ $rc -eq 0 ]]; then
         duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_SHORT_QUERY_SEC" "$deadline") || rc=$?
         if [[ $rc -eq 0 ]]; then
