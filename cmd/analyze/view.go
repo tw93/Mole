@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"unicode"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // View renders the TUI.
@@ -183,7 +185,7 @@ func (m model) View() string {
 				fmt.Fprintln(&b, "  No large files found")
 			}
 		} else {
-			viewport := calculateViewport(m.height, true)
+			viewport := m.listViewport(true)
 			start := max(m.largeOffset, 0)
 			end := min(start+viewport, len(m.largeFiles))
 			maxLargeSize := maxLargeFileSize(m.largeFiles)
@@ -321,7 +323,7 @@ func (m model) View() string {
 			} else {
 				maxSize := maxDirEntrySize(m.entries)
 
-				viewport := calculateViewport(m.height, false)
+				viewport := m.listViewport(false)
 				indexWidth := max(2, len(strconv.Itoa(len(m.entries))))
 				barW := calculateBarWidth(m.width)
 				nameWidth := max(1, calculateNameWidth(m.width)-(indexWidth-2))
@@ -487,8 +489,37 @@ func (m model) View() string {
 			fmt.Fprintf(&b, "%sApp bundle: only the bundle moves to Trash. Use %s to also remove its support files.%s\n",
 				colorYellow, uninstallCommandForApp(m.deleteTarget.Name), colorReset)
 		}
+	} else if lines := m.deleteNoticeLines(); len(lines) > 0 {
+		fmt.Fprintln(&b)
+		for _, line := range lines {
+			fmt.Fprintf(&b, "%s%s%s\n", colorYellow, line, colorReset)
+		}
 	}
 	return b.String()
+}
+
+// deleteNoticeLines wraps the Trash result notice to the terminal width. The
+// renderer clips each line at the right edge, so one long line hid the refusal
+// reason or log warning that follows a long path.
+func (m model) deleteNoticeLines() []string {
+	if m.deleteNotice == "" || m.inOverviewMode() || (m.deleteConfirm && m.deleteTarget != nil) {
+		return nil
+	}
+	notice := m.deleteNotice
+	if m.width > 0 {
+		notice = ansi.Wrap(notice, m.width, "/")
+	}
+	return strings.Split(notice, "\n")
+}
+
+// listViewport is calculateViewport less the rows the delete notice takes, so
+// the notice does not push the header off the top of the screen.
+func (m model) listViewport(isLargeFiles bool) int {
+	height := m.height
+	if lines := len(m.deleteNoticeLines()); lines > 0 && height > 0 {
+		height = max(height-lines-1, 1)
+	}
+	return calculateViewport(height, isLargeFiles)
 }
 
 func (m model) writeOverviewStatus(b *strings.Builder) {
