@@ -1171,6 +1171,65 @@ EOF
     [[ "$output" == *"shared-inspection fresh-execution"* ]]
 }
 
+# Runs the multi-app scan over two Homebrew apps whose batched `brew info`
+# answers per BATCH_INFO_MODE; each app then goes through the ownership check.
+run_batch_info_prefetch_case() {
+    local mode="$1"
+    run env PROJECT_ROOT="$PROJECT_ROOT" BATCH_INFO_MODE="$mode" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+fixture=$(mktemp -d "$HOME/batch-info.XXXXXX")
+mkdir -p "$fixture/Alpha.app" "$fixture/Beta.app"
+selected_apps=("0|$fixture/Alpha.app|Alpha|com.example.alpha|0|Never" "0|$fixture/Beta.app|Beta|com.example.beta|0|Never")
+is_homebrew_available() { return 0; }
+_mole_brew_caskroom_roots() { return 0; }
+_mole_brew_probe() {
+    shift
+    printf '%s\n' "$*" >> "$fixture/calls"
+    case "$*" in
+        'list --cask') printf '%s\n' alpha beta ;;
+        'info --cask alpha beta')
+            case "$BATCH_INFO_MODE" in
+                timeout) return 124 ;;
+                signal) return 130 ;;
+            esac
+            ;;
+        'info --cask alpha') printf '==> alpha: 1.0\n%s\n' "$fixture/Alpha.app" ;;
+        'info --cask beta') printf '==> beta: 1.0\n%s\n' "$fixture/Beta.app" ;;
+        *) return 97 ;;
+    esac
+}
+_batch_scan_app_details_impl() {
+    local entry app_path token rc
+    for entry in "${selected_apps[@]}"; do
+        IFS='|' read -r _ app_path _ <<< "$entry"
+        rc=0
+        token=$(get_brew_cask_name "$app_path") || rc=$?
+        [[ $rc -eq 0 ]] || return "$rc"
+        printf 'owner=%s\n' "$token"
+    done
+}
+rc=0
+_batch_scan_app_details || rc=$?
+printf 'rc=%s info_calls=%s\n' "$rc" "$(grep -c '^info --cask' "$fixture/calls")"
+EOF
+}
+
+@test "a timed-out batched brew info leaves each cask to its own probe and the batch proceeds" {
+    run_batch_info_prefetch_case timeout
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"owner=alpha"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"owner=beta"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"rc=0 info_calls=3"* ]] || { printf '%s\n' "$output"; return 1; }
+}
+
+@test "a signal during batched brew info still cancels the multi-app scan" {
+    run_batch_info_prefetch_case signal
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" != *"owner="* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"rc=130 info_calls=1"* ]] || { printf '%s\n' "$output"; return 1; }
+}
+
 @test "failed batch inventory never feeds partial candidates to brew ownership" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail

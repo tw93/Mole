@@ -115,8 +115,11 @@ _mole_brew_detection_list() {
 # never reads another cask's output. A chunk whose output does not split into
 # exactly its tokens' blocks in request order can be retried in smaller groups
 # within one inspection budget. A failed chunk leaves tokens to the per-token
-# probe; a timed-out initial chunk marks its tokens unknown,
-# as a timed-out per-token probe would; a signal cancels the listing.
+# probe; a signal cancels. A timed-out initial chunk marks its tokens unknown,
+# as a timed-out per-token probe would, which `--list` shows as no cask. The
+# uninstall scan passes --timeout-to-probe instead: there an unknown owner
+# aborts the whole batch, so a chunk that shared one budget across up to 16
+# casks leaves each token to its own bounded probe, as before the prefetch.
 # Candidates are the tokens the Caskroom-search and brew-list stages could
 # ask about, never a vendor or name guess beyond those stages.
 readonly MOLE_BREW_INFO_CHUNK_SIZE=16
@@ -158,6 +161,11 @@ _mole_brew_store_info_chunk() {
 
 _mole_brew_prefetch_cask_info() {
     _MOLE_BREW_BATCH_INFO_READY=0
+    local mark_timeouts=true
+    if [[ "${1:-}" == "--timeout-to-probe" ]]; then
+        mark_timeouts=false
+        shift
+    fi
     [[ "${_MOLE_BREW_BATCH_LIST_READY:-0}" == 1 && "${_MOLE_BREW_BATCH_LIST_RC:-1}" -eq 0 ]] || return 0
     [[ -n "${_MOLE_BREW_BATCH_INFO_DIR:-}" && -d "$_MOLE_BREW_BATCH_INFO_DIR" ]] || return 0
     mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR/ok" "$_MOLE_BREW_BATCH_INFO_DIR/timeout" || return 0
@@ -236,6 +244,7 @@ _mole_brew_prefetch_cask_info() {
         fi
         [[ $info_rc -lt 128 ]] || return "$info_rc"
         if mole_rc_timeout "$info_rc"; then
+            [[ "$mark_timeouts" == true ]] || continue
             for token in "${chunk[@]}"; do
                 : > "$_MOLE_BREW_BATCH_INFO_DIR/timeout/$token" || return 1
             done

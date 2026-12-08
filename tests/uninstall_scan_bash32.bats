@@ -1412,6 +1412,111 @@ EOF
 	[[ "$output" == *"BACK=[$HOME/usr-local/Away.app]"* ]] || return 1
 }
 
+@test "receipt scans in one shell each report every app, and a timed-out scan does not hide one from the cache" {
+	# The sibling guard runs the scan in the current shell, several times per
+	# uninstall. Apps one call saw must not read as duplicates in the next.
+	local mock_bin="$HOME/mock-pkgutil-repeat"
+	local timeout_flag="$HOME/time-out-second"
+	mkdir -p "$mock_bin" "$HOME/usr-local/Shared.app/Contents" "$HOME/usr-local/Other.app/Contents"
+	cat > "$mock_bin/pkgutil" << MOCK
+#!/bin/bash
+case "\$1" in
+    --pkgs) printf 'com.example.shared\ncom.example.other\n' ;;
+    --files)
+        case "\$2" in
+            com.example.shared) printf '%s\n' "${HOME#/}/usr-local/Shared.app/Contents/Info.plist" ;;
+            com.example.other)
+                [[ -e "$timeout_flag" ]] && exit 124
+                printf '%s\n' "${HOME#/}/usr-local/Other.app/Contents/Info.plist"
+                ;;
+        esac
+        ;;
+esac
+MOCK
+	chmod +x "$mock_bin/pkgutil"
+
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_repeat_test.sh"
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TIMEOUT_FLAG="$timeout_flag" \
+		PATH="$mock_bin:/usr/bin:/bin" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
+		/bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_repeat_test.sh"
+# Same shell, no cache: both calls must list both apps.
+MOLE_PKG_RECEIPT_CACHE_DISABLE=1 pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/first.out"
+MOLE_PKG_RECEIPT_CACHE_DISABLE=1 pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/second.out"
+# A call that sees Shared.app and then times out, then a complete call that
+# writes the cache.
+touch "$TIMEOUT_FLAG"
+rc=0
+pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/timed-out.out" || rc=$?
+rm -f "$TIMEOUT_FLAG"
+pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/complete.out"
+printf 'FIRST=[%s]\nSECOND=[%s]\nTIMEOUT_RC=%s\nCOMPLETE=[%s]\nCACHE=[%s]\n' \
+    "$(tr '\n' ' ' < "$HOME/first.out")" \
+    "$(tr '\n' ' ' < "$HOME/second.out")" \
+    "$rc" \
+    "$(tr '\n' ' ' < "$HOME/complete.out")" \
+    "$(sed 1d "$HOME/receipt-cache" | tr '\n' ' ')"
+EOF
+
+	[ "$status" -eq 0 ] || {
+		echo "$output"
+		return 1
+	}
+	local both="$HOME/usr-local/Other.app $HOME/usr-local/Shared.app "
+	[[ "$output" == *"FIRST=[$both]"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"SECOND=[$both]"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"TIMEOUT_RC=124"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"COMPLETE=[$both]"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"CACHE=[$both]"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a fingerprinted receipt cache from the leaking build is not read" {
+	# A nightly whose seen-set leaked across calls could write
+	# pkg_receipt_apps_v1 with a valid fingerprint and missing apps.
+	local mock_bin="$HOME/mock-pkgutil-poisoned"
+	mkdir -p "$mock_bin" "$HOME/usr-local/Shared.app/Contents"
+	cat > "$mock_bin/pkgutil" << MOCK
+#!/bin/bash
+case "\$1" in
+    --pkgs) printf 'com.example.shared\n' ;;
+    --files) printf '%s\n' "${HOME#/}/usr-local/Shared.app/Contents/Info.plist" ;;
+esac
+MOCK
+	chmod +x "$mock_bin/pkgutil"
+
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_poisoned_test.sh"
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		PATH="$mock_bin:/usr/bin:/bin" \
+		/bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_poisoned_test.sh"
+old="$HOME/.cache/mole/pkg_receipt_apps_v1"
+MOLE_PKG_RECEIPT_CACHE_FILE="$old" pkg_receipt_nonstandard_app_paths --require-complete > /dev/null
+# Keep only the valid fingerprint header, as the leaking build wrote it.
+header=$(head -n 1 "$old")
+[[ "$header" == "#receipts:"* ]] || exit 1
+printf '%s\n' "$header" > "$old"
+answer=$(pkg_receipt_nonstandard_app_paths --require-complete)
+printf 'ANSWER=[%s]\n' "$answer"
+EOF
+
+	[ "$status" -eq 0 ] || {
+		echo "$output"
+		return 1
+	}
+	[[ "$output" == *"ANSWER=[$HOME/usr-local/Shared.app]"* ]]
+}
+
 # PlayCover (#1715): flat iOS bundle named <bundle-id>.app in PlayCover's
 # container, plus a launcher alias whose entries all link back into it.
 create_playcover_fixture() {

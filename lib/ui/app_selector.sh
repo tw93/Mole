@@ -5,38 +5,42 @@ set -euo pipefail
 
 # Note: get_display_width() is now defined in lib/core/ui.sh
 
-# Format app info for display
-format_app_display() {
-    local display_name="$1" size="$2" last_used="$3"
+# Sets the variable named by $1 to one selector row for display name $2, size
+# $3 and last-used text $4, in a terminal $5 columns wide with an optional
+# precomputed name column width $6. The in-place helpers keep this free of
+# subshells: the selector formats every installed app before the menu opens.
+_mole_format_app_display_into() {
+    local _fad_dest="$1" _fad_name="$2" _fad_size="$3" _fad_last_used="$4"
 
     # Display names come from app bundles and can carry terminal control bytes.
     # This row is a rendering site only: apps_data keeps the stored name, and
     # matching, sizes and removal plans are untouched.
-    display_name=$(mole_terminal_safe_text "$display_name")
+    mole_terminal_safe_text_into _fad_name "$_fad_name"
 
-    # Use common function from ui.sh to format last used time
-    local compact_last_used
-    compact_last_used=$(format_last_used_summary "$last_used")
-    if [[ -z "$compact_last_used" || "$compact_last_used" == "Never" ]]; then
-        compact_last_used="Unknown"
+    local _fad_last="" _fad_width=0
+    _mole_format_last_used_summary_into _fad_last "$_fad_last_used"
+    if [[ -z "$_fad_last" || "$_fad_last" == "Never" ]]; then
+        _fad_last="Unknown"
     fi
-    if [[ $(get_display_width "$compact_last_used") -gt 9 ]]; then
-        compact_last_used=$(truncate_by_display_width "$compact_last_used" 9)
+    _mole_get_display_width_into _fad_width "$_fad_last"
+    if [[ $_fad_width -gt 9 ]]; then
+        _mole_truncate_by_display_width_into _fad_last "$_fad_last" 9
     fi
 
     # Format size. The selector column is %9s; list/json keep the long
     # Steam-managed label, but that 19-column string wraps the menu row.
     local size_str="--"
-    if [[ "$size" == "N/A (Steam-managed)" ]]; then
+    if [[ "$_fad_size" == "N/A (Steam-managed)" ]]; then
         size_str="Steam"
-    elif [[ "$size" != "0" && "$size" != "" && "$size" != "Unknown" && "$size" != "N/A" && "$size" != "--" ]]; then
-        size_str="$size"
+    elif [[ "$_fad_size" != "0" && "$_fad_size" != "" && "$_fad_size" != "Unknown" && "$_fad_size" != "N/A" && "$_fad_size" != "--" ]]; then
+        size_str="$_fad_size"
     fi
 
     # Calculate available width for app name based on terminal width
-    # Accept pre-calculated max_name_width (5th param) to avoid recalculation in loops
-    local terminal_width="${4:-$(tput cols 2> /dev/null || echo 80)}"
-    local max_name_width="${5:-}"
+    # Accept pre-calculated max_name_width (6th param) to avoid recalculation in loops
+    local terminal_width="${5:-}"
+    [[ -n "$terminal_width" ]] || terminal_width=$(tput cols 2> /dev/null || echo 80)
+    local max_name_width="${6:-}"
     local available_width
 
     if [[ -n "$max_name_width" ]]; then
@@ -67,30 +71,37 @@ format_app_display() {
     fi
 
     # Truncate long names if needed (based on display width, not char count)
-    local truncated_name
-    truncated_name=$(truncate_by_display_width "$display_name" "$available_width")
+    local _fad_truncated=""
+    _mole_truncate_by_display_width_into _fad_truncated "$_fad_name" "$available_width"
 
     # Get actual display width after truncation
-    local current_display_width
-    current_display_width=$(get_display_width "$truncated_name")
+    local _fad_name_width=0
+    _mole_get_display_width_into _fad_name_width "$_fad_truncated"
 
     # Calculate padding needed
     # printf counts bytes (in LC_ALL=C), not display width or char count.
     # Get byte count for printf width calculation.
     local old_lc="${LC_ALL:-}"
     export LC_ALL=C
-    local byte_count=${#truncated_name}
+    local byte_count=${#_fad_truncated}
     if [[ -n "$old_lc" ]]; then
         export LC_ALL="$old_lc"
     else
         unset LC_ALL
     fi
 
-    local padding_needed=$((available_width - current_display_width))
+    local padding_needed=$((available_width - _fad_name_width))
     local printf_width=$((byte_count + padding_needed))
 
     # Use dynamic column width with corrected padding
-    printf "%-*s %9s | %s" "$printf_width" "$truncated_name" "$size_str" "$compact_last_used"
+    printf -v "$_fad_dest" "%-*s %9s | %s" "$printf_width" "$_fad_truncated" "$size_str" "$_fad_last"
+}
+
+# Format app info for display
+format_app_display() {
+    local _fad_row=""
+    _mole_format_app_display_into _fad_row "$@"
+    printf '%s' "$_fad_row"
 }
 
 # Global variable to store selection result (bash 3.2 compatible)
@@ -121,7 +132,8 @@ select_apps_for_uninstall() {
     for app_data in "${apps_data[@]}"; do
         IFS='|' read -r _ _ display_name _ _ _ _ <<< "$app_data"
         mole_strip_invisible_marks display_name "$display_name"
-        local name_width=$(get_display_width "$display_name")
+        local name_width=0
+        _mole_get_display_width_into name_width "$display_name"
         [[ $name_width -gt $max_name_width ]] && max_name_width=$name_width
     done
     # Constrain based on terminal width: fixed=28 (prefix 4-6 + space 1 + size 9 + sep 3 + max_last 9)
@@ -157,7 +169,9 @@ select_apps_for_uninstall() {
         if declare -f uninstall_normalize_size_display > /dev/null 2>&1; then
             size_display=$(uninstall_normalize_size_display "$size" "$app_path")
         fi
-        menu_options+=("$(format_app_display "$display_name" "$size_display" "$last_used" "$terminal_width" "$max_name_width")")
+        local menu_row=""
+        _mole_format_app_display_into menu_row "$display_name" "$size_display" "$last_used" "$terminal_width" "$max_name_width"
+        menu_options+=("$menu_row")
         [[ "${epoch:-0}" =~ ^[0-9]+$ && "${epoch:-0}" -gt 0 ]] && has_epoch_metadata=true
         [[ "${size_kb:-0}" =~ ^[0-9]+$ && "${size_kb:-0}" -gt 0 ]] && has_size_metadata=true
         if [[ $idx -eq 0 ]]; then

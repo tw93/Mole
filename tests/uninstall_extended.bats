@@ -1123,10 +1123,10 @@ source "$PROJECT_ROOT/lib/ui/app_selector.sh"
 apps_data=("1700000000|$HOME/Applications/TraceApp.app|TraceApp|com.example.TraceApp|1MB|Today|1024")
 selected_apps=()
 
-get_display_width() { printf '%s\n' "${#1}"; }
-format_app_display() {
+_mole_get_display_width_into() { printf -v "$1" '%s' "${#2}"; }
+_mole_format_app_display_into() {
     printf 'format\n' >> "$trace_file"
-    printf '%s' "$1"
+    printf -v "$1" '%s' "$2"
 }
 drain_pending_input() { printf 'drain\n' >> "$trace_file"; }
 paginated_multi_select() {
@@ -1260,6 +1260,152 @@ normal_line="  ○ $row"
 INNER
 
     [ "$status" -eq 0 ]
+}
+
+@test "app selector rows match the subshell formatter byte for byte" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TERM="xterm-256color" /bin/bash --noprofile --norc << 'INNER'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/ui/app_selector.sh"
+
+# The row formatter as it was before the in-place helpers, one subshell per
+# helper call. Every row the selector renders must stay identical to it.
+reference_format_app_display() {
+    local display_name="$1" size="$2" last_used="$3"
+    display_name=$(mole_terminal_safe_text "$display_name")
+    local compact_last_used
+    compact_last_used=$(format_last_used_summary "$last_used")
+    if [[ -z "$compact_last_used" || "$compact_last_used" == "Never" ]]; then
+        compact_last_used="Unknown"
+    fi
+    if [[ $(get_display_width "$compact_last_used") -gt 9 ]]; then
+        compact_last_used=$(truncate_by_display_width "$compact_last_used" 9)
+    fi
+    local size_str="--"
+    if [[ "$size" == "N/A (Steam-managed)" ]]; then
+        size_str="Steam"
+    elif [[ "$size" != "0" && "$size" != "" && "$size" != "Unknown" && "$size" != "N/A" && "$size" != "--" ]]; then
+        size_str="$size"
+    fi
+    local terminal_width="${4:-$(tput cols 2> /dev/null || echo 80)}"
+    local max_name_width="${5:-}"
+    local available_width
+    if [[ -n "$max_name_width" ]]; then
+        available_width=$max_name_width
+    else
+        local fixed_width=28
+        local max_available=$((terminal_width - fixed_width))
+        available_width=$max_available
+        local min_width=18
+        if [[ $terminal_width -ge 120 ]]; then
+            min_width=48
+        elif [[ $terminal_width -ge 100 ]]; then
+            min_width=38
+        elif [[ $terminal_width -ge 80 ]]; then
+            min_width=25
+        fi
+        [[ $available_width -lt $min_width ]] && available_width=$min_width
+        [[ $available_width -gt $max_available ]] && available_width=$max_available
+        [[ $available_width -gt 60 ]] && available_width=60
+        ((available_width < 1)) && available_width=1
+    fi
+    local truncated_name
+    truncated_name=$(truncate_by_display_width "$display_name" "$available_width")
+    local current_display_width
+    current_display_width=$(get_display_width "$truncated_name")
+    local old_lc="${LC_ALL:-}"
+    export LC_ALL=C
+    local byte_count=${#truncated_name}
+    if [[ -n "$old_lc" ]]; then
+        export LC_ALL="$old_lc"
+    else
+        unset LC_ALL
+    fi
+    local padding_needed=$((available_width - current_display_width))
+    local printf_width=$((byte_count + padding_needed))
+    printf "%-*s %9s | %s" "$printf_width" "$truncated_name" "$size_str" "$compact_last_used"
+}
+
+lrm=$'\xe2\x80\x8e'
+names=(
+    "Safari"
+    "Visual Studio Code - Insiders Edition Long Title For App Store"
+    $'\xe5\xbe\xae\xe4\xbf\xa1'
+    $'\xe9\xa3\x9e\xe4\xb9\xa6\xe4\xbc\x9a\xe8\xae\xae\xe5\xae\xa4\xe5\xae\xa2\xe6\x88\xb7\xe7\xab\xaf\xe4\xb8\x93\xe4\xb8\x9a\xe7\x89\x88\xe6\x9c\xac\xe8\xb6\x85\xe7\xba\xa7\xe9\x95\xbf\xe7\x9a\x84\xe5\x90\x8d\xe5\xad\x97'
+    $'\xf0\x9f\x90\xb3 Docker Desktop'
+    $'\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7 Family Organizer With A Long Name'
+    "${lrm}WhatsApp"
+    "${lrm}${lrm}"
+    $'Evil\033]2;owned\007App'
+    $'Tab\tName\rReturn'
+    $'Caf\xc3\xa9 \xe2\x84\xa2 Pro'
+)
+sizes=("1.2GB" "0" "" "Unknown" "N/A" "--" "N/A (Steam-managed)" "1023.5MB")
+lasts=("Yesterday" "3 days ago" "2 weeks ago" "5 months ago" "1 month(s) ago" "4 years ago" "Never" "" "Unknown" "Some custom long value")
+widths=("80|" "100|" "40|" "120|" "120|30" "200|60" "30|1")
+checked=0
+for locale in unset C en_US.UTF-8; do
+    if [[ $locale == unset ]]; then unset LC_ALL; else export LC_ALL=$locale; fi
+    i=0
+    for name in "${names[@]}"; do
+        size="${sizes[$((i % ${#sizes[@]}))]}"
+        for last in "${lasts[@]}"; do
+            for pair in "${widths[@]}"; do
+                term="${pair%%|*}" max="${pair#*|}"
+                expected=$(reference_format_app_display "$name" "$size" "$last" "$term" "$max")
+                actual=$(format_app_display "$name" "$size" "$last" "$term" "$max")
+                if [[ "$expected" != "$actual" ]]; then
+                    printf 'MISMATCH locale=%s name=%q size=%q last=%q width=%s\n' "$locale" "$name" "$size" "$last" "$pair"
+                    printf 'expected=%q\nactual=  %q\n' "$expected" "$actual"
+                    exit 1
+                fi
+                row=""
+                _mole_format_app_display_into row "$name" "$size" "$last" "$term" "$max"
+                [[ "$row" == "$expected" ]] || { printf 'INTO MISMATCH %q\n' "$name"; exit 1; }
+                checked=$((checked + 1))
+            done
+        done
+        i=$((i + 1))
+    done
+done
+unset LC_ALL
+printf 'checked=%s\n' "$checked"
+INNER
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == "checked=2310" ]] || { echo "$output"; return 1; }
+}
+
+@test "app selector builds its rows without a subshell per helper" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TERM="xterm-256color" /bin/bash --noprofile --norc << 'INNER'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/ui/app_selector.sh"
+trace="$HOME/selector-subshell-trace"
+: > "$trace"
+# The printing wrappers only serve a command substitution, one fork per call.
+for wrapper in mole_terminal_safe_text format_last_used_summary get_display_width \
+    truncate_by_display_width format_app_display; do
+    eval "$wrapper() { printf '%s\n' $wrapper >> \"\$trace\"; }"
+done
+apps_data=()
+cjk=$'\xe5\xbe\xae\xe4\xbf\xa1'
+for i in 1 2 3 4 5; do
+    apps_data+=("1700000000|/Applications/App$i.app|App $i $cjk|com.example.app$i|1MB|3 days ago|1024")
+done
+selected_apps=()
+drain_pending_input() { :; }
+captured=""
+paginated_multi_select() { shift; captured=$(printf '%s\n' "$@"); MOLE_SELECTION_RESULT=""; return 1; }
+tput() { echo 100; }
+select_apps_for_uninstall || true
+[[ ! -s "$trace" ]] || { sort "$trace" | uniq -c; exit 1; }
+[[ $(printf '%s\n' "$captured" | grep -c '3d ago') -eq 5 ]] || { printf '%s\n' "$captured"; exit 1; }
+printf 'no-subshell-wrappers\n'
+INNER
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *no-subshell-wrappers* ]] || { echo "$output"; return 1; }
 }
 
 @test "paginated menu can ignore one initial Enter for uninstall launch guard" {
@@ -3235,38 +3381,50 @@ EOF
 }
 
 
-@test "parallel preview preserves path order and measures each invocation fresh" {
+@test "preview keeps path order, reuses sizes within one confirmation and measures the next afresh" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 fixture=$(mktemp -d "$HOME/preview-workers.XXXXXX")
-files=''
-for i in 1 2 3 4 5 6; do
-    touch "$fixture/$i"
-    files+="$fixture/$i"$'\n'
-done
+for i in 1 2 3 4 5 6 7 8 9 10; do touch "$fixture/$i"; done
+list() { local i out=''; for i in "$@"; do out+="$fixture/$i"$'\n'; done; printf '%s' "$out"; }
 get_path_size_kb() {
-    printf '%s\n' "$1" >> "$fixture/calls"
+    printf '%s\n' "${1##*/}" >> "$fixture/calls"
     [[ "${1##*/}" != 1 ]] || sleep 0.05
     printf '%s\n' "$size_value"
 }
-size_value=1
-first=$(_uninstall_print_preview_paths "$files" 'row:') || exit 1
-size_value=2
-second=$(_uninstall_print_preview_paths "$files" 'row:') || exit 1
-[[ $(wc -l < "$fixture/calls") -eq 12 ]] || exit 1
-index=1
-tilde='~'
-display="${fixture/#$HOME/$tilde}"
-while IFS= read -r row; do
-    [[ "$row" == "row:$display/$index "* ]] || exit 1
-    index=$((index+1))
-done <<< "$first"
-[[ "$index" == 7 && "$first" != "$second" ]] || exit 1
-printf 'ordered-fresh-preview\n'
+expect() {
+    local pair
+    for pair in "$@"; do
+        printf 'row:%s\n' "$(format_uninstall_preview_path "$fixture/${pair%%:*}" "${pair#*:}")"
+    done
+}
+# One confirmation screen: the first draw, then redraws after data review
+# that mix rows already measured with rows new to this screen, through the
+# parallel (more than three rows) and the sequential branch.
+screen() {
+    local -a _MOLE_PREVIEW_SIZE_KEYS=() _MOLE_PREVIEW_SIZE_VALS=()
+    size_value=$1
+    _uninstall_print_preview_paths "$(list 1 2 3 4 5 6)" 'row:' > "$fixture/draw1"
+    size_value=$2
+    _uninstall_print_preview_paths "$(list 7 2 8 4 9)" 'row:' > "$fixture/draw2"
+    _uninstall_print_preview_paths "$(list 3 10)" 'row:' > "$fixture/draw3"
+}
+screen 1 2048
+[[ "$(< "$fixture/draw1")" == "$(expect 1:1 2:1 3:1 4:1 5:1 6:1)" ]] || { cat "$fixture/draw1"; exit 1; }
+[[ "$(< "$fixture/draw2")" == "$(expect 7:2048 2:1 8:2048 4:1 9:2048)" ]] || { cat "$fixture/draw2"; exit 2; }
+[[ "$(< "$fixture/draw3")" == "$(expect 3:1 10:2048)" ]] || { cat "$fixture/draw3"; exit 3; }
+[[ "$(sort -n "$fixture/calls" | tr '\n' ' ')" == "1 2 3 4 5 6 7 8 9 10 " ]] || { cat "$fixture/calls"; exit 4; }
+# The next confirmation starts with no sizes.
+: > "$fixture/calls"
+screen 4096 4096
+[[ "$(< "$fixture/draw1")" == "$(expect 1:4096 2:4096 3:4096 4:4096 5:4096 6:4096)" ]] || exit 5
+[[ "$(sort -n "$fixture/calls" | tr '\n' ' ')" == "1 2 3 4 5 6 7 8 9 10 " ]] || { cat "$fixture/calls"; exit 6; }
+[[ -z "${_MOLE_PREVIEW_SIZE_KEYS+set}" ]] || exit 7
+printf 'ordered-screen-cache\n'
 EOF
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"ordered-fresh-preview"* ]]
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"ordered-screen-cache"* ]]
 }
 
 @test "parallel preview drains failed workers and restores caller traps" {
@@ -3286,6 +3444,8 @@ get_path_size_kb() {
 }
 trap ':' INT
 before=$(trap -p INT)
+# The size cache of one confirmation screen, as _batch_preview_and_confirm declares it.
+_MOLE_PREVIEW_SIZE_KEYS=() _MOLE_PREVIEW_SIZE_VALS=()
 rc=0
 _uninstall_print_preview_paths "$files" row: > "$fixture/rows" || rc=$?
 [[ $rc == 130 && "$(trap -p INT)" == "$before" ]] || exit 1
@@ -3333,6 +3493,8 @@ owner=$$
 sender=$!
 trap ':' TERM
 before=$(trap -p TERM)
+# The size cache of one confirmation screen, as _batch_preview_and_confirm declares it.
+_MOLE_PREVIEW_SIZE_KEYS=() _MOLE_PREVIEW_SIZE_VALS=()
 rc=0
 _uninstall_print_preview_paths "$files" row: > "$fixture/rows" || rc=$?
 wait "$sender" || exit 1
@@ -3369,7 +3531,10 @@ if [[ "$REVIEW_PHASE" == preview ]]; then
     _batch_scan_app_details() { app_details=(fixture); }
     files=''
     for i in 1 2 3 4; do touch "$HOME/$i"; files+="$HOME/$i"$'\n'; done
-    _batch_preview_and_confirm() { _uninstall_print_preview_paths "$files" row:; }
+    _batch_preview_and_confirm() {
+        local -a _MOLE_PREVIEW_SIZE_KEYS=() _MOLE_PREVIEW_SIZE_VALS=()
+        _uninstall_print_preview_paths "$files" row:
+    }
 fi
 selected_apps=(one two)
 (

@@ -34,7 +34,8 @@ _uninstall_disposable_leftover() {
 # libraries that sit inside one app's data root stay unselected too: CrossOver
 # and Whisky bottles hold installed Windows games, OpenEmu holds ROMs and saves.
 # So do virtual machine libraries: the UTM container and VirtualBuddy's
-# Application Support folder hold the VM disks.
+# Application Support folder hold the VM disks. LM Studio 0.3.5 and earlier
+# kept its whole home, models, presets and chats, in ~/.cache/lm-studio.
 _uninstall_data_preselect_holdback() {
     local path home
     mole_ascii_lowercase path "$1"
@@ -44,7 +45,8 @@ _uninstall_data_preselect_holdback() {
         "$home/library/containers/com.isaacmarovitz.whisky" | \
             "$home/library/containers/com.isaacmarovitz.whisky/"* | \
             "$home/library/containers/com.utmapp.utm" | \
-            "$home/library/containers/com.utmapp.utm/"*)
+            "$home/library/containers/com.utmapp.utm/"* | \
+            "$home/.cache/lm-studio" | "$home/.cache/lm-studio/"*)
             return 0
             ;;
     esac

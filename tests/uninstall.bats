@@ -425,7 +425,7 @@ EOF
     [ "$with_child" -eq "$parent_only" ]
 }
 
-@test "format_uninstall_preview_path includes per-path size" {
+@test "preview rows include the per-path size" {
     dd if=/dev/zero of="$HOME/preview-size-file" bs=1024 count=1 > /dev/null 2>&1
     expected_size_kb="$(du -skP "$HOME/preview-size-file" | awk '{print $1}')"
 
@@ -434,7 +434,8 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
-format_uninstall_preview_path "$HOME/preview-size-file"
+line=$(_uninstall_measure_preview_path_line "$HOME/preview-size-file")
+printf '%s' "${line#*$'\t'}"
 EOF
     )"
 
@@ -444,7 +445,7 @@ EOF
     [[ "$result" != *" , "* ]]
 }
 
-@test "format_uninstall_preview_path propagates timed out and interrupted size probes" {
+@test "preview row measurement propagates timed out and interrupted size probes" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -452,7 +453,7 @@ source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 get_path_size_kb() { return "$SIZE_RC"; }
 for SIZE_RC in 124 130; do
     rc=0
-    format_uninstall_preview_path "$HOME/interrupted-preview" || rc=$?
+    _uninstall_measure_preview_path_line "$HOME/interrupted-preview" || rc=$?
     printf 'SIZE_RC=%s RC=%s\n' "$SIZE_RC" "$rc"
 done
 EOF

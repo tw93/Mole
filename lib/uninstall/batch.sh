@@ -258,19 +258,12 @@ append_line() {
     fi
 }
 
+# Formats one preview row from a size the caller already measured.
 format_uninstall_preview_path() {
     local path="$1"
+    local size_kb="${2:-0}"
     local display_path
     display_path=$(mole_tilde_path "$path")
-    local size_kb="0"
-    local size_rc=0
-    if [[ $# -gt 1 ]]; then
-        size_kb="$2"
-    elif ! mole_sizing_would_ask_for_app_data "$path"; then
-        size_kb=$(get_path_size_kb "$path" 2> /dev/null) || size_rc=$?
-        mole_rc_timeout_or_signal "$size_rc" && return "$size_rc"
-        [[ $size_rc -eq 0 ]] || size_kb="0"
-    fi
 
     if [[ "$size_kb" =~ ^[0-9]+$ && "$size_kb" -gt 0 ]]; then
         printf '%s %s· %s%s' "$display_path" "$GRAY" "$(bytes_to_human "$((size_kb * 1024))")" "$NC"
@@ -279,6 +272,8 @@ format_uninstall_preview_path() {
     fi
 }
 
+# Prints "<size_kb>\t<row>"; a timed-out or interrupted size probe returns
+# its status instead of a row.
 _uninstall_measure_preview_path_line() {
     local path="$1"
     local size_kb="0"
@@ -306,11 +301,14 @@ _uninstall_preview_cache_lookup() {
     return 1
 }
 
-# Each invocation measures fresh paths and publishes rows in the reviewed order.
+# Sizes are reused within one confirmation screen only: the caller declares
+# _MOLE_PREVIEW_SIZE_KEYS/_VALS local (_batch_preview_and_confirm does), so a
+# redraw after personal-data review reuses that screen's sizes and the next
+# invocation measures every path afresh. Rows publish in the reviewed order.
 # Workers only prepare display text; deletion authority is never shared here.
 _uninstall_print_preview_paths() {
     local files="$1" prefix="$2" path text rc=0 finished="" pid index=0
-    local cache_active="${_MOLE_PREVIEW_SIZE_CACHE_ACTIVE:-0}"
+    local cached_kb="" measured_line=""
     local -a paths=() pids=() worker_paths=() worker_slots=() outputs=()
     while IFS= read -r path; do
         [[ -z "$path" || ! -e "$path" ]] || paths+=("$path")
@@ -318,18 +316,13 @@ _uninstall_print_preview_paths() {
     [[ ${#paths[@]} -gt 0 ]] || return 0
     if [[ ${#paths[@]} -le 3 ]]; then
         for path in "${paths[@]}"; do
-            local cached_kb=""
-            if [[ "$cache_active" == "1" ]] && cached_kb=$(_uninstall_preview_cache_lookup "$path"); then
+            if cached_kb=$(_uninstall_preview_cache_lookup "$path"); then
                 text=$(format_uninstall_preview_path "$path" "$cached_kb") || return $?
-            elif [[ "$cache_active" == "1" ]]; then
-                local measured_line=""
+            else
                 measured_line=$(_uninstall_measure_preview_path_line "$path") || return $?
-                cached_kb="${measured_line%%$'\t'*}"
                 text="${measured_line#*$'\t'}"
                 _MOLE_PREVIEW_SIZE_KEYS+=("$path")
-                _MOLE_PREVIEW_SIZE_VALS+=("$cached_kb")
-            else
-                text=$(format_uninstall_preview_path "$path") || return $?
+                _MOLE_PREVIEW_SIZE_VALS+=("${measured_line%%$'\t'*}")
             fi
             printf '%b%s\n' "$prefix" "$text"
         done
@@ -342,8 +335,7 @@ _uninstall_print_preview_paths() {
     trap 'rc=130' INT
     trap 'rc=143' TERM
     for path in "${paths[@]}"; do
-        local cached_kb=""
-        if [[ "$cache_active" == "1" ]] && cached_kb=$(_uninstall_preview_cache_lookup "$path"); then
+        if cached_kb=$(_uninstall_preview_cache_lookup "$path"); then
             outputs[index]=$(format_uninstall_preview_path "$path" "$cached_kb") || {
                 rc=$?
                 break
@@ -352,11 +344,7 @@ _uninstall_print_preview_paths() {
             continue
         fi
         [[ $rc -eq 0 ]] || break
-        if [[ "$cache_active" == "1" ]]; then
-            (_uninstall_measure_preview_path_line "$path" > "$result_dir/$index") < /dev/null &
-        else
-            (format_uninstall_preview_path "$path" > "$result_dir/$index") < /dev/null &
-        fi
+        (_uninstall_measure_preview_path_line "$path" > "$result_dir/$index") < /dev/null &
         pids+=("$!")
         worker_paths+=("$path")
         worker_slots+=("$index")
@@ -392,13 +380,9 @@ _uninstall_print_preview_paths() {
                 break
             fi
             text=$(< "$result_dir/$w_slot")
-            if [[ "$cache_active" == "1" ]]; then
-                local measured_kb="${text%%$'\t'*}"
-                text="${text#*$'\t'}"
-                _MOLE_PREVIEW_SIZE_KEYS+=("${worker_paths[$w_i]}")
-                _MOLE_PREVIEW_SIZE_VALS+=("$measured_kb")
-            fi
-            outputs[w_slot]="$text"
+            _MOLE_PREVIEW_SIZE_KEYS+=("${worker_paths[$w_i]}")
+            _MOLE_PREVIEW_SIZE_VALS+=("${text%%$'\t'*}")
+            outputs[w_slot]="${text#*$'\t'}"
             w_i=$((w_i + 1))
         done
     fi
@@ -2059,7 +2043,7 @@ _batch_scan_app_details() {
             _MOLE_BREW_BATCH_INFO_DIR="$inventory_dir/info"
             mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR" || _MOLE_BREW_BATCH_INFO_DIR=""
             if [[ -n "$_MOLE_BREW_BATCH_INFO_DIR" && ${#_batch_brew_paths[@]} -gt 0 ]]; then
-                _mole_brew_prefetch_cask_info "${_batch_brew_paths[@]}" || scan_rc=$?
+                _mole_brew_prefetch_cask_info --timeout-to-probe "${_batch_brew_paths[@]}" || scan_rc=$?
             fi
         fi
     fi
@@ -2508,8 +2492,9 @@ _batch_preview_and_confirm() {
     local -a _review_original_details=("${app_details[@]}")
     local -a _review_auto_files=() _review_personal_files=() _review_app_sizes=()
     local -a _review_personal_paths=() _review_selected_paths=()
+    # Leftover sizes for this confirmation screen only; see
+    # _uninstall_print_preview_paths.
     local -a _MOLE_PREVIEW_SIZE_KEYS=() _MOLE_PREVIEW_SIZE_VALS=()
-    local _MOLE_PREVIEW_SIZE_CACHE_ACTIVE=1
     _uninstall_prepare_data_review || return $?
     while true; do
         local size_display=$(bytes_to_human "$((total_estimated_size * 1024))")
