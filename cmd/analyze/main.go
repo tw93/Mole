@@ -22,6 +22,16 @@ var (
 	jsonMode = flag.Bool("json", false, "output analysis as JSON instead of TUI")
 )
 
+// parsedPaths holds the positional paths parseArgs collected. flag.Args() only
+// holds what followed the last flag, so it cannot be read after
+// interspersed parsing.
+var parsedPaths []string
+
+// scanPaths returns the positional paths parseArgs collected.
+func scanPaths() []string {
+	return parsedPaths
+}
+
 // usageText is the help every other Mole subcommand prints by hand. The Go flag
 // package would otherwise render "Usage of /usr/local/bin/analyze-go:", naming a
 // bundled binary the user never typed, so the text is written out here instead.
@@ -51,7 +61,7 @@ func parseArgs(args []string, stdout, stderr io.Writer) (int, bool) {
 	flag.CommandLine.SetOutput(io.Discard)
 	flag.CommandLine.Usage = func() {}
 
-	err := flag.CommandLine.Parse(args)
+	paths, err := parseInterspersed(flag.CommandLine, args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
 		_, _ = fmt.Fprint(stdout, usageText)
@@ -61,7 +71,35 @@ func parseArgs(args []string, stdout, stderr io.Writer) (int, bool) {
 		_, _ = fmt.Fprintln(stderr, "Use 'mo analyze --help' for usage information")
 		return 1, false
 	}
+	parsedPaths = paths
 	return 0, true
+}
+
+// parseInterspersed accepts flags on either side of a path, so
+// `mo analyze ~/Downloads --json` means the same as `mo analyze --json
+// ~/Downloads`. The flag package stops at the first positional; this parses,
+// takes that positional, and parses the rest again. A literal -- still ends
+// flags, so a path that starts with '-' is passed after it. Every flag here is
+// boolean, so an argument just before the stop point equal to -- can only be
+// the terminator; a flag that takes a value would need a stricter check.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var paths []string
+	rest := args
+	for {
+		if err := fs.Parse(rest); err != nil {
+			return nil, err
+		}
+		remaining := fs.Args()
+		consumed := len(rest) - len(remaining)
+		if consumed > 0 && rest[consumed-1] == "--" {
+			return append(paths, remaining...), nil
+		}
+		if len(remaining) == 0 {
+			return paths, nil
+		}
+		paths = append(paths, remaining[0])
+		rest = remaining[1:]
+	}
 }
 
 func main() {
@@ -69,7 +107,7 @@ func main() {
 		os.Exit(code)
 	}
 
-	targets, isOverview, err := resolveScanTargets(os.Getenv("MO_ANALYZE_PATH"), flag.Args(), *jsonMode)
+	targets, isOverview, err := resolveScanTargets(os.Getenv("MO_ANALYZE_PATH"), scanPaths(), *jsonMode)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

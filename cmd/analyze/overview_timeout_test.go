@@ -17,8 +17,9 @@ import (
 
 const slowDuKB = 2048
 
-// useSlowDu installs a du that answers after 0.4 s and shortens the per-folder
-// limit below that, the shape of #1956 without a 30-second test.
+// useSlowDu installs a du that answers after 0.4 s and sets duTimeout (the
+// --json overview limit) and overviewDuTimeout around that, the shape of #1956
+// without a 30-second test.
 func useSlowDu(t *testing.T, folderLimit, overviewLimit time.Duration) string {
 	t.Helper()
 	stub := filepath.Join(t.TempDir(), "du")
@@ -41,17 +42,14 @@ func useSlowDu(t *testing.T, folderLimit, overviewLimit time.Duration) string {
 	return target
 }
 
-// An overview row outlasts the per-folder limit, a folder listing keeps it (#1956).
+// An overview row outlasts the shorter duTimeout (#1956); only --json keeps
+// that limit (TestJSONOverviewKeepsThePerFolderDuTimeout).
 func TestOverviewMeasurementOutlastsThePerFolderDuTimeout(t *testing.T) {
 	target := useSlowDu(t, 100*time.Millisecond, 10*time.Second)
 
 	size, err := measureOverviewSize(context.Background(), target)
 	if err != nil || size != slowDuKB*1024 {
 		t.Fatalf("overview measurement = %d, %v; want %d", size, err, slowDuKB*1024)
-	}
-
-	if _, err := getDirectorySizeFromDu(context.Background(), target); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("folder du err = %v; want the per-folder deadline", err)
 	}
 }
 

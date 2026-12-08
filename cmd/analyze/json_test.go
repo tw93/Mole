@@ -328,3 +328,79 @@ func TestWriteJSONResultsSinglePathPrettyAndMultiPathJSONL(t *testing.T) {
 		}
 	}
 }
+
+// A multi-path JSONL run used to stop at the first path that failed, so
+// `--json A missing B` printed one line and never scanned B. Every target now
+// gets one line, a failed one carries its path and error, and the run still
+// reports failure at the end.
+func TestWriteJSONResultsMultiPathKeepsScanningAfterAFailedTarget(t *testing.T) {
+	first := t.TempDir()
+	third := t.TempDir()
+	missing := filepath.Join(t.TempDir(), "missing")
+	if err := os.WriteFile(filepath.Join(first, "a.txt"), []byte("alpha"), 0o644); err != nil {
+		t.Fatalf("write a.txt: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(third, "c.txt"), []byte("gamma"), 0o644); err != nil {
+		t.Fatalf("write c.txt: %v", err)
+	}
+
+	var buf bytes.Buffer
+	err := writeJSONResults(&buf, []string{first, missing, third}, false)
+	if err == nil {
+		t.Fatal("writeJSONResults returned nil, want an error so the run exits nonzero")
+	}
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 JSONL lines, got %d:\n%s", len(lines), buf.String())
+	}
+
+	wantPaths := map[int]string{0: first, 2: third}
+	for i, want := range wantPaths {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(lines[i]), &rec); err != nil {
+			t.Fatalf("line %d invalid JSON: %v\nline=%s", i, err, lines[i])
+		}
+		if _, hasErr := rec["error"]; hasErr {
+			t.Errorf("line %d is a successful scan but carries an error: %s", i, lines[i])
+		}
+		if rec["scan_status"] != "complete" {
+			t.Errorf("line %d scan_status = %v, want complete", i, rec["scan_status"])
+		}
+		if rec["path"] != want {
+			t.Errorf("line %d path = %v, want %s", i, rec["path"], want)
+		}
+	}
+
+	var failed map[string]any
+	if err := json.Unmarshal([]byte(lines[1]), &failed); err != nil {
+		t.Fatalf("error line invalid JSON: %v\nline=%s", err, lines[1])
+	}
+	if len(failed) != 2 {
+		t.Errorf("error record = %s, want exactly path and error", lines[1])
+	}
+	if failed["path"] != missing {
+		t.Errorf("error record path = %v, want %s", failed["path"], missing)
+	}
+	if msg, _ := failed["error"].(string); msg == "" {
+		t.Errorf("error record has no error string: %s", lines[1])
+	}
+}
+
+// A single target keeps today's contract: nothing on stdout, the error goes
+// back to runJSONMode for stderr and exit 1.
+func TestWriteJSONResultsSinglePathFailureWritesNothing(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+
+	var buf bytes.Buffer
+	err := writeJSONResults(&buf, []string{missing}, false)
+	if err == nil {
+		t.Fatal("writeJSONResults returned nil for a missing single path")
+	}
+	if !strings.HasPrefix(err.Error(), "failed to scan directory: ") {
+		t.Errorf("error = %q, want the failed to scan directory prefix", err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("stdout = %q, want empty for a failed single target", buf.String())
+	}
+}

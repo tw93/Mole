@@ -93,5 +93,6 @@ func scanPathConcurrent(ctx context.Context, root string, filesScanned, dirsScan
 }
 
 func calculateDirSizeFast(ctx context.Context, root string, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value) (int64, error) {
-	return calculateDirSizeFastWithLimiter(ctx, root, newScanLimiter(0), filesScanned, dirsScanned, bytesScanned, currentPath)
+	folded, err := calculateDirSizeFastResultWithLimiter(ctx, root, newScanLimiter(0), filesScanned, dirsScanned, bytesScanned, currentPath)
+	return folded.size, err
 }

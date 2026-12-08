@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"flag"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -98,11 +99,65 @@ func TestParseArgsAcceptsKnownFlagsAndPath(t *testing.T) {
 	if !*jsonMode {
 		t.Error("--json did not set jsonMode")
 	}
-	if got := flag.Args(); len(got) != 1 || got[0] != "/Volumes" {
+	if got := scanPaths(); len(got) != 1 || got[0] != "/Volumes" {
 		t.Errorf("positional args = %v, want [/Volumes]", got)
 	}
 	if stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Errorf("a valid invocation printed stdout=%q stderr=%q, want both empty", stdout.String(), stderr.String())
+	}
+}
+
+// The router fast-dispatches `mo analyze ~/Downloads --json` because it sees
+// --json, but the flag package stopped at the first positional, so the flag
+// became a second path and the run was refused as multi-path without --json.
+// Flags now work on either side of a path, and a literal -- still ends flags.
+func TestParseArgsAcceptsFlagsAfterPaths(t *testing.T) {
+	cases := []struct {
+		name      string
+		args      []string
+		wantJSON  bool
+		wantPaths []string
+	}{
+		{"flag before path", []string{"--json", "/Volumes"}, true, []string{"/Volumes"}},
+		{"flag after path", []string{"/Volumes", "--json"}, true, []string{"/Volumes"}},
+		{"flag between paths", []string{"/a", "-json", "/b"}, true, []string{"/a", "/b"}},
+		{"double dash keeps a dash path", []string{"--json", "--", "-weird"}, true, []string{"-weird"}},
+		{"flags after double dash are paths", []string{"/a", "--", "--json", "-weird"}, false, []string{"/a", "--json", "-weird"}},
+		{"single dash is a path", []string{"-", "--json"}, true, []string{"-"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resetFlags(t)
+			*jsonMode = false
+			var stdout, stderr bytes.Buffer
+
+			code, keepGoing := parseArgs(tc.args, &stdout, &stderr)
+
+			if !keepGoing || code != 0 {
+				t.Fatalf("parseArgs(%q) = (%d, %v), stderr=%q, want (0, true)", tc.args, code, keepGoing, stderr.String())
+			}
+			if *jsonMode != tc.wantJSON {
+				t.Errorf("jsonMode = %v, want %v", *jsonMode, tc.wantJSON)
+			}
+			if got := scanPaths(); !slices.Equal(got, tc.wantPaths) {
+				t.Errorf("paths = %q, want %q", got, tc.wantPaths)
+			}
+		})
+	}
+}
+
+// A path that starts with '-' still needs --: without it, it is an unknown flag.
+func TestParseArgsDashPathWithoutDoubleDashIsAFlag(t *testing.T) {
+	resetFlags(t)
+	var stdout, stderr bytes.Buffer
+
+	code, keepGoing := parseArgs([]string{"/a", "-weird"}, &stdout, &stderr)
+
+	if keepGoing || code != 1 {
+		t.Fatalf("parseArgs = (%d, %v), want (1, false)", code, keepGoing)
+	}
+	if !strings.Contains(stderr.String(), "not defined") {
+		t.Errorf("stderr = %q, want it to name the unknown flag", stderr.String())
 	}
 }
 

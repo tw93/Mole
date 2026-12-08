@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -42,26 +43,51 @@ type jsonFileEntry struct {
 	Size int64  `json:"size"`
 }
 
+// jsonErrorOutput is the JSONL line for a target that could not be scanned in
+// a multi-path run, so one bad path does not hide the paths after it.
+type jsonErrorOutput struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+// errJSONTargetsFailed reports that a multi-path run already wrote an error
+// line for each failed target; runJSONMode exits 1 without repeating them.
+var errJSONTargetsFailed = errors.New("one or more paths failed to scan")
+
 func runJSONMode(targets []string, isOverview bool) {
 	if err := writeJSONResults(os.Stdout, targets, isOverview); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		if !errors.Is(err, errJSONTargetsFailed) {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		os.Exit(1)
 	}
 }
 
 func writeJSONResults(w io.Writer, targets []string, isOverview bool) error {
 	encoder := json.NewEncoder(w)
-	if len(targets) <= 1 {
+	multi := len(targets) > 1
+	if !multi {
 		encoder.SetIndent("", "  ")
 	}
+	failed := false
 	for _, target := range targets {
+		var record any
 		result, err := performScanForJSONE(target, isOverview)
-		if err != nil {
+		switch {
+		case err == nil:
+			record = result
+		case multi:
+			failed = true
+			record = jsonErrorOutput{Path: target, Error: err.Error()}
+		default:
 			return fmt.Errorf("failed to scan directory: %w", err)
 		}
-		if err := encoder.Encode(result); err != nil {
+		if err := encoder.Encode(record); err != nil {
 			return fmt.Errorf("failed to encode JSON: %w", err)
 		}
+	}
+	if failed {
+		return errJSONTargetsFailed
 	}
 	return nil
 }
