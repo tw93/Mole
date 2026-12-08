@@ -6799,3 +6799,49 @@ state=0; rustup_process_state || state=$?
 SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "clean_pnpm_stores resolves store path directly without a separate --version fork" {
+    local test_home="$HOME/pnpm-direct-home"
+    rm -rf "$test_home"
+    mkdir -p "$test_home/bin" "$test_home/store"
+    cat > "$test_home/bin/pnpm" <<'SCRIPT'
+#!/bin/bash
+printf '%s\n' "$*" >> "$HOME/pnpm.log"
+if [[ "${1:-} ${2:-}" == "store path" ]]; then
+    if [[ -n "${PNPM_TEST_RC:-}" ]]; then
+        exit "$PNPM_TEST_RC"
+    fi
+    printf '%s\n' "$HOME/store"
+    exit 0
+fi
+exit 0
+SCRIPT
+    chmod +x "$test_home/bin/pnpm"
+
+    run env HOME="$test_home" PATH="$test_home/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+pnpm_process_blocks_prune() { return 1; }
+list_installed_pnpm_binaries() { printf '%s\n' "$HOME/bin/pnpm"; }
+is_safe_pnpm_store_path() { [[ "$1" == "$HOME/store" ]]; }
+clean_tool_cache() { printf 'CLEANED=%s|%s\n' "$1" "$2"; }
+
+clean_pnpm_stores
+echo "---"
+PNPM_TEST_RC=1 clean_pnpm_stores
+echo "---"
+sig_rc=0
+PNPM_TEST_RC=130 clean_pnpm_stores || sig_rc=$?
+printf 'SIG_RC=%d\n' "$sig_rc"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local log_calls=""
+    log_calls=$(cat "$test_home/pnpm.log")
+    [[ "$log_calls" != *"--version"* ]] || { echo "$log_calls"; return 1; }
+    [[ "$output" == *"CLEANED=pnpm cache|$test_home/store"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"SIG_RC=130"* ]] || { echo "$output"; return 1; }
+}
