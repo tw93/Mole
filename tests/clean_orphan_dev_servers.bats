@@ -301,3 +301,223 @@ EOF
         [[ "$output" != *"LATER_STEP_RAN"* ]] || { echo "$probe: $output"; return 1; }
     done
 }
+
+@test "_orphan_dev_server_unescape_lsof_path decodes hex, escapes, and preserves trailing newlines" {
+    run env LC_ALL=en_US.UTF-8 HOME="$HOME" PATH="/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+
+assert_decode() {
+    local raw="$1" want="$2"
+    _orphan_dev_server_unescape_lsof_path "$raw"
+    if [[ "$_ORPHAN_DEV_SERVER_UNESCAPE_REPLY" != "$want" ]]; then
+        printf 'MISMATCH raw=%q want=%q got=%q\n' "$raw" "$want" "$_ORPHAN_DEV_SERVER_UNESCAPE_REPLY" >&2
+        return 1
+    fi
+}
+
+assert_decode "/plain/ascii" "/plain/ascii"
+assert_decode '/Users/me/\xe9\xa1\xb9\xe7\x9b\xae-app' "/Users/me/项目-app"
+assert_decode '/Users/me/a\\b' '/Users/me/a\b'
+assert_decode '/Users/me/a\\nb' '/Users/me/a\nb'
+assert_decode '/Users/me/a\\x41' '/Users/me/a\x41'
+assert_decode '/Users/me/a\\\xe9\xa1\xb9' '/Users/me/a\项'
+assert_decode '/Users/me/a\nb' $'/Users/me/a\nb'
+assert_decode '/Users/me/trail\n' $'/Users/me/trail\n'
+assert_decode '/Users/me/trail\x0a' $'/Users/me/trail\n'
+assert_decode '/Users/me/a\rb\tc\bd\fe' $'/Users/me/a\rb\tc\bd\fe'
+assert_decode '/Users/me/bad\xZZ' '/Users/me/bad\xZZ'
+assert_decode '/Users/me/trail\' '/Users/me/trail\'
+[[ "${LC_ALL:-}" == "en_US.UTF-8" ]] || { echo "LC_ALL mutated: ${LC_ALL:-}"; exit 1; }
+echo "UNESCAPE_OK"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"UNESCAPE_OK"* ]]
+}
+
+@test "clean_dev_orphan_servers handles lsof-escaped CJK, backslash, newline, and pipe paths" {
+    # Place fake HOME inside BATS_TEST_TMPDIR (never under .claude/worktrees) so
+    # live ordinary project directories match "$HOME"/* cleanly, while a sibling
+    # outside fake HOME lives under /private/var/folders or /private/tmp.
+    local root test_home live_cjk live_bs live_nl temp_pipe
+    root=$(cd "$BATS_TEST_TMPDIR" && pwd -P)
+    test_home="$root/home"
+    live_cjk="$test_home/项目-app"
+    live_bs="$test_home/live\\dir"
+    live_nl="$test_home/live"$'\n'"dir"
+    temp_pipe="$root/pipe-temp/dir|bad"
+    mkdir -p "$live_cjk" "$live_bs" "$live_nl" "$temp_pipe"
+
+    local cjk_inode bs_inode nl_inode pipe_inode
+    cjk_inode=$(/usr/bin/stat -f %i "$live_cjk")
+    bs_inode=$(/usr/bin/stat -f %i "$live_bs")
+    nl_inode=$(/usr/bin/stat -f %i "$live_nl")
+    pipe_inode=$(/usr/bin/stat -f %i "$temp_pipe")
+
+    cat > "$test_home/ps.txt" << 'ROWS'
+  801     1 UID 02-00:00:00  102400 Wed Dec  2 09:00:00 2026 node /x/node_modules/.bin/vite --port 5173
+  802     1 UID 01-00:00:00   20480 Thu Dec  3 08:00:00 2026 /usr/bin/python3 -m http.server 8001
+  803     1 UID    04:00:00   40960 Fri Dec  4 06:00:00 2026 node /x/node_modules/.bin/vite --port 5174
+  804     1 UID 02-00:00:00  102400 Wed Dec  2 09:00:00 2026 node /x/node_modules/.bin/vite --port 5175
+  805     1 UID    02:00:00   30720 Fri Dec  4 08:00:00 2026 /usr/bin/python3 -m http.server 8002
+  806     1 UID 02-00:00:00  102400 Wed Dec  2 09:00:00 2026 node /x/node_modules/.bin/vite --port 5176
+  807     1 UID    05:00:00   10240 Fri Dec  4 05:00:00 2026 /usr/bin/python3 -m http.server 8003
+ROWS
+
+    cat > "$test_home/lsof.txt" << LSOF
+p801
+fcwd
+i$cjk_inode
+n$test_home/\xe9\xa1\xb9\xe7\x9b\xae-app
+p802
+fcwd
+i99
+n$test_home/\xe5\xb7\xb2\xe5\x88\xa0-app
+p803
+fcwd
+i$pipe_inode
+n$temp_pipe
+p804
+fcwd
+i$bs_inode
+n$test_home/live\\\\dir
+p805
+fcwd
+i101
+n$test_home/gone\\\\name
+p806
+fcwd
+i$nl_inode
+n$test_home/live\\ndir
+p807
+fcwd
+i102
+n$test_home/gone\\nline2
+LSOF
+
+    run env HOME="$test_home" PATH="/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
+        DRY_RUN=true /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+run_with_timeout() { shift; "$@"; }
+ps() {
+    local uid
+    uid=$(id -u)
+    sed "s/ UID / $uid /" "$HOME/ps.txt"
+}
+lsof() {
+    cat "$HOME/lsof.txt"
+    return 0
+}
+is_ansi_supported() { return 1; }
+note_activity() { :; }
+clean_dev_orphan_servers
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    # Live servers in decoded CJK (801), literal-backslash (804), and newline (806) dirs stay unreported.
+    local kept
+    for kept in 801 804 806; do
+        [[ "$output" != *"pid $kept "* ]] || { echo "$output"; return 1; }
+    done
+    # Deleted CJK directory (802) reports decoded UTF-8 path.
+    [[ "$output" == *"Orphaned http.server"*"21.0MB"*"pid 802 · 1d · folder deleted"*"~/已删-app"* ]] || { echo "$output"; return 1; }
+    # Pipe path in temp dir (803) keeps columns intact with accurate MB/pid and no unbound variable.
+    [[ "$output" == *"Orphaned vite"*"41.9MB"*"pid 803 · 4h · temp folder"*"$temp_pipe"* ]] || { echo "$output"; return 1; }
+    # Deleted literal-backslash path (805) renders literal ~/gone\name without echo -e expanding \n.
+    [[ "$output" == *"Orphaned http.server"*"31.5MB"*"pid 805 · 2h · folder deleted"*"~/gone\\name"* ]] || { echo "$output"; return 1; }
+    # Deleted newline path (807) renders cleanly on a single review row.
+    [[ "$output" == *"Orphaned http.server"*"10.5MB"*"pid 807 · 5h · folder deleted"*"~/gone line2"* ]] || { echo "$output"; return 1; }
+    [ "${#lines[@]}" -eq 4 ] || { echo "$output"; return 1; }
+}
+
+@test "clean_dev_orphan_servers treats ambiguous lsof caret escapes as unknown rather than folder deleted" {
+    local root test_home live_esc sibling_caret live_esc_only live_fs_n temp_caret
+    root=$(cd "$BATS_TEST_TMPDIR" && pwd -P)
+    test_home="$root/home"
+    live_esc="$test_home/app"$'\x1b'"live"
+    sibling_caret="$test_home/app^[live"
+    live_esc_only="$test_home/solo"$'\x1b'"dir"
+    live_fs_n="$test_home/ctrl"$'\x1c'"ndir"
+    temp_caret="$root/caret-temp/app^[live"
+    mkdir -p "$live_esc" "$sibling_caret" "$live_esc_only" "$live_fs_n" "$temp_caret"
+
+    local esc_inode solo_inode fs_inode temp_caret_inode
+    esc_inode=$(/usr/bin/stat -f %i "$live_esc")
+    solo_inode=$(/usr/bin/stat -f %i "$live_esc_only")
+    fs_inode=$(/usr/bin/stat -f %i "$live_fs_n")
+    temp_caret_inode=$(/usr/bin/stat -f %i "$temp_caret")
+
+    cat > "$test_home/ps.txt" << 'ROWS'
+  811     1 UID 02-00:00:00  102400 Wed Dec  2 09:00:00 2026 node /x/node_modules/.bin/vite --port 5181
+  812     1 UID 02-00:00:00  102400 Wed Dec  2 09:00:00 2026 node /x/node_modules/.bin/vite --port 5182
+  813     1 UID 02-00:00:00  102400 Wed Dec  2 09:00:00 2026 node /x/node_modules/.bin/vite --port 5183
+  814     1 UID    02:00:00   20480 Fri Dec  4 08:00:00 2026 /usr/bin/python3 -m http.server 8014
+  815     1 UID    03:00:00   20480 Fri Dec  4 07:00:00 2026 node /x/node_modules/.bin/vite --port 5185
+  816     1 UID    04:00:00   20480 Fri Dec  4 06:00:00 2026 node /x/node_modules/.bin/vite --port 5186
+ROWS
+
+    # 811: live dir with ESC beside sibling literal ^[ dir (stat returns sibling inode -> mismatch).
+    # 812: live dir with ESC and no literal ^[ sibling (stat returns ENOENT).
+    # 813: live dir with FS (0x1c) + n rendered by lsof as ^\n (raw_cwd has ^\ before unescaping).
+    # 814: genuinely deleted dir with non-caret ^1 still reports folder deleted.
+    # 815: caret-ambiguous temp dir without an inode record stays unknown (never reported as temp folder).
+    # 816: caret-ambiguous temp dir WITH a confirmed matching inode still reports temp folder.
+    cat > "$test_home/lsof.txt" << LSOF
+p811
+fcwd
+i$esc_inode
+n$test_home/app^[live
+p812
+fcwd
+i$solo_inode
+n$test_home/solo^[dir
+p813
+fcwd
+i$fs_inode
+n$test_home/ctrl^\\ndir
+p814
+fcwd
+i999
+n$test_home/gone^1
+p815
+fcwd
+n$temp_caret
+p816
+fcwd
+i$temp_caret_inode
+n$temp_caret
+LSOF
+
+    run env HOME="$test_home" PATH="/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
+        DRY_RUN=true /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+run_with_timeout() { shift; "$@"; }
+ps() {
+    local uid
+    uid=$(id -u)
+    sed "s/ UID / $uid /" "$HOME/ps.txt"
+}
+lsof() {
+    cat "$HOME/lsof.txt"
+    return 0
+}
+is_ansi_supported() { return 1; }
+note_activity() { :; }
+clean_dev_orphan_servers
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local kept
+    for kept in 811 812 813 815; do
+        [[ "$output" != *"pid $kept "* ]] || { echo "$output"; return 1; }
+    done
+    [[ "$output" == *"Orphaned http.server"*"21.0MB"*"pid 814 · 2h · folder deleted"*"~/gone^1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"Orphaned vite"*"21.0MB"*"pid 816 · 4h · temp folder"*"$temp_caret"* ]] || { echo "$output"; return 1; }
+    [ "${#lines[@]}" -eq 2 ] || { echo "$output"; return 1; }
+}

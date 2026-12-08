@@ -4915,15 +4915,102 @@ _orphan_dev_server_cwds() {
         /^n\// && pid != "" { print pid "|" inode "|" substr($0, 2) }'
 }
 
+# Decode LC_ALL=C lsof -F n escape sequences (\xHH, \\, \n, \r, \t, \b, \f) into
+# _ORPHAN_DEV_SERVER_UNESCAPE_REPLY in pure Bash without forks or newline stripping.
+_ORPHAN_DEV_SERVER_UNESCAPE_REPLY=""
+_orphan_dev_server_unescape_lsof_path() {
+    local raw="$1"
+    _ORPHAN_DEV_SERVER_UNESCAPE_REPLY="$raw"
+    [[ "$raw" == *\\* ]] || return 0
+
+    local LC_ALL=C
+    local out="" rest="$raw" prefix="" next="" hex="" byte=""
+    while [[ "$rest" == *\\* ]]; do
+        prefix="${rest%%\\*}"
+        out+="$prefix"
+        rest="${rest#*\\}"
+        if [[ -z "$rest" ]]; then
+            out+="\\"
+            break
+        fi
+        next="${rest:0:1}"
+        case "$next" in
+            \\)
+                out+="\\"
+                rest="${rest:1}"
+                ;;
+            n)
+                out+=$'\n'
+                rest="${rest:1}"
+                ;;
+            r)
+                out+=$'\r'
+                rest="${rest:1}"
+                ;;
+            t)
+                out+=$'\t'
+                rest="${rest:1}"
+                ;;
+            b)
+                out+=$'\b'
+                rest="${rest:1}"
+                ;;
+            f)
+                out+=$'\f'
+                rest="${rest:1}"
+                ;;
+            x)
+                hex="${rest:1:2}"
+                if [[ ${#hex} -eq 2 && "$hex" == [0-9A-Fa-f][0-9A-Fa-f] && "$hex" != "00" ]]; then
+                    printf -v byte '%b' "\\x$hex"
+                    out+="$byte"
+                    rest="${rest:3}"
+                else
+                    out+='\x'
+                    rest="${rest:1}"
+                fi
+                ;;
+            *)
+                out+="\\${next}"
+                rest="${rest:1}"
+                ;;
+        esac
+    done
+    out+="$rest"
+    _ORPHAN_DEV_SERVER_UNESCAPE_REPLY="$out"
+}
+
+# macOS lsof renders ASCII control bytes (0x01-0x1f, other than \b/\f/\n/\r/\t)
+# in caret notation (^A..^_, including ^[ for ESC and ^\ for FS), colliding with
+# literal ^X names so a missing or mismatched inode cannot prove deletion.
+_orphan_dev_server_has_caret_escape() {
+    local LC_ALL=C
+    local rest="$1" next=""
+    [[ "$rest" == *^* ]] || return 1
+    while [[ "$rest" == *^* ]]; do
+        rest="${rest#*^}"
+        [[ -n "$rest" ]] || return 1
+        next="${rest:0:1}"
+        case "$next" in
+            [A-Z] | '@' | '[' | "\\" | ']' | '^' | '_' | '?') return 0 ;;
+        esac
+    done
+    return 1
+}
+
 # Prints why a cwd counts as abandoned and returns 0; returns 1 when it does
 # not or the answer is unknown, and a signal status unchanged.
 # Uses a bounded stat under LC_ALL=C rather than `[[ ! -d ]]` so TCC/EPERM
 # errors and a hung network mount stay unknown instead of reading as deleted.
 _orphan_dev_server_cwd_reason() {
-    local cwd="$1" inode="$2" command="$3"
+    local cwd="$1" inode="$2" command="$3" raw_cwd="${4:-$1}"
     [[ "$cwd" == /* ]] || return 1
 
-    local stat_out="" stat_rc=0 deleted=false
+    local stat_out="" stat_rc=0 deleted=false caret_ambiguous=false
+    if _orphan_dev_server_has_caret_escape "$cwd" ||
+        _orphan_dev_server_has_caret_escape "$raw_cwd"; then
+        caret_ambiguous=true
+    fi
     stat_out=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
         "$STAT_BSD" -f %i "$cwd" 2>&1) || stat_rc=$?
     if mole_rc_signal "$stat_rc"; then
@@ -4939,8 +5026,14 @@ _orphan_dev_server_cwd_reason() {
     if [[ "$deleted" == "true" ]]; then
         # An unmounted or remounted share looks the same as a deleted folder.
         [[ "$cwd" == /Volumes/* ]] && return 1
+        [[ "$caret_ambiguous" == "true" ]] && return 1
         echo "folder deleted"
         return 0
+    fi
+    if [[ "$caret_ambiguous" == "true" ]]; then
+        # A caret-notation path collides with literal ^X siblings; require a
+        # confirmed matching inode before trusting the path for any classification.
+        [[ -n "$inode" && "$stat_out" =~ ^[0-9]+$ && "$inode" == "$stat_out" ]] || return 1
     fi
     case "$cwd/" in
         "$HOME"/.t3/worktrees/* | "$HOME"/.codex/worktrees/* | */.claude/worktrees/*)
@@ -5003,7 +5096,7 @@ clean_dev_orphan_servers() {
     [[ -n "$parsed_cwds" ]] || return 0
 
     local -a review_rows=()
-    local rest pid rss_kb etime label command cwd_row cwd inode reason reason_rc age
+    local rest pid rss_kb etime label command cwd_row raw_cwd cwd inode reason reason_rc age
     for record in "${records[@]}"; do
         pid="${record%%|*}"
         rest="${record#*|}"
@@ -5020,10 +5113,12 @@ clean_dev_orphan_servers() {
         done <<< "$parsed_cwds"
         [[ -n "$cwd_row" ]] || continue
         inode="${cwd_row#*|}"
-        cwd="${inode#*|}"
+        raw_cwd="${inode#*|}"
         inode="${inode%%|*}"
+        _orphan_dev_server_unescape_lsof_path "$raw_cwd"
+        cwd="$_ORPHAN_DEV_SERVER_UNESCAPE_REPLY"
         reason_rc=0
-        reason=$(_orphan_dev_server_cwd_reason "$cwd" "$inode" "$command") || reason_rc=$?
+        reason=$(_orphan_dev_server_cwd_reason "$cwd" "$inode" "$command" "$raw_cwd") || reason_rc=$?
         if mole_rc_signal "$reason_rc"; then
             return "$reason_rc"
         fi
@@ -5035,24 +5130,28 @@ clean_dev_orphan_servers() {
         else
             age="$((10#${etime%%:*}))h"
         fi
-        review_rows+=("${label}|${cwd}|${rss_kb}|${pid}|${age}|${reason}")
+        review_rows+=("${label}|${rss_kb}|${pid}|${age}|${reason}|${cwd}")
     done
 
     [[ ${#review_rows[@]} -gt 0 ]] || return 0
     stop_section_spinner 2> /dev/null || true
-    local row
+    local row display_cwd
     for row in "${review_rows[@]}"; do
         label="${row%%|*}"
         rest="${row#*|}"
-        cwd="${rest%%|*}"
-        rest="${rest#*|}"
         rss_kb="${rest%%|*}"
         rest="${rest#*|}"
         pid="${rest%%|*}"
         rest="${rest#*|}"
         age="${rest%%|*}"
-        reason="${rest#*|}"
-        mole_review_row "Orphaned ${label}" "$cwd" \
+        rest="${rest#*|}"
+        reason="${rest%%|*}"
+        cwd="${rest#*|}"
+        display_cwd="$cwd"
+        if ! is_ansi_supported 2> /dev/null; then
+            mole_terminal_safe_text_into display_cwd "$display_cwd"
+        fi
+        mole_review_row "Orphaned ${label}" "$display_cwd" \
             "$(bytes_to_human "$((rss_kb * 1024))")" \
             "pid ${pid} · ${age} · ${reason}"
     done
