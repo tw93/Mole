@@ -604,8 +604,6 @@ create_inline_spinner_control_dir() {
     MOLE_TEMP_DIRS+=("$INLINE_SPINNER_CONTROL_DIR")
 }
 
-_MOLE_SPINNER_COLS=""
-_MOLE_SPINNER_COLS_SECOND=""
 _INLINE_SPINNER_LAST_MSG=""
 
 # Keep spinner message on one line and avoid wrapping/noisy output on narrow terminals.
@@ -617,15 +615,11 @@ format_spinner_message() {
     local cols=80
     if [[ -n "${COLUMNS:-}" && "$COLUMNS" =~ ^[0-9]+$ && "$COLUMNS" -gt 0 ]]; then
         cols="$COLUMNS"
-    elif [[ -n "$_MOLE_SPINNER_COLS" && "$_MOLE_SPINNER_COLS_SECOND" =~ ^[0-9]+$ && $((SECONDS - _MOLE_SPINNER_COLS_SECOND)) -lt 2 ]]; then
-        cols="$_MOLE_SPINNER_COLS"
     else
         if command -v tput > /dev/null 2>&1; then
             cols=$(tput cols 2> /dev/null || echo "80")
         fi
         [[ "$cols" =~ ^[0-9]+$ && "$cols" -gt 0 ]] || cols=80
-        _MOLE_SPINNER_COLS="$cols"
-        _MOLE_SPINNER_COLS_SECOND="$SECONDS"
     fi
     [[ "$cols" =~ ^[0-9]+$ ]] || cols=80
 
