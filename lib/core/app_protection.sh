@@ -304,6 +304,25 @@ is_endpoint_security_cache_path() {
     return 1
 }
 
+# Licence and activation state that Native Instruments, Avid and PACE (iLok)
+# keep in their per-user Darwin cache containers. Shared by should_protect_path()
+# and validate_path_for_deletion(), whose /private allowlist returns before the
+# general protection check and would otherwise let these through.
+is_licence_darwin_cache_path() {
+    # Fast reject before lowercasing: this runs for every protection check.
+    [[ "$1" == /[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/* ]] || return 1
+    local lower_path=""
+    mole_ascii_lowercase lower_path "$1"
+    case "$lower_path" in
+        /private/var/folders/*/c/com.native-instruments* | \
+            /private/var/folders/*/c/com.avid.mediacomposer* | \
+            /private/var/folders/*/c/com.paceap.eden.iloklicensemanager*)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
 is_orbstack_runtime_path() {
     local path="$1"
     local restore_nocasematch=false
@@ -634,6 +653,11 @@ should_protect_path() {
         return 0
     fi
 
+    # 4c. Licence caches under var/folders, same predicate as the deletion funnel.
+    if is_licence_darwin_cache_path "$norm_path"; then
+        return 0
+    fi
+
     # 5. Protect critical preference files and user data
     case "$lower_path" in
         */library/preferences/com.apple.dock.plist | */library/preferences/com.apple.finder.plist)
@@ -730,11 +754,6 @@ should_protect_path() {
             */library/preferences/com.fabfilter.*.[0-9].plist | \
             */library/preferences/com.fabfilter.*.[0-9][0-9].plist | \
             */library/preferences/com.paceap.*.plist)
-            return 0
-            ;;
-        /private/var/folders/*/c/com.native-instruments* | \
-            /private/var/folders/*/c/com.avid.mediacomposer* | \
-            /private/var/folders/*/c/com.paceap.eden.iloklicensemanager*)
             return 0
             ;;
         # Playwright MCP keeps persistent browser profiles here, with sign-ins;

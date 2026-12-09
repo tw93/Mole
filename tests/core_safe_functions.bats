@@ -492,6 +492,25 @@ check_find_delete_cancellation() {
     [ "$status" -eq 0 ]
 }
 
+@test "validate_path_for_deletion keeps licence caches under var/folders that should_protect_path protects" {
+    # The /private allowlist used to return before should_protect_path, so the
+    # Native Instruments, Avid and iLok cache containers it protects were
+    # deletable in the /private/var/folders spelling the GPU cache sweep uses.
+    local path=""
+    for path in \
+        '/private/var/folders/aa/bb/C/com.native-instruments.NativeAccess/com.apple.metal' \
+        '/private/var/folders/aa/bb/C/com.avid.mediacomposer/com.apple.metalfe' \
+        '/private/var/folders/aa/bb/C/com.paceap.eden.iLokLicenseManager/com.apple.gpuarchiver' \
+        '/PRIVATE/VAR/FOLDERS/AA/BB/C/COM.NATIVE-INSTRUMENTS.NATIVEACCESS/com.apple.metal'; do
+        run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '$path'"
+        [ "$status" -eq 1 ] || return 1
+    done
+
+    # Other apps' Darwin cache shards stay deletable.
+    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '/private/var/folders/aa/bb/C/com.example.App/com.apple.metal'"
+    [ "$status" -eq 0 ]
+}
+
 @test "validate_path_for_deletion rejects the active powerlog database family" {
     local db="/private/var/db/powerlog/Library/PerfPowerTelemetry/BackgroundProcessing/CurrentBackgroundProcessingDB.BGSQL"
     local path=""
