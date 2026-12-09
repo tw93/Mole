@@ -76,11 +76,20 @@ MOLE_CLI_DEBUG=false
 
 mole_collect_cli_args() {
     local arg
+    local end_of_options=false
 
     MOLE_CLI_ARGS=()
     MOLE_CLI_DEBUG=false
     for arg in "$@"; do
+        if [[ "$end_of_options" == "true" ]]; then
+            MOLE_CLI_ARGS+=("$arg")
+            continue
+        fi
         case "$arg" in
+            --)
+                end_of_options=true
+                MOLE_CLI_ARGS+=("$arg")
+                ;;
             --debug)
                 MOLE_CLI_DEBUG=true
                 ;;
@@ -121,6 +130,9 @@ mole_dispatch_early() {
                 local arg
                 for arg in "${MOLE_CLI_ARGS[@]:1}"; do
                     case "$arg" in
+                        --)
+                            break
+                            ;;
                         --json | -json | --json=* | -json=* | --ndjson | --watch | -watch | --watch=* | -watch=* | --help | -h | --version | -V | --list | --list=*)
                             direct_exec=true
                             break

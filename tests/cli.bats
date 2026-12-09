@@ -1366,6 +1366,48 @@ EOF
 	[[ "$output" == "BIN=status PATH=/usr/sbin/custom:/sbin/custom:/usr/bin:/bin:/usr/sbin:/sbin ARGS=--json" ]] || { echo "$output"; return 1; }
 }
 
+@test "mole preserves --debug and flag names passed after --" {
+	local fake_root="$HOME/double-dash-root"
+	mkdir -p "$fake_root/bin" "$fake_root/lib/core"
+	cp "$PROJECT_ROOT/mole" "$fake_root/mole"
+	chmod +x "$fake_root/mole"
+	cat > "$fake_root/lib/core/common.sh" << 'EOF'
+echo "ERROR: common.sh should not be sourced for analyze" >&2
+exit 99
+EOF
+	cat > "$fake_root/bin/analyze-go" << 'EOF'
+#!/bin/bash
+printf 'DEBUG=%s ARGS=%s\n' "${MO_DEBUG:-0}" "$*"
+EOF
+	chmod +x "$fake_root/bin/analyze-go"
+
+	run env HOME="$HOME" "$fake_root/mole" analyze -- --debug ordinary
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == "DEBUG=0 ARGS=-- --debug ordinary" ]] || { echo "$output"; return 1; }
+
+	run env HOME="$HOME" "$fake_root/mole" analyze --json -- --debug ordinary
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == "DEBUG=0 ARGS=--json -- --debug ordinary" ]] || { echo "$output"; return 1; }
+
+	run env HOME="$HOME" "$fake_root/mole" analyze --debug -- --debug
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == "DEBUG=1 ARGS=-- --debug" ]] || { echo "$output"; return 1; }
+
+	run env HOME="$HOME" "$fake_root/mole" analyze -- --json
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == "DEBUG=0 ARGS=-- --json" ]] || { echo "$output"; return 1; }
+
+	cat > "$HOME/collect_args_check.sh" << 'EOF'
+#!/bin/bash
+source "$1"
+mole_collect_cli_args clean -- --debug
+printf '%s|%s\n' "$MOLE_CLI_DEBUG" "${MOLE_CLI_ARGS[*]}"
+EOF
+	run env HOME="$HOME" MOLE_TEST_MODE=1 MOLE_SKIP_MAIN=1 bash "$HOME/collect_args_check.sh" "$PROJECT_ROOT/mole"
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == "false|clean -- --debug" ]] || { echo "$output"; return 1; }
+}
+
 @test "mo analyze --json entries contain required fields" {
 	if [[ ! -x "${ANALYZE_BIN:-}" ]]; then
 		skip "analyze binary not available (go not installed?)"
