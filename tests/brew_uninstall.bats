@@ -1409,6 +1409,83 @@ BASH
     [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
 }
 
+@test "uninstall --list asks brew info once about a renamed cask two apps share" {
+    mkdir -p "$HOME/Applications/Alpha.app" "$HOME/Applications/Beta.app" "$HOME/Other/Beta.app"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'INNER'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+_mole_brew_caskroom_roots() { return 0; }
+brew() {
+    printf '%s\n' "$*" >> "$HOME/brew-calls"
+    local block_alpha block_beta
+    block_alpha=$(printf '==> alpha: 1.0\n%s\n' "$HOME/Applications/Alpha.app")
+    # Homebrew answers a renamed cask under its new token.
+    block_beta=$(printf '==> beta-new (Beta): 2.0\n%s\n' "$HOME/Applications/Beta.app")
+    case "$*" in
+        "list --cask") printf '%s\n' alpha beta ;;
+        "info --cask alpha") printf '%s\n' "$block_alpha" ;;
+        "info --cask beta") printf '%s\n' "$block_beta" ;;
+        "info --cask alpha beta") printf '%s\n\n%s\n' "$block_alpha" "$block_beta" ;;
+        *) return 1 ;;
+    esac
+}
+export -f brew
+scan_applications() { printf '%s\n' "$HOME/fake-apps"; }
+load_applications() {
+    apps_data=(
+        "0|$HOME/Applications/Alpha.app|Alpha|com.example.alpha|1KB|Today|1"
+        "0|$HOME/Applications/Beta.app|Beta|com.example.beta|1KB|Today|1"
+        "0|$HOME/Other/Beta.app|Beta|com.example.beta.copy|1KB|Today|1"
+    )
+    return 0
+}
+touch "$HOME/fake-apps"
+rc=0
+uninstall_list_apps || rc=$?
+printf 'rc=%s\n' "$rc"
+INNER
+
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"rc=0"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$(grep -cx 'info --cask beta' "$HOME/brew-calls")" -eq 1 ]] || { cat "$HOME/brew-calls"; return 1; }
+    [[ "$output" == *'"name": "Alpha", "bundle_id": "com.example.alpha", "source": "Homebrew", "uninstall_name": "alpha"'* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *'"bundle_id": "com.example.beta", "source": "Homebrew", "uninstall_name": "beta"'* ]] || { printf '%s\n' "$output"; return 1; }
+    # The reused answer names only the first copy, so the other stays a plain app.
+    [[ "$output" == *'"bundle_id": "com.example.beta.copy", "source": "App"'* ]] || { printf '%s\n' "$output"; return 1; }
+}
+
+@test "a failed or timed-out per-token brew info is asked again, not reused" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'BASH'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+_MOLE_BREW_BATCH_INFO_DIR="$HOME/info"
+mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR/ok" "$_MOLE_BREW_BATCH_INFO_DIR/timeout"
+_MOLE_BREW_BATCH_INFO_READY=1
+_mole_brew_probe() {
+    shift 3
+    printf '%s\n' "$1" >> "$HOME/calls"
+    case "$1" in
+        broken) return 1 ;;
+        slow) return 124 ;;
+        *) printf '==> %s: 1.0\n' "$1" ;;
+    esac
+}
+for token in broken broken slow slow fine fine; do
+    rc=0
+    _mole_brew_cask_info "$token" > /dev/null || rc=$?
+    printf '%s=%s\n' "$token" "$rc"
+done
+printf 'broken_calls=%s slow_calls=%s fine_calls=%s\n' \
+    "$(grep -cx broken "$HOME/calls")" "$(grep -cx slow "$HOME/calls")" "$(grep -cx fine "$HOME/calls")"
+[[ ! -e "$_MOLE_BREW_BATCH_INFO_DIR/ok/broken" && ! -e "$_MOLE_BREW_BATCH_INFO_DIR/ok/slow" ]] && echo "no_failed_entries"
+BASH
+
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"broken=1"* && "$output" == *"slow=124"* && "$output" == *"fine=0"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"broken_calls=2 slow_calls=2 fine_calls=1"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"no_failed_entries"* ]] || { printf '%s\n' "$output"; return 1; }
+}
+
 @test "brew_cask_token_app_names reads the app names an installed cask recorded" {
     local room="$HOME/token-caskroom"
     mkdir -p "$room/two-apps/.metadata" "$room/no-receipt" "$room/real-target/.metadata"
