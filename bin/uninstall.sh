@@ -2111,6 +2111,48 @@ match_apps_by_name() {
             done
         fi
 
+        # `mo uninstall --list` prints the cask token as uninstall_name for
+        # Homebrew apps, so a token that names no app must still find its app.
+        if [[ "$found" == "false" ]]; then
+            local -a cask_indices=() cask_apps=()
+            local cask_app cask_line cask_app_path cask_token cask_rc
+            while IFS= read -r cask_line; do
+                [[ -n "$cask_line" ]] && cask_apps+=("$cask_line")
+            done < <(brew_cask_token_app_names "$search_lower")
+            if [[ ${#cask_apps[@]} -gt 0 ]]; then
+                idx=0
+                for app_data in "${apps_data[@]}"; do
+                    IFS='|' read -r _ cask_app_path _ <<< "$app_data"
+                    for cask_app in "${cask_apps[@]}"; do
+                        [[ "${cask_app_path##*/}" == "$cask_app" ]] || continue
+                        cask_rc=0
+                        cask_token=$(get_brew_cask_name "$cask_app_path" 2> /dev/null) || cask_rc=$?
+                        [[ $cask_rc -ge 128 ]] && return "$cask_rc"
+                        [[ $cask_rc -eq 0 && "$cask_token" == "$search_lower" ]] && cask_indices+=("$idx")
+                        break
+                    done
+                    idx=$((idx + 1))
+                done
+            fi
+            if [[ ${#cask_indices[@]} -gt 1 ]]; then
+                uninstall_warn_ambiguous_name "$search_term" "${cask_indices[@]}"
+                found=true
+            elif [[ ${#cask_indices[@]} -eq 1 ]]; then
+                idx="${cask_indices[0]}"
+                local already=false
+                local mi
+                for mi in "${matched_indices[@]+"${matched_indices[@]}"}"; do
+                    [[ -z "$mi" ]] && continue
+                    [[ "$mi" == "$idx" ]] && already=true && break
+                done
+                if [[ "$already" == "false" ]]; then
+                    selected_apps+=("${apps_data[$idx]}")
+                    matched_indices+=("$idx")
+                fi
+                found=true
+            fi
+        fi
+
         if [[ "$found" == "false" ]]; then
             # %s, not echo -e: a typed \c would cut the line short.
             printf '%b %s\n' "${YELLOW}Warning:${NC}" "No application found matching '$search_term'"

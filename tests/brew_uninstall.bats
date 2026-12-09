@@ -1408,3 +1408,35 @@ done
 BASH
     [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
 }
+
+@test "brew_cask_token_app_names reads the app names an installed cask recorded" {
+    local room="$HOME/token-caskroom"
+    mkdir -p "$room/two-apps/.metadata" "$room/no-receipt" "$room/real-target/.metadata"
+    printf '%s' '{"uninstall_artifacts":[{"uninstall":[{"quit":"com.example.one"}]},{"app":["One.app","Two.app"]},{"binary":["/usr/local/bin/one"]}]}' \
+        > "$room/two-apps/.metadata/INSTALL_RECEIPT.json"
+    printf '%s' '{"uninstall_artifacts":[{"app":["Linked.app"]}]}' > "$room/real-target/.metadata/INSTALL_RECEIPT.json"
+    ln -s "$room/real-target" "$room/linked-token"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" ROOM="$room" /bin/bash --noprofile --norc << 'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/brew.sh"
+is_homebrew_available() { return 0; }
+_mole_brew_caskroom_roots() { printf '%s\n' "$ROOM"; }
+echo "TWO=$(brew_cask_token_app_names two-apps | tr '\n' ',')"
+brew_cask_token_app_names no-receipt > "$HOME/no-receipt.out" || echo "NO_RECEIPT_RC=$?"
+echo "NO_RECEIPT_OUT=$(cat "$HOME/no-receipt.out")"
+brew_cask_token_app_names linked-token > /dev/null || echo "LINKED=refused"
+brew_cask_token_app_names "../two-apps" > /dev/null || echo "TRAVERSAL=refused"
+brew_cask_token_app_names "Two-Apps" > /dev/null || echo "UPPER=refused"
+brew_cask_token_app_names missing-token > /dev/null || echo "MISSING=refused"
+SCRIPT
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"TWO=One.app,Two.app,"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"NO_RECEIPT_RC=1"* && "$output" == *"NO_RECEIPT_OUT="$'\n'* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"LINKED=refused"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"TRAVERSAL=refused"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"UPPER=refused"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"MISSING=refused"* ]] || { echo "$output"; return 1; }
+}
