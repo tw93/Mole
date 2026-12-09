@@ -648,6 +648,18 @@ uninstall_print_app_search_dirs() {
     printf '%s\n' "${app_dirs[@]}"
 }
 
+# A link to a bundle that sits directly in a scanned app root lists the same
+# app twice, and uninstalling the link removes only the link.
+uninstall_symlink_target_is_listed() {
+    local target_parent="${1%/*}" app_dir
+    [[ -n "$target_parent" ]] || return 1
+    while IFS= read -r app_dir; do
+        [[ -n "$app_dir" && -d "$app_dir" ]] || continue
+        [[ "$target_parent" -ef "$app_dir" ]] && return 0
+    done < <(uninstall_print_app_search_dirs)
+    return 1
+}
+
 uninstall_should_skip_app_path() {
     local app_path="$1"
 
@@ -681,6 +693,9 @@ uninstall_should_skip_app_path() {
                     return 0
                     ;;
             esac
+            if [[ -d "$resolved_target" ]] && uninstall_symlink_target_is_listed "$resolved_target"; then
+                return 0
+            fi
         fi
     fi
 
