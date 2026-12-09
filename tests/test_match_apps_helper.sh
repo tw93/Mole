@@ -25,6 +25,10 @@ eval "$(
         -e '/^match_apps_by_name()[[:space:]]*{/,/^}$/p' "${_uninstall_script}"
 )"
 
+# The cask-token fallback lives in lib/uninstall/brew.sh; a test that does not
+# define it sees no installed cask.
+declare -F brew_cask_token_app_names > /dev/null || brew_cask_token_app_names() { return 1; }
+
 unset _test_helper_dir
 unset _repo_root
 unset _uninstall_script

@@ -576,6 +576,33 @@ _detect_cask_via_brew_list() {
     return 1
 }
 
+# Print the .app names installed cask $1 recorded in its Homebrew install
+# receipt. A token that is no installed cask prints nothing and costs no
+# brew call.
+brew_cask_token_app_names() {
+    local token="$1" room receipt count i j name
+    [[ "$token" =~ ^[a-z0-9][a-z0-9@._+-]*$ ]] || return 1
+    is_homebrew_available || return 1
+    while IFS= read -r room; do
+        [[ -n "$room" && -d "$room/$token" && ! -L "$room/$token" ]] || continue
+        receipt="$room/$token/.metadata/INSTALL_RECEIPT.json"
+        [[ -f "$receipt" && ! -L "$receipt" ]] || continue
+        count=$(plutil -extract uninstall_artifacts raw -o - "$receipt" 2> /dev/null) || continue
+        [[ "$count" =~ ^[0-9]+$ ]] || continue
+        i=0
+        while [[ $i -lt $count ]]; do
+            j=0
+            while name=$(plutil -extract "uninstall_artifacts.$i.app.$j" raw -o - "$receipt" 2> /dev/null); do
+                [[ -n "$name" ]] && printf '%s\n' "${name##*/}"
+                j=$((j + 1))
+            done
+            i=$((i + 1))
+        done
+        return 0
+    done < <(_mole_brew_caskroom_roots)
+    return 1
+}
+
 # Get Homebrew cask name for an app
 # Uses multi-stage detection (fast to slow, deterministic to heuristic):
 #   1. Resolve symlinks fully, check if path is in Caskroom (fast, deterministic)

@@ -4557,3 +4557,72 @@ EOF
         fi
     done
 }
+
+@test "match_apps_by_name finds a Homebrew app by the cask token --list prints" {
+    run /bin/bash --noprofile --norc << 'SCRIPT'
+set -euo pipefail
+selected_apps=()
+apps_data=(
+	"1000|/Applications/Visual Studio Code.app|Code|com.microsoft.VSCode|500 MB|1000000|512000"
+	"1001|/Volumes/Spare/Applications/Visual Studio Code.app|Code|com.microsoft.VSCode|500 MB|1000001|512000"
+	"1002|/Applications/Gemini.app|Gemini|com.google.Gemini|300 MB|1000002|307200"
+)
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+brew_cask_token_app_names() { [[ "$1" == visual-studio-code ]] && echo "Visual Studio Code.app"; return 0; }
+get_brew_cask_name() { [[ "$1" == "/Applications/Visual Studio Code.app" ]] && echo visual-studio-code; }
+match_apps_by_name "visual-studio-code"
+echo "count=${#selected_apps[@]}"
+echo "match=${selected_apps[0]-}"
+SCRIPT
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"count=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"match=1000|/Applications/Visual Studio Code.app|"* ]] || { echo "$output"; return 1; }
+}
+
+@test "match_apps_by_name prefers a name match over a cask token" {
+    run /bin/bash --noprofile --norc << 'SCRIPT'
+set -euo pipefail
+selected_apps=()
+apps_data=(
+	"1000|/Applications/Foo.app|Foo|com.example.Foo|1 MB|1000000|1024"
+	"1001|/Applications/Bar.app|Bar|com.example.Bar|1 MB|1000001|1024"
+)
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+brew_cask_token_app_names() { echo "CASK_PROBED:$1" >&2; echo "Bar.app"; }
+get_brew_cask_name() { echo foo; }
+match_apps_by_name "foo"
+echo "count=${#selected_apps[@]}"
+echo "match=${selected_apps[0]-}"
+SCRIPT
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"count=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"match=1000|/Applications/Foo.app|"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"CASK_PROBED"* ]] || { echo "$output"; return 1; }
+}
+
+@test "match_apps_by_name skips a cask token several apps share and reports an unknown token" {
+    run /bin/bash --noprofile --norc << 'SCRIPT'
+set -euo pipefail
+selected_apps=()
+apps_data=(
+	"1000|/Applications/Tool.app|Tool|com.example.Tool|1 MB|1000000|1024"
+	"1001|$HOME/Applications/Tool.app|Tool|com.example.Tool|1 MB|1000001|1024"
+)
+mole_terminal_safe_text() { printf '%s' "$1"; }
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+brew_cask_token_app_names() { [[ "$1" == shared-token ]] && echo "Tool.app"; return 0; }
+get_brew_cask_name() { echo shared-token; }
+match_apps_by_name "shared-token"
+echo "count=${#selected_apps[@]}"
+match_apps_by_name "no-such-token"
+echo "count2=${#selected_apps[@]}"
+SCRIPT
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"'shared-token' matches 2 applications"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"count=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"No application found matching 'no-such-token'"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"count2=0"* ]] || { echo "$output"; return 1; }
+}
