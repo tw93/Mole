@@ -147,7 +147,7 @@ iwr -useb https://raw.githubusercontent.com/tw93/Mole/windows/quick-install.ps1 
 curl -fsSL https://raw.githubusercontent.com/tw93/Mole/linux/install.sh | bash
 ```
 
-O Mole é distribuído apenas pelo Homebrew, por este repositório e pelo [mole.fit](https://mole.fit/). `molemac.com`, `moleapp.net` e `molefit.com` não são o Mole, e o app para Windows em `mole.bluecatbot.com` é um projeto separado da comunidade.
+O Mole é distribuído apenas pelo Homebrew, por este repositório e pelo [mole.fit](https://mole.fit/). `molemac.com`, `moleapp.net`, `molefit.com` e `macmole.fit` não são o Mole, e o app para Windows em `mole.bluecatbot.com` é um projeto separado da comunidade.
 
 ## Segurança
 
