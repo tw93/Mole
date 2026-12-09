@@ -2758,6 +2758,49 @@ EOF
     [[ "$output" == *"LISTED:$HOME/Library/Containers/com.example.Hidden/Data/Library/Caches"* ]] || { echo "$output"; return 1; }
 }
 
+@test "process_container_cache skips an unreadable Caches folder without listing or counting it" {
+    [[ "$(id -u)" != "0" ]] || skip "root ignores directory modes"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+should_protect_data() { return 1; }
+is_critical_system_component() { return 1; }
+_container_cache_list_entries() { echo "LISTED:$1"; _MOLE_CONTAINER_CACHE_ENTRIES=(); }
+
+root="$HOME/Library/Containers"
+for name in NoRead NoAccess Readable; do
+    mkdir -p "$root/com.example.$name/Data/Library/Caches"
+    touch "$root/com.example.$name/Data/Library/Caches/payload"
+done
+trap 'chmod 700 "$root/com.example.NoRead/Data/Library/Caches" "$root/com.example.NoAccess/Data/Library/Caches"' EXIT
+# 300 matches the TCC-denied shape: searchable but not listable.
+chmod 300 "$root/com.example.NoRead/Data/Library/Caches"
+chmod 000 "$root/com.example.NoAccess/Data/Library/Caches"
+total_size=0
+total_size_partial=false
+cleaned_count=0
+found_any=false
+precise_size_limit=64
+precise_size_used=0
+for name in NoRead NoAccess Readable; do
+    rc=0
+    process_container_cache "$root/com.example.$name" || rc=$?
+    echo "RC:$name=$rc"
+done
+printf 'FOUND=%s CLEANED=%s SIZE=%s PARTIAL=%s\n' \
+    "$found_any" "$cleaned_count" "$total_size" "$total_size_partial"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"LISTED:$HOME/Library/Containers/com.example.NoRead/"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"LISTED:$HOME/Library/Containers/com.example.NoAccess/"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"LISTED:$HOME/Library/Containers/com.example.Readable/Data/Library/Caches"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC:NoRead=0"* && "$output" == *"RC:NoAccess=0"* && "$output" == *"RC:Readable=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"FOUND=false CLEANED=0 SIZE=0 PARTIAL=false"* ]] || { echo "$output"; return 1; }
+}
+
 @test "process_container_cache counts only items safe_remove actually removed (#1471)" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
         /bin/bash --noprofile --norc <<'EOF'
