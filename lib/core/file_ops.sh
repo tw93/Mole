@@ -1547,6 +1547,14 @@ validate_path_for_deletion() {
         return 1
     fi
 
+    # Licence caches that should_protect_path keeps sit under the
+    # /private/var/folders allowlist below, which returns before that check.
+    if declare -f is_licence_darwin_cache_path > /dev/null 2>&1 && is_licence_darwin_cache_path "$policy_path"; then
+        _mole_record_uninstall_refusal "$path" protected
+        debug_log "Path validation: licence cache under var/folders kept: $policy_path"
+        return 1
+    fi
+
     # Allow known safe paths under /private
     case "$policy_path" in
         /private/tmp/* | \
