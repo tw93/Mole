@@ -76,6 +76,10 @@ ln -s "$app_a/payload" "$app_z/link"
 mkdir -p "$app_root/.hidden-container/Data/Library/Caches"
 touch "$app_root/.hidden-container/Data/Library/Caches/keep"
 touch "$HOME/actions" "$HOME/find-trace" "$HOME/temp-trace"
+if [[ "$SCAN_SCOPE" == unreadable ]]; then
+    trap 'chmod 700 "$app_a"' EXIT
+    chmod 300 "$app_a"
+fi
 if [[ "$SCAN_SCOPE" == safari* ]]; then
     mkdir -p "$app_root/group.com.example.a"
     if [[ "$SCAN_SCOPE" == safari-present ]]; then
@@ -319,6 +323,21 @@ EOF
         [[ "$output" != *"ACTION="*"Caches/link"* ]] || return 1
         [[ "$output" == *"RC=0 CANCEL=0 SPINNER=off"* ]] || return 1
         [[ "$output" != *"time limit reached"* ]] || return 1
+    done
+}
+
+@test "an unreadable sandbox cache is skipped before enumeration and later containers still clean" {
+    [[ "$(id -u)" != "0" ]] || skip "root ignores directory modes"
+    local mode
+    for mode in true false; do
+        run_container_scan_fixture unreadable 0 "$mode"
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+        [[ "$output" == *"FINDS=5"* ]] || { echo "$output"; return 1; }
+        [[ "$output" == *"ITEMS=4 SIZE=28"* ]] || { echo "$output"; return 1; }
+        [[ "$output" != *"ACTION=Library/Containers/com.example.a/"* ]] || { echo "$output"; return 1; }
+        [[ "$output" == *"ACTION=Library/Containers/com.example.z/Data/Library/Caches/.hidden"* ]] || { echo "$output"; return 1; }
+        [[ "$output" == *"RC=0 CANCEL=0 SPINNER=off"* ]] || { echo "$output"; return 1; }
+        [[ "$output" == *LATER_SECTION* ]] || { echo "$output"; return 1; }
     done
 }
 

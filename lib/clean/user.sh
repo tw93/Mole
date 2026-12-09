@@ -1658,6 +1658,9 @@ process_container_cache() {
         return 0
     fi
     local cache_dir="$container_dir/Data/Library/Caches"
+    # Unreadable caches (TCC-protected containers) fail the bounded listing
+    # anyway; each failed find costs ~0.1s and they number in the hundreds.
+    [[ -r "$cache_dir" ]] || return 0
     _mole_dir_has_entries "$cache_dir" || return 0
     local -a _MOLE_CONTAINER_CACHE_ENTRIES=()
     local scan_rc=0
