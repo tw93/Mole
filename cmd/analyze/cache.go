@@ -41,7 +41,8 @@ import (
 // v15: directory entries containing shared file identities are not reused.
 // v16: full Home and ~/Library browse totals no longer populate overview caches.
 // v17: folded directories include their file counts in TotalFiles.
-const cacheSchemaVersion = 17
+// v18: other overview rows also keep filtered sizes separate from full browses.
+const cacheSchemaVersion = 18
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`
@@ -346,6 +347,11 @@ func overviewUsesFilteredMeasurement(path string) bool {
 	return cleanPath == cleanHome || cleanPath == filepath.Join(cleanHome, "Library")
 }
 
+func (r scanResult) canPopulateOverviewSize(path string) bool {
+	return r.State == scanComplete && r.TotalSize > 0 && !r.hasOverviewIgnoredDirs &&
+		!overviewUsesFilteredMeasurement(path) && !isOldDownloadsOverviewPath(path)
+}
+
 func loadOverviewCachedMeasurement(path string) (int64, scanState, error) {
 	if path == "" {
 		return 0, scanComplete, fmt.Errorf("empty path")
@@ -365,6 +371,9 @@ func loadOverviewCachedMeasurement(path string) (int64, scanState, error) {
 	cacheEntry, err := loadCacheFromDisk(path)
 	if err != nil {
 		return 0, scanComplete, err
+	}
+	if cacheEntry.HasOverviewIgnoredDirs {
+		return 0, scanComplete, os.ErrNotExist
 	}
 	_ = storeOverviewMeasurement(path, cacheEntry.TotalSize, cacheEntry.State != scanComplete)
 	return cacheEntry.TotalSize, cacheEntry.State, nil
@@ -776,15 +785,16 @@ func saveCacheToDiskWithOptions(publication *scanPublication, path string, resul
 		needsRefresh = true
 	}
 	entry := cacheEntry{
-		State:         result.State,
-		Entries:       entries,
-		LargeFiles:    result.LargeFiles,
-		TotalSize:     result.TotalSize,
-		TotalFiles:    result.TotalFiles,
-		ModTime:       info.ModTime(),
-		ScanTime:      time.Now(),
-		NeedsRefresh:  needsRefresh,
-		SchemaVersion: cacheSchemaVersion,
+		State:                  result.State,
+		Entries:                entries,
+		LargeFiles:             result.LargeFiles,
+		TotalSize:              result.TotalSize,
+		TotalFiles:             result.TotalFiles,
+		ModTime:                info.ModTime(),
+		ScanTime:               time.Now(),
+		NeedsRefresh:           needsRefresh,
+		HasOverviewIgnoredDirs: result.hasOverviewIgnoredDirs,
+		SchemaVersion:          cacheSchemaVersion,
 	}
 
 	// Written through a temp file so a kill mid-encode cannot leave a truncated

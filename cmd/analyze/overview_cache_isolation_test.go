@@ -6,12 +6,105 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestFilteredInsightOverviewSizeSurvivesFullBrowse(t *testing.T) {
+	for _, source := range []string{"live browse", "cached browse", "shortened disk cache"} {
+		t.Run(source, func(t *testing.T) {
+			home := scanHome(t)
+			t.Setenv("HOME", home)
+			resetOverviewSnapshotForTest()
+			t.Cleanup(resetOverviewSnapshotForTest)
+
+			backup := filepath.Join(home, "Library", "Application Support", "MobileSync", "Backup")
+			cloud := filepath.Join(backup, "CloudStorage")
+			if err := os.MkdirAll(cloud, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			localFiles, cloudBytes := 1, 512*1024
+			if source == "shortened disk cache" {
+				localFiles, cloudBytes = maxEntries, 8*1024
+			}
+			for i := range localFiles {
+				writeFileWithSize(t, filepath.Join(backup, fmt.Sprintf("local-%d.bin", i)), 32*1024)
+			}
+			writeFileWithSize(t, filepath.Join(cloud, "remote.bin"), cloudBytes)
+
+			insights := createInsightEntries()
+			if len(insights) != 1 || insights[0].Path != backup {
+				t.Fatalf("expected iOS Backups overview row, got %v", insights)
+			}
+			overviewSize := func() int64 {
+				out := performOverviewScanForJSONWithEntries("/", insights, insights)
+				if len(out.Entries) != 1 || out.Entries[0].ScanStatus != scanComplete {
+					t.Fatalf("expected a complete overview measurement, got %v", out.Entries)
+				}
+				return out.Entries[0].Size
+			}
+			want := overviewSize()
+			if want <= 0 {
+				t.Fatalf("cold overview size = %d", want)
+			}
+
+			m := newModel(backup, false)
+			m.overviewSizeCache[backup] = want
+			if source == "shortened disk cache" {
+				full, err := scanPathConcurrentWithOptions(context.Background(), backup, m.filesScanned, m.dirsScanned, m.bytesScanned, m.currentPath, false, maxEntries)
+				if err != nil || full.State != scanComplete || full.TotalSize <= want {
+					t.Fatalf("expected full browse to include the cloud bytes, got %d (%s, %v), overview %d", full.TotalSize, full.State, err, want)
+				}
+				for _, entry := range full.Entries {
+					if entry.Path == cloud {
+						t.Fatal("CloudStorage must be absent from the bounded listing")
+					}
+				}
+				removeOverviewSnapshots(backup)
+				if err := saveCacheToDiskWithOptions(newScanPublication(context.Background(), nil), backup, full, true); err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("cold overview = %d, shortened browse cache = %d", want, full.TotalSize)
+				if got := overviewSize(); got != want {
+					t.Fatalf("JSON overview reused the shortened browse total: got %d, want %d", got, want)
+				}
+				return
+			}
+
+			start := m.scanFreshCmd(backup)().(liveScanStartMsg)
+			defer cancelAndDrainLiveScan(start)
+			full := drainLiveScanToResultMsg(t, start)
+			if full.err != nil || full.result.State != scanComplete || full.result.TotalSize <= want {
+				t.Fatalf("expected full browse to include the cloud bytes, got %d (%s, %v), overview %d", full.result.TotalSize, full.result.State, full.err, want)
+			}
+			t.Logf("cold overview = %d, full browse = %d", want, full.result.TotalSize)
+			if source == "live browse" {
+				updated, _ := m.Update(start)
+				m = updated.(model)
+				updated, _ = m.Update(liveScanEventMsg{id: start.id, path: backup, kind: liveScanComplete, result: full.result})
+				m = updated.(model)
+			} else {
+				if err := saveCacheToDisk(backup, full.result); err != nil {
+					t.Fatal(err)
+				}
+				cached, ok := m.scanCmd(backup)().(scanResultMsg)
+				if !ok || cached.stale || cached.result.TotalSize != full.result.TotalSize {
+					t.Fatalf("expected a current full-browse cache hit, got %+v", cached)
+				}
+				updated, _ := m.Update(cached)
+				m = updated.(model)
+			}
+			defer m.cancelBackgroundCacheWrites(nil)
+			if got := m.overviewSizeCache[backup]; got != want {
+				t.Fatalf("TUI overview reused the browse total: got %d, want %d", got, want)
+			}
+		})
+	}
+}
 
 func TestFullBrowseDoesNotOverwriteHomeAndLibraryOverviewCaches(t *testing.T) {
 	home := t.TempDir()
@@ -514,7 +607,7 @@ func TestTrailingSlashHomeDeduplicatesHardlinkAcrossDocumentsAndLibrary(t *testi
 }
 
 func TestPriorSchemaVersionOverviewSnapshotsRejected(t *testing.T) {
-	const previousSchemaVersion = 15
+	const previousSchemaVersion = 17
 	if cacheSchemaVersion <= previousSchemaVersion {
 		t.Fatalf("cacheSchemaVersion = %d, want > %d to invalidate pre-fix overview snapshots", cacheSchemaVersion, previousSchemaVersion)
 	}

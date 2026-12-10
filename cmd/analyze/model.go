@@ -99,6 +99,8 @@ type scanResult struct {
 	LargeFiles []fileEntry
 	TotalSize  int64
 	TotalFiles int64
+	// The overview omits these direct children even when a bounded browse listing drops them.
+	hasOverviewIgnoredDirs bool
 	// hasSharedFiles means this tree encountered a hardlink or a fully
 	// shared clone. Its size depends on identities tracked by this scan,
 	// which a directory cache cannot replay for sibling directories.
@@ -116,14 +118,15 @@ func (r scanResult) persistable() bool {
 }
 
 type cacheEntry struct {
-	State        scanState
-	Entries      []dirEntry
-	LargeFiles   []fileEntry
-	TotalSize    int64
-	TotalFiles   int64
-	ModTime      time.Time
-	ScanTime     time.Time
-	NeedsRefresh bool
+	State                  scanState
+	Entries                []dirEntry
+	LargeFiles             []fileEntry
+	TotalSize              int64
+	TotalFiles             int64
+	ModTime                time.Time
+	ScanTime               time.Time
+	NeedsRefresh           bool
+	HasOverviewIgnoredDirs bool
 	// SchemaVersion guards against reusing cache written by an older binary
 	// with different sizing semantics. Entries not at cacheSchemaVersion are
 	// rejected on load. Old caches decode this as 0.
