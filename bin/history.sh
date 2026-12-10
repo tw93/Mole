@@ -157,20 +157,28 @@ history_main() {
         shift
     done
 
-    local log="$OPERATIONS_LOG_FILE"
-    local -a sessions=() operations=()
-    if [[ -f "$log" ]]; then
-        if [[ ! -r "$log" ]]; then
-            echo "Cannot read $(mole_display_path "$log")." >&2
+    local log="$OPERATIONS_LOG_FILE" part
+    local -a logs=() sessions=() operations=()
+    # Past 5 MB, log_operation renames the log to operations.log.1, so older
+    # rows, and the first rows of a run that spans the rename, are read from
+    # there first. Both go to one awk: it keeps that run one session, and a
+    # file's last row ends at its own end of file even without a newline.
+    for part in "$log.1" "$log"; do
+        [[ -f "$part" ]] || continue
+        if [[ ! -r "$part" ]]; then
+            echo "Cannot read $(mole_display_path "$part")." >&2
             return 1
         fi
+        logs+=("$part")
+    done
+    if [[ ${#logs[@]} -gt 0 ]]; then
         local rec
         while IFS= read -r rec; do
             case "$rec" in
                 S$'\t'*) sessions+=("${rec#S$'\t'}") ;;
                 O$'\t'*) operations+=("${rec#O$'\t'}") ;;
             esac
-        done < <(history_parse "$log" | history_keep_newest "$HISTORY_LIMIT")
+        done < <(history_parse "${logs[@]}" | history_keep_newest "$HISTORY_LIMIT")
     fi
 
     # Newest first, at most the limit.
