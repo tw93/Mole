@@ -49,6 +49,39 @@ LOG
     fi
 }
 
+@test "history reads the rows the 5 MB rotation moved to operations.log.1" {
+    # log_operation renames the log to operations.log.1 before the row that
+    # passes 5 MB, so a run can span both files. The rotated file's last row
+    # has no newline and must not join the next file's first row.
+    mkdir -p "$(dirname "$(log_file)")"
+    printf '%s\n%s' \
+        '[2026-11-01 10:00:00] [clean run=20261101-1-1-1] REMOVED /home/u/.cache/a (2KB)' \
+        '[2026-11-01 11:00:00] [uninstall run=20261101-2-2-2] TRASHED /home/u/.config/old (4KB)' \
+        > "$(log_file).1"
+    printf '%s\n' \
+        '[2026-11-01 11:00:01] [uninstall run=20261101-2-2-2] TRASHED /home/u/.local/share/old (-)' \
+        '[2026-11-01 12:00:00] [purge run=20261101-3-3-3] REMOVED /home/u/www/app/node_modules (10KB)' \
+        > "$(log_file)"
+    run bash "$REPO/mole" history
+    [ "$status" -eq 0 ]
+    first=$(grep -m1 -E '^  [a-z]+ +2026' <<< "$output")
+    [[ "$first" == *"purge"* ]]
+    [[ "$output" == *"uninstall "*"2026-11-01 11:00:00, trashed 2"* ]]
+    [[ "$output" == *"clean "*"2026-11-01 10:00:00, removed 1"* ]]
+    [[ "$output" == *"trashed     /home/u/.config/old (4KB)"* ]]
+}
+
+@test "history names an unreadable operations.log.1 instead of skipping it" {
+    [ "$(id -u)" -ne 0 ] || skip "root reads mode 000 files"
+    mkdir -p "$(dirname "$(log_file)")"
+    printf '%s\n' '[2026-11-01 10:00:00] [clean run=20261101-1-1-1] REMOVED /home/u/.cache/a (2KB)' > "$(log_file).1"
+    printf '%s\n' '[2026-11-01 12:00:00] [purge run=20261101-3-3-3] REMOVED /home/u/www/app/node_modules (10KB)' > "$(log_file)"
+    chmod 000 "$(log_file).1"
+    run bash "$REPO/mole" history
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Cannot read ~/.local/state/mole/operations.log.1."* ]]
+}
+
 @test "history with no log, and bad arguments" {
     run bash "$REPO/mole" history
     [ "$status" -eq 0 ]
