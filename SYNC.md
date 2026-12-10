@@ -158,3 +158,10 @@ From a 2026-11-09 review of `main` and `windows` fixes against this branch. Each
 | Subtle UI gray uses ANSI faint (`\033[0;2m`) and Analyze reserves trailing hint space on 90-121 col terminals | Mole CLI (macOS) `3cb437b7` (#2218), `2dc31d04` | Implemented in source | `lib/core/base.sh`, `cmd/analyze/{constants,view}.go`; `TestDirectoryViewShowsHintsOnMediumWidth`. |
 | `install.sh` refuses symlinked `$DATA_HOME/appfiles` or `mole.json` before copying `appfiles.json` | Pre-release audit (Linux) | Implemented in source | `install.sh` `! -L` guards. |
 | TypeScript cache waits for running Electron editors, Zed, and `tsserver`/`vtsls`; custom `CARGO_HOME` requires `registry/index`; `mo purge` skips home-root sync folders; `mole_is_protected_path` guards Chromium extension state | Mole Mac `9854d6bc9`, `d34e86182`; Mole for Windows `1c5856c6`, `a4f494af` | Implemented in source | `lib/clean/rules.sh`, `lib/purge/scan.sh`, `lib/core/delete.sh`; `tests/{clean,purge,delete}.bats`. |
+
+## Post-0.9.0 CLI parity (2026-12-11)
+
+| Contract | Source | Status | Verification |
+| --- | --- | --- | --- |
+| `mo analyze` clears multi-selection on navigation/view switch and restricts Delete/Enter to visible rows | Mole CLI (macOS) `7bb20848` (#2302) | Implemented in source (`2a6da462`, PR #2365), not released | `cmd/analyze/update.go`; `TestGoBackClearsSelectionAndPreventsSilentChildDelete`, `TestSwitchToOverviewModeClearsSelection`, `TestLeavingLargeFilesClearsLargeMultiSelected`, `TestDeleteConfirmPrunesStaleSelectionAndRequiresVisibleTarget` (`cmd/analyze/selection_navigation_test.go`). Note: `55aa7776` (failed scan) and `d84167c0` (wrapped partial/audit views) remain pending. |
+| `mo history` reads `operations.log.1` before `operations.log` across 5 MB log rotations | Mole CLI (macOS) `5c2b5a74` (#2282) | Implemented in source (`5e6f758f`, PR #2367), not released | `bin/history.sh`; `history reads the rows the 5 MB rotation moved to operations.log.1` and `history names an unreadable operations.log.1 instead of skipping it` in `tests/history.bats`. |
