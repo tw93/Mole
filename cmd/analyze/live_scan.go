@@ -158,6 +158,7 @@ func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, 
 	state := scanComplete
 	transient := false
 	hasSharedFile := false
+	var hasOverviewIgnoredDirs bool
 
 	for i := range children {
 		child := &children[i]
@@ -187,6 +188,7 @@ func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, 
 		}
 
 		if child.IsDir() {
+			hasOverviewIgnoredDirs = hasOverviewIgnoredDirs || overviewDuIgnoreNames[child.Name()]
 			if defaultSkipDirs[child.Name()] {
 				continue
 			}
@@ -252,7 +254,16 @@ func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, 
 
 	sortDirEntriesBySize(entries)
 	largeFiles = topLargeFiles(largeFiles)
-	return scanResult{Entries: entries, TotalSize: totalSize, TotalFiles: totalFiles, LargeFiles: largeFiles, State: state, transientFailure: transient, hasSharedFiles: hasSharedFile}, targets, nil
+	return scanResult{
+		Entries:                entries,
+		TotalSize:              totalSize,
+		TotalFiles:             totalFiles,
+		LargeFiles:             largeFiles,
+		State:                  state,
+		transientFailure:       transient,
+		hasSharedFiles:         hasSharedFile,
+		hasOverviewIgnoredDirs: hasOverviewIgnoredDirs,
+	}, targets, nil
 }
 
 func runLiveScan(
@@ -390,13 +401,14 @@ func runLiveScan(
 		state = scanPartial
 	}
 	result := scanResult{
-		State:            state,
-		Entries:          finalEntries,
-		LargeFiles:       largeFiles,
-		TotalSize:        totalSize.Load(),
-		TotalFiles:       totalFiles.Load(),
-		hasSharedFiles:   hasSharedFiles.Load(),
-		transientFailure: transient.Load(),
+		State:                  state,
+		Entries:                finalEntries,
+		LargeFiles:             largeFiles,
+		TotalSize:              totalSize.Load(),
+		TotalFiles:             totalFiles.Load(),
+		hasOverviewIgnoredDirs: initial.hasOverviewIgnoredDirs,
+		hasSharedFiles:         hasSharedFiles.Load(),
+		transientFailure:       transient.Load(),
 	}
 
 	stream.publish(liveScanEventMsg{id: id, path: root, kind: liveScanComplete, result: result})

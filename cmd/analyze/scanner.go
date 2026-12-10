@@ -309,6 +309,7 @@ func scanPathConcurrentWithLimiter(ctx context.Context, root string, filesScanne
 	var total int64
 	var localFilesScanned int64
 	var localBytesScanned int64
+	var hasOverviewIgnoredDirs bool
 	var subtreeFilesScanned atomic.Int64
 	var hasSharedFiles atomic.Bool
 	var incomplete atomic.Bool
@@ -427,6 +428,7 @@ scanChildren:
 		}
 
 		if child.IsDir() {
+			hasOverviewIgnoredDirs = hasOverviewIgnoredDirs || overviewDuIgnoreNames[child.Name()]
 			if defaultSkipDirs[child.Name()] {
 				continue
 			}
@@ -662,13 +664,14 @@ scanChildren:
 		state = scanPartial
 	}
 	return scanResult{
-		State:            state,
-		Entries:          entries,
-		LargeFiles:       largeFiles,
-		TotalSize:        total,
-		TotalFiles:       localFilesScanned + subtreeFilesScanned.Load(),
-		hasSharedFiles:   hasSharedFiles.Load(),
-		transientFailure: transient.Load(),
+		State:                  state,
+		Entries:                entries,
+		LargeFiles:             largeFiles,
+		TotalSize:              total,
+		TotalFiles:             localFilesScanned + subtreeFilesScanned.Load(),
+		hasOverviewIgnoredDirs: hasOverviewIgnoredDirs,
+		hasSharedFiles:         hasSharedFiles.Load(),
+		transientFailure:       transient.Load(),
 	}, nil
 }
 
