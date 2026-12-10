@@ -222,7 +222,7 @@ mole_purge_load_roots() {
                 \( -name package.json -o -name Cargo.toml -o -name go.mod -o -name pyproject.toml \
                 -o -name pom.xml -o -name build.gradle -o -name build.gradle.kts -o -name composer.json \
                 -o -name pubspec.yaml -o -name CMakeLists.txt -o -name build.zig -o -name mix.exs \) \
-                -print -quit 2> /dev/null | grep -q .; then
+                -print -quit 2> /dev/null | grep . > /dev/null; then
                 roots+=("$dir")
             fi
         done

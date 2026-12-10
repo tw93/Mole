@@ -37,7 +37,7 @@ for pair in x86_64:amd64 aarch64:arm64; do
     done
     # Files belong to root:root in the archive; the installer unpacks them
     # with --no-same-owner, so they end up owned by the installing user.
-    if tar --version 2> /dev/null | grep -q 'GNU tar'; then
+    if grep -q 'GNU tar' < <(tar --version 2> /dev/null); then
         tar --owner=0 --group=0 --numeric-owner -C "$out/stage" -czf "$out/$name.tar.gz" "$name"
     else
         COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 -C "$out/stage" -czf "$out/$name.tar.gz" "$name"
