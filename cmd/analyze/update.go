@@ -101,28 +101,11 @@ func (m *model) scanCmd(path string) tea.Cmd {
 			return liveScanStartMsg{id: id, path: path, err: err}
 		}
 		if cached, err := loadCacheFromDisk(path); err == nil {
-			result := scanResult{
-				State:      cached.State,
-				Entries:    cached.Entries,
-				LargeFiles: cached.LargeFiles,
-				TotalSize:  cached.TotalSize,
-				TotalFiles: cached.TotalFiles,
-			}
-			if cached.NeedsRefresh {
-				return scanResultMsg{id: id, path: path, result: result, err: nil, stale: true}
-			}
-			return scanResultMsg{id: id, path: path, result: result, err: nil}
+			return scanResultMsg{id: id, path: path, result: cached.scanResult(), stale: cached.NeedsRefresh}
 		}
 
 		if stale, err := loadStaleCacheFromDisk(path); err == nil {
-			result := scanResult{
-				State:      stale.State,
-				Entries:    stale.Entries,
-				LargeFiles: stale.LargeFiles,
-				TotalSize:  stale.TotalSize,
-				TotalFiles: stale.TotalFiles,
-			}
-			return scanResultMsg{id: id, path: path, result: result, err: nil, stale: true}
+			return scanResultMsg{id: id, path: path, result: stale.scanResult(), stale: true}
 		}
 
 		return startLiveScanCmd(id, path, publication, m.filesScanned, m.dirsScanned, m.bytesScanned, m.currentPath, scanCacheReuse)()
@@ -291,7 +274,7 @@ func (m *model) finishLiveScan(result scanResult) {
 	result.Entries = cached.Entries
 	result.LargeFiles = cached.LargeFiles
 	publication := m.newBackgroundCacheWrite(context.Background(), m.path)
-	if m.scanState == scanComplete && m.totalSize > 0 {
+	if result.canWarmOverview(m.path) {
 		if m.overviewSizeCache == nil {
 			m.overviewSizeCache = make(map[string]int64)
 		}
@@ -467,7 +450,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyLargeFilter()
 		m.selectEntryPath(selectedPath)
 		m.cache[m.path] = historyEntryFromScanResult(m.path, result, m.cache[m.path], msg.stale)
-		if !msg.stale && m.scanState == scanComplete && m.totalSize > 0 {
+		if !msg.stale && result.canWarmOverview(m.path) {
 			if m.overviewSizeCache == nil {
 				m.overviewSizeCache = make(map[string]int64)
 			}
