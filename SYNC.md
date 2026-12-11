@@ -8,8 +8,8 @@ Dated sections whose rows are all closed for every destination move verbatim to 
 
 | Destination | Status | Source and verification |
 |---|---|---|
-| Mole CLI (macOS) | Implemented in the PR | Follow-up to [#2361](https://github.com/tw93/Mole/issues/2361) and I-209. The completion and uninstall handlers preserve literal operands, and the interactive dispatch check stops at the option separator. The Bats and PTY regressions fail on `014740b7` and pass with the patch. |
-| Mole CLI (Linux) | Pending | Review the Linux launcher and uninstall handlers in a separate change. |
+| Mole CLI (macOS) | Implemented (`32e50eba`, PR `#2373`) | Follow-up to [#2361](https://github.com/tw93/Mole/issues/2361) and I-209. The completion and uninstall handlers preserve literal operands, and the interactive dispatch check stops at the option separator. 12/12 PR CI and local Bats/PTY regressions passed. |
+| Mole CLI (Linux) | Implemented in Mole CLI (Linux) (`c1c38bfd`, PR `#2376`, not released) | Same-session Linux counterpart (`#2376`): stops global `--debug` and `bin/uninstall.sh` option scanning at `--`; 3/3 PR CI plus local shell/guidance/source-ban checks passed. |
 | Mole CLI (Windows) | Pending | Verify PowerShell argument parsing on Windows in a separate change. |
 | Mole Mac and Mole for Windows | Not applicable | The affected entry points are CLI parsers and shell completion. |
 
