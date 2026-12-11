@@ -15,8 +15,14 @@ LIST_ONLY=false
 WITH_DATA=false
 ASSUME_YES=false
 declare -a NAMES=()
-for arg in "$@"; do
+while [[ $# -gt 0 ]]; do
+    arg="$1"
+    shift
     case "$arg" in
+        --)
+            NAMES+=("$@")
+            break
+            ;;
         --dry-run | -n) DRY_RUN=true ;;
         --list) LIST_ONLY=true ;;
         --with-data) WITH_DATA=true ;;

@@ -7,6 +7,12 @@ Mole CLI (Linux) re-implements Mole's product values and safety contracts for Li
 
 Each row names the source (branch, commit or entry), the Linux status (`Pending`, `Implemented`, `Intentional difference` or `Not applicable`) with a reason, and the verification. Only a published `V*-linux` release proves `Released`.
 
+## 2026-12-11: CLI end-of-options handling
+
+| Contract | Source | Status | Verification |
+|---|---|---|---|
+| Arguments after `--` reach Analyze and Uninstall as literal operands | Mole CLI (macOS), I-209 and `a09130e5` | Implemented in `mole` and `bin/uninstall.sh` | Both fixture regressions fail before the fix and pass after it on `594fa511`. The same changed files passed all 66 cases in `tests/uninstall.bats` on Debian 12 ARM64 from `64a8d700`. The ARM64 analyzer also found a file inside a literal `--debug` directory with global debugging on and off. |
+
 ## Intentional differences
 
 | Contract | Status | Reason |

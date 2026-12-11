@@ -235,8 +235,13 @@ interactive_main_menu() {
 main() {
     local -a args=()
     local arg
-    for arg in "$@"; do
-        if [[ "$arg" == "--debug" ]]; then
+    while [[ $# -gt 0 ]]; do
+        arg="$1"
+        shift
+        if [[ "$arg" == "--" ]]; then
+            args+=("$arg" "$@")
+            break
+        elif [[ "$arg" == "--debug" ]]; then
             export MO_DEBUG=1
         else
             args+=("$arg")
