@@ -1786,6 +1786,62 @@ SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "is_path_whitelisted matches an entry spelled in a different letter case" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/base.sh"
+source "$PROJECT_ROOT/lib/core/app_protection.sh"
+
+# APFS is case-insensitive: ~/Dev and ~/dev are one folder, and a scan can reach
+# it under either spelling. Literal, trailing-*, mid-path glob and ** entries
+# all keep it whichever way the entry or the path is spelled.
+WHITELIST_PATTERNS=(
+    "/Users/alice/Dev/app/build"
+    "/Users/alice/code/Tool*"
+    "/Users/*/Projects/*/Pods"
+    "/Users/alice/Work/**/DerivedData"
+)
+is_path_whitelisted "/Users/alice/dev/app/build" || exit 11
+is_path_whitelisted "/Users/alice/DEV/app/build/x/big.bin" || exit 12
+is_path_whitelisted "/Users/alice/dev" || exit 13
+is_path_whitelisted "/Users/alice/Code/toolkit" || exit 14
+is_path_whitelisted "/Users/alice/projects/ios/pods" || exit 15
+is_path_whitelisted "/Users/alice/work/a/b/deriveddata" || exit 16
+
+# Folding never widens a match past what the entry names.
+! is_path_whitelisted "/Users/alice/dev/app/build-other" || exit 21
+! is_path_whitelisted "/Users/alice/dev/app/.dart_tool" || exit 22
+! is_path_whitelisted "/Users/alice/code/other" || exit 23
+! is_path_whitelisted "/Users/alice/projects/ios/vendor" || exit 24
+
+# The caller's entries keep their own spelling.
+[[ "${WHITELIST_PATTERNS[0]}" == "/Users/alice/Dev/app/build" ]] || exit 31
+
+# A bracket expression keeps exact matching: folding [!A-Z] or [[:upper:]]
+# would change which names it matches, not just their case. Bracket byte
+# ranges ([!A-Z], [A-z]) require C collation rather than UTF-8 dictionary order.
+WHITELIST_PATTERNS=("/Users/x/[!A-Z]*" "/Users/y/[[:upper:]]*" "/Users/z/[A-z]*")
+(export LC_ALL=C; is_path_whitelisted "/Users/x/foo") || exit 51
+is_path_whitelisted "/Users/y/Foo" || exit 52
+(export LC_ALL=C; is_path_whitelisted "/Users/z/_foo") || exit 53
+(export LC_ALL=C; ! is_path_whitelisted "/Users/x/Foo") || exit 54
+! is_path_whitelisted "/Users/y/foo" || exit 55
+
+# Lists whose entries join to the same cache key are still told apart.
+WHITELIST_PATTERNS=($'/a\x1f/b' "/c")
+is_path_whitelisted "/c" || exit 61
+WHITELIST_PATTERNS=("/a" $'/b\x1f/c')
+! is_path_whitelisted "/c" || exit 62
+is_path_whitelisted "/a" || exit 63
+
+# A changed list is folded again rather than read from the previous one.
+WHITELIST_PATTERNS=("/Users/alice/Other")
+! is_path_whitelisted "/Users/alice/dev/app/build" || exit 41
+is_path_whitelisted "/Users/alice/other/x" || exit 42
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "built-in Xcode device support whitelist row keeps stale DeviceSupport version dirs" {
     local test_home="$HOME/xcode-ds-whitelist-e2e"
     local ds_dir="$test_home/Library/Developer/Xcode/iOS DeviceSupport"
