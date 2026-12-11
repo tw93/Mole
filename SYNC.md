@@ -4,6 +4,15 @@ This is the synchronization entry point for **Mole CLI (macOS)**, branch `main` 
 
 Dated sections whose rows are all closed for every destination move verbatim to [docs/sync-archive.md](docs/sync-archive.md), which stays searchable; a standing decision from an archived section keeps a pointer row in Current disposition.
 
+## 2026-12-11: CLI end-of-options handling
+
+| Destination | Status | Source and verification |
+|---|---|---|
+| Mole CLI (macOS) | Implemented in the PR | Follow-up to [#2361](https://github.com/tw93/Mole/issues/2361) and I-209. The completion and uninstall handlers preserve literal operands, and the interactive dispatch check stops at the option separator. The Bats and PTY regressions fail on `014740b7` and pass with the patch. |
+| Mole CLI (Linux) | Pending | Review the Linux launcher and uninstall handlers in a separate change. |
+| Mole CLI (Windows) | Pending | Verify PowerShell argument parsing on Windows in a separate change. |
+| Mole Mac and Mole for Windows | Not applicable | The affected entry points are CLI parsers and shell completion. |
+
 ## Ownership
 
 - The two CLIs: the [Windows branch SYNC.md](https://github.com/tw93/Mole/blob/windows/SYNC.md) owns the shared CLI adaptation queue; the macOS entry links to it rather than duplicating rows.
