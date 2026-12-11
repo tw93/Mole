@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 var (
@@ -183,7 +183,7 @@ func runTUIMode(path string, isOverview bool) {
 		m.startOverviewPrefetch(prefetchCtx)
 	}
 
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m)
 	final, err := p.Run()
 	if finalModel, ok := final.(model); ok {
 		m = finalModel

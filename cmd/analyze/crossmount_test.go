@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // crossMountFixture builds a scan root holding a local file, a local
@@ -290,13 +290,13 @@ func TestCursorStopsOnMountRows(t *testing.T) {
 	}
 	m := model{path: root, width: 80, height: 24, entries: entries, entriesAll: entries, cache: make(map[string]historyEntry)}
 
-	updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyDown})
+	updated, _ := m.updateKey(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = updated.(model)
 	if m.selected != 1 {
 		t.Fatalf("down from first row selected %d, want 1 (the mount row)", m.selected)
 	}
 	m.selected = 2
-	updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyUp})
+	updated, _ = m.updateKey(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = updated.(model)
 	if m.selected != 1 {
 		t.Fatalf("up from last row selected %d, want 1 (the mount row)", m.selected)

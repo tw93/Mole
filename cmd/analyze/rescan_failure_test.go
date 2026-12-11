@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func extractLiveScanStartMsg(t *testing.T, cmd tea.Cmd) liveScanStartMsg {
@@ -108,7 +108,7 @@ func TestManualRefreshFailureClearsStaleRowsAndCache(t *testing.T) {
 			t.Skip("current user can read 000 directory")
 		}
 
-		updated, cmd := m.updateKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+		updated, cmd := m.updateKey(tea.KeyPressMsg{Code: 'r', Text: "r"})
 		m = updated.(model)
 		if _, ok := m.cache[dir]; ok {
 			t.Fatalf("expected manual refresh to invalidate m.cache[%q] before scan", dir)
@@ -131,7 +131,7 @@ func TestManualRefreshFailureClearsStaleRowsAndCache(t *testing.T) {
 			t.Fatalf("expected m.cache[%q] dropped after failed refresh", dir)
 		}
 
-		view := m.View()
+		view := m.View().Content
 		if strings.Contains(view, "stale.bin") {
 			t.Fatalf("stale row stayed visible after failed manual refresh:\n%s", view)
 		}
@@ -142,7 +142,7 @@ func TestManualRefreshFailureClearsStaleRowsAndCache(t *testing.T) {
 			t.Fatalf("expected Total: unknown in View(), got:\n%s", view)
 		}
 
-		updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		updated, _ = m.updateKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		m = updated.(model)
 		if m.deleteConfirm || m.deleteTarget != nil {
 			t.Fatalf("Backspace must not confirm delete after failed refresh: confirm=%v target=%+v", m.deleteConfirm, m.deleteTarget)
@@ -154,7 +154,7 @@ func TestManualRefreshFailureClearsStaleRowsAndCache(t *testing.T) {
 		m.entryFilter = "stale"
 		m.applyEntryFilter()
 
-		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+		updated, _ := m.updateKey(tea.KeyPressMsg{Code: 'r', Text: "r"})
 		m = updated.(model)
 		updated, _ = m.Update(liveScanStartMsg{
 			id:   m.liveScanID,
@@ -163,7 +163,7 @@ func TestManualRefreshFailureClearsStaleRowsAndCache(t *testing.T) {
 		})
 		m = updated.(model)
 
-		view := m.View()
+		view := m.View().Content
 		if !strings.Contains(view, "Scan failed:") {
 			t.Fatalf("expected Scan failed in View() even with prior filter, got:\n%s", view)
 		}
@@ -225,7 +225,7 @@ func TestPostDeleteRescanFailureClearsStaleRows(t *testing.T) {
 				t.Fatalf("expected m.cache[%q] dropped after post-delete rescan failure", dir)
 			}
 
-			view := m.View()
+			view := m.View().Content
 			if strings.Contains(view, "sibling.bin") {
 				t.Fatalf("remaining stale row stayed visible after post-delete rescan failure:\n%s", view)
 			}
@@ -233,7 +233,7 @@ func TestPostDeleteRescanFailureClearsStaleRows(t *testing.T) {
 				t.Fatalf("expected Scan failed in View(), got:\n%s", view)
 			}
 
-			updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
+			updated, _ = m.updateKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 			m = updated.(model)
 			if m.deleteConfirm || m.deleteTarget != nil {
 				t.Fatalf("Backspace must not confirm delete after failed post-delete rescan: confirm=%v target=%+v", m.deleteConfirm, m.deleteTarget)
@@ -280,7 +280,7 @@ func TestWindowResizeReclampsEntryAndLargeScrollOffsets(t *testing.T) {
 	if m.offset <= 0 || m.selected < m.offset || m.selected >= m.offset+entryVP {
 		t.Fatalf("entry selection %d outside resized viewport [%d, %d)", m.selected, m.offset, m.offset+entryVP)
 	}
-	if view := m.View(); !strings.Contains(view, "item-18.bin") {
+	if view := m.View().Content; !strings.Contains(view, "item-18.bin") {
 		t.Fatalf("selected entry missing from View() after shrink:\n%s", view)
 	}
 
@@ -289,7 +289,7 @@ func TestWindowResizeReclampsEntryAndLargeScrollOffsets(t *testing.T) {
 		t.Fatalf("large-file selection %d outside resized viewport [%d, %d)", m.largeSelected, m.largeOffset, m.largeOffset+largeVP)
 	}
 	m.showLargeFiles = true
-	if view := m.View(); !strings.Contains(view, "item-18.bin") {
+	if view := m.View().Content; !strings.Contains(view, "item-18.bin") {
 		t.Fatalf("selected large file missing from View() after shrink:\n%s", view)
 	}
 
