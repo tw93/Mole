@@ -2,6 +2,33 @@
 
 load helpers
 
+@test "Linux launcher and uninstall preserve literal names after the terminator" {
+    run env MOLE_TEST_MODE=1 MOLE_SKIP_MAIN=1 bash -c '
+        source "$MOLE_TEST_REPO/mole"
+        mole_debug_session_start() { :; }
+        run_mole_command() {
+            printf "debug=%s\n" "${MO_DEBUG:-0}"
+            printf "arg=<%s>\n" "${@:2}"
+        }
+        unset MO_DEBUG
+        main analyze --json -- --debug
+        main analyze --debug --json -- --debug
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = $'debug=0\narg=<--json>\narg=<-->\narg=<--debug>\ndebug=1\narg=<--json>\narg=<-->\narg=<--debug>' ]
+}
+@test "Linux uninstall does not treat names after the terminator as switches" {
+    run bash -c '
+        export SCRIPT_DIR="$MOLE_TEST_REPO"
+        unset MO_DEBUG
+        source "$MOLE_TEST_REPO/bin/uninstall.sh" --dry-run -- --list --help --yes --with-data --debug "Two words"
+        printf "dry=%s list=%s yes=%s data=%s debug=%s\n" "$DRY_RUN" "$LIST_ONLY" "$ASSUME_YES" "$WITH_DATA" "${MO_DEBUG:-0}"
+        printf "name=<%s>\n" "${NAMES[@]}"
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = $'dry=true list=false yes=false data=false debug=0\nname=<--list>\nname=<--help>\nname=<--yes>\nname=<--with-data>\nname=<--debug>\nname=<Two words>' ]
+}
+
 desktop() {
     local file="$1"
     shift
