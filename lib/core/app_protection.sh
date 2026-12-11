@@ -1046,6 +1046,35 @@ _mole_glob_path_matches() {
     done
 }
 
+# WHITELIST_PATTERNS with ASCII letters lowercased, for is_path_whitelisted.
+# An entry with a bracket expression stays as written: folding [!A-Z] or
+# [[:upper:]] would change what it matches, not just its case. Callers assign
+# WHITELIST_PATTERNS directly in several places, so the copy is keyed on the
+# array's contents: the entries joined with the unit separator, which the
+# whitelist loaders reject inside an entry. A list holding one anyway is
+# folded again on every call, since its key could match another list.
+_MOLE_WHITELIST_FOLD_KEY=""
+_MOLE_WHITELIST_FOLDED_PATTERNS=()
+_mole_fold_whitelist_patterns() {
+    local IFS=$'\x1f'
+    local key="${#WHITELIST_PATTERNS[@]}"$'\x1f'"${WHITELIST_PATTERNS[*]}"
+    [[ -n "$_MOLE_WHITELIST_FOLD_KEY" && "$key" == "$_MOLE_WHITELIST_FOLD_KEY" ]] && return 0
+    _MOLE_WHITELIST_FOLDED_PATTERNS=()
+    local entry folded cacheable=1
+    for entry in "${WHITELIST_PATTERNS[@]}"; do
+        [[ "$entry" == *$'\x1f'* ]] && cacheable=0
+        if [[ "$entry" == *\[* ]]; then
+            folded="$entry"
+        else
+            mole_ascii_lowercase folded "$entry"
+        fi
+        _MOLE_WHITELIST_FOLDED_PATTERNS+=("$folded")
+    done
+    _MOLE_WHITELIST_FOLD_KEY=""
+    [[ $cacheable -eq 1 ]] && _MOLE_WHITELIST_FOLD_KEY="$key"
+    return 0
+}
+
 # Check if a path is protected by whitelist patterns
 # Args: $1 - path to check
 # Returns: 0 if whitelisted, 1 if not
@@ -1055,6 +1084,14 @@ is_path_whitelisted() {
 
     # Empty whitelist means nothing is protected
     [[ ${#WHITELIST_PATTERNS[@]} -eq 0 ]] && return 1
+
+    # APFS ignores letter case, so ~/code and ~/Code are one folder, and a
+    # scan can reach it under a spelling the user never typed (the default
+    # project roots list ~/Code). Entries without a bracket expression are
+    # matched with ASCII case folded on both sides, as should_protect_path
+    # does (I-158); bracket entries keep exact matching. Every path the exact
+    # match keeps is still kept, so for a keep rule this only keeps more.
+    _mole_fold_whitelist_patterns
 
     # Normalize path (collapse consecutive slashes, remove trailing slash while
     # preserving "/"). Callers sometimes concat a glob expansion that already
@@ -1071,20 +1108,32 @@ is_path_whitelisted() {
         normalized_target="${normalized_target//$_slash_double/$_slash_single}"
     done
     normalized_target="${normalized_target%/}"
+    local exact_target="$normalized_target" folded_target="$normalized_target"
+    # Most targets are already lowercase; skip the 26 substitutions for them.
+    # The letters are listed, not ranged, so no locale widens the test.
+    if [[ "$normalized_target" == *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]* ]]; then
+        mole_ascii_lowercase folded_target "$normalized_target"
+    fi
     local pattern
     if [[ -z "$normalized_target" ]]; then
-        for pattern in "${WHITELIST_PATTERNS[@]}"; do
+        for pattern in "${_MOLE_WHITELIST_FOLDED_PATTERNS[@]}"; do
             [[ "$pattern" == /* ]] && return 0
         done
         return 1
     fi
 
-    local target_prefix="${normalized_target}/"
+    local target_prefix
     local target_is_abs=0
     [[ "$normalized_target" == /* ]] && target_is_abs=1
 
     local check_pattern lit
-    for pattern in "${WHITELIST_PATTERNS[@]}"; do
+    for pattern in "${_MOLE_WHITELIST_FOLDED_PATTERNS[@]}"; do
+        if [[ "$pattern" == *\[* ]]; then
+            normalized_target="$exact_target"
+        else
+            normalized_target="$folded_target"
+        fi
+        target_prefix="${normalized_target}/"
         case "$pattern" in
             "")
                 continue

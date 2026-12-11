@@ -1669,6 +1669,35 @@ EOF
     [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
 }
 
+@test "clean_project_caches keeps a whitelisted cache found under a differently cased root" {
+    # The default project roots include ~/dev. On a case-insensitive volume an
+    # on-disk ~/Dev answers to it, so the scan reports ~/dev/app/build, while
+    # the user writes the whitelist entry with the spelling Finder shows.
+    local fixture_home
+    fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/cased-root"
+    mkdir -p "$fixture_home/Dev/app/.dart_tool" "$fixture_home/Dev/app/build/outputs" \
+        "$fixture_home/.config/mole"
+    if [[ ! -d "$fixture_home/dev" ]]; then
+        skip "volume is case-sensitive"
+    fi
+    touch "$fixture_home/Dev/app/pubspec.yaml" "$fixture_home/Dev/app/.dart_tool/package_config.json"
+    echo "keep me" > "$fixture_home/Dev/app/build/outputs/app.apk"
+    printf '%s\n' "$fixture_home/Dev/app/build" > "$fixture_home/.config/mole/whitelist"
+
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=false
+MOLE_DRY_RUN=0
+MOLE_CURRENT_COMMAND=clean
+clean_project_caches
+# The scan reached the project: its .dart_tool went.
+[[ ! -e "$HOME/Dev/app/.dart_tool" ]] || { echo "SCAN_MISSED"; exit 1; }
+[[ -f "$HOME/Dev/app/build/outputs/app.apk" ]] || { echo "LOST_WHITELISTED_BUILD"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
+}
+
 @test "clean_project_caches scans configured roots instead of HOME" {
     local fixture_home
     fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/configured-roots"
