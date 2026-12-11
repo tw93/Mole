@@ -39,13 +39,22 @@ import (
 // itself a child of Downloads.
 // v13: Home totals count a file hard-linked across its children once.
 // v14: directory entries containing shared file identities are not reused.
-const cacheSchemaVersion = 14
+// v15: filtered overview measurements and full directory totals stay separate.
+const cacheSchemaVersion = 15
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`
 	Partial       bool      `json:"partial,omitempty"`
+	Filtered      bool      `json:"filtered,omitempty"`
 	Updated       time.Time `json:"updated"`
 	SchemaVersion int       `json:"schema_version"`
+}
+
+func (s overviewSizeSnapshot) scanState() scanState {
+	if s.Partial {
+		return scanPartial
+	}
+	return scanComplete
 }
 
 var (
@@ -166,39 +175,64 @@ func loadStoredOverviewSize(path string) (int64, error) {
 }
 
 func loadStoredOverviewMeasurement(path string) (int64, scanState, error) {
-	if path == "" {
-		return 0, scanComplete, fmt.Errorf("empty path")
+	snapshot, err := loadStoredOverviewSnapshot(path)
+	return snapshot.Size, snapshot.scanState(), err
+}
+
+// loadUnfilteredOverviewMeasurement keeps filtered snapshots out of a full
+// browse, including when the directory that triggered a filter has since gone.
+func loadUnfilteredOverviewMeasurement(path string) (int64, scanState, error) {
+	snapshot, err := loadStoredOverviewSnapshot(path)
+	if err != nil {
+		return 0, scanComplete, err
 	}
+	if snapshot.Filtered || isHomeOverviewPath(path) {
+		return 0, scanComplete, os.ErrNotExist
+	}
+	ignores, err := overviewIgnoreNamesForPath(path)
+	if err != nil {
+		return 0, scanComplete, err
+	}
+	if len(ignores) > 0 {
+		return 0, scanComplete, os.ErrNotExist
+	}
+	return snapshot.Size, snapshot.scanState(), nil
+}
+
+func loadStoredOverviewSnapshot(path string) (overviewSizeSnapshot, error) {
+	if path == "" {
+		return overviewSizeSnapshot{}, fmt.Errorf("empty path")
+	}
+	path = filepath.Clean(path)
 	overviewSnapshotMu.Lock()
 	defer overviewSnapshotMu.Unlock()
 	if err := ensureOverviewSnapshotCacheLocked(); err != nil {
-		return 0, scanComplete, err
-	}
-	if overviewSnapshotCache == nil {
-		return 0, scanComplete, fmt.Errorf("snapshot cache unavailable")
+		return overviewSizeSnapshot{}, err
 	}
 	if snapshot, ok := overviewSnapshotCache[path]; ok && snapshot.Size > 0 {
 		if stampWithin(time.Now(), snapshot.Updated, overviewCacheTTL) {
-			if snapshot.Partial {
-				return snapshot.Size, scanPartial, nil
-			}
-			return snapshot.Size, scanComplete, nil
+			return snapshot, nil
 		}
-		return 0, scanComplete, fmt.Errorf("snapshot expired")
+		return overviewSizeSnapshot{}, fmt.Errorf("snapshot expired")
 	}
-	return 0, scanComplete, fmt.Errorf("snapshot not found")
+	return overviewSizeSnapshot{}, fmt.Errorf("snapshot not found")
 }
 
 func storeOverviewSize(path string, size int64) error {
 	return storeOverviewMeasurement(path, size, false)
 }
 
-// storeOverviewMeasurement records a size; partial marks one that is missing
-// only folders the terminal is not allowed to read.
 func storeOverviewMeasurement(path string, size int64, partial bool) error {
+	return storeOverviewSnapshot(path, size, partial, false)
+}
+
+// Partial measurements are missing only folders the terminal cannot read.
+// Filtered measurements intentionally omitted subtrees by overview policy.
+func storeOverviewSnapshot(path string, size int64, partial, filtered bool) error {
 	if path == "" || size <= 0 {
 		return fmt.Errorf("invalid overview size")
 	}
+	path = filepath.Clean(path)
 	overviewSnapshotMu.Lock()
 	defer overviewSnapshotMu.Unlock()
 	if err := ensureOverviewSnapshotCacheLocked(); err != nil {
@@ -212,12 +246,14 @@ func storeOverviewMeasurement(path string, size int64, partial bool) error {
 	// while the recorded value still stands; the timestamp is only refreshed
 	// often enough to keep a live entry from aging out.
 	if existing, ok := overviewSnapshotCache[path]; ok && existing.Size == size && existing.Partial == partial &&
+		existing.Filtered == filtered &&
 		stampWithin(time.Now(), existing.Updated, overviewCacheTTL/overviewRefreshDivisor) {
 		return nil
 	}
 	overviewSnapshotCache[path] = overviewSizeSnapshot{
 		Size:          size,
 		Partial:       partial,
+		Filtered:      filtered,
 		Updated:       time.Now(),
 		SchemaVersion: cacheSchemaVersion,
 	}
@@ -292,16 +328,23 @@ func loadOverviewCachedMeasurement(path string) (int64, scanState, error) {
 	if path == "" {
 		return 0, scanComplete, fmt.Errorf("empty path")
 	}
-	// Both cache tiers store the whole folder. Old Downloads needs an age-filtered scan.
+	// Old Downloads needs an age-filtered scan.
 	if isOldDownloadsOverviewPath(path) {
 		return 0, scanComplete, os.ErrNotExist
 	}
 	if snapshot, state, err := loadStoredOverviewMeasurement(path); err == nil {
 		return snapshot, state, nil
 	}
+	// A full Home browse includes the separate User Cache overview row.
+	if isHomeOverviewPath(path) {
+		return 0, scanComplete, os.ErrNotExist
+	}
 	cacheEntry, err := loadCacheFromDisk(path)
 	if err != nil {
 		return 0, scanComplete, err
+	}
+	if cacheEntry.HasOverviewIgnoredChild {
+		return 0, scanComplete, os.ErrNotExist
 	}
 	_ = storeOverviewMeasurement(path, cacheEntry.TotalSize, cacheEntry.State != scanComplete)
 	return cacheEntry.TotalSize, cacheEntry.State, nil
@@ -718,15 +761,16 @@ func saveCacheToDiskWithOptions(publication *scanPublication, path string, resul
 		needsRefresh = true
 	}
 	entry := cacheEntry{
-		State:         result.State,
-		Entries:       entries,
-		LargeFiles:    result.LargeFiles,
-		TotalSize:     result.TotalSize,
-		TotalFiles:    result.TotalFiles,
-		ModTime:       info.ModTime(),
-		ScanTime:      time.Now(),
-		NeedsRefresh:  needsRefresh,
-		SchemaVersion: cacheSchemaVersion,
+		State:                   result.State,
+		Entries:                 entries,
+		LargeFiles:              result.LargeFiles,
+		TotalSize:               result.TotalSize,
+		TotalFiles:              result.TotalFiles,
+		ModTime:                 info.ModTime(),
+		ScanTime:                time.Now(),
+		NeedsRefresh:            needsRefresh,
+		HasOverviewIgnoredChild: result.hasOverviewIgnoredChild,
+		SchemaVersion:           cacheSchemaVersion,
 	}
 
 	// Written through a temp file so a kill mid-encode cannot leave a truncated
@@ -845,8 +889,9 @@ func removeOverviewSnapshots(paths ...string) {
 		if path == "" {
 			continue
 		}
-		if _, ok := overviewSnapshotCache[path]; ok {
-			delete(overviewSnapshotCache, path)
+		cleanPath := filepath.Clean(path)
+		if _, ok := overviewSnapshotCache[cleanPath]; ok {
+			delete(overviewSnapshotCache, cleanPath)
 			removed = true
 		}
 	}

@@ -4188,7 +4188,7 @@ func TestUnavailableEntryCannotBeSelectedForDeletion(t *testing.T) {
 
 func TestOldSchemaSizesAreRejectedByEveryLoader(t *testing.T) {
 	for _, loader := range []string{"fresh", "stale", "overview-gob", "overview-json"} {
-		for _, version := range []int{5, 6, cacheSchemaVersion} {
+		for _, version := range []int{5, 6, 14, cacheSchemaVersion} {
 			t.Run(fmt.Sprintf("%s/schema%d", loader, version), func(t *testing.T) {
 				home := t.TempDir()
 				t.Setenv("HOME", home)
@@ -4237,10 +4237,10 @@ func TestOldSchemaSizesAreRejectedByEveryLoader(t *testing.T) {
 				case "overview-json":
 					_, _, err = loadStoredOverviewMeasurement(target)
 				}
-				if version <= 6 && err == nil {
+				if version != cacheSchemaVersion && err == nil {
 					t.Fatalf("schema %d stale sizes were accepted", version)
 				}
-				if version > 6 && err != nil {
+				if version == cacheSchemaVersion && err != nil {
 					t.Fatalf("current schema rejected: %v", err)
 				}
 			})

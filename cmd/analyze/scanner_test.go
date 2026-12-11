@@ -76,7 +76,11 @@ func TestGetDirectorySizeFromDuMeasuresUserLibraryInOneTraversal(t *testing.T) {
 	useDuStub(t, filepath.Join(binDir, "du"))
 	t.Setenv("MOLE_TEST_DU_OPERANDS", operandLog)
 
-	size, err := getDirectorySizeFromDuWithExcludeAndIgnores(context.Background(), library, "", overviewIgnoreNamesForPath(library), duTimeout)
+	ignoreNames, err := overviewIgnoreNamesForPath(library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size, err := getDirectorySizeFromDuWithExcludeAndIgnores(context.Background(), library, "", ignoreNames, duTimeout)
 	if err != nil {
 		t.Fatalf("getDirectorySizeFromDuWithExcludeAndIgnores: %v", err)
 	}

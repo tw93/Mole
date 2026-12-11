@@ -92,6 +92,9 @@ type scanResult struct {
 	LargeFiles []fileEntry
 	TotalSize  int64
 	TotalFiles int64
+	// Record direct children before skipping or shortening the listing. Their
+	// presence activates the overview's ignore rules for the entire subtree.
+	hasOverviewIgnoredChild bool
 	// hasSharedFiles is true when this subtree contains a file with shared
 	// identity (nlink > 1), whether counted in full or deduplicated to zero.
 	// Such results are scan-order dependent and must not be written to the
@@ -109,19 +112,36 @@ func (r scanResult) persistable() bool {
 	return r.State == scanComplete || (r.State == scanPartial && !r.transientFailure)
 }
 
+func (r scanResult) canWarmOverview(path string) bool {
+	return r.State == scanComplete && r.TotalSize > 0 && !r.hasOverviewIgnoredChild &&
+		!isHomeOverviewPath(path) && !isOldDownloadsOverviewPath(path)
+}
+
 type cacheEntry struct {
-	State        scanState
-	Entries      []dirEntry
-	LargeFiles   []fileEntry
-	TotalSize    int64
-	TotalFiles   int64
-	ModTime      time.Time
-	ScanTime     time.Time
-	NeedsRefresh bool
+	State                   scanState
+	Entries                 []dirEntry
+	LargeFiles              []fileEntry
+	TotalSize               int64
+	TotalFiles              int64
+	ModTime                 time.Time
+	ScanTime                time.Time
+	NeedsRefresh            bool
+	HasOverviewIgnoredChild bool
 	// SchemaVersion guards against reusing cache written by an older binary
 	// with different sizing semantics. Entries not at cacheSchemaVersion are
 	// rejected on load. Old caches decode this as 0.
 	SchemaVersion int
+}
+
+func (e *cacheEntry) scanResult() scanResult {
+	return scanResult{
+		State:                   e.State,
+		Entries:                 e.Entries,
+		LargeFiles:              e.LargeFiles,
+		TotalSize:               e.TotalSize,
+		TotalFiles:              e.TotalFiles,
+		hasOverviewIgnoredChild: e.HasOverviewIgnoredChild,
+	}
 }
 
 type historyEntry struct {
@@ -311,8 +331,7 @@ func (m *model) hydrateOverviewEntries() {
 	}
 	for i := range m.entries {
 		path := m.entries[i].Path
-		// Browsing Downloads puts the whole folder's size in overviewSizeCache,
-		// so the age-filtered size has a map of its own.
+		// The age-filtered Downloads size has a map of its own.
 		if isOldDownloadsOverviewPath(path) {
 			if size, ok := m.oldDownloadsSize[path]; ok {
 				m.entries[i].Size = size

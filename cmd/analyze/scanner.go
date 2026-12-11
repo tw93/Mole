@@ -304,6 +304,7 @@ func scanPathConcurrentWithLimiter(ctx context.Context, root string, filesScanne
 	var total int64
 	var localFilesScanned int64
 	var localBytesScanned int64
+	var hasOverviewIgnoredChild bool
 	var subtreeFilesScanned atomic.Int64
 	var hasSharedFiles atomic.Bool
 	var incomplete atomic.Bool
@@ -379,8 +380,7 @@ func scanPathConcurrentWithLimiter(ctx context.Context, root string, filesScanne
 	})
 
 	isRootDir := root == "/"
-	home := os.Getenv("HOME")
-	isHomeDir := home != "" && root == home
+	isHomeDir := isHomeOverviewPath(root)
 	noatime := currentMountTable().noAccessTime(root)
 
 scanChildren:
@@ -419,6 +419,7 @@ scanChildren:
 		}
 
 		if child.IsDir() {
+			hasOverviewIgnoredChild = hasOverviewIgnoredChild || overviewDuIgnoreNames[child.Name()]
 			if defaultSkipDirs[child.Name()] {
 				continue
 			}
@@ -442,7 +443,7 @@ scanChildren:
 					}
 					result := scanResult{}
 					if cachePolicy == scanCacheReuse {
-						if cached, state, err := loadStoredOverviewMeasurement(path); err == nil && cached > 0 {
+						if cached, state, err := loadUnfilteredOverviewMeasurement(path); err == nil && cached > 0 {
 							result.TotalSize = cached
 							result.State = state
 						}
@@ -633,13 +634,14 @@ scanChildren:
 		state = scanPartial
 	}
 	return scanResult{
-		State:            state,
-		Entries:          entries,
-		LargeFiles:       largeFiles,
-		TotalSize:        total,
-		TotalFiles:       localFilesScanned + subtreeFilesScanned.Load(),
-		hasSharedFiles:   hasSharedFiles.Load(),
-		transientFailure: transient.Load(),
+		State:                   state,
+		Entries:                 entries,
+		LargeFiles:              largeFiles,
+		TotalSize:               total,
+		TotalFiles:              localFilesScanned + subtreeFilesScanned.Load(),
+		hasOverviewIgnoredChild: hasOverviewIgnoredChild,
+		hasSharedFiles:          hasSharedFiles.Load(),
+		transientFailure:        transient.Load(),
 	}, nil
 }
 
@@ -660,13 +662,7 @@ func loadCachedSubdirResult(ctx context.Context, path string, largeFileChan chan
 		return scanResult{}, false
 	}
 
-	result := scanResult{
-		State:      cached.State,
-		Entries:    cached.Entries,
-		LargeFiles: cached.LargeFiles,
-		TotalSize:  cached.TotalSize,
-		TotalFiles: cached.TotalFiles,
-	}
+	result := cached.scanResult()
 	publishLargeFiles(ctx, result.LargeFiles, largeFileChan)
 	return result, true
 }
@@ -845,6 +841,11 @@ func measureOverviewSize(ctx context.Context, path string) (int64, error) {
 	return measureOverviewSizeWithPublication(ctx, path, nil)
 }
 
+func isHomeOverviewPath(path string) bool {
+	home := os.Getenv("HOME")
+	return home != "" && filepath.Clean(path) == filepath.Clean(home)
+}
+
 func measureOverviewSizeWithPublication(ctx context.Context, path string, publication *scanPublication) (int64, error) {
 	if path == "" {
 		return 0, fmt.Errorf("empty path")
@@ -873,21 +874,21 @@ func measureOverviewSizeWithPublication(ctx context.Context, path string, public
 	}
 
 	// Determine if we should exclude ~/.cache (when scanning Home)
-	home := os.Getenv("HOME")
 	excludePath := ""
-	if home != "" && path == home {
-		excludePath = filepath.Join(home, homeCacheDirName)
+	if isHomeOverviewPath(path) {
+		excludePath = filepath.Join(path, homeCacheDirName)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, overviewDuTimeout)
 	defer cancel()
-	ignoreNames := overviewIgnoreNamesForPath(path)
+	ignoreNames, _ := overviewIgnoreNamesForPath(path)
 	size, err := getDirectorySizeFromDuWithExcludeAndIgnores(ctx, path, excludePath, ignoreNames, overviewDuTimeout)
 	if err != nil && size == 0 && ctx.Err() == nil {
 		size, err = getDirectoryLogicalSizeWithExclude(ctx, path, excludePath, ignoreNames)
 	}
 	if overviewMeasurementStorable(size, err) {
-		store := func() error { return storeOverviewMeasurement(path, size, err != nil) }
+		filtered := excludePath != "" || len(ignoreNames) > 0
+		store := func() error { return storeOverviewSnapshot(path, size, err != nil, filtered) }
 		if publication != nil {
 			if storeErr := publication.commit(store); errors.Is(storeErr, context.Canceled) || errors.Is(storeErr, context.DeadlineExceeded) {
 				return 0, storeErr
@@ -1087,10 +1088,10 @@ func validateDuIgnoreName(name string) error {
 	return nil
 }
 
-func overviewIgnoreNamesForPath(path string) []string {
+func overviewIgnoreNamesForPath(path string) ([]string, error) {
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 
 	ignoreNames := make([]string, 0, len(overviewDuIgnoreNames))
@@ -1100,7 +1101,7 @@ func overviewIgnoreNamesForPath(path string) []string {
 			ignoreNames = append(ignoreNames, name)
 		}
 	}
-	return ignoreNames
+	return ignoreNames, nil
 }
 
 func getDirectoryLogicalSizeWithExclude(ctx context.Context, path string, excludePath string, ignoreNames []string) (int64, error) {
