@@ -1818,12 +1818,13 @@ is_path_whitelisted "/Users/alice/work/a/b/deriveddata" || exit 16
 [[ "${WHITELIST_PATTERNS[0]}" == "/Users/alice/Dev/app/build" ]] || exit 31
 
 # A bracket expression keeps exact matching: folding [!A-Z] or [[:upper:]]
-# would change which names it matches, not just their case.
+# would change which names it matches, not just their case. Bracket byte
+# ranges ([!A-Z], [A-z]) require C collation rather than UTF-8 dictionary order.
 WHITELIST_PATTERNS=("/Users/x/[!A-Z]*" "/Users/y/[[:upper:]]*" "/Users/z/[A-z]*")
-is_path_whitelisted "/Users/x/foo" || exit 51
+(export LC_ALL=C; is_path_whitelisted "/Users/x/foo") || exit 51
 is_path_whitelisted "/Users/y/Foo" || exit 52
-is_path_whitelisted "/Users/z/_foo" || exit 53
-! is_path_whitelisted "/Users/x/Foo" || exit 54
+(export LC_ALL=C; is_path_whitelisted "/Users/z/_foo") || exit 53
+(export LC_ALL=C; ! is_path_whitelisted "/Users/x/Foo") || exit 54
 ! is_path_whitelisted "/Users/y/foo" || exit 55
 
 # Lists whose entries join to the same cache key are still told apart.
