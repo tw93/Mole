@@ -7,10 +7,18 @@ import (
 	"strings"
 	"sync/atomic"
 	"unicode"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 // View renders the TUI.
-func (m model) View() string {
+func (m model) View() tea.View {
+	view := tea.NewView(m.viewContent())
+	view.AltScreen = true
+	return view
+}
+
+func (m model) viewContent() string {
 	var b strings.Builder
 	fmt.Fprintln(&b)
 

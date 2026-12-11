@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -46,7 +46,7 @@ func TestStatusViewFitsShortViewport(t *testing.T) {
 				m := model{width: width, height: 60, schedule: collectionSchedule{hasSnapshot: true}, metrics: snapshot, cpuCores: 0, fullCollected: true}
 				next, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: height})
 				m = next.(model)
-				view := m.View()
+				view := m.View().Content
 				plain := stripANSI(view)
 				got := lipgloss.Height(view)
 				t.Logf("frame=%d terminal=%d", got, height)
@@ -66,8 +66,8 @@ func TestStatusViewFitsShortViewport(t *testing.T) {
 				}
 				grown, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 100})
 				restored := grown.(model)
-				rv := stripANSI(restored.View())
-				if strings.Count(rv, "Core") != 20 || lipgloss.Height(restored.View()) != 100 || !strings.Contains(rv, "Network") || strings.Contains(rv, "Terminal too small") {
+				rv := stripANSI(restored.View().Content)
+				if strings.Count(rv, "Core") != 20 || lipgloss.Height(restored.View().Content) != 100 || !strings.Contains(rv, "Network") || strings.Contains(rv, "Terminal too small") {
 					t.Fatal("tall resize did not recover")
 				}
 			})
@@ -82,17 +82,17 @@ func TestStatusTooSmallThresholdFollowsTheLinuxLayout(t *testing.T) {
 	for _, width := range []int{120, 80} {
 		base := model{width: width, height: 500, schedule: collectionSchedule{hasSnapshot: true}, metrics: linuxRichSnapshot(), cpuCores: cpuCoresCycle[0], fullCollected: true}
 		// A terminal this tall only pads, so trimming the padding leaves the frame.
-		min := lipgloss.Height(strings.TrimRight(base.View(), "\n"))
+		min := lipgloss.Height(strings.TrimRight(base.View().Content, "\n"))
 		t.Logf("width=%d smallest dashboard frame=%d rows", width, min)
 
 		fits := base
 		fits.height = min
-		if v := stripANSI(fits.View()); strings.Contains(v, "Terminal too small") || !strings.Contains(v, "Network") {
+		if v := stripANSI(fits.View().Content); strings.Contains(v, "Terminal too small") || !strings.Contains(v, "Network") {
 			t.Fatalf("width=%d height=%d: dashboard should fit", width, min)
 		}
 		short := base
 		short.height = min - 1
-		v := stripANSI(short.View())
+		v := stripANSI(short.View().Content)
 		if !strings.Contains(v, tooSmallMessage) || strings.Contains(v, "Network") {
 			t.Fatalf("width=%d height=%d: want only the guidance, got %q", width, min-1, v)
 		}
@@ -103,7 +103,7 @@ func TestStatusHeightFallbackFitsTinyWidths(t *testing.T) {
 	for _, width := range []int{1, 2, 10, 30} {
 		for _, height := range []int{1, 2, 10} {
 			m := model{width: width, height: height, schedule: collectionSchedule{hasSnapshot: true}, catHidden: true}
-			view := m.View()
+			view := m.View().Content
 			if lipgloss.Height(view) != height {
 				t.Fatalf("%dx%d: rendered %d rows", width, height, lipgloss.Height(view))
 			}
@@ -134,9 +134,9 @@ func (m heightTestRuntime) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m heightTestRuntime) View() string {
+func (m heightTestRuntime) View() tea.View {
 	if !m.ready {
-		return ""
+		return tea.NewView("")
 	}
 	return m.dashboard.View()
 }
@@ -150,7 +150,7 @@ func TestStatusRendererShowsHeightFallback(t *testing.T) {
 			}
 			m := model{width: 120, height: height, schedule: collectionSchedule{hasSnapshot: true}, metrics: MetricsSnapshot{CPU: cpu}, fullCollected: true}
 			var out bytes.Buffer
-			p := tea.NewProgram(heightTestRuntime{dashboard: m}, tea.WithInput(nil), tea.WithOutput(&out), tea.WithAltScreen(), tea.WithoutSignalHandler())
+			p := tea.NewProgram(heightTestRuntime{dashboard: m}, tea.WithInput(nil), tea.WithOutput(&out), tea.WithWindowSize(m.width, m.height), tea.WithoutSignalHandler())
 			if _, err := p.Run(); err != nil {
 				t.Fatal(err)
 			}

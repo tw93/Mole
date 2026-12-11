@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestGoBackClearsSelectionAndPreventsSilentChildDelete(t *testing.T) {
@@ -45,7 +45,7 @@ func TestGoBackClearsSelectionAndPreventsSilentChildDelete(t *testing.T) {
 		}
 
 		// Select child file with Space.
-		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeySpace})
+		updated, _ := m.updateKey(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 		m = updated.(model)
 		if !m.multiSelected[keepFile] {
 			t.Fatalf("expected Space to select %s, got %v", keepFile, m.multiSelected)
@@ -62,12 +62,12 @@ func TestGoBackClearsSelectionAndPreventsSilentChildDelete(t *testing.T) {
 		}
 
 		// Backspace must not enter delete confirm and Enter must not delete keep.txt.
-		updated, cmd := m.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		updated, cmd := m.updateKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		m = updated.(model)
 		if m.deleteConfirm || m.deleteTarget != nil || cmd != nil {
 			t.Fatalf("Backspace after goBack entered deleteConfirm=%v target=%+v cmd=%v", m.deleteConfirm, m.deleteTarget, cmd != nil)
 		}
-		updated, cmd = m.updateKey(tea.KeyMsg{Type: tea.KeyEnter})
+		updated, cmd = m.updateKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = updated.(model)
 		if m.deleting || cmd != nil {
 			t.Fatalf("Enter after goBack started deletion: deleting=%v cmd=%v", m.deleting, cmd != nil)
@@ -105,7 +105,7 @@ func TestGoBackClearsSelectionAndPreventsSilentChildDelete(t *testing.T) {
 			height:       40,
 		}
 
-		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeySpace})
+		updated, _ := m.updateKey(tea.KeyPressMsg{Code: tea.KeySpace})
 		m = updated.(model)
 		if !m.multiSelected[keepFile] {
 			t.Fatalf("expected Space to select %s", keepFile)
@@ -120,7 +120,7 @@ func TestGoBackClearsSelectionAndPreventsSilentChildDelete(t *testing.T) {
 			t.Fatalf("goBack() to overview left stale selection: entries=%v large=%v", m.multiSelected, m.largeMultiSelected)
 		}
 
-		updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		updated, _ = m.updateKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		m = updated.(model)
 		if m.deleteConfirm || m.deleteTarget != nil {
 			t.Fatalf("Backspace in overview entered deleteConfirm=%v target=%+v", m.deleteConfirm, m.deleteTarget)
@@ -147,7 +147,7 @@ func TestGoBackClearsSelectionAndPreventsSilentChildDelete(t *testing.T) {
 			height:       40,
 		}
 
-		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeySpace})
+		updated, _ := m.updateKey(tea.KeyPressMsg{Code: tea.KeySpace})
 		m = updated.(model)
 		updated, _ = m.goBack()
 		m = updated.(model)
@@ -155,13 +155,13 @@ func TestGoBackClearsSelectionAndPreventsSilentChildDelete(t *testing.T) {
 			t.Fatalf("goBack() left stale selection: %v", m.multiSelected)
 		}
 
-		updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		updated, _ = m.updateKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		m = updated.(model)
 		if !m.deleteConfirm || m.deleteTarget == nil || m.deleteTarget.Path != child {
 			t.Fatalf("expected visible delete target %q, got confirm=%v target=%+v", child, m.deleteConfirm, m.deleteTarget)
 		}
-		if !strings.Contains(m.View(), "Move to Trash:") {
-			t.Fatalf("expected visible Move to Trash confirmation bar, got:\n%s", m.View())
+		if !strings.Contains(m.View().Content, "Move to Trash:") {
+			t.Fatalf("expected visible Move to Trash confirmation bar, got:\n%s", m.View().Content)
 		}
 	})
 }
@@ -200,12 +200,12 @@ func TestSwitchToOverviewModeClearsSelection(t *testing.T) {
 func TestLeavingLargeFilesClearsLargeMultiSelected(t *testing.T) {
 	keys := []struct {
 		name string
-		msg  tea.KeyMsg
+		msg  tea.KeyPressMsg
 	}{
-		{name: "b", msg: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}}},
-		{name: "left", msg: tea.KeyMsg{Type: tea.KeyLeft}},
-		{name: "h", msg: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}}},
-		{name: "t", msg: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}}},
+		{name: "b", msg: tea.KeyPressMsg{Code: 'b', Text: "b"}},
+		{name: "left", msg: tea.KeyPressMsg{Code: tea.KeyLeft}},
+		{name: "h", msg: tea.KeyPressMsg{Code: 'h', Text: "h"}},
+		{name: "t", msg: tea.KeyPressMsg{Code: 't', Text: "t"}},
 	}
 
 	for _, tc := range keys {
@@ -215,7 +215,7 @@ func TestLeavingLargeFilesClearsLargeMultiSelected(t *testing.T) {
 			m.entries = m.entriesAll
 
 			// Select a file in Top Files view with Space.
-			updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeySpace})
+			updated, _ := m.updateKey(tea.KeyPressMsg{Code: tea.KeySpace})
 			m = updated.(model)
 			if len(m.largeMultiSelected) != 1 {
 				t.Fatalf("expected 1 selected large file, got %v", m.largeMultiSelected)
@@ -239,7 +239,7 @@ func TestDeleteConfirmPrunesStaleSelectionAndRequiresVisibleTarget(t *testing.T)
 		stalePath := "/tmp/other/secret.txt"
 		m.multiSelected = map[string]bool{stalePath: true}
 
-		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		updated, _ := m.updateKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		m = updated.(model)
 		if m.deleteConfirm || m.deleteTarget != nil {
 			t.Fatalf("stale-only selection must not enter delete confirm: confirm=%v target=%+v", m.deleteConfirm, m.deleteTarget)
@@ -247,12 +247,12 @@ func TestDeleteConfirmPrunesStaleSelectionAndRequiresVisibleTarget(t *testing.T)
 		if len(m.multiSelected) != 0 {
 			t.Fatalf("stale-only selection must be pruned, got %v", m.multiSelected)
 		}
-		if strings.Contains(m.View(), "Move to Trash:") {
-			t.Fatalf("unexpected Move to Trash prompt in view:\n%s", m.View())
+		if strings.Contains(m.View().Content, "Move to Trash:") {
+			t.Fatalf("unexpected Move to Trash prompt in view:\n%s", m.View().Content)
 		}
 
 		// Pressing Enter afterward must not trigger deletion of stalePath.
-		updated, cmd := m.updateKey(tea.KeyMsg{Type: tea.KeyEnter})
+		updated, cmd := m.updateKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = updated.(model)
 		if m.deleting {
 			t.Fatalf("Enter after pruned stale selection unexpectedly started deletion (cmd=%v)", cmd != nil)
@@ -265,7 +265,7 @@ func TestDeleteConfirmPrunesStaleSelectionAndRequiresVisibleTarget(t *testing.T)
 		visiblePath := "/tmp/p/logs"
 		m.multiSelected = map[string]bool{stalePath: true, visiblePath: true}
 
-		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		updated, _ := m.updateKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		m = updated.(model)
 		if !m.deleteConfirm || m.deleteTarget == nil || m.deleteTarget.Path != visiblePath {
 			t.Fatalf("expected delete confirm targeting %q, got confirm=%v target=%+v", visiblePath, m.deleteConfirm, m.deleteTarget)
@@ -273,8 +273,8 @@ func TestDeleteConfirmPrunesStaleSelectionAndRequiresVisibleTarget(t *testing.T)
 		if len(m.multiSelected) != 1 || !m.multiSelected[visiblePath] || m.multiSelected[stalePath] {
 			t.Fatalf("expected only %q in multiSelected, got %v", visiblePath, m.multiSelected)
 		}
-		if !strings.Contains(m.View(), "Move to Trash:") {
-			t.Fatalf("expected visible Move to Trash prompt, got:\n%s", m.View())
+		if !strings.Contains(m.View().Content, "Move to Trash:") {
+			t.Fatalf("expected visible Move to Trash prompt, got:\n%s", m.View().Content)
 		}
 	})
 
@@ -282,7 +282,7 @@ func TestDeleteConfirmPrunesStaleSelectionAndRequiresVisibleTarget(t *testing.T)
 		m := topFilesFixture()
 		m.largeMultiSelected = map[string]bool{"/tmp/other/stale.mp4": true}
 
-		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyDelete})
+		updated, _ := m.updateKey(tea.KeyPressMsg{Code: tea.KeyDelete})
 		m = updated.(model)
 		if m.deleteConfirm || m.deleteTarget != nil {
 			t.Fatalf("stale-only large selection must not enter delete confirm: confirm=%v target=%+v", m.deleteConfirm, m.deleteTarget)
@@ -291,7 +291,7 @@ func TestDeleteConfirmPrunesStaleSelectionAndRequiresVisibleTarget(t *testing.T)
 			t.Fatalf("stale-only large selection must be pruned, got %v", m.largeMultiSelected)
 		}
 
-		updated, cmd := m.updateKey(tea.KeyMsg{Type: tea.KeyEnter})
+		updated, cmd := m.updateKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = updated.(model)
 		if m.deleting || cmd != nil {
 			t.Fatalf("Enter after pruned large selection started deletion: deleting=%v cmd=%v", m.deleting, cmd != nil)
@@ -304,7 +304,7 @@ func TestDeleteConfirmPrunesStaleSelectionAndRequiresVisibleTarget(t *testing.T)
 		visiblePath := "/tmp/p/beta.mp4"
 		m.largeMultiSelected = map[string]bool{stalePath: true, visiblePath: true}
 
-		updated, _ := m.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
+		updated, _ := m.updateKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		m = updated.(model)
 		if !m.deleteConfirm || m.deleteTarget == nil || m.deleteTarget.Path != visiblePath {
 			t.Fatalf("expected delete confirm targeting %q, got confirm=%v target=%+v", visiblePath, m.deleteConfirm, m.deleteTarget)
@@ -320,7 +320,7 @@ func TestDeleteConfirmPrunesStaleSelectionAndRequiresVisibleTarget(t *testing.T)
 		m.deleteTarget = nil
 		m.multiSelected = map[string]bool{"/tmp/other/secret.txt": true}
 
-		updated, cmd := m.updateKey(tea.KeyMsg{Type: tea.KeyEnter})
+		updated, cmd := m.updateKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = updated.(model)
 		if m.deleting || cmd != nil {
 			t.Fatalf("Enter in deleteConfirm must not delete non-visible path: deleting=%v cmd=%v", m.deleting, cmd != nil)
