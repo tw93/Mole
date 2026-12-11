@@ -120,8 +120,21 @@ remove_stale_completion_entries() {
 
 if [[ $# -gt 0 ]]; then
     normalized_args=()
-    for arg in "$@"; do
+    while [[ $# -gt 0 ]]; do
+        arg="$1"
+        shift
         case "$arg" in
+            --)
+                case "${#normalized_args[@]}:$#:${1:-}" in
+                    0:1:bash | 0:1:zsh | 0:1:fish) normalized_args+=("$1") ;;
+                    1:0:) ;;
+                    *)
+                        printf '%s\n' 'Usage: mo completion [--dry-run] [bash|zsh|fish]' >&2
+                        exit 1
+                        ;;
+                esac
+                break
+                ;;
             "--dry-run" | "-n")
                 export MOLE_DRY_RUN=1
                 ;;
@@ -349,7 +362,7 @@ case "$1" in
         cat << EOF
 _mole_completions()
 {
-    local cur_word prev_word subcommand
+    local cur_word prev_word subcommand i path
     cur_word="\${COMP_WORDS[\$COMP_CWORD]}"
     prev_word="\${COMP_WORDS[\$COMP_CWORD-1]}"
     subcommand="\${COMP_WORDS[1]}"
@@ -357,6 +370,24 @@ _mole_completions()
     if [ "\$COMP_CWORD" -eq 1 ]; then
         COMPREPLY=( \$(compgen -W "$command_words" -- "\$cur_word") )
     else
+        for ((i = 2; i < \$COMP_CWORD; i++)); do
+            [[ "\${COMP_WORDS[i]}" == -- ]] || continue
+            COMPREPLY=()
+            case "\$subcommand" in
+                analyze|analyse)
+                    while IFS= read -r path; do
+                        printf -v path '%q' "\$path"
+                        COMPREPLY+=("\$path")
+                    done < <(compgen -f -- "\$cur_word")
+                    ;;
+                completion)
+                    if (( i == 2 && \$COMP_CWORD == 3 )); then
+                        COMPREPLY=( \$(compgen -W "bash zsh fish" -- "\$cur_word") )
+                    fi
+                    ;;
+            esac
+            return 0
+        done
         case "\$subcommand" in
             clean)
                 case "\$prev_word" in
@@ -407,7 +438,7 @@ EOF
         printf '    fi\n'
         printf "    case \"\$words[2]\" in\n"
         printf '        clean)\n'
-        printf '            _arguments \\\n'
+        printf '            _arguments -S \\\n'
         printf "                '--dry-run[Preview cleanup without making changes]' \\\\\n"
         printf "                '-n[Preview cleanup without making changes]' \\\\\n"
         printf "                '--external[Clean OS metadata from an external volume]:path:_files -/' \\\\\n"
@@ -416,19 +447,19 @@ EOF
         printf "                '(-h --help)'{-h,--help}'[Show help]'\n"
         printf '            ;;\n'
         printf '        analyze|analyse)\n'
-        printf '            _arguments \\\n'
+        printf '            _arguments -S \\\n'
         printf "                '--json[Output analysis as JSON]' \\\\\n"
         printf "                '(-h --help)'{-h,--help}'[Show help]' \\\\\n"
         printf "                '*:path:_files'\n"
         printf '            ;;\n'
         printf '        history)\n'
-        printf '            _arguments \\\n'
+        printf '            _arguments -S \\\n'
         printf "                '--json[Output history as JSON]' \\\\\n"
         printf "                '--limit[Limit recent entries]:limit:' \\\\\n"
         printf "                '(-h --help)'{-h,--help}'[Show help]'\n"
         printf '            ;;\n'
         printf '        purge)\n'
-        printf '            _arguments \\\n'
+        printf '            _arguments -S \\\n'
         printf "                '--paths[Edit custom scan directories]' \\\\\n"
         printf "                '--dry-run[Preview purge actions without making changes]' \\\\\n"
         printf "                '-n[Preview purge actions without making changes]' \\\\\n"
@@ -438,7 +469,7 @@ EOF
         printf "                '(-h --help)'{-h,--help}'[Show help]'\n"
         printf '            ;;\n'
         printf '        completion)\n'
-        printf "            _arguments '1:shell:(bash zsh fish)'\n"
+        printf "            _arguments -S '1:shell:(bash zsh fish)'\n"
         printf '            ;;\n'
         printf '        *)\n'
         printf "            _describe 'subcommand' subcommands\n"

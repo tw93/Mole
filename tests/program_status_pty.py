@@ -96,3 +96,25 @@ run('JSON output', 'run_mole_command "$STUB_ROOT/bin/clean.sh" --json', [],
     required=b'stub ran --json')
 run('redirected output', '(run_mole_command "$STUB_ROOT/bin/clean.sh") > "$HOME/out"; cat "$HOME/out"',
     [], required=b'stub ran')
+
+# Exercise both dispatch decisions on a terminal. Stand in for the Go UI and
+# disable network checks in the fixture so the only output under test is Mole's.
+analyze = r'''
+cp "$TEST_ROOT/mole" "$STUB_ROOT/"
+cp -R "$TEST_ROOT/lib" "$STUB_ROOT/"
+printf '\ncheck_for_updates() { :; }\n' >> "$STUB_ROOT/lib/manage/update.sh"
+cp "$TEST_ROOT/bin/analyze.sh" "$STUB_ROOT/bin/"
+cp "$STUB_ROOT/bin/clean.sh" "$STUB_ROOT/bin/analyze-go"
+cd "$STUB_ROOT"
+mkdir ./--json ./--help
+unset MOLE_SKIP_MAIN
+./mole analyze '''
+
+run('JSON option before separator', analyze + '--json -- --json', [],
+    required=b'stub ran --json -- --json')
+run('explicit relative path', analyze + '-- ./--json', ['working'],
+    required=b'stub ran -- ./--json')
+run('literal JSON path', analyze + '-- --json', ['working'],
+    required=b'stub ran -- --json')
+run('literal help path', analyze + '-- --help', ['working'],
+    required=b'stub ran -- --help')

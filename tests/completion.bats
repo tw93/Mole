@@ -353,3 +353,46 @@ SH
     grep -Fq '# Completions for mole' "$fish_dir/mole.fish" || { cat "$fish_dir/mole.fish"; return 1; }
     grep -Fxq "source $fish_dir/mole.fish" "$fish_dir/mo.fish" || { cat "$fish_dir/mo.fish"; return 1; }
 }
+
+@test "bash analyze completion suggests literal paths after the terminator" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        /bin/bash --noprofile --norc << 'INNER'
+set -e
+cd "$HOME"
+mkdir './--json folder'
+eval "$("$PROJECT_ROOT/bin/completion.sh" bash)"
+
+COMP_WORDS=(mo analyze --j)
+COMP_CWORD=2
+_mole_completions
+[[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == "--json" ]] || exit 1
+
+COMP_WORDS=(mo analyse --json -- --j)
+COMP_CWORD=4
+_mole_completions
+printf 'completion=<%s>\n' "${COMPREPLY[@]}"
+[[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == '--json\ folder' ]] || exit 1
+
+COMP_WORDS=(mo history -- --j)
+COMP_CWORD=3
+_mole_completions
+[[ ${#COMPREPLY[@]} -eq 0 ]]
+INNER
+    [ "$status" -eq 0 ]
+}
+
+@test "zsh analyze completion suggests literal paths after the terminator" {
+    run python3 "$PROJECT_ROOT/tests/zsh_completion_pty.py"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "completion accepts its shell operand after the terminator and rejects a flag-shaped operand" {
+    run "$PROJECT_ROOT/mole" completion -- bash
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"_mole_completions"* ]] || return 1
+
+    run "$PROJECT_ROOT/mole" completion bash -- --dry-run
+    [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Usage: mo completion"* ]] || return 1
+    [[ "$output" != *"_mole_completions"* ]]
+}

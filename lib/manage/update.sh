@@ -1033,6 +1033,7 @@ run_mole_command() {
     fi
     for arg in "$@"; do
         case "$arg" in
+            --) break ;;
             --json | -json | --json=* | -json=* | --ndjson | --watch | -watch | --watch=* | -watch=* | --help | -h | --version | -V | --list | --list=*) exec "$@" ;;
         esac
     done
