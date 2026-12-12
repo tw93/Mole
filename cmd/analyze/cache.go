@@ -40,7 +40,8 @@ import (
 // v13: Home totals count a file hard-linked across its children once.
 // v14: directory entries containing shared file identities are not reused.
 // v15: filtered overview measurements and full directory totals stay separate.
-const cacheSchemaVersion = 15
+// v16: folded measurements record the file count as well as the size.
+const cacheSchemaVersion = 16
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`
