@@ -103,6 +103,7 @@ func (m *model) scanCmd(path string) tea.Cmd {
 		}
 		if cached, err := loadCacheFromDisk(path); err == nil {
 			result := scanResult{
+				directory:              directoryVersion{directoryIdentity: cached.DirectoryID, ModTime: cached.ModTime},
 				State:                  cached.State,
 				Entries:                cached.Entries,
 				LargeFiles:             cached.LargeFiles,
@@ -118,6 +119,7 @@ func (m *model) scanCmd(path string) tea.Cmd {
 
 		if stale, err := loadStaleCacheFromDisk(path); err == nil {
 			result := scanResult{
+				directory:  directoryVersion{directoryIdentity: stale.DirectoryID, ModTime: stale.ModTime},
 				State:      stale.State,
 				Entries:    stale.Entries,
 				LargeFiles: stale.LargeFiles,
@@ -1345,6 +1347,10 @@ func (m model) goBack() (tea.Model, tea.Cmd) {
 	}
 
 	last := m.history[len(m.history)-1]
+	if !last.IsOverview && last.directory.changed(last.Path) {
+		delete(m.cache, last.Path)
+		last = historyEntry{Path: last.Path, NeedsRefresh: true, State: scanUnavailable}
+	}
 	m.history = m.history[:len(m.history)-1]
 	m.path = last.Path
 	m.selected = last.Selected
@@ -1499,6 +1505,12 @@ func (m model) enterSelectedDir() (tea.Model, tea.Cmd) {
 
 		m.resetLargeFilter()
 		m.deleteNotice = ""
+		if cached, ok := m.cache[m.path]; ok && cached.directory.changed(m.path) {
+			delete(m.cache, m.path)
+			m.entriesAll, m.entries = nil, nil
+			m.largeFilesAll, m.largeFiles = nil, nil
+			m.totalSize, m.totalFiles = 0, 0
+		}
 		if cached, ok := m.cache[m.path]; ok {
 			m.entriesAll = slices.Clone(cached.Entries)
 			m.entries = m.entriesAll

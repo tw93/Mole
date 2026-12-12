@@ -94,6 +94,7 @@ type fileEntry struct {
 }
 
 type scanResult struct {
+	directory  directoryVersion
 	State      scanState
 	Entries    []dirEntry
 	LargeFiles []fileEntry
@@ -123,6 +124,7 @@ type cacheEntry struct {
 	LargeFiles             []fileEntry
 	TotalSize              int64
 	TotalFiles             int64
+	DirectoryID            directoryIdentity
 	ModTime                time.Time
 	ScanTime               time.Time
 	NeedsRefresh           bool
@@ -134,6 +136,7 @@ type cacheEntry struct {
 }
 
 type historyEntry struct {
+	directory     directoryVersion
 	State         scanState
 	Path          string
 	Entries       []dirEntry
