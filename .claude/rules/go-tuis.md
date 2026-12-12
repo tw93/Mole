@@ -42,4 +42,5 @@ paths:
 ## Tests
 
 - `cmd/analyze/analyze_test.go` and `cmd/status/view_test.go` are test hotspots. Add new cases near related behavior; split later only when touching many adjacent cases. Run `go test ./cmd/...`.
+- Bubble Tea v2 redraws only changed cells, so a PTY driver never sees a redrawn line whole: wait for the fragment that changed after a recorded offset (`scripts/e2e_macos.py` waits for `(1 matches)` after typing the filter), and assert whole-screen content on `model.View()` in a Go test.
 - `cmd/*/usage_test.go` own the flag-parser assertions that the core Bats subset job cannot reach (`.claude/rules/tests.md`).
