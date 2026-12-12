@@ -487,57 +487,9 @@ scanChildren:
 				continue
 			}
 
-			// ~/.cache is scanned separately; reuse cache when possible.
-			if isHomeDir && child.Name() == homeCacheDirName {
-				processDir := func(name, path string) {
-					if ctx.Err() != nil {
-						return
-					}
-					result := scanResult{}
-					if cachePolicy == scanCacheReuse {
-						if cached, state, err := loadUnfilteredOverviewMeasurement(path); err == nil && cached > 0 {
-							result.TotalSize = cached
-							result.State = state
-						}
-					}
-					if result.TotalSize <= 0 {
-						result = scanSubdirWithCache(ctx, path, largeFileChan, limiter, filesScanned, dirsScanned, bytesScanned, currentPath, cachePolicy, publication)
-					}
-					if ctx.Err() != nil {
-						return
-					}
-					noteChildResult(result)
-					atomic.AddInt64(&total, result.TotalSize)
-					if result.TotalFiles > 0 {
-						subtreeFilesScanned.Add(result.TotalFiles)
-					}
-					if result.hasSharedFiles {
-						hasSharedFiles.Store(true)
-					}
-					atomic.AddInt64(dirsScanned, 1)
-
-					trySend(ctx, entryChan, dirEntry{
-						Name:       name,
-						Path:       path,
-						Size:       result.TotalSize,
-						State:      result.State,
-						IsDir:      true,
-						LastAccess: time.Time{},
-					}, scanSendTimeout)
-				}
-				if limiter.tryAcquireEntry() {
-					wg.Go(func() {
-						defer limiter.releaseEntry()
-						processDir(child.Name(), fullPath)
-					})
-				} else {
-					processDir(child.Name(), fullPath)
-				}
-				continue
-			}
-
 			// Folded dirs: fast size without expanding.
-			if shouldFoldDirWithPath(child.Name(), fullPath) {
+			// Full Home scans need the browsable User Cache subtree.
+			if shouldFoldDirWithPath(child.Name(), fullPath) && !(isHomeDir && child.Name() == homeCacheDirName) {
 				if acquireScanPermit(ctx, duQueueSem) != nil {
 					break scanChildren
 				}

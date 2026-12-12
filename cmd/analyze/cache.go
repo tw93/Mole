@@ -42,7 +42,8 @@ import (
 // v14: directory entries containing shared file identities are not reused.
 // v15: filtered overview measurements and full directory totals stay separate.
 // v16: folded measurements record the file count as well as the size.
-const cacheSchemaVersion = 16
+// v17: full Home scans use directory results instead of size-only overview snapshots.
+const cacheSchemaVersion = 17
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`
@@ -181,26 +182,6 @@ func loadStoredOverviewSize(path string) (int64, error) {
 func loadStoredOverviewMeasurement(path string) (int64, scanState, error) {
 	snapshot, err := loadStoredOverviewSnapshot(path)
 	return snapshot.Size, snapshot.scanState(), err
-}
-
-// loadUnfilteredOverviewMeasurement keeps filtered snapshots out of a full
-// browse, including when the directory that triggered a filter has since gone.
-func loadUnfilteredOverviewMeasurement(path string) (int64, scanState, error) {
-	snapshot, err := loadStoredOverviewSnapshot(path)
-	if err != nil {
-		return 0, scanComplete, err
-	}
-	if snapshot.Filtered || isHomeOverviewPath(path) {
-		return 0, scanComplete, os.ErrNotExist
-	}
-	ignores, err := overviewIgnoreNamesForPath(path)
-	if err != nil {
-		return 0, scanComplete, err
-	}
-	if len(ignores) > 0 {
-		return 0, scanComplete, os.ErrNotExist
-	}
-	return snapshot.Size, snapshot.scanState(), nil
 }
 
 func loadStoredOverviewSnapshot(path string) (overviewSizeSnapshot, error) {
