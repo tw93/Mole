@@ -295,6 +295,10 @@ func scanPathConcurrentWithLimiter(ctx context.Context, root string, filesScanne
 	if err := ctx.Err(); err != nil {
 		return scanResult{}, err
 	}
+	directory, err := readDirectoryVersion(root)
+	if err != nil {
+		return scanResult{}, err
+	}
 	children, err := readScanDir(root)
 	if err != nil {
 		return scanResult{}, err
@@ -664,6 +668,7 @@ scanChildren:
 		state = scanPartial
 	}
 	return scanResult{
+		directory:              directory,
 		State:                  state,
 		Entries:                entries,
 		LargeFiles:             largeFiles,
@@ -693,6 +698,7 @@ func loadCachedSubdirResult(ctx context.Context, path string, largeFileChan chan
 	}
 
 	result := scanResult{
+		directory:  directoryVersion{directoryIdentity: cached.DirectoryID, ModTime: cached.ModTime},
 		State:      cached.State,
 		Entries:    cached.Entries,
 		LargeFiles: cached.LargeFiles,

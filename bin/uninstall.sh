@@ -2363,9 +2363,15 @@ main() {
 
     # Parse flags and collect app name arguments
     local -a app_name_args=()
-    local list_mode=0
-    for arg in "$@"; do
+    local list_mode=0 arg
+    while [[ $# -gt 0 ]]; do
+        arg="$1"
+        shift
         case "$arg" in
+            --)
+                app_name_args+=("$@")
+                break
+                ;;
             "--help" | "-h")
                 show_uninstall_help
                 exit 0

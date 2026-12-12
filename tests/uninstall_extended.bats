@@ -4626,3 +4626,27 @@ SCRIPT
     [[ "$output" == *"No application found matching 'no-such-token'"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"count2=0"* ]] || { echo "$output"; return 1; }
 }
+
+@test "uninstall passes option-shaped names after the terminator to the matcher" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc << 'INNER'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+log_operation_session_start() { :; }
+uninstall_list_apps() { echo "Unexpected inventory mode"; exit 88; }
+scan_applications() { mktemp; }
+load_applications() { rm -f "$1"; }
+match_apps_by_name() {
+    printf 'dry_run=%s delete_mode=%s data=%s debug=%s\n' \
+        "$MOLE_DRY_RUN" "$MOLE_DELETE_MODE" "$MOLE_UNINSTALL_WITH_DATA" "${MO_DEBUG:-0}"
+    printf 'name=<%s>\n' "$@"
+    exit 0
+}
+unset MO_DEBUG
+MOLE_DELETE_MODE=trash main --dry-run -- --list --help --permanent --with-data --debug "Two words" --
+INNER
+
+    [ "$status" -eq 0 ] || return 1
+    [[ "$output" == *"dry_run=1 delete_mode=trash data=own debug=0"* ]] || return 1
+    [[ "$output" == *$'name=<--list>\nname=<--help>\nname=<--permanent>\nname=<--with-data>\nname=<--debug>\nname=<Two words>\nname=<-->'* ]]
+}
