@@ -160,6 +160,10 @@ From a 2026-11-09 review of `main` and `windows` fixes against this branch. Each
 
 Mole CLI (Linux) counts visible, aged hardlinks directly in Downloads once per inode in `cmd/analyze/insights.go`. Mole CLI (macOS) has the same accounting contract. `TestOldDownloadsCountsHardlinksOnce` compares the directory listing with the overview scan used by both the TUI and JSON. [Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48922422439)
 
+## Analyze viewport on terminal resize
+
+The resize behavior in Mole CLI (macOS) #2340 is implemented in Mole CLI (Linux) in `cmd/analyze/update.go`. `TestResizeKeepsSelectedFileOnScreen` covers the directory and Top Files views. [Native Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48923381044)
+
 ## Status Trash accounting
 
 | Contract | Source | Status | Verification |
