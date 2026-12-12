@@ -12,7 +12,6 @@ import (
 
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/host"
-	"github.com/shirou/gopsutil/v4/net"
 )
 
 // RingBuffer is a fixed-size circular buffer for float64 values.
@@ -246,7 +245,7 @@ type Collector struct {
 	lastBT   []BluetoothDevice
 
 	// Fast metrics (1s).
-	prevNet             map[string]net.IOCountersStat
+	prevNet             map[string]networkSample
 	lastNetAt           time.Time
 	rxHistoryBuf        *RingBuffer
 	txHistoryBuf        *RingBuffer
@@ -321,7 +320,7 @@ type processEnrichment struct {
 
 func NewCollector(options ProcessWatchOptions) *Collector {
 	c := &Collector{
-		prevNet:        make(map[string]net.IOCountersStat),
+		prevNet:        make(map[string]networkSample),
 		rxHistoryBuf:   NewRingBuffer(NetworkHistorySize),
 		txHistoryBuf:   NewRingBuffer(NetworkHistorySize),
 		cachedNetIPs:   make(map[string]string),
