@@ -2288,6 +2288,7 @@ safe_sudo_remove() {
 
     if [[ -L "$path" ]]; then
         log_error "Refusing to sudo remove symlink: $path"
+        log_operation "${MOLE_CURRENT_COMMAND:-clean}" "SKIPPED" "$path" "symlink"
         return 1
     fi
 

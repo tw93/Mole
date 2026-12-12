@@ -230,11 +230,13 @@ EOF
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
 sudo() { return 0; }
+log_operation() { echo "OPLOG:\$2:\$4"; }
 safe_sudo_remove "$link" 2>&1
 EOF
 
     [ "$status" -eq 1 ] || { echo "expected status 1, got $status: $output"; return 1; }
     [[ "$output" == *"Refusing to sudo remove symlink"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"OPLOG:SKIPPED:symlink"* ]] || { echo "no SKIPPED row: $output"; return 1; }
     [[ -L "$link" ]] || { echo "dangling symlink was deleted"; return 1; }
 }
 
