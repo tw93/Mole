@@ -23,7 +23,6 @@ type liveScanTargetKind int
 const (
 	liveScanTargetDirectory liveScanTargetKind = iota + 1
 	liveScanTargetFoldedDirectory
-	liveScanTargetHomeCache
 )
 
 type liveScanTarget struct {
@@ -203,9 +202,7 @@ func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, 
 			}
 
 			targetKind := liveScanTargetDirectory
-			if isHomeDir && child.Name() == homeCacheDirName {
-				targetKind = liveScanTargetHomeCache
-			} else if shouldFoldDirWithPath(child.Name(), fullPath) {
+			if shouldFoldDirWithPath(child.Name(), fullPath) && !(isHomeDir && child.Name() == homeCacheDirName) {
 				targetKind = liveScanTargetFoldedDirectory
 			}
 
@@ -474,12 +471,6 @@ func scanLiveTarget(ctx context.Context, target liveScanTarget, largeFileChan ch
 	}
 
 	switch target.kind {
-	case liveScanTargetHomeCache:
-		if cachePolicy == scanCacheReuse {
-			if cached, state, err := loadUnfilteredOverviewMeasurement(target.path); err == nil && cached > 0 {
-				return scanResult{TotalSize: cached, State: state}, nil
-			}
-		}
 	case liveScanTargetFoldedDirectory:
 		result := measureFoldedDirectory(ctx, target.path, limiter, dirsScanned)
 		if ctx.Err() != nil {

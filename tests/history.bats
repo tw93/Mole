@@ -127,3 +127,57 @@ LOG
     [ "$status" -eq 0 ]
     [[ "$output" == *"Install: "* ]]
 }
+
+@test "history JSON replaces malformed UTF-8 without changing log bytes" {
+    mkdir -p "$(dirname "$(log_file)")"
+    printf '%s\n' \
+        $'[2026-11-01 10:00:00] [clean run=1] REMOVED /valid/\xe6\x96\x87-e\xcc\x81-\xf0\x9f\x98\x80 (ok)' \
+        $'[2026-11-01 10:00:01] [clean run=1] SKIPPED /invalid/\xff\xc0\xaf\xed\xa0\x80\xf4\x90\x80\x80\xe2\x82 (detail\xff)' \
+        > "$(log_file)"
+    cp "$(log_file)" "$TEST_ROOT/original"
+    run env LC_ALL=C bash "$REPO/mole" history --json
+    [ "$status" -eq 0 ]
+    printf '%s' "$output" | python3 -c '
+import json, sys
+from pathlib import Path
+data = json.loads(sys.stdin.buffer.read().decode("utf-8", "strict"))
+invalid, valid = data["operations"]
+assert valid["path"] == "/valid/\u6587-e\u0301-\U0001f600", valid
+assert invalid["path"] == "/invalid/" + "\ufffd" * 12, invalid
+assert invalid["detail"] == "detail\ufffd", invalid
+assert data["sessions"][0]["operation_count"] == 2
+assert Path(sys.argv[1]).read_bytes() == Path(sys.argv[2]).read_bytes()
+' "$(log_file)" "$TEST_ROOT/original"
+}
+
+@test "history exits nonzero and publishes no output when either parser stage fails" {
+    mkdir -p "$(dirname "$(log_file)")"
+    printf '%s\n' '[2026-11-01 10:00:00] [clean run=1] REMOVED /fixture/file (ok)' > "$(log_file)"
+    export HISTORY_REAL_AWK
+    HISTORY_REAL_AWK="$(command -v awk)"
+    # shellcheck disable=SC2016 # Expanded by the awk stand-in.
+
+    fake_command awk '
+        if [[ "$1" == "-v" && "$2" == n=* ]]; then
+            stage=limit
+        else
+            stage=parse
+        fi
+        "$HISTORY_REAL_AWK" "$@" || exit $?
+        if [[ "$stage" == "$HISTORY_FAIL_STAGE" ]]; then
+            echo "fixture failed $stage after output" >&2
+            exit 7
+        fi
+    '
+    for stage in parse limit; do
+        for format in --json --limit=20; do
+            if HISTORY_FAIL_STAGE="$stage" bash "$REPO/mole" history "$format" > "$TEST_ROOT/stdout" 2> "$TEST_ROOT/stderr"; then
+                printf 'history succeeded despite failing stage %s\n' "$stage" >&2
+                return 1
+            fi
+            grep -Fq "fixture failed $stage after output" "$TEST_ROOT/stderr"
+            grep -Fq 'Could not read operation history' "$TEST_ROOT/stderr"
+            [ ! -s "$TEST_ROOT/stdout" ]
+        done
+    done
+}
