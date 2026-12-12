@@ -260,6 +260,14 @@ count() { calls=\$(wc -l < \"\$TEST_ROOT/calls\" 2> /dev/null || echo 0); calls=
 $1"
 }
 
+@test "the update notice caches the latest version with inherited noclobber" {
+    printf 'set -C\n' > "$TEST_ROOT/bash_env"
+    export NOTICE_LATEST=0.2.0
+    BASH_ENV="$TEST_ROOT/bash_env" notice_run 'mole_update_notice_check wait; mole_update_notice_message'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Update 0.2.0 available, run mo update"* ]]
+}
+
 @test "notice looks once a day and shows the line only when newer" {
     export NOTICE_LATEST=0.2.0
     notice_run 'mole_update_notice_check wait; mole_update_notice_check wait; count; echo "calls=$calls"; mole_update_notice_message'
@@ -457,6 +465,15 @@ publish_with_helpers() {
 }
 
 go_dir() { ls -d "$HOME/.cache/mole/go/go9.9.9.linux-"* 2> /dev/null; }
+
+@test "the nightly installer builds all three helpers with inherited noclobber" {
+    nightly_source 0.4.0
+    fake_go ok
+    run env SHELLOPTS=noclobber bash "$REPO/install.sh" --nightly --commit "$SHA"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Built the nightly helpers"* ]]
+    for t in trash status analyze; do [ -x "$HOME/.local/share/mole/bin/$t-go" ] || return 1; done
+}
 
 @test "mo update --nightly builds the helpers with the user's go and installs that commit" {
     install_current 0.4.0
