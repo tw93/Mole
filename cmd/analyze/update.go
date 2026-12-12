@@ -83,6 +83,7 @@ func (m model) Init() tea.Cmd {
 }
 
 func (m *model) newLiveScanRequest() (int64, *scanPublication) {
+	m.scanErr = ""
 	m.cancelLiveScan()
 	id := nextLiveScanID.Add(1)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -236,6 +237,33 @@ func (m *model) flushLiveEntryUpdates() {
 			m.selectEntryPath(selectedPath)
 		}
 	}
+}
+
+func (m *model) clearScanListing() {
+	m.entriesAll, m.entries = nil, nil
+	m.largeFilesAll, m.largeFiles = nil, nil
+	m.totalSize, m.totalFiles = 0, 0
+	m.selected, m.offset = 0, 0
+	m.largeSelected, m.largeOffset = 0, 0
+	m.scanState = scanUnavailable
+	m.scanTransient = false
+	m.viewNeedsRefresh = false
+}
+
+func (m *model) applyScanFailure(err error) {
+	// A failed refresh invalidates the current listing even when it was
+	// complete before a manual refresh or a post-Trash rescan.
+	m.clearScanListing()
+	m.resetEntryFilter()
+	m.resetLargeFilter()
+	m.multiSelected = make(map[string]bool)
+	m.largeMultiSelected = make(map[string]bool)
+	m.deleteConfirm = false
+	m.deleteTarget = nil
+	m.scanTransient = isTransientFailure(err)
+	delete(m.cache, m.path)
+	m.scanErr = fmt.Sprintf("Scan failed: %v", err)
+	m.status = m.scanErr
 }
 
 func (m *model) finishLiveScan(result scanResult) {
@@ -427,7 +455,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cancelLiveScan()
 		m.scanning = false
 		if msg.err != nil {
-			m.status = fmt.Sprintf("Scan failed: %v", msg.err)
+			m.applyScanFailure(msg.err)
 			return m, nil
 		}
 		filteredEntries := filterNonEmptyEntries(msg.result.Entries)
@@ -489,7 +517,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.cancelLiveScan()
 			m.scanning = false
-			m.status = fmt.Sprintf("Scan failed: %v", msg.err)
+			m.applyScanFailure(msg.err)
 			return m, nil
 		}
 		m.liveScanID = msg.id
@@ -830,6 +858,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cancelOverviewScans([]string{m.path})
 		m.cancelBackgroundCacheWrites([]string{m.path})
 		invalidateCacheTree(m.path)
+		delete(m.cache, m.path)
 		for path := range m.oldDownloadsSize {
 			if pathTouchesRemoved(path, []string{m.path}) {
 				delete(m.oldDownloadsSize, path)
@@ -1234,6 +1263,7 @@ func (m model) updateEntryFilterInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) goBack() (tea.Model, tea.Cmd) {
+	m.scanErr = ""
 	m.cancelLiveScan()
 	m.multiSelected = make(map[string]bool)
 	m.largeMultiSelected = make(map[string]bool)
@@ -1315,6 +1345,7 @@ func (m model) goBack() (tea.Model, tea.Cmd) {
 }
 
 func (m *model) switchToOverviewMode() tea.Cmd {
+	m.scanErr = ""
 	m.cancelLiveScan()
 	m.isOverview = true
 	m.path = "/"
@@ -1372,6 +1403,7 @@ func (m model) enterSelectedDir() (tea.Model, tea.Cmd) {
 			m.history = append(m.history, snapshotFromModel(m))
 		}
 		m.path = selected.Path
+		m.scanErr = ""
 		m.selected = 0
 		m.offset = 0
 		m.status = "Scanning..."
@@ -1418,6 +1450,9 @@ func (m model) enterSelectedDir() (tea.Model, tea.Cmd) {
 			m.scanning = false
 			return m, nil
 		}
+		// The parent listing is already saved in history. An uncached child
+		// has no rows until its own scan supplies them.
+		m.clearScanListing()
 		m.lastTotalFiles = 0
 		if total, err := peekCacheTotalFiles(m.path); err == nil && total > 0 {
 			m.lastTotalFiles = total

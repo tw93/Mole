@@ -237,6 +237,7 @@ type model struct {
 	selected             int
 	offset               int
 	status               string
+	scanErr              string
 	totalSize            int64
 	scanning             bool
 	spinner              int

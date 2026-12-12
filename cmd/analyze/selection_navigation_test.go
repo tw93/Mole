@@ -7,7 +7,134 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
+
+func TestFailedDirectoryScanDropsStaleRows(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		staleCache bool
+	}{
+		{name: "uncached child"},
+		{name: "stale cached child", staleCache: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+			t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+
+			parent := t.TempDir()
+			child := filepath.Join(parent, "child")
+			keep := filepath.Join(parent, "keep.txt")
+			cachedFile := filepath.Join(child, "previous.txt")
+			if err := os.Mkdir(child, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{keep, cachedFile} {
+				if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			m := newModel(parent, false)
+			m.scanning = false
+			m.tickRunning = true // The existing tick leaves just the scan command to run.
+			m.entriesAll = []dirEntry{
+				{Name: "keep.txt", Path: keep, Size: 4},
+				{Name: "child", Path: child, Size: 4, IsDir: true},
+			}
+			m.entries = m.entriesAll
+			m.largeFilesAll = []fileEntry{{Name: "keep.txt", Path: keep, Size: 4}}
+			m.largeFiles = m.largeFilesAll
+			m.totalSize, m.totalFiles, m.selected = 8, 2, 1
+			if tt.staleCache {
+				m.cache[child] = historyEntry{
+					Path:         child,
+					Entries:      []dirEntry{{Name: "previous.txt", Path: cachedFile, Size: 4}},
+					LargeFiles:   []fileEntry{{Name: "previous.txt", Path: cachedFile, Size: 4}},
+					TotalSize:    4,
+					TotalFiles:   1,
+					NeedsRefresh: true,
+				}
+			}
+
+			// Move the child after the parent listing was built so the real scan
+			// fails at ReadDir on both privileged and unprivileged test runners.
+			if err := os.Rename(child, filepath.Join(parent, "moved-child")); err != nil {
+				t.Fatal(err)
+			}
+			updated, scan := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			m = updated.(model)
+			if m.path != child || !m.scanning || scan == nil {
+				t.Fatalf("Enter did not start the child scan: path=%q scanning=%v command=%v", m.path, m.scanning, scan != nil)
+			}
+			if tt.staleCache {
+				if len(m.entries) != 1 || m.entries[0].Path != cachedFile || !m.viewNeedsRefresh {
+					t.Fatalf("refresh did not start with the cached child listing: %v", m.entries)
+				}
+			} else if len(m.entries) != 0 || len(m.largeFiles) != 0 {
+				t.Errorf("uncached child kept rows from the parent while starting its scan")
+			}
+			start, ok := scan().(liveScanStartMsg)
+			if !ok || start.id != m.liveScanID || start.path != child || !os.IsNotExist(start.err) {
+				t.Fatalf("expected the active child scan to fail at its missing path, got %+v", start)
+			}
+			t.Logf("active child scan returned %v", start.err)
+			updated, cmd := m.Update(start)
+			m = updated.(model)
+			if m.scanning || m.liveScanID != 0 || cmd != nil || !strings.HasPrefix(m.status, "Scan failed: ") {
+				t.Fatalf("scan failure did not settle: scanning=%v id=%d command=%v status=%q", m.scanning, m.liveScanID, cmd != nil, m.status)
+			}
+			if len(m.entriesAll)+len(m.entries)+len(m.largeFilesAll)+len(m.largeFiles) != 0 ||
+				m.viewNeedsRefresh || m.totalSize != 0 || m.totalFiles != 0 || m.scanState != scanUnavailable {
+				t.Errorf("scan failure kept listing data: rows=%v top=%v refresh=%v size=%d files=%d state=%v",
+					m.entries, m.largeFiles, m.viewNeedsRefresh, m.totalSize, m.totalFiles, m.scanState)
+			}
+
+			for _, topFiles := range []bool{false, true} {
+				view := m
+				if topFiles {
+					updated, _ := view.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
+					view = updated.(model)
+					if !view.showLargeFiles {
+						t.Fatal("could not switch to the Top Files view")
+					}
+				}
+				view.width, view.height = 44, 30
+				screen := strings.Join(strings.Fields(ansi.Strip(view.View())), " ")
+				if !strings.Contains(screen, "Scan failed:") || !strings.Contains(screen, "no such file or directory") ||
+					strings.Contains(screen, "Empty directory") || strings.Contains(screen, "No large files found") {
+					t.Errorf("failed scan reason missing from view (top files=%v): %s", topFiles, screen)
+				}
+				updated, cmd := view.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+				confirmation := updated.(model)
+				if confirmation.deleteConfirm || confirmation.deleteTarget != nil || cmd != nil {
+					t.Errorf("Backspace opened confirmation after the scan failure (top files=%v): %+v", topFiles, confirmation.deleteTarget)
+				}
+				// Inspect the transition only. Never execute a returned action.
+				updated, cmd = confirmation.Update(tea.KeyMsg{Type: tea.KeyEnter})
+				afterEnter := updated.(model)
+				if afterEnter.deleting || afterEnter.path != child || cmd != nil {
+					t.Errorf("Enter scheduled an action after the scan failure (top files=%v): deleting=%v path=%q command=%v",
+						topFiles, afterEnter.deleting, afterEnter.path, cmd != nil)
+				}
+			}
+
+			updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+			back := updated.(model)
+			if back.path != parent || back.scanning || cmd != nil || len(back.entries) != 2 || back.entries[back.selected].Path != child {
+				t.Fatalf("Escape did not restore the parent listing: path=%q rows=%v selection=%d", back.path, back.entries, back.selected)
+			}
+			if strings.Contains(back.View(), "Scan failed:") {
+				t.Error("returning to the parent kept the child scan error")
+			}
+			if data, err := os.ReadFile(keep); err != nil || string(data) != "keep" {
+				t.Fatalf("parent file changed: data=%q err=%v", data, err)
+			}
+		})
+	}
+}
 
 func TestGoBackClearsSelectionAndPreventsSilentChildDelete(t *testing.T) {
 	root := t.TempDir()
