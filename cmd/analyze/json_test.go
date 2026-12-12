@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -176,5 +178,50 @@ func TestOverviewJSONTotalKeepsAShareBelowALinkedHome(t *testing.T) {
 	}
 	if got := overviewTotalSize(rows); got != 330 {
 		t.Fatalf("expected Home plus the share du left out, total 330, got %d", got)
+	}
+}
+
+func TestFoldedDirectoryFileCountKeepsDUSize(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	folded := filepath.Join(root, "node_modules")
+	for _, subdir := range []string{"nested", ".snapshots"} {
+		if err := os.MkdirAll(filepath.Join(folded, subdir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	original := filepath.Join(folded, "ordinary")
+	for _, path := range []string{
+		original, filepath.Join(folded, "nested", "child"), filepath.Join(folded, ".snapshots", "excluded"),
+	} {
+		if err := os.WriteFile(path, []byte("sample"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(original, filepath.Join(folded, "hardlink")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(original, filepath.Join(folded, "symlink")); err != nil {
+		t.Fatal(err)
+	}
+	beginScanMounts(root)
+	wantSize, err := getDirectorySizeFromDu(context.Background(), folded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := performScanForJSON(root, false)
+	if got.TotalFiles != 3 || got.TotalSize != wantSize || got.ScanStatus != scanComplete {
+		t.Fatalf("JSON files=%d size=%d state=%v, want 3 files, %d B and complete", got.TotalFiles, got.TotalSize, got.ScanStatus, wantSize)
+	}
+
+	var files, dirs, bytes int64
+	var current atomic.Value
+	current.Store("")
+	live, err := scanLiveTarget(context.Background(),
+		liveScanTarget{kind: liveScanTargetFoldedDirectory, path: folded}, nil,
+		newScanLimiter(1), &files, &dirs, &bytes, &current, scanCacheBypass, nil)
+	if err != nil || live.TotalFiles != 3 || live.TotalSize != wantSize || live.State != scanComplete {
+		t.Fatalf("live files=%d size=%d state=%v err=%v, want 3 files, %d B and complete",
+			live.TotalFiles, live.TotalSize, live.State, err, wantSize)
 	}
 }
