@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cespare/xxhash/v2"
+	"golang.org/x/sys/unix"
 )
 
 // cacheSchemaVersion is bumped whenever directory-size semantics change so
@@ -61,9 +62,9 @@ func (s overviewSizeSnapshot) scanState() scanState {
 }
 
 var (
-	overviewSnapshotMu     sync.Mutex
-	overviewSnapshotCache  map[string]overviewSizeSnapshot
-	overviewSnapshotLoaded bool
+	overviewSnapshotMu    sync.Mutex
+	overviewSnapshotCache map[string]overviewSizeSnapshot
+	overviewSnapshotFile  os.FileInfo
 )
 
 func snapshotFromModel(m model) historyEntry {
@@ -113,35 +114,35 @@ func historyEntryFromScanResult(path string, result scanResult, previous history
 	return entry
 }
 
-func ensureOverviewSnapshotCacheLocked() error {
-	if overviewSnapshotLoaded {
-		return nil
-	}
-	storePath, err := getOverviewSizeStorePath()
-	if err != nil {
-		return err
-	}
-	data, err := os.ReadFile(storePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			overviewSnapshotCache = make(map[string]overviewSizeSnapshot)
-			overviewSnapshotLoaded = true
-			return nil
-		}
-		return err
-	}
-	if len(data) == 0 {
+// Read and identify the same open file even if another process replaces
+// the store between opening it and decoding the JSON.
+func refreshOverviewSnapshotsLocked(storePath string) error {
+	f, err := os.Open(storePath)
+	if errors.Is(err, os.ErrNotExist) {
 		overviewSnapshotCache = make(map[string]overviewSizeSnapshot)
-		overviewSnapshotLoaded = true
+		overviewSnapshotFile = nil
 		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close() //nolint:errcheck
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if old := overviewSnapshotFile; old != nil && os.SameFile(old, info) &&
+		old.Size() == info.Size() && old.ModTime().Equal(info.ModTime()) {
+		return nil
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return err
 	}
 	var snapshots map[string]overviewSizeSnapshot
 	if err := json.Unmarshal(data, &snapshots); err != nil || snapshots == nil {
-		backupPath := storePath + ".corrupt"
-		_ = os.Rename(storePath, backupPath)
-		overviewSnapshotCache = make(map[string]overviewSizeSnapshot)
-		overviewSnapshotLoaded = true
-		return nil
+		// Treat bad data as a miss. Renaming by path here could move a newer file.
+		snapshots = make(map[string]overviewSizeSnapshot)
 	}
 	// Drop what the loader would refuse anyway. Snapshots were only ever added,
 	// so without this every directory ever browsed stayed in the file forever,
@@ -153,7 +154,7 @@ func ensureOverviewSnapshotCacheLocked() error {
 		}
 	}
 	overviewSnapshotCache = snapshots
-	overviewSnapshotLoaded = true
+	overviewSnapshotFile = info
 	return nil
 }
 
@@ -191,7 +192,11 @@ func loadStoredOverviewSnapshot(path string) (overviewSizeSnapshot, error) {
 	path = filepath.Clean(path)
 	overviewSnapshotMu.Lock()
 	defer overviewSnapshotMu.Unlock()
-	if err := ensureOverviewSnapshotCacheLocked(); err != nil {
+	storePath, err := getOverviewSizeStorePath()
+	if err != nil {
+		return overviewSizeSnapshot{}, err
+	}
+	if err := refreshOverviewSnapshotsLocked(storePath); err != nil {
 		return overviewSizeSnapshot{}, err
 	}
 	if snapshot, ok := overviewSnapshotCache[path]; ok && snapshot.Size > 0 {
@@ -218,32 +223,26 @@ func storeOverviewSnapshot(path string, size int64, partial, filtered bool) erro
 		return fmt.Errorf("invalid overview size")
 	}
 	path = filepath.Clean(path)
-	overviewSnapshotMu.Lock()
-	defer overviewSnapshotMu.Unlock()
-	if err := ensureOverviewSnapshotCacheLocked(); err != nil {
-		return err
-	}
-	if overviewSnapshotCache == nil {
-		overviewSnapshotCache = make(map[string]overviewSizeSnapshot)
-	}
-	// Re-measuring a directory usually returns the size already on record, and
-	// every save re-serializes and rewrites the entire store. Skip the write
-	// while the recorded value still stands; the timestamp is only refreshed
-	// often enough to keep a live entry from aging out.
-	if existing, ok := overviewSnapshotCache[path]; ok && existing.Size == size && existing.Partial == partial &&
-		existing.Filtered == filtered &&
-		stampWithin(time.Now(), existing.Updated, overviewCacheTTL/overviewRefreshDivisor) {
-		return nil
-	}
-	overviewSnapshotCache[path] = overviewSizeSnapshot{
-		Size:          size,
-		Partial:       partial,
-		Filtered:      filtered,
-		Updated:       time.Now(),
-		SchemaVersion: cacheSchemaVersion,
-	}
-	evictOverviewSnapshotsLocked()
-	return persistOverviewSnapshotLocked()
+	return updateOverviewSnapshots(func() bool {
+		// Re-measuring a directory usually returns the size already on record, and
+		// every save re-serializes and rewrites the entire store. Skip the write
+		// while the recorded value still stands; the timestamp is only refreshed
+		// often enough to keep a live entry from aging out.
+		if existing, ok := overviewSnapshotCache[path]; ok && existing.Size == size && existing.Partial == partial &&
+			existing.Filtered == filtered &&
+			stampWithin(time.Now(), existing.Updated, overviewCacheTTL/overviewRefreshDivisor) {
+			return false
+		}
+		overviewSnapshotCache[path] = overviewSizeSnapshot{
+			Size:          size,
+			Partial:       partial,
+			Filtered:      filtered,
+			Updated:       time.Now(),
+			SchemaVersion: cacheSchemaVersion,
+		}
+		evictOverviewSnapshotsLocked()
+		return true
+	})
 }
 
 // evictOverviewSnapshotsLocked keeps the store bounded by dropping the oldest
@@ -268,11 +267,35 @@ func evictOverviewSnapshotsLocked() {
 	}
 }
 
-func persistOverviewSnapshotLocked() error {
+// Serialize the whole read-modify-write across processes. Lock a stable
+// sibling because each successful save replaces the JSON file by rename.
+func updateOverviewSnapshots(edit func() bool) error {
+	overviewSnapshotMu.Lock()
+	defer overviewSnapshotMu.Unlock()
 	storePath, err := getOverviewSizeStorePath()
 	if err != nil {
 		return err
 	}
+	lock, err := os.OpenFile(storePath+".lock", os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close() //nolint:errcheck
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return err
+	}
+	if err := refreshOverviewSnapshotsLocked(storePath); err != nil {
+		return err
+	}
+	if !edit() {
+		return nil
+	}
+	// A failed save must not leave the edited map marked current.
+	overviewSnapshotFile = nil
+	return persistOverviewSnapshotLocked(storePath)
+}
+
+func persistOverviewSnapshotLocked(storePath string) error {
 	// No indentation: nothing reads this by eye, and the padding was a third of
 	// a file rewritten on every save.
 	data, err := json.Marshal(overviewSnapshotCache)
@@ -298,6 +321,9 @@ func persistOverviewSnapshotLocked() error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
+	// Keep the decoded map after our own save. A failed stat only costs
+	// a reload the next time the store is read.
+	info, _ := tmp.Stat()
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
@@ -306,6 +332,7 @@ func persistOverviewSnapshotLocked() error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
+	overviewSnapshotFile = info
 	return nil
 }
 
@@ -907,28 +934,20 @@ func removeOverviewSnapshots(paths ...string) {
 	if len(paths) == 0 {
 		return
 	}
-	overviewSnapshotMu.Lock()
-	defer overviewSnapshotMu.Unlock()
-	if err := ensureOverviewSnapshotCacheLocked(); err != nil {
-		return
-	}
-	if overviewSnapshotCache == nil {
-		return
-	}
-	removed := false
-	for _, path := range paths {
-		if path == "" {
-			continue
+	_ = updateOverviewSnapshots(func() bool {
+		removed := false
+		for _, path := range paths {
+			if path == "" {
+				continue
+			}
+			cleanPath := filepath.Clean(path)
+			if _, ok := overviewSnapshotCache[cleanPath]; ok {
+				delete(overviewSnapshotCache, cleanPath)
+				removed = true
+			}
 		}
-		cleanPath := filepath.Clean(path)
-		if _, ok := overviewSnapshotCache[cleanPath]; ok {
-			delete(overviewSnapshotCache, cleanPath)
-			removed = true
-		}
-	}
-	if removed {
-		_ = persistOverviewSnapshotLocked()
-	}
+		return removed
+	})
 }
 
 // Register background writers before starting them. Workers receive a separate
