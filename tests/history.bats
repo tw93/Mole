@@ -139,14 +139,15 @@ LOG
     [ "$status" -eq 0 ]
     printf '%s' "$output" | python3 -c '
 import json, sys
+from pathlib import Path
 data = json.loads(sys.stdin.buffer.read().decode("utf-8", "strict"))
 invalid, valid = data["operations"]
 assert valid["path"] == "/valid/\u6587-e\u0301-\U0001f600", valid
 assert invalid["path"] == "/invalid/" + "\ufffd" * 12, invalid
 assert invalid["detail"] == "detail\ufffd", invalid
 assert data["sessions"][0]["operation_count"] == 2
-'
-    cmp "$(log_file)" "$TEST_ROOT/original"
+assert Path(sys.argv[1]).read_bytes() == Path(sys.argv[2]).read_bytes()
+' "$(log_file)" "$TEST_ROOT/original"
 }
 
 @test "history exits nonzero and publishes no output when either parser stage fails" {
