@@ -162,11 +162,16 @@ select_apps_for_uninstall() {
     local has_epoch_metadata=false
     local has_size_metadata=false
     local idx=0
+    local has_size_normalizer=false has_size_normalizer_into=false
+    declare -f uninstall_normalize_size_display > /dev/null 2>&1 && has_size_normalizer=true
+    declare -f uninstall_normalize_size_display_into > /dev/null 2>&1 && has_size_normalizer_into=true
     for app_data in "${apps_data[@]}"; do
         local app_path size_display
         IFS='|' read -r epoch app_path display_name _ size last_used size_kb <<< "$app_data"
         size_display="$size"
-        if declare -f uninstall_normalize_size_display > /dev/null 2>&1; then
+        if [[ "$has_size_normalizer_into" == true ]]; then
+            uninstall_normalize_size_display_into size_display "$size" "$app_path"
+        elif [[ "$has_size_normalizer" == true ]]; then
             size_display=$(uninstall_normalize_size_display "$size" "$app_path")
         fi
         local menu_row=""

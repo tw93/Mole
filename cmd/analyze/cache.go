@@ -717,8 +717,12 @@ func readDirectoryVersion(path string) (directoryVersion, error) {
 	if err != nil {
 		return directoryVersion{}, err
 	}
+	if !info.IsDir() {
+		// The same error the listing itself reports, so a file path is named as the cause.
+		return directoryVersion{}, &os.PathError{Op: "open", Path: path, Err: syscall.ENOTDIR}
+	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() || stat.Ino == 0 {
+	if !ok || stat.Ino == 0 {
 		return directoryVersion{}, fmt.Errorf("directory identity unavailable")
 	}
 	return directoryVersion{directoryIdentity: directoryIdentity{Device: uint64(stat.Dev), Inode: uint64(stat.Ino)}, ModTime: info.ModTime()}, nil
