@@ -148,6 +148,10 @@ From a 2026-11-09 review of `main` and `windows` fixes against this branch. Each
 | --- | --- | --- | --- |
 | A generic `CACHEDIR.TAG` alone does not mark a folder cleanable | [Mole CLI (macOS) PR #2153](https://github.com/tw93/Mole/pull/2153), checked at `8bed5509` | Implemented in Mole CLI (Linux) source in this change. Release pending. | `isCleanableDir` retains build-directory names and Cargo and SwiftPM tags. The backup-tag regression fails at `5727040` and passes with this change. The full Analyze package and JSON comparison passed on Debian arm64. |
 
+## Analyze viewport on terminal resize
+
+The resize behavior in Mole CLI (macOS) #2340 is implemented in Mole CLI (Linux) in `cmd/analyze/update.go`. `TestResizeKeepsSelectedFileOnScreen` covers the directory and Top Files views. [Native Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48923381044)
+
 ## Status Trash accounting
 
 | Contract | Source | Status | Verification |
