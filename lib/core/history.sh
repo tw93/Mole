@@ -696,39 +696,52 @@ history_load_operations() {
     history_finish_all_sessions
 }
 
+# Append to history_load_deletions' ring, sharing its next slot across files.
+history_read_deletion_rows() {
+    local timestamp="" mode size_kb status path
+    while IFS=$'\t' read -r timestamp mode size_kb status path || [[ -n "${timestamp:-}" ]]; do
+        if [[ -z "${timestamp:-}" || -z "${mode:-}" || -z "${status:-}" ]]; then
+            # A skipped row in the suffix may hide an older valid record.
+            [[ "$1" == full ]] || return 1
+            continue
+        fi
+        HISTORY_DELETE_TIMESTAMPS[next]="$timestamp"
+        HISTORY_DELETE_MODES[next]="$mode"
+        HISTORY_DELETE_SIZE_KB[next]="${size_kb:-unknown}"
+        HISTORY_DELETE_STATUSES[next]="$status"
+        HISTORY_DELETE_PATHS[next]="${path:-}"
+        next=$((next + 1))
+        if [[ "$next" -eq "$limit" ]]; then
+            next=0
+        fi
+    done
+    return 0
+}
+
 history_load_deletions() {
     local log_file="$1"
-    local limit="${2:-0}" next=0
-    local timestamp mode size_kb status path
+    local limit="${2:-0}" next part recent source
 
-    history_reset_deletions
-
-    [[ (-f "$log_file" && ! -L "$log_file") || (-f "$log_file.old" && ! -L "$log_file.old") ]] || return 0
-
-    # rotate_log_once moves deletions.log to .old once it passes 5 MB, so read
-    # .old first to keep chronological order across rotations. Skip missing,
-    # symlinked, or unreadable files without dropping the other one.
-    local part
-    for part in "$log_file.old" "$log_file"; do
-        [[ -f "$part" && ! -L "$part" ]] || continue
-        mole_file_openable "$part" || continue
-        timestamp=""
-        # Keep the newest valid rows in a ring when the caller supplies a limit.
-        # An unterminated final row still counts, and malformed rows consume no slot.
-        {
-            while IFS=$'\t' read -r timestamp mode size_kb status path || [[ -n "${timestamp:-}" ]]; do
-                [[ -n "${timestamp:-}" && -n "${mode:-}" && -n "${status:-}" ]] || continue
-                HISTORY_DELETE_TIMESTAMPS[next]="$timestamp"
-                HISTORY_DELETE_MODES[next]="$mode"
-                HISTORY_DELETE_SIZE_KB[next]="${size_kb:-unknown}"
-                HISTORY_DELETE_STATUSES[next]="$status"
-                HISTORY_DELETE_PATHS[next]="${path:-}"
-                next=$((next + 1))
-                if [[ "$next" -eq "$limit" ]]; then
-                    next=0
-                fi
-            done < "$part"
-        } 2> /dev/null || true
+    # Each file can contribute at most limit rows. Try its suffix first, then
+    # restart from scratch if tail fails or a malformed row consumed a slot.
+    for source in suffix full; do
+        [[ "$source" == full || "$limit" -gt 0 ]] || continue
+        history_reset_deletions
+        next=0
+        for part in "$log_file.old" "$log_file"; do
+            [[ -f "$part" && ! -L "$part" ]] || continue
+            mole_file_openable "$part" || continue
+            if [[ "$source" == full ]]; then
+                { history_read_deletion_rows full < "$part"; } 2> /dev/null || true
+                continue
+            fi
+            # Preserve blank trailing rows through command substitution.
+            recent=$(tail -n "$limit" 2> /dev/null < "$part" && printf .) || continue 2
+            recent=${recent%.}
+            [[ -n "$recent" ]] || continue
+            history_read_deletion_rows suffix <<< "${recent%$'\n'}" || continue 2
+        done
+        break
     done
 
     # A partially overwritten ring starts at the next write slot. Callers and

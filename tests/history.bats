@@ -359,6 +359,51 @@ BASH
     [ "$status" -eq 0 ]
 }
 
+@test "bounded deletion history parses only the suffix of each well-formed log" {
+    local audit_log="$HOME/Library/Logs/mole/deletions.log"
+    local i
+    for ((i = 1; i <= 100; i++)); do
+        printf 't%s\ttrash\t1\tok\tp%s\n' "$i" "$i"
+    done > "$audit_log.old"
+    printf 't101\ttrash\t1\tok\tp101' > "$audit_log"
+
+    run env PROJECT_ROOT="$PROJECT_ROOT" AUDIT_LOG="$audit_log" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/history.sh"
+# Count shell reads instead of timing the host.
+reads=0
+read() {
+    reads=$((reads + 1))
+    builtin read "$@"
+}
+history_load_deletions "$AUDIT_LOG" 3
+printf '%s\n' "${HISTORY_DELETE_PATHS[*]}" "$reads"
+BASH
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "p99 p100 p101" ]
+    [ "${lines[1]}" -ge 3 ]
+    [ "${lines[1]}" -le 8 ]
+}
+
+@test "bounded deletion history retries both logs on a blank suffix row or failed tail" {
+    local audit_log="$HOME/Library/Logs/mole/deletions.log"
+    printf 't1\ttrash\t1\tok\told\n' > "$audit_log.old"
+    printf 't2\ttrash\t2\tok\tfirst\nt3\ttrash\t3\tok\tlast\n\n' > "$audit_log"
+
+    run env PROJECT_ROOT="$PROJECT_ROOT" AUDIT_LOG="$audit_log" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/history.sh"
+history_load_deletions "$AUDIT_LOG" 2
+[[ "${HISTORY_DELETE_PATHS[*]}" == "first last" ]] || exit 1
+
+tail() {
+    printf 't4\ttrash\t4\tok\tpartial\n'
+    return 1
+}
+history_load_deletions "$AUDIT_LOG" 3
+[[ "${HISTORY_DELETE_PATHS[*]}" == "old first last" ]]
+BASH
+    [ "$status" -eq 0 ]
+}
+
 @test "mo history --json escapes unusual path characters" {
     : > "$HOME/Library/Logs/mole/operations.log"
     weird_path=$'/tmp/unicode-\xe9\x9b\xaa-quote"slash\\tab\tbackspace\bformfeed\fend'
