@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestOldDownloadsOverviewIgnoresWholeDirectoryCache(t *testing.T) {
@@ -146,7 +146,7 @@ func TestOldDownloadsSizeSurvivesReturnToOverview(t *testing.T) {
 	}
 
 	// A refresh measures every row again, Old Downloads included.
-	updated, _ = m.updateKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	updated, _ = m.updateKey(tea.KeyPressMsg{Code: 'r', Text: "r"})
 	m = updated.(model)
 	if _, ok := m.oldDownloadsSize[downloads]; ok {
 		t.Error("refresh kept the old 90-day size")
@@ -194,7 +194,7 @@ func TestOldDownloadsSizeInvalidatedByDownloadsRefresh(t *testing.T) {
 
 	// Refreshing an unrelated folder keeps Old Downloads cached.
 	mDocs := newModelAt(docs)
-	updated, _ := mDocs.updateKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	updated, _ := mDocs.updateKey(tea.KeyPressMsg{Code: 'r', Text: "r"})
 	mDocs = updated.(model)
 	if got := mDocs.oldDownloadsSize[downloads]; got != agedSize {
 		t.Errorf("unrelated refresh dropped oldDownloadsSize = %d, want %d", got, agedSize)
@@ -206,7 +206,7 @@ func TestOldDownloadsSizeInvalidatedByDownloadsRefresh(t *testing.T) {
 	// Refreshing inside Downloads invalidates both the cache and the overview
 	// history row so going back remeasures the 90-day subset.
 	mSub := newModelAt(sub)
-	updated, _ = mSub.updateKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	updated, _ = mSub.updateKey(tea.KeyPressMsg{Code: 'r', Text: "r"})
 	mSub = updated.(model)
 	if _, ok := mSub.oldDownloadsSize[downloads]; ok {
 		t.Error("refresh inside Downloads kept stale oldDownloadsSize")

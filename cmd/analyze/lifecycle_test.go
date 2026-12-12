@@ -6,14 +6,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestDeletingIgnoresHiddenActions(t *testing.T) {
-	keys := []tea.KeyMsg{
-		{Type: tea.KeyDown}, {Type: tea.KeyDelete}, {Type: tea.KeyBackspace},
-		{Type: tea.KeyEnter}, {Type: tea.KeyEsc},
-		{Type: tea.KeyRunes, Runes: []rune(" ")},
+	keys := []tea.KeyPressMsg{
+		{Code: tea.KeyDown}, {Code: tea.KeyDelete}, {Code: tea.KeyBackspace},
+		{Code: tea.KeyEnter}, {Code: tea.KeyEsc},
+		{Code: ' ', Text: " "},
 	}
 	for _, key := range keys {
 		t.Run(key.String(), func(t *testing.T) {
@@ -43,10 +43,10 @@ func TestDeletingCannotDispatchHiddenConfirmation(t *testing.T) {
 				{Name: "first", Path: filepath.Join(m.path, "first"), Size: 1},
 				{Name: "second", Path: filepath.Join(m.path, "second"), Size: 2},
 			}
-			for _, key := range []tea.KeyMsg{{Type: tea.KeyDown}, {Type: tea.KeyBackspace}, {Type: tea.KeyEnter}} {
+			for _, key := range []tea.KeyPressMsg{{Code: tea.KeyDown}, {Code: tea.KeyBackspace}, {Code: tea.KeyEnter}} {
 				next, cmd := m.Update(key)
 				m = next.(model)
-				if key.Type == tea.KeyEnter && (cmd != nil) == busy {
+				if key.Code == tea.KeyEnter && (cmd != nil) == busy {
 					t.Fatalf("delete dispatch while busy=%v: cmd=%v", busy, cmd != nil)
 				}
 				// Never run the returned command: this test checks dispatch only.
@@ -56,10 +56,10 @@ func TestDeletingCannotDispatchHiddenConfirmation(t *testing.T) {
 }
 
 func TestDeletingKeepsQuitKeys(t *testing.T) {
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune("q")},
-		{Type: tea.KeyRunes, Runes: []rune("Q")},
-		{Type: tea.KeyCtrlC},
+	for _, key := range []tea.KeyPressMsg{
+		{Code: 'q', Text: "q"},
+		{Code: 'Q', Text: "Q"},
+		{Code: 'c', Mod: tea.ModCtrl},
 	} {
 		m := model{deleting: true}
 		_, cmd := m.Update(key)
@@ -69,5 +69,26 @@ func TestDeletingKeepsQuitKeys(t *testing.T) {
 		if _, ok := cmd().(tea.QuitMsg); !ok {
 			t.Fatalf("%s did not return QuitMsg", key.String())
 		}
+	}
+}
+
+func TestModifiedKeyTextDoesNotTriggerPlainShortcut(t *testing.T) {
+	m := treeFixture()
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'q', Text: "q", Mod: tea.ModAlt})
+	if cmd != nil {
+		t.Fatal("Alt+q must not act as q")
+	}
+	_, cmd = m.Update(tea.KeyReleaseMsg{Code: 'q', Text: "q"})
+	if cmd != nil {
+		t.Fatal("a key release must not act as a press")
+	}
+
+	m.entryFiltering = true
+	_, cmd = m.Update(tea.KeyPressMsg{Code: 'c', Text: "c", Mod: tea.ModCtrl})
+	if cmd == nil {
+		t.Fatal("Ctrl+C must quit during filter input")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("Ctrl+C did not return QuitMsg")
 	}
 }

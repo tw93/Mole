@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // execAnimCmd runs a tea.Cmd (sleeping through tea.Tick) and returns the first
@@ -31,7 +31,7 @@ func execAnimCmd(t *testing.T, cmd tea.Cmd) (animTickMsg, bool) {
 // double speed (and faster with each extra toggle).
 func TestModelQuickCatToggleKeepsOneAnimChain(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	k := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")}
+	k := tea.KeyPressMsg{Code: 'k', Text: "k"}
 
 	var m tea.Model = model{bodyCache: &statusBodyCache{}}
 	pending, ok := execAnimCmd(t, m.Init())
@@ -70,13 +70,21 @@ func TestModelQuickCatToggleKeepsOneAnimChain(t *testing.T) {
 }
 
 func TestModelStopsAnimTickWhenCatHidden(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	m := model{catHidden: true, bodyCache: &statusBodyCache{}}
-	if _, cmd := m.Update(animTickMsg{}); cmd != nil {
-		t.Fatal("expected nil animTick cmd when catHidden is true")
+	for _, msg := range []tea.Msg{
+		animTickMsg{},
+		tea.KeyReleaseMsg{Code: 'k', Text: "k"},
+		tea.PasteMsg{Content: "k"},
+		tea.KeyPressMsg{Code: 'k', Text: "k", Mod: tea.ModAlt},
+	} {
+		next, cmd := m.Update(msg)
+		if !next.(model).catHidden || cmd != nil {
+			t.Fatalf("%T should keep the cat hidden and animation stopped", msg)
+		}
 	}
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
-	_ = next
-	if cmd == nil {
-		t.Fatal("expected animTick cmd when cat becomes visible")
+	next, cmd := m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	if next.(model).catHidden || cmd == nil {
+		t.Fatal("expected k to show the cat and schedule an animation tick")
 	}
 }

@@ -568,7 +568,7 @@ func TestDuFailureKeepsDiagnosticAndPartialBytes(t *testing.T) {
 			}
 			for _, width := range []int{60, 80, 120} {
 				m.width = width
-				view := m.View()
+				view := m.View().Content
 				foundReason := false
 				for line := range strings.SplitSeq(view, "\n") {
 					if strings.Contains(line, wantReason) {

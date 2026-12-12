@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/sys/unix"
 )
@@ -205,16 +205,16 @@ func TestSimulatorViewFilterAndConfirmationKeepPath(t *testing.T) {
 	}
 	m.entryFilter = ""
 	m.applyEntryFilter()
-	view := ansi.Strip(m.View())
+	view := ansi.Strip(m.View().Content)
 	if !strings.Contains(view, "iPhone Test · iOS 26.5 · 12345678") {
 		t.Fatalf("row does not name the device:\n%s", view)
 	}
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	m = updated.(model)
 	if !m.deleteConfirm || m.deleteTarget.Path != path || m.deleteTarget.Name != simulatorTestUUID {
 		t.Fatal("confirmation lost the original device path")
 	}
-	view = ansi.Strip(m.View())
+	view = ansi.Strip(m.View().Content)
 	if !strings.Contains(view, "Move to Trash: iPhone Test · iOS 26.5 · 12345678") {
 		t.Fatalf("confirmation does not identify the device:\n%s", view)
 	}
@@ -230,7 +230,7 @@ func TestSimulatorMetadataFailureKeepsUUID(t *testing.T) {
 	if got := m.entryDisplayName(m.entries[0]); got != simulatorTestUUID {
 		t.Fatalf("failed read retained an old label: %q", got)
 	}
-	if strings.Contains(ansi.Strip(m.View()), "iPhone Test") {
+	if strings.Contains(ansi.Strip(m.View().Content), "iPhone Test") {
 		t.Fatal("failed metadata refresh retained an old name")
 	}
 }
@@ -270,12 +270,12 @@ func TestSimulatorMetadataNavigationAndLiveScan(t *testing.T) {
 	m = loadSimulatorFixture(t, m)
 	originalID := m.simulatorProbeID
 	m.cache[path] = historyEntry{Path: path, Entries: []dirEntry{{Name: "data", Path: filepath.Join(path, "data"), IsDir: true, Size: 10}}}
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	child := updated.(model)
 	if len(child.simulators) != 0 || child.path != path {
 		t.Fatal("leaving the devices directory retained metadata")
 	}
-	updated, command := child.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	updated, command := child.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 	back := updated.(model)
 	if back.path != m.path || back.simulatorProbeID <= originalID || command == nil {
 		t.Fatal("returning to a warm directory did not refresh device metadata")

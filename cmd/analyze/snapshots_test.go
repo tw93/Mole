@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestParseLocalSnapshotCount(t *testing.T) {
@@ -130,11 +130,11 @@ func TestOverviewRefreshReprobesLocalSnapshots(t *testing.T) {
 		return []byte("Snapshots for disk /:\n"), nil
 	}
 	m.localSnapshotCount = 4
-	firstUpdated, firstCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
+	firstUpdated, firstCmd := m.Update(tea.KeyPressMsg{Code: 'R', Text: "R"})
 	first := firstUpdated.(model)
 	firstMsg := localSnapshotMsgFromBatch(t, firstCmd)
 
-	secondUpdated, secondCmd := first.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
+	secondUpdated, secondCmd := first.Update(tea.KeyPressMsg{Code: 'R', Text: "R"})
 	second := secondUpdated.(model)
 	secondMsg := localSnapshotMsgFromBatch(t, secondCmd)
 	if firstMsg.probeID == secondMsg.probeID {
@@ -161,19 +161,19 @@ func TestOverviewRefreshResultSurvivesDrillDown(t *testing.T) {
 		return []byte("Snapshots for disk /:\n"), nil
 	}
 	m.localSnapshotCount = 4
-	refreshedModel, refreshCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
+	refreshedModel, refreshCmd := m.Update(tea.KeyPressMsg{Code: 'R', Text: "R"})
 	refreshed := refreshedModel.(model)
 	refreshMsg := localSnapshotMsgFromBatch(t, refreshCmd)
 
 	refreshed.entries = []dirEntry{{Name: "child", Path: t.TempDir(), Size: 1, IsDir: true}}
-	drilledModel, _ := refreshed.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	drilledModel, _ := refreshed.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	drilled := drilledModel.(model)
 	if drilled.inOverviewMode() {
 		t.Fatal("enter key left model in overview mode")
 	}
 
 	updatedModel, _ := drilled.Update(refreshMsg)
-	backModel, _ := updatedModel.(model).Update(tea.KeyMsg{Type: tea.KeyEsc})
+	backModel, _ := updatedModel.(model).Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if got := backModel.(model).localSnapshotCount; got != 0 {
 		t.Fatalf("refresh completed during drill-down left snapshot count at %d", got)
 	}
@@ -187,7 +187,7 @@ func TestEnteringOverviewProbesLocalSnapshots(t *testing.T) {
 		return []byte("Snapshots for disk /:\ncom.apple.TimeMachine.2026-08-27-101500.local\n"), nil
 	}
 
-	overviewModel, overviewCmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	overviewModel, overviewCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	overview := overviewModel.(model)
 	if !overview.inOverviewMode() {
 		t.Fatal("escape key did not enter overview mode")
@@ -259,7 +259,7 @@ func TestOverviewViewExplainsLocalSnapshotOnlySpace(t *testing.T) {
 		entries:            []dirEntry{{Name: "Home", Path: "/tmp/home", Size: 1, IsDir: true}},
 	}
 
-	view := m.View()
+	view := m.View().Content
 	for _, want := range []string{"2 local snapshots", "snapshot-only space is not listed below"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("expected overview snapshot notice %q, got:\n%s", want, view)
@@ -276,7 +276,7 @@ func TestOverviewViewUsesSingularSnapshotLabel(t *testing.T) {
 		entries:            []dirEntry{{Name: "Home", Path: "/tmp/home", Size: 1, IsDir: true}},
 	}
 
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "1 local snapshot") || strings.Contains(view, "1 local snapshots") {
 		t.Fatalf("expected singular snapshot notice, got:\n%s", view)
 	}
@@ -291,7 +291,7 @@ func TestOverviewViewMarksSnapshotCountStaleAfterProbeFailure(t *testing.T) {
 		entries:            []dirEntry{{Name: "Home", Path: "/tmp/home", Size: 1, IsDir: true}},
 	}
 
-	if view := m.View(); !strings.Contains(view, "last successful check") {
+	if view := m.View().Content; !strings.Contains(view, "last successful check") {
 		t.Fatalf("expected stale snapshot notice, got:\n%s", view)
 	}
 }
@@ -303,7 +303,7 @@ func TestOverviewViewOmitsSnapshotNoticeWhenNoneDetected(t *testing.T) {
 		entries:    []dirEntry{{Name: "Home", Path: "/tmp/home", Size: 1, IsDir: true}},
 	}
 
-	if view := m.View(); strings.Contains(view, "local snapshot") {
+	if view := m.View().Content; strings.Contains(view, "local snapshot") {
 		t.Fatalf("expected no snapshot notice, got:\n%s", view)
 	}
 }
