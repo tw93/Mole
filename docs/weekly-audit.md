@@ -29,14 +29,17 @@ Checked and fine: the Bubble Tea v2 migration (key names, exits, no v1 API left,
 - `_uninstall_print_selected_summary` forks about 12 times per row; the Matched and Selected lists are a few rows long.
 - `uninstall_normalize_size_display_into` writes a size of `-n` or `-e` literally where `echo` printed nothing; sizes are formatted values.
 
+### Released the same day
+
+- `V0.10.0-linux` (Strict) from `fde47187`, with tw93/Mole#2395 merged as `2024671a`. Validation and Secrets green on the tagged commit; both archives match `SHA256SUMS.txt`, carry VERSION 0.10.0, the tag's `install.sh` and static ELF binaries for their architecture; published with `--latest=false`. No install or `mo update` run on a Linux host.
+- `V1.77.0` (Precise) from `93c4541f`, after the README sample update (`2587e450`, maintainer's yes). Check, Validation, CodeQL, Nix and Secrets green on the tagged commit; `check.sh --no-format` exit 0; the full suite failed one case (`mo purge skips whitelisted project artifacts (#1427)`) at a load average of 27 while release builds ran beside it, the case then passed with all 148 purge cases alone and the whole suite exited 0 on the rerun; release builds with go1.26.10 at macOS 12.0. `scripts/e2e_macos.py` 9 of 9 on the M2 (run `20261212-195209`, 23 smoke commands) with the arm64 release binaries, since that Mac has no Go; the first full run failed the Analyze delete step because Bubble Tea v2 no longer writes the filter line whole, fixed in the script by `494ace0f`. The release lookup was rate limited there, so the public IINA release JSON was fetched on the M5 and served by a stand-in `gh`. All seven public assets verified: checksums, attestations tied to the tag, commit and `release.yml`, archive members byte-identical to the raw binaries, architecture, minimum macOS 12.0, native Analyze and Status smoke. An isolated script install of V1.76.0 updated to 1.77.0, kept `CHANNEL=stable`, matched both release binaries and all 56 installed shell files to the tag, and a second update reported the current version. Homebrew core PR 331750 was opened by the workflow and is not merged yet. Not done: the mole.fit skill copy, the `dsh-mole` npm publish and the SkillHub upload for skill 0.1.11.
+
 ### Open
 
 - Linux: `measureFoldedDirectory` (`fd0c19e2`) sizes with `du` and then walks the same tree to count names, by design, since `du` cannot tell a hardlink from a file. A count that times out marks the row partial and keeps the parent listing out of the cache. Cost by reading only; measure `du` against the count walk on a large `node_modules` on a Linux host before changing it.
-- Linux: `mo analyze <path> --json` ignores the flag and opens the TUI; contributor PR #2395 refuses the extra argument and waits for the maintainer's merge.
 - Linux: the audit-log mode and symlink check of #2305 and the inherited noclobber fix are Pending rows in its SYNC.md; Windows is Pending for the five shared changes in main SYNC.md's 2026-12-12 section.
-- The `mo status` sample in all 11 README copies shows the card layout from before V1.76.0; user-facing copy, waiting for the maintainer's yes.
-- The risk breaker is still on (47 incident rows in seven days, 34 of them `review`); the maintainer reads the listed fixes before the release.
-- Eight contributor PRs opened on 2026-12-12 (#2391 to #2398), four of them in `cmd/analyze/cache.go`, are not in this audit.
+- The risk breaker is still on (62 incident rows in seven days at the release commit). The maintainer was told and asked for the release without reading each listed fix (2026-12-12).
+- Seven contributor PRs opened on 2026-12-12 (#2391 to #2394 and #2396 to #2398), four of them in `cmd/analyze/cache.go`, are not in this audit and wait for the next release.
 - Rule volume: AGENTS.md plus `.claude/rules` 247,532 bytes against the 251,000 trigger (AGENTS.md 29,679); SYNC.md 97,789 bytes.
 - Not driven in a real terminal this run: the analyze TUI under kitty keyboard mode, resize and Ctrl+C during a scan; `mo status` on an Intel Mac and with several Bluetooth batteries.
 
