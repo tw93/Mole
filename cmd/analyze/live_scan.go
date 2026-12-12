@@ -136,6 +136,10 @@ func startLiveScanCmd(id int64, path string, publication *scanPublication, files
 }
 
 func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, []liveScanTarget, error) {
+	directory, err := readDirectoryVersion(root)
+	if err != nil {
+		return scanResult{}, nil, err
+	}
 	children, err := os.ReadDir(root)
 	if err != nil {
 		return scanResult{}, nil, err
@@ -244,6 +248,7 @@ func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, 
 	sortDirEntriesBySize(entries)
 	largeFiles = topLargeFiles(largeFiles)
 	return scanResult{
+		directory:               directory,
 		Entries:                 entries,
 		TotalSize:               totalSize,
 		TotalFiles:              totalFiles,
@@ -390,6 +395,7 @@ func runLiveScan(
 		state = scanPartial
 	}
 	result := scanResult{
+		directory:               initial.directory,
 		State:                   state,
 		Entries:                 finalEntries,
 		LargeFiles:              largeFiles,
@@ -475,19 +481,11 @@ func scanLiveTarget(ctx context.Context, target liveScanTarget, largeFileChan ch
 			}
 		}
 	case liveScanTargetFoldedDirectory:
-		size, err := getDirectorySizeFromDuWithLimiter(ctx, target.path, limiter)
+		result := measureFoldedDirectory(ctx, target.path, limiter, dirsScanned)
 		if ctx.Err() != nil {
 			return scanResult{}, ctx.Err()
 		}
-		if size <= 0 && err != nil {
-			size, err = calculateDirSizeFastWithLimiter(ctx, target.path, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
-		} else {
-			atomic.AddInt64(bytesScanned, size)
-		}
-		if ctx.Err() != nil {
-			return scanResult{}, ctx.Err()
-		}
-		return scanResult{TotalSize: size, State: measurementState(size, err), transientFailure: isTransientFailure(err)}, nil
+		return result, nil
 	}
 
 	if err := ctx.Err(); err != nil {

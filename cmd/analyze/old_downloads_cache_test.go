@@ -5,11 +5,66 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
+
+func TestOldDownloadsOverviewCountsAllocatedBytesOfSparseFiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	downloads := filepath.Join(home, "Downloads")
+	if err := os.Mkdir(downloads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	sparse := filepath.Join(downloads, "partial.iso")
+	if err := os.WriteFile(sparse, make([]byte, 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const logical = 64 << 20
+	if err := os.Truncate(sparse, logical); err != nil {
+		t.Fatal(err)
+	}
+	var stat syscall.Stat_t
+	if err := syscall.Stat(sparse, &stat); err != nil {
+		t.Fatal(err)
+	}
+	allocated := stat.Blocks * 512
+	if allocated <= 0 || allocated >= logical {
+		t.Skipf("file system did not keep the fixture sparse: %d of %d bytes allocated", allocated, logical)
+	}
+	t.Logf("sparse file uses %d allocated bytes for %d logical bytes", allocated, logical)
+
+	ordinary := filepath.Join(downloads, "old.txt")
+	const text = "old download"
+	if err := os.WriteFile(ordinary, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().AddDate(0, 0, -100)
+	for _, path := range []string{sparse, ordinary} {
+		if err := os.Chtimes(path, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := allocated + int64(len(text))
+	insights := []dirEntry{{Name: "Old Downloads (90d+)", Path: downloads, IsDir: true, Size: -1}}
+	t.Run("JSON", func(t *testing.T) {
+		result := performOverviewScanForJSONWithEntries("/", insights, insights)
+		if len(result.Entries) != 1 || result.Entries[0].Size != want || result.Entries[0].ScanStatus != scanComplete {
+			t.Fatalf("JSON Old Downloads row = %+v, want %d bytes (complete)", result.Entries, want)
+		}
+	})
+	t.Run("TUI", func(t *testing.T) {
+		cmd := scanOverviewPathCmd(downloads, 0, newScanPublication(context.Background(), nil))
+		measured := cmd().(overviewSizeMsg)
+		if measured.Err != nil || measured.Size != want {
+			t.Fatalf("TUI Old Downloads size = %d bytes, %v, want %d bytes", measured.Size, measured.Err, want)
+		}
+	})
+}
 
 func TestOldDownloadsOverviewIgnoresWholeDirectoryCache(t *testing.T) {
 	home := t.TempDir()

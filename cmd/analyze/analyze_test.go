@@ -3519,6 +3519,151 @@ func TestDeleteProgressPartialFailureRemovesSucceededPathsAndRefreshes(t *testin
 	}
 }
 
+func TestDeleteFailurePartialAndAuditWarningRenderInViews(t *testing.T) {
+	// A complete post-delete rescan stores an overview size; keep it out of the
+	// caller's analyzer cache.
+	t.Setenv("HOME", t.TempDir())
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+
+	const longPath = "/Users/example/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"
+	newDirModel := func(showLarge bool, entryCount int) (model, string, string) {
+		var filesScanned, dirsScanned, bytesScanned int64
+		var currentPath atomic.Value
+		parent := t.TempDir()
+		removed := filepath.Join(parent, "removed")
+		failed := filepath.Join(parent, "failed")
+		entries := []dirEntry{{Name: "removed", Path: removed, Size: 10}, {Name: "failed", Path: failed, Size: 20}}
+		for i := len(entries); i < entryCount; i++ {
+			name := fmt.Sprintf("item-%02d", i)
+			entries = append(entries, dirEntry{Name: name, Path: filepath.Join(parent, name), Size: int64(100 + i)})
+		}
+		var total int64
+		for _, e := range entries {
+			total += e.Size
+		}
+		m := model{
+			width:              80,
+			height:             24,
+			path:               parent,
+			showLargeFiles:     showLarge,
+			entries:            slices.Clone(entries),
+			entriesAll:         slices.Clone(entries),
+			largeFiles:         []fileEntry{{Name: "removed", Path: removed, Size: 10}, {Name: "failed", Path: failed, Size: 20}},
+			largeFilesAll:      []fileEntry{{Name: "removed", Path: removed, Size: 10}, {Name: "failed", Path: failed, Size: 20}},
+			totalSize:          total,
+			deleting:           true,
+			filesScanned:       &filesScanned,
+			dirsScanned:        &dirsScanned,
+			bytesScanned:       &bytesScanned,
+			currentPath:        &currentPath,
+			cache:              map[string]historyEntry{parent: {}},
+			multiSelected:      map[string]bool{},
+			largeMultiSelected: map[string]bool{},
+		}
+		t.Cleanup(func() { m.cancelBackgroundCacheWrites(nil) })
+		return m, removed, failed
+	}
+	finishRescan := func(t *testing.T, m model, entries []dirEntry, large []fileEntry) model {
+		t.Helper()
+		var total int64
+		for _, e := range entries {
+			total += e.Size
+		}
+		updated, _ := m.Update(scanResultMsg{
+			id:     m.liveScanID,
+			path:   m.path,
+			result: scanResult{Entries: entries, LargeFiles: large, TotalSize: total, State: scanComplete},
+		})
+		got := updated.(model)
+		got.cancelBackgroundCacheWrites(nil)
+		return got
+	}
+	// What the Bubble Tea renderer can show: it clips each line at the
+	// terminal width and drops lines from the top beyond its height.
+	assertOnScreen := func(t *testing.T, m model, want ...string) {
+		t.Helper()
+		view := m.View().Content
+		lines := strings.Split(view, "\n")
+		if len(lines) > m.height {
+			t.Fatalf("view has %d lines for a %d-line terminal, so the header scrolls off:\n%s", len(lines), m.height, view)
+		}
+		if !strings.Contains(view, "Analyze Disk") {
+			t.Fatalf("header is not on screen:\n%s", view)
+		}
+		var visible strings.Builder
+		for _, line := range lines {
+			if w := ansi.StringWidth(line); w > m.width {
+				t.Fatalf("line is %d cells wide in a %d-cell terminal and will be clipped: %q", w, m.width, ansi.Strip(line))
+			}
+			visible.WriteString(ansi.Strip(line))
+		}
+		squash := func(s string) string { return strings.Join(strings.Fields(s), "") }
+		screen := squash(visible.String())
+		for _, text := range want {
+			if !strings.Contains(screen, squash(text)) {
+				t.Fatalf("%q is not visible at %dx%d:\n%s", text, m.width, m.height, view)
+			}
+		}
+	}
+
+	t.Run("total refusal shows the reason and keeps the selected last row visible", func(t *testing.T) {
+		m, _, _ := newDirModel(false, 40)
+		m.selected = len(m.entries) - 1
+		m.clampEntrySelection()
+		last := m.entries[m.selected].Name
+		updated, _ := m.Update(deleteProgressMsg{
+			done:  true,
+			err:   fmt.Errorf("protected path cannot be deleted: %s", longPath),
+			count: 0,
+		})
+		assertOnScreen(t, updated.(model), "Failed to move to Trash: protected path cannot be deleted: "+longPath, last)
+	})
+
+	t.Run("partial failure and log warning survive the rescan of a full list", func(t *testing.T) {
+		m, removed, _ := newDirModel(false, 40)
+		m.selected = len(m.entries) - 1
+		m.clampEntrySelection()
+		last := m.entries[m.selected].Name
+		updated, _ := m.Update(deleteProgressMsg{
+			done:         true,
+			err:          fmt.Errorf("protected path cannot be deleted: %s", longPath),
+			count:        1,
+			removedPaths: []string{removed},
+			logWarning:   "could not update operations log",
+		})
+		got := updated.(model)
+		remaining := slices.DeleteFunc(slices.Clone(got.entriesAll), func(e dirEntry) bool { return e.Path == removed })
+		got = finishRescan(t, got, remaining, nil)
+		assertOnScreen(t, got,
+			"Moved 1 items to Trash, some failed: protected path cannot be deleted: "+longPath,
+			"could not update operations log",
+			last)
+	})
+
+	t.Run("log warning shows in Top Files and clears on navigation", func(t *testing.T) {
+		m, removed, failed := newDirModel(true, 2)
+		m.history = []historyEntry{{Path: filepath.Dir(m.path), Entries: []dirEntry{{Name: "p", Path: m.path, Size: 30, IsDir: true}}}}
+		updated, _ := m.Update(deleteProgressMsg{
+			done:         true,
+			count:        1,
+			removedPaths: []string{removed},
+			logWarning:   "could not update operations log",
+		})
+		got := finishRescan(t, updated.(model),
+			[]dirEntry{{Name: "failed", Path: failed, Size: 20}},
+			[]fileEntry{{Name: "failed", Path: failed, Size: 20}})
+		assertOnScreen(t, got, "could not update operations log")
+
+		got.showLargeFiles = false
+		updated, _ = got.goBack()
+		got = updated.(model)
+		if strings.Contains(got.View().Content, "could not update operations log") {
+			t.Fatalf("expected the notice to clear on goBack, got:\n%s", got.View().Content)
+		}
+	})
+}
+
 func TestPathIsWithinHandlesFilesystemRoot(t *testing.T) {
 	cases := []struct {
 		path, root string
@@ -4219,7 +4364,11 @@ func TestOldSchemaSizesAreRejectedByEveryLoader(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					entry := cacheEntry{TotalSize: 4096, TotalFiles: 1, ModTime: time.Now(), ScanTime: time.Now(), SchemaVersion: version}
+					directory, err := readDirectoryVersion(target)
+					if err != nil {
+						t.Fatal(err)
+					}
+					entry := cacheEntry{TotalSize: 4096, TotalFiles: 1, DirectoryID: directory.directoryIdentity, ModTime: directory.ModTime, ScanTime: time.Now(), SchemaVersion: version}
 					err = gob.NewEncoder(file).Encode(entry)
 					_ = file.Close()
 					if err != nil {

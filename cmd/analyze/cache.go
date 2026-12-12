@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/cespare/xxhash/v2"
@@ -40,7 +41,8 @@ import (
 // v13: Home totals count a file hard-linked across its children once.
 // v14: directory entries containing shared file identities are not reused.
 // v15: filtered overview measurements and full directory totals stay separate.
-const cacheSchemaVersion = 15
+// v16: folded measurements record the file count as well as the size.
+const cacheSchemaVersion = 16
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`
@@ -65,6 +67,7 @@ var (
 
 func snapshotFromModel(m model) historyEntry {
 	return historyEntry{
+		directory:     m.cache[m.path].directory,
 		Path:          m.path,
 		State:         m.scanState,
 		Entries:       slices.Clone(m.entries),
@@ -92,6 +95,7 @@ func filterNonEmptyEntries(entries []dirEntry) []dirEntry {
 
 func historyEntryFromScanResult(path string, result scanResult, previous historyEntry, needsRefresh bool) historyEntry {
 	entry := historyEntry{
+		directory:     result.directory,
 		Path:          path,
 		State:         result.State,
 		Entries:       slices.Clone(result.Entries),
@@ -669,20 +673,66 @@ func loadRawCacheFromDisk(path string) (*cacheEntry, error) {
 	return &entry, nil
 }
 
-func loadCacheFromDisk(path string) (*cacheEntry, error) {
-	entry, err := loadRawCacheFromDisk(path)
-	if err != nil {
-		return nil, err
-	}
+// directoryVersion binds directory listings to a filesystem object and mtime.
+type directoryIdentity struct {
+	Device uint64
+	Inode  uint64
+}
 
+type directoryVersion struct {
+	directoryIdentity
+	ModTime time.Time
+}
+
+func readDirectoryVersion(path string) (directoryVersion, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		// The directory is gone, so nothing will ever refresh or reuse this
-		// entry. Churn-heavy trees (node_modules, simulator data) otherwise
-		// leave one orphan per directory behind for a full TTL.
+		return directoryVersion{}, err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || stat.Ino == 0 {
+		return directoryVersion{}, fmt.Errorf("directory identity unavailable")
+	}
+	return directoryVersion{directoryIdentity: directoryIdentity{Device: uint64(stat.Dev), Inode: uint64(stat.Ino)}, ModTime: info.ModTime()}, nil
+}
+
+func (v directoryVersion) sameDirectory(other directoryVersion) bool {
+	return v.Inode != 0 && v.directoryIdentity == other.directoryIdentity
+}
+
+func (v directoryVersion) matches(other directoryVersion) bool {
+	return v.sameDirectory(other) && v.ModTime.Equal(other.ModTime)
+}
+
+func (v directoryVersion) changed(path string) bool {
+	if v.Inode == 0 {
+		return false
+	}
+	current, err := readDirectoryVersion(path)
+	return err != nil || !v.matches(current)
+}
+
+func loadDirectoryCache(path string) (*cacheEntry, directoryVersion, error) {
+	entry, err := loadRawCacheFromDisk(path)
+	if err != nil {
+		return nil, directoryVersion{}, err
+	}
+	current, err := readDirectoryVersion(path)
+	if err != nil {
 		if os.IsNotExist(err) {
 			removeCacheEntry(path)
 		}
+		return nil, directoryVersion{}, err
+	}
+	if entry.DirectoryID != current.directoryIdentity {
+		return nil, directoryVersion{}, fmt.Errorf("cache expired: directory identity changed")
+	}
+	return entry, current, nil
+}
+
+func loadCacheFromDisk(path string) (*cacheEntry, error) {
+	entry, current, err := loadDirectoryCache(path)
+	if err != nil {
 		return nil, err
 	}
 
@@ -699,7 +749,7 @@ func loadCacheFromDisk(path string) (*cacheEntry, error) {
 	// recent the scan. The TUI still paints it at once through
 	// loadStaleCacheFromDisk and refreshes behind it, and the rescan reuses the
 	// unchanged subtrees below, so refusing costs one level, not a full scan.
-	if info.ModTime().After(entry.ModTime) {
+	if !entry.ModTime.Equal(current.ModTime) {
 		return nil, fmt.Errorf("cache expired: directory modified")
 	}
 
@@ -709,15 +759,8 @@ func loadCacheFromDisk(path string) (*cacheEntry, error) {
 // loadStaleCacheFromDisk loads cache without strict freshness checks.
 // It is used for fast first paint before triggering a background refresh.
 func loadStaleCacheFromDisk(path string) (*cacheEntry, error) {
-	entry, err := loadRawCacheFromDisk(path)
+	entry, _, err := loadDirectoryCache(path)
 	if err != nil {
-		return nil, err
-	}
-
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			removeCacheEntry(path)
-		}
 		return nil, err
 	}
 
@@ -747,9 +790,12 @@ func saveCacheToDiskWithOptions(publication *scanPublication, path string, resul
 		return err
 	}
 
-	info, err := os.Stat(path)
+	current, err := readDirectoryVersion(path)
 	if err != nil {
 		return err
+	}
+	if result.directory.Inode != 0 && !result.directory.matches(current) {
+		return fmt.Errorf("directory changed during scan")
 	}
 
 	// Recursive measurements and disk snapshots stay bounded. A shortened
@@ -766,7 +812,8 @@ func saveCacheToDiskWithOptions(publication *scanPublication, path string, resul
 		LargeFiles:              result.LargeFiles,
 		TotalSize:               result.TotalSize,
 		TotalFiles:              result.TotalFiles,
-		ModTime:                 info.ModTime(),
+		DirectoryID:             current.directoryIdentity,
+		ModTime:                 current.ModTime,
 		ScanTime:                time.Now(),
 		NeedsRefresh:            needsRefresh,
 		HasOverviewIgnoredChild: result.hasOverviewIgnoredChild,
@@ -814,10 +861,9 @@ func removeCacheEntryForScan(publication *scanPublication, path string) error {
 
 // peekCacheTotalFiles reads the total file count from cache, ignoring
 // expiration, for initial scan progress estimates. It shares
-// loadRawCacheFromDisk so a schema-stale or corrupt entry is rejected and
-// cleaned up here too rather than feeding an estimate no scan would accept.
+// the directory identity check so a replaced path cannot supply an estimate.
 func peekCacheTotalFiles(path string) (int64, error) {
-	entry, err := loadRawCacheFromDisk(path)
+	entry, _, err := loadDirectoryCache(path)
 	if err != nil {
 		return 0, err
 	}
