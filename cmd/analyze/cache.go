@@ -43,7 +43,8 @@ import (
 // v16: full Home and ~/Library browse totals no longer populate overview caches.
 // v17: folded directories include their file counts in TotalFiles.
 // v18: other overview rows also keep filtered sizes separate from full browses.
-const cacheSchemaVersion = 18
+// v19: full Home scans use directory results instead of size-only overview snapshots.
+const cacheSchemaVersion = 19
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`
@@ -173,53 +174,29 @@ func loadStoredOverviewSize(path string) (int64, error) {
 }
 
 func loadStoredOverviewMeasurement(path string) (int64, scanState, error) {
-	size, state, _, err := loadStoredOverviewSnapshot(path)
-	return size, state, err
-}
 
-// loadUnfilteredOverviewMeasurement returns a stored overview snapshot only
-// when it was measured without overview exclusions and the directory currently
-// has no overview-ignored subtrees. Full-browse scanners use this guard so a
-// filtered overview snapshot (e.g. ~/Library without CloudStorage) is never
-// reused for full-directory accounting, even if the excluded folder was later
-// renamed or moved.
-func loadUnfilteredOverviewMeasurement(path string) (int64, scanState, error) {
-	if overviewMeasurementExcludesSubtrees(path) {
-		return 0, scanComplete, os.ErrNotExist
-	}
-	size, state, filtered, err := loadStoredOverviewSnapshot(path)
-	if err != nil {
-		return 0, scanComplete, err
-	}
-	if filtered {
-		return 0, scanComplete, os.ErrNotExist
-	}
-	return size, state, nil
-}
-
-func loadStoredOverviewSnapshot(path string) (int64, scanState, bool, error) {
 	if path == "" {
-		return 0, scanComplete, false, fmt.Errorf("empty path")
+		return 0, scanComplete, fmt.Errorf("empty path")
 	}
 	path = filepath.Clean(path)
 	overviewSnapshotMu.Lock()
 	defer overviewSnapshotMu.Unlock()
 	if err := ensureOverviewSnapshotCacheLocked(); err != nil {
-		return 0, scanComplete, false, err
+		return 0, scanComplete, err
 	}
 	if overviewSnapshotCache == nil {
-		return 0, scanComplete, false, fmt.Errorf("snapshot cache unavailable")
+		return 0, scanComplete, fmt.Errorf("snapshot cache unavailable")
 	}
 	if snapshot, ok := overviewSnapshotCache[path]; ok && snapshot.Size > 0 {
 		if stampWithin(time.Now(), snapshot.Updated, overviewCacheTTL) {
 			if snapshot.Partial {
-				return snapshot.Size, scanPartial, snapshot.Filtered, nil
+				return snapshot.Size, scanPartial, nil
 			}
-			return snapshot.Size, scanComplete, snapshot.Filtered, nil
+			return snapshot.Size, scanComplete, nil
 		}
-		return 0, scanComplete, false, fmt.Errorf("snapshot expired")
+		return 0, scanComplete, fmt.Errorf("snapshot expired")
 	}
-	return 0, scanComplete, false, fmt.Errorf("snapshot not found")
+	return 0, scanComplete, fmt.Errorf("snapshot not found")
 }
 
 func storeOverviewSize(path string, size int64) error {
