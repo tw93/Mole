@@ -121,20 +121,29 @@ readonly MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC="${MOLE_UNINSTALL_INLINE_MD
 readonly MOLE_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC="${MOLE_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC:-2}"
 readonly MOLE_UNINSTALL_INLINE_DU_MAX_COLD_ROWS="${MOLE_UNINSTALL_INLINE_DU_MAX_COLD_ROWS:-20}"
 
+# Writes the size column text into the named variable. The app selector calls
+# this once per installed app, so it must not cost a subshell.
+uninstall_normalize_size_display_into() {
+    local __mole_out="$1"
+    local __mole_size="${2:-}"
+    local __mole_app_path="${3:-}"
+
+    if [[ -n "$__mole_app_path" ]] && uninstall_app_is_steam_launcher "$__mole_app_path"; then
+        printf -v "$__mole_out" '%s' "N/A (Steam-managed)"
+        return 0
+    fi
+
+    if [[ -z "$__mole_size" || "$__mole_size" == "0" || "$__mole_size" == "Unknown" ]]; then
+        printf -v "$__mole_out" '%s' "N/A"
+        return 0
+    fi
+    printf -v "$__mole_out" '%s' "$__mole_size"
+}
+
 uninstall_normalize_size_display() {
-    local size="${1:-}"
-    local app_path="${2:-}"
-
-    if [[ -n "$app_path" ]] && uninstall_app_is_steam_launcher "$app_path"; then
-        echo "N/A (Steam-managed)"
-        return 0
-    fi
-
-    if [[ -z "$size" || "$size" == "0" || "$size" == "Unknown" ]]; then
-        echo "N/A"
-        return 0
-    fi
-    echo "$size"
+    local __mole_display=""
+    uninstall_normalize_size_display_into __mole_display "${1:-}" "${2:-}"
+    echo "$__mole_display"
 }
 
 uninstall_normalize_last_used_display() {
