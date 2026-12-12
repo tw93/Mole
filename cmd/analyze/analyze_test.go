@@ -31,7 +31,7 @@ const liveScanCancellationBudget = 250 * time.Millisecond
 func resetOverviewSnapshotForTest() {
 	overviewSnapshotMu.Lock()
 	overviewSnapshotCache = nil
-	overviewSnapshotLoaded = false
+	overviewSnapshotFile = nil
 	overviewSnapshotMu.Unlock()
 }
 
@@ -1287,15 +1287,16 @@ func TestStoreOverviewSizeSkipsWriteWhenValueUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getOverviewSizeStorePath: %v", err)
 	}
-	if err := os.Remove(storePath); err != nil {
-		t.Fatalf("remove store: %v", err)
+	before, err := os.Stat(storePath)
+	if err != nil {
+		t.Fatal(err)
 	}
-
 	if err := storeOverviewSize(target, 4096); err != nil {
 		t.Fatalf("storeOverviewSize(repeat): %v", err)
 	}
-	if _, err := os.Stat(storePath); !os.IsNotExist(err) {
-		t.Fatalf("expected repeat save of an unchanged size to skip the write, stat err: %v", err)
+	after, err := os.Stat(storePath)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("unchanged save replaced the stored snapshot, stat err: %v", err)
 	}
 
 	if err := storeOverviewSize(target, 8192); err != nil {
@@ -1356,7 +1357,6 @@ func TestEvictOverviewSnapshotsKeepsNewest(t *testing.T) {
 	base := time.Now().Add(-time.Duration(overviewCacheMaxEntries+1) * time.Minute)
 	overviewSnapshotMu.Lock()
 	overviewSnapshotCache = make(map[string]overviewSizeSnapshot, overviewCacheMaxEntries+1)
-	overviewSnapshotLoaded = true
 	for i := range overviewCacheMaxEntries + 1 {
 		overviewSnapshotCache[fmt.Sprintf("/dir-%04d", i)] = overviewSizeSnapshot{
 			Size:          int64(i + 1),
