@@ -198,3 +198,8 @@ Mole CLI (Linux) and Mole CLI (macOS) verify the directory device and inode befo
 ## Analyze failed refreshes
 
 The Mole CLI (macOS) fix in tw93/Mole#2340 also applies to Mole CLI (Linux). Implemented in `cmd/analyze/update.go`. `TestFailedRescanInvalidatesListing` covers manual and post-Trash refreshes in both directory views. [Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48922422439)
+
+
+## 2026-12-12 Status network sampling
+
+Mole CLI (Linux) and Mole CLI (macOS) use each interface's previous counter and sample time together in `cmd/status/metrics_network.go`. `TestNetworkRatesUseEachInterfacesLastSample` distinguishes a successful poll omitting one interface, an entirely failed poll, and a counter reset. The Linux fix has no package release yet.
