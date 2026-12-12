@@ -164,6 +164,10 @@ Mole CLI (Linux) counts visible, aged hardlinks directly in Downloads once per i
 
 The resize behavior in Mole CLI (macOS) #2340 is implemented in Mole CLI (Linux) in `cmd/analyze/update.go`. `TestResizeKeepsSelectedFileOnScreen` covers the directory and Top Files views. [Native Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48923381044)
 
+## Analyze directory cache identity
+
+Mole CLI (Linux) and Mole CLI (macOS) verify the directory device and inode before reusing a saved listing. Authoritative hits also require an exact mtime match. Replacement directories are refused by the current, stale and progress-estimate readers. `TestDirectoryCacheRejectsReplacement` covers same-mtime and older replacements and the cached navigation paths. [Linux validation](https://github.com/Yuxin-Qiao/Mole/actions/runs/48926391382)
+
 ## Status Trash accounting
 
 | Contract | Source | Status | Verification |

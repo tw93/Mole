@@ -87,6 +87,7 @@ type fileEntry struct {
 }
 
 type scanResult struct {
+	directory  directoryVersion
 	State      scanState
 	Entries    []dirEntry
 	LargeFiles []fileEntry
@@ -123,6 +124,7 @@ type cacheEntry struct {
 	LargeFiles              []fileEntry
 	TotalSize               int64
 	TotalFiles              int64
+	DirectoryID             directoryIdentity
 	ModTime                 time.Time
 	ScanTime                time.Time
 	NeedsRefresh            bool
@@ -135,6 +137,7 @@ type cacheEntry struct {
 
 func (e *cacheEntry) scanResult() scanResult {
 	return scanResult{
+		directory:               directoryVersion{directoryIdentity: e.DirectoryID, ModTime: e.ModTime},
 		State:                   e.State,
 		Entries:                 e.Entries,
 		LargeFiles:              e.LargeFiles,
@@ -145,6 +148,7 @@ func (e *cacheEntry) scanResult() scanResult {
 }
 
 type historyEntry struct {
+	directory     directoryVersion
 	State         scanState
 	Path          string
 	Entries       []dirEntry
