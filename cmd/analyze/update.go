@@ -1370,9 +1370,18 @@ func (m model) goBack() (tea.Model, tea.Cmd) {
 	}
 
 	last := m.history[len(m.history)-1]
-	if !last.IsOverview && last.directory.changed(last.Path) {
-		delete(m.cache, last.Path)
-		last = historyEntry{Path: last.Path, NeedsRefresh: true, State: scanUnavailable}
+	if !last.IsOverview && last.directory.Inode != 0 {
+		// A replaced directory supplies no rows; the same directory with a newer
+		// mtime keeps its rows and selection on screen while a fresh scan runs.
+		current, err := readDirectoryVersion(last.Path)
+		switch {
+		case err != nil || !last.directory.sameDirectory(current):
+			delete(m.cache, last.Path)
+			last = historyEntry{Path: last.Path, NeedsRefresh: true, State: scanUnavailable}
+		case !last.directory.matches(current):
+			delete(m.cache, last.Path)
+			last.NeedsRefresh = true
+		}
 	}
 	m.history = m.history[:len(m.history)-1]
 	m.path = last.Path

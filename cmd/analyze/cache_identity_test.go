@@ -1,8 +1,11 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -92,5 +95,52 @@ func TestDirectoryCacheRejectsReplacement(t *testing.T) {
 				t.Errorf("re-scan reused the old directory: %+v", fresh)
 			}
 		})
+	}
+}
+
+func TestGoBackKeepsRowsWhenOnlySameDirectoryMtimeChanged(t *testing.T) {
+	home := scanHome(t)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	root := filepath.Join(home, "root")
+	if err := os.MkdirAll(filepath.Join(root, "child"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	version, err := readDirectoryVersion(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []dirEntry{
+		{Name: "a", Path: filepath.Join(root, "a"), Size: 3},
+		{Name: "b", Path: filepath.Join(root, "b"), Size: 2},
+		{Name: "child", Path: filepath.Join(root, "child"), IsDir: true, Size: 1},
+	}
+	m := newModel(root, false)
+	m.path = filepath.Join(root, "child")
+	m.history = []historyEntry{{directory: version, Path: root, Entries: rows, TotalSize: 6, TotalFiles: 2, Selected: 2, State: scanComplete}}
+
+	stamp := version.ModTime.Add(time.Minute)
+	if err := os.Chtimes(root, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	next, cmd := m.goBack()
+	returned := next.(model)
+	defer returned.cancelLiveScan()
+	if len(returned.entries) != len(rows) || returned.selected != 2 {
+		t.Fatalf("mtime-only change dropped the listing: rows=%d selected=%d", len(returned.entries), returned.selected)
+	}
+	if cmd == nil || !returned.scanning {
+		t.Fatal("mtime-only change did not schedule a fresh scan")
+	}
+}
+
+func TestReadDirectoryVersionNamesAFileAsNotADirectory(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := readDirectoryVersion(file)
+	if !errors.Is(err, syscall.ENOTDIR) || !strings.Contains(err.Error(), file) {
+		t.Fatalf("file path error = %v, want not a directory naming %s", err, file)
 	}
 }
