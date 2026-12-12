@@ -159,6 +159,7 @@ From a 2026-11-09 review of `main` and `windows` fixes against this branch. Each
 | Contract | Source | Status | Verification |
 | --- | --- | --- | --- |
 | Analyze never caches subtrees holding shared hardlinked files (cache schema 14) | Mole CLI (macOS) `e20f61f6` (#2224) | Implemented in source | `fileSizeAttribution` + `hasSharedFiles` in `cmd/analyze/{cache,model,live_scan,scanner}.go`; `TestDirectoryJSONDeduplicatesHardlinksAcrossRepeatedScans`. |
+| Directory scans count files inside folded directories in `total_files` | Mole CLI (macOS) `8394de6c` (#2331) | Implemented in source | Keep GNU du for allocated bytes and count eligible names in the same folded subtree. `TestFoldedDirectoryFileCountKeepsDUSize` covers JSON and the live scanner, including hard links and snapshot exclusions. Directory cache schema 16. |
 | Flatpak/Snap app-cache sweeps keep `coursier` and `pdm` | Mole CLI (macOS) `0a15b40a` (#2234), `423ccaea` (#2237) | Implemented in source | `mole_app_cache_name_kind` keeps `coursier` and `pdm`; `tests/delete.bats`. |
 | `mo purge` ignores top-level `.vite`, `.vite-temp`, `.vitest-cache` inside `node_modules` | Mole CLI (macOS) `6ed84009` (#2197) | Implemented in source | `mole_purge_node_modules_kept` in `lib/purge/scan.sh`; `tests/purge.bats`. |
 | Subtle UI gray uses ANSI faint (`\033[0;2m`) and Analyze reserves trailing hint space on 90-121 col terminals | Mole CLI (macOS) `3cb437b7` (#2218), `2dc31d04` | Implemented in source | `lib/core/base.sh`, `cmd/analyze/{constants,view}.go`; `TestDirectoryViewShowsHintsOnMediumWidth`. |
