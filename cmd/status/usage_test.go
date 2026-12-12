@@ -90,6 +90,8 @@ func TestParseArgsRejectsBadInvocations(t *testing.T) {
 		{"unknown flag", []string{"--bogus"}, "not defined"},
 		{"negative threshold", []string{"--proc-cpu-threshold=-1"}, "--proc-cpu-threshold"},
 		{"zero window", []string{"--proc-cpu-window=0s"}, "--proc-cpu-window"},
+		{"stray word", []string{"json"}, "unexpected argument: json"},
+		{"flag after a stray word", []string{"x", "--bogus"}, "unexpected argument: x"},
 	}
 
 	for _, tc := range cases {
