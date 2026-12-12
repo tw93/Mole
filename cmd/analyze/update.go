@@ -251,10 +251,17 @@ func (m *model) clearScanListing() {
 }
 
 func (m *model) applyScanFailure(err error) {
-	// Rows shown only while a cached listing refreshes are provisional.
-	if m.viewNeedsRefresh {
-		m.clearScanListing()
-	}
+	// A failed refresh invalidates the current listing even when it was
+	// complete before a manual refresh or a post-Trash rescan.
+	m.clearScanListing()
+	m.resetEntryFilter()
+	m.resetLargeFilter()
+	m.multiSelected = make(map[string]bool)
+	m.largeMultiSelected = make(map[string]bool)
+	m.deleteConfirm = false
+	m.deleteTarget = nil
+	m.scanTransient = isTransientFailure(err)
+	delete(m.cache, m.path)
 	m.scanErr = fmt.Sprintf("Scan failed: %v", err)
 	m.status = m.scanErr
 }
@@ -851,6 +858,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cancelOverviewScans([]string{m.path})
 		m.cancelBackgroundCacheWrites([]string{m.path})
 		invalidateCacheTree(m.path)
+		delete(m.cache, m.path)
 		for path := range m.oldDownloadsSize {
 			if pathTouchesRemoved(path, []string{m.path}) {
 				delete(m.oldDownloadsSize, path)
