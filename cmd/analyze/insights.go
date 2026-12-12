@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -146,6 +147,7 @@ func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, e
 	var failures scanFailures
 	cutoff := time.Now().AddDate(0, 0, -daysOld)
 	var total int64
+	var seen sync.Map
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -169,6 +171,13 @@ func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, e
 		}
 
 		if info.ModTime().Before(cutoff) {
+			if !entry.IsDir() {
+				// Old Downloads counts each distinct inode once among loose files.
+				_, attribution := countableFileSize("", info, &seen)
+				if attribution == fileSizeDuplicate {
+					continue
+				}
+			}
 			if entry.IsDir() {
 				child := filepath.Join(dir, entry.Name())
 				// du measures the filesystem of its own operand, so a share or
