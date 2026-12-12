@@ -49,6 +49,9 @@ func parseArgs(args []string, stdout, stderr io.Writer) (int, bool) {
 	flag.CommandLine.Usage = func() {}
 
 	err := flag.CommandLine.Parse(args)
+	if err == nil && flag.CommandLine.NArg() > 1 {
+		err = fmt.Errorf("unexpected argument: %q (analyze accepts one path)", flag.CommandLine.Arg(1))
+	}
 	switch {
 	case errors.Is(err, flag.ErrHelp):
 		_, _ = fmt.Fprint(stdout, usageText)
