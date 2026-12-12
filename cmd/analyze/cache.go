@@ -107,9 +107,17 @@ func historyEntryFromScanResult(path string, result scanResult, previous history
 	return entry
 }
 
+func ensureOverviewSnapshotCacheLocked() error {
+	storePath, err := getOverviewSizeStorePath()
+	if err != nil {
+		return err
+	}
+	return refreshOverviewSnapshotCacheLocked(storePath)
+}
+
 // Atomic replacement gives each published file a new identity. Reuse the
 // decoded map until another writer updates the file.
-func ensureOverviewSnapshotCacheLocked(storePath string) error {
+func refreshOverviewSnapshotCacheLocked(storePath string) error {
 	info, err := os.Stat(storePath)
 	if errors.Is(err, os.ErrNotExist) {
 		overviewSnapshotCache = make(map[string]overviewSizeSnapshot)
@@ -208,14 +216,10 @@ func loadStoredOverviewSnapshot(path string) (int64, scanState, bool, error) {
 	if path == "" {
 		return 0, scanComplete, false, fmt.Errorf("empty path")
 	}
-	storePath, err := getOverviewSizeStorePath()
-	if err != nil {
-		return 0, scanComplete, false, err
-	}
 	path = filepath.Clean(path)
 	overviewSnapshotMu.Lock()
 	defer overviewSnapshotMu.Unlock()
-	if err := ensureOverviewSnapshotCacheLocked(storePath); err != nil {
+	if err := ensureOverviewSnapshotCacheLocked(); err != nil {
 		return 0, scanComplete, false, err
 	}
 	if overviewSnapshotCache == nil {
@@ -313,7 +317,7 @@ func updateOverviewSnapshots(update func() bool) error {
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
 		return err
 	}
-	if err := ensureOverviewSnapshotCacheLocked(storePath); err != nil {
+	if err := refreshOverviewSnapshotCacheLocked(storePath); err != nil {
 		return err
 	}
 	if !update() {
