@@ -2184,18 +2184,27 @@ match_apps_by_name() {
     done
 }
 
-# Escape a value for embedding in a single-line JSON string. Only handles
-# the chars that would break a one-line value: backslash, quote, and C0
-# whitespace. Bundle IDs / display names never contain control bytes worth
-# preserving in this output.
-uninstall_list_json_escape() {
-    local s="$1"
+# Escape a field for a JSON string without changing the filename it represents.
+uninstall_list_json_escape_into() {
+    local s="$1" LC_ALL=C
     s="${s//\\/\\\\}"
     s="${s//\"/\\\"}"
-    s="${s//$'\t'/ }"
-    s="${s//$'\r'/ }"
-    s="${s//$'\n'/ }"
-    printf '%s' "$s"
+
+    if [[ "$s" == *[$'\001'-$'\037']* ]]; then
+        local escaped="" char code i
+        for ((i = 0; i < ${#s}; i++)); do
+            char="${s:i:1}"
+            if [[ "$char" == [$'\001'-$'\037'] ]]; then
+                printf -v code '\\u%04x' "'$char"
+                escaped+="$code"
+            else
+                escaped+="$char"
+            fi
+        done
+        s="$escaped"
+    fi
+
+    printf -v "$2" '%s' "$s"
 }
 
 # Read-only listing: surface each installed app's display name, bundle id,
@@ -2257,6 +2266,7 @@ uninstall_list_apps() {
         printf '['
         local first=1
         local app_data
+        local json_app_name json_bundle_id json_uninstall_name json_app_path json_size_display
         for app_data in "${apps_data[@]+"${apps_data[@]}"}"; do
             IFS='|' read -r _ app_path app_name bundle_id size _ _ <<< "$app_data"
             local cask=""
@@ -2274,13 +2284,18 @@ uninstall_list_apps() {
             else
                 printf ',\n'
             fi
+            uninstall_list_json_escape_into "$app_name" json_app_name
+            uninstall_list_json_escape_into "$bundle_id" json_bundle_id
+            uninstall_list_json_escape_into "$uninstall_name" json_uninstall_name
+            uninstall_list_json_escape_into "$app_path" json_app_path
+            uninstall_list_json_escape_into "$size_display" json_size_display
             printf '  {"name": "%s", "bundle_id": "%s", "source": "%s", "uninstall_name": "%s", "path": "%s", "size": "%s"}' \
-                "$(uninstall_list_json_escape "$app_name")" \
-                "$(uninstall_list_json_escape "$bundle_id")" \
+                "$json_app_name" \
+                "$json_bundle_id" \
                 "$source_label" \
-                "$(uninstall_list_json_escape "$uninstall_name")" \
-                "$(uninstall_list_json_escape "$app_path")" \
-                "$(uninstall_list_json_escape "$size_display")"
+                "$json_uninstall_name" \
+                "$json_app_path" \
+                "$json_size_display"
         done
         if [[ $first -eq 0 ]]; then
             printf '\n'
