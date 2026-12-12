@@ -13,6 +13,10 @@ Each row names the source (branch, commit or entry), the Linux status (`Pending`
 |---|---|---|---|
 | Arguments after `--` reach Analyze and Uninstall as literal operands | Mole CLI (macOS), I-209 and `a09130e5` | Implemented in `mole` and `bin/uninstall.sh` | Both fixture regressions fail before the fix and pass after it on `594fa511`. The same changed files passed all 66 cases in `tests/uninstall.bats` on Debian 12 ARM64 from `64a8d700`. The ARM64 analyzer also found a file inside a literal `--debug` directory with global debugging on and off. |
 
+## History JSON and parser completion
+
+Mole CLI (Linux) renders malformed UTF-8 bytes in legacy log fields as replacement characters, following Mole CLI (macOS) `history_json_escape`. `bin/history.sh` requires both parser stages to finish before printing either report. `tests/history.bats` covers strict UTF-8 decoding, unchanged stored bytes, and failures after each stage has produced output.
+
 ## Status argument validation
 
 Mole CLI (Linux) implements Mole CLI (macOS) #2350 in `cmd/status/main.go`. `TestParseArgsRejectsBadInvocations` covers unexpected positional arguments and options that would otherwise be skipped. [Native Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48923381044)
