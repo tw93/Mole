@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func topFilesFixture() model {
@@ -32,7 +32,7 @@ func topFilesFixture() model {
 	}
 }
 
-func filterKey(t *testing.T, m model, msg tea.KeyMsg) (model, tea.Cmd) {
+func filterKey(t *testing.T, m model, msg tea.KeyPressMsg) (model, tea.Cmd) {
 	t.Helper()
 	updated, cmd := m.updateKey(msg)
 	got, ok := updated.(model)
@@ -44,7 +44,7 @@ func filterKey(t *testing.T, m model, msg tea.KeyMsg) (model, tea.Cmd) {
 
 func filterRune(t *testing.T, m model, r rune) (model, tea.Cmd) {
 	t.Helper()
-	return filterKey(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	return filterKey(t, m, tea.KeyPressMsg{Code: r, Text: string(r)})
 }
 
 func filterType(t *testing.T, m model, s string) model {
@@ -69,7 +69,7 @@ func TestLargeFilterNarrowsApplyAndClear(t *testing.T) {
 	}
 
 	// Enter applies the filter and returns to navigation, keeping the subset.
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	if m.largeFiltering {
 		t.Fatalf("Enter should exit input mode")
 	}
@@ -78,7 +78,7 @@ func TestLargeFilterNarrowsApplyAndClear(t *testing.T) {
 	}
 
 	// Esc clears the filter and restores the full list.
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	if m.largeFilter != "" {
 		t.Fatalf("Esc should clear the query, got %q", m.largeFilter)
 	}
@@ -106,7 +106,7 @@ func TestLargeFilterBackspaceEditsQuery(t *testing.T) {
 	m, _ = filterRune(t, m, '/')
 	m = filterType(t, m, "mp")
 
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyBackspace})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if m.largeFilter != "m" {
 		t.Fatalf("backspace should trim the query to 'm', got %q", m.largeFilter)
 	}
@@ -144,10 +144,10 @@ func TestLargeFilterDeleteTargetsVisibleMatch(t *testing.T) {
 
 	m, _ = filterRune(t, m, '/')
 	m = filterType(t, m, "beta") // single visible match: beta.mp4 (hidden in full list at index 2)
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 
 	// backspace maps to the delete action once we are out of input mode.
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyBackspace})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if !m.deleteConfirm {
 		t.Fatalf("expected delete confirmation to open")
 	}
@@ -200,13 +200,13 @@ func TestEntryFilterNarrowsApplyAndClear(t *testing.T) {
 	if len(m.entries) != 3 {
 		t.Fatalf("want 3 matches for s, got %d", len(m.entries))
 	}
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyBackspace})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
 	m = filterType(t, m, "ode") // only node_modules contains "ode"
 	if len(m.entries) != 1 {
 		t.Fatalf("want 1 match for ode, got %d", len(m.entries))
 	}
 
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	if m.entryFilter != "" {
 		t.Fatalf("Esc should clear the query, got %q", m.entryFilter)
 	}
@@ -226,6 +226,37 @@ func TestEntryFilterSwallowsNavigationKeys(t *testing.T) {
 	if m.entryFilter != "q" {
 		t.Fatalf("q should append to the query, got %q", m.entryFilter)
 	}
+}
+
+func TestFilterPasteOnlyEditsTheActiveQuery(t *testing.T) {
+	t.Run("directory", func(t *testing.T) {
+		m := treeFixture()
+		m.multiSelected["/tmp/p/apps"] = true
+		m, _ = filterRune(t, m, '/')
+		updated, cmd := m.Update(tea.PasteMsg{Content: "node_modules"})
+		m = updated.(model)
+		if cmd != nil || m.entryFilter != "node_modules" || len(m.entries) != 1 || m.entries[0].Name != "node_modules" || len(m.multiSelected) != 0 {
+			t.Fatalf("paste did not edit directory query and clear selection: query %q, entries %+v, selection %v", m.entryFilter, m.entries, m.multiSelected)
+		}
+	})
+	t.Run("top files", func(t *testing.T) {
+		m := topFilesFixture()
+		m.largeMultiSelected["/tmp/p/alpha.mp4"] = true
+		m, _ = filterRune(t, m, '/')
+		updated, cmd := m.Update(tea.PasteMsg{Content: "photo"})
+		m = updated.(model)
+		if cmd != nil || m.largeFilter != "photo" || len(m.largeFiles) != 1 || m.largeFiles[0].Name != "photo.jpg" || len(m.largeMultiSelected) != 0 {
+			t.Fatalf("paste did not edit top files query and clear selection: query %q, files %+v, selection %v", m.largeFilter, m.largeFiles, m.largeMultiSelected)
+		}
+	})
+	t.Run("outside a filter", func(t *testing.T) {
+		m := treeFixture()
+		updated, cmd := m.Update(tea.PasteMsg{Content: "q"})
+		m = updated.(model)
+		if cmd != nil || m.entryFilter != "" || m.largeFilter != "" {
+			t.Fatalf("paste outside a filter must not quit or edit a query")
+		}
+	})
 }
 
 func TestEntryFilterClearsMultiSelectOnQueryChange(t *testing.T) {
@@ -264,12 +295,12 @@ func TestEntryFilterDrillInPreservesFullParentOnBack(t *testing.T) {
 
 	m, _ = filterRune(t, m, '/')
 	m = filterType(t, m, "node") // single match: node_modules (full index 2)
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	if len(m.entries) != 1 {
 		t.Fatalf("want 1 match before drilling in, got %d", len(m.entries))
 	}
 
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEnter}) // drill into the match
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEnter}) // drill into the match
 	if m.path != "/tmp/p/node_modules" {
 		t.Fatalf("expected to drill into node_modules, got %s", m.path)
 	}
@@ -277,7 +308,7 @@ func TestEntryFilterDrillInPreservesFullParentOnBack(t *testing.T) {
 		t.Fatalf("filter must be cleared after drilling in, got %q", m.entryFilter)
 	}
 
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEsc}) // go back to parent
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEsc}) // go back to parent
 	if m.path != "/tmp/p" {
 		t.Fatalf("expected to return to /tmp/p, got %s", m.path)
 	}
@@ -323,7 +354,7 @@ func TestEntryFilterFindsEveryChildAfterLiveScanAndCacheReload(t *testing.T) {
 			m, _ = filterRune(t, m, '/')
 			name := fmt.Sprintf("entry-%02d", count-1)
 			m = filterType(t, m, name)
-			m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+			m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 			if len(m.entries) != 1 {
 				t.Fatalf("existing child missing during scan: %+v", m.entries)
 			}
@@ -341,7 +372,7 @@ func TestEntryFilterFindsEveryChildAfterLiveScanAndCacheReload(t *testing.T) {
 			if len(m.entries) != 1 || m.entries[0].Path != target {
 				t.Fatalf("existing child disappeared when scan finished: %+v", m.entries)
 			}
-			m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+			m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 			if len(m.entries) != count {
 				t.Fatalf("want all %d children after clearing filter, got %d", count, len(m.entries))
 			}
@@ -409,13 +440,13 @@ func TestRemovePathPreservesBackingLists(t *testing.T) {
 
 func TestEntryFilterViewShowsHintAndQuery(t *testing.T) {
 	m := treeFixture()
-	if hint := m.View(); !strings.Contains(hint, "/ Filter") {
+	if hint := m.View().Content; !strings.Contains(hint, "/ Filter") {
 		t.Fatalf("expected '/ Filter' footer hint, got:\n%s", hint)
 	}
 
 	m, _ = filterRune(t, m, '/')
 	m = filterType(t, m, "node")
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "Filter:") {
 		t.Fatalf("expected active 'Filter:' line, got:\n%s", view)
 	}
@@ -426,13 +457,13 @@ func TestEntryFilterViewShowsHintAndQuery(t *testing.T) {
 
 func TestLargeFilterViewShowsHintAndQuery(t *testing.T) {
 	m := topFilesFixture()
-	if hint := m.View(); !strings.Contains(hint, "/ Filter") {
+	if hint := m.View().Content; !strings.Contains(hint, "/ Filter") {
 		t.Fatalf("expected '/ Filter' footer hint, got:\n%s", hint)
 	}
 
 	m, _ = filterRune(t, m, '/')
 	m = filterType(t, m, "mp4")
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "Filter:") {
 		t.Fatalf("expected active 'Filter:' line, got:\n%s", view)
 	}
@@ -445,7 +476,7 @@ func TestEscClearsSelectionBeforeLeavingTopFiles(t *testing.T) {
 	m := topFilesFixture()
 	m.largeMultiSelected["/tmp/p/alpha.mp4"] = true
 
-	m, cmd := filterKey(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, cmd := filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	if cmd != nil {
 		t.Fatalf("Esc with a selection must not emit a command")
 	}
@@ -456,7 +487,7 @@ func TestEscClearsSelectionBeforeLeavingTopFiles(t *testing.T) {
 		t.Fatalf("the first Esc should stay in Top Files")
 	}
 
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	if m.showLargeFiles {
 		t.Fatalf("Esc with nothing selected should leave Top Files")
 	}
@@ -465,10 +496,10 @@ func TestEscClearsSelectionBeforeLeavingTopFiles(t *testing.T) {
 func TestEscClearsSelectionBeforeFilterInDirectoryView(t *testing.T) {
 	m := treeFixture()
 	m = filterType(t, filterRuneModel(t, m, '/'), "ode")
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	m.multiSelected["/tmp/p/node_modules"] = true
 
-	m, cmd := filterKey(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, cmd := filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	if cmd != nil {
 		t.Fatalf("Esc with a selection must not emit a command")
 	}
@@ -479,7 +510,7 @@ func TestEscClearsSelectionBeforeFilterInDirectoryView(t *testing.T) {
 		t.Fatalf("the first Esc should keep the filter and folder, got filter %q path %q", m.entryFilter, m.path)
 	}
 
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	if m.entryFilter != "" {
 		t.Fatalf("the second Esc should clear the filter, got %q", m.entryFilter)
 	}

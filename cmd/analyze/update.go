@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func (m *model) scheduleOverviewScans() tea.Cmd {
@@ -417,8 +417,19 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = tea.Batch(m.scanCmd(m.path), m.startTick())
 		}
 		return m, cmd
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.updateKey(msg)
+	case tea.PasteMsg:
+		if m.deleting || m.deleteConfirm {
+			return m, nil
+		}
+		switch {
+		case m.largeFiltering:
+			m.appendLargeFilterText(msg.Content)
+		case m.entryFiltering:
+			m.appendEntryFilterText(msg.Content)
+		}
+		return m, nil
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
@@ -727,11 +738,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 }
 
-func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	// Enhanced keyboards can attach printable text to a modified key.
+	// A shortcut still needs to match the actual modifiers.
+	if msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModMeta|tea.ModHyper|tea.ModSuper) != 0 {
+		key = msg.Keystroke()
+	}
 	// The busy view hides rows and confirmations. Keep its inputs from
 	// changing selection or dispatching another deletion without a visible prompt.
 	if m.deleting {
-		switch msg.String() {
+		switch key {
 		case "q", "Q", "ctrl+c":
 			return m, tea.Quit
 		case "r", "R":
@@ -743,7 +760,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Delete confirm flow.
 	if m.deleteConfirm {
-		switch msg.String() {
+		switch key {
 		case "enter":
 			m.deleteConfirm = false
 			m.deleting = true
@@ -813,7 +830,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateEntryFilterInput(msg)
 	}
 
-	switch msg.String() {
+	switch key {
 	case "q", "Q", "ctrl+c":
 		return m, tea.Quit
 	case "esc":
@@ -864,7 +881,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "pgup", "pgdown":
 		direction := 1
-		if msg.Type == tea.KeyPgUp {
+		if key == "pgup" {
 			direction = -1
 		}
 		rows := max(m.listViewport(m.showLargeFiles)/2, 1)
@@ -1110,7 +1127,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.status = fmt.Sprintf("Previewing %s...", selected.Name)
 			}
 		}
-	case " ":
+	case "space":
 		if m.scanning {
 			m.status = "Selection is available after the scan finishes"
 			return m, nil
@@ -1251,10 +1268,11 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // and action keys are intentionally swallowed so they edit the query instead of
 // moving the cursor or deleting files. Changing the query clears any
 // multi-selection so an action can never touch a row hidden by the filter.
-func (m model) updateLargeFilterInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.Type {
-	case tea.KeyCtrlC:
+func (m model) updateLargeFilterInput(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if msg.Keystroke() == "ctrl+c" {
 		return m, tea.Quit
+	}
+	switch msg.Code {
 	case tea.KeyEsc:
 		m.resetLargeFilter()
 		m.clampLargeSelection()
@@ -1276,28 +1294,31 @@ func (m model) updateLargeFilterInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeySpace:
-		m.largeFilter += " "
-		m.largeMultiSelected = make(map[string]bool)
-		m.applyLargeFilter()
-		return m, nil
-	case tea.KeyRunes:
-		m.largeFilter += string(msg.Runes)
-		m.largeMultiSelected = make(map[string]bool)
-		m.applyLargeFilter()
-		return m, nil
+		m.appendLargeFilterText(" ")
 	default:
-		return m, nil
+		m.appendLargeFilterText(msg.Text)
 	}
+	return m, nil
+}
+
+func (m *model) appendLargeFilterText(text string) {
+	if text == "" {
+		return
+	}
+	m.largeFilter += text
+	m.largeMultiSelected = make(map[string]bool)
+	m.applyLargeFilter()
 }
 
 // updateEntryFilterInput is the directory-view counterpart to
 // updateLargeFilterInput: it edits the drill-down filter query live, applies on
 // Enter, clears on Esc, and clears multi-selection on any query change so an
 // action can never touch a row hidden by the filter.
-func (m model) updateEntryFilterInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.Type {
-	case tea.KeyCtrlC:
+func (m model) updateEntryFilterInput(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if msg.Keystroke() == "ctrl+c" {
 		return m, tea.Quit
+	}
+	switch msg.Code {
 	case tea.KeyEsc:
 		m.resetEntryFilter()
 		m.clampEntrySelection()
@@ -1319,18 +1340,20 @@ func (m model) updateEntryFilterInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeySpace:
-		m.entryFilter += " "
-		m.multiSelected = make(map[string]bool)
-		m.applyEntryFilter()
-		return m, nil
-	case tea.KeyRunes:
-		m.entryFilter += string(msg.Runes)
-		m.multiSelected = make(map[string]bool)
-		m.applyEntryFilter()
-		return m, nil
+		m.appendEntryFilterText(" ")
 	default:
-		return m, nil
+		m.appendEntryFilterText(msg.Text)
 	}
+	return m, nil
+}
+
+func (m *model) appendEntryFilterText(text string) {
+	if text == "" {
+		return
+	}
+	m.entryFilter += text
+	m.multiSelected = make(map[string]bool)
+	m.applyEntryFilter()
 }
 
 func (m model) goBack() (tea.Model, tea.Cmd) {
