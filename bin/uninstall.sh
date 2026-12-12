@@ -2347,6 +2347,109 @@ uninstall_list_apps() {
     return 0
 }
 
+# Print a column-aligned summary table for matched or interactively selected apps.
+_uninstall_print_selected_summary() {
+    local header="$1"
+    local selection_count=${#selected_apps[@]}
+    [[ $selection_count -eq 0 ]] && return 0
+
+    echo -e "${BLUE}${ICON_CONFIRM}${NC} ${header}"
+
+    local index_width=${#selection_count}
+    local -a row_names=()
+    local -a row_sizes=()
+    local -a row_lasts=()
+    local max_name_display_width=0
+    local max_size_width=0
+    local max_last_width=0
+    local selected_app
+    for selected_app in "${selected_apps[@]}"; do
+        IFS='|' read -r _ app_path app_name _ size last_used _ <<< "$selected_app"
+        app_name=$(_uninstall_display_text "$app_name")
+        local name_width
+        name_width=$(get_display_width "$app_name")
+        [[ $name_width -gt $max_name_display_width ]] && max_name_display_width=$name_width
+        local size_display
+        size_display=$(uninstall_normalize_size_display "$size" "$app_path")
+        [[ ${#size_display} -gt $max_size_width ]] && max_size_width=${#size_display}
+        local last_display
+        last_display=$(uninstall_normalize_last_used_display "$last_used")
+        [[ ${#last_display} -gt $max_last_width ]] && max_last_width=${#last_display}
+    done
+    ((max_size_width < 5)) && max_size_width=5
+    ((max_last_width < 5)) && max_last_width=5
+    ((max_name_display_width < 16)) && max_name_display_width=16
+
+    local term_width
+    term_width=$(tput cols 2> /dev/null || echo 100)
+    local available_for_name=$((term_width - 16 - index_width - max_size_width - max_last_width))
+
+    local min_name_width=24
+    if [[ $term_width -ge 120 ]]; then
+        min_name_width=50
+    elif [[ $term_width -ge 100 ]]; then
+        min_name_width=42
+    elif [[ $term_width -ge 80 ]]; then
+        min_name_width=30
+    fi
+
+    local name_trunc_limit=$max_name_display_width
+    [[ $name_trunc_limit -lt $min_name_width ]] && name_trunc_limit=$min_name_width
+    [[ $name_trunc_limit -gt $available_for_name ]] && name_trunc_limit=$available_for_name
+    [[ $name_trunc_limit -gt 60 ]] && name_trunc_limit=60
+    [[ $name_trunc_limit -lt 1 ]] && name_trunc_limit=1
+
+    max_name_display_width=0
+
+    for selected_app in "${selected_apps[@]}"; do
+        IFS='|' read -r _ app_path app_name _ size last_used _ <<< "$selected_app"
+        app_name=$(_uninstall_display_text "$app_name")
+
+        local display_name
+        display_name=$(truncate_by_display_width "$app_name" "$name_trunc_limit")
+
+        local current_width
+        current_width=$(get_display_width "$display_name")
+        [[ $current_width -gt $max_name_display_width ]] && max_name_display_width=$current_width
+
+        local size_display
+        size_display=$(uninstall_normalize_size_display "$size" "$app_path")
+
+        local last_display
+        last_display=$(uninstall_normalize_last_used_display "$last_used")
+
+        row_names+=("$display_name")
+        row_sizes+=("$size_display")
+        row_lasts+=("$last_display")
+    done
+
+    ((max_name_display_width < 16)) && max_name_display_width=16
+
+    local i
+    for ((i = 0; i < selection_count; i++)); do
+        local name_cell="${row_names[$i]}"
+        local size_cell="${row_sizes[$i]}"
+        local last_cell="${row_lasts[$i]}"
+        local name_display_width
+        name_display_width=$(get_display_width "$name_cell")
+
+        # Get byte count for printf width calculation
+        local old_lc="${LC_ALL:-}"
+        export LC_ALL=C
+        local name_byte_count=${#name_cell}
+        if [[ -n "$old_lc" ]]; then
+            export LC_ALL="$old_lc"
+        else
+            unset LC_ALL
+        fi
+
+        local padding_needed=$((max_name_display_width - name_display_width))
+        local printf_name_width=$((name_byte_count + padding_needed))
+
+        printf "%*d. %-*s  %*s  |  Last: %s\n" "$index_width" "$((i + 1))" "$printf_name_width" "$name_cell" "$max_size_width" "$size_cell" "$last_cell"
+    done
+}
+
 main() {
     # Set current command for operation logging
     export MOLE_CURRENT_COMMAND="uninstall"
@@ -2461,19 +2564,7 @@ main() {
         # the preview of what the other names selected.
         [[ "$MOLE_UNINSTALL_NAME_AMBIGUOUS" == true ]] || clear_screen
         local selection_count=${#selected_apps[@]}
-        echo -e "${BLUE}${ICON_CONFIRM}${NC} Matched ${selection_count} app(s):"
-        local index=1
-        for selected_app in "${selected_apps[@]}"; do
-            IFS='|' read -r _ app_path app_name _ size last_used _ <<< "$selected_app"
-            local safe_name
-            safe_name=$(mole_terminal_safe_text "$app_name")
-            local size_display
-            size_display=$(uninstall_normalize_size_display "$size" "$app_path")
-            local last_display
-            last_display=$(uninstall_normalize_last_used_display "$last_used")
-            printf "%d. %s  %s  |  Last: %s\n" "$index" "$safe_name" "$size_display" "$last_display"
-            ((index++))
-        done
+        _uninstall_print_selected_summary "Matched ${selection_count} app(s):"
 
         printf '\n'
         # One confirmation, not two: batch_uninstall_applications renders the
@@ -2597,89 +2688,7 @@ main() {
             echo "No apps selected"
             continue
         fi
-        echo -e "${BLUE}${ICON_CONFIRM}${NC} Selected ${selection_count} apps:"
-        local -a summary_rows=()
-        local max_name_display_width=0
-        local max_size_width=0
-        local max_last_width=0
-        for selected_app in "${selected_apps[@]}"; do
-            IFS='|' read -r _ app_path app_name _ size last_used _ <<< "$selected_app"
-            local name_width=$(get_display_width "$app_name")
-            [[ $name_width -gt $max_name_display_width ]] && max_name_display_width=$name_width
-            local size_display
-            size_display=$(uninstall_normalize_size_display "$size" "$app_path")
-            [[ ${#size_display} -gt $max_size_width ]] && max_size_width=${#size_display}
-            local last_display
-            last_display=$(uninstall_normalize_last_used_display "$last_used")
-            [[ ${#last_display} -gt $max_last_width ]] && max_last_width=${#last_display}
-        done
-        ((max_size_width < 5)) && max_size_width=5
-        ((max_last_width < 5)) && max_last_width=5
-        ((max_name_display_width < 16)) && max_name_display_width=16
-
-        local term_width=$(tput cols 2> /dev/null || echo 100)
-        local available_for_name=$((term_width - 17 - max_size_width - max_last_width))
-
-        local min_name_width=24
-        if [[ $term_width -ge 120 ]]; then
-            min_name_width=50
-        elif [[ $term_width -ge 100 ]]; then
-            min_name_width=42
-        elif [[ $term_width -ge 80 ]]; then
-            min_name_width=30
-        fi
-
-        local name_trunc_limit=$max_name_display_width
-        [[ $name_trunc_limit -lt $min_name_width ]] && name_trunc_limit=$min_name_width
-        [[ $name_trunc_limit -gt $available_for_name ]] && name_trunc_limit=$available_for_name
-        [[ $name_trunc_limit -gt 60 ]] && name_trunc_limit=60
-
-        max_name_display_width=0
-
-        for selected_app in "${selected_apps[@]}"; do
-            IFS='|' read -r epoch app_path app_name bundle_id size last_used size_kb <<< "$selected_app"
-            app_name=$(_uninstall_display_text "$app_name")
-
-            local display_name
-            display_name=$(truncate_by_display_width "$app_name" "$name_trunc_limit")
-
-            local current_width
-            current_width=$(get_display_width "$display_name")
-            [[ $current_width -gt $max_name_display_width ]] && max_name_display_width=$current_width
-
-            local size_display
-            size_display=$(uninstall_normalize_size_display "$size" "$app_path")
-
-            local last_display
-            last_display=$(uninstall_normalize_last_used_display "$last_used")
-
-            summary_rows+=("$display_name|$size_display|$last_display")
-        done
-
-        ((max_name_display_width < 16)) && max_name_display_width=16
-
-        local index=1
-        for row in "${summary_rows[@]}"; do
-            IFS='|' read -r name_cell size_cell last_cell <<< "$row"
-            local name_display_width
-            name_display_width=$(get_display_width "$name_cell")
-
-            # Get byte count for printf width calculation
-            local old_lc="${LC_ALL:-}"
-            export LC_ALL=C
-            local name_byte_count=${#name_cell}
-            if [[ -n "$old_lc" ]]; then
-                export LC_ALL="$old_lc"
-            else
-                unset LC_ALL
-            fi
-
-            local padding_needed=$((max_name_display_width - name_display_width))
-            local printf_name_width=$((name_byte_count + padding_needed))
-
-            printf "%d. %-*s  %*s  |  Last: %s\n" "$index" "$printf_name_width" "$name_cell" "$max_size_width" "$size_cell" "$last_cell"
-            ((index++))
-        done
+        _uninstall_print_selected_summary "Selected ${selection_count} apps:"
 
         batch_uninstall_applications
 

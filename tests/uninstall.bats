@@ -3952,6 +3952,100 @@ EOF
     [[ "$output" != *$'\xe2\x80\x8e'* ]] || { printf '%s' "$output" | xxd | grep -B1 -A1 'e280 8e\|e2 808e' | head; return 1; }
 }
 
+@test "uninstall Selected and Matched lists keep separator aligned across 10+ rows and omit leading pad below 10" {
+    run env NO_COLOR=1 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TERM="xterm-256color" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+log_operation_session_start() { :; }
+show_uninstall_help() { :; }
+hide_cursor() { :; }
+show_cursor() { :; }
+clear_screen() { :; }
+start_uninstall_interactive_screen() { :; }
+stop_uninstall_interactive_screen() { :; }
+uninstall_abort() { printf 'ABORT:%s\n' "$*"; }
+uninstall_app_inventory_fingerprint() { printf 'inventory\n'; }
+drain_pending_input() { :; }
+tput() { echo 100; }
+
+rows12=(
+    "1700000001|/Applications/App1.app|Stacklands|com.example.a1|0|4y ago|0"
+    "1700000002|/Applications/App2.app|hallelujah|com.example.a2|36.1MB|3y ago|36966"
+    "1700000003|/Applications/App3.app|豆包输入法|com.example.a3|321.6MB|6m ago|329318"
+    "1700000004|/Applications/App4.app|App4|com.example.a4|1.0MB|1m ago|1024"
+    "1700000005|/Applications/App5.app|App5|com.example.a5|1.0MB|1m ago|1024"
+    "1700000006|/Applications/App6.app|App6|com.example.a6|1.0MB|1m ago|1024"
+    "1700000007|/Applications/App7.app|App7|com.example.a7|1.0MB|1m ago|1024"
+    "1700000008|/Applications/App8.app|App8|com.example.a8|1.0MB|1m ago|1024"
+    "1700000009|/Applications/App9.app|Todos|com.example.a9|2.4MB|3m ago|2458"
+    "1700000010|/Applications/App10.app|Syncthing|com.example.a10|74.3MB|3m ago|76083"
+    "1700000011|/Applications/App11.app|水杉输入法|com.example.a11|479.6MB|1m ago|491110"
+    "1700000012|/Applications/App12.app|Antinote|com.example.a12|26.7MB|1w ago|27340"
+)
+rows2=(
+    "${rows12[0]}"
+    "${rows12[1]}"
+)
+
+scan_applications() { : > "$HOME/apps.list"; printf '%s\n' "$HOME/apps.list"; }
+load_applications() { apps_data=("${rows12[@]}"); return 0; }
+batch_uninstall_applications() { :; }
+
+match_apps_by_name() { selected_apps=("${rows2[@]}"); }
+printf '== by-name-2\n'
+( MOLE_UNINSTALL_FAILED_APPS=0; main Foo < /dev/null )
+
+match_apps_by_name() { selected_apps=("${rows12[@]}"); }
+printf '== by-name-12\n'
+( MOLE_UNINSTALL_FAILED_APPS=0; main Foo < /dev/null )
+
+select_apps_for_uninstall() { selected_apps=("${rows12[@]}"); return 0; }
+batch_uninstall_applications() { exit 0; }
+printf '== interactive-12\n'
+( main < /dev/null )
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    python3 - "$output" << 'PY' || return 1
+import sys
+import unicodedata
+
+text = sys.argv[1]
+
+def disp_width(s):
+    w = 0
+    for ch in s:
+        if unicodedata.combining(ch) or unicodedata.category(ch) == "Cf":
+            continue
+        w += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return w
+
+def extract_section(marker, count):
+    lines = text.splitlines()
+    start = lines.index(marker)
+    # header line is start + 1 ("Matched ..." or "Selected ..."), rows follow
+    rows = []
+    for line in lines[start + 2:]:
+        if not line.strip() or line.startswith("=="):
+            break
+        rows.append(line)
+    assert len(rows) == count, f"{marker}: expected {count} rows, got {len(rows)}: {rows}"
+    return rows
+
+rows2 = extract_section("== by-name-2", 2)
+assert rows2[0].startswith("1. "), f"expected unpadded '1. ' for 2 items, got {rows2[0]!r}"
+assert rows2[1].startswith("2. "), f"expected unpadded '2. ' for 2 items, got {rows2[1]!r}"
+
+for label in ("== by-name-12", "== interactive-12"):
+    rows = extract_section(label, 12)
+    assert rows[0].startswith(" 1. "), f"{label}: expected ' 1. ', got {rows[0]!r}"
+    assert rows[8].startswith(" 9. "), f"{label}: expected ' 9. ', got {rows[8]!r}"
+    assert rows[9].startswith("10. "), f"{label}: expected '10. ', got {rows[9]!r}"
+    pipe_cols = {disp_width(r.split("|", 1)[0]) for r in rows}
+    assert len(pipe_cols) == 1, f"{label}: misaligned '|' columns {pipe_cols} in {rows}"
+PY
+}
+
 @test "name sort ignores the invisible mark before WhatsApp" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TERM="xterm-256color" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
