@@ -191,6 +191,37 @@ EOF
     [[ "$output" != *"93KB"* ]]
 }
 
+@test "uninstall_normalize_size_display_into writes the same text without a subshell" {
+    app="$HOME/Applications/SteamGame.app"
+    create_steam_launcher_app "$app" "1091500"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+source "$PROJECT_ROOT/lib/uninstall/steam.sh"
+shell_level="$BASH_SUBSHELL"
+for case in "93KB|$HOME/Applications/SteamGame.app" "420MB|$HOME/Applications/RegularApp.app" "0|" "Unknown|" "|"; do
+    size="${case%%|*}" path="${case#*|}" got=""
+    uninstall_normalize_size_display_into got "$size" "$path"
+    want="$(uninstall_normalize_size_display "$size" "$path")"
+    [[ "$got" == "$want" ]] || { echo "mismatch for '$case': '$got' vs '$want'"; exit 1; }
+    echo "row=$got"
+done
+uninstall_app_is_steam_launcher() { [[ "$BASH_SUBSHELL" == "$shell_level" ]] || echo "forked"; return 1; }
+probe=""
+uninstall_normalize_size_display_into probe "1MB" "/Applications/Any.app"
+echo "probe=$probe"
+grep -q 'uninstall_normalize_size_display_into size_display' "$PROJECT_ROOT/lib/ui/app_selector.sh" || { echo "selector does not use the in-place helper"; exit 1; }
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"row=N/A (Steam-managed)"* ]] || return 1
+    [[ "$output" == *"row=420MB"* ]] || return 1
+    [[ "$output" == *"row=N/A"$'\n'* ]] || return 1
+    [[ "$output" == *"probe=1MB"* ]] || return 1
+    [[ "$output" != *"forked"* ]]
+}
+
 @test "uninstall selection labels Steam launchers before opening the menu" {
     app="$HOME/Applications/SteamGame.app"
     create_steam_launcher_app "$app" "1091500"

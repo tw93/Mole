@@ -1373,13 +1373,17 @@ _uninstall_materialize_complete_pkg_apps() {
     return 0
 }
 
+# Sets _UNINSTALL_INFO_PLIST_REPLY instead of printing, so a scan over every
+# installed app resolves each plist without a subshell.
+_UNINSTALL_INFO_PLIST_REPLY=""
 _uninstall_resolve_candidate_info_plist() {
     local app="$1"
     local info="$app/Contents/Info.plist"
+    _UNINSTALL_INFO_PLIST_REPLY=""
     # PlayCover bundles are flat, with the plist at the bundle root (#1715).
     mole_is_playcover_app "$app" && info="$app/Info.plist"
     if [[ -f "$info" ]]; then
-        printf '%s\n' "$info"
+        _UNINSTALL_INFO_PLIST_REPLY="$info"
         return 0
     fi
     # iOS and iPadOS apps installed on Apple Silicon have no Contents/ at
@@ -1387,7 +1391,7 @@ _uninstall_resolve_candidate_info_plist() {
     local wrapped=""
     for wrapped in "$app"/Wrapper/*.[aA][pP][pP]/Info.plist; do
         if [[ -f "$wrapped" ]]; then
-            printf '%s\n' "$wrapped"
+            _UNINSTALL_INFO_PLIST_REPLY="$wrapped"
             return 0
         fi
     done
@@ -1404,13 +1408,14 @@ _uninstall_collect_live_sibling_candidate() {
 
     _uninstall_live_candidate_is_selected "$app" "$selected_path" && return 1
     local info=""
-    if ! info=$(_uninstall_resolve_candidate_info_plist "$app"); then
+    if ! _uninstall_resolve_candidate_info_plist "$app"; then
         if [[ "$missing_info_is_unknown" == true ]]; then
             debug_log "Sibling receipt app has no verifiable Info.plist: $(mole_terminal_safe_text "$app")"
             return 2
         fi
         return 1
     fi
+    info="$_UNINSTALL_INFO_PLIST_REPLY"
 
     local plist_timeout=""
     local plist_rc=0
@@ -1740,7 +1745,8 @@ uninstall_live_bundle_has_other_install() {
             _sib_apps+=("$app")
             _sib_bundles+=("")
             local info=""
-            if info=$(_uninstall_resolve_candidate_info_plist "$app"); then
+            if _uninstall_resolve_candidate_info_plist "$app"; then
+                info="$_UNINSTALL_INFO_PLIST_REPLY"
                 _sib_infos+=("$info")
                 _sib_app_slot+=("$cand_idx")
             fi
@@ -1797,7 +1803,8 @@ uninstall_live_bundle_has_other_install() {
             _pkg_apps+=("$pkg_app")
             _pkg_bundles+=("")
             local info=""
-            if info=$(_uninstall_resolve_candidate_info_plist "$pkg_app"); then
+            if _uninstall_resolve_candidate_info_plist "$pkg_app"; then
+                info="$_UNINSTALL_INFO_PLIST_REPLY"
                 _pkg_infos+=("$info")
                 _pkg_app_slot+=("$pkg_idx")
             fi

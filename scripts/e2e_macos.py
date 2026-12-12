@@ -444,10 +444,14 @@ def analyze(run):
             term._pump(0.2)
             if "Scanning:" in plain(term.buf[mark:]):
                 quiet_since = time.monotonic()
+        # Bubble Tea v2 redraws only the cells that changed, so the filter text
+        # and its count never arrive as one line; the count after the typing
+        # is the signal, and the delete prompt below still names the target.
+        mark = len(term.buf)
         term.send(b"/")
         term.send(run.token.encode(), settle=0.5)
         term.send(b"\r")
-        term.expect(r"Filter: " + re.escape(run.token) + r"\s+\(1 matches\)", 15)
+        term.expect(r"\(1 matches\)", 15, since=mark)
         mark = len(term.buf)
         term.send(b"\x7f")
         confirm = term.expect(r"Move to Trash: ([^\n]*?), ", 15, since=mark).group(1)

@@ -1,6 +1,6 @@
 # Mole CLI (macOS)
 
-Written against Mole 1.76.0. Check `mo <command> --help` if a flag is rejected on an older install.
+Written against Mole 1.77.0. Check `mo <command> --help` if a flag is rejected on an older install.
 
 ## Install
 
@@ -47,7 +47,7 @@ Without Homebrew, point the user to https://github.com/tw93/Mole#quick-start and
 
 ## JSON surfaces
 
-**`mo analyze --json [path]`.** Put `--json` before the path. Returns `{scan_status, path, overview, total_size, total_files, large_files[], entries[]}` where `large_files` has `{name, path, size}` and `entries` has `{scan_status, name, path, size, is_dir, insight, cleanable, last_access}` (bytes). `scan_status` is `complete`, `partial` (lower bound) or `unavailable` (unknown, not zero). Without a path it scans overview locations; `insight: true` marks heavy areas (e.g. iOS backups) and `cleanable: true` marks recognized caches.
+**`mo analyze --json [path]`.** Put `--json` before the path (1.76.0 and older ignore a flag after it). Returns `{scan_status, path, overview, total_size, total_files, duration_ms, large_files[], entries[]}` (`duration_ms` from 1.77.0) where `large_files` has `{name, path, size}` and `entries` has `{scan_status, name, path, size, is_dir, insight, cleanable, last_access}` (bytes). `scan_status` is `complete`, `partial` (lower bound) or `unavailable` (unknown, not zero). Without a path it scans overview locations; `insight: true` marks heavy areas (e.g. iOS backups) and `cleanable: true` marks recognized caches. From 1.77.0 several paths print one JSON object per line, a failed path as `{path, error}`, and the run exits 1 if any failed.
 
 **`mo status --json`.** Returns `{health_score, health_score_msg, cpu, memory (with pressure), disks[], disk_io, network[], batteries[], thermal, top_processes[], trash_size, trash_approx, zombie_count, zombie_parents[], ...}` (`trash_approx` is true when the 2s `~/.Trash` walk timed out or hit unreadable entries). Auto-switches to JSON off a TTY, but pass `--json` anyway. Bound `--watch` (e.g. `mo status --watch --interval 1s | head -n 10`; macOS lacks `timeout`).
 

@@ -312,10 +312,11 @@ func decodeBulkScanEntry(root string, rec []byte) (scanDirEntry, bool) {
 
 	var entryErr uint32
 	if common&attrCmnError != 0 {
-		if off+4 > len(rec) {
+		field := rec[off:]
+		if len(field) < 4 {
 			return scanDirEntry{}, false
 		}
-		entryErr = binary.LittleEndian.Uint32(rec[off : off+4])
+		entryErr = binary.LittleEndian.Uint32(field)
 		off += 4
 	}
 
