@@ -130,8 +130,8 @@ func TestCollectNetworkClampsCounterReset(t *testing.T) {
 
 	base := time.Now()
 	c := &Collector{
-		prevNet: map[string]gopsutilnet.IOCountersStat{
-			"en0": {Name: "en0", BytesRecv: 1024 * 1024, BytesSent: 1024 * 1024},
+		prevNet: map[string]networkSample{
+			"en0": {IOCountersStat: gopsutilnet.IOCountersStat{Name: "en0", BytesRecv: 1024 * 1024, BytesSent: 1024 * 1024}, at: base},
 		},
 		lastNetAt:    base,
 		rxHistoryBuf: NewRingBuffer(NetworkHistorySize),
@@ -211,7 +211,7 @@ func TestCollectNetworkDefaultTunnel(t *testing.T) {
 	ioCountersFunc = func(bool) ([]gopsutilnet.IOCountersStat, error) {
 		return append([]gopsutilnet.IOCountersStat(nil), counters...), nil
 	}
-	c := &Collector{prevNet: make(map[string]gopsutilnet.IOCountersStat), cachedNetIPs: map[string]string{"en0": "192.0.2.1"}, lastNetIPAt: now}
+	c := &Collector{prevNet: make(map[string]networkSample), cachedNetIPs: map[string]string{"en0": "192.0.2.1"}, lastNetIPAt: now}
 	c.primeNetworkCounters(now)
 	for _, step := range []struct {
 		route  string
@@ -282,7 +282,7 @@ func TestCollectNetworkKeepsIdleDefaultInterface(t *testing.T) {
 		return append([]gopsutilnet.IOCountersStat(nil), counters...), nil
 	}
 	now := time.Now()
-	c := &Collector{prevNet: make(map[string]gopsutilnet.IOCountersStat), defaultNetInterface: "en0", cachedNetIPs: map[string]string{}, lastNetIPAt: now}
+	c := &Collector{prevNet: make(map[string]networkSample), defaultNetInterface: "en0", cachedNetIPs: map[string]string{}, lastNetIPAt: now}
 	c.primeNetworkCounters(now)
 	names3 := func(got []NetworkStatus) string {
 		var out []string
@@ -342,7 +342,7 @@ func TestCollectNetworkMarksRoutedInterface(t *testing.T) {
 	}
 	now := time.Now()
 	c := &Collector{
-		prevNet:             make(map[string]gopsutilnet.IOCountersStat),
+		prevNet:             make(map[string]networkSample),
 		defaultNetInterface: "en7",
 		cachedNetIPs:        map[string]string{"en0": "192.0.2.10", "en7": "198.51.100.7"},
 		lastNetIPAt:         now,
