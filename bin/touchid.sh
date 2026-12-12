@@ -33,7 +33,7 @@ readonly PAM_TID_LINE="auth       sufficient     pam_tid.so"
 
 secure_install_pam() {
     local src="$1" dst="$2"
-    sudo install -m 444 -o root -g wheel "$src" "$dst" && rm -f "$src"
+    sudo install -m 444 -o root -g wheel "$src" "$dst" && rm -f "$src" # SAFE: mktemp staging file the caller created
 }
 
 # Strip pam_tid.so into an existing mktemp staging file; grep exits 1 when no
@@ -179,7 +179,7 @@ enable_touchid() {
             if $staged && secure_install_pam "$temp_file" "$PAM_SUDO_LOCAL_FILE"; then
                 write_success=true
             else
-                rm -f "$temp_file"
+                rm -f "$temp_file" # SAFE: mktemp staging file created above
             fi
         fi
 
