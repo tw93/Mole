@@ -2175,19 +2175,29 @@ match_apps_by_name() {
     done
 }
 
-# Escape a value for embedding in a single-line JSON string. Only handles
-# the chars that would break a one-line value: backslash, quote, and C0
-# whitespace. Bundle IDs / display names never contain control bytes worth
-# preserving in this output.
+# Escape a field for a JSON string without changing the filename it represents.
 uninstall_list_json_escape() {
-    local s="$1"
+    local s="$1" LC_ALL=C
     s="${s//\\/\\\\}"
     s="${s//\"/\\\"}"
-    s="${s//$'\t'/ }"
-    s="${s//$'\r'/ }"
-    s="${s//$'\n'/ }"
+
+    if [[ "$s" == *[$'\001'-$'\037']* ]]; then
+        local escaped="" char code i
+        for ((i = 0; i < ${#s}; i++)); do
+            char="${s:i:1}"
+            if [[ "$char" == [$'\001'-$'\037'] ]]; then
+                printf -v code '\\u%04x' "'$char"
+                escaped+="$code"
+            else
+                escaped+="$char"
+            fi
+        done
+        s="$escaped"
+    fi
+
     printf '%s' "$s"
 }
+
 
 # Read-only listing: surface each installed app's display name, bundle id,
 # the exact name `mo uninstall` accepts, and human-readable size. Reuses the

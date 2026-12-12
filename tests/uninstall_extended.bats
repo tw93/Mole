@@ -2552,6 +2552,46 @@ INNER
     fi
 }
 
+@test "uninstall --list JSON preserves control bytes in discovered app paths" {
+    command -v python3 > /dev/null || skip "python3 required for strict JSON decoding"
+    local name app
+    name=$'Probe\t\f\b\001\037"\\文.app'
+    app="$HOME/Applications/$name"
+    mkdir -p "$app/Contents"
+    cat > "$app/Contents/Info.plist" << 'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.mole.audit</string>
+<key>CFBundleName</key><string>Audit Probe</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+
+    run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+        MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 /bin/bash --noprofile --norc << 'INNER'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+uninstall_print_app_search_dirs() { printf '%s\n' "$HOME/Applications"; }
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
+is_homebrew_available() { return 1; }
+main --list
+INNER
+
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)
+assert len(rows) == 1, rows
+row = rows[0]
+assert row["path"] == sys.argv[1], row
+assert row["bundle_id"] == "com.example.mole.audit", row
+assert row["source"] == "App", row
+' "$app"
+}
+
+
 @test "uninstall --list with empty scan returns empty JSON array" {
     local apps_cache
     apps_cache="$(mktemp "${BATS_TEST_TMPDIR:-$BATS_RUN_TMPDIR:-$HOME}/tmp-list-empty.XXXXXX")"
