@@ -100,25 +100,83 @@ history_parse() {
     }' "$@"
 }
 
-json_string() {
-    local s="$1"
-    s="${s//\\/\\\\}"
-    s="${s//\"/\\\"}"
-    s="${s//$'\t'/\\t}"
-    s="${s//$'\n'/\\n}"
-    s="${s//$'\r'/\\r}"
-    if [[ "$s" == *[[:cntrl:]]* ]]; then
-        local out="" c i LC_ALL=C
-        for ((i = 0; i < ${#s}; i++)); do
-            c="${s:i:1}"
-            case "$c" in
-                [[:cntrl:]]) out+=$(printf '\\u%04x' "'$c") ;;
-                *) out+="$c" ;;
-            esac
-        done
-        s="$out"
+history_json_escape() {
+    local value="${1:-}"
+    local LC_ALL=C
+
+    if [[ "$value" != *[![:print:]]* && "$value" != *[\"\\]* ]]; then
+        printf '%s' "$value"
+        return
     fi
-    printf '"%s"' "$s"
+
+    local char code idx width offset byte second_min second_max
+
+    idx=0
+    while [[ "$idx" -lt "${#value}" ]]; do
+        char="${value:$idx:1}"
+        case "$char" in
+            "\\") printf '%s' "\\\\" ;;
+            "\"") printf '%s' "\\\"" ;;
+            $'\b') printf '%s' "\\b" ;;
+            $'\f') printf '%s' "\\f" ;;
+            $'\n') printf '%s' "\\n" ;;
+            $'\r') printf '%s' "\\r" ;;
+            $'\t') printf '%s' "\\t" ;;
+            *)
+                printf -v code '%d' "'$char"
+                if [[ "$code" -lt 0 ]]; then
+                    code=$((code + 256))
+                fi
+                if [[ "$code" -lt 32 || "$code" -eq 127 ]]; then
+                    printf '\\u%04x' "$code"
+                elif [[ "$code" -lt 128 ]]; then
+                    printf '%s' "$char"
+                else
+                    # Bash holds filename bytes, but JSON strings require UTF-8.
+                    # Keep canonical scalar sequences; replace each invalid byte.
+                    width=0
+                    second_min=128
+                    second_max=191
+                    if [[ "$code" -ge 194 && "$code" -le 223 ]]; then
+                        width=2
+                    elif [[ "$code" -ge 224 && "$code" -le 239 ]]; then
+                        width=3
+                        [[ "$code" -ne 224 ]] || second_min=160
+                        [[ "$code" -ne 237 ]] || second_max=159
+                    elif [[ "$code" -ge 240 && "$code" -le 244 ]]; then
+                        width=4
+                        [[ "$code" -ne 240 ]] || second_min=144
+                        [[ "$code" -ne 244 ]] || second_max=143
+                    fi
+                    if [[ $((idx + width)) -gt "${#value}" ]]; then
+                        width=0
+                    fi
+                    for ((offset = 1; offset < width; offset++)); do
+                        printf -v byte '%d' "'${value:$((idx + offset)):1}"
+                        byte=$((byte & 255))
+                        if [[ "$byte" -lt 128 || "$byte" -gt 191 ]] ||
+                            { [[ "$offset" -eq 1 ]] && [[ "$byte" -lt "$second_min" || "$byte" -gt "$second_max" ]]; }; then
+                            width=0
+                            break
+                        fi
+                    done
+                    if [[ "$width" -gt 0 ]]; then
+                        printf '%s' "${value:$idx:$width}"
+                        idx=$((idx + width))
+                        continue
+                    fi
+                    printf '%s' '\ufffd'
+                fi
+                ;;
+        esac
+        idx=$((idx + 1))
+    done
+}
+
+json_string() {
+    printf '"'
+    history_json_escape "${1:-}"
+    printf '"'
 }
 
 history_main() {
@@ -172,13 +230,19 @@ history_main() {
         logs+=("$part")
     done
     if [[ ${#logs[@]} -gt 0 ]]; then
-        local rec
+        local rec records
+        # Process substitution hides the pipeline exit status from the reader.
+        # The limiter bounds the captured result before we publish anything.
+        if ! records=$(history_parse "${logs[@]}" | history_keep_newest "$HISTORY_LIMIT"); then
+            printf '%s\n' 'Could not read operation history.' >&2
+            return 1
+        fi
         while IFS= read -r rec; do
             case "$rec" in
                 S$'\t'*) sessions+=("${rec#S$'\t'}") ;;
                 O$'\t'*) operations+=("${rec#O$'\t'}") ;;
             esac
-        done < <(history_parse "${logs[@]}" | history_keep_newest "$HISTORY_LIMIT")
+        done <<< "$records"
     fi
 
     # Newest first, at most the limit.
