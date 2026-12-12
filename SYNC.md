@@ -148,6 +148,10 @@ From a 2026-11-09 review of `main` and `windows` fixes against this branch. Each
 | --- | --- | --- | --- |
 | A generic `CACHEDIR.TAG` alone does not mark a folder cleanable | [Mole CLI (macOS) PR #2153](https://github.com/tw93/Mole/pull/2153), checked at `8bed5509` | Implemented in Mole CLI (Linux) source in this change. Release pending. | `isCleanableDir` retains build-directory names and Cargo and SwiftPM tags. The backup-tag regression fails at `5727040` and passes with this change. The full Analyze package and JSON comparison passed on Debian arm64. |
 
+## Analyze directory cache identity
+
+Mole CLI (Linux) and Mole CLI (macOS) verify the directory device and inode before reusing a saved listing. Authoritative hits also require an exact mtime match. Replacement directories are refused by the current, stale and progress-estimate readers. `TestDirectoryCacheRejectsReplacement` covers same-mtime and older replacements and the cached navigation paths. [Linux validation](https://github.com/Yuxin-Qiao/Mole/actions/runs/48926391382)
+
 ## Status Trash accounting
 
 | Contract | Source | Status | Verification |

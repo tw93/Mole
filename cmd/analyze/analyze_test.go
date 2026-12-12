@@ -4219,7 +4219,11 @@ func TestOldSchemaSizesAreRejectedByEveryLoader(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					entry := cacheEntry{TotalSize: 4096, TotalFiles: 1, ModTime: time.Now(), ScanTime: time.Now(), SchemaVersion: version}
+					directory, err := readDirectoryVersion(target)
+					if err != nil {
+						t.Fatal(err)
+					}
+					entry := cacheEntry{TotalSize: 4096, TotalFiles: 1, DirectoryID: directory.directoryIdentity, ModTime: directory.ModTime, ScanTime: time.Now(), SchemaVersion: version}
 					err = gob.NewEncoder(file).Encode(entry)
 					_ = file.Close()
 					if err != nil {
