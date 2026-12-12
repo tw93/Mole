@@ -399,6 +399,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if msg.logWarning != "" {
 					m.status += " · " + msg.logWarning
 				}
+				if msg.err != nil || msg.logWarning != "" {
+					m.deleteNotice = m.status
+				} else {
+					m.deleteNotice = ""
+				}
+				// The notice takes list rows; keep the selection on screen.
+				m.clampEntrySelection()
+				m.clampLargeSelection()
 
 				// Selective invalidation: only views whose size the delete
 				// changed need a refresh.
@@ -446,6 +454,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.logWarning != "" {
 				m.status += " · " + msg.logWarning
 			}
+			if msg.err != nil || msg.logWarning != "" {
+				m.deleteNotice = m.status
+			} else {
+				m.deleteNotice = ""
+			}
+			// The notice takes list rows; keep the selection on screen.
+			m.clampEntrySelection()
+			m.clampLargeSelection()
 		}
 		return m, nil
 	case scanResultMsg:
@@ -707,6 +723,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 
 			m.deleteTarget = nil
+			m.deleteNotice = ""
 			if len(pathsToDelete) == 0 {
 				m.deleting = false
 				m.status = "Nothing to move to Trash"
@@ -798,7 +815,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if msg.Type == tea.KeyPgUp {
 			direction = -1
 		}
-		rows := max(calculateViewport(m.height, m.showLargeFiles)/2, 1)
+		rows := max(m.listViewport(m.showLargeFiles)/2, 1)
 		if m.showLargeFiles {
 			m.largeSelected += direction * rows
 			m.clampLargeSelection()
@@ -827,6 +844,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cancelLiveScan()
 		m.multiSelected = make(map[string]bool)
 		m.largeMultiSelected = make(map[string]bool)
+		m.deleteNotice = ""
 
 		if m.inOverviewMode() {
 			m.cancelOverviewScans(nil)
@@ -1295,6 +1313,7 @@ func (m model) goBack() (tea.Model, tea.Cmd) {
 	m.scanTransient = last.NeedsRefresh
 	m.totalFiles = last.TotalFiles
 	m.viewNeedsRefresh = last.NeedsRefresh
+	m.deleteNotice = ""
 	m.clampEntrySelection()
 	m.clampLargeSelection()
 	if len(m.entries) == 0 {
@@ -1351,6 +1370,7 @@ func (m *model) switchToOverviewMode() tea.Cmd {
 	m.path = "/"
 	m.scanning = false
 	m.showLargeFiles = false
+	m.deleteNotice = ""
 	m.entriesAll = nil
 	m.resetEntryFilter()
 	m.resetLargeFilter()
@@ -1421,6 +1441,7 @@ func (m model) enterSelectedDir() (tea.Model, tea.Cmd) {
 		}
 
 		m.resetLargeFilter()
+		m.deleteNotice = ""
 		if cached, ok := m.cache[m.path]; ok {
 			m.entriesAll = slices.Clone(cached.Entries)
 			m.entries = m.entriesAll

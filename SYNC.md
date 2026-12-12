@@ -17,6 +17,10 @@ Each row names the source (branch, commit or entry), the Linux status (`Pending`
 
 Mole CLI (Linux) implements Mole CLI (macOS) #2350 in `cmd/status/main.go`. `TestParseArgsRejectsBadInvocations` covers unexpected positional arguments and options that would otherwise be skipped. [Native Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48923381044)
 
+## Analyze Trash failure feedback
+
+The wrapped Trash failure and audit warning feedback from Mole CLI (macOS) tw93/Mole#2330 is implemented in Mole CLI (Linux) `cmd/analyze/view.go`. This supersedes the earlier pending note for that change. `TestDeleteFailurePartialAndAuditWarningRenderInViews` covers total failure, partial success and an audit log warning. [Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48922422439)
+
 ## Intentional differences
 
 | Contract | Status | Reason |

@@ -252,6 +252,7 @@ type model struct {
 	deleteTarget         *dirEntry
 	deleting             bool
 	deleteCount          *int64
+	deleteNotice         string
 	cache                map[string]historyEntry
 	largeSelected        int
 	largeOffset          int
@@ -408,7 +409,7 @@ func (m *model) moveEntrySelection(delta int) {
 	m.noteLiveCursorMove()
 	m.selected = next
 	if !m.inOverviewMode() {
-		m.offset = adjustScrollOffset(m.offset, m.selected, len(m.entries), calculateViewport(m.height, false))
+		m.offset = adjustScrollOffset(m.offset, m.selected, len(m.entries), m.listViewport(false))
 	}
 }
 
@@ -428,7 +429,7 @@ func (m *model) clampEntrySelection() {
 		m.offset = 0
 		return
 	}
-	m.offset = adjustScrollOffset(m.offset, m.selected, len(m.entries), calculateViewport(m.height, false))
+	m.offset = adjustScrollOffset(m.offset, m.selected, len(m.entries), m.listViewport(false))
 }
 
 func (m *model) clampLargeSelection() {
@@ -443,7 +444,7 @@ func (m *model) clampLargeSelection() {
 	if m.largeSelected < 0 {
 		m.largeSelected = 0
 	}
-	m.largeOffset = adjustScrollOffset(m.largeOffset, m.largeSelected, len(m.largeFiles), calculateViewport(m.height, true))
+	m.largeOffset = adjustScrollOffset(m.largeOffset, m.largeSelected, len(m.largeFiles), m.listViewport(true))
 }
 
 // selectedPathSizes returns the sizes the view showed for paths, which is
