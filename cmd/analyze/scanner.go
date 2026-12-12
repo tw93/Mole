@@ -392,8 +392,6 @@ func scanPathConcurrentWithLimiter(ctx context.Context, root string, filesScanne
 	})
 
 	isRootDir := root == "/"
-	home := os.Getenv("HOME")
-	isHomeDir := home != "" && root == home
 	rootDevice := scanDeviceOf(root)
 
 scanChildren:
@@ -454,55 +452,6 @@ scanChildren:
 					IsDir:   true,
 					IsMount: true,
 				}, scanSendTimeout)
-				continue
-			}
-
-			// ~/Library is scanned separately; reuse cache when possible.
-			if isHomeDir && child.Name() == "Library" {
-				processDir := func(name, path string) {
-					if ctx.Err() != nil {
-						return
-					}
-					result := scanResult{}
-					if cachePolicy == scanCacheReuse {
-						if cached, state, err := loadUnfilteredOverviewMeasurement(path); err == nil && cached > 0 {
-							result.TotalSize = cached
-							result.State = state
-						}
-					}
-					if result.TotalSize <= 0 {
-						result = scanSubdirWithCache(ctx, path, largeFileChan, limiter, filesScanned, dirsScanned, bytesScanned, currentPath, cachePolicy, publication)
-					}
-					if ctx.Err() != nil {
-						return
-					}
-					noteChildResult(result)
-					atomic.AddInt64(&total, result.TotalSize)
-					if result.TotalFiles > 0 {
-						subtreeFilesScanned.Add(result.TotalFiles)
-					}
-					if result.hasSharedFiles {
-						hasSharedFiles.Store(true)
-					}
-					atomic.AddInt64(dirsScanned, 1)
-
-					trySend(ctx, entryChan, dirEntry{
-						Name:       name,
-						Path:       path,
-						Size:       result.TotalSize,
-						State:      result.State,
-						IsDir:      true,
-						LastAccess: time.Time{},
-					}, scanSendTimeout)
-				}
-				if limiter.tryAcquireEntry() {
-					wg.Go(func() {
-						defer limiter.releaseEntry()
-						processDir(child.Name(), fullPath)
-					})
-				} else {
-					processDir(child.Name(), fullPath)
-				}
 				continue
 			}
 
@@ -1237,31 +1186,6 @@ func overviewIgnoreNamesForPath(path string) []string {
 		}
 	}
 	return ignoreNames
-}
-
-// overviewMeasurementExcludesSubtrees reports whether an overview measurement
-// of path omits subtrees that a full directory browse counts (Home excludes
-// ~/Library; any directory containing overviewDuIgnoreNames excludes them, and
-// unreadable directories fail closed). Full-browse scanners must not reuse an
-// overview snapshot when this returns true.
-func overviewMeasurementExcludesSubtrees(path string) bool {
-	if path == "" {
-		return false
-	}
-	cleanPath := filepath.Clean(path)
-	if home := os.Getenv("HOME"); home != "" && cleanPath == filepath.Clean(home) {
-		return true
-	}
-	entries, err := os.ReadDir(cleanPath)
-	if err != nil {
-		return true
-	}
-	for _, entry := range entries {
-		if overviewDuIgnoreNames[entry.Name()] && entry.IsDir() {
-			return true
-		}
-	}
-	return false
 }
 
 func getDirectorySizeFromDuSkippingImmediateChild(ctx context.Context, path string, excludePath string, runDuSize func(...string) (int64, error)) (int64, error) {
