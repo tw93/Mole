@@ -2,6 +2,44 @@
 
 One entry per run of `.claude/skills/weekly-audit`, newest first, covering Mole CLI (macOS) on `main`, Mole CLI (Windows) on `windows` and, since 2026-11-10, Mole CLI (Linux) on `linux`. The next run reads the newest entry for its commit window (`Next window from`), for the items it must not report again (`Decided, do not re-report`), and rechecks `Open` first. Facts here are a run record; lasting invariants live in `AGENTS.md` on each branch.
 
+## 2026-12-12 Pre-release review of main and linux
+
+- Frozen sources: main `afafcd2b` (162 commits, 189 files since `V1.76.0`; the 51 after `a2ac28a5` were this run's window, the rest was audited on 2026-12-08), linux `0658f64d` (15 commits, 41 files since `V0.9.0-linux`), windows `3b0716bc`, which is the `V1.48.0-windows` release commit with nothing after it and was not audited. Five read-only passes: macOS deletion safety, the Go TUIs, the Linux window, Shell portability with performance and over-design, and stale guidance with codification. The main session reran the launcher fixture (`find_app_files` for Steam, Epic, GOG, Battle.net, Parallels, UTM, Ollama, LM Studio) and the owner-command check (12 `clean_tool_cache` callers, all under `run_with_timeout`). A sixth agent reviewed the code diff without the first passes' conclusions and found nothing to change.
+- Landed: main `30d10f8e` (analyze Back and file error), `04a94b20` (gosec G602), `64ca28f3` (sudo symlink SKIPPED row), `e889a425` (uninstall forks), `8a3de38e` (incidents, SYNC, rules), plus this entry; linux `c4983c6a` (port of `30d10f8e`) and `515a3b92` (SYNC and ledger).
+- Verification: main `check.sh --no-format` exit 0 with golangci-lint 2.16.0, `go test ./cmd/...` and `-race` pass, full `scripts/test.sh` exit 0 with `2910 tests, 0 failures`. linux: `test.yml` by `workflow_dispatch` on a scratch branch at `515a3b92`, `arch` and `aarch64` both success, then pushed and the branch deleted; no local Linux run. `./scripts/check.sh --format` with the local shfmt 3.15.0 rewrites five untouched files that CI's 3.13.1 accepts as they are; those rewrites were discarded.
+- Next window from: main this entry's commit, windows `3b0716bc`, linux `515a3b92`.
+
+| Item | Disposition | Evidence |
+| --- | --- | --- |
+| macOS and Linux: Back to a directory whose mtime alone moved came back empty with the selection at 0 (`d6bb624b`, `263834ee`, unreleased) | Fixed | Reproduced through a `go test -overlay`; `TestGoBackKeepsRowsWhenOnlySameDirectoryMtimeChanged` |
+| macOS and Linux: `mo analyze <file>` said "directory identity unavailable" where the last release said "not a directory" | Fixed | Built V1.76.0 and HEAD side by side; `TestReadDirectoryVersionNamesAFileAsNotADirectory` |
+| macOS: `safe_sudo_remove` refused a symlink without an operations.log row; two `rm -f` of mktemp files in `bin/touchid.sh` without `# SAFE:` | Fixed | The dangling-symlink case is red on a copy of the previous tree |
+| macOS: `d441d700` resolved each sibling candidate's plist in a subshell; the app selector forked per row for the size column (0.34 s against 0.06 s for 300 rows on bash 3.2) | Fixed | Reply variable and `uninstall_normalize_size_display_into`; 469 uninstall cases |
+| macOS: golangci-lint 2.16.0 flags `read_dir_darwin.go` (G602) while CI pins v2.12.2 | Fixed | Equivalent bounds check, 0 issues on 2.16.0 |
+| 15 fixes for defects V1.76.0 shipped without an incident row | Fixed | I-216 to I-230 |
+| SYNC: three main rows Pending for work landed on linux, six linux rows unreleased for commits in `V0.9.0-linux`, the linux ledger without its `V0.9.0-linux` row, five shared changes without an owner row | Fixed | Tag ancestry checked per commit |
+| The `--` separator (a09130e5, 32e50eba) and the filtered overview size (cca0bc21, 861230e8) each fixed twice | Codified | `install-update.md`, `go-tuis.md` |
+
+Checked and fine: the Bubble Tea v2 migration (key names, exits, no v1 API left, no escape bytes in JSON on a silent PTY), the status native syscalls against the XNU layouts on both architectures, `plutil -extract` batch alignment over 70 plists with a missing key and a corrupt file, every commit of the window on a deletion, install or privilege path.
+
+### Decided, do not re-report
+
+- The 2026-11-10, 2026-11-27 and 2026-12-08 lists still hold.
+- `safe_sudo_remove` refuses a dangling symlink with an error and status 1 (`7b0e91a1`); only its missing log row was a defect.
+- `_uninstall_print_selected_summary` forks about 12 times per row; the Matched and Selected lists are a few rows long.
+- `uninstall_normalize_size_display_into` writes a size of `-n` or `-e` literally where `echo` printed nothing; sizes are formatted values.
+
+### Open
+
+- Linux: `measureFoldedDirectory` (`fd0c19e2`) sizes with `du` and then walks the same tree to count names, by design, since `du` cannot tell a hardlink from a file. A count that times out marks the row partial and keeps the parent listing out of the cache. Cost by reading only; measure `du` against the count walk on a large `node_modules` on a Linux host before changing it.
+- Linux: `mo analyze <path> --json` ignores the flag and opens the TUI; contributor PR #2395 refuses the extra argument and waits for the maintainer's merge.
+- Linux: the audit-log mode and symlink check of #2305 and the inherited noclobber fix are Pending rows in its SYNC.md; Windows is Pending for the five shared changes in main SYNC.md's 2026-12-12 section.
+- The `mo status` sample in all 11 README copies shows the card layout from before V1.76.0; user-facing copy, waiting for the maintainer's yes.
+- The risk breaker is still on (47 incident rows in seven days, 34 of them `review`); the maintainer reads the listed fixes before the release.
+- Eight contributor PRs opened on 2026-12-12 (#2391 to #2398), four of them in `cmd/analyze/cache.go`, are not in this audit.
+- Rule volume: AGENTS.md plus `.claude/rules` 247,532 bytes against the 251,000 trigger (AGENTS.md 29,679); SYNC.md 97,789 bytes.
+- Not driven in a real terminal this run: the analyze TUI under kitty keyboard mode, resize and Ctrl+C during a scan; `mo status` on an Intel Mac and with several Bluetooth batteries.
+
 ## 2026-12-08 Pre-release review of main since V1.76.0
 
 - Frozen sources: main `f7588c89` (96 commits, 121 files since `V1.76.0`); windows and linux had no commits since `V1.48.0-windows` and `V0.9.0-linux`, so only main was audited. Five read-only passes (two deletion-safety, Go TUIs, over-design plus performance, stale plus codify), the main session's launcher fixture run (`find_app_files` for Steam, Epic, GOG, Battle.net, Parallels, UTM, Ollama, LM Studio) and owner-command check, then fixes in six worktrees, a ShellCheck pass, a rule simplification, an independent meaning review of the guidance and a second review of the code diff, which found one P2 (a test-mode row dropped silently), fixed.
