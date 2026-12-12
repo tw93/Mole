@@ -13,6 +13,10 @@ Each row names the source (branch, commit or entry), the Linux status (`Pending`
 |---|---|---|---|
 | Arguments after `--` reach Analyze and Uninstall as literal operands | Mole CLI (macOS), I-209 and `a09130e5` | Implemented in `mole` and `bin/uninstall.sh` | Both fixture regressions fail before the fix and pass after it on `594fa511`. The same changed files passed all 66 cases in `tests/uninstall.bats` on Debian 12 ARM64 from `64a8d700`. The ARM64 analyzer also found a file inside a literal `--debug` directory with global debugging on and off. |
 
+## Analyze Trash failure feedback
+
+The wrapped Trash failure and audit warning feedback from Mole CLI (macOS) tw93/Mole#2330 is implemented in Mole CLI (Linux) `cmd/analyze/view.go`. This supersedes the earlier pending note for that change. `TestDeleteFailurePartialAndAuditWarningRenderInViews` covers total failure, partial success and an audit log warning. [Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48922422439)
+
 ## Intentional differences
 
 | Contract | Status | Reason |
