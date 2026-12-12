@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func extractLiveScanStartMsg(t *testing.T, cmd tea.Cmd) liveScanStartMsg {
@@ -103,7 +103,7 @@ func TestFailedRescanInvalidatesListing(t *testing.T) {
 			if route == "post-delete" {
 				next, cmd = m.Update(deleteProgressMsg{done: true, count: 1, removedPaths: []string{filepath.Join(dir, "stale.bin")}})
 			} else {
-				next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(route)})
+				next, cmd = m.Update(tea.KeyPressMsg{Code: rune(route[0]), Text: route})
 			}
 			start := extractLiveScanStartMsg(t, cmd)
 			if !os.IsNotExist(start.err) {
@@ -115,10 +115,10 @@ func TestFailedRescanInvalidatesListing(t *testing.T) {
 			for _, large := range []bool{false, true} {
 				view := m
 				view.showLargeFiles = large
-				screen := view.View()
+				screen := view.View().Content
 				shown := strings.Contains(screen, "Scan failed:")
 				stale := strings.Contains(screen, "stale.bin") || strings.Contains(screen, "sibling.bin")
-				next, _ = view.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+				next, _ = view.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 				after := next.(model)
 				t.Logf("large=%v scanErrorVisible=%v staleRow=%v cached=%v confirm=%v", large, shown, stale, cached, after.deleteConfirm)
 				if !shown || stale || cached || after.deleteConfirm || after.deleteTarget != nil {

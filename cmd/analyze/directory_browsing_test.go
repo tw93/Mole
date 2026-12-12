@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -47,7 +47,7 @@ func TestDirectoryRefreshKeepsSelectedPathVisible(t *testing.T) {
 				updated, _ = m.Update(start)
 				m = updated.(model)
 				for range count - 1 {
-					m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyDown})
+					m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 				}
 				result := drainLiveScanToResultMsg(t, start)
 				if result.err != nil {
@@ -58,17 +58,17 @@ func TestDirectoryRefreshKeepsSelectedPathVisible(t *testing.T) {
 				})
 			} else {
 				for range count - 1 {
-					m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyDown})
+					m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 				}
 				updated, _ = m.Update(runScanResultCmd(t, m.scanFreshCmd(root)))
 			}
 			m = updated.(model)
-			for line := range strings.SplitSeq(ansi.Strip(m.View()), "\n") {
+			for line := range strings.SplitSeq(ansi.Strip(m.View().Content), "\n") {
 				if strings.Contains(line, "▶") && strings.Contains(line, "entry-79") {
 					return
 				}
 			}
-			t.Fatalf("refresh hid or changed the selected path: %s", ansi.Strip(m.View()))
+			t.Fatalf("refresh hid or changed the selected path: %s", ansi.Strip(m.View().Content))
 		})
 	}
 }
@@ -108,7 +108,7 @@ func TestDirectoryNavigationExpandsWarmedSummary(t *testing.T) {
 		}
 	}
 	var cmd tea.Cmd
-	m, cmd = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, cmd = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	if m.path != child || !m.scanning || len(m.entries) > maxEntries {
 		t.Fatalf("expected the warmed child summary to refresh on entry: %s, %d rows", m.path, len(m.entries))
 	}
@@ -117,18 +117,18 @@ func TestDirectoryNavigationExpandsWarmedSummary(t *testing.T) {
 	name := fmt.Sprintf("entry-%03d", subdirCacheMinFiles-1)
 	m, _ = filterRune(t, m, '/')
 	m = filterType(t, m, name)
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyBackspace})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if !m.deleteConfirm || m.deleteTarget == nil || m.deleteTarget.Path != filepath.Join(child, name) {
 		t.Fatalf("confirmation did not target the selected late entry: %+v", m.deleteTarget)
 	}
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEsc}) // Cancel; no deletion is executed.
-	m, _ = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEsc}) // Clear the filter.
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEsc}) // Cancel; no deletion is executed.
+	m, _ = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEsc}) // Clear the filter.
 	m, _ = filterRune(t, m, 'b')
 	if m.path != root || len(m.entries) != 1 {
 		t.Fatalf("back navigation lost the parent: %s", m.path)
 	}
-	m, cmd = filterKey(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, cmd = filterKey(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	if m.path != child || len(m.entries) != subdirCacheMinFiles || m.scanning || cmd != nil {
 		t.Fatalf("in-memory revisit lost the complete child listing: %s, %d rows", m.path, len(m.entries))
 	}
@@ -148,7 +148,7 @@ func BenchmarkDirectoryBrowsing(b *testing.B) {
 	b.Run("render", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = m.View()
+			_ = m.View().Content
 		}
 	})
 	b.Run("filter_last", func(b *testing.B) {
@@ -156,7 +156,7 @@ func BenchmarkDirectoryBrowsing(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			m.applyEntryFilter()
-			_ = m.View()
+			_ = m.View().Content
 		}
 	})
 }
@@ -205,10 +205,10 @@ func TestDirectoryRowsStayAlignedBeyondTwoDigitIndexes(t *testing.T) {
 			short := m
 			short.entries = m.entries[:2]
 			short.offset = 0
-			rowWidth := ansi.StringWidth(rowContaining(ansi.Strip(short.View()), short.entries[0].Name))
+			rowWidth := ansi.StringWidth(rowContaining(ansi.Strip(short.View().Content), short.entries[0].Name))
 			for _, offset := range []int{98, 998, 9998} {
 				m.offset = offset
-				view := ansi.Strip(m.View())
+				view := ansi.Strip(m.View().Content)
 				first := rowContaining(view, m.entries[offset].Name)
 				second := rowContaining(view, m.entries[offset+1].Name)
 				firstPrefix, _, firstOK := strings.Cut(first, "  |  ")

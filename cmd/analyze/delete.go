@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tw93/mole/internal/xdgtrash"
 	"golang.org/x/sys/unix"

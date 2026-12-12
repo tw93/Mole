@@ -11,7 +11,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -112,8 +113,12 @@ func (m model) Init() tea.Cmd {
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
-		switch msg.String() {
+	case tea.KeyPressMsg:
+		key := msg.String()
+		if msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModMeta|tea.ModHyper|tea.ModSuper) != 0 {
+			key = msg.Keystroke()
+		}
+		switch key {
 		case "q", "esc", "ctrl+c":
 			return m, tea.Quit
 		case "k":
@@ -160,7 +165,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m model) View() string {
+func (m model) View() tea.View {
+	view := tea.NewView(m.renderView())
+	view.AltScreen = true
+	return view
+}
+
+func (m model) renderView() string {
 	if !m.schedule.hasSnapshot {
 		return "Loading..."
 	}
@@ -300,7 +311,8 @@ func hasCoreMetrics(data MetricsSnapshot) bool {
 
 // runTUIMode runs the interactive terminal UI.
 func runTUIMode() {
-	p := tea.NewProgram(newModel(), tea.WithAltScreen())
+	// Lip Gloss has already adapted the styles to the terminal's color profile.
+	p := tea.NewProgram(newModel(), tea.WithColorProfile(colorprofile.TrueColor))
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "system status error: %v\n", err)
 		os.Exit(1)

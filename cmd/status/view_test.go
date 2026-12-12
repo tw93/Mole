@@ -1399,16 +1399,16 @@ func TestViewShrinksCPUCardToFitHeight(t *testing.T) {
 
 	tall := m
 	tall.height = 200
-	if got := lipgloss.Height(tall.View()); got != 200 {
+	if got := lipgloss.Height(tall.View().Content); got != 200 {
 		t.Fatalf("tall window should render all cores and pad to 200, got %d", got)
 	}
 
 	short := m
 	short.height = 20
-	if got := lipgloss.Height(short.View()); got > 20 {
+	if got := lipgloss.Height(short.View().Content); got > 20 {
 		t.Fatalf("frame overflows a 20-line window: %d lines", got)
 	}
-	if strings.Count(stripANSI(short.View()), "Core") > 8 {
+	if strings.Count(stripANSI(short.View().Content), "Core") > 8 {
 		t.Error("short window should have stepped the core count down")
 	}
 }
@@ -1619,7 +1619,7 @@ func TestModelViewPadsToTerminalHeight(t *testing.T) {
 				metrics:  MetricsSnapshot{},
 			}
 
-			view := m.View()
+			view := m.View().Content
 			got := lipgloss.Height(view)
 			if tt.height > 0 && got != tt.height {
 				t.Errorf("View() height = %d, want %d (terminal height)", got, tt.height)
@@ -1639,7 +1639,7 @@ func TestModelViewErrorRendersSingleMole(t *testing.T) {
 		catHidden:  false,
 	}
 
-	view := m.View()
+	view := m.View().Content
 	if strings.Count(view, "/\\_/\\") != 1 {
 		t.Fatalf("model.View() should render one mole frame in error state, got %d", strings.Count(view, "/\\_/\\"))
 	}

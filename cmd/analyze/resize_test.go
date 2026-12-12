@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestResizeKeepsSelectedFileOnScreen(t *testing.T) {
@@ -24,18 +24,18 @@ func TestResizeKeepsSelectedFileOnScreen(t *testing.T) {
 			m.entriesAll = m.entries
 			m.largeFilesAll = m.largeFiles
 			for i := 0; i < 18; i++ {
-				next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+				next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 				m = next.(model)
 			}
 			const selected = "fixture-18.bin"
-			if !strings.Contains(m.View(), selected) {
+			if !strings.Contains(m.View().Content, selected) {
 				t.Fatal("initial row missing")
 			}
 			for _, h := range []int{12, 30} {
 				next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: h})
 				m = next.(model)
-				visible := strings.Contains(m.View(), selected)
-				next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+				visible := strings.Contains(m.View().Content, selected)
+				next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 				after := next.(model)
 				if cmd != nil || !after.deleteConfirm || after.deleteTarget == nil || after.deleteTarget.Name != selected {
 					t.Fatal("unexpected target or dispatched command")
