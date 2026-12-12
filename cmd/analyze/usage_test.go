@@ -103,3 +103,30 @@ func TestParseArgsAcceptsKnownFlagsAndPath(t *testing.T) {
 		t.Errorf("a valid invocation printed stdout=%q stderr=%q, want both empty", stdout.String(), stderr.String())
 	}
 }
+
+func TestParseArgsRejectsExtraPaths(t *testing.T) {
+	for _, args := range [][]string{
+		{"--json", "first", "second"},
+		{"--json", "first", "missing"},
+		{"--json", "--", "first", "--literal"},
+		{"first", "--json"},
+	} {
+		resetFlags(t)
+		var stdout, stderr bytes.Buffer
+		code, keepGoing := parseArgs(args, &stdout, &stderr)
+		if code != 1 || keepGoing || stdout.Len() != 0 ||
+			!strings.Contains(stderr.String(), args[len(args)-1]) ||
+			!strings.Contains(stderr.String(), "mo analyze --help") {
+			t.Errorf("%q: code=%d continue=%t stdout=%q stderr=%q", args, code, keepGoing, &stdout, &stderr)
+		}
+	}
+}
+
+func TestParseArgsAcceptsLiteralPathAfterSeparator(t *testing.T) {
+	resetFlags(t)
+	var stdout, stderr bytes.Buffer
+	code, keepGoing := parseArgs([]string{"--json", "--", "--literal"}, &stdout, &stderr)
+	if code != 0 || !keepGoing || flag.NArg() != 1 || flag.Arg(0) != "--literal" {
+		t.Fatalf("code=%d continue=%t args=%v stderr=%q", code, keepGoing, flag.Args(), &stderr)
+	}
+}
