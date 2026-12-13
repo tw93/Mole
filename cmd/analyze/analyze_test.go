@@ -28,7 +28,7 @@ const liveScanCancellationBudget = 250 * time.Millisecond
 func resetOverviewSnapshotForTest() {
 	overviewSnapshotMu.Lock()
 	overviewSnapshotCache = nil
-	overviewSnapshotLoaded = false
+	overviewSnapshotFile = nil
 	overviewSnapshotMu.Unlock()
 }
 
@@ -1151,22 +1151,21 @@ func TestStoreOverviewSizeSkipsWriteWhenValueUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getOverviewSizeStorePath: %v", err)
 	}
-	if err := os.Remove(storePath); err != nil {
-		t.Fatalf("remove store: %v", err)
+	before, err := os.Stat(storePath)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	if err := storeOverviewSize(target, 4096); err != nil {
-		t.Fatalf("storeOverviewSize(repeat): %v", err)
-	}
-	if _, err := os.Stat(storePath); !os.IsNotExist(err) {
-		t.Fatalf("expected repeat save of an unchanged size to skip the write, stat err: %v", err)
-	}
-
-	if err := storeOverviewSize(target, 8192); err != nil {
-		t.Fatalf("storeOverviewSize(changed): %v", err)
-	}
-	if _, err := os.Stat(storePath); err != nil {
-		t.Fatalf("expected a changed size to be persisted: %v", err)
+	for _, size := range []int64{4096, 8192} {
+		if err := storeOverviewSize(target, size); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.Stat(storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.SameFile(before, after) != (size == 4096) {
+			t.Fatalf("unexpected file replacement behavior for size %d", size)
+		}
 	}
 }
 
@@ -1220,7 +1219,6 @@ func TestEvictOverviewSnapshotsKeepsNewest(t *testing.T) {
 	base := time.Now().Add(-time.Duration(overviewCacheMaxEntries+1) * time.Minute)
 	overviewSnapshotMu.Lock()
 	overviewSnapshotCache = make(map[string]overviewSizeSnapshot, overviewCacheMaxEntries+1)
-	overviewSnapshotLoaded = true
 	for i := range overviewCacheMaxEntries + 1 {
 		overviewSnapshotCache[fmt.Sprintf("/dir-%04d", i)] = overviewSizeSnapshot{
 			Size:          int64(i + 1),
@@ -1273,13 +1271,13 @@ func TestInvalidateCacheTreeDropsChildSnapshotsInOneSave(t *testing.T) {
 	if err != nil {
 		t.Fatalf("getOverviewSizeStorePath: %v", err)
 	}
-	if err := os.Remove(storePath); err != nil {
-		t.Fatalf("remove store: %v", err)
+	other := filepath.Join(home, "other")
+	if err := storeOverviewSize(other, 42); err != nil {
+		t.Fatal(err)
 	}
 
 	invalidateCacheTree(parent)
 
-	// Exactly one save recreated the file, and it holds none of the tree.
 	data, err := os.ReadFile(storePath)
 	if err != nil {
 		t.Fatalf("expected the invalidation to persist once: %v", err)
@@ -1287,6 +1285,9 @@ func TestInvalidateCacheTreeDropsChildSnapshotsInOneSave(t *testing.T) {
 	var persisted map[string]overviewSizeSnapshot
 	if err := json.Unmarshal(data, &persisted); err != nil {
 		t.Fatalf("unmarshal store: %v", err)
+	}
+	if persisted[other].Size != 42 {
+		t.Fatalf("lost unrelated snapshot: %v", persisted[other])
 	}
 	for _, dir := range []string{parent, childA, childB} {
 		if _, ok := persisted[dir]; ok {
@@ -1299,6 +1300,15 @@ func TestInvalidateCacheTreeDropsChildSnapshotsInOneSave(t *testing.T) {
 		if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
 			t.Fatalf("expected %s cache entry to be removed, stat err: %v", dir, err)
 		}
+	}
+	before, err := os.Stat(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidateCacheTree(parent)
+	after, err := os.Stat(storePath)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("repeat invalidation rewrote the store or failed: %v", err)
 	}
 }
 
