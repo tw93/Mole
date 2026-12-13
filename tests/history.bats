@@ -1256,3 +1256,10 @@ assert uninstall["operation_count"] == 3, uninstall
 assert sessions[0]["actions"]["removed"] == 1, sessions[0]
 '
 }
+
+@test "mo history starts on system Bash with the Japanese EUC-JP locale" {
+    /usr/bin/locale -a | /usr/bin/grep -Fx ja_JP.eucJP >/dev/null || skip "ja_JP.eucJP not installed"
+    run env LC_ALL=ja_JP.eucJP NO_COLOR=1 MOLE_TEST_NO_AUTH=1 /bin/bash "$PROJECT_ROOT/mole" history --json
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    printf '%s\n' "$output" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["sessions"]==[] and d["deletions"]==[]'
+}
