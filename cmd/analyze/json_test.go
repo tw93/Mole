@@ -57,6 +57,27 @@ func TestPerformScanForJSONIncludesAllEntriesAndLargeFiles(t *testing.T) {
 	}
 }
 
+func TestPerformScanForJSONCountsFilesInsideFoldedDirectories(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"top", "node_modules/pkg/a", "src/b", "src/.venv/lib/c"} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := performDirectoryScanForJSON(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.TotalFiles != 4 || result.TotalSize != 4 {
+		t.Fatalf("got %d files and %d bytes, want 4 of each", result.TotalFiles, result.TotalSize)
+	}
+}
+
 func TestDirectoryScanForJSONMarksUnreadableChildUnavailable(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "file.bin"), []byte("data"), 0o644); err != nil {

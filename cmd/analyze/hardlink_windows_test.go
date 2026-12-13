@@ -120,10 +120,10 @@ func TestLiveFoldedDirectoryWithCrossDirectoryHardLinksCountsTheLinkOnce(t *test
 			sawComplete = true
 		}
 	}
-	if !sawFolded || foldedResult.TotalSize != 0 || !foldedResult.containsDedupedHardlink {
+	if !sawFolded || foldedResult.TotalFiles != 1 || foldedResult.TotalSize != 0 || !foldedResult.containsDedupedHardlink {
 		t.Fatalf("folded result = %+v, received %v", foldedResult, sawFolded)
 	}
-	if !sawComplete || finalResult.TotalSize != 1024 || len(filterNonEmptyEntries(finalResult.Entries)) != 2 {
+	if !sawComplete || finalResult.TotalFiles != 2 || finalResult.TotalSize != 1024 || len(filterNonEmptyEntries(finalResult.Entries)) != 2 {
 		t.Fatalf("final result = %+v, received %v", finalResult, sawComplete)
 	}
 }
