@@ -77,6 +77,7 @@ DEVICES='{
     [[ "$output" == *"Orphaned simulator runtime"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"iOS 18.4 (22E238)"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"8.80GB"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"no devices in default set"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"remove with "*"xcrun simctl runtime delete 70DF9A83-C8CF-458E-B463-356D557B8D2D"* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"DEVELOPER_DIR="* ]] || { echo "$output"; return 1; }
     # The in-use runtime must never appear.
@@ -316,4 +317,112 @@ EOF
     [ "$status" -eq 0 ]
     [[ "$output" == *"Orphaned"* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"UNEXPECTED_DELETE"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a runtime used only by the Xcode Previews device set is not flagged as orphaned (#2402)" {
+    local test_home="$BATS_TEST_TMPDIR/previews-home"
+    mkdir -p "$test_home/Library/Developer/Xcode/UserData/Previews/Simulator Devices"
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" RT_OUT="$RUNTIMES" \
+        DEFAULT_DEV_OUT="$NO_DEVICES" PREVIEWS_DEV_OUT="$DEVICES" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+_MOLE_SIMCTL_RESOLUTION_STATUS=ready
+_MOLE_SIMCTL_DEVELOPER_DIR="/fake Xcode"
+note_activity() { :; }
+run_with_timeout() {
+    shift
+    case "$*" in
+        *"runtime list"*) printf '%s\n' "$RT_OUT" ;;
+        *"--set "*"list devices"*) printf '%s\n' "$PREVIEWS_DEV_OUT" ;;
+        *"list devices"*) printf '%s\n' "$DEFAULT_DEV_OUT" ;;
+    esac
+}
+check_orphaned_simulator_runtimes
+EOF
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"iOS 18.4 (22E238)"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"no devices in default set"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"26.5"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a failing Xcode Previews device probe skips orphaned runtime hints and propagates signals (#2402)" {
+    local test_home="$BATS_TEST_TMPDIR/previews-fail-home"
+    mkdir -p "$test_home/Library/Developer/Xcode/UserData/Previews/Simulator Devices"
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" RT_OUT="$RUNTIMES" \
+        DEFAULT_DEV_OUT="$NO_DEVICES" /bin/bash --noprofile --norc <<'EOF'
+set -uo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+_MOLE_SIMCTL_RESOLUTION_STATUS=ready
+_MOLE_SIMCTL_DEVELOPER_DIR=/fake
+note_activity() { :; }
+debug_log() { echo "DEBUG:$*"; }
+run_with_timeout() {
+    shift
+    case "$*" in
+        *"runtime list"*) printf '%s\n' "$RT_OUT" ;;
+        *"--set "*"list devices"*) return 124 ;;
+        *"list devices"*) printf '%s\n' "$DEFAULT_DEV_OUT" ;;
+    esac
+}
+check_orphaned_simulator_runtimes
+EOF
+    [ "$status" -eq 0 ] || { echo "status=$status $output"; return 1; }
+    [[ "$output" == *"DEBUG:Orphaned runtime review skipped: Previews device probe failed"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Orphaned simulator runtime"* ]] || { echo "$output"; return 1; }
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" RT_OUT="$RUNTIMES" \
+        DEFAULT_DEV_OUT="$NO_DEVICES" /bin/bash --noprofile --norc <<'EOF'
+set -uo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+_MOLE_SIMCTL_RESOLUTION_STATUS=ready
+_MOLE_SIMCTL_DEVELOPER_DIR=/fake
+note_activity() { :; }
+debug_log() { :; }
+run_with_timeout() {
+    shift
+    case "$*" in
+        *"runtime list"*) printf '%s\n' "$RT_OUT" ;;
+        *"--set "*"list devices"*) return 130 ;;
+        *"list devices"*) printf '%s\n' "$DEFAULT_DEV_OUT" ;;
+    esac
+}
+check_orphaned_simulator_runtimes
+EOF
+    [ "$status" -eq 130 ] || { echo "status=$status $output"; return 1; }
+    [ -z "$output" ] || { echo "$output"; return 1; }
+}
+
+@test "a symlinked Xcode Previews device set folder is ignored without probing (#2402)" {
+    local test_home="$BATS_TEST_TMPDIR/previews-symlink-home"
+    local target_dir="$BATS_TEST_TMPDIR/previews-target"
+    mkdir -p "$test_home/Library/Developer/Xcode/UserData/Previews" "$target_dir"
+    ln -s "$target_dir" "$test_home/Library/Developer/Xcode/UserData/Previews/Simulator Devices"
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" RT_OUT="$RUNTIMES" \
+        DEFAULT_DEV_OUT="$NO_DEVICES" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+_MOLE_SIMCTL_RESOLUTION_STATUS=ready
+_MOLE_SIMCTL_DEVELOPER_DIR="/fake Xcode"
+note_activity() { :; }
+run_with_timeout() {
+    shift
+    case "$*" in
+        *"runtime list"*) printf '%s\n' "$RT_OUT" ;;
+        *"--set "*) echo "UNEXPECTED_PREVIEWS_PROBE"; return 1 ;;
+        *"list devices"*) printf '%s\n' "$DEFAULT_DEV_OUT" ;;
+    esac
+}
+check_orphaned_simulator_runtimes
+EOF
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"UNEXPECTED_PREVIEWS_PROBE"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"iOS 18.4 (22E238)"* ]] || { echo "$output"; return 1; }
 }

@@ -3458,6 +3458,21 @@ check_orphaned_simulator_runtimes() {
     # only absence of evidence.
     [[ "$device_json" == *'"devices"'* ]] || return 0
 
+    local combined_device_json="$device_json"
+    local previews_set="${HOME:+${HOME%/}/Library/Developer/Xcode/UserData/Previews/Simulator Devices}"
+    if [[ -n "$previews_set" && -d "$previews_set" && ! -L "$previews_set" ]]; then
+        local previews_device_json=""
+        probe_status=0
+        previews_device_json=$(_run_simctl "$MOLE_TIMEOUT_PKG_LIST_SEC" --set "$previews_set" list devices -j 2> /dev/null) || probe_status=$?
+        if [[ $probe_status -ne 0 ]]; then
+            [[ $probe_status -ge 128 ]] && return "$probe_status"
+            debug_log "Orphaned runtime review skipped: Previews device probe failed (exit=$probe_status)"
+            return 0
+        fi
+        [[ "$previews_device_json" == *'"devices"'* ]] || return 0
+        combined_device_json+=$'\n'"$previews_device_json"
+    fi
+
     local id platform version build size_bytes size_note build_note command_hint
     # Rows print below the caller's spinner line, so clear it first.
     stop_section_spinner
@@ -3471,9 +3486,9 @@ check_orphaned_simulator_runtimes() {
         else
             printf -v command_hint 'xcrun simctl runtime delete %q' "$id"
         fi
-        printf '  %s%s%s Orphaned simulator runtime · %s %s%s%s · no devices · remove with %s%s%s\n' "$GRAY" "$ICON_REVIEW" "$NC" "$platform" "$version" "$build_note" "$size_note" "$GRAY" "$command_hint" "$NC"
+        printf '  %s%s%s Orphaned simulator runtime · %s %s%s%s · no devices in default set · remove with %s%s%s\n' "$GRAY" "$ICON_REVIEW" "$NC" "$platform" "$version" "$build_note" "$size_note" "$GRAY" "$command_hint" "$NC"
         note_activity
-    done < <(_simctl_orphan_runtime_rows "$device_json" "$runtime_json")
+    done < <(_simctl_orphan_runtime_rows "$combined_device_json" "$runtime_json")
     return 0
 }
 
