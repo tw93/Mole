@@ -147,6 +147,70 @@ func TestAnalyzeAuditKeepsLogsPrivate(t *testing.T) {
 	}
 }
 
+func TestAnalyzeAuditRotatesDeletionLog(t *testing.T) {
+	_, log := enableAnalyzeLogs(t)
+	t.Setenv("MO_NO_OPLOG", "1")
+	audit := newDeleteAudit(nil)
+	audit.record("seed", nil)
+	for _, name := range []string{"first", "second"} {
+		if err := os.Truncate(log, 5<<20); err != nil {
+			t.Fatal(err)
+		}
+		audit.record("boundary", nil)
+		before, err := os.Stat(log)
+		if err != nil || before.Size() <= 5<<20 {
+			t.Fatalf("expected the boundary row in the active log: %v, %v", before, err)
+		}
+		if err := os.Chmod(log, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		audit.record(name, nil)
+		if audit.writeError != nil {
+			t.Fatal(audit.writeError)
+		}
+		old, err := os.Stat(log + ".1")
+		if err != nil || !os.SameFile(old, before) || old.Size() != before.Size() || old.Mode().Perm() != 0o600 {
+			t.Fatalf("expected the previous log, private and intact: %v, %v", old, err)
+		}
+		if rows := readLogLines(t, log); len(rows) != 1 || !strings.HasSuffix(rows[0], "\tok\t"+name) {
+			t.Fatalf("expected only %s in the new log", name)
+		}
+	}
+}
+
+func TestAnalyzeAuditLeavesCustomLogInPlace(t *testing.T) {
+	_, log := enableAnalyzeLogs(t)
+	t.Setenv("MOLE_DELETE_LOG", log)
+	audit := newDeleteAudit(nil)
+	audit.record("seed", nil)
+	if err := os.Truncate(log, 5<<20+1); err != nil {
+		t.Fatal(err)
+	}
+	audit.record("next", nil)
+	if info, err := os.Stat(log); err != nil || info.Size() <= 5<<20+1 || audit.writeError != nil {
+		t.Fatalf("expected an append to the custom log: %v, %v, %v", info, err, audit.writeError)
+	}
+}
+
+func TestAnalyzeAuditKeepsRowWhenRotationBlocked(t *testing.T) {
+	_, log := enableAnalyzeLogs(t)
+	audit := newDeleteAudit(nil)
+	audit.record("seed", nil)
+	if err := os.Truncate(log, 5<<20+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("elsewhere", log+".1"); err != nil {
+		t.Fatal(err)
+	}
+	audit.record("next", nil)
+	if target, err := os.Readlink(log + ".1"); err != nil || target != "elsewhere" {
+		t.Fatalf("backup link changed: %q, %v", target, err)
+	}
+	if info, err := os.Stat(log); err != nil || info.Size() <= 5<<20+1 || audit.warning() == "" {
+		t.Fatalf("expected an append and a warning: %v, %v, %q", info, err, audit.warning())
+	}
+}
+
 func TestAnalyzeAuditRefusesSymlinks(t *testing.T) {
 	op, del := enableAnalyzeLogs(t)
 	if err := os.MkdirAll(filepath.Dir(op), 0o700); err != nil {
@@ -175,7 +239,7 @@ func TestAnalyzeAuditLeavesSharedFilesAlone(t *testing.T) {
 	if err := os.Link(other, log); err != nil {
 		t.Fatal(err)
 	}
-	if err := appendLogLines(log, "example"); err == nil {
+	if err := appendLogLines(log, false, "example"); err == nil {
 		t.Fatal("expected shared file to be refused")
 	}
 }
