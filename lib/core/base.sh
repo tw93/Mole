@@ -129,20 +129,21 @@ _mole_lsof_stderr_has_error() {
 # ============================================================================
 # Icon Definitions
 # ============================================================================
-readonly ICON_CONFIRM="◎"
-readonly ICON_ADMIN="⚙"
-readonly ICON_SUCCESS="✓"
-readonly ICON_ERROR="☻"
-readonly ICON_WARNING="◎"
-readonly ICON_EMPTY="○"
-readonly ICON_SOLID="●"
-readonly ICON_LIST="•"
-readonly ICON_SUBLIST="↳"
-readonly ICON_ARROW="➤"
-readonly ICON_DRY_RUN="○"
-readonly ICON_REVIEW="⊙"
-readonly ICON_NAV_UP="↑"
-readonly ICON_NAV_DOWN="↓"
+# Write UTF-8 icons as bytes so Bash 3.2 can parse this file in EUC-JP.
+readonly ICON_CONFIRM=$'\342\227\216'
+readonly ICON_ADMIN=$'\342\232\231'
+readonly ICON_SUCCESS=$'\342\234\223'
+readonly ICON_ERROR=$'\342\230\273'
+readonly ICON_WARNING=$'\342\227\216'
+readonly ICON_EMPTY=$'\342\227\213'
+readonly ICON_SOLID=$'\342\227\217'
+readonly ICON_LIST=$'\342\200\242'
+readonly ICON_SUBLIST=$'\342\206\263'
+readonly ICON_ARROW=$'\342\236\244'
+readonly ICON_DRY_RUN=$'\342\227\213'
+readonly ICON_REVIEW=$'\342\212\231'
+readonly ICON_NAV_UP=$'\342\206\221'
+readonly ICON_NAV_DOWN=$'\342\206\223'
 
 # ============================================================================
 # LaunchServices Utility
