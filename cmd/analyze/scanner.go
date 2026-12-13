@@ -258,27 +258,28 @@ func acquireScanPermit(ctx context.Context, sem chan struct{}) error {
 	}
 }
 
-// Keep du's allocated-byte result and count file names separately. A byte-only
-// probe cannot distinguish a hard link, a symlink, and an ordinary file.
-func measureFoldedDirectory(ctx context.Context, path string, limiter *scanLimiter, dirsScanned *int64) scanResult {
+// Preserve any du subtotal. If du returns no size, count allocated bytes in
+// the same walk that counts names, with the same exclusions.
+func measureFoldedDirectory(ctx context.Context, path string, limiter *scanLimiter) scanResult {
 	if err := acquireScanPermit(ctx, limiter.duSem); err != nil {
 		return scanResult{State: scanUnavailable, transientFailure: true}
 	}
 	defer func() { <-limiter.duSem }()
 
 	size, sizeErr := getDirectorySizeFromDu(ctx, path)
-	if size == 0 && sizeErr != nil && ctx.Err() == nil {
-		var fallbackFiles, fallbackBytes int64
-		size, sizeErr = calculateDirSizeFastWithLimiter(ctx, path, limiter, &fallbackFiles, dirsScanned, &fallbackBytes, nil)
+	fallback := size == 0 && sizeErr != nil && ctx.Err() == nil
+	walkTimeout := duTimeout
+	if fallback {
+		walkTimeout = 5 * time.Minute
 	}
-
-	ctx, cancel := context.WithTimeout(ctx, duTimeout)
+	walkCtx, cancel := context.WithTimeout(ctx, walkTimeout)
 	defer cancel()
-	var files int64
+	var files, dirs int64
+	var seen sync.Map
 	var countFailures scanFailures
 	err := filepath.WalkDir(path, func(entryPath string, entry fs.DirEntry, err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if walkCtx.Err() != nil {
+			return walkCtx.Err()
 		}
 		if err != nil {
 			countFailures.record(err)
@@ -297,19 +298,35 @@ func measureFoldedDirectory(ctx context.Context, path string, limiter *scanLimit
 			if isForeignMountPath(entryPath) {
 				return filepath.SkipDir
 			}
-		} else if entry.Type()&fs.ModeSymlink == 0 {
-			files++
+			dirs++
+			return nil
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		files++
+		if fallback {
+			info, err := entry.Info()
+			if err != nil {
+				countFailures.record(err)
+				return nil
+			}
+			allocated, _ := countableFileSize(entryPath, info, &seen)
+			size += allocated
 		}
 		return nil
 	})
 	countFailures.record(err)
 	countErr := countFailures.err()
+	if fallback {
+		sizeErr = countErr
+	}
 	state := measurementState(size, sizeErr)
 	if countErr != nil && state == scanComplete {
 		state = scanPartial
 	}
 	return scanResult{
-		TotalSize: size, TotalFiles: files, State: state,
+		TotalSize: size, TotalFiles: files, State: state, foldedChildDirs: dirs,
 		transientFailure: isTransientFailure(sizeErr) || isTransientFailure(countErr),
 	}
 }
@@ -499,7 +516,7 @@ scanChildren:
 						return
 					}
 
-					result := measureFoldedDirectory(ctx, fullPath, limiter, dirsScanned)
+					result := measureFoldedDirectory(ctx, fullPath, limiter)
 					if ctx.Err() != nil {
 						return
 					}
@@ -508,7 +525,7 @@ scanChildren:
 					subtreeFilesScanned.Add(result.TotalFiles)
 					atomic.AddInt64(filesScanned, result.TotalFiles)
 					atomic.AddInt64(bytesScanned, result.TotalSize)
-					atomic.AddInt64(dirsScanned, 1)
+					atomic.AddInt64(dirsScanned, 1+result.foldedChildDirs)
 
 					trySend(ctx, entryChan, dirEntry{
 						Name:       child.Name(),

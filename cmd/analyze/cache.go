@@ -44,7 +44,7 @@ import (
 // v15: filtered overview measurements and full directory totals stay separate.
 // v16: folded measurements record the file count as well as the size.
 // v17: full Home scans use directory results instead of size-only overview snapshots.
-const cacheSchemaVersion = 17
+const cacheSchemaVersion = 18
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`

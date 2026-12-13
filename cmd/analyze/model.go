@@ -87,12 +87,13 @@ type fileEntry struct {
 }
 
 type scanResult struct {
-	directory  directoryVersion
-	State      scanState
-	Entries    []dirEntry
-	LargeFiles []fileEntry
-	TotalSize  int64
-	TotalFiles int64
+	foldedChildDirs int64 // Nested directories measured within a folded child.
+	directory       directoryVersion
+	State           scanState
+	Entries         []dirEntry
+	LargeFiles      []fileEntry
+	TotalSize       int64
+	TotalFiles      int64
 	// Record direct children before skipping or shortening the listing. Their
 	// presence activates the overview's ignore rules for the entire subtree.
 	hasOverviewIgnoredChild bool
