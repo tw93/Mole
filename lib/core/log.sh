@@ -51,20 +51,38 @@ log_operation() {
     [[ "${MO_NO_OPLOG:-}" == "1" || "${DRY_RUN:-false}" == "true" ]] && return 0
     local command="$1" action="$2" path="$3" detail="${4:-}"
     [[ -n "$path" ]] || return 0
-    mkdir -p "$MOLE_STATE_DIR" 2> /dev/null || return 0
-    if [[ -f "$OPERATIONS_LOG_FILE" ]]; then
-        local size
-        size=$(stat -c %s -- "$OPERATIONS_LOG_FILE" 2> /dev/null || echo 0)
-        if [[ "$size" =~ ^[0-9]+$ ]] && ((size > OPLOG_MAX_SIZE)); then
-            mv -f "$OPERATIONS_LOG_FILE" "$OPERATIONS_LOG_FILE.1" 2> /dev/null || true
-        fi
-    fi
     path=$(mole_escape_log_value "$path")
     detail=$(mole_escape_log_value "$detail")
     detail="${detail//\(/[}"
     detail="${detail//\)/]}"
     local line="[$(mole_timestamp)] [$command run=$_MOLE_OPLOG_RUN_ID] $action $path (${detail:--})"
-    printf '%s\n' "$line" >> "$OPERATIONS_LOG_FILE" 2> /dev/null || true
+
+    local log="$OPERATIONS_LOG_FILE" size mode links
+    [[ ! -L "$log" && ! -L "$log.1" ]] || return 0
+    if [[ -e "$log" ]]; then
+        [[ -f "$log" && -w "$log" ]] || return 0
+        # Reuse the rotation check. Never change permissions on a shared inode
+        # or give the owner permissions the file did not already have.
+        IFS=' ' read -r size mode links < <(stat -c '%s %a %h' -- "$log" 2> /dev/null) || return 0
+        [[ "$size" =~ ^[0-9]+$ && "$links" == 1 ]] || return 0
+        if [[ "$mode" != *00 ]]; then
+            chmod go-rwx -- "$log" 2> /dev/null || return 0
+        fi
+        if ((size > OPLOG_MAX_SIZE)); then
+            [[ ! -e "$log.1" || ( -f "$log.1" && -w "$log.1" ) ]] || return 0
+            mv -fT -- "$log" "$log.1" 2> /dev/null || return 0
+        fi
+    fi
+    [[ ! -L "$log" ]] || return 0
+    if [[ -f "$log" ]]; then
+        printf '%s\n' "$line" 2> /dev/null >> "$log" || true
+    elif [[ ! -e "$log" ]]; then
+        # Scope the private umask to creation without forking on each append.
+        (
+            umask 077
+            mkdir -p -- "$MOLE_STATE_DIR" && printf '%s\n' "$line" >> "$log"
+        ) 2> /dev/null || true
+    fi
 }
 
 log_error() { echo -e "${YELLOW}${ICON_ERROR}${NC} $1" >&2; }

@@ -122,6 +122,64 @@ func TestAnalyzeAuditRecordsTrashedPathWithItsSize(t *testing.T) {
 	}
 }
 
+func TestAnalyzeAuditKeepsLogsPrivate(t *testing.T) {
+	op, del := enableAnalyzeLogs(t)
+	audit := newDeleteAudit(nil)
+	for _, name := range []string{"new", "existing"} {
+		audit.record(name, nil)
+		if audit.writeError != nil {
+			t.Fatal(audit.writeError)
+		}
+		for _, path := range []string{op, del} {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != 0o600 {
+				t.Errorf("%s %s: mode %o, want 600", name, path, got)
+			}
+			if name == "new" {
+				if err := os.Chmod(path, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
+func TestAnalyzeAuditRefusesSymlinks(t *testing.T) {
+	op, del := enableAnalyzeLogs(t)
+	if err := os.MkdirAll(filepath.Dir(op), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "other")
+	for _, path := range []string{op, del} {
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	audit := newDeleteAudit(nil)
+	audit.record("example", nil)
+	if _, err := os.Stat(target); !os.IsNotExist(err) || audit.warning() == "" {
+		t.Fatalf("target stat = %v, warning = %q", err, audit.warning())
+	}
+}
+
+func TestAnalyzeAuditLeavesSharedFilesAlone(t *testing.T) {
+	dir := t.TempDir()
+	other := filepath.Join(dir, "other")
+	log := filepath.Join(dir, "operations.log")
+	if err := os.WriteFile(other, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(other, log); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendLogLines(log, "example"); err == nil {
+		t.Fatal("expected shared file to be refused")
+	}
+}
+
 func TestAnalyzeAuditHonorsMoNoOplog(t *testing.T) {
 	opLog, delLog := enableAnalyzeLogs(t)
 	t.Setenv("MO_NO_OPLOG", "1")

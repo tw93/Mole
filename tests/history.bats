@@ -13,6 +13,70 @@ log_file() { echo "$HOME/.local/state/mole/operations.log"; }
     grep -qE 'REMOVED .*/b \(1\.2MB \[est\]\)$' "$(log_file)"
 }
 
+@test "operations log stays private across appends and rotation without changing umask" {
+    log=$(log_file)
+    mole_run core 'umask 0022; log_operation clean REMOVED first; umask'
+    [ "$status" -eq 0 ]
+    [ "$output" = 0022 ]
+    [ "$(stat -c %a "$log")" = 600 ]
+    chmod 644 "$log"
+    mole_run core 'log_operation clean REMOVED second'
+    [ "$status" -eq 0 ]
+    [ "$(stat -c %a "$log")" = 600 ]
+    grep -q 'REMOVED second' "$log"
+
+    truncate -s 5242881 "$log"
+    chmod 644 "$log"
+    mole_run core 'umask 0022; log_operation clean REMOVED third'
+    [ "$status" -eq 0 ]
+    [ "$(stat -c %a "$log.1")" = 600 ]
+    [ "$(stat -c %a "$log")" = 600 ]
+    grep -q 'REMOVED third' "$log"
+}
+
+@test "operations log skips a symlink at the active path" {
+    log=$(log_file)
+    mkdir -p "$(dirname "$log")"
+    ln -s "$HOME/other" "$log"
+    mole_run core 'log_operation clean REMOVED first'
+    [ "$status" -eq 0 ]
+    [ ! -e "$HOME/other" ]
+}
+
+@test "operations log refuses a symlink at the rotation destination" {
+    log=$(log_file)
+    mkdir -p "$(dirname "$log")"
+    truncate -s 5242881 "$log"
+    ln -s "$HOME/other" "$log.1"
+    mole_run core 'log_operation clean REMOVED second'
+    [ "$status" -eq 0 ]
+    [ -L "$log.1" ]
+    [ "$(stat -c %s "$log")" -eq 5242881 ]
+}
+
+@test "operations log does not chmod or append to a shared file" {
+    log=$(log_file)
+    mkdir -p "$(dirname "$log")"
+    touch "$HOME/other"
+    chmod 644 "$HOME/other"
+    ln "$HOME/other" "$log"
+    mole_run core 'log_operation clean REMOVED first'
+    [ "$status" -eq 0 ]
+    [ ! -s "$HOME/other" ]
+    [ "$(stat -c %a "$HOME/other")" = 644 ]
+}
+
+@test "operations log leaves a read-only log in place even at rotation" {
+    log=$(log_file)
+    mkdir -p "$(dirname "$log")"
+    truncate -s 5242881 "$log"
+    chmod 400 "$log"
+    mole_run core 'log_operation clean REMOVED second'
+    [ "$status" -eq 0 ]
+    [ "$(stat -c %a "$log")" = 400 ]
+    [ ! -e "$log.1" ]
+}
+
 @test "history groups rows by run, newest first, and reads old rows without run ids" {
     mkdir -p "$(dirname "$(log_file)")"
     cat > "$(log_file)" << 'LOG'

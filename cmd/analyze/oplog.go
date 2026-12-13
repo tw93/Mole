@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // deleteAudit writes one analyze delete batch into the logs the shell side
@@ -118,20 +120,33 @@ func logSizeText(bytes int64) string {
 	}
 }
 
-func appendLogLines(path string, lines ...string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+func appendLogLines(path string, lines ...string) (err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	flags := os.O_WRONLY | os.O_APPEND | os.O_CREATE | unix.O_NOFOLLOW | unix.O_NONBLOCK
+	file, err := os.OpenFile(path, flags, 0o600)
 	if err != nil {
 		return err
 	}
-	_, writeErr := file.WriteString(strings.Join(lines, "\n") + "\n")
-	closeErr := file.Close()
-	if writeErr != nil {
-		return writeErr
+	defer func() { err = errors.Join(err, file.Close()) }()
+
+	// Check the open file before tightening older logs. Never chmod a device
+	// or a file shared with another name.
+	var st unix.Stat_t
+	if err := unix.Fstat(int(file.Fd()), &st); err != nil {
+		return err
 	}
-	return closeErr
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 {
+		return errors.New("expected an unshared regular log file")
+	}
+	if st.Mode&0o077 != 0 {
+		if err := file.Chmod(os.FileMode(st.Mode & 0o700)); err != nil {
+			return err
+		}
+	}
+	_, err = file.WriteString(strings.Join(lines, "\n") + "\n")
+	return err
 }
 
 func (a *deleteAudit) noteError(err error) {
