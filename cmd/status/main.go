@@ -297,7 +297,10 @@ func (m model) renderView() string {
 	}
 	if m.height > 0 && lipgloss.Height(output) > m.height {
 		output = renderTerminalTooSmall(termWidth, m.height)
-	} else if m.bodyCache != nil {
+	}
+	// The reduced body is reusable even when the frame shows the size hint.
+	// The fast path still checks the assembled frame's height for each tick.
+	if m.bodyCache != nil {
 		m.bodyCache.valid = true
 		m.bodyCache.rev = m.metricsRev
 		m.bodyCache.width = termWidth
