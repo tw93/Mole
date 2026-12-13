@@ -433,11 +433,11 @@ func scanLiveTarget(ctx context.Context, target liveScanTarget, largeFileChan ch
 	}
 
 	if target.kind == liveScanTargetFoldedDirectory {
-		size, containsDeduped, err := calculateDirSizeFastWithDedup(ctx, target.path, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
+		result := scanFoldedDir(ctx, target.path, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
 		if ctx.Err() != nil {
 			return scanResult{}, ctx.Err()
 		}
-		return scanResult{TotalSize: size, State: measurementState(size, err), transientFailure: isTransientFailure(err), containsDedupedHardlink: containsDeduped}, nil
+		return result, nil
 	}
 
 	result := scanSubdir(ctx, target.path, largeFileChan, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)

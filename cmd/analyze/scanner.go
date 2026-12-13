@@ -350,8 +350,7 @@ func scanPathConcurrentWithLimit(ctx context.Context, root string, entryLimit in
 				}
 				var result scanResult
 				if shouldFoldDirWithPath(name, fullPath) {
-					size, containsDeduped, err := calculateDirSizeFastWithDedup(ctx, fullPath, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
-					result = scanResult{TotalSize: size, State: measurementState(size, err), transientFailure: isTransientFailure(err), containsDedupedHardlink: containsDeduped}
+					result = scanFoldedDir(ctx, fullPath, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
 				} else {
 					result = scanSubdir(ctx, fullPath, largeFileChan, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
 				}
@@ -513,19 +512,26 @@ func calculateDirSizeFast(ctx context.Context, root string, limiter *scanLimiter
 	return walkDirSize(ctx, root, "", limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
 }
 
-func calculateDirSizeFastWithDedup(ctx context.Context, root string, limiter *scanLimiter, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value) (int64, bool, error) {
-	return walkDirSizeWithDedup(ctx, root, "", limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
+func scanFoldedDir(ctx context.Context, root string, limiter *scanLimiter, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value) scanResult {
+	size, files, deduped, err := walkDirSizeWithDedup(ctx, root, "", limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
+	return scanResult{
+		TotalSize:               size,
+		TotalFiles:              files,
+		State:                   measurementState(size, err),
+		transientFailure:        isTransientFailure(err),
+		containsDedupedHardlink: deduped,
+	}
 }
 
 // walkDirSize is calculateDirSizeFast with one immediate child of root left
 // out, which keeps the overview's Home row from counting AppData twice.
 func walkDirSize(ctx context.Context, root, excludePath string, limiter *scanLimiter, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value) (int64, error) {
-	size, _, err := walkDirSizeWithDedup(ctx, root, excludePath, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
+	size, _, _, err := walkDirSizeWithDedup(ctx, root, excludePath, limiter, filesScanned, dirsScanned, bytesScanned, currentPath)
 	return size, err
 }
 
-func walkDirSizeWithDedup(ctx context.Context, root, excludePath string, limiter *scanLimiter, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value) (int64, bool, error) {
-	var total atomic.Int64
+func walkDirSizeWithDedup(ctx context.Context, root, excludePath string, limiter *scanLimiter, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value) (int64, int64, bool, error) {
+	var total, totalFiles atomic.Int64
 	var containsDedupedHardlink atomic.Bool
 	var wg sync.WaitGroup
 	var failures scanFailures
@@ -608,6 +614,8 @@ func walkDirSizeWithDedup(ctx context.Context, root, excludePath string, limiter
 			atomic.AddInt64(bytesScanned, localBytes)
 		}
 		if localFiles > 0 {
+			// Sibling walks share the progress counter, but each returns only its own files.
+			totalFiles.Add(localFiles)
 			atomic.AddInt64(filesScanned, localFiles)
 		}
 	}
@@ -616,7 +624,7 @@ func walkDirSizeWithDedup(ctx context.Context, root, excludePath string, limiter
 	wg.Wait()
 
 	failures.record(ctx.Err())
-	return total.Load(), containsDedupedHardlink.Load(), failures.err()
+	return total.Load(), totalFiles.Load(), containsDedupedHardlink.Load(), failures.err()
 }
 
 var (
