@@ -63,9 +63,10 @@ func operationsLogPath() (string, bool) {
 	return filepath.Join(dir, "operations.log"), true
 }
 
-func deletionsLogPath() (string, bool) {
+func deletionsLogPath() (path string, rotate bool) {
 	if custom := os.Getenv("MOLE_DELETE_LOG"); custom != "" {
-		return custom, true
+		// A custom path grants no ownership of the file next to it.
+		return custom, false
 	}
 	dir, ok := moleLogDir()
 	if !ok {
@@ -120,7 +121,45 @@ func logSizeText(bytes int64) string {
 	}
 }
 
-func appendLogLines(path string, lines ...string) (err error) {
+// Match OPLOG_MAX_SIZE in lib/core/log.sh. History reads operations.log,
+// whose rotation belongs to the shell. Only Analyze writes deletions.log.
+const deletionLogMaxSize = 5 << 20
+
+func rotateDeletionLog(file *os.File, opened *unix.Stat_t) error {
+	// Only oversized logs need a lock. A second Analyze may have opened
+	// the same inode before the first moved it to .1.
+	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return err
+	}
+	path := file.Name()
+	var current unix.Stat_t
+	if err := unix.Lstat(path, &current); err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return nil // Already rotated. Reopen the active path.
+		}
+		return err
+	}
+	if current.Dev != opened.Dev || current.Ino != opened.Ino {
+		return nil
+	}
+
+	if current.Nlink != 1 || current.Uid != uint32(os.Geteuid()) {
+		return errors.New("expected an unshared deletion log owned by the current user")
+	}
+
+	backup := path + ".1"
+	var old unix.Stat_t
+	if err := unix.Lstat(backup, &old); err == nil {
+		if old.Mode&unix.S_IFMT != unix.S_IFREG || old.Nlink != 1 || old.Uid != current.Uid || old.Mode&0o200 == 0 {
+			return errors.New("expected a writable, unshared deletion log backup")
+		}
+	} else if !errors.Is(err, unix.ENOENT) {
+		return err
+	}
+	return os.Rename(path, backup)
+}
+
+func appendLogLines(path string, rotate bool, lines ...string) (err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -145,8 +184,19 @@ func appendLogLines(path string, lines ...string) (err error) {
 			return err
 		}
 	}
-	_, err = file.WriteString(strings.Join(lines, "\n") + "\n")
-	return err
+	if rotate && st.Size > deletionLogMaxSize {
+		err = rotateDeletionLog(file, &st)
+		if err == nil {
+			return appendLogLines(path, false, lines...)
+		}
+		// Keep the row on the open descriptor even if rotation failed.
+		// A busy lock just means another writer can handle rotation.
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			err = nil
+		}
+	}
+	_, writeErr := file.WriteString(strings.Join(lines, "\n") + "\n")
+	return errors.Join(err, writeErr)
 }
 
 func (a *deleteAudit) noteError(err error) {
@@ -167,7 +217,7 @@ func (a *deleteAudit) appendOperation(lines ...string) {
 	if !ok {
 		return
 	}
-	a.noteError(appendLogLines(path, lines...))
+	a.noteError(appendLogLines(path, false, lines...))
 }
 
 func (a *deleteAudit) begin() {
@@ -221,7 +271,7 @@ func (a *deleteAudit) record(path string, err error) {
 	}
 	a.appendOperation(line)
 
-	if logPath, ok := deletionsLogPath(); ok {
+	if logPath, rotate := deletionsLogPath(); logPath != "" {
 		sizeKB := (max(size, 0) + 1023) / 1024
 		row := strings.Join([]string{
 			time.Now().Format("2006-01-02T15:04:05-0700"),
@@ -230,7 +280,7 @@ func (a *deleteAudit) record(path string, err error) {
 			status,
 			escapeLogValue(path),
 		}, "\t")
-		a.noteError(appendLogLines(logPath, row))
+		a.noteError(appendLogLines(logPath, rotate, row))
 	}
 }
 
