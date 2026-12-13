@@ -3655,6 +3655,8 @@ clean_project_artifacts() {
         fi
         register_temp_file "$activity_temp"
         _activity_tmpfiles+=("$activity_temp")
+        # Scratch creation can finish after the owner receives cancellation.
+        [[ $_activity_interrupt_status -ge 128 ]] && break
         (
             _PURGE_ACTIVITY_STATE="uncertain"
             _PURGE_ACTIVITY_MTIME=""
