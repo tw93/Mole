@@ -280,8 +280,6 @@ func evictOverviewSnapshotsLocked() {
 // change the inode that writers lock. Hold it only for the read/edit/write
 // transaction; directory scans never run while it is held.
 func updateOverviewSnapshots(update func() bool) error {
-	overviewSnapshotMu.Lock()
-	defer overviewSnapshotMu.Unlock()
 	storePath, err := getOverviewSizeStorePath()
 	if err != nil {
 		return err
@@ -294,6 +292,10 @@ func updateOverviewSnapshots(update func() bool) error {
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
 		return err
 	}
+	// Wait for other processes without blocking reads of the last complete
+	// snapshot. The in-process mutex still protects all edits and publication.
+	overviewSnapshotMu.Lock()
+	defer overviewSnapshotMu.Unlock()
 	if err := refreshOverviewSnapshotCacheLocked(storePath); err != nil {
 		return err
 	}
