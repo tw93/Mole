@@ -358,6 +358,10 @@ func parseArgs(args []string, stdout, stderr io.Writer) (int, bool) {
 	flag.CommandLine.Usage = func() {}
 
 	err := flag.CommandLine.Parse(args)
+	// Parse stops at the first non-flag, leaving any later options unread.
+	if err == nil && flag.NArg() > 0 {
+		err = fmt.Errorf("unexpected argument: %s", flag.Arg(0))
+	}
 	switch {
 	case errors.Is(err, flag.ErrHelp):
 		_, _ = fmt.Fprint(stdout, usageText)
