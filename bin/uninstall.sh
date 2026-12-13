@@ -669,8 +669,27 @@ uninstall_symlink_target_is_listed() {
     return 1
 }
 
+# Inventory rows are `|`-delimited lines read back with `IFS='|' read`, so a
+# path holding `|` or a newline cannot round-trip: its pieces land in other
+# fields, and a truncated prefix can name a real folder (`Group|One/Real.app`
+# was listed as an app at `Group`, a directory that is not one). Such a path is
+# not listed, which is what already happened to a bundle whose own file name
+# held the character. The discovery walk prints one path per line, so a path
+# with a newline reaches this check already cut in two; the `.app` suffix is
+# what rejects the front piece (`Group`), and the newline test covers a path
+# that arrives whole.
+uninstall_app_path_is_listable() {
+    local app_path="$1"
+    [[ "$app_path" == /*.[aA][pP][pP] && "$app_path" != *'|'* && "$app_path" != *$'\n'* ]]
+}
+
 uninstall_should_skip_app_path() {
     local app_path="$1"
+
+    if ! uninstall_app_path_is_listable "$app_path"; then
+        debug_log "Uninstall inventory skips a path its row format cannot carry: $(printf '%q' "$app_path")"
+        return 0
+    fi
 
     [[ -e "$app_path" ]] || return 0
 
@@ -939,6 +958,7 @@ uninstall_app_inventory_fingerprint() {
     {
         while IFS= read -r pkg_app_path; do
             [[ -n "$pkg_app_path" && -d "$pkg_app_path" ]] || continue
+            uninstall_app_path_is_listable "$pkg_app_path" || continue
             app_mtime=$(get_file_mtime "$pkg_app_path")
             info_mtime=$(get_file_mtime "$pkg_app_path/Contents/Info.plist")
             printf '%s|%s|%s\n' "$pkg_app_path" "${app_mtime:-0}" "${info_mtime:-0}"
@@ -1041,6 +1061,7 @@ _scan_discover_apps() {
     local pkg_app_path
     while IFS= read -r pkg_app_path; do
         [[ -n "$pkg_app_path" ]] || continue
+        uninstall_app_path_is_listable "$pkg_app_path" || continue
 
         local app_mtime
         app_mtime=$(get_file_mtime "$pkg_app_path")

@@ -2592,6 +2592,199 @@ assert row["source"] == "App", row
 }
 
 
+@test "uninstall inventory leaves out paths its row format cannot carry, cold and warm" {
+    local apps_root="$HOME/Applications"
+    local elsewhere="$HOME/Elsewhere"
+    local app n=0
+    # A real folder named like the prefix a pipe truncates the path to, so the
+    # broken row would pass a plain existence check.
+    mkdir -p "$apps_root/Group" "$elsewhere/Pkg"
+    for app in \
+        "$apps_root/Plain.app" \
+        "$apps_root/Foo.app" \
+        "$apps_root/Foo.app|X.app" \
+        "$apps_root/Group|One/Real.app" \
+        "$apps_root/Pipe|Probe.app" \
+        "$apps_root/New"$'\n'"Line.app" \
+        "$elsewhere/Pkg|Odd.app"; do
+        n=$((n + 1))
+        mkdir -p "$app/Contents"
+        cat > "$app/Contents/Info.plist" << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.mole.pipepath$n</string>
+<key>CFBundleName</key><string>Fixture$n</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+    done
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APPS_ROOT="$apps_root" ELSEWHERE="$elsewhere" \
+        MOLE_TEST_NO_AUTH=1 MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+        MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+defaults() { return 1; }
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+
+uninstall_print_app_search_dirs() { printf '%s\n' "$APPS_ROOT"; }
+pkg_receipt_nonstandard_app_paths() { printf '%s\n' "$ELSEWHERE/Pkg|Odd.app"; }
+start_uninstall_metadata_refresh() { :; }
+is_homebrew_available() { return 1; }
+
+# What the app menu would offer: one listed path per row, relative to HOME.
+menu_paths() {
+    local apps_file row row_path
+    apps_file=$(scan_applications)
+    load_applications "$apps_file"
+    for row in "${apps_data[@]}"; do
+        IFS='|' read -r _ row_path _ <<< "$row"
+        printf '%s\n' "${row_path#"$HOME"/}"
+    done | LC_ALL=C sort
+}
+
+# The guard as it was before this fix: every path passes.
+guard_body=$(declare -f uninstall_app_path_is_listable)
+uninstall_app_path_is_listable() { return 0; }
+before=$(menu_paths)
+eval "$guard_body"
+rm -rf "$HOME/.cache/mole"
+
+cold=$(menu_paths)
+warm=$(menu_paths)
+expected=$'Applications/Foo.app\nApplications/Plain.app'
+
+printf 'BEFORE:\n%s\nCOLD:\n%s\nWARM:\n%s\n' "$before" "$cold" "$warm"
+
+# Before: the pipe in a parent folder lists the real folder `Group` as an app,
+# and the pkg-receipt path lists the real folder `Pkg`.
+printf '%s\n' "$before" | grep -Fxq 'Applications/Group' || { echo "fixture no longer reproduces the Group row" >&2; exit 1; }
+printf '%s\n' "$before" | grep -Fxq 'Elsewhere/Pkg' || { echo "fixture no longer reproduces the Pkg row" >&2; exit 1; }
+
+# After: only the two real apps are offered, cold and warm, in the same order.
+[[ "$cold" == "$expected" ]] || { echo "cold menu rows wrong" >&2; exit 1; }
+[[ "$warm" == "$expected" ]] || { echo "warm menu rows wrong" >&2; exit 1; }
+
+# By name: a pipe path's pieces name nothing, and the same-name app stays exact.
+# The menu helper ran in a subshell, so load the rows into this shell first.
+load_applications "$(scan_applications)"
+for name in "One/Real" "Group" "Pkg" "Odd" "Probe" "Line"; do
+    selected_apps=()
+    match_apps_by_name "$name" > /dev/null 2>&1 || true
+    [[ ${#selected_apps[@]} -eq 0 ]] || { echo "name '$name' selected ${selected_apps[*]}" >&2; exit 1; }
+done
+selected_apps=()
+match_apps_by_name "Foo" > /dev/null 2>&1 || true
+[[ ${#selected_apps[@]} -eq 1 ]] || { echo "Foo selected ${#selected_apps[@]} apps" >&2; exit 1; }
+IFS='|' read -r _ selected_path _ <<< "${selected_apps[0]}"
+[[ "$selected_path" == "$APPS_ROOT/Foo.app" ]] || { echo "Foo selected $selected_path" >&2; exit 1; }
+
+# The folders the pipes truncate to are untouched.
+[[ -d "$APPS_ROOT/Group" && -d "$ELSEWHERE/Pkg" ]] || exit 1
+
+# The guard itself, including a path that reaches it whole with a newline.
+must_list() { uninstall_app_path_is_listable "$1" || { echo "guard refused '$1'" >&2; exit 1; }; }
+must_skip() { if uninstall_app_path_is_listable "$1"; then echo "guard accepted '$1'" >&2; exit 1; fi; }
+must_list "/Applications/Plain.app"
+must_list "/Applications/Plain.APP"
+must_list $'/Applications/Caf\303\251\tTab.app'
+must_skip "/Applications/Pipe|Probe.app"
+must_skip $'/Applications/New\nLine.app'
+must_skip "/Applications/Group"
+must_skip "Plain.app"
+EOF
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+}
+
+@test "uninstall inventory ignores the folder a newline truncates to when per-path stat runs" {
+    local apps_root="$HOME/Applications" n=0
+    mkdir -p "$apps_root/Group" "$apps_root/Group"$'\n'"/Real.app/Contents" "$apps_root/Plain.app/Contents" "$HOME/bin"
+    local plist
+    for plist in "$apps_root/Group"$'\n'"/Real.app/Contents/Info.plist" "$apps_root/Plain.app/Contents/Info.plist"; do
+        n=$((n + 1))
+        cat > "$plist" << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.mole.nl$n</string>
+<key>CFBundleName</key><string>Fixture$n</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+    done
+    # Fail the batched "%m%t%N" call so the walk takes its per-path fallback, which
+    # prints a newline path as two lines and has no .app filter of its own.
+    cat > "$HOME/bin/stat" << 'SH'
+#!/bin/bash
+for a in "$@"; do [[ "$a" == "%m%t%N" ]] && exit 1; done
+exec /usr/bin/stat "$@"
+SH
+    chmod +x "$HOME/bin/stat"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+        MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+STAT_BSD="$HOME/bin/stat"
+uninstall_print_app_search_dirs() { printf '%s\n' "$HOME/Applications"; }
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
+is_homebrew_available() { return 1; }
+load_applications "$(scan_applications)"
+for row in "${apps_data[@]}"; do
+    IFS='|' read -r _ row_path _ <<< "$row"
+    printf '%s\n' "${row_path#"$HOME"/}"
+done | LC_ALL=C sort
+EOF
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [ "$output" = "Applications/Plain.app" ] || { printf '%s\n' "$output"; return 1; }
+}
+
+@test "uninstall --list JSON leaves out paths its row format cannot carry and keeps their neighbours" {
+    command -v python3 > /dev/null || skip "python3 required for strict JSON decoding"
+    local apps_root="$HOME/Applications"
+    local app n=0
+    mkdir -p "$apps_root/Group"
+    for app in \
+        "$apps_root/Plain.app" \
+        "$apps_root/Group|One/Real.app" \
+        "$apps_root/Pipe|Probe.app"; do
+        n=$((n + 1))
+        mkdir -p "$app/Contents"
+        cat > "$app/Contents/Info.plist" << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.mole.pipelist$n</string>
+<key>CFBundleName</key><string>Fixture$n</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+    done
+
+    local pass
+    for pass in cold warm; do
+        run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+            MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+            MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 /bin/bash --noprofile --norc << 'INNER'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+uninstall_print_app_search_dirs() { printf '%s\n' "$HOME/Applications"; }
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
+is_homebrew_available() { return 1; }
+main --list
+INNER
+        [ "$status" -eq 0 ] || { printf '%s %s\n' "$pass" "$output"; return 1; }
+        printf '%s\n' "$output" | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)
+paths = [r["path"] for r in rows]
+assert paths == [sys.argv[1] + "/Plain.app"], paths
+' "$apps_root" || { printf '%s pass: %s\n' "$pass" "$output"; return 1; }
+    done
+}
+
 @test "uninstall --list with empty scan returns empty JSON array" {
     local apps_cache
     apps_cache="$(mktemp "${BATS_TEST_TMPDIR:-$BATS_RUN_TMPDIR:-$HOME}/tmp-list-empty.XXXXXX")"
