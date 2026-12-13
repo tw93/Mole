@@ -2,6 +2,10 @@
 
 This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid Windows app or the macOS CLI. Read [AGENTS.md](../AGENTS.md) and the area rules in `.claude/rules/` for current policy and [development pitfalls](development-pitfalls.md) for reusable lessons. Git history retains individual edits; this file records completed batches and their delivery boundaries. Recheck live state before resuming work.
 
+## 2026-12-13 Folded directory counts
+
+`9f650748` (CLI-SYNC-39, I-36) counts files during the folded size walk. The JSON regression reported two files and four bytes before the fix and four files and four bytes afterwards. The Go suite and targeted race tests passed on macOS. Windows amd64 vet, build and Analyze test compilation passed. Native Windows execution, including the NTFS hard link assertions, and release verification remain open.
+
 ## 2026-12-05: Pre-release audit, desktop-app safety sync and uninstall cache fingerprint
 
 Commits on `windows`: `d8d5638f` (PR #2243, CLI-SYNC-36 pre-release audit hardening and cross-CLI parity), `881433ff` (PR #2248, CLI-SYNC-37 uv hardlink safety, fixed-drive and structural markers for moved Cargo/rustup homes, Zed/Trae TypeScript guards), `f0a00707` (PR #2250, CLI-SYNC-38 / I-34 `app_scan_cache_v8.json` registry-subkey fingerprint) and `ebb2351f` (I-34 incident record).
