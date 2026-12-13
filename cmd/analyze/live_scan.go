@@ -343,7 +343,7 @@ func runLiveScan(
 			if result.hasSharedFiles {
 				hasSharedFiles.Store(true)
 			}
-			atomic.AddInt64(dirsScanned, 1)
+			atomic.AddInt64(dirsScanned, 1+result.foldedChildDirs)
 			if result.TotalFiles > 0 {
 				atomic.AddInt64(filesScanned, result.TotalFiles)
 			}
@@ -472,7 +472,7 @@ func scanLiveTarget(ctx context.Context, target liveScanTarget, largeFileChan ch
 
 	switch target.kind {
 	case liveScanTargetFoldedDirectory:
-		result := measureFoldedDirectory(ctx, target.path, limiter, dirsScanned)
+		result := measureFoldedDirectory(ctx, target.path, limiter)
 		if ctx.Err() != nil {
 			return scanResult{}, ctx.Err()
 		}
