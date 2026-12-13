@@ -88,6 +88,9 @@ func TestParseArgsRejectsBadInvocations(t *testing.T) {
 		want string
 	}{
 		{"unknown flag", []string{"--bogus"}, "not defined"},
+		{"stray word", []string{"json"}, "unexpected argument: json"},
+		{"flag after a stray word", []string{"x", "--bogus"}, "unexpected argument: x"},
+		{"unnamed interval", []string{"--watch", "2s"}, "unexpected argument: 2s"},
 		{"negative threshold", []string{"--proc-cpu-threshold=-1"}, "--proc-cpu-threshold"},
 		{"zero window", []string{"--proc-cpu-window=0s"}, "--proc-cpu-window"},
 	}
