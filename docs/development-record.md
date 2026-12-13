@@ -4,7 +4,7 @@ This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid
 
 ## 2026-12-13 Folded directory counts
 
-`9f650748` (CLI-SYNC-39, I-36) counts files during the folded size walk. The JSON regression reported two files and four bytes before the fix and four files and four bytes afterwards. The Go suite and targeted race tests passed on macOS. Windows amd64 vet, build and Analyze test compilation passed. Native Windows execution, including the NTFS hard link assertions, and release verification remain open.
+`41a0376c` (CLI-SYNC-39, I-36) counts files during the folded size walk. The JSON regression reported two files and four bytes before the fix and four files and four bytes afterwards. The Go suite and targeted race tests passed on macOS. Windows amd64 vet, build and Analyze test compilation passed. Native Windows execution, including the NTFS hard link assertions, and release verification remain open.
 
 ## 2026-12-05: Pre-release audit, desktop-app safety sync and uninstall cache fingerprint
 
