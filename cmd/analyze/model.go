@@ -188,6 +188,7 @@ type model struct {
 	isOverview          bool
 	deleteConfirm       bool
 	deleteTarget        *dirEntry
+	deletePaths         []string // Exact rows shown for confirmation, in listing order.
 	deleting            bool
 	deleteCount         *int64
 	cache               map[string]historyEntry

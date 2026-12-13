@@ -216,7 +216,9 @@ func (m model) View() string {
 				colorGray, len(m.entries), colorReset)
 		}
 		if len(m.entries) == 0 {
-			if !m.inOverviewMode() && m.entryFilter != "" {
+			if m.scanState == scanUnavailable && !m.inOverviewMode() {
+				fmt.Fprintf(&b, "  %s\n", m.status)
+			} else if !m.inOverviewMode() && m.entryFilter != "" {
 				fmt.Fprintf(&b, "  No matches for %q\n", m.entryFilter)
 			} else {
 				fmt.Fprintln(&b, "  Empty directory")
