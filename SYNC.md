@@ -215,3 +215,5 @@ Mole CLI (Linux) and Mole CLI (macOS) use each interface's previous counter and 
 ## 2026-12-12 Analyze overview snapshots
 
 Mole CLI (Linux) implements the cross-process cache contract from Mole CLI (macOS) [#2398](https://github.com/tw93/Mole/pull/2398) in `cmd/analyze/cache.go`. `TestOverviewSnapshotAcrossProcesses` verifies that a warm reader, a writer and an invalidation all preserve another process's refresh and removal. Mole CLI (Windows) has no shared overview JSON store.
+
+Mole CLI (Linux) also follows Mole CLI (macOS) [#2406](https://github.com/tw93/Mole/pull/2406) in taking the file lock before the in-process mutex. `TestOverviewReadWhileWriterWaitsForFileLock` checks that a reader gets the last complete snapshot while the writer waits and the new value after it finishes.
