@@ -987,6 +987,56 @@ EOF_SIGNAL_WRITE
     [[ "$output" != *SIZE_PHASE_REACHED* && "$output" != *LATER_PROBE_REACHED* && "$output" != *UNEXPECTED_REMOVE* ]] || return 1
 }
 
+@test "activity batch does not launch a refill after TERM during result setup" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF_REFILL'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+fixture=$(mktemp -d "$HOME/activity-refill.XXXXXX")
+for name in a-slow b-fast c-refill; do
+    mkdir -p "$fixture/$name/node_modules"
+    touch "$fixture/$name/package.json"
+done
+PURGE_SEARCH_PATHS=("$fixture")
+scan_purge_targets() {
+    printf '%s\n' "$fixture/"{a-slow,b-fast,c-refill}/node_modules > "$2"
+}
+is_protected_purge_artifact() { PURGE_PROTECTION_UNVERIFIED=false; return 1; }
+get_optimal_parallel_jobs() { echo 2; }
+get_dir_size_kb() { printf 'UNEXPECTED_SIZE\n' >&2; echo 1; }
+safe_remove() { printf 'UNEXPECTED_REMOVE\n' >&2; }
+register_temp_file() {
+    [[ -n "${activity_temp:-}" && "$activity_temp" == "$1" ]] || return 0
+    printf '%s\n' "$1" >> "$fixture/result-files"
+    if [[ "$item" == */c-refill/node_modules ]]; then
+        printf 'REFILL_BOUNDARY\n'
+        kill -TERM "$$"
+    fi
+}
+is_recently_modified() {
+    [[ "$1" != */c-refill/node_modules ]] || printf 'UNEXPECTED_REFILL\n' >&2
+    [[ "$1" != */a-slow/node_modules ]] || sleep 0.2
+    _PURGE_ACTIVITY_STATE=old
+    return 1
+}
+trap 'printf "UNEXPECTED_CALLER_TERM\\n"' TERM
+saved_trap=$(trap -p TERM)
+capture_exit() {
+    local status=$?
+    printf 'status=%s outcome=%s\n' "$status" "$PURGE_RUN_OUTCOME"
+    [[ "$(trap -p TERM)" != "$saved_trap" ]] || printf 'TRAP_RESTORED\n'
+    while IFS= read -r result; do
+        [[ ! -e "$result" ]] || printf 'UNEXPECTED_RESULT_FILE\n'
+    done < "$fixture/result-files"
+}
+trap capture_exit EXIT
+clean_project_artifacts </dev/null
+printf 'UNEXPECTED_RETURN\n'
+EOF_REFILL
+    [ "$status" -eq 143 ] || { echo "$output"; return 1; }
+    [[ "$output" == *REFILL_BOUNDARY* && "$output" == *"status=143 outcome=cancelled"* ]] || return 1
+    [[ "$output" == *TRAP_RESTORED* && "$output" != *UNEXPECTED_* ]] || { echo "$output"; return 1; }
+}
+
 @test "activity sliding window reaches a later fast artifact while an earlier probe waits" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF_WINDOW'
 set -euo pipefail
