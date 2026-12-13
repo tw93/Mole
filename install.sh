@@ -12,6 +12,8 @@
 #   --latest                 print the latest release version and exit
 
 set -euo pipefail
+# Each nightly helper build reuses the same temporary go.log.
+set +C
 
 REPO="tw93/Mole"
 

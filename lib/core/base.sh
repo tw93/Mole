@@ -4,6 +4,8 @@
 # the code is this branch's own.
 
 set -euo pipefail
+# Scratch files already exist when we write to them after mktemp.
+set +C
 
 if [[ -n "${MOLE_BASE_LOADED:-}" ]]; then
     return 0
