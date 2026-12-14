@@ -604,6 +604,7 @@ scan_installed_apps() {
             fi
             local -a worker_apps=()
             local -a worker_plists=()
+            local -a worker_batch_pos=()
             local -a batch_plists=()
             while IFS= read -r app_path; do
                 [[ -n "$app_path" ]] || continue
@@ -648,11 +649,14 @@ scan_installed_apps() {
                         plist_path="$flat_plist"
                     fi
                 fi
-                worker_apps+=("$app_path")
-                worker_plists+=("$plist_path")
+                # A plist can become readable during the batch. Only use a
+                # result for the app that actually submitted that plist.
                 if [[ -f "$plist_path" && -r "$plist_path" ]]; then
+                    worker_batch_pos[${#worker_apps[@]}]=${#batch_plists[@]}
                     batch_plists+=("$plist_path")
                 fi
+                worker_apps+=("$app_path")
+                worker_plists+=("$plist_path")
             done <<< "$app_paths"
 
             local -a batch_ids=()
@@ -675,15 +679,15 @@ scan_installed_apps() {
                 rm -f "$batch_out_file" # SAFE: exact batch plutil scratch file created inside scan_tmp_dir
             fi
 
-            local idx=0 batch_pos=0
+            local idx=0 batch_pos
             local total_worker_apps=${#worker_apps[@]}
             while ((idx < total_worker_apps)); do
                 app_path="${worker_apps[$idx]}"
                 local plist_path="${worker_plists[$idx]}"
                 local bundle_id=""
-                if [[ "$batch_active" == true && -f "$plist_path" && -r "$plist_path" ]]; then
+                batch_pos="${worker_batch_pos[$idx]:-}"
+                if [[ "$batch_active" == true && -n "$batch_pos" && -f "$plist_path" && -r "$plist_path" ]]; then
                     bundle_id="${batch_ids[$batch_pos]:-}"
-                    batch_pos=$((batch_pos + 1))
                 fi
                 if [[ -z "$bundle_id" || "$bundle_id" == "missing value" ]]; then
                     if [[ ! -f "$plist_path" || ! -r "$plist_path" ]] ||

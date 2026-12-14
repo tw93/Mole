@@ -5364,6 +5364,41 @@ EOF
     [[ "$order" == *"START:Checking orphaned system services...|SIZED|"*"STOP|PRINTED"* ]] || { echo "$order"; return 1; }
 }
 
+@test "scan_installed_apps keeps batch IDs aligned when an earlier plist appears mid-scan" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+
+# Fix discovery order and keep the host's applications out of the batch.
+mkdir -p "$HOME/bin" "$HOME/Applications/"{Alpha,Beta}.app/Contents
+cat > "$HOME/bin/find" <<'FIND'
+#!/bin/bash
+if [[ $1 == "$HOME/Applications" ]]; then
+    printf '%s\n' "$HOME/Applications/Alpha.app" "$HOME/Applications/Beta.app"
+fi
+FIND
+chmod +x "$HOME/bin/find"
+export PATH="$HOME/bin:$PATH"
+alpha="$HOME/Applications/Alpha.app/Contents/Info.plist"
+beta="$HOME/Applications/Beta.app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string com.example.beta" "$beta" >/dev/null
+_mole_plutil_batch_extract_cfbundle_ids() {
+    [[ $# -eq 3 && $3 == "$beta" ]] || return 1
+    /usr/bin/plutil -extract CFBundleIdentifier raw "$beta" > "$1" || return 1
+    # Alpha finishes installing after only Beta was submitted.
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string com.example.alpha" "$alpha" >/dev/null
+}
+scan_installed_apps "$HOME/cold"
+create_temp_dir() { return 1; }
+scan_installed_apps "$HOME/warm"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep -Fxq "com.example.alpha" "$BATS_TEST_TMPDIR/cold"
+    grep -Fxq "com.example.beta" "$BATS_TEST_TMPDIR/cold"
+    cmp "$BATS_TEST_TMPDIR/cold" "$BATS_TEST_TMPDIR/warm"
+}
+
 @test "installed app bundle scan batches Info.plist reads and preserves fail-closed fallback" {
     rm -rf "${HOME:?}/Applications" "${HOME:?}/.cache/mole"
     mkdir -p "$HOME/Applications/Alpha.app/Contents" \
