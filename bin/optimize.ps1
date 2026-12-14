@@ -86,8 +86,8 @@ function Get-SystemHealth {
     $health.DiskUsedGB = [Math]::Round(($disk.Size - $disk.FreeSpace) / 1GB, 0)
     $health.DiskUsedPercent = [Math]::Round((($disk.Size - $disk.FreeSpace) / $disk.Size) * 100, 0)
 
-    # Uptime
-    $uptime = (Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+    # Uptime (reuse Win32_OperatingSystem snapshot queried above)
+    $uptime = (Get-Date) - $os.LastBootUpTime
     $health.UptimeDays = [Math]::Round($uptime.TotalDays, 1)
 
     # CPU info
