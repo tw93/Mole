@@ -48,6 +48,30 @@ EOT1
     [[ "$output" != *"/bin"* ]]
 }
 
+@test "project artifact hints name a default root with its on-disk letter case" {
+    # With no purge_paths the hint walks the default roots, which list ~/Code;
+    # an on-disk ~/code must be shown as ~/code, as configured roots already are.
+    local fixture_home
+    fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/hint-case"
+    mkdir -p "$fixture_home/code/proj/node_modules" "$fixture_home/.config/mole"
+    touch "$fixture_home/code/proj/package.json"
+    if [[ ! -d "$fixture_home/Code" ]]; then
+        skip "volume is case-sensitive"
+    fi
+
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/hints.sh"
+run_with_timeout() { shift; "$@"; }
+probe_project_artifact_hints
+printf 'examples=%s\n' "${PROJECT_ARTIFACT_HINT_EXAMPLES[*]}"
+EOF
+    [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
+    [[ "$output" == *"code/proj/node_modules"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Code/proj"* ]] || { echo "$output"; return 1; }
+}
+
 @test "project artifact hints skip dataless directories at every depth (#2034)" {
     local root="$HOME/Documents"
     local offline_root="$HOME/OnlineOnly"
