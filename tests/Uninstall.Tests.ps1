@@ -1267,7 +1267,30 @@ Describe 'Store display sizes without deletion authority' {
 
     It 'does not turn a failed child enumeration into a complete size' {
         $folder = New-TestFolder 'unreadable-package'
-        Mock Get-ChildItem { throw 'Access denied' } -ParameterFilter { $LiteralPath -eq $folder }
+        $sub = Join-Path $folder 'locked'
+        New-Item -ItemType Directory -Path $sub -Force | Out-Null
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        & icacls.exe $sub /deny "*${sid}:(RD)" | Out-Null
+        try {
+            (Get-AppxInstallSizeKB -Path $folder) | Should -BeNullOrEmpty
+        }
+        finally {
+            & icacls.exe $sub /reset | Out-Null
+        }
+    }
+
+    It 'sums nested and hidden files and returns null when a nested junction exists' {
+        $folder = New-TestFolder 'nested-package'
+        $sub = Join-Path $folder 'sub'
+        New-Item -ItemType Directory -Path $sub -Force | Out-Null
+        $hidden = Join-Path $sub '.hidden.bin'
+        [System.IO.File]::WriteAllBytes($hidden, (New-Object byte[] 2048))
+        [System.IO.File]::SetAttributes($hidden, [System.IO.FileAttributes]::Hidden)
+        (Get-AppxInstallSizeKB -Path $folder) | Should -BeGreaterOrEqual 2
+
+        $target = New-TestFolder 'nested-junction-target'
+        $nestedLink = Join-Path $sub 'link'
+        New-Item -ItemType Junction -Path $nestedLink -Target $target | Out-Null
         (Get-AppxInstallSizeKB -Path $folder) | Should -BeNullOrEmpty
     }
 }
