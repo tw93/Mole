@@ -37,6 +37,11 @@ const (
 	subdirCacheMinSize      = 10 << 20
 	analyzerCacheMaxEntries = 5000
 	analyzerCacheMaxBytes   = 50 << 20
+	// Bound per-session in-memory directory snapshots in model.cache so long
+	// browsing sessions on low-memory machines do not retain unbounded entries.
+	// The current path and history ancestors stay pinned; evicted paths fall
+	// back to the on-disk analyzer cache or a fresh scan.
+	maxInMemoryCacheEntries = 64
 	cacheDirReadBatch       = 512
 	legacySweepWorkers      = 4
 	staleTempFileTTL        = time.Hour
