@@ -1136,11 +1136,14 @@ func getDirectoryLogicalSizeWithExclude(ctx context.Context, path string, exclud
 			}
 			return nil
 		}
-		// Skip excluded path
-		if p == excludePath || (p != path && d.IsDir() && (slices.Contains(ignoreNames, d.Name()) || d.Name() == snapshotDirName || isForeignMountPath(p))) {
-			return filepath.SkipDir
-		}
 		if d.IsDir() {
+			if p == excludePath || (p != path && (slices.Contains(ignoreNames, d.Name()) || d.Name() == snapshotDirName || isForeignMountPath(p))) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		// SkipDir on a non-directory (e.g. a symlinked ~/.cache) skips its remaining siblings.
+		if p == excludePath {
 			return nil
 		}
 		info, err := d.Info()

@@ -101,6 +101,31 @@ func TestGetDirectorySizeFromDuMeasuresUserLibraryInOneTraversal(t *testing.T) {
 	}
 }
 
+func TestHomeOverviewFallbackContinuesPastCacheSymlink(t *testing.T) {
+	home, cache := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	useDuStub(t, filepath.Join(home, "missing-du"))
+	useMountTable(t, newMountTable(nil))
+	t.Cleanup(resetOverviewSnapshotForTest)
+
+	if err := os.Symlink(cache, filepath.Join(home, homeCacheDirName)); err != nil {
+		t.Fatal(err)
+	}
+	// A positive subtotal before .cache can be cached as a complete scan.
+	writeFileWithSize(t, filepath.Join(home, ".bashrc"), 4096)
+	writeFileWithSize(t, filepath.Join(cache, "excluded"), 32768)
+	writeFileWithSize(t, filepath.Join(home, "Documents", homeCacheDirName, "included"), 8192)
+
+	const want = 4096 + 8192
+	if size, err := measureOverviewSize(context.Background(), home); err != nil || size != want {
+		t.Errorf("Home fallback = %d, %v, want %d", size, err, want)
+	}
+	resetOverviewSnapshotForTest()
+	if size, state, err := loadOverviewCachedMeasurement(home); err != nil || size != want || state != scanComplete {
+		t.Fatalf("cached Home = %d, %s, %v, want %d and complete", size, state, err, want)
+	}
+}
+
 func TestHomeOverviewCountsHardlinksAcrossChildrenOnce(t *testing.T) {
 	if _, err := os.Stat(duBinary); err != nil {
 		t.Skip("du not installed")
