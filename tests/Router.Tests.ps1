@@ -75,6 +75,14 @@ Describe "mole.ps1 command router" {
         $script:MoleExitCode | Should -Be 2
     }
 
+    It "Refuses a missing Analyze path value before -- without enabling debug" {
+        Set-Content -LiteralPath (Join-Path $script:MOLE_BIN "analyze.ps1") -Value 'param([string]$Path, [switch]$DebugMode) "SCANNED"'
+        $output = @(Invoke-MoleCommand -CommandName "analyze" -Arguments @("--path", "--", "--debug"))
+        $output | Should -Not -Contain "SCANNED"
+        $script:MoleExitCode | Should -Be 2
+        $script:DebugSessionCalls.Count | Should -Be 0
+    }
+
     It "Preserves a literal trailing apostrophe in positional and named paths" {
         Set-Content -LiteralPath (Join-Path $script:MOLE_BIN "path.ps1") -Value 'param([string]$Path) $Path'
         $literal = "C:\fixture\reports'"
@@ -401,18 +409,18 @@ Describe "Machine-readable output through installed launcher call shapes" {
         function Invoke-MoleShape {
             # -EmptyInput gives the child an empty stdin: with a console as stdin, a
             # child that reaches a key prompt would wait instead of failing.
-            param([string]$Shape, [string]$Mole, [string[]]$Arguments, [switch]$EmptyInput)
+            param([string]$Shape, [string]$Mole, [string[]]$Arguments, [switch]$EmptyInput, [string]$HostPath = 'powershell.exe')
             # Assigning native output captures stdout only, the redirected
             # stream an agent reads; stderr stays out of the JSON.
             if ($Shape -eq "File") {
-                if ($EmptyInput) { $lines = '' | & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Mole @Arguments }
-                else { $lines = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Mole @Arguments }
+                if ($EmptyInput) { $lines = '' | & $HostPath -NoProfile -ExecutionPolicy Bypass -File $Mole @Arguments }
+                else { $lines = & $HostPath -NoProfile -ExecutionPolicy Bypass -File $Mole @Arguments }
             }
             else {
                 $quoted = @($Arguments | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join " "
                 $command = "& '" + $Mole.Replace("'", "''") + "' $quoted; exit `$LASTEXITCODE"
-                if ($EmptyInput) { $lines = '' | & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $command }
-                else { $lines = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $command }
+                if ($EmptyInput) { $lines = '' | & $HostPath -NoProfile -ExecutionPolicy Bypass -Command $command }
+                else { $lines = & $HostPath -NoProfile -ExecutionPolicy Bypass -Command $command }
             }
             [pscustomobject]@{ Text = (@($lines) -join "`n"); ExitCode = $LASTEXITCODE }
         }
@@ -587,6 +595,28 @@ Describe "Machine-readable output through installed launcher call shapes" {
         $result.ExitCode | Should -Be 0
         $result.Text | Should -Match '(?m)^ARGS=--json\s*$'
         $result.Text | Should -Match ('(?m)^TARGET=' + [regex]::Escape($target) + '\s*$')
+    }
+
+    It "Passes a literal Analyze path after -- through <_>" -ForEach @("File", "Command") {
+        $root = Join-Path $TestDrive ("literal-" + $_)
+        New-Item -ItemType Directory -Path (Join-Path $root "bin") -Force | Out-Null
+        foreach ($file in @("mole.ps1", "VERSION", "lib")) {
+            Copy-Item -LiteralPath (Join-Path $script:WindowsDir $file) -Destination $root -Recurse
+        }
+        Copy-Item -LiteralPath (Join-Path $script:WindowsDir "bin\analyze.ps1") -Destination (Join-Path $root "bin")
+        Set-Content -LiteralPath (Join-Path $root "lib\core\tui_binaries.ps1") -Value 'function Ensure-TuiBinary { Join-Path $PSScriptRoot "stub.ps1" }'
+        Set-Content -LiteralPath (Join-Path $root "lib\core\stub.ps1") -Value '"$args|$env:MO_ANALYZE_PATH"; exit 0'
+
+        $saved = $env:USERPROFILE
+        try {
+            $env:USERPROFILE = $root
+            $result = Invoke-MoleShape -Shape $_ -HostPath (Get-Process -Id $PID).Path -Mole (Join-Path $root "mole.ps1") -Arguments @("analyze", "--json", "--", "--debug")
+        }
+        finally { $env:USERPROFILE = $saved }
+
+        $result.ExitCode | Should -Be 0 -Because $result.Text
+        $result.Text.Trim() | Should -BeExactly "--json|--debug"
+        [IO.File]::Exists("$root\.config\mole\mole_debug_session.log") | Should -BeFalse
     }
 
     It "Keeps analyze --json --debug stdout to the analyzer's output through <_>" -ForEach @("File", "Command") {
