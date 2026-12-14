@@ -232,13 +232,28 @@ func isPhysicalDiskName(name, root string) bool {
 var (
 	// Trash size cache. The Trash can contain deep trees, and status refreshes
 	// every second; a short cache prevents repeated WalkDir work without
-	// hiding changes for long.
-	trashSizeCacheMu      sync.Mutex
-	trashSizeCachedAt     time.Time
-	trashSizeCachedValue  uint64
-	trashSizeCachedApprox bool
-	trashSizeCacheTTL     = 5 * time.Second
+	// hiding changes for long. When a scan hits the timeout or cannot read the
+	// whole tree (approx == true), back off while the Trash directory's mtime
+	// is unchanged so slow disks do not spend 2s every 5s re-walking it.
+	trashSizeCacheMu         sync.Mutex
+	trashSizeCachedAt        time.Time
+	trashSizeCachedValue     uint64
+	trashSizeCachedApprox    bool
+	trashSizeCachedModTime   time.Time
+	trashSizeCachedHasMod    bool
+	trashSizeInFlight        *trashSizeFlight
+	trashSizeCacheTTL        = 5 * time.Second
+	trashSizeApproxBackoff   = 30 * time.Second
+	trashSizeNowFunc         = time.Now
+	trashSizeStatModTimeFunc = trashDirModTime
+	scanTrashSizeFunc        = scanTrashSize
 )
+
+type trashSizeFlight struct {
+	done   chan struct{}
+	value  uint64
+	approx bool
+}
 
 func (c *Collector) collectDiskIO(now time.Time) DiskIOStatus {
 	counters, err := disk.IOCounters()
@@ -293,23 +308,75 @@ func counterDelta(current, previous uint64) uint64 {
 // the result is approximate because part of the Trash could not be read.
 func collectTrashSize() (uint64, bool) {
 	trashSizeCacheMu.Lock()
-	if !trashSizeCachedAt.IsZero() && time.Since(trashSizeCachedAt) < trashSizeCacheTTL {
-		value := trashSizeCachedValue
-		approx := trashSizeCachedApprox
-		trashSizeCacheMu.Unlock()
-		return value, approx
+	now := trashSizeNowFunc()
+	if !trashSizeCachedAt.IsZero() {
+		age := now.Sub(trashSizeCachedAt)
+		if age < trashSizeCacheTTL {
+			value := trashSizeCachedValue
+			approx := trashSizeCachedApprox
+			trashSizeCacheMu.Unlock()
+			return value, approx
+		}
+		if trashSizeCachedApprox && trashSizeCachedHasMod && age < trashSizeApproxBackoff {
+			value := trashSizeCachedValue
+			approx := trashSizeCachedApprox
+			cachedMod := trashSizeCachedModTime
+			trashSizeCacheMu.Unlock()
+
+			if modTime, ok := trashSizeStatModTimeFunc(); ok && modTime.Equal(cachedMod) {
+				return value, approx
+			}
+
+			trashSizeCacheMu.Lock()
+			now = trashSizeNowFunc()
+			if !trashSizeCachedAt.IsZero() && now.Sub(trashSizeCachedAt) < trashSizeCacheTTL {
+				value := trashSizeCachedValue
+				approx := trashSizeCachedApprox
+				trashSizeCacheMu.Unlock()
+				return value, approx
+			}
+		}
 	}
+	if trashSizeInFlight != nil {
+		flight := trashSizeInFlight
+		trashSizeCacheMu.Unlock()
+		<-flight.done
+		return flight.value, flight.approx
+	}
+	flight := &trashSizeFlight{done: make(chan struct{})}
+	trashSizeInFlight = flight
 	trashSizeCacheMu.Unlock()
 
-	total, approx := scanTrashSize()
+	modBefore, hasModBefore := trashSizeStatModTimeFunc()
+	total, approx := scanTrashSizeFunc()
+	modAfter, hasModAfter := trashSizeStatModTimeFunc()
+	hasMod := hasModBefore && hasModAfter && modBefore.Equal(modAfter)
 
 	trashSizeCacheMu.Lock()
 	trashSizeCachedValue = total
 	trashSizeCachedApprox = approx
-	trashSizeCachedAt = time.Now()
+	trashSizeCachedAt = trashSizeNowFunc()
+	trashSizeCachedModTime = modBefore
+	trashSizeCachedHasMod = hasMod
+	flight.value = total
+	flight.approx = approx
+	trashSizeInFlight = nil
+	close(flight.done)
 	trashSizeCacheMu.Unlock()
 
 	return total, approx
+}
+
+func trashDirModTime() (time.Time, bool) {
+	env, err := xdgtrash.DefaultEnv()
+	if err != nil {
+		return time.Time{}, false
+	}
+	info, err := os.Stat(filepath.Join(env.HomeTrash(), "files"))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return info.ModTime(), true
 }
 
 func scanTrashSize() (uint64, bool) {
