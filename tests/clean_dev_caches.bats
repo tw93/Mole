@@ -708,6 +708,92 @@ EOF
     [[ "$output" == *"PRUNE_V10"* ]] || return 1
 }
 
+@test "clean_pnpm_stores discovers pnpm 11+ package-manager-store binaries newest-first and skips unusable ones (#2450)" {
+    local pms_old="$HOME/Library/pnpm/package-manager-store/v11/links/@pnpm/exe/10.34.5/hash1/bin"
+    local pms_new="$HOME/Library/pnpm/package-manager-store/v11/links/@pnpm/exe/10.34.10/hash2/bin"
+    local pms_bad="$HOME/custom-pnpm-home/package-manager-store/v11/links/@pnpm/exe/9.15.0/hash3/bin"
+    mkdir -p "$HOME/bin" "$pms_old" "$pms_new" "$pms_bad"
+
+    cat > "$HOME/bin/pnpm" <<'SCRIPT'
+#!/bin/bash
+if [[ "${1:-}" == "store" && "${2:-}" == "path" ]]; then
+    echo "$HOME/Library/pnpm/store/v11"
+    exit 0
+fi
+if [[ "${1:-}" == "store" && "${2:-}" == "prune" ]]; then
+    echo "PRUNE_V11"
+    exit 0
+fi
+exit 2
+SCRIPT
+    chmod +x "$HOME/bin/pnpm"
+
+    cat > "$pms_old/pnpm" <<'SCRIPT'
+#!/bin/bash
+if [[ "${1:-}" == "store" && "${2:-}" == "path" ]]; then
+    echo "$HOME/Library/pnpm/store/v10"
+    exit 0
+fi
+if [[ "${1:-}" == "store" && "${2:-}" == "prune" ]]; then
+    echo "PRUNE_V10_OLD"
+    exit 0
+fi
+exit 2
+SCRIPT
+    chmod +x "$pms_old/pnpm"
+
+    cat > "$pms_new/pnpm" <<'SCRIPT'
+#!/bin/bash
+if [[ "${1:-}" == "store" && "${2:-}" == "path" ]]; then
+    echo "$HOME/Library/pnpm/store/v10"
+    exit 0
+fi
+if [[ "${1:-}" == "store" && "${2:-}" == "prune" ]]; then
+    echo "PRUNE_V10_NEW"
+    exit 0
+fi
+exit 2
+SCRIPT
+    chmod +x "$pms_new/pnpm"
+
+    # Simulate an unusable binary (e.g. EPERM on store path) in PNPM_HOME.
+    cat > "$pms_bad/pnpm" <<'SCRIPT'
+#!/bin/bash
+exit 1
+SCRIPT
+    chmod +x "$pms_bad/pnpm"
+
+    run env HOME="$HOME" PNPM_HOME="$HOME/custom-pnpm-home" PATH="$HOME/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+run_with_timeout() { shift; "$@"; }
+pgrep() { return 1; }
+is_path_whitelisted() { return 1; }
+export -f pgrep
+clean_tool_cache() {
+    local description="$1"
+    local cache_path="$2"
+    shift 2
+    echo "CACHE:$description|$cache_path"
+    "$@"
+}
+clean_pnpm_stores
+EOF
+
+    [ "$status" -eq 0 ] || {
+        echo "$output"
+        return 1
+    }
+    [[ "$output" == *"PRUNE_V11"* ]] || return 1
+    [[ "$output" == *"PRUNE_V10_NEW"* ]] || return 1
+    [[ "$output" != *"PRUNE_V10_OLD"* ]] || return 1
+}
+
 @test "clean_pnpm_stores finds a standalone pnpm that PATH does not carry" {
     # The standalone installer puts pnpm in ~/Library/pnpm and only the
     # user's shell profile adds it to PATH, so a scheduled or agent run of
