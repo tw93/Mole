@@ -245,3 +245,39 @@ assert Path(sys.argv[1]).read_bytes() == Path(sys.argv[2]).read_bytes()
         done
     done
 }
+
+@test "log_operation writes byte-identical escaped rows without forking date" {
+    mkdir -p "$TEST_ROOT/bin" "$TEST_ROOT/state"
+    cat > "$TEST_ROOT/bin/date" << 'SH'
+#!/bin/bash
+echo "unexpected date fork" >&2
+exit 99
+SH
+    chmod +x "$TEST_ROOT/bin/date"
+
+    run env PATH="$TEST_ROOT/bin:$PATH" MOLE_STATE_DIR="$TEST_ROOT/state" \
+        _MOLE_OPLOG_RUN_ID="run-zerofork" /bin/bash --noprofile --norc -c '
+        set -euo pipefail
+        source "'"$REPO"'/lib/core/log.sh"
+        log_operation "clean" "REMOVED" "/tmp/plain.txt" "1.2MB"
+        log_operation "clean" "REMOVED" $'\''/tmp/a\nb\tc\x01d'\'' "(nested)"
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -f "$TEST_ROOT/state/operations.log" ]
+    grep -Fq '] [clean run=run-zerofork] REMOVED /tmp/plain.txt (1.2MB)' "$TEST_ROOT/state/operations.log"
+    grep -Fq '] [clean run=run-zerofork] REMOVED /tmp/a\nb\tc\x01d ([nested])' "$TEST_ROOT/state/operations.log"
+}
+
+@test "mole_escape_log_value_into matches mole_escape_log_value on control bytes" {
+    run env MOLE_STATE_DIR="$TEST_ROOT/state" /bin/bash --noprofile --norc -c '
+        set -euo pipefail
+        source "'"$REPO"'/lib/core/log.sh"
+        for sample in "plain" "a\\b" $'\''x\ny\tz\r\x07'\'' ; do
+            got_into=""
+            mole_escape_log_value_into got_into "$sample"
+            got_fn=$(mole_escape_log_value "$sample")
+            [[ "$got_into" == "$got_fn" ]] || { echo "mismatch: [$got_into] vs [$got_fn]"; exit 1; }
+        done
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

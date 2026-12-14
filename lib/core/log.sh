@@ -18,29 +18,52 @@ if [[ -z "${_MOLE_OPLOG_RUN_ID:-}" ]]; then
     export _MOLE_OPLOG_RUN_ID
 fi
 
-mole_timestamp() { date '+%Y-%m-%d %H:%M:%S'; }
+mole_timestamp_into() {
+    local __mole_out="$1"
+    if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 2))); then
+        printf -v "$__mole_out" '%(%Y-%m-%d %H:%M:%S)T' -1
+    else
+        printf -v "$__mole_out" '%s' "$(date '+%Y-%m-%d %H:%M:%S')"
+    fi
+}
+
+mole_timestamp() {
+    local __mole_ts=""
+    mole_timestamp_into __mole_ts
+    printf '%s' "$__mole_ts"
+}
 
 # Control bytes as \n, \r, \t or \xHH, as the Go side writes them, so a file
 # name can neither forge a row nor split mo history's fields. Backslashes stay
 # literal so the name reads as it is on disk.
-mole_escape_log_value() {
-    local value="$1"
-    if [[ "$value" != *[[:cntrl:]]* ]]; then
-        printf '%s' "$value"
+mole_escape_log_value_into() {
+    local __mole_out="$1"
+    local __mole_val="$2"
+    if [[ "$__mole_val" != *[[:cntrl:]]* ]]; then
+        printf -v "$__mole_out" '%s' "$__mole_val"
         return
     fi
-    local out="" c i LC_ALL=C
-    for ((i = 0; i < ${#value}; i++)); do
-        c="${value:i:1}"
-        case "$c" in
-            $'\n') out+='\n' ;;
-            $'\r') out+='\r' ;;
-            $'\t') out+='\t' ;;
-            [[:cntrl:]]) out+=$(printf '\\x%02x' "'$c") ;;
-            *) out+="$c" ;;
+    local __mole_acc="" __mole_c __mole_hex __mole_i LC_ALL=C
+    for ((__mole_i = 0; __mole_i < ${#__mole_val}; __mole_i++)); do
+        __mole_c="${__mole_val:__mole_i:1}"
+        case "$__mole_c" in
+            $'\n') __mole_acc+='\n' ;;
+            $'\r') __mole_acc+='\r' ;;
+            $'\t') __mole_acc+='\t' ;;
+            [[:cntrl:]])
+                printf -v __mole_hex '\\x%02x' "'$__mole_c"
+                __mole_acc+="$__mole_hex"
+                ;;
+            *) __mole_acc+="$__mole_c" ;;
         esac
     done
-    printf '%s' "$out"
+    printf -v "$__mole_out" '%s' "$__mole_acc"
+}
+
+mole_escape_log_value() {
+    local __mole_escaped=""
+    mole_escape_log_value_into __mole_escaped "$1"
+    printf '%s' "$__mole_escaped"
 }
 
 # One line per change, the shape Mole CLI (macOS) and (Windows) write:
@@ -51,11 +74,13 @@ log_operation() {
     [[ "${MO_NO_OPLOG:-}" == "1" || "${DRY_RUN:-false}" == "true" ]] && return 0
     local command="$1" action="$2" path="$3" detail="${4:-}"
     [[ -n "$path" ]] || return 0
-    path=$(mole_escape_log_value "$path")
-    detail=$(mole_escape_log_value "$detail")
+    mole_escape_log_value_into path "$path"
+    mole_escape_log_value_into detail "$detail"
     detail="${detail//\(/[}"
     detail="${detail//\)/]}"
-    local line="[$(mole_timestamp)] [$command run=$_MOLE_OPLOG_RUN_ID] $action $path (${detail:--})"
+    local ts=""
+    mole_timestamp_into ts
+    local line="[$ts] [$command run=$_MOLE_OPLOG_RUN_ID] $action $path (${detail:--})"
 
     local log="$OPERATIONS_LOG_FILE" size mode links
     [[ ! -L "$log" && ! -L "$log.1" ]] || return 0
