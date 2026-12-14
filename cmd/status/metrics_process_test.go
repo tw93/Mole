@@ -180,3 +180,28 @@ func TestSummarizeZombiesAttributesParentsFromProc(t *testing.T) {
 		t.Fatalf("zombies = %d %#v complete=%v", count, parents, complete)
 	}
 }
+
+func TestParseProcStatEdgeCases(t *testing.T) {
+	line := "42 (Web (Content) 1) R 7 0 0 0 0 0 0 0 0 0 120 80 0 0 20 0 1 0 500 0 -10 0\n"
+	st, ok := parseProcStat(line)
+	if !ok {
+		t.Fatal("parseProcStat() failed on valid line with nested parens")
+	}
+	if st.pid != 42 || st.comm != "Web (Content) 1" || st.state != "R" || st.ppid != 7 || st.ticks != 200 || st.startTime != 500 || st.rssPages != 0 {
+		t.Fatalf("unexpected parsed stat: %#v", st)
+	}
+	if _, ok := parseProcStat("10 (short) S 1 2 3"); ok {
+		t.Fatal("parseProcStat() should reject truncated stat line")
+	}
+}
+
+func BenchmarkParseProcStat(b *testing.B) {
+	line := statLine(1234, "node (worker)", "S", 1, 1000, 250, 9000, 4096)
+	b.ReportAllocs()
+	for b.Loop() {
+		st, ok := parseProcStat(line)
+		if !ok || st.pid != 1234 {
+			b.Fatal("unexpected parse failure")
+		}
+	}
+}
