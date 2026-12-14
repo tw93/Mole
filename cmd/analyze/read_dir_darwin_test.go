@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -303,5 +305,37 @@ func TestDirectoryHoldsSocketRetriesInterruptedOpen(t *testing.T) {
 	}
 	if !directoryHoldsSocket(dir) || interrupts != 0 {
 		t.Fatalf("socket folder read as empty after EINTR (interrupts left %d)", interrupts)
+	}
+}
+
+func TestScanDirEntryCompactSizeAndSysFields(t *testing.T) {
+	if got := unsafe.Sizeof(scanDirEntry{}); got > 128 {
+		t.Fatalf("scanDirEntry size = %d bytes, want <= 128 bytes", got)
+	}
+
+	rec := make([]byte, 80)
+	binary.LittleEndian.PutUint32(rec[0:4], uint32(len(rec)))
+	binary.LittleEndian.PutUint32(rec[4:8], attrCmnName|attrCmnDevID|attrCmnObjType|attrCmnFileID)
+	binary.LittleEndian.PutUint32(rec[16:20], attrFileLinkCount|attrFileTotalSize|attrFileAllocSize)
+	binary.LittleEndian.PutUint32(rec[24:28], 44)
+	binary.LittleEndian.PutUint32(rec[28:32], 5)
+	binary.LittleEndian.PutUint32(rec[32:36], 7) // dev
+	binary.LittleEndian.PutUint32(rec[36:40], vtypeReg)
+	binary.LittleEndian.PutUint64(rec[40:48], 99)   // ino
+	binary.LittleEndian.PutUint32(rec[48:52], 2)    // nlink
+	binary.LittleEndian.PutUint64(rec[52:60], 1234) // totalSize
+	binary.LittleEndian.PutUint64(rec[60:68], 4096) // allocSize
+	copy(rec[68:], "a.db\x00")
+
+	entry, ok := decodeBulkScanEntry("/tmp", rec)
+	if !ok {
+		t.Fatal("decodeBulkScanEntry failed")
+	}
+	st, ok := entry.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("Sys() type = %T, want *syscall.Stat_t", entry.Sys())
+	}
+	if st.Dev != 7 || st.Ino != 99 || st.Nlink != 2 || st.Size != 1234 || st.Blocks != 8 {
+		t.Fatalf("unexpected Stat_t fields: %+v", st)
 	}
 }
