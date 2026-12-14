@@ -738,6 +738,7 @@ function Get-MoleInstallNestedFiles {
         "cmd\analyze\live_update_test.go"
         "cmd\analyze\main_other.go"
         "cmd\analyze\main_windows.go"
+        "cmd\analyze\memory_cache_test.go"
         "cmd\analyze\model.go"
         "cmd\analyze\oplog.go"
         "cmd\analyze\oplog_test.go"

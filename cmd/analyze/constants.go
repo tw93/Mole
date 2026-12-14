@@ -5,7 +5,12 @@ import "time"
 const (
 	maxEntries    = 30
 	maxLargeFiles = 20
-	barWidth      = 24
+	// Bound per-session in-memory directory snapshots in model.cache so long
+	// browsing sessions on low-memory machines do not retain unbounded entries.
+	// The current path and history ancestors stay pinned; evicted paths fall
+	// back to the on-disk analyzer cache or a fresh scan.
+	maxInMemoryCacheEntries = 64
+	barWidth                = 24
 	// Below this many columns a scanned path is too clipped to tell anything
 	// apart, so it moves to its own row instead of sharing the status line.
 	scanPathInlineMinWidth = 24
