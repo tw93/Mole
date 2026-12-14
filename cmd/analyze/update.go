@@ -184,7 +184,7 @@ func (m *model) applyLiveChildSize(entry dirEntry, complete bool, result scanRes
 	if complete && (len(result.Entries) > 0 || len(result.LargeFiles) > 0 || result.TotalSize > 0 || result.TotalFiles > 0) {
 		childResult := result
 		childResult.Entries = filterNonEmptyEntries(result.Entries)
-		m.cache[entry.Path] = historyEntryFromScanResult(entry.Path, childResult, m.cache[entry.Path], true)
+		m.putCache(entry.Path, historyEntryFromScanResult(entry.Path, childResult, m.cache[entry.Path], true))
 	}
 	// Account for every result immediately; reorder and rebuild filtered rows
 	// once per existing display tick, rather than once per child event.
@@ -242,7 +242,7 @@ func (m *model) finishLiveScan(result scanResult) {
 	// out AppData, Old Downloads counts only old items), so it stays out of
 	// overviewSizeCache.
 	result.directory = m.directory
-	m.cache[m.path] = historyEntryFromScanResult(m.path, result, m.cache[m.path], false)
+	m.putCache(m.path, historyEntryFromScanResult(m.path, result, m.cache[m.path], false))
 	m.status = scanSummary(m.totalSize, m.scanState)
 }
 
@@ -1187,7 +1187,7 @@ func (m *model) switchToOverviewMode() tea.Cmd {
 }
 
 func (m *model) cachedListing(path string) (historyEntry, bool) {
-	entry, ok := m.cache[path]
+	entry, ok := m.getCache(path)
 	if !ok {
 		return historyEntry{}, false
 	}
