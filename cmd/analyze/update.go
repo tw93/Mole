@@ -314,16 +314,27 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.removePathFromView(removedPath)
 			}
 
+			m.deleteNotice = ""
+			switch {
+			case msg.err == nil:
+				m.status = fmt.Sprintf("Removed %d items", msg.count)
+			case len(removedPaths) > 0:
+				m.status = fmt.Sprintf("Removed %d items, some failed: %v", msg.count, msg.err)
+			default:
+				m.status = fmt.Sprintf("Failed to move to Recycle Bin: %v", msg.err)
+			}
+			if msg.err != nil {
+				// The automatic rescan replaces status with its progress and total.
+				m.deleteNotice = m.status
+				m.clampEntrySelection()
+				m.clampLargeSelection()
+			}
+
 			if len(removedPaths) > 0 {
 				// m.path is an ancestor of every removed path, so this also
 				// covers the current view.
 				m.cancelLiveScan()
 				m.cancelOverviewScans(removedPaths)
-				if msg.err != nil {
-					m.status = fmt.Sprintf("Removed %d items, some failed: %v", msg.count, msg.err)
-				} else {
-					m.status = fmt.Sprintf("Removed %d items", msg.count)
-				}
 
 				// Selective invalidation: only views whose size the delete
 				// changed need a refresh.
@@ -357,11 +368,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				cmd := tea.Batch(m.scanCmd(m.path), m.startTick())
 				return m, cmd
-			}
-			if msg.err != nil {
-				m.status = fmt.Sprintf("Failed to move to Recycle Bin: %v", msg.err)
-			} else {
-				m.status = fmt.Sprintf("Removed %d items", msg.count)
 			}
 		}
 		return m, nil
@@ -693,7 +699,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if msg.Type == tea.KeyPgUp {
 			direction = -1
 		}
-		rows := max(calculateViewport(m.height, m.showLargeFiles)/2, 1)
+		rows := max(m.listViewport(m.showLargeFiles)/2, 1)
 		if m.showLargeFiles {
 			m.largeSelected += direction * rows
 			m.clampLargeSelection()
@@ -717,6 +723,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m.goBack()
 	case "r", "R":
+		m.deleteNotice = ""
 		m.cancelLiveScan()
 		m.clearSelections()
 
@@ -971,6 +978,9 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.deleteTarget, m.deletePaths = m.visibleDeleteTargets()
 		m.deleteConfirm = m.deleteTarget != nil
+		if m.deleteConfirm {
+			m.deleteNotice = ""
+		}
 	}
 	return m, nil
 }
@@ -1064,6 +1074,7 @@ func (m model) updateEntryFilterInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) goBack() (tea.Model, tea.Cmd) {
+	m.deleteNotice = ""
 	m.cancelLiveScan()
 	m.clearSelections()
 	if len(m.history) == 0 {
@@ -1194,6 +1205,7 @@ func (m model) enterSelectedDir() (tea.Model, tea.Cmd) {
 	selected := m.entries[m.selected]
 	if selected.IsDir {
 		m.cancelLiveScan()
+		m.deleteNotice = ""
 		// Drilling in commits and drops any active directory filter so the parent
 		// is snapshotted in full. Remap the selection onto the unfiltered list so
 		// the entry we enter stays highlighted when we navigate back.

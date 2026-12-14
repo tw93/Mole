@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // View renders the TUI.
@@ -60,6 +62,10 @@ func (m model) View() string {
 			fmt.Fprintf(&b, "  %s|%s  Total: %s", colorGray, colorReset, totalLabel)
 		}
 		fmt.Fprintf(&b, "\n\n")
+	}
+
+	if notice := m.wrappedDeleteNotice(); notice != "" {
+		fmt.Fprintf(&b, "%s%s%s\n", colorYellow, notice, colorReset)
 	}
 
 	if m.deleting {
@@ -167,7 +173,7 @@ func (m model) View() string {
 				fmt.Fprintln(&b, "  No large files found")
 			}
 		} else {
-			viewport := calculateViewport(m.height, true)
+			viewport := m.listViewport(true)
 			start := max(m.largeOffset, 0)
 			end := min(start+viewport, len(m.largeFiles))
 			maxLargeSize := maxLargeFileSize(m.largeFiles)
@@ -302,7 +308,7 @@ func (m model) View() string {
 			} else {
 				maxSize := maxDirEntrySize(m.entries)
 
-				viewport := calculateViewport(m.height, false)
+				viewport := m.listViewport(false)
 				indexWidth := max(2, len(strconv.Itoa(len(m.entries))))
 				barW := calculateBarWidth(m.width)
 				nameWidth := max(1, calculateNameWidth(m.width)-(indexWidth-2))
@@ -647,6 +653,39 @@ func (m model) footerLine() string {
 		footerHint{"Q/Ctrl+C Quit", 0},
 	)
 	return fitFooterHints(m.width, hints)
+}
+
+// Bubble Tea clips long lines. Wrap Windows paths and leave room for the
+// selected row even when several failures include long paths.
+func (m model) wrappedDeleteNotice() string {
+	if m.deleteNotice == "" || m.width <= 0 {
+		return m.deleteNotice
+	}
+	notice := ansi.Wrap(m.deleteNotice, m.width, "\\/")
+	if m.height > 0 {
+		lines := strings.Split(notice, "\n")
+		limit := max(1, m.height/3)
+		if len(lines) > limit {
+			lines[limit-1] = truncateMiddle(strings.Join(lines[limit-1:], " "), m.width)
+			notice = strings.Join(lines[:limit], "\n")
+		}
+	}
+	return notice
+}
+
+func (m model) listViewport(large bool) int {
+	if m.deleteNotice == "" || m.height <= 0 {
+		return calculateViewport(m.height, large)
+	}
+	height := m.height - 1 - strings.Count(m.wrappedDeleteNotice(), "\n")
+	if m.scanning {
+		height -= 3 // progress, current path and blank line
+	}
+	if (large && (m.largeFiltering || m.largeFilter != "")) || (!large && (m.entryFiltering || m.entryFilter != "")) {
+		height -= 2
+	}
+	// Both listings need the full header and footer around a notice.
+	return calculateViewport(max(1, height), false)
 }
 
 // calculateViewport returns visible rows for the current terminal height.
