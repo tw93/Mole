@@ -44,9 +44,12 @@ type procCPUPoint struct {
 }
 
 type procSampler struct {
-	mu     sync.Mutex
-	prev   map[int]procCPUPoint
-	prevAt time.Time
+	mu            sync.Mutex
+	prev          map[int]procCPUPoint
+	prevAt        time.Time
+	memTotalRoot  string
+	memTotalBytes uint64
+	memTotalKnown bool
 }
 
 var defaultProcSampler = &procSampler{}
@@ -74,16 +77,56 @@ func parseProcStat(raw string) (procStat, bool) {
 	if err != nil || pid <= 0 {
 		return procStat{}, false
 	}
-	rest := strings.Fields(raw[closeIdx+1:])
-	// rest[0] is field 3 (state), so field N is rest[N-3].
-	if len(rest) < 22 {
+
+	rest := raw[closeIdx+1:]
+	var (
+		stateStr string
+		ppidStr  string
+		utimeStr string
+		stimeStr string
+		startStr string
+		rssStr   string
+	)
+	fieldIdx := 0
+	i := 0
+	n := len(rest)
+	for i < n && fieldIdx <= 21 {
+		for i < n && isASCIIWhitespace(rest[i]) {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		start := i
+		for i < n && !isASCIIWhitespace(rest[i]) {
+			i++
+		}
+		tok := rest[start:i]
+		switch fieldIdx {
+		case 0:
+			stateStr = tok
+		case 1:
+			ppidStr = tok
+		case 11:
+			utimeStr = tok
+		case 12:
+			stimeStr = tok
+		case 19:
+			startStr = tok
+		case 21:
+			rssStr = tok
+		}
+		fieldIdx++
+	}
+	// rest[0] is field 3 (state), so field 24 (rss) requires >= 22 fields.
+	if fieldIdx < 22 {
 		return procStat{}, false
 	}
-	ppid, err1 := strconv.Atoi(rest[1])
-	utime, err2 := strconv.ParseUint(rest[11], 10, 64)
-	stime, err3 := strconv.ParseUint(rest[12], 10, 64)
-	start, err4 := strconv.ParseUint(rest[19], 10, 64)
-	rss, err5 := strconv.ParseInt(rest[21], 10, 64)
+	ppid, err1 := strconv.Atoi(ppidStr)
+	utime, err2 := strconv.ParseUint(utimeStr, 10, 64)
+	stime, err3 := strconv.ParseUint(stimeStr, 10, 64)
+	start, err4 := strconv.ParseUint(startStr, 10, 64)
+	rss, err5 := strconv.ParseInt(rssStr, 10, 64)
 	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil || ppid < 0 {
 		return procStat{}, false
 	}
@@ -93,12 +136,48 @@ func parseProcStat(raw string) (procStat, bool) {
 	return procStat{
 		pid:       pid,
 		comm:      raw[open+1 : closeIdx],
-		state:     rest[0],
+		state:     stateStr,
 		ppid:      ppid,
 		ticks:     utime + stime,
 		startTime: start,
 		rssPages:  uint64(rss),
 	}, true
+}
+
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func readProcPIDNames(procRoot string) ([]string, error) {
+	f, err := os.Open(procRoot)
+	if err != nil {
+		return nil, err
+	}
+	names, err := f.Readdirnames(-1)
+	_ = f.Close()
+	if err != nil {
+		return nil, err
+	}
+	n := 0
+	for _, name := range names {
+		if isAllDigits(name) {
+			names[n] = name
+			n++
+		}
+	}
+	return names[:n], nil
 }
 
 func readProcUptime(root string) float64 {
@@ -131,22 +210,29 @@ func readMemTotalBytes(root string) uint64 {
 }
 
 func (s *procSampler) sample(root string, now time.Time) (processSample, error) {
-	dirs, err := filepath.Glob(filepath.Join(root, "proc/[0-9]*"))
+	procRoot := filepath.Join(root, "proc")
+	pidNames, err := readProcPIDNames(procRoot)
 	if err != nil {
 		return processSample{}, err
 	}
 	uptime := readProcUptime(root)
-	memTotal := readMemTotalBytes(root)
 	pageSize := uint64(os.Getpagesize())
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.memTotalKnown || s.memTotalRoot != root {
+		s.memTotalBytes = readMemTotalBytes(root)
+		s.memTotalRoot = root
+		s.memTotalKnown = true
+	}
+	memTotal := s.memTotalBytes
 	elapsed := now.Sub(s.prevAt).Seconds()
 	usePrev := !s.prevAt.IsZero() && elapsed >= 0.2
 
-	procs := make([]ProcessInfo, 0, len(dirs))
-	next := make(map[int]procCPUPoint, len(dirs))
-	for _, dir := range dirs {
+	procs := make([]ProcessInfo, 0, len(pidNames))
+	next := make(map[int]procCPUPoint, len(pidNames))
+	for _, pidName := range pidNames {
+		dir := filepath.Join(procRoot, pidName)
 		raw, err := os.ReadFile(filepath.Join(dir, "stat"))
 		if err != nil {
 			continue // exited between the glob and the read
