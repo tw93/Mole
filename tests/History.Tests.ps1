@@ -68,6 +68,49 @@ Describe "mo history log reader" {
         }
     }
 
+    It "Counts a run across rotation and limits the combined history newest first" {
+        $path = Write-Fixture @(
+            "[2026-10-15 10:00:02] [clean run=a1] FAILED C:\Temp\two (access denied)",
+            "[2026-10-15 10:00:03] [purge run=b2] REMOVED C:\Code\build (-)"
+        )
+        # An unterminated last line must stay separate from the first current row.
+        [System.IO.File]::WriteAllText("$path.old", (@(
+            "# ========== clean run=a1 session started at 2026-10-15 10:00:00 ==========",
+            "[2026-10-15 10:00:01] [clean run=a1] REMOVED C:\Temp\one (-)"
+        ) -join [Environment]::NewLine))
+
+        $history = Read-MoleHistory -Path $path
+        $history.Operations.Count | Should -Be 3
+        $history.Sessions.Count | Should -Be 2
+        $history.Sessions[0].started_at | Should -Be "2026-10-15 10:00:00"
+        $history.Sessions[0].operation_count | Should -Be 2
+        $history.Sessions[0].actions.removed | Should -Be 1
+        $history.Sessions[0].actions.failed | Should -Be 1
+        $report = ConvertTo-MoleHistoryJson -History $history -Limit 2 -LogPath $path | ConvertFrom-Json
+        $report.operations.path | Should -Be @("C:\Code\build", "C:\Temp\two")
+        $report.sessions.run_id | Should -Be @("b2", "a1")
+    }
+
+    It "Reads the rotated log when the current log is absent" {
+        $path = Write-Fixture @("[2026-10-15 10:00:01] [clean run=a1] REMOVED C:\Temp\one (-)")
+        [System.IO.File]::Move($path, "$path.old")
+
+        $history = Read-MoleHistory -Path $path
+        $history.Operations.Count | Should -Be 1
+        $history.Operations[0].path | Should -BeExactly "C:\Temp\one"
+    }
+
+    It "Keeps current operations visible while the rotated log is locked" {
+        $path = Write-Fixture @("[2026-10-15 10:00:01] [clean run=a1] REMOVED C:\Temp\one (-)")
+        $lock = [System.IO.File]::Open("$path.old", [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try {
+            $history = Read-MoleHistory -Path $path
+            $history.Operations.Count | Should -Be 1
+            $history.Operations[0].path | Should -BeExactly "C:\Temp\one"
+        }
+        finally { $lock.Dispose() }
+    }
+
     It "Gives a record whose session marker was rotated away its own session" {
         $path = Write-Fixture @("[2026-10-15 10:00:01] [purge run=c3] REMOVED C:\Code\app\node_modules (5.0MB)")
         $history = Read-MoleHistory -Path $path
