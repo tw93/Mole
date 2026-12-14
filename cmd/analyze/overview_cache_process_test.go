@@ -5,9 +5,81 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
+
+func TestOverviewReadWhileWriterWaitsForFileLock(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+	path := filepath.Join(home, "first")
+	if err := storeOverviewSize(path, 100); err != nil {
+		t.Fatal(err)
+	}
+	store, err := getOverviewSizeStorePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.Open(store + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer lock.Close() //nolint:errcheck
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for the writer to open the lock file, without guessing how
+	// long it takes to start or depending on a goroutine stack trace.
+	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := os.NewFile(uintptr(fd), "inotify")
+	defer events.Close() //nolint:errcheck
+	if _, err := unix.InotifyAddWatch(fd, lock.Name(), unix.IN_OPEN); err != nil {
+		t.Fatal(err)
+	}
+	workers.Go(func() {
+		if err := storeOverviewSize(path, 200); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := events.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var event [unix.SizeofInotifyEvent]byte
+	if _, err := events.Read(event[:]); err != nil {
+		t.Fatalf("waiting for writer to open lock: %v", err)
+	}
+
+	read := make(chan struct{})
+	workers.Go(func() {
+		defer close(read)
+		if got, err := loadStoredOverviewSize(path); err != nil || got != 100 {
+			t.Errorf("while locked: got %d, %v, want 100", got, err)
+		}
+	})
+	select {
+	case <-read:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reader stalled behind a writer waiting for the file lock")
+	}
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	workers.Wait()
+	if got, err := loadStoredOverviewSize(path); err != nil || got != 200 {
+		t.Fatalf("after unlock: got %d, %v, want 200", got, err)
+	}
+}
 
 // A second Analyze refreshes one row and invalidates another while the
 // original process still has both old values in memory.

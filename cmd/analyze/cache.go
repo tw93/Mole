@@ -270,8 +270,6 @@ func evictOverviewSnapshotsLocked() {
 // Serialize the whole read-modify-write across processes. Lock a stable
 // sibling because each successful save replaces the JSON file by rename.
 func updateOverviewSnapshots(edit func() bool) error {
-	overviewSnapshotMu.Lock()
-	defer overviewSnapshotMu.Unlock()
 	storePath, err := getOverviewSizeStorePath()
 	if err != nil {
 		return err
@@ -284,6 +282,10 @@ func updateOverviewSnapshots(edit func() bool) error {
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
 		return err
 	}
+	// Readers can use the last complete snapshot while another process
+	// holds the file lock. Only serialize local access once we can edit.
+	overviewSnapshotMu.Lock()
+	defer overviewSnapshotMu.Unlock()
 	if err := refreshOverviewSnapshotsLocked(storePath); err != nil {
 		return err
 	}
