@@ -157,12 +157,81 @@ uninstall_normalize_last_used_display() {
     echo "$display"
 }
 
+# Batch-query kMDItemPhysicalSize for a slice of existing .app paths.
+# Writes one integer KB line per input path (0 for (null) or <=0) to out_file.
+# Returns 0 only when every path in every chunk aligned cleanly; propagates
+# signals (>=128); returns 1 on error/timeout/misalignment so callers fall back.
+_uninstall_batch_mdls_size_kb() {
+    local out_file="$1"
+    shift
+    : > "$out_file" || return 1
+    [[ $# -gt 0 ]] || return 0
+
+    local batch_timeout="2"
+    if [[ "${MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC:-}" == "0" ]]; then
+        batch_timeout="0"
+    fi
+
+    local -a all_paths=("$@")
+    local total=${#all_paths[@]} start=0 chunk_size=32
+    while ((start < total)); do
+        local -a chunk=("${all_paths[@]:$start:$chunk_size}")
+        local chunk_raw_file="${out_file}.raw"
+        local mdls_rc=0
+        run_with_timeout "$batch_timeout" mdls -name kMDItemPhysicalSize -raw -nullMarker "(null)" "${chunk[@]}" > "$chunk_raw_file" 2> /dev/null || mdls_rc=$?
+        if [[ $mdls_rc -ge 128 ]]; then
+            rm -f "$chunk_raw_file" # SAFE: exact scratch file created in this batch helper
+            return "$mdls_rc"
+        fi
+        if [[ $mdls_rc -ne 0 || ! -s "$chunk_raw_file" ]]; then
+            rm -f "$chunk_raw_file" # SAFE: exact scratch file created in this batch helper
+            return 1
+        fi
+
+        # Append one NUL so Bash 3.2 `read -r -d ''` reads every record including the last.
+        printf '\0' >> "$chunk_raw_file"
+        local -a chunk_kbs=()
+        local raw_val="" parse_failed=0
+        while IFS= read -r -d '' raw_val; do
+            raw_val="${raw_val%$'\n'}"
+            raw_val="${raw_val%$'\r'}"
+            if [[ "$raw_val" == "(null)" ]]; then
+                chunk_kbs+=("0")
+            elif [[ "$raw_val" =~ ^[0-9]+$ ]]; then
+                if [[ "$raw_val" -gt 0 ]]; then
+                    chunk_kbs+=("$(((raw_val + 1023) / 1024))")
+                else
+                    chunk_kbs+=("0")
+                fi
+            else
+                parse_failed=1
+                break
+            fi
+        done < "$chunk_raw_file"
+        rm -f "$chunk_raw_file" # SAFE: exact scratch file created in this batch helper
+
+        if [[ $parse_failed -ne 0 || ${#chunk_kbs[@]} -ne ${#chunk[@]} ]]; then
+            return 1
+        fi
+        printf '%s\n' "${chunk_kbs[@]}" >> "$out_file"
+        start=$((start + chunk_size))
+    done
+    return 0
+}
+
 uninstall_quick_app_size_kb() {
     local app_path="$1"
     [[ -n "$app_path" && -d "$app_path" ]] || {
         echo "0"
         return 0
     }
+
+    if [[ -n "${_MOLE_PREFETCHED_APP_SIZE_PATH:-}" && "$_MOLE_PREFETCHED_APP_SIZE_PATH" == "$app_path" ]]; then
+        local prefetched_kb="${_MOLE_PREFETCHED_APP_SIZE_KB:-0}"
+        [[ "$prefetched_kb" =~ ^[0-9]+$ ]] || prefetched_kb=0
+        printf '%s\n' "$prefetched_kb"
+        return 0
+    fi
 
     local physical_size
     physical_size=$(run_with_timeout "$MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC" mdls -name kMDItemPhysicalSize -raw "$app_path" 2> /dev/null || echo "")
@@ -1346,12 +1415,55 @@ _scan_resolve_uncached() {
     # Also avoids expanding an empty array; macOS bash 3.2 (the /bin/bash that
     # this script targets) treats `"${empty[@]}"` as unbound under `set -u`.
     if ((total_apps > 0)); then
+        local -a _cold_prefetched_size_path=() _cold_prefetched_size_kb=()
+        local -a _cold_batch_paths=() _cold_batch_tuple_idx=()
+        local _cold_idx=0 _cold_tuple _cold_path
+        for _cold_tuple in "${app_data_tuples[@]}"; do
+            _cold_prefetched_size_path+=("")
+            _cold_prefetched_size_kb+=("")
+            IFS='|' read -r _cold_path _ <<< "$_cold_tuple"
+            if [[ -n "$_cold_path" && -d "$_cold_path" ]]; then
+                _cold_batch_paths+=("$_cold_path")
+                _cold_batch_tuple_idx+=("$_cold_idx")
+            fi
+            _cold_idx=$((_cold_idx + 1))
+        done
+
+        if ((${#_cold_batch_paths[@]} >= 2)); then
+            local _cold_batch_dir="" _cold_batch_out=""
+            if _cold_batch_dir=$(create_temp_dir); then
+                _cold_batch_out="${_cold_batch_dir}/mdls_size.out"
+                local _cold_batch_rc=0
+                _uninstall_batch_mdls_size_kb "$_cold_batch_out" "${_cold_batch_paths[@]}" || _cold_batch_rc=$?
+                if [[ $_cold_batch_rc -eq 0 && -f "$_cold_batch_out" ]]; then
+                    local _cold_kb="" _cold_bi=0
+                    while IFS= read -r _cold_kb && [[ $_cold_bi -lt ${#_cold_batch_tuple_idx[@]} ]]; do
+                        local _target_idx="${_cold_batch_tuple_idx[$_cold_bi]}"
+                        _cold_prefetched_size_path[_target_idx]="${_cold_batch_paths[$_cold_bi]}"
+                        _cold_prefetched_size_kb[_target_idx]="$_cold_kb"
+                        _cold_bi=$((_cold_bi + 1))
+                    done < "$_cold_batch_out"
+                fi
+                rm -f "$_cold_batch_out" "${_cold_batch_out}.raw" # SAFE: exact batch mdls scratch files
+                rmdir "$_cold_batch_dir" 2> /dev/null || true
+                if [[ $_cold_batch_rc -ge 128 ]]; then
+                    return "$_cold_batch_rc"
+                fi
+            fi
+        fi
+
+        local _tuple_idx=0
         for app_data_tuple in "${app_data_tuples[@]}"; do
             ((app_count++))
+            local _pre_size_path="${_cold_prefetched_size_path[$_tuple_idx]:-}"
+            local _pre_size_kb="${_cold_prefetched_size_kb[$_tuple_idx]:-}"
+            _tuple_idx=$((_tuple_idx + 1))
             # Redirect stdin from /dev/null so the perl timeout fallback used by
             # process_app_metadata does not hand the controlling terminal to its
             # timed mdls/du child from this background worker (issue #1222).
-            process_app_metadata "$app_data_tuple" "$scan_raw_file" < /dev/null &
+            _MOLE_PREFETCHED_APP_SIZE_PATH="$_pre_size_path" \
+                _MOLE_PREFETCHED_APP_SIZE_KB="$_pre_size_kb" \
+                process_app_metadata "$app_data_tuple" "$scan_raw_file" < /dev/null &
             metadata_worker_pids+=($!)
             update_scan_status "Scanning applications..." "$app_count" "$total_apps"
 
