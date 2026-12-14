@@ -4,7 +4,7 @@ This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid
 
 ## 2026-12-14 Analyze directory cache
 
-`17b6b1a7` (CLI-SYNC-40, I-39) checks the scanned folder on re-entry and Back. Replacing it drops stale rows and progress. A timestamp change alone keeps the parent selection during refresh. The Go tests reproduced both cases on `616189a1`. The Go suite, Analyze race suite and 16 shuffled navigation race runs passed on macOS. Windows amd64 cross-build, test compilation, vet and lint passed. Native Windows execution and release verification remain open.
+`9f734433` (CLI-SYNC-40, I-39) checks the scanned folder on re-entry and Back. Replacing it drops stale rows and progress. A timestamp change alone keeps the parent selection during refresh. The Go tests reproduced both cases on `616189a1`. The Go suite, Analyze race suite and 16 shuffled navigation race runs passed on macOS. Windows amd64 cross-build, test compilation, vet and lint passed. Native Windows execution and release verification remain open.
 
 ## 2026-12-13 Analyze listing changes
 

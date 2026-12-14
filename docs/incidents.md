@@ -67,4 +67,4 @@ record which rows it finds.
 | I-36 | 2026-12-13 | `mo analyze --json` included the bytes of files inside folded directories such as `node_modules` but left those files out of `total_files`. | unknown | 41a0376c | unit | `TestPerformScanForJSONCountsFilesInsideFoldedDirectories` |
 | I-37 | 2026-12-13 | After Backspace in Analyze, Delete could retain a child selection with no target to display in the parent. | unknown | 59b609d8 | unit | `TestBackDropsChildSelectionBeforeDelete` |
 | I-38 | 2026-12-13 | Failed Analyze scans left the previous listing available for actions under the current path. | unknown | 59b609d8 | unit | `TestFailedScanDropsPreviousListing` |
-| I-39 | 2026-12-14 | Analyze reused the previous folder's rows, totals and progress estimate after another directory took its path, even with the same modification time. | unknown | 17b6b1a7 | unit | `TestDirectoryCacheRejectsReplacement` |
+| I-39 | 2026-12-14 | Analyze reused the previous folder's rows, totals and progress estimate after another directory took its path, even with the same modification time. | unknown | 9f734433 | unit | `TestDirectoryCacheRejectsReplacement` |
