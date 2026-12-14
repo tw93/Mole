@@ -2,6 +2,10 @@
 
 This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid Windows app or the macOS CLI. Read [AGENTS.md](../AGENTS.md) and the area rules in `.claude/rules/` for current policy and [development pitfalls](development-pitfalls.md) for reusable lessons. Git history retains individual edits; this file records completed batches and their delivery boundaries. Recheck live state before resuming work.
 
+## 2026-12-14 History after log rotation
+
+`be2cab04` (CLI-SYNC-13, I-41) keeps earlier operations and session counts visible after rotation. Both missing-history tests failed on V1.48.0-windows and `a991414b`. All nine reader tests passed on macOS with PowerShell 7.7.1 and Pester 5.7.1, including a locked archive. A writer run past 5 MiB retained both sessions. Text and JSON checks, the Go suite and the Windows amd64 cross-build passed. Windows host tests and release delivery remain unverified.
+
 ## 2026-12-14 Analyze Recycle Bin results
 
 `82295e0d` (CLI-SYNC-40, I-40) keeps refusals and partial results visible through the automatic rescan. The Go view tests failed on V1.48.0-windows and `421738ef` and passed with the fix. The full Go suite and Analyze race tests passed on macOS, as did the Windows amd64 cross-build, Analyze test compilation, vet and lint. The tests simulated results. Native Windows execution and release verification remain open.
