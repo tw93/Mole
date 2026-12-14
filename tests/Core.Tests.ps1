@@ -214,6 +214,23 @@ Describe "File Operations Module" {
             $result = Get-PathSize -Path "C:\NonExistent\Path\12345"
             $result | Should -Be 0
         }
+
+        It "Should sum nested files including hidden files and not follow directory junctions" {
+            $root = Join-Path $script:TestDir "nested"
+            $sub = Join-Path $root "sub"
+            $target = Join-Path $script:TestDir "junction-target"
+            $link = Join-Path $root "linked-dir"
+            New-Item -ItemType Directory -Path $sub, $target -Force | Out-Null
+            [System.IO.File]::WriteAllBytes((Join-Path $sub "a.bin"), (New-Object byte[] 1200))
+            $hiddenPath = Join-Path $sub ".hidden.bin"
+            [System.IO.File]::WriteAllBytes($hiddenPath, (New-Object byte[] 300))
+            [System.IO.File]::SetAttributes($hiddenPath, [System.IO.FileAttributes]::Hidden)
+            [System.IO.File]::WriteAllBytes((Join-Path $target "outside.bin"), (New-Object byte[] 5000))
+            New-Item -ItemType Junction -Path $link -Target $target | Out-Null
+
+            (Get-PathSize -Path $root) | Should -Be 1500
+            (Get-PathSize -Path $link) | Should -Be 0
+        }
     }
 
     Context "Test-ProtectedPath" {
