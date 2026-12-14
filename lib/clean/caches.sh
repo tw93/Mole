@@ -333,7 +333,7 @@ discover_project_cache_roots() {
 
     if [[ "$configured" == "false" ]]; then
         for root in "${MOLE_PURGE_DEFAULT_SEARCH_PATHS[@]}"; do
-            [[ -d "$root" ]] && roots+=("$root")
+            [[ -d "$root" ]] && roots+=("$(mole_resolve_path_case_only "$root")")
         done
 
         local _indicator_tmp

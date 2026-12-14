@@ -1698,6 +1698,41 @@ EOF
     [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
 }
 
+@test "clean_project_caches keeps a cache whitelisted by a bracket entry spelled with another root case" {
+    # A bracket entry written with Mole's spelling of a default root
+    # (~/Code/[a]pp/build, ~/C*/app/[b]uild) must keep the cache now that the
+    # scan reports the root with its on-disk case (~/code).
+    local fixture_home
+    fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/bracket-root"
+    mkdir -p "$fixture_home/code/app/.dart_tool" "$fixture_home/code/app/build/outputs" \
+        "$fixture_home/.config/mole"
+    if [[ ! -d "$fixture_home/Code" ]]; then
+        skip "volume is case-sensitive"
+    fi
+    touch "$fixture_home/code/app/pubspec.yaml" "$fixture_home/code/app/.dart_tool/package_config.json"
+    echo "keep me" > "$fixture_home/code/app/build/outputs/app.apk"
+    mkdir -p "$fixture_home/code/tool/.dart_tool" "$fixture_home/code/tool/build/outputs"
+    touch "$fixture_home/code/tool/pubspec.yaml" "$fixture_home/code/tool/.dart_tool/package_config.json"
+    echo "keep me" > "$fixture_home/code/tool/build/outputs/tool.apk"
+    printf '%s\n' "$fixture_home/Code/[a]pp/build" "$fixture_home/C*/tool/[b]uild" \
+        > "$fixture_home/.config/mole/whitelist"
+
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=false
+MOLE_DRY_RUN=0
+MOLE_CURRENT_COMMAND=clean
+clean_project_caches
+# The scan reached the projects: their .dart_tool went.
+[[ ! -e "$HOME/code/app/.dart_tool" ]] || { echo "SCAN_MISSED"; exit 1; }
+[[ ! -e "$HOME/code/tool/.dart_tool" ]] || { echo "SCAN_MISSED_TOOL"; exit 1; }
+[[ -f "$HOME/code/app/build/outputs/app.apk" ]] || { echo "LOST_WHITELISTED_BUILD"; exit 1; }
+[[ -f "$HOME/code/tool/build/outputs/tool.apk" ]] || { echo "LOST_WILDCARD_ROOT_BUILD"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
+}
+
 @test "clean_project_caches scans configured roots instead of HOME" {
     local fixture_home
     fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/configured-roots"
@@ -1867,6 +1902,52 @@ printf 'COUNT=%s\n' "$(printf '%s\n' "$roots" | sed '/^$/d' | wc -l | tr -d ' ')
 EOF
     [ "$status" -eq 0 ]
     [[ "$output" == *"COUNT=1"* ]]
+}
+
+@test "discover_project_cache_roots reports a default root with its on-disk letter case" {
+    # The default roots list ~/Code. On a case-insensitive volume an on-disk
+    # ~/code answers to it, and every cleaned path, the dry-run list and the
+    # operations log used to read ~/Code/... for a folder the disk names ~/code.
+    local fixture_home
+    fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/root-case"
+    mkdir -p "$fixture_home/code/app/.dart_tool" "$fixture_home/.config/mole"
+    touch "$fixture_home/code/app/pubspec.yaml"
+    if [[ ! -d "$fixture_home/Code" ]]; then
+        skip "volume is case-sensitive"
+    fi
+
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+discover_project_cache_roots
+EOF
+    [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
+    [[ "$output" == *"$fixture_home/code"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"$fixture_home/Code"* ]] || { echo "$output"; return 1; }
+}
+
+@test "discover_project_cache_roots does not follow a linked default root to fix its case" {
+    # Only letter case is taken from the disk. A default root that is a link
+    # keeps the spelling it was reached by instead of becoming the link target.
+    local fixture_home
+    fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/root-link"
+    mkdir -p "$fixture_home/work/projects/app/.dart_tool" "$fixture_home/.config/mole"
+    touch "$fixture_home/work/projects/app/pubspec.yaml"
+    ln -s "$fixture_home/work/projects" "$fixture_home/Dev"
+    if [[ ! -d "$fixture_home/dev" ]]; then
+        skip "volume is case-sensitive"
+    fi
+
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+discover_project_cache_roots
+EOF
+    [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
+    [[ "$output" == *"$fixture_home/dev"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"$fixture_home/work/projects"* ]] || { echo "$output"; return 1; }
 }
 
 @test "clean_project_caches skips stalled root scans" {

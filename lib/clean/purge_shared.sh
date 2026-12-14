@@ -370,6 +370,32 @@ mole_purge_resolve_path_case() {
     fi
 }
 
+# The on-disk letter case of a path, and nothing else. The default roots are
+# Mole's own spelling (~/Code, ~/dev), and an on-disk ~/code answers to ~/Code
+# on case-insensitive APFS, so cleaned paths and the operations log named a
+# folder the disk does not have. The physical path is used only when it differs
+# from the given one in ASCII letter case alone: a root reached through a link
+# keeps the spelling it was reached by rather than becoming the link target
+# (on a case-sensitive volume, a link to a sibling spelled in another case does
+# resolve to it). The caller's spelling of HOME is kept, so checks against
+# "$HOME/" still hold.
+mole_resolve_path_case_only() {
+    local path="$1" physical folded_path folded_physical
+    physical=$(mole_purge_resolve_path_case "$path")
+    mole_ascii_lowercase folded_path "$path"
+    mole_ascii_lowercase folded_physical "$physical"
+    if [[ "$folded_physical" != "$folded_path" ]]; then
+        printf '%s\n' "$path"
+        return 0
+    fi
+    # ASCII folding keeps the length, so the HOME prefix lines up character for
+    # character.
+    if [[ -n "${HOME:-}" && "$path" == "$HOME/"* ]]; then
+        physical="$HOME${physical:${#HOME}}"
+    fi
+    printf '%s\n' "$physical"
+}
+
 # Whether BSD find knows the dataless file flag (macOS 10.15 and later). The
 # answer is memoized per process. Report a timeout separately so a caller can
 # keep a target when support is unknown, and propagate signals.

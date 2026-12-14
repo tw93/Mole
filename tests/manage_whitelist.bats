@@ -1842,6 +1842,53 @@ SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "is_path_whitelisted ignores letter case in the folders of a bracket entry that have no bracket" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/base.sh"
+source "$PROJECT_ROOT/lib/core/app_protection.sh"
+
+# APFS ignores letter case, so in an entry with a bracket expression each
+# folder without one is folded as a plain entry is, wherever it sits.
+WHITELIST_PATTERNS=(
+    "/Users/alice/Code/[a]pp/build"
+    "/Users/alice/Work/**/[D]erivedData"
+    "/Users/bob/C*/app/[b]uild"
+    "/Users/carol/Cod?/app/[b]uild"
+)
+is_path_whitelisted "/Users/alice/code/app/build" || exit 11
+is_path_whitelisted "/Users/alice/CODE/app/build/outputs/app.apk" || exit 12
+is_path_whitelisted "/Users/alice/code" || exit 13
+is_path_whitelisted "/Users/alice/work/a/b/DerivedData" || exit 14
+is_path_whitelisted "/Users/alice/Code/app/build" || exit 15
+is_path_whitelisted "/Users/alice/code/app/Build" || exit 16
+is_path_whitelisted "/Users/bob/code/app/build" || exit 17
+is_path_whitelisted "/Users/carol/code/APP/build" || exit 18
+
+# A folder with a bracket expression still matches exactly.
+! is_path_whitelisted "/Users/alice/code/App/build" || exit 21
+! is_path_whitelisted "/Users/alice/work/a/deriveddata" || exit 23
+! is_path_whitelisted "/Users/alice/code/app/build-other" || exit 24
+! is_path_whitelisted "/Users/alice/codex/app/build" || exit 25
+! is_path_whitelisted "/Users/bob/code/app/Build" || exit 26
+WHITELIST_PATTERNS=("/Users/dave/Cod[e]/app/build")
+is_path_whitelisted "/USERS/DAVE/Code/APP/build" || exit 27
+! is_path_whitelisted "/Users/dave/code/app/build" || exit 28
+
+# The folded prefix stops at the folder boundary before the bracket, so a
+# bracket class in the first varying folder keeps its own meaning.
+WHITELIST_PATTERNS=("/Users/x/[!A-Z]*")
+(export LC_ALL=C; is_path_whitelisted "/USERS/X/foo") || exit 31
+(export LC_ALL=C; ! is_path_whitelisted "/users/x/Foo") || exit 32
+
+# The caller's entries keep their own spelling.
+WHITELIST_PATTERNS=("/Users/alice/Code/[a]pp/build")
+is_path_whitelisted "/Users/alice/code/app/build" || exit 41
+[[ "${WHITELIST_PATTERNS[0]}" == "/Users/alice/Code/[a]pp/build" ]] || exit 42
+SH
+    [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
+}
+
 @test "built-in Xcode device support whitelist row keeps stale DeviceSupport version dirs" {
     local test_home="$HOME/xcode-ds-whitelist-e2e"
     local ds_dir="$test_home/Library/Developer/Xcode/iOS DeviceSupport"

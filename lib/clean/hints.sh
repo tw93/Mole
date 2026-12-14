@@ -420,6 +420,8 @@ probe_project_artifact_hints() {
         [[ $root_probe_rc -eq 0 ]] || continue
         if [[ "$configured_roots" == true ]]; then
             root=$(mole_purge_resolve_path_case "$root")
+        else
+            root=$(mole_resolve_path_case_only "$root")
         fi
         # In-place spinner text swap per root: a multi-second walk with a
         # static label reads as a hang, a moving path reads as progress.

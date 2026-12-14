@@ -390,6 +390,35 @@ EOF
     fi
 }
 
+@test "mole_resolve_path_case_only takes only letter case from the disk" {
+    local fixture_home
+    # Upper case in the name, so the HOME-spelling check below always tests something.
+    fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/Case-Only"
+    mkdir -p "$fixture_home/code" "$fixture_home/work/projects"
+    ln -s "$fixture_home/work/projects" "$fixture_home/Dev"
+    if [[ ! -d "$fixture_home/Code" ]]; then
+        skip "volume is case-sensitive"
+    fi
+    local folded_home
+    folded_home=$(printf '%s' "$fixture_home" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+
+    run env HOME="$fixture_home" FOLDED_HOME="$folded_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/purge_shared.sh"
+# Letter case comes from the disk.
+[[ "$(mole_resolve_path_case_only "$HOME/Code")" == "$HOME/code" ]] || exit 11
+# A link keeps the spelling it was reached by, not its target.
+[[ "$(mole_resolve_path_case_only "$HOME/dev")" == "$HOME/dev" ]] || exit 12
+# A path that does not exist comes back unchanged.
+[[ "$(mole_resolve_path_case_only "$HOME/Missing")" == "$HOME/Missing" ]] || exit 13
+# The caller's spelling of HOME is kept, only the part below it is fixed.
+HOME="$FOLDED_HOME"
+[[ "$(mole_resolve_path_case_only "$HOME/Code")" == "$HOME/code" ]] || exit 14
+EOF
+    [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
+}
+
 @test "incomplete discovery keeps completed roots without saving a partial scope" {
     mkdir -p "$HOME/discovery"
     run env HOME="$HOME/discovery" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'EOF'
