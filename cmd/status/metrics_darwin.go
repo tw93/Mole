@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,15 @@ func init() {
 	collectHostInfoFunc = collectDarwinHostInfo
 	ioCountersFunc = readDarwinNetIOCounters
 	diskPartitionsFunc = readDarwinDiskPartitions
+	readMemoryPressureLevelFunc = readDarwinMemoryPressureLevel
+}
+
+func readDarwinMemoryPressureLevel() (string, error) {
+	level, err := unix.SysctlUint32("kern.memorystatus_vm_pressure_level")
+	if err != nil {
+		return "", err
+	}
+	return strconv.FormatUint(uint64(level), 10), nil
 }
 
 type darwinStaticHostMeta struct {

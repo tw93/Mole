@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,11 +26,30 @@ var (
 	gpuIdleResidencyRe   = regexp.MustCompile(`GPU idle residency:\s+([\d.]+)%`)
 )
 
-func (c *Collector) collectGPU(now time.Time) ([]GPUStatus, error) {
+type displaysProfilerReader struct {
+	once sync.Once
+	out  string
+	err  error
+}
+
+func (r *displaysProfilerReader) read() (string, error) {
+	r.once.Do(func() {
+		if !commandExists("system_profiler") {
+			r.err = errors.New("system_profiler unavailable")
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), systemProfilerTimeout)
+		defer cancel()
+		r.out, r.err = runCmd(ctx, "system_profiler", "-json", "SPDisplaysDataType")
+	})
+	return r.out, r.err
+}
+
+func (c *Collector) collectGPUWith(now time.Time, dp *displaysProfilerReader) ([]GPUStatus, error) {
 	if runtime.GOOS == "darwin" {
 		// Static GPU info (cached 10 min).
 		if len(c.cachedGPU) == 0 || c.lastGPUAt.IsZero() || now.Sub(c.lastGPUAt) >= macGPUInfoTTL {
-			if gpus, err := readMacGPUInfo(); err == nil && len(gpus) > 0 {
+			if gpus, err := readMacGPUInfoWith(dp); err == nil && len(gpus) > 0 {
 				c.cachedGPU = gpus
 				c.lastGPUAt = now
 			}
@@ -92,15 +112,19 @@ func (c *Collector) collectGPU(now time.Time) ([]GPUStatus, error) {
 	return gpus, nil
 }
 
-func readMacGPUInfo() ([]GPUStatus, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), systemProfilerTimeout)
-	defer cancel()
-
-	if !commandExists("system_profiler") {
-		return nil, errors.New("system_profiler unavailable")
+func readMacGPUInfoWith(dp *displaysProfilerReader) ([]GPUStatus, error) {
+	var out string
+	var err error
+	if dp != nil {
+		out, err = dp.read()
+	} else {
+		if !commandExists("system_profiler") {
+			return nil, errors.New("system_profiler unavailable")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), systemProfilerTimeout)
+		defer cancel()
+		out, err = runCmd(ctx, "system_profiler", "-json", "SPDisplaysDataType")
 	}
-
-	out, err := runCmd(ctx, "system_profiler", "-json", "SPDisplaysDataType")
 	if err != nil {
 		return nil, err
 	}

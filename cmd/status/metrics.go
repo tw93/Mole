@@ -450,8 +450,10 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 	}
 
 	// Share one AppleSmartBattery ioreg read across the concurrent battery
-	// and thermal collectors in this sweep.
+	// and thermal collectors in this sweep, and one SPDisplaysDataType read
+	// across the GPU and hardware collectors.
 	sb := &smartBatteryReader{}
+	dp := &displaysProfilerReader{}
 
 	// Launch independent collection tasks.
 	tasks := []func() error{
@@ -493,7 +495,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 		// Sensors disabled - CPU temp already shown in CPU card
 		// collect(func() (err error) { sensorStats, _ = collectSensors(); return nil })
 		func() (err error) {
-			collected.gpuStats, err = c.collectGPU(now)
+			collected.gpuStats, err = c.collectGPUWith(now, dp)
 			if err == nil {
 				next.gpu = slices.Clone(collected.gpuStats)
 			}
@@ -528,7 +530,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 	hwDone := false
 	if !c.hasStatic || now.Sub(c.lastHWAt) > 10*time.Minute {
 		tasks = append(tasks, func() error {
-			hwStatic = collectHardwareStatic()
+			hwStatic = collectHardwareStaticWith(dp)
 			hwDone = true
 			return nil
 		})

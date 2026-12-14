@@ -24,8 +24,8 @@ func TestStatusWatchProcess(t *testing.T) {
 	if mode == "" {
 		t.Skip("watch subprocess helper")
 	}
-	runCmd = func(_ context.Context, name string, args ...string) (string, error) {
-		if mode == "process-failed" && name == "/usr/sbin/sysctl" && strings.Join(args, " ") == "-n kern.memorystatus_vm_pressure_level" {
+	if mode == "process-failed" {
+		readMemoryPressureLevelFunc = func() (string, error) {
 			// This probe runs only during full collection. Count real
 			// dispatches to ensure a process failure cannot restart it each tick.
 			file, err := os.OpenFile(filepath.Join(os.Getenv("HOME"), "full-refreshes"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -37,8 +37,10 @@ func TestStatusWatchProcess(t *testing.T) {
 			if err != nil {
 				return "", err
 			}
-			return "1\n", nil
+			return "1", nil
 		}
+	}
+	runCmd = func(_ context.Context, name string, args ...string) (string, error) {
 		return "", errors.New("optional metric unavailable")
 	}
 	commandExists = func(string) bool { return false }

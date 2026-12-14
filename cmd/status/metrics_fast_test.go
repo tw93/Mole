@@ -309,13 +309,18 @@ func TestFullCollectionPublishesIndependentEnrichment(t *testing.T) {
 			origRunCmd, origCommandExists := runCmd, commandExists
 			origPartitions, origUsage := diskPartitionsFunc, diskUsageFunc
 			origProcesses := collectProcessesFunc
+			origPressure := readMemoryPressureLevelFunc
 			t.Cleanup(func() {
 				runCmd, commandExists = origRunCmd, origCommandExists
 				diskPartitionsFunc, diskUsageFunc = origPartitions, origUsage
 				collectProcessesFunc = origProcesses
+				readMemoryPressureLevelFunc = origPressure
 			})
 
 			level, total, failDisk := "1", uint64(2<<30), false
+			readMemoryPressureLevelFunc = func() (string, error) {
+				return level, nil
+			}
 			runCmd = func(_ context.Context, name string, args ...string) (string, error) {
 				if name == "/usr/sbin/sysctl" && strings.Join(args, " ") == "-n kern.memorystatus_vm_pressure_level" {
 					return level + "\n", nil
