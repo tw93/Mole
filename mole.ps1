@@ -3,29 +3,43 @@
 # Main CLI entry point
 
 #Requires -Version 5.1
-param(
-    [Parameter(Position = 0)]
-    [string]$Command,
-
-    [Parameter(Position = 1, ValueFromRemainingArguments)]
-    [string[]]$CommandArgs,
-
-    [Alias('v')]
-    [switch]$Version,
-    
-    [Alias('h')]
-    [switch]$ShowHelp
-)
+param()
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
-# The installed .cmd launcher uses -File, which binds --debug as PowerShell's
-# common parameter instead of leaving it in CommandArgs for the child command.
-if ($PSBoundParameters.ContainsKey('Debug') -and $PSBoundParameters['Debug']) {
-    if ($null -eq $CommandArgs) { $CommandArgs = @('--debug') }
-    else { $CommandArgs += '--debug' }
-    $DebugPreference = 'SilentlyContinue'
+function Set-MoleArguments {
+    param(
+        [Parameter(Position = 0)]
+        [string]$Command,
+
+        [Parameter(Position = 1, ValueFromRemainingArguments)]
+        [string[]]$CommandArgs,
+
+        [Alias('v')]
+        [switch]$Version,
+
+        [Alias('h')]
+        [switch]$ShowHelp
+    )
+
+    # The installed .cmd launcher uses -File, which binds --debug as PowerShell's
+    # common parameter instead of leaving it in CommandArgs for the child command.
+    if ($PSBoundParameters.ContainsKey('Debug') -and $PSBoundParameters['Debug']) {
+        if ($null -eq $CommandArgs) { $CommandArgs = @('--debug') }
+        else { $CommandArgs += '--debug' }
+        $DebugPreference = 'SilentlyContinue'
+    }
+}
+
+# -File treats a bare -- as an ambiguous parameter before the script runs.
+# Bind Analyze's arguments as data in that case. Dot-source the same binder
+# for ordinary calls so named parameters and common switches still work.
+if ($args.Count -gt 0 -and $args[0] -in @('analyze', 'analyse') -and $args -contains '--') {
+    . Set-MoleArguments -Command $args[0] -CommandArgs $args[1..($args.Count - 1)]
+}
+else {
+    . Set-MoleArguments @args
 }
 
 # Get script directory
@@ -327,6 +341,13 @@ function Invoke-MoleCommand {
             # characters belong to the argument and must be preserved.
             $cleanArg = $argList[$index]
 
+            if ($CommandName -eq 'analyze' -and $cleanArg -eq '--') {
+                for ($index++; $index -lt $argList.Count; $index++) {
+                    $positionalArgs += $argList[$index]
+                }
+                break
+            }
+
             if ($cleanArg -match '^-{1,2}([\w-]+)$') {
                 # A switch (--dry-run), or a flag that takes the next word as
                 # its value (--interval 1s), as the command declares it.
@@ -339,6 +360,11 @@ function Invoke-MoleCommand {
                 }
                 $takesValue = $declared[$paramName].ParameterType -ne [System.Management.Automation.SwitchParameter]
                 $next = $index + 1
+                if ($CommandName -eq 'analyze' -and $takesValue -and $next -lt $argList.Count -and $argList[$next] -eq '--') {
+                    Write-MoleError "Missing value for mo analyze option: $cleanArg"
+                    $script:MoleExitCode = 2
+                    return
+                }
                 if ($takesValue -and $next -lt $argList.Count -and [string]$argList[$next] -notmatch '^-{1,2}[A-Za-z]') {
                     $splatParams[$paramName] = $argList[$next]
                     $index = $next

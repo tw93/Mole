@@ -2,6 +2,10 @@
 
 This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid Windows app or the macOS CLI. Read [AGENTS.md](../AGENTS.md) and the area rules in `.claude/rules/` for current policy and [development pitfalls](development-pitfalls.md) for reusable lessons. Git history retains individual edits; this file records completed batches and their delivery boundaries. Recheck live state before resuming work.
 
+## 2026-12-14 Literal paths in Analyze
+
+`2faec315` (CLI-SYNC-19, I-42) passes a path after `--` through both launcher forms. The router at `6a48f897` matches V1.48.0-windows byte for byte. Both launcher tests failed there and passed with the fix on macOS using PowerShell 7.7.1. All 37 focused Pester cases passed with a stand-in for the four ComSpec exit-code checks. The Go suite and Windows amd64 cross-build passed. Windows PowerShell 5.1, native install tests, real PC checks and release delivery remain unverified.
+
 ## 2026-12-14 History after log rotation
 
 `40b7e61c` (CLI-SYNC-13, I-41) keeps earlier operations and session counts visible after rotation. Both missing-history tests failed on V1.48.0-windows and `a991414b`. All nine reader tests passed on macOS with PowerShell 7.7.1 and Pester 5.7.1, including a locked archive. A writer run past 5 MiB retained both sessions. Text and JSON checks, the Go suite and the Windows amd64 cross-build passed. Windows host tests and release delivery remain unverified.
