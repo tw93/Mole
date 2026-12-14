@@ -762,7 +762,7 @@ EOF
     [[ "$output" != *"importcache3"* ]] || return 1
     [[ "$output" != *"AigcMaterailCache"* ]] || return 1
     [[ "$output" != *"agencycache"* ]] || return 1
-    [[ "$output" != *"Projects"* ]] || return 1
+    [[ "$output" != *"User Data/Projects"* ]] || return 1
 }
 
 @test "jianying_pro_is_running ignores the resident menu-bar tray helper" {
