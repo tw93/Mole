@@ -4,7 +4,7 @@ This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid
 
 ## 2026-12-13 Analyze listing changes
 
-`2274e736` (CLI-SYNC-40, I-37 and I-38) clears selections on navigation, checks the displayed target set again on confirmation and discards stale rows after a failed scan. The Go regressions reproduced the previous behavior on `5633e124`. The Go suite and eight focused race runs passed on macOS. Windows amd64 build, vet, Analyze test compilation and lint passed. The tests inspect commands without executing them. Native Windows execution and release verification remain open.
+`59b609d8` (CLI-SYNC-40, I-37 and I-38) clears selections on navigation, checks the displayed target set again on confirmation and discards stale rows after a failed scan. The Go regressions reproduced the previous behavior on `5633e124`. The Go suite and eight focused race runs passed on macOS. Windows amd64 build, vet, Analyze test compilation and lint passed. The tests inspect commands without executing them. Native Windows execution and release verification remain open.
 
 ## 2026-12-13 Folded directory counts
 
