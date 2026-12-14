@@ -894,20 +894,19 @@ function Get-AppxInstallSizeKB {
     if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
     try {
         $root = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-        if (-not $root.PSIsContainer -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $null }
-        $pending = New-Object 'System.Collections.Generic.Stack[string]'
-        $pending.Push($root.FullName)
+        if (-not ($root -is [IO.DirectoryInfo]) -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $null }
+        $pending = New-Object 'System.Collections.Generic.Stack[IO.DirectoryInfo]'
+        $pending.Push($root)
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        $bytes = 0L
+        [long]$bytes = 0L
         while ($pending.Count -gt 0) {
             if ($timer.Elapsed.TotalSeconds -ge 15) { return $null }
-            $directory = Get-Item -LiteralPath $pending.Pop() -Force -ErrorAction Stop
-            if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }
-            foreach ($item in @(Get-ChildItem -LiteralPath $directory.FullName -Force -ErrorAction Stop)) {
+            $directory = $pending.Pop()
+            foreach ($item in $directory.EnumerateFileSystemInfos()) {
                 if ($timer.Elapsed.TotalSeconds -ge 15) { return $null }
                 if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }
-                if ($item.PSIsContainer) { $pending.Push($item.FullName) }
-                else { $bytes += $item.Length }
+                if ($item -is [IO.DirectoryInfo]) { $pending.Push($item) }
+                else { $bytes += ([IO.FileInfo]$item).Length }
             }
         }
         return [long][Math]::Ceiling($bytes / 1024)
@@ -988,7 +987,7 @@ function Get-InstalledApplications {
     # --list output may be redirected: Write-Host and progress would reach it.
     if (-not $Quiet) { Write-Info "Scanning installed applications..." }
 
-    $apps = @()
+    $apps = New-Object 'System.Collections.Generic.List[object]'
 
     # Registry paths for installed programs
     $registryPaths = @(
@@ -1019,7 +1018,7 @@ function Get-InstalledApplications {
             try {
                 $app = ConvertFrom-UninstallEntry -Entry $item
                 if ($app) {
-                    $apps += $app
+                    [void]$apps.Add($app)
                 }
             }
             catch {
@@ -1028,7 +1027,11 @@ function Get-InstalledApplications {
         }
     }
 
-    $apps = @(Merge-InstalledApps -Apps $apps)
+    $mergedApps = @(Merge-InstalledApps -Apps $apps.ToArray())
+    $apps = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($mergedApp in $mergedApps) {
+        [void]$apps.Add($mergedApp)
+    }
 
     # UWP / Store Apps
     if (-not $Quiet) {
@@ -1060,7 +1063,7 @@ function Get-InstalledApplications {
             $measuredKB = Get-AppxInstallSizeKB -Path $uwp.InstallLocation
             $sizeKB = if ($null -eq $measuredKB) { 0L } else { $measuredKB }
 
-            $apps += [PSCustomObject]@{
+            [void]$apps.Add([PSCustomObject]@{
                 Name = $name
                 Publisher = $uwp.Publisher
                 Version = $uwp.Version
@@ -1076,7 +1079,7 @@ function Get-InstalledApplications {
                 PackageFullName = $uwp.PackageFullName
                 InstallDate = $null
                 Source = "WindowsStore"
-            }
+            })
         }
     }
     catch {
