@@ -105,6 +105,116 @@ func TestCompletedListingKeepsSelectedPathInViewport(t *testing.T) {
 	}
 }
 
+func completeListing(t *testing.T, m model) model {
+	t.Helper()
+	start := m.scanCmd(m.path)().(liveScanStartMsg)
+	if start.err != nil {
+		t.Fatal(start.err)
+	}
+	defer start.cancel()
+	next, _ := m.Update(start)
+	m = next.(model)
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for m.scanning {
+		select {
+		case event, ok := <-start.events:
+			if !ok {
+				t.Fatal("scan ended before completion")
+			}
+			next, _ = m.Update(event)
+			m = next.(model)
+		case <-deadline.C:
+			t.Fatal("scan did not finish")
+		}
+	}
+	return m
+}
+
+func TestDirectoryCacheRejectsReplacement(t *testing.T) {
+	for _, visit := range []string{"summary", "revisit", "back", "missing"} {
+		t.Run(visit, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "root")
+			child := filepath.Join(root, "child")
+			if err := os.MkdirAll(child, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(child, "old"), []byte("old"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m := completeListing(t, newModel(root, false))
+			target := child
+			if visit != "summary" {
+				next, _ := m.enterSelectedDir()
+				m = completeListing(t, next.(model))
+				if visit == "back" {
+					target = root
+				} else {
+					next, _ = m.goBack()
+					m = next.(model)
+				}
+			}
+			before, err := os.Stat(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(target, target+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if visit != "missing" {
+				if err := os.Mkdir(target, 0700); err != nil {
+					t.Fatal(err)
+				}
+				// A replacement can have the same timestamp as the scanned folder.
+				if err := os.Chtimes(target, before.ModTime(), before.ModTime()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if visit == "back" {
+				next, _ := m.goBack()
+				m = next.(model)
+			} else {
+				next, _ := m.enterSelectedDir()
+				m = next.(model)
+			}
+			defer m.cancelLiveScan()
+			_, cached := m.cache[target]
+			if m.path != target || !m.scanning || m.liveScanID == 0 || cached ||
+				len(m.entries)+len(m.largeFiles) != 0 || m.totalSize != 0 || m.totalFiles != 0 || m.lastTotalFiles != 0 {
+				t.Fatalf("stale listing: path=%s scanning=%t cached=%t rows=%v bytes=%d previous files=%d", m.path, m.scanning, cached, m.entries, m.totalSize, m.lastTotalFiles)
+			}
+		})
+	}
+}
+
+func TestBackRefreshesChangedDirectoryWithoutLosingSelection(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "child")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "larger"), []byte("larger"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(child, "file"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := completeListing(t, newModel(root, false))
+	m.selectEntryPath(child)
+	next, _ := m.enterSelectedDir()
+	m = next.(model)
+	changed := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(root, changed, changed); err != nil {
+		t.Fatal(err)
+	}
+	next, _ = m.goBack()
+	m = next.(model)
+	defer m.cancelLiveScan()
+	if !m.scanning || m.liveScanID == 0 || len(m.entries) != 2 || m.selectedEntryPath() != child {
+		t.Fatalf("back: scanning=%t rows=%v selection=%q", m.scanning, m.entries, m.selectedEntryPath())
+	}
+}
+
 func TestWarmedDirectorySummaryRefreshesBeforeBrowsing(t *testing.T) {
 	root := t.TempDir()
 	child := filepath.Join(root, "child")
@@ -116,39 +226,17 @@ func TestWarmedDirectorySummaryRefreshesBeforeBrowsing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	complete := func(m model) model {
-		t.Helper()
-		start := m.scanCmd(m.path)().(liveScanStartMsg)
-		defer start.cancel()
-		next, _ := m.Update(start)
-		m = next.(model)
-		deadline := time.NewTimer(5 * time.Second)
-		defer deadline.Stop()
-		for m.scanning {
-			select {
-			case event, ok := <-start.events:
-				if !ok {
-					t.Fatal("scan ended before completion")
-				}
-				next, _ = m.Update(event)
-				m = next.(model)
-			case <-deadline.C:
-				t.Fatal("scan did not finish")
-			}
-		}
-		return m
-	}
-	m := complete(newModel(root, false))
+	m := completeListing(t, newModel(root, false))
 	if cached := m.cache[child]; !cached.NeedsRefresh || len(cached.Entries) > maxEntries {
 		t.Fatalf("recursive summary must stay bounded and refresh on entry: %+v", cached)
 	}
 	next, cmd := m.enterSelectedDir()
 	m = next.(model)
-	if m.path != child || !m.scanning || cmd == nil {
+	if m.path != child || !m.scanning || cmd == nil || len(m.entries) == 0 {
 		t.Fatal("entry reused a partial summary as a complete listing")
 	}
 	// Replace the queued request to exercise pre-dispatch cancellation too.
-	m = complete(m)
+	m = completeListing(t, m)
 	if len(m.entries) != 36 {
 		t.Fatalf("child listing kept only %d rows", len(m.entries))
 	}
