@@ -13,6 +13,10 @@ import (
 // collectFull schedules it inside its concurrent burst; finishHardware fills
 // the fields that depend on that burst's memory and disk results.
 func collectHardwareStatic() HardwareInfo {
+	return collectHardwareStaticWith(nil)
+}
+
+func collectHardwareStaticWith(dp *displaysProfilerReader) HardwareInfo {
 	if runtime.GOOS != "darwin" {
 		return HardwareInfo{
 			Model:       "Unknown",
@@ -48,11 +52,17 @@ func collectHardwareStatic() HardwareInfo {
 		}
 	})
 
-	// Get refresh rate from display info (use mini detail to keep it fast).
+	// Get refresh rate from display info (reuses the shared SPDisplaysDataType read when provided).
 	wg.Go(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		out, err := runCmd(ctx, "system_profiler", "-detailLevel", "mini", "SPDisplaysDataType")
+		var out string
+		var err error
+		if dp != nil {
+			out, err = dp.read()
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			out, err = runCmd(ctx, "system_profiler", "-detailLevel", "mini", "SPDisplaysDataType")
+		}
 		if err == nil {
 			refreshRate = parseRefreshRate(out)
 		}
@@ -115,13 +125,14 @@ func parseRefreshRate(output string) string {
 		if strings.Contains(lower, "hz") {
 			fields := strings.Fields(lower)
 			for i, field := range fields {
-				if field == "hz" && i > 0 {
+				cleanField := strings.TrimRight(field, `",`)
+				if cleanField == "hz" && i > 0 {
 					if hz := parseInt(fields[i-1]); hz > maxHz && hz < 500 {
 						maxHz = hz
 					}
 					continue
 				}
-				if numStr, ok := strings.CutSuffix(field, "hz"); ok {
+				if numStr, ok := strings.CutSuffix(cleanField, "hz"); ok {
 					if numStr == "" && i > 0 {
 						numStr = fields[i-1]
 					}

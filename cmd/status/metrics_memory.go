@@ -90,6 +90,8 @@ func getFileBackedMemory() uint64 {
 	return 0
 }
 
+var readMemoryPressureLevelFunc func() (string, error)
+
 // getMemoryPressure reads the level the kernel publishes. The memory_pressure
 // tool prints page counters and a free percentage but never names the level,
 // so matching its output for "normal", "warn" or "critical" always came back
@@ -97,6 +99,11 @@ func getFileBackedMemory() uint64 {
 func getMemoryPressure() string {
 	if runtime.GOOS != "darwin" {
 		return ""
+	}
+	if readMemoryPressureLevelFunc != nil {
+		if out, err := readMemoryPressureLevelFunc(); err == nil {
+			return parseMemoryPressureLevel(out)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()

@@ -133,3 +133,73 @@ func TestCollectHardwareStaticRunsProbesConcurrently(t *testing.T) {
 		t.Fatalf("collectHardwareStatic() = %+v, want %+v", hw, want)
 	}
 }
+
+func TestCollectFullSharesSingleDisplaysProfilerRead(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("system_profiler display probe is macOS-only")
+	}
+	origRunCmd := runCmd
+	origCommandExists := commandExists
+	origPartitions := diskPartitionsFunc
+	origUsage := diskUsageFunc
+	origCPU := collectCPUFunc
+	origMemory := collectMemoryFunc
+	origProcesses := collectProcessesFunc
+	t.Cleanup(func() {
+		runCmd = origRunCmd
+		commandExists = origCommandExists
+		diskPartitionsFunc = origPartitions
+		diskUsageFunc = origUsage
+		collectCPUFunc = origCPU
+		collectMemoryFunc = origMemory
+		collectProcessesFunc = origProcesses
+	})
+	t.Setenv("HOME", t.TempDir())
+
+	var displayCalls atomic.Int32
+	runCmd = func(_ context.Context, name string, args ...string) (string, error) {
+		switch {
+		case name == "system_profiler" && len(args) >= 2 && args[0] == "-json" && args[1] == "SPDisplaysDataType":
+			displayCalls.Add(1)
+			return `{
+				"SPDisplaysDataType": [{
+					"_name": "Apple M2",
+					"spdisplays_vendor": "sppci_vendor_Apple",
+					"spdisplays_metal": "spdisplays_metal3",
+					"sppci_cores": "10",
+					"spdisplays_ndrvs": [{
+						"_spdisplays_resolution": "1440 x 932 @ 120.00Hz"
+					}]
+				}]
+			}`, nil
+		case name == "sw_vers":
+			return "26.1\n", nil
+		case name == "system_profiler" && len(args) == 1 && args[0] == "SPHardwareDataType":
+			return "Hardware:\n    Model Name: MacBook Pro\n    Chip: Apple M2\n", nil
+		}
+		return "", errors.New("optional probe skipped")
+	}
+	commandExists = func(name string) bool { return name == "system_profiler" }
+	diskPartitionsFunc = func(bool) ([]disk.PartitionStat, error) {
+		return []disk.PartitionStat{{Device: "/dev/disk3s1", Mountpoint: "/", Fstype: "apfs"}}, nil
+	}
+	diskUsageFunc = func(string) (*disk.UsageStat, error) {
+		return &disk.UsageStat{Total: 2 << 30, Used: 1 << 30, Free: 1 << 30, UsedPercent: 50}, nil
+	}
+	collectCPUFunc = func() (CPUStatus, error) { return CPUStatus{LogicalCPU: 8}, nil }
+	collectMemoryFunc = func() (MemoryStatus, error) { return MemoryStatus{Total: 8 << 30}, nil }
+	collectProcessesFunc = func() (processSample, error) { return processSample{}, nil }
+
+	collector := NewCollector(ProcessWatchOptions{})
+	snapshot, _ := collector.Collect()
+
+	if got := displayCalls.Load(); got != 1 {
+		t.Fatalf("SPDisplaysDataType system_profiler calls = %d, want 1", got)
+	}
+	if snapshot.Hardware.RefreshRate != "120Hz" {
+		t.Fatalf("Hardware.RefreshRate = %q, want 120Hz", snapshot.Hardware.RefreshRate)
+	}
+	if len(snapshot.GPU) != 1 || snapshot.GPU[0].Name != "Apple M2" || snapshot.GPU[0].CoreCount != 10 {
+		t.Fatalf("GPU = %+v, want Apple M2 with 10 cores", snapshot.GPU)
+	}
+}

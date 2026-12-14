@@ -34,7 +34,12 @@ func TestGetMemoryPressureReadsKernelLevel(t *testing.T) {
 		t.Skip("memory pressure is a macOS probe")
 	}
 	origRunCmd := runCmd
-	t.Cleanup(func() { runCmd = origRunCmd })
+	origNative := readMemoryPressureLevelFunc
+	t.Cleanup(func() {
+		runCmd = origRunCmd
+		readMemoryPressureLevelFunc = origNative
+	})
+	readMemoryPressureLevelFunc = nil
 
 	// memory_pressure never names the level, so only the sysctl can answer
 	// (#1963). It runs by absolute path because PATH may leave out /usr/sbin
@@ -54,5 +59,39 @@ func TestGetMemoryPressureReadsKernelLevel(t *testing.T) {
 	}
 	if got := getMemoryPressure(); got != "" {
 		t.Fatalf("a failed read must report no level, got %q", got)
+	}
+}
+
+func TestGetMemoryPressureUsesNativeSysctlWithoutSubprocess(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("native sysctl memory pressure is macOS-only")
+	}
+	origRunCmd := runCmd
+	origNative := readMemoryPressureLevelFunc
+	t.Cleanup(func() {
+		runCmd = origRunCmd
+		readMemoryPressureLevelFunc = origNative
+	})
+
+	runCmd = func(_ context.Context, name string, args ...string) (string, error) {
+		t.Fatalf("unexpected subprocess call: %s %v", name, args)
+		return "", nil
+	}
+
+	// Verify the real Darwin native sysctl returns a valid level without spawning sysctl.
+	if got := getMemoryPressure(); got != "normal" && got != "warn" && got != "critical" {
+		t.Fatalf("native getMemoryPressure() = %q, want normal|warn|critical", got)
+	}
+
+	// Also verify mocked native responses map cleanly without subprocesses.
+	for _, tc := range []struct{ raw, want string }{
+		{"1", "normal"},
+		{"2", "warn"},
+		{"4", "critical"},
+	} {
+		readMemoryPressureLevelFunc = func() (string, error) { return tc.raw, nil }
+		if got := getMemoryPressure(); got != tc.want {
+			t.Fatalf("native level %q = %q, want %q", tc.raw, got, tc.want)
+		}
 	}
 }
