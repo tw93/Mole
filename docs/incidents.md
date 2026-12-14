@@ -68,3 +68,4 @@ record which rows it finds.
 | I-37 | 2026-12-13 | After Backspace in Analyze, Delete could retain a child selection with no target to display in the parent. | unknown | 59b609d8 | unit | `TestBackDropsChildSelectionBeforeDelete` |
 | I-38 | 2026-12-13 | Failed Analyze scans left the previous listing available for actions under the current path. | unknown | 59b609d8 | unit | `TestFailedScanDropsPreviousListing` |
 | I-39 | 2026-12-14 | Analyze reused the previous folder's rows, totals and progress estimate after another directory took its path, even with the same modification time. | unknown | 9f734433 | unit | `TestDirectoryCacheRejectsReplacement` |
+| I-40 | 2026-12-14 | Analyze hid Recycle Bin refusals in directory and Top Files views. After a partial move, the rescan replaced the failure reason with the new total. | unknown | 359f4d2d | unit | `TestRecycleFailureVisibleInListing`, `TestPartialRecycleNoticeSurvivesRescan` |

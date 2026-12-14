@@ -2,6 +2,10 @@
 
 This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid Windows app or the macOS CLI. Read [AGENTS.md](../AGENTS.md) and the area rules in `.claude/rules/` for current policy and [development pitfalls](development-pitfalls.md) for reusable lessons. Git history retains individual edits; this file records completed batches and their delivery boundaries. Recheck live state before resuming work.
 
+## 2026-12-14 Analyze Recycle Bin results
+
+`359f4d2d` (CLI-SYNC-40, I-40) keeps refusals and partial results visible through the automatic rescan. The Go view tests failed on V1.48.0-windows and `421738ef` and passed with the fix. The full Go suite and Analyze race tests passed on macOS, as did the Windows amd64 cross-build, Analyze test compilation, vet and lint. The tests simulated results. Native Windows execution and release verification remain open.
+
 ## 2026-12-14 Analyze directory cache
 
 `9f734433` (CLI-SYNC-40, I-39) checks the scanned folder on re-entry and Back. Replacing it drops stale rows and progress. A timestamp change alone keeps the parent selection during refresh. The Go tests reproduced both cases on `616189a1`. The Go suite, Analyze race suite and 16 shuffled navigation race runs passed on macOS. Windows amd64 cross-build, test compilation, vet and lint passed. Native Windows execution and release verification remain open.
