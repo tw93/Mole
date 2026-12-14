@@ -139,6 +139,11 @@ Describe "Base Module" {
             $result = Get-FreeSpace -Drive "C:"
             $result | Should -Not -BeNullOrEmpty
         }
+
+        It "Should return Unknown for invalid or missing drive" {
+            Get-FreeSpace -Drive "" | Should -Be "Unknown"
+            Get-FreeSpace -Drive "Z:" | Should -Be "Unknown"
+        }
     }
 }
 

@@ -300,10 +300,18 @@ function Get-FreeSpace {
         Human-readable string (e.g., "100GB")
     #>
     param([string]$Drive = $env:SystemDrive)
-    
-    $disk = Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$Drive'" -ErrorAction SilentlyContinue
-    if ($disk) {
-        return Format-ByteSize -Bytes $disk.FreeSpace
+
+    try {
+        $driveName = if ($Drive) { $Drive.Trim() } else { "" }
+        if ($driveName -match '^([A-Za-z]):?\\?$') {
+            $driveInfo = [System.IO.DriveInfo]::new($Matches[1])
+            if ($driveInfo.IsReady) {
+                return Format-ByteSize -Bytes $driveInfo.TotalFreeSpace
+            }
+        }
+    }
+    catch {
+        Write-Debug "Get-FreeSpace failed for '$Drive': $_"
     }
     return "Unknown"
 }
