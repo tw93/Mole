@@ -40,11 +40,24 @@ function Read-MoleHistory {
     $sessions = New-Object System.Collections.Generic.List[object]
     $operations = New-Object System.Collections.Generic.List[object]
     $byRun = @{}
-    if (-not [System.IO.File]::Exists($Path)) {
-        return @{ Sessions = @(); Operations = @() }
+
+    # Read each file separately so a missing final newline cannot join two rows.
+    # Keep one run index for sessions that span rotation.
+    $lines = New-Object System.Collections.Generic.List[string]
+    if ([System.IO.File]::Exists("$Path.old")) {
+        try {
+            $lines.AddRange([System.IO.File]::ReadAllLines("$Path.old"))
+        }
+        catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+            # A locked or unreadable archive must not hide the current log.
+            Write-Debug "Cannot read $Path.old: $($_.Exception.Message)"
+        }
+    }
+    if ([System.IO.File]::Exists($Path)) {
+        $lines.AddRange([System.IO.File]::ReadAllLines($Path))
     }
 
-    foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+    foreach ($line in $lines) {
         if ($line -match '^# ========== (\S+)(?: run=(\S+))? session started at (.+) ==========$') {
             $session = New-MoleHistorySession -Command $Matches[1] -RunId ([string]$Matches[2]) -StartedAt $Matches[3]
             $sessions.Add($session)
