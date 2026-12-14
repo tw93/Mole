@@ -4,7 +4,7 @@ This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid
 
 ## 2026-12-14 Literal paths in Analyze
 
-`2faec315` (CLI-SYNC-19, I-42) passes a path after `--` through both launcher forms. The router at `6a48f897` matches V1.48.0-windows byte for byte. Both launcher tests failed there and passed with the fix on macOS using PowerShell 7.7.1. All 37 focused Pester cases passed with a stand-in for the four ComSpec exit-code checks. The Go suite and Windows amd64 cross-build passed. Windows PowerShell 5.1, native install tests, real PC checks and release delivery remain unverified.
+`5a41cad7` (CLI-SYNC-19, I-42) passes a path after `--` through both launcher forms. The router at `6a48f897` matches V1.48.0-windows byte for byte. Both launcher tests failed there and passed with the fix on macOS using PowerShell 7.7.1. All 37 focused Pester cases passed with a stand-in for the four ComSpec exit-code checks. The Go suite and Windows amd64 cross-build passed. Windows PowerShell 5.1, native install tests, real PC checks and release delivery remain unverified.
 
 ## 2026-12-14 History after log rotation
 
