@@ -394,45 +394,49 @@ uninstall_resolve_display_name() {
         [[ -n "$playcover_name" && "$playcover_name" != "(null)" ]] && display_name="$playcover_name"
     elif [[ -f "$app_path/Contents/Info.plist" ]]; then
         # The bundle's own localized name is what Finder shows, so it wins and
-        # spares the mdls fork. mdls only ever reports the on-disk file name for
-        # an app bundle, which is exactly the unrecognizable string this avoids.
+        # spares the mdls and Info.plist plutil forks. mdls only ever reports
+        # the on-disk file name for an app bundle, which is exactly the
+        # unrecognizable string this avoids.
         local localized_name
         localized_name=$(_uninstall_localized_bundle_name "$app_path")
 
-        local md_display_name=""
-        if [[ -z "$localized_name" ]]; then
-            md_display_name=$(uninstall_run_with_user_locale run_with_timeout "$MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC" mdls -name kMDItemDisplayName -raw "$app_path" 2> /dev/null || echo "")
-        fi
-
-        local bundle_display_name
-        bundle_display_name=$(plutil -extract CFBundleDisplayName raw "$app_path/Contents/Info.plist" 2> /dev/null || echo "")
-        local bundle_name
-        bundle_name=$(plutil -extract CFBundleName raw "$app_path/Contents/Info.plist" 2> /dev/null || echo "")
-
-        # A path, or a hidden bundle's own file name (.Aegis-backup-1.app),
-        # is never a display name; the bundle's plist names it instead. With
-        # Spotlight off mdls answers (null) and the plist already wins, so
-        # this keeps the name the same on both kinds of Mac (#1791).
-        if [[ "$md_display_name" == /* || "$md_display_name" == .* ]]; then
-            md_display_name=""
-        fi
-        md_display_name="${md_display_name//|/-}"
-        md_display_name="${md_display_name//[$'\t\r\n']/}"
-
-        bundle_display_name="${bundle_display_name//|/-}"
-        bundle_display_name="${bundle_display_name//[$'\t\r\n']/}"
-
-        bundle_name="${bundle_name//|/-}"
-        bundle_name="${bundle_name//[$'\t\r\n']/}"
-
         if [[ -n "$localized_name" ]]; then
             display_name="$localized_name"
-        elif [[ -n "$md_display_name" && "$md_display_name" != "(null)" && "$md_display_name" != "$app_name" ]]; then
-            display_name="$md_display_name"
-        elif [[ -n "$bundle_display_name" && "$bundle_display_name" != "(null)" ]]; then
-            display_name="$bundle_display_name"
-        elif [[ -n "$bundle_name" && "$bundle_name" != "(null)" ]]; then
-            display_name="$bundle_name"
+        else
+            local md_display_name=""
+            md_display_name=$(uninstall_run_with_user_locale run_with_timeout "$MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC" mdls -name kMDItemDisplayName -raw "$app_path" 2> /dev/null || echo "")
+
+            # A path, or a hidden bundle's own file name (.Aegis-backup-1.app),
+            # is never a display name; the bundle's plist names it instead. With
+            # Spotlight off mdls answers (null) and the plist already wins, so
+            # this keeps the name the same on both kinds of Mac (#1791).
+            if [[ "$md_display_name" == /* || "$md_display_name" == .* ]]; then
+                md_display_name=""
+            fi
+            md_display_name="${md_display_name//|/-}"
+            md_display_name="${md_display_name//[$'\t\r\n']/}"
+
+            if [[ -n "$md_display_name" && "$md_display_name" != "(null)" && "$md_display_name" != "$app_name" ]]; then
+                display_name="$md_display_name"
+            else
+                local bundle_display_name=""
+                bundle_display_name=$(plutil -extract CFBundleDisplayName raw "$app_path/Contents/Info.plist" 2> /dev/null || echo "")
+                bundle_display_name="${bundle_display_name//|/-}"
+                bundle_display_name="${bundle_display_name//[$'\t\r\n']/}"
+
+                if [[ -n "$bundle_display_name" && "$bundle_display_name" != "(null)" ]]; then
+                    display_name="$bundle_display_name"
+                else
+                    local bundle_name=""
+                    bundle_name=$(plutil -extract CFBundleName raw "$app_path/Contents/Info.plist" 2> /dev/null || echo "")
+                    bundle_name="${bundle_name//|/-}"
+                    bundle_name="${bundle_name//[$'\t\r\n']/}"
+
+                    if [[ -n "$bundle_name" && "$bundle_name" != "(null)" ]]; then
+                        display_name="$bundle_name"
+                    fi
+                fi
+            fi
         fi
     fi
 
@@ -1416,15 +1420,26 @@ _scan_resolve_uncached() {
     # this script targets) treats `"${empty[@]}"` as unbound under `set -u`.
     if ((total_apps > 0)); then
         local -a _cold_prefetched_size_path=() _cold_prefetched_size_kb=()
-        local -a _cold_batch_paths=() _cold_batch_tuple_idx=()
-        local _cold_idx=0 _cold_tuple _cold_path
+        local -a _cold_batch_paths=() _cold_batch_size_tuple_idx=()
+        local -a _cold_prefetched_plist_path=() _cold_prefetched_bundle_id=()
+        local -a _cold_batch_plists=() _cold_batch_plist_tuple_idx=()
+        local _cold_idx=0 _cold_tuple _cold_path _cold_plist
         for _cold_tuple in "${app_data_tuples[@]}"; do
             _cold_prefetched_size_path+=("")
             _cold_prefetched_size_kb+=("")
+            _cold_prefetched_plist_path+=("")
+            _cold_prefetched_bundle_id+=("")
             IFS='|' read -r _cold_path _ <<< "$_cold_tuple"
             if [[ -n "$_cold_path" && -d "$_cold_path" ]]; then
                 _cold_batch_paths+=("$_cold_path")
-                _cold_batch_tuple_idx+=("$_cold_idx")
+                _cold_batch_size_tuple_idx+=("$_cold_idx")
+                _cold_plist="$_cold_path/Contents/Info.plist"
+                mole_is_playcover_app "$_cold_path" && _cold_plist="$_cold_path/Info.plist"
+                if [[ -f "$_cold_plist" ]]; then
+                    _cold_batch_plists+=("$_cold_plist")
+                    _cold_batch_plist_tuple_idx+=("$_cold_idx")
+                    _cold_prefetched_plist_path[_cold_idx]="$_cold_plist"
+                fi
             fi
             _cold_idx=$((_cold_idx + 1))
         done
@@ -1437,8 +1452,8 @@ _scan_resolve_uncached() {
                 _uninstall_batch_mdls_size_kb "$_cold_batch_out" "${_cold_batch_paths[@]}" || _cold_batch_rc=$?
                 if [[ $_cold_batch_rc -eq 0 && -f "$_cold_batch_out" ]]; then
                     local _cold_kb="" _cold_bi=0
-                    while IFS= read -r _cold_kb && [[ $_cold_bi -lt ${#_cold_batch_tuple_idx[@]} ]]; do
-                        local _target_idx="${_cold_batch_tuple_idx[$_cold_bi]}"
+                    while IFS= read -r _cold_kb && [[ $_cold_bi -lt ${#_cold_batch_size_tuple_idx[@]} ]]; do
+                        local _target_idx="${_cold_batch_size_tuple_idx[$_cold_bi]}"
                         _cold_prefetched_size_path[_target_idx]="${_cold_batch_paths[$_cold_bi]}"
                         _cold_prefetched_size_kb[_target_idx]="$_cold_kb"
                         _cold_bi=$((_cold_bi + 1))
@@ -1452,17 +1467,44 @@ _scan_resolve_uncached() {
             fi
         fi
 
+        if ((total_apps >= 2 && ${#_cold_batch_plists[@]} > 0)); then
+            local _cold_plutil_dir="" _cold_plutil_out=""
+            if _cold_plutil_dir=$(create_temp_dir); then
+                _cold_plutil_out="${_cold_plutil_dir}/cold.plutil"
+                local _cold_plutil_rc=0
+                _mole_plutil_batch_extract_cfbundle_ids "$_cold_plutil_out" "" "${_cold_batch_plists[@]}" || _cold_plutil_rc=$?
+                if [[ $_cold_plutil_rc -eq 0 && -f "$_cold_plutil_out" ]]; then
+                    local _cold_bid="" _cold_bi=0
+                    while IFS= read -r _cold_bid && [[ $_cold_bi -lt ${#_cold_batch_plist_tuple_idx[@]} ]]; do
+                        if [[ -n "$_cold_bid" && "$_cold_bid" != "(null)" ]]; then
+                            _cold_prefetched_bundle_id[${_cold_batch_plist_tuple_idx[$_cold_bi]}]="$_cold_bid"
+                        fi
+                        _cold_bi=$((_cold_bi + 1))
+                    done < "$_cold_plutil_out"
+                fi
+                rm -f "$_cold_plutil_out" # SAFE: exact batch plutil scratch file created above
+                rmdir "$_cold_plutil_dir" 2> /dev/null || true
+                if [[ $_cold_plutil_rc -ge 128 ]]; then
+                    return "$_cold_plutil_rc"
+                fi
+            fi
+        fi
+
         local _tuple_idx=0
         for app_data_tuple in "${app_data_tuples[@]}"; do
             ((app_count++))
             local _pre_size_path="${_cold_prefetched_size_path[$_tuple_idx]:-}"
             local _pre_size_kb="${_cold_prefetched_size_kb[$_tuple_idx]:-}"
+            local _pre_plist_path="${_cold_prefetched_plist_path[$_tuple_idx]:-}"
+            local _pre_bundle_id="${_cold_prefetched_bundle_id[$_tuple_idx]:-}"
             _tuple_idx=$((_tuple_idx + 1))
             # Redirect stdin from /dev/null so the perl timeout fallback used by
             # process_app_metadata does not hand the controlling terminal to its
             # timed mdls/du child from this background worker (issue #1222).
             _MOLE_PREFETCHED_APP_SIZE_PATH="$_pre_size_path" \
                 _MOLE_PREFETCHED_APP_SIZE_KB="$_pre_size_kb" \
+                _MOLE_PREFETCHED_PLIST_BUNDLE_PATH="$_pre_plist_path" \
+                _MOLE_PREFETCHED_PLIST_BUNDLE_ID="$_pre_bundle_id" \
                 process_app_metadata "$app_data_tuple" "$scan_raw_file" < /dev/null &
             metadata_worker_pids+=($!)
             update_scan_status "Scanning applications..." "$app_count" "$total_apps"
