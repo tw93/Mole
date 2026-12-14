@@ -593,4 +593,12 @@ Describe 'Purge dry run without a console' {
         $run.Output | Should -Not -Match 'Purge complete'
         Get-PurgeHomeState $userHome | Should -BeExactly $before
     }
+
+    It 'Find-ProjectArtifacts detects directory and log artifacts in a single pass and ignores unrelated files' {
+        $root = New-PurgeFixture
+        Set-Content -LiteralPath (Join-Path $root 'debug.log') -Value 'log line'
+        Set-Content -LiteralPath (Join-Path $root 'README.md') -Value 'docs'
+        $artifacts = @(Find-ProjectArtifacts -ProjectPath $root -Processes @{ Known = $true; List = @() })
+        @($artifacts | ForEach-Object Name | Sort-Object) | Should -Be @('debug.log', 'node_modules')
+    }
 }

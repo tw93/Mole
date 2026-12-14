@@ -494,27 +494,43 @@ function Get-PurgeProjectDirectories {
     $pending = New-Object System.Collections.Generic.Stack[object]
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $pending.Push(@{ Path = $Root; Depth = 0 })
-    $excluded = @($script:ArtifactPatterns | Where-Object { $_.Type -eq 'Directory' } | ForEach-Object Name) + @('.git', '.idea')
+    $excluded = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($pattern in $script:ArtifactPatterns) {
+        if ($pattern.Type -eq 'Directory') { [void]$excluded.Add($pattern.Name) }
+    }
+    [void]$excluded.Add('.git')
+    [void]$excluded.Add('.idea')
+
     while ($pending.Count -gt 0) {
         if ($timer.Elapsed.TotalSeconds -ge 15) { return }
         $directory = $pending.Pop()
         $snapshot = Get-MolePathSnapshot -Path $directory.Path
         if (-not $snapshot) { continue }
-        try { $children = @(Get-ChildItem -LiteralPath $directory.Path -Force -ErrorAction Stop) }
+        $dirInfo = $null
+        try {
+            $dirInfo = Get-Item -LiteralPath $directory.Path -Force -ErrorAction Stop
+            if (-not ($dirInfo -is [System.IO.DirectoryInfo])) { continue }
+            $entries = @($dirInfo.EnumerateFileSystemInfos())
+        }
         catch { continue }
         if (-not (Test-MolePathSnapshot $snapshot)) { continue }
-        $marker = $children | Where-Object {
-            -not $_.PSIsContainer -and ($_.Name -match '^(package\.json|composer\.json|Cargo\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|requirements\.txt|pyproject\.toml|.+\.(csproj|fsproj|vbproj|sln))$')
-        } | Select-Object -First 1
-        if ($marker) { [pscustomobject]@{ Path = $directory.Path; Marker = $marker.Name } }
-        if ($directory.Depth -ge 4) { continue }
-        foreach ($child in $children) {
+
+        $markerName = $null
+        $canRecurse = ($directory.Depth -lt 4)
+        foreach ($child in $entries) {
             if ($timer.Elapsed.TotalSeconds -ge 15) { return }
-            if ($child.PSIsContainer -and $excluded -notcontains $child.Name -and
-                ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
-                $pending.Push(@{ Path = $child.FullName; Depth = $directory.Depth + 1 })
+            if ($child -is [System.IO.DirectoryInfo]) {
+                if ($canRecurse -and -not $excluded.Contains($child.Name) -and
+                    ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+                    $pending.Push(@{ Path = $child.FullName; Depth = $directory.Depth + 1 })
+                }
+            }
+            elseif ($null -eq $markerName -and
+                $child.Name -match '^(package\.json|composer\.json|Cargo\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|requirements\.txt|pyproject\.toml|.+\.(csproj|fsproj|vbproj|sln))$') {
+                $markerName = $child.Name
             }
         }
+        if ($markerName) { [pscustomobject]@{ Path = $directory.Path; Marker = $markerName } }
     }
 }
 
@@ -537,7 +553,7 @@ function Get-PurgeDisplayPath {
 
 function Find-Projects {
     param([string[]]$SearchPaths)
-    $projects = @()
+    $projects = New-Object 'System.Collections.Generic.List[object]'
     $seen = @{}
     $pathCount = 0
     $totalPaths = @($SearchPaths).Count
@@ -556,7 +572,7 @@ function Find-Projects {
             $artifacts = @(Find-ProjectArtifacts -ProjectPath $project.Path -Processes $processes)
             if ($artifacts.Count -eq 0) { continue }
             $totalSize = ($artifacts | Measure-Object -Property SizeKB -Sum).Sum
-            $projects += [pscustomobject]@{
+            [void]$projects.Add([pscustomobject]@{
                 Path = $project.Path
                 Name = Split-Path -Leaf $project.Path
                 DisplayPath = Get-PurgeDisplayPath $project.Path
@@ -564,7 +580,7 @@ function Find-Projects {
                 Artifacts = $artifacts
                 TotalSizeKB = $totalSize
                 TotalSizeHuman = Format-ByteSize -Bytes ($totalSize * 1024)
-            }
+            })
         }
     }
     Write-Progress -Activity "Scanning for projects" -Completed
@@ -578,52 +594,63 @@ function Find-ProjectArtifacts {
     #>
     param([string]$ProjectPath, $Processes = $null)
 
-    $artifacts = @()
+    $artifacts = New-Object 'System.Collections.Generic.List[object]'
     if ($null -eq $Processes) { $Processes = Get-PurgeProcessSnapshot }
 
+    $dirPatterns = @{}
+    $fileLogPattern = $null
     foreach ($pattern in $script:ArtifactPatterns) {
-        $items = Get-ChildItem -LiteralPath $ProjectPath -Filter $pattern.Name -Force -ErrorAction SilentlyContinue
+        if ($pattern.Type -eq "Directory") { $dirPatterns[$pattern.Name] = $pattern }
+        elseif ($pattern.Name -eq "*.log") { $fileLogPattern = $pattern }
+    }
 
-        foreach ($item in $items) {
+    try {
+        $projectDir = Get-Item -LiteralPath $ProjectPath -Force -ErrorAction Stop
+        if (-not ($projectDir -is [System.IO.DirectoryInfo])) { return @() }
+        foreach ($item in $projectDir.EnumerateFileSystemInfos()) {
+            $isDir = ($item -is [System.IO.DirectoryInfo])
+            $pattern = $null
+            if ($isDir) {
+                if (-not $dirPatterns.ContainsKey($item.Name)) { continue }
+                $pattern = $dirPatterns[$item.Name]
+            }
+            else {
+                if ($null -eq $fileLogPattern -or
+                    -not $item.Name.EndsWith(".log", [StringComparison]::OrdinalIgnoreCase)) { continue }
+                $pattern = $fileLogPattern
+            }
+
             if (-not (Test-PurgeArtifactKind $ProjectPath $item.Name)) { continue }
             $snapshot = Get-MolePathSnapshot -Path $item.FullName
             if (-not $snapshot) { continue }
-            if ($pattern.Type -eq "Directory" -and $item.PSIsContainer) {
+
+            if ($isDir) {
                 $sizeKB = Get-PathSizeKB -Path $item.FullName
-
-                if (-not (Test-MolePathSnapshot $snapshot) -or
-                    -not (Test-PurgeArtifactContent $ProjectPath $item.FullName)) { continue }
-                if (Get-PurgeArtifactHold $item.FullName $Processes) { $script:ArtifactsHeldAtScan++; continue }
-                $artifacts += [PSCustomObject]@{
-                    Snapshot = $snapshot
-                    Path = $item.FullName
-                    Name = $item.Name
-                    Type = "Directory"
-                    Language = $pattern.Language
-                    SizeKB = $sizeKB
-                    SizeHuman = Format-ByteSize -Bytes ($sizeKB * 1024)
-                }
             }
-            elseif ($pattern.Type -eq "File" -and -not $item.PSIsContainer) {
-                $sizeKB = [Math]::Ceiling($item.Length / 1024)
-
-                if (-not (Test-MolePathSnapshot $snapshot) -or
-                    -not (Test-PurgeArtifactContent $ProjectPath $item.FullName)) { continue }
-                if (Get-PurgeArtifactHold $item.FullName $Processes) { $script:ArtifactsHeldAtScan++; continue }
-                $artifacts += [PSCustomObject]@{
-                    Snapshot = $snapshot
-                    Path = $item.FullName
-                    Name = $item.Name
-                    Type = "File"
-                    Language = $pattern.Language
-                    SizeKB = $sizeKB
-                    SizeHuman = Format-ByteSize -Bytes ($sizeKB * 1024)
-                }
+            else {
+                $sizeKB = [Math]::Ceiling(([System.IO.FileInfo]$item).Length / 1024)
             }
+
+            if (-not (Test-MolePathSnapshot $snapshot) -or
+                -not (Test-PurgeArtifactContent $ProjectPath $item.FullName)) { continue }
+            if (Get-PurgeArtifactHold $item.FullName $Processes) { $script:ArtifactsHeldAtScan++; continue }
+
+            [void]$artifacts.Add([PSCustomObject]@{
+                Snapshot = $snapshot
+                Path = $item.FullName
+                Name = $item.Name
+                Type = $pattern.Type
+                Language = $pattern.Language
+                SizeKB = $sizeKB
+                SizeHuman = Format-ByteSize -Bytes ($sizeKB * 1024)
+            })
         }
     }
+    catch {
+        Write-Debug "Could not enumerate artifacts in $ProjectPath`: $_"
+    }
 
-    return $artifacts
+    return $artifacts.ToArray()
 }
 
 # ============================================================================
