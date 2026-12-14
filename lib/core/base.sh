@@ -1036,18 +1036,39 @@ get_optimal_parallel_jobs() {
     if [[ -z "${MOLE_CPU_CORES_CACHE:-}" ]]; then
         export MOLE_CPU_CORES_CACHE=$("$SYSCTL_CMD" -n hw.ncpu 2> /dev/null || echo 4)
     fi
+    if [[ -z "${MOLE_MEM_BYTES_CACHE:-}" ]]; then
+        export MOLE_MEM_BYTES_CACHE=$("$SYSCTL_CMD" -n hw.memsize 2> /dev/null || echo 0)
+    fi
+
     local cpu_cores="$MOLE_CPU_CORES_CACHE"
+    [[ "$cpu_cores" =~ ^[0-9]+$ && "$cpu_cores" -ge 1 ]] || cpu_cores=4
+
+    local max_jobs=8
+    local mem_bytes="$MOLE_MEM_BYTES_CACHE"
+    # Tighten parallelism on <= 8 GiB machines to avoid swap and page-cache thrashing.
+    if [[ "$mem_bytes" =~ ^[0-9]+$ && "$mem_bytes" -gt 0 && "$mem_bytes" -le 8589934592 ]]; then
+        max_jobs=4
+    fi
+
+    local jobs
     case "$operation_type" in
         scan | io)
-            echo $((cpu_cores * 2))
+            jobs=$((cpu_cores * 2))
             ;;
         compute)
-            echo "$cpu_cores"
+            jobs="$cpu_cores"
             ;;
         *)
-            echo $((cpu_cores + 2))
+            jobs=$((cpu_cores + 2))
             ;;
     esac
+
+    if ((jobs > max_jobs)); then
+        jobs=$max_jobs
+    elif ((jobs < 1)); then
+        jobs=1
+    fi
+    echo "$jobs"
 }
 
 # ============================================================================
