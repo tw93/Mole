@@ -72,47 +72,175 @@ hint_collect_child_dirs_with_timeout() {
     hint_find_local_dirs "$timeout_seconds" "$skip_dataless" -print0 "$parent" -mindepth 1 -maxdepth 1 > "$output_file"
 }
 
+# Parse LaunchAgent plist in a single plutil XML1 pass and populate:
+#   _HINT_PLIST_PROGRAM, _HINT_PLIST_HAS_MACH (0/1), _HINT_PLIST_ASSOCIATED
+# shellcheck disable=SC2329
+_hint_parse_launch_agent_plist() {
+    local plist="$1"
+    _HINT_PLIST_PROGRAM=""
+    _HINT_PLIST_HAS_MACH="0"
+    _HINT_PLIST_ASSOCIATED=""
+
+    local xml_out=""
+    xml_out=$(plutil -convert xml1 -o - "$plist" 2> /dev/null) || return 1
+
+    local parsed=""
+    parsed=$(LC_ALL=C awk '
+        function unescape(s) {
+            gsub(/&lt;/, "<", s)
+            gsub(/&gt;/, ">", s)
+            gsub(/&quot;/, "\"", s)
+            gsub(/&apos;/, "\x27", s)
+            gsub(/&amp;/, "\\&", s)
+            return s
+        }
+        function tag_text(line, tag,    open_tag, close_tag, start, rest, end_pos) {
+            open_tag = "<" tag ">"
+            close_tag = "</" tag ">"
+            start = index(line, open_tag)
+            if (start == 0) return ""
+            rest = substr(line, start + length(open_tag))
+            end_pos = index(rest, close_tag)
+            if (end_pos == 0) return ""
+            return substr(rest, 1, end_pos - 1)
+        }
+        BEGIN {
+            dict_depth = 0
+            array_depth = 0
+            pending_key = ""
+            prog = ""
+            prog_arg0 = ""
+            has_mach = 0
+            assoc = ""
+        }
+        {
+            line = $0
+            sub(/^[ \t\r]+/, "", line)
+            sub(/[ \t\r]+$/, "", line)
+            if (line == "" || line ~ /^<\?/ || line ~ /^<!DOCTYPE/ || line ~ /^<\/?plist/) next
+
+            if (line == "<dict>") {
+                if (dict_depth == 1 && array_depth == 0 && pending_key == "MachServices") {
+                    has_mach = 1
+                    pending_key = ""
+                } else if (dict_depth == 1 && array_depth == 1) {
+                    pending_key = ""
+                }
+                dict_depth++
+                next
+            }
+            if (line == "</dict>") {
+                dict_depth--
+                if (dict_depth == 1 && array_depth == 0) pending_key = ""
+                next
+            }
+            if (line == "<dict/>") {
+                if (dict_depth == 1 && array_depth == 0 && pending_key == "MachServices") {
+                    has_mach = 1
+                }
+                if (dict_depth == 1 && array_depth <= 1) pending_key = ""
+                next
+            }
+            if (line == "<array>") {
+                if (dict_depth == 1 && array_depth == 0 && pending_key == "MachServices") {
+                    has_mach = 1
+                    pending_key = ""
+                }
+                array_depth++
+                next
+            }
+            if (line == "</array>") {
+                array_depth--
+                if (dict_depth == 1 && array_depth == 0) pending_key = ""
+                next
+            }
+            if (line == "<array/>") {
+                if (dict_depth == 1 && array_depth == 0 && pending_key == "MachServices") {
+                    has_mach = 1
+                }
+                if (dict_depth == 1 && array_depth <= 1) pending_key = ""
+                next
+            }
+
+            if (dict_depth == 1 && array_depth == 0) {
+                if (index(line, "<key>") == 1) {
+                    pending_key = unescape(tag_text(line, "key"))
+                    if (pending_key == "MachServices") {
+                        has_mach = 1
+                    }
+                    next
+                }
+                if (pending_key != "") {
+                    if (index(line, "<string>") == 1) {
+                        val = unescape(tag_text(line, "string"))
+                        if (pending_key == "Program" && prog == "") {
+                            prog = val
+                        } else if (pending_key == "AssociatedBundleIdentifiers" && assoc == "") {
+                            assoc = val
+                        }
+                    }
+                    pending_key = ""
+                }
+                next
+            }
+
+            if (dict_depth == 1 && array_depth == 1 && pending_key != "") {
+                if (index(line, "<string>") == 1) {
+                    val = unescape(tag_text(line, "string"))
+                    if (pending_key == "ProgramArguments" && prog_arg0 == "") {
+                        prog_arg0 = val
+                    } else if (pending_key == "AssociatedBundleIdentifiers" && assoc == "") {
+                        assoc = val
+                    }
+                }
+                pending_key = ""
+            }
+        }
+        END {
+            if (prog == "") prog = prog_arg0
+            printf "%s\034%d\034%s\n", prog, has_mach, assoc
+        }
+    ' <<< "$xml_out") || return 1
+
+    local sep=$'\034'
+    _HINT_PLIST_PROGRAM="${parsed%%"$sep"*}"
+    local rest="${parsed#*"$sep"}"
+    _HINT_PLIST_HAS_MACH="${rest%%"$sep"*}"
+    _HINT_PLIST_ASSOCIATED="${rest#*"$sep"}"
+    return 0
+}
+
+_hint_extract_launch_agent_field() {
+    local plist="$1" field="$2"
+    if _hint_parse_launch_agent_plist "$plist"; then
+        if [[ "$field" == "associated" ]]; then
+            printf '%s\n' "$_HINT_PLIST_ASSOCIATED"
+        else
+            printf '%s\n' "$_HINT_PLIST_PROGRAM"
+        fi
+        return 0
+    fi
+    printf '\n'
+}
+
 # shellcheck disable=SC2329
 hint_extract_launch_agent_program_path() {
-    local plist="$1"
-    local program=""
-
-    if ! program=$(plutil -extract Program raw "$plist" 2> /dev/null); then
-        program=""
-    fi
-    if [[ -z "$program" ]]; then
-        if ! program=$(plutil -extract ProgramArguments.0 raw "$plist" 2> /dev/null); then
-            program=""
-        fi
-    fi
-
-    printf '%s\n' "$program"
+    _hint_extract_launch_agent_field "$1" program
 }
 
 # shellcheck disable=SC2329
 hint_launch_agent_has_mach_services() {
     local plist="$1"
-    plutil -extract MachServices raw "$plist" > /dev/null 2>&1
+    if _hint_parse_launch_agent_plist "$plist"; then
+        [[ "$_HINT_PLIST_HAS_MACH" == "1" ]]
+        return $?
+    fi
+    return 1
 }
 
 # shellcheck disable=SC2329
 hint_extract_launch_agent_associated_bundle() {
-    local plist="$1"
-    local associated=""
-
-    if ! associated=$(plutil -extract AssociatedBundleIdentifiers.0 raw "$plist" 2> /dev/null); then
-        associated=""
-    fi
-    if [[ -z "$associated" ]] || [[ "$associated" == "1" ]]; then
-        if ! associated=$(plutil -extract AssociatedBundleIdentifiers raw "$plist" 2> /dev/null); then
-            associated=""
-        fi
-        if [[ "$associated" == "{"* ]] || [[ "$associated" == "["* ]]; then
-            associated=""
-        fi
-    fi
-
-    printf '%s\n' "$associated"
+    _hint_extract_launch_agent_field "$1" associated
 }
 
 # shellcheck disable=SC2329
@@ -521,8 +649,12 @@ show_user_launch_agent_hint_notice() {
         local program=""
         local associated=""
 
-        program=$(hint_extract_launch_agent_program_path "$plist")
-        if [[ -z "$program" ]] && hint_launch_agent_has_mach_services "$plist"; then
+        local _HINT_PLIST_PROGRAM=""
+        local _HINT_PLIST_HAS_MACH="0"
+        local _HINT_PLIST_ASSOCIATED=""
+        _hint_parse_launch_agent_plist "$plist" || true
+        program="$_HINT_PLIST_PROGRAM"
+        if [[ -z "$program" ]] && [[ "$_HINT_PLIST_HAS_MACH" == "1" ]]; then
             continue
         fi
         if [[ -n "$program" ]] && hint_is_system_binary "$program"; then
@@ -539,7 +671,7 @@ show_user_launch_agent_hint_notice() {
                 target=$(mole_tilde_path "$program")
             fi
         else
-            associated=$(hint_extract_launch_agent_associated_bundle "$plist")
+            associated="$_HINT_PLIST_ASSOCIATED"
             if [[ -n "$associated" ]] && ! hint_launch_agent_bundle_exists "$associated"; then
                 reason="Associated app not found"
                 target="$associated"
