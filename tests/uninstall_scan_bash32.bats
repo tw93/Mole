@@ -1974,3 +1974,95 @@ EOF
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 	[[ "$output" == *"MATCH=777 OTHER=4000"* ]] || { echo "$output"; return 1; }
 }
+
+@test "uninstall_resolve_display_name skips Info.plist plutil calls when localized name wins" {
+	src="$HOME/uninstall_source.sh"
+	sourceable_uninstall_sh "$src"
+
+	apps_root="$HOME/Applications"
+	app_path="$apps_root/LocApp.app"
+	create_test_app_bundle "$app_path" "com.example.LocApp" "UnlocalizedName"
+	mkdir -p "$app_path/Contents/Resources/en.lproj"
+	cat > "$app_path/Contents/Resources/en.lproj/InfoPlist.strings" << 'STR'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDisplayName</key><string>Localized Display</string>
+</dict></plist>
+STR
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+mkdir -p "$HOME/bin"
+: > "$HOME/plutil.log"
+cat > "$HOME/bin/plutil" << 'SH'
+#!/bin/bash
+printf '%s\n' "$*" >> "$HOME/plutil.log"
+exec /usr/bin/plutil "$@"
+SH
+chmod +x "$HOME/bin/plutil"
+export PATH="$HOME/bin:$PATH"
+defaults() { printf '(\n    "en-US"\n)\n'; }
+
+source "$SRC_PATH"
+got=$(uninstall_resolve_display_name "$APPS_ROOT/LocApp.app" "LocApp")
+echo "GOT=$got"
+if grep -Fq "Contents/Info.plist" "$HOME/plutil.log" | grep -qE "CFBundleDisplayName|CFBundleName" 2>/dev/null; then
+    :
+fi
+if grep -E "CFBundle(Display)?Name.*Contents/Info\.plist" "$HOME/plutil.log"; then
+    echo "UNEXPECTED_PLIST_PLUTIL"
+    exit 1
+fi
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"GOT=Localized Display"* ]] || { echo "$output"; return 1; }
+	[[ "$output" != *"UNEXPECTED_PLIST_PLUTIL"* ]] || { echo "$output"; return 1; }
+}
+
+@test "scan_applications batches CFBundleIdentifier plutil probes for cold apps" {
+	src="$HOME/uninstall_source.sh"
+	sourceable_uninstall_sh "$src"
+
+	apps_root="$HOME/Applications"
+	create_test_app_bundle "$apps_root/ColdA.app" "com.example.ColdA" "ColdA"
+	create_test_app_bundle "$apps_root/ColdB.app" "com.example.ColdB" "ColdB"
+	create_test_app_bundle "$apps_root/ColdC.app" "com.example.ColdC" "ColdC"
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		MOLE_TEST_NO_AUTH=1 \
+		MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+		MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
+		/bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+mkdir -p "$HOME/bin"
+: > "$HOME/plutil-id.log"
+cat > "$HOME/bin/plutil" << 'SH'
+#!/bin/bash
+if [[ "${1:-}" == "-extract" && "${2:-}" == "CFBundleIdentifier" ]]; then
+    printf '%s\n' "$*" >> "$HOME/plutil-id.log"
+fi
+exec /usr/bin/plutil "$@"
+SH
+chmod +x "$HOME/bin/plutil"
+export PATH="$HOME/bin:$PATH"
+
+source "$SRC_PATH"
+pkg_receipt_nonstandard_app_paths() { return 0; }
+start_uninstall_metadata_refresh() { :; }
+uninstall_print_app_search_dirs() { printf '%s\n' "$APPS_ROOT"; }
+mdls() { printf '(null)\n'; }
+
+apps_file=$(scan_applications)
+cat "$apps_file"
+echo "SINGLE_ID_CALLS=$(wc -l < "$HOME/plutil-id.log" | tr -d ' ')"
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"SINGLE_ID_CALLS=1"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"|$apps_root/ColdA.app|ColdA|com.example.ColdA|"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"|$apps_root/ColdB.app|ColdB|com.example.ColdB|"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"|$apps_root/ColdC.app|ColdC|com.example.ColdC|"* ]] || { echo "$output"; return 1; }
+}
