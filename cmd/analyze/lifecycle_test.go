@@ -4,10 +4,157 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+func TestBackDropsChildSelectionBeforeDelete(t *testing.T) {
+	parent := t.TempDir()
+	child := filepath.Join(parent, "child")
+	file := filepath.Join(child, "file")
+	m := model{
+		path: child, entries: []dirEntry{{Name: "file", Path: file, Size: 1}},
+		history: []historyEntry{{Path: parent, Entries: []dirEntry{{Name: "child", Path: child, IsDir: true}}}},
+	}
+	next, _ := m.Update(keyRunes(" "))
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyDelete})
+	got := next.(model)
+	if len(got.multiSelected) != 0 || !got.deleteConfirm || got.deleteTarget == nil || got.deleteTarget.Path != child {
+		t.Fatalf("parent prompt: selection %v, target %v", got.multiSelected, got.deleteTarget)
+	}
+}
+
+func TestTopFilesRoundTripClearsBothSelections(t *testing.T) {
+	m := model{entries: []dirEntry{{Path: "dir"}}, largeFiles: []fileEntry{{Path: "file"}}}
+	next, _ := m.Update(keyRunes(" "))
+	next, _ = next.Update(keyRunes("t"))
+	next, _ = next.Update(keyRunes(" "))
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	got := next.(model)
+	if got.showLargeFiles || len(got.multiSelected)+len(got.largeMultiSelected) != 0 {
+		t.Fatalf("selection survived view change: %v, %v", got.multiSelected, got.largeMultiSelected)
+	}
+}
+
+func TestDeleteRequiresCurrentRows(t *testing.T) {
+	for _, top := range []bool{false, true} {
+		m := model{
+			showLargeFiles: top,
+			entries:        []dirEntry{{Path: "visible"}, {Path: "unknown", State: scanUnavailable}},
+			largeFiles:     []fileEntry{{Path: "visible"}},
+		}
+		selected := map[string]bool{"hidden": true}
+		if top {
+			m.largeMultiSelected = selected
+		} else {
+			selected["unknown"] = true
+			m.multiSelected = selected
+		}
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+		if next.(model).deleteConfirm {
+			t.Errorf("top=%v: opened confirmation without a visible target", top)
+		}
+		selected["visible"] = true
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+		got := next.(model)
+		if !got.deleteConfirm || got.deleteTarget == nil || got.deleteTarget.Path != "visible" ||
+			len(got.multiSelected)+len(got.largeMultiSelected) != 1 {
+			t.Errorf("top=%v: prompt retained hidden rows: %v %v", top, got.multiSelected, got.largeMultiSelected)
+		}
+		got.entries, got.largeFiles = nil, nil
+		next, cmd := got.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if cmd != nil || next.(model).deleting {
+			t.Errorf("top=%v: confirmation dispatched after the target disappeared", top)
+		}
+	}
+}
+
+func TestConfirmRequiresSameVisibleSelection(t *testing.T) {
+	for _, top := range []bool{false, true} {
+		m := model{
+			showLargeFiles: top,
+			entries:        []dirEntry{{Path: "a"}, {Path: "b"}, {Path: "c"}},
+			largeFiles:     []fileEntry{{Path: "a"}, {Path: "b"}, {Path: "c"}},
+		}
+		selected := map[string]bool{"a": true, "c": true}
+		if top {
+			m.largeMultiSelected = selected
+		} else {
+			m.multiSelected = selected
+		}
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+		prompt := next.(model)
+		if len(prompt.deletePaths) != 2 || prompt.deletePaths[0] != "a" || prompt.deletePaths[1] != "c" {
+			t.Fatalf("top=%v: prompt paths %v", top, prompt.deletePaths)
+		}
+		// Inspect the command without executing any filesystem operation.
+		next, cmd := prompt.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if cmd == nil || !next.(model).deleting {
+			t.Errorf("top=%v: unchanged selection did not dispatch", top)
+		}
+		prompt.entries, prompt.largeFiles = prompt.entries[:2], prompt.largeFiles[:2]
+		next, cmd = prompt.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if cmd != nil || next.(model).deleting {
+			t.Errorf("top=%v: dispatched a subset after the second target vanished", top)
+		}
+	}
+}
+
+func TestFailedScanDropsPreviousListing(t *testing.T) {
+	for _, action := range []string{"enter", "refresh", "post-delete"} {
+		t.Run(action, func(t *testing.T) {
+			m := newModel(t.TempDir(), false)
+			m.scanning = false
+			child := filepath.Join(m.path, "child")
+			m.entries = []dirEntry{{Path: child, Name: "child", IsDir: true, Size: 3}}
+			m.entriesAll = m.entries
+			m.largeFiles = []fileEntry{{Path: filepath.Join(child, "file"), Size: 3}}
+			m.largeFilesAll = m.largeFiles
+			m.totalSize, m.totalFiles = 3, 1
+			m.cache[m.path] = snapshotFromModel(m)
+			var msg tea.Msg
+			switch action {
+			case "enter":
+				msg = tea.KeyMsg{Type: tea.KeyEnter}
+			case "refresh":
+				msg = keyRunes("r")
+			case "post-delete":
+				msg = deleteProgressMsg{done: true, path: filepath.Join(m.path, "other"), count: 1}
+			}
+			next, _ := m.Update(msg)
+			m = next.(model)
+			if action == "enter" && len(m.entries)+len(m.largeFiles) != 0 {
+				t.Error("parent rows still present under the child path")
+			}
+			next, _ = m.Update(liveScanStartMsg{id: m.liveScanID, path: m.path, err: errors.New("unreadable")})
+			got := next.(model)
+			_, cached := got.cache[got.path]
+			if cached || got.scanning || got.totalSize != 0 || got.totalFiles != 0 ||
+				len(got.entries)+len(got.entriesAll)+len(got.largeFiles)+len(got.largeFilesAll) != 0 {
+				t.Error("failed listing retained rows, totals or cache")
+			}
+			if !strings.Contains(got.View(), "Scan failed") {
+				t.Error("failed scan was not explained")
+			}
+			next, _ = got.Update(tea.KeyMsg{Type: tea.KeyDelete})
+			if next.(model).deleteConfirm {
+				t.Error("stale row still actionable")
+			}
+		})
+	}
+}
+
+func TestResizeKeepsSelectionsInViewport(t *testing.T) {
+	m := model{entries: make([]dirEntry, 30), largeFiles: make([]fileEntry, 30), selected: 20, largeSelected: 21}
+	next, _ := m.Update(tea.WindowSizeMsg{Height: 12, Width: 80})
+	got := next.(model)
+	if got.selected-got.offset >= calculateViewport(12, false) || got.largeSelected-got.largeOffset >= calculateViewport(12, true) {
+		t.Errorf("selection outside resized viewport: offsets %d, %d", got.offset, got.largeOffset)
+	}
+}
 
 func TestDeletingIgnoresHiddenActions(t *testing.T) {
 	keys := []tea.KeyMsg{{Type: tea.KeyDown}, {Type: tea.KeyDelete}, {Type: tea.KeyEnter}, {Type: tea.KeyEsc}, keyRunes("r"), keyRunes(" "), keyRunes("o")}
