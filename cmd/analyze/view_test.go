@@ -28,12 +28,12 @@ func rowContaining(view, needle string) string {
 func keyRunes(s string) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)} }
 
 func TestUpdateKeyEscGoesBackFromDirectoryView(t *testing.T) {
-	parent := filepath.Join(t.TempDir(), "parent")
+	parent := t.TempDir()
 	child := filepath.Join(parent, "child")
 	m := model{
 		path: child,
 		history: []historyEntry{{
-			Path:    parent,
+			directory: scanDirectoryInfo(parent), Path: parent,
 			Entries: []dirEntry{{Name: "child", Path: child, Size: 1, IsDir: true}},
 		}},
 		entries: []dirEntry{{Name: "file.txt", Path: filepath.Join(child, "file.txt"), Size: 1}},
@@ -54,12 +54,12 @@ func TestUpdateKeyEscGoesBackFromDirectoryView(t *testing.T) {
 
 // Backspace is Explorer's back key on Windows; Delete is the delete key.
 func TestBackspaceGoesBackAndDeleteKeyConfirms(t *testing.T) {
-	parent := filepath.Join(t.TempDir(), "parent")
+	parent := t.TempDir()
 	child := filepath.Join(parent, "child")
 	file := filepath.Join(child, "file.bin")
 	m := model{
 		path:    child,
-		history: []historyEntry{{Path: parent, Entries: []dirEntry{{Name: "child", Path: child, Size: 1, IsDir: true}}}},
+		history: []historyEntry{{directory: scanDirectoryInfo(parent), Path: parent, Entries: []dirEntry{{Name: "child", Path: child, Size: 1, IsDir: true}}}},
 		entries: []dirEntry{{Name: "file.bin", Path: file, Size: 10}},
 	}
 
@@ -407,12 +407,16 @@ func TestResolveScanTargetRouting(t *testing.T) {
 func TestNavigationEnterAndBackRestoresSelection(t *testing.T) {
 	root := t.TempDir()
 	child := filepath.Join(root, "child")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
 	var files, dirs, bytes int64
 	m := model{
+		directory:     scanDirectoryInfo(root),
 		path:          root,
 		entries:       []dirEntry{{Name: "a", Path: filepath.Join(root, "a"), Size: 5}, {Name: "child", Path: child, Size: 3, IsDir: true}},
 		selected:      1,
-		cache:         map[string]historyEntry{child: {Path: child, Entries: []dirEntry{{Name: "x", Path: filepath.Join(child, "x"), Size: 3}}, TotalSize: 3}},
+		cache:         map[string]historyEntry{child: {directory: scanDirectoryInfo(child), Path: child, Entries: []dirEntry{{Name: "x", Path: filepath.Join(child, "x"), Size: 3}}, TotalSize: 3}},
 		filesScanned:  &files,
 		dirsScanned:   &dirs,
 		bytesScanned:  &bytes,

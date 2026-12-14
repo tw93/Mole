@@ -2,6 +2,10 @@
 
 This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid Windows app or the macOS CLI. Read [AGENTS.md](../AGENTS.md) and the area rules in `.claude/rules/` for current policy and [development pitfalls](development-pitfalls.md) for reusable lessons. Git history retains individual edits; this file records completed batches and their delivery boundaries. Recheck live state before resuming work.
 
+## 2026-12-14 Analyze directory cache
+
+`17b6b1a7` (CLI-SYNC-40, I-39) checks the scanned folder on re-entry and Back. Replacing it drops stale rows and progress. A timestamp change alone keeps the parent selection during refresh. The Go tests reproduced both cases on `616189a1`. The Go suite, Analyze race suite and 16 shuffled navigation race runs passed on macOS. Windows amd64 cross-build, test compilation, vet and lint passed. Native Windows execution and release verification remain open.
+
 ## 2026-12-13 Analyze listing changes
 
 `59b609d8` (CLI-SYNC-40, I-37 and I-38) clears selections on navigation, checks the displayed target set again on confirmation and discards stale rows after a failed scan. The Go regressions reproduced the previous behavior on `5633e124`. The Go suite and eight focused race runs passed on macOS. Windows amd64 build, vet, Analyze test compilation and lint passed. The tests inspect commands without executing them. Native Windows execution and release verification remain open.

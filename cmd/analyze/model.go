@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -75,6 +76,7 @@ type fileEntry struct {
 }
 
 type scanResult struct {
+	directory  fs.FileInfo
 	State      scanState
 	Entries    []dirEntry
 	LargeFiles []fileEntry
@@ -93,6 +95,7 @@ func (r scanResult) reusable() bool {
 }
 
 type historyEntry struct {
+	directory     fs.FileInfo
 	State         scanState
 	Path          string
 	Entries       []dirEntry
@@ -108,6 +111,7 @@ type historyEntry struct {
 }
 
 type liveScanStartMsg struct {
+	directory     fs.FileInfo
 	state         scanState
 	id            int64
 	path          string
@@ -167,6 +171,7 @@ type deleteProgressMsg struct {
 }
 
 type model struct {
+	directory           fs.FileInfo
 	scanState           scanState
 	scanTransient       bool // scanState != scanComplete because of a transient failure
 	path                string
@@ -493,8 +498,32 @@ func (m *model) resetEntryFilter() {
 	}
 }
 
+// Stat the open directory before enumeration. On Windows a path-based
+// os.Stat can defer looking up the file ID until SameFile, by which time
+// both paths could already refer to the replacement.
+func scanDirectoryInfo(path string) fs.FileInfo {
+	dir, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	info, err := dir.Stat()
+	if closeErr := dir.Close(); err != nil || closeErr != nil || !info.IsDir() {
+		return nil
+	}
+	return info
+}
+
+func (entry historyEntry) directoryState() (same, unchanged bool) {
+	current := scanDirectoryInfo(entry.Path)
+	if entry.directory == nil || current == nil || !os.SameFile(entry.directory, current) {
+		return false, false
+	}
+	return true, entry.directory.ModTime().Equal(current.ModTime())
+}
+
 func snapshotFromModel(m model) historyEntry {
 	return historyEntry{
+		directory:     m.directory,
 		Path:          m.path,
 		State:         m.scanState,
 		Entries:       slices.Clone(m.entries),
@@ -522,6 +551,7 @@ func filterNonEmptyEntries(entries []dirEntry) []dirEntry {
 
 func historyEntryFromScanResult(path string, result scanResult, previous historyEntry, needsRefresh bool) historyEntry {
 	return historyEntry{
+		directory:     result.directory,
 		Path:          path,
 		State:         result.State,
 		Entries:       slices.Clone(result.Entries),

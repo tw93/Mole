@@ -16,7 +16,7 @@ func TestBackDropsChildSelectionBeforeDelete(t *testing.T) {
 	file := filepath.Join(child, "file")
 	m := model{
 		path: child, entries: []dirEntry{{Name: "file", Path: file, Size: 1}},
-		history: []historyEntry{{Path: parent, Entries: []dirEntry{{Name: "child", Path: child, IsDir: true}}}},
+		history: []historyEntry{{directory: scanDirectoryInfo(parent), Path: parent, Entries: []dirEntry{{Name: "child", Path: child, IsDir: true}}}},
 	}
 	next, _ := m.Update(keyRunes(" "))
 	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyBackspace})

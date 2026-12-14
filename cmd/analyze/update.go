@@ -241,6 +241,7 @@ func (m *model) finishLiveScan(result scanResult) {
 	// A folder's full total is not what its overview row measures (Home leaves
 	// out AppData, Old Downloads counts only old items), so it stays out of
 	// overviewSizeCache.
+	result.directory = m.directory
 	m.cache[m.path] = historyEntryFromScanResult(m.path, result, m.cache[m.path], false)
 	m.status = scanSummary(m.totalSize, m.scanState)
 }
@@ -381,6 +382,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.liveScanID = msg.id
+		m.directory = msg.directory
 		m.liveScanCancel = msg.cancel
 		m.liveScanEvents = msg.events
 		m.liveScanningPaths = make(map[string]bool, len(msg.scanningPaths))
@@ -503,6 +505,7 @@ func (m *model) clearSelections() {
 }
 
 func (m *model) clearListing() {
+	m.directory = nil
 	m.entries, m.entriesAll = nil, nil
 	m.largeFiles, m.largeFilesAll = nil, nil
 	m.totalSize, m.totalFiles, m.lastTotalFiles = 0, 0, 0
@@ -1072,6 +1075,18 @@ func (m model) goBack() (tea.Model, tea.Cmd) {
 
 	last := m.history[len(m.history)-1]
 	m.history = m.history[:len(m.history)-1]
+	if !last.IsOverview {
+		same, unchanged := last.directoryState()
+		if !same {
+			m.invalidateCacheTree(last.Path)
+			m.lastTotalFiles = 0
+			last = historyEntry{Path: last.Path, NeedsRefresh: true}
+		} else if !unchanged {
+			// Keep the cursor and rows while refreshing the same folder.
+			last.NeedsRefresh = true
+		}
+	}
+	m.directory = last.directory
 	m.path = last.Path
 	m.selected = last.Selected
 	m.offset = last.EntryOffset
@@ -1119,7 +1134,10 @@ func (m model) goBack() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if last.NeedsRefresh {
-		m.status = fmt.Sprintf("Loaded cached data for %s, refreshing...", displayPath(m.path))
+		m.status = "Scanning..."
+		if last.directory != nil {
+			m.status = fmt.Sprintf("Loaded cached data for %s, refreshing...", displayPath(m.path))
+		}
 		m.scanning = true
 		if m.totalFiles > 0 {
 			m.lastTotalFiles = m.totalFiles
@@ -1155,6 +1173,18 @@ func (m *model) switchToOverviewMode() tea.Cmd {
 		return nil
 	}
 	return tea.Batch(cmd, m.startTick())
+}
+
+func (m *model) cachedListing(path string) (historyEntry, bool) {
+	entry, ok := m.cache[path]
+	if !ok {
+		return historyEntry{}, false
+	}
+	if _, unchanged := entry.directoryState(); !unchanged {
+		m.invalidateCacheTree(path)
+		return historyEntry{}, false
+	}
+	return entry, true
 }
 
 func (m model) enterSelectedDir() (tea.Model, tea.Cmd) {
@@ -1197,7 +1227,8 @@ func (m model) enterSelectedDir() (tea.Model, tea.Cmd) {
 		}
 
 		m.resetLargeFilter()
-		if cached, ok := m.cache[m.path]; ok {
+		if cached, ok := m.cachedListing(m.path); ok {
+			m.directory = cached.directory
 			m.clearSelections()
 			m.entriesAll = slices.Clone(cached.Entries)
 			m.entries = m.entriesAll

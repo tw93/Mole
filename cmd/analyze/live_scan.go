@@ -91,6 +91,7 @@ func startLiveScanCmd(id int64, path string, publication *scanPublication, files
 		}
 
 		limiter := newScanLimiter(0)
+		directory := scanDirectoryInfo(path)
 		initial, targets, err := readLiveScanInitialEntriesWithLimiter(path, limiter)
 		if err != nil {
 			publication.cancel()
@@ -117,6 +118,7 @@ func startLiveScanCmd(id int64, path string, publication *scanPublication, files
 		}
 
 		return liveScanStartMsg{
+			directory:     directory,
 			state:         initial.State,
 			id:            id,
 			path:          path,
@@ -268,7 +270,9 @@ func runLiveScan(
 		target := target
 		scanTarget := func() {
 			defer wg.Done()
+			directory := scanDirectoryInfo(target.path)
 			result, err := scanLiveTargetWithProgress(ctx, id, root, target, largeFileChan, limiter, currentPath, stream)
+			result.directory = directory
 			if err != nil && !errors.Is(err, context.Canceled) {
 				incomplete.Store(true)
 				if isTransientFailure(err) {
