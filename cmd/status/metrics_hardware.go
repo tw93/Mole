@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+var readOSProductVersionFunc func() (string, error)
+
 // collectHardwareStatic runs the slow subprocess half of the hardware card.
 // collectFull schedules it inside its concurrent burst; finishHardware fills
 // the fields that depend on that burst's memory and disk results.
@@ -44,6 +46,12 @@ func collectHardwareStaticWith(dp *displaysProfilerReader) HardwareInfo {
 	})
 
 	wg.Go(func() {
+		if readOSProductVersionFunc != nil {
+			if ver, err := readOSProductVersionFunc(); err == nil && strings.TrimSpace(ver) != "" {
+				osVersion = "macOS " + strings.TrimSpace(ver)
+				return
+			}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 		defer cancel()
 		out, err := runCmd(ctx, "sw_vers", "-productVersion")

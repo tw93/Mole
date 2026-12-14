@@ -126,6 +126,8 @@ var (
 	topologyTTL      = 10 * time.Minute
 )
 
+var readCoreTopologyFunc func() (pCores, eCores int)
+
 // getCoreTopology returns P/E core counts on Apple Silicon.
 func getCoreTopology() (pCores, eCores int) {
 	if runtime.GOOS != "darwin" {
@@ -139,17 +141,21 @@ func getCoreTopology() (pCores, eCores int) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
+	if readCoreTopologyFunc != nil {
+		pCores, eCores = readCoreTopologyFunc()
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
 
-	out, err := runCmd(ctx, "/usr/sbin/sysctl", "-n",
-		"hw.perflevel0.logicalcpu",
-		"hw.perflevel1.logicalcpu")
-	if err != nil {
-		return 0, 0
+		out, err := runCmd(ctx, "/usr/sbin/sysctl", "-n",
+			"hw.perflevel0.logicalcpu",
+			"hw.perflevel1.logicalcpu")
+		if err != nil {
+			return 0, 0
+		}
+
+		pCores, eCores = parseCoreTopology(out)
 	}
-
-	pCores, eCores = parseCoreTopology(out)
 	if pCores == 0 && eCores == 0 {
 		return 0, 0
 	}

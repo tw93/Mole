@@ -15,6 +15,7 @@ import (
 
 func TestSkipTUIUnusedDoesNotAlterJSON(t *testing.T) {
 	origRunCmd := runCmd
+	origOSVer := readOSProductVersionFunc
 	origCommandExists := commandExists
 	origPartitions := diskPartitionsFunc
 	origUsage := diskUsageFunc
@@ -24,6 +25,7 @@ func TestSkipTUIUnusedDoesNotAlterJSON(t *testing.T) {
 	origProcesses := collectProcessesFunc
 	t.Cleanup(func() {
 		runCmd = origRunCmd
+		readOSProductVersionFunc = origOSVer
 		commandExists = origCommandExists
 		diskPartitionsFunc = origPartitions
 		diskUsageFunc = origUsage
@@ -33,6 +35,7 @@ func TestSkipTUIUnusedDoesNotAlterJSON(t *testing.T) {
 		collectProcessesFunc = origProcesses
 	})
 
+	readOSProductVersionFunc = func() (string, error) { return "26.2", nil }
 	var btCalls atomic.Int32
 	runCmd = func(_ context.Context, name string, args ...string) (string, error) {
 		if name == "system_profiler" {
@@ -45,9 +48,6 @@ func TestSkipTUIUnusedDoesNotAlterJSON(t *testing.T) {
 			if slices.Contains(args, "-json") {
 				return `{"SPHardwareDataType":[{"machine_name":"MacBook Air","chip_type":"Apple M4"}],"SPDisplaysDataType":[{"_name":"Apple M4","_spdisplays_ndrvs":[]},{"_name":"Apple M4","spdisplays_ndrvs":[{"_spdisplays_resolution":"1440 x 932 @ 60.00Hz"}]}]}`, nil
 			}
-		}
-		if name == "sw_vers" {
-			return "26.2\n", nil
 		}
 		return "", errors.New("not mocked")
 	}

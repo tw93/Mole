@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"math"
+	"runtime"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
 )
@@ -128,5 +133,37 @@ func TestParseCoreTopologyUsesLevelOrderNotLevelNames(t *testing.T) {
 		if p, e := parseCoreTopology(out); p != 0 || e != 0 {
 			t.Fatalf("unusable output %q: expected 0P + 0E, got %dP + %dE", out, p, e)
 		}
+	}
+}
+
+func TestGetCoreTopologyUsesNativeSysctlWithoutSubprocess(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("core topology only runs on darwin")
+	}
+	origRunCmd := runCmd
+	origReadTopo := readCoreTopologyFunc
+	origP, origE, origAt := cachedP, cachedE, lastTopologyAt
+	t.Cleanup(func() {
+		runCmd = origRunCmd
+		readCoreTopologyFunc = origReadTopo
+		cachedP, cachedE, lastTopologyAt = origP, origE, origAt
+	})
+
+	cachedP, cachedE = 0, 0
+	lastTopologyAt = time.Time{}
+
+	var cmdCalls atomic.Int32
+	runCmd = func(_ context.Context, _ string, _ ...string) (string, error) {
+		cmdCalls.Add(1)
+		return "", errors.New("unexpected subprocess")
+	}
+	readCoreTopologyFunc = func() (int, int) { return 6, 4 }
+
+	p, e := getCoreTopology()
+	if p != 6 || e != 4 {
+		t.Fatalf("getCoreTopology() = (%d, %d), want (6, 4)", p, e)
+	}
+	if cmdCalls.Load() != 0 {
+		t.Fatalf("runCmd called %d times, want 0", cmdCalls.Load())
 	}
 }

@@ -23,6 +23,8 @@ func init() {
 	ioCountersFunc = readDarwinNetIOCounters
 	diskPartitionsFunc = readDarwinDiskPartitions
 	readMemoryPressureLevelFunc = readDarwinMemoryPressureLevel
+	readCoreTopologyFunc = readDarwinCoreTopology
+	readOSProductVersionFunc = readDarwinOSProductVersion
 }
 
 func readDarwinMemoryPressureLevel() (string, error) {
@@ -31,6 +33,23 @@ func readDarwinMemoryPressureLevel() (string, error) {
 		return "", err
 	}
 	return strconv.FormatUint(uint64(level), 10), nil
+}
+
+func readDarwinCoreTopology() (pCores, eCores int) {
+	p, errP := unix.SysctlUint32("hw.perflevel0.logicalcpu")
+	e, errE := unix.SysctlUint32("hw.perflevel1.logicalcpu")
+	if errP != nil || errE != nil || p == 0 || e == 0 {
+		return 0, 0
+	}
+	return int(p), int(e)
+}
+
+func readDarwinOSProductVersion() (string, error) {
+	v, err := unix.Sysctl("kern.osproductversion")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(v), nil
 }
 
 type darwinStaticHostMeta struct {
