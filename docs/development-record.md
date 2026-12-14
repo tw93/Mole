@@ -4,7 +4,7 @@ This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid
 
 ## 2026-12-14 History after log rotation
 
-`be2cab04` (CLI-SYNC-13, I-41) keeps earlier operations and session counts visible after rotation. Both missing-history tests failed on V1.48.0-windows and `a991414b`. All nine reader tests passed on macOS with PowerShell 7.7.1 and Pester 5.7.1, including a locked archive. A writer run past 5 MiB retained both sessions. Text and JSON checks, the Go suite and the Windows amd64 cross-build passed. Windows host tests and release delivery remain unverified.
+`40b7e61c` (CLI-SYNC-13, I-41) keeps earlier operations and session counts visible after rotation. Both missing-history tests failed on V1.48.0-windows and `a991414b`. All nine reader tests passed on macOS with PowerShell 7.7.1 and Pester 5.7.1, including a locked archive. A writer run past 5 MiB retained both sessions. Text and JSON checks, the Go suite and the Windows amd64 cross-build passed. Windows host tests and release delivery remain unverified.
 
 ## 2026-12-14 Analyze Recycle Bin results
 
