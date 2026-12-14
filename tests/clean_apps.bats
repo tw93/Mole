@@ -5363,3 +5363,50 @@ EOF
     # result line prints only after that spinner stops.
     [[ "$order" == *"START:Checking orphaned system services...|SIZED|"*"STOP|PRINTED"* ]] || { echo "$order"; return 1; }
 }
+
+@test "installed app bundle scan batches Info.plist reads and preserves fail-closed fallback" {
+    rm -rf "${HOME:?}/Applications" "${HOME:?}/.cache/mole"
+    mkdir -p "$HOME/Applications/Alpha.app/Contents" \
+        "$HOME/Applications/Beta.app/Contents" \
+        "$HOME/Applications/NoId.app/Contents"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string com.example.alpha" \
+        "$HOME/Applications/Alpha.app/Contents/Info.plist" >/dev/null
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string com.example.beta" \
+        "$HOME/Applications/Beta.app/Contents/Info.plist" >/dev/null
+    /usr/libexec/PlistBuddy -c "Add :CFBundleName string NoId" \
+        "$HOME/Applications/NoId.app/Contents/Info.plist" >/dev/null
+
+    local installed_out="$HOME/installed_bundles.txt"
+    local batch_calls_log="$HOME/batch_calls.log"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" INSTALLED_OUT="$installed_out" BATCH_LOG="$batch_calls_log" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+_orig_batch=$(declare -f _mole_plutil_batch_extract_cfbundle_ids)
+eval "${_orig_batch/_mole_plutil_batch_extract_cfbundle_ids ()/_mole_plutil_batch_extract_cfbundle_ids_orig ()}"
+_mole_plutil_batch_extract_cfbundle_ids() {
+    printf 'BATCH:%d\n' $(($# - 2)) >> "$BATCH_LOG"
+    _mole_plutil_batch_extract_cfbundle_ids_orig "$@"
+}
+scan_installed_apps "$INSTALLED_OUT"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep -qx "com.example.alpha" "$installed_out"
+    grep -qx "com.example.beta" "$installed_out"
+    ! grep -qx "NoId" "$installed_out" || return 1
+    grep -q "^BATCH:" "$batch_calls_log"
+
+    # Corrupt plist must still fail a cold scan closed.
+    rm -rf "${HOME:?}/.cache/mole"
+    mkdir -p "$HOME/Applications/Broken.app/Contents"
+    printf 'not a valid plist' > "$HOME/Applications/Broken.app/Contents/Info.plist"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" INSTALLED_OUT="$installed_out" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+scan_installed_apps "$INSTALLED_OUT"
+EOF
+    [ "$status" -ne 0 ]
+}

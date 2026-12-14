@@ -602,6 +602,9 @@ scan_installed_apps() {
                 printf '%s\n' "$app_dir" >> "$scan_tmp_dir/scan_failures.list"
                 exit 1
             fi
+            local -a worker_apps=()
+            local -a worker_plists=()
+            local -a batch_plists=()
             while IFS= read -r app_path; do
                 [[ -n "$app_path" ]] || continue
                 # The wrapped payload inside an iOS app is the same install as
@@ -645,38 +648,79 @@ scan_installed_apps() {
                         plist_path="$flat_plist"
                     fi
                 fi
+                worker_apps+=("$app_path")
+                worker_plists+=("$plist_path")
+                if [[ -f "$plist_path" && -r "$plist_path" ]]; then
+                    batch_plists+=("$plist_path")
+                fi
+            done <<< "$app_paths"
+
+            local -a batch_ids=()
+            local batch_active=false
+            if [[ ${#batch_plists[@]} -gt 0 ]] && declare -F _mole_plutil_batch_extract_cfbundle_ids > /dev/null 2>&1; then
+                local batch_out_file="$scan_tmp_dir/apps_${dir_idx}.plutil"
+                local batch_rc=0
+                _mole_plutil_batch_extract_cfbundle_ids "$batch_out_file" "" "${batch_plists[@]}" || batch_rc=$?
+                if [[ $batch_rc -ge 128 ]]; then
+                    rm -f "$batch_out_file" # SAFE: exact batch plutil scratch file created inside scan_tmp_dir
+                    exit "$batch_rc"
+                fi
+                if [[ $batch_rc -eq 0 && -f "$batch_out_file" ]]; then
+                    local _bid=""
+                    while IFS= read -r _bid || [[ -n "$_bid" ]]; do
+                        batch_ids+=("$_bid")
+                    done < "$batch_out_file"
+                    batch_active=true
+                fi
+                rm -f "$batch_out_file" # SAFE: exact batch plutil scratch file created inside scan_tmp_dir
+            fi
+
+            local idx=0 batch_pos=0
+            local total_worker_apps=${#worker_apps[@]}
+            while ((idx < total_worker_apps)); do
+                app_path="${worker_apps[$idx]}"
+                local plist_path="${worker_plists[$idx]}"
                 local bundle_id=""
-                if [[ ! -f "$plist_path" || ! -r "$plist_path" ]] ||
-                    ! bundle_id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$plist_path" 2> /dev/null) ||
-                    [[ -z "$bundle_id" || "$bundle_id" == "missing value" ]]; then
-                    # A plist that parses and simply carries no
-                    # CFBundleIdentifier is an answer, not a failed read.
-                    # Vendor uninstallers and Steam launchers ship those, and a
-                    # bundle with no id owns no bundle-id-named leftovers, so
-                    # leaving it out of the list cannot invent an orphan.
-                    # Anything that will not parse still fails the scan closed,
-                    # because there the id may exist and simply be unreadable,
-                    # which is what would turn a live app's data into an orphan.
-                    if [[ -f "$plist_path" ]] && /usr/bin/plutil -lint "$plist_path" > /dev/null 2>&1; then
-                        continue
+                if [[ "$batch_active" == true && -f "$plist_path" && -r "$plist_path" ]]; then
+                    bundle_id="${batch_ids[$batch_pos]:-}"
+                    batch_pos=$((batch_pos + 1))
+                fi
+                if [[ -z "$bundle_id" || "$bundle_id" == "missing value" ]]; then
+                    if [[ ! -f "$plist_path" || ! -r "$plist_path" ]] ||
+                        ! bundle_id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$plist_path" 2> /dev/null) ||
+                        [[ -z "$bundle_id" || "$bundle_id" == "missing value" ]]; then
+                        # A plist that parses and simply carries no
+                        # CFBundleIdentifier is an answer, not a failed read.
+                        # Vendor uninstallers and Steam launchers ship those, and a
+                        # bundle with no id owns no bundle-id-named leftovers, so
+                        # leaving it out of the list cannot invent an orphan.
+                        # Anything that will not parse still fails the scan closed,
+                        # because there the id may exist and simply be unreadable,
+                        # which is what would turn a live app's data into an orphan.
+                        if [[ -f "$plist_path" ]] && /usr/bin/plutil -lint "$plist_path" > /dev/null 2>&1; then
+                            idx=$((idx + 1))
+                            continue
+                        fi
+                        # An iOS wrapper whose WrappedBundle symlink is dangling has
+                        # its entire payload, plist included, missing: no identity can
+                        # be read anywhere, so like a plist that parses with no id it
+                        # cannot own bundle-id-named leftovers and skipping it invents
+                        # no orphan. Deliberately narrow: only a dangling WrappedBundle
+                        # symlink paired with no plist qualifies, so an app with a
+                        # merely unreadable Info.plist still fails the scan closed,
+                        # where the id may exist and simply be unreadable.
+                        if [[ ! -f "$plist_path" && -L "$app_path/WrappedBundle" &&
+                            ! -e "$app_path/WrappedBundle" ]]; then
+                            idx=$((idx + 1))
+                            continue
+                        fi
+                        printf '%s\n' "$app_path" >> "$scan_tmp_dir/scan_failures.list"
+                        exit 1
                     fi
-                    # An iOS wrapper whose WrappedBundle symlink is dangling has
-                    # its entire payload, plist included, missing: no identity can
-                    # be read anywhere, so like a plist that parses with no id it
-                    # cannot own bundle-id-named leftovers and skipping it invents
-                    # no orphan. Deliberately narrow: only a dangling WrappedBundle
-                    # symlink paired with no plist qualifies, so an app with a
-                    # merely unreadable Info.plist still fails the scan closed,
-                    # where the id may exist and simply be unreadable.
-                    if [[ ! -f "$plist_path" && -L "$app_path/WrappedBundle" &&
-                        ! -e "$app_path/WrappedBundle" ]]; then
-                        continue
-                    fi
-                    printf '%s\n' "$app_path" >> "$scan_tmp_dir/scan_failures.list"
-                    exit 1
                 fi
                 echo "$bundle_id"
-            done <<< "$app_paths"
+                idx=$((idx + 1))
+            done
             printf '%s: %ss\n' "$app_dir" "$((SECONDS - worker_started_at))" \
                 >> "$scan_tmp_dir/perf.list"
         ) > "$scan_tmp_dir/apps_${dir_idx}.txt" &
