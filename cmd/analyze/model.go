@@ -191,6 +191,7 @@ type model struct {
 	currentPath         *atomic.Value
 	showLargeFiles      bool
 	isOverview          bool
+	deleteNotice        string
 	deleteConfirm       bool
 	deleteTarget        *dirEntry
 	deletePaths         []string // Exact rows shown for confirmation, in listing order.
@@ -327,7 +328,7 @@ func (m *model) moveEntrySelection(delta int) {
 	m.noteLiveCursorMove()
 	m.selected = next
 	if !m.inOverviewMode() {
-		m.offset = adjustScrollOffset(m.offset, m.selected, len(m.entries), calculateViewport(m.height, false))
+		m.offset = adjustScrollOffset(m.offset, m.selected, len(m.entries), m.listViewport(false))
 	}
 }
 
@@ -347,7 +348,7 @@ func (m *model) clampEntrySelection() {
 		m.offset = 0
 		return
 	}
-	m.offset = adjustScrollOffset(m.offset, m.selected, len(m.entries), calculateViewport(m.height, false))
+	m.offset = adjustScrollOffset(m.offset, m.selected, len(m.entries), m.listViewport(false))
 }
 
 func (m *model) clampLargeSelection() {
@@ -362,7 +363,7 @@ func (m *model) clampLargeSelection() {
 	if m.largeSelected < 0 {
 		m.largeSelected = 0
 	}
-	m.largeOffset = adjustScrollOffset(m.largeOffset, m.largeSelected, len(m.largeFiles), calculateViewport(m.height, true))
+	m.largeOffset = adjustScrollOffset(m.largeOffset, m.largeSelected, len(m.largeFiles), m.listViewport(true))
 }
 
 func (m *model) removePathFromView(path string) {

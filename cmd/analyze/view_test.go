@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 var ansiPattern = regexp.MustCompile("\x1b\\[[0-9;]*m")
@@ -689,5 +690,90 @@ func TestRefreshInsideDownloadsInvalidatesOverviewCacheAndHistory(t *testing.T) 
 	}
 	if got.history[0].Entries[1].Size != 8192 {
 		t.Fatalf("unrelated overview history row size = %d, want 8192", got.history[0].Entries[1].Size)
+	}
+}
+
+func TestRecycleFailureVisibleInListing(t *testing.T) {
+	for _, top := range []bool{false, true} {
+		t.Run(fmt.Sprintf("top=%v", top), func(t *testing.T) {
+			m := newModel(t.TempDir(), false)
+			m.width, m.height = 80, 16
+			m.scanning, m.deleting, m.showLargeFiles = false, true, top
+			for i := range 40 {
+				name := fmt.Sprintf("item-%02d", i)
+				path := filepath.Join(m.path, name)
+				m.entries = append(m.entries, dirEntry{Name: name, Path: path, Size: 1})
+				m.largeFiles = append(m.largeFiles, fileEntry{Name: name, Path: path, Size: 1})
+			}
+			m.selected, m.largeSelected = len(m.entries)-1, len(m.largeFiles)-1
+			m.clampEntrySelection()
+			m.clampLargeSelection()
+
+			reason := "access denied at C:\\Users\\example\\" + strings.Repeat("资料\\", 16) + "locked.txt"
+			next, _ := m.Update(deleteProgressMsg{done: true, err: fmt.Errorf("%s", reason)})
+			for _, width := range []int{80, 64} {
+				if width != m.width {
+					next, _ = next.Update(tea.WindowSizeMsg{Width: width, Height: m.height})
+				}
+				view := stripANSI(next.View())
+				lines := strings.Split(view, "\n")
+				// Bubble Tea clips wide lines and drops excess rows from the top.
+				for i, line := range lines {
+					lines[i] = ansi.Truncate(line, width, "")
+				}
+				view = strings.Join(lines[max(0, len(lines)-m.height):], "\n")
+				if !strings.Contains(view, "Analyze Disk") || !strings.Contains(rowContaining(view, "item-39"), "▶") {
+					t.Fatalf("notice displaced the header or selected row:\n%s", view)
+				}
+				compact := func(s string) string { return strings.Join(strings.Fields(s), "") }
+				if !strings.Contains(compact(view), compact("Failed to move to Recycle Bin: "+reason)) {
+					t.Fatalf("missing refusal:\n%s", view)
+				}
+			}
+			next, _ = next.Update(tea.KeyMsg{Type: tea.KeyDelete})
+			if !next.(model).deleteConfirm || strings.Contains(next.View(), "locked.txt") {
+				t.Fatalf("previous failure shown with a new confirmation:\n%s", next.View())
+			}
+		})
+	}
+}
+
+func TestPartialRecycleNoticeSurvivesRescan(t *testing.T) {
+	parent := t.TempDir()
+	m := newModel(filepath.Join(parent, "child"), false)
+	m.history = []historyEntry{{Path: parent}}
+	m.width, m.height = 80, 24
+	m.scanning, m.deleting = false, true
+	removed := filepath.Join(m.path, "removed")
+	kept := dirEntry{Name: "kept", Path: filepath.Join(m.path, "kept"), Size: 1}
+	m.entriesAll = []dirEntry{{Path: removed, Size: 1}, kept}
+	m.entries = m.entriesAll
+	next, _ := m.Update(deleteProgressMsg{
+		done: true, count: 1, removedPaths: []string{removed}, err: fmt.Errorf("access denied"),
+	})
+	got := next.(model)
+	if !got.scanning || got.liveScanID == 0 {
+		t.Fatal("expected a rescan")
+	}
+	defer got.liveScanCancel()
+	if !strings.Contains(got.View(), "some failed: access denied") {
+		t.Errorf("missing partial result during rescan:\n%s", got.View())
+	}
+	next, _ = next.Update(liveScanStartMsg{
+		id: got.liveScanID, path: got.path, entries: []dirEntry{kept}, events: make(chan liveScanEventMsg),
+	})
+	next, _ = next.Update(liveScanEventMsg{
+		id: got.liveScanID, path: got.path, kind: liveScanComplete,
+		result: scanResult{Entries: []dirEntry{kept}, TotalSize: 1},
+	})
+	if view := stripANSI(next.View()); next.(model).scanning || !strings.Contains(view, "kept") ||
+		!strings.Contains(view, "Removed 1 items, some failed: access denied") {
+		t.Fatalf("missing partial result after rescan:\n%s", view)
+	}
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	back := next.(model)
+	defer back.cancelLiveScan()
+	if back.path != parent || strings.Contains(back.View(), "access denied") {
+		t.Fatalf("notice followed Back to the parent:\n%s", next.View())
 	}
 }
