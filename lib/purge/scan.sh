@@ -101,23 +101,41 @@ mole_purge_default_roots() {
 }
 
 # 0 when $1's name is a purge target; MOLE_PURGE_EVIDENCE gets its evidence.
+# Kept in sync with mole_purge_target_table() without spawning a subshell + cat.
 MOLE_PURGE_EVIDENCE=""
 mole_purge_target_of() {
-    local base="${1##*/}" name evidence
-    while IFS='|' read -r name evidence; do
-        # shellcheck disable=SC2053  # cmake-build-* is a glob on purpose.
-        if [[ "$base" == $name ]]; then
-            MOLE_PURGE_EVIDENCE="$evidence"
-            return 0
-        fi
-    done < <(mole_purge_target_table)
-    return 1
+    local base="${1##*/}"
+    case "$base" in
+        node_modules | .next | .nuxt | .output | .turbo | .parcel-cache | .angular | .svelte-kit | .astro | .expo)
+            MOLE_PURGE_EVIDENCE="package.json" ;;
+        target) MOLE_PURGE_EVIDENCE="Cargo.toml pom.xml" ;;
+        build) MOLE_PURGE_EVIDENCE="build.gradle build.gradle.kts settings.gradle settings.gradle.kts package.json pubspec.yaml CMakeLists.txt pyproject.toml setup.py" ;;
+        dist) MOLE_PURGE_EVIDENCE="package.json pyproject.toml setup.py" ;;
+        .venv | venv) MOLE_PURGE_EVIDENCE="pyproject.toml requirements.txt setup.py Pipfile" ;;
+        .tox) MOLE_PURGE_EVIDENCE="tox.ini pyproject.toml setup.cfg" ;;
+        .nox) MOLE_PURGE_EVIDENCE="noxfile.py" ;;
+        .pytest_cache | .mypy_cache | .ruff_cache) MOLE_PURGE_EVIDENCE="tag" ;;
+        .gradle) MOLE_PURGE_EVIDENCE="build.gradle build.gradle.kts settings.gradle settings.gradle.kts" ;;
+        .cxx) MOLE_PURGE_EVIDENCE="build.gradle build.gradle.kts" ;;
+        coverage) MOLE_PURGE_EVIDENCE="package.json pyproject.toml" ;;
+        vendor) MOLE_PURGE_EVIDENCE="composer.json" ;;
+        bin | obj) MOLE_PURGE_EVIDENCE="*.csproj *.fsproj *.vbproj" ;;
+        .dart_tool) MOLE_PURGE_EVIDENCE="pubspec.yaml" ;;
+        .zig-cache | zig-out) MOLE_PURGE_EVIDENCE="build.zig" ;;
+        .build) MOLE_PURGE_EVIDENCE="Package.swift" ;;
+        .terragrunt-cache) MOLE_PURGE_EVIDENCE="terragrunt.hcl" ;;
+        _build) MOLE_PURGE_EVIDENCE="mix.exs dune-project rebar.config" ;;
+        .stack-work) MOLE_PURGE_EVIDENCE="stack.yaml" ;;
+        cmake-build-*) MOLE_PURGE_EVIDENCE="CMakeLists.txt" ;;
+        *) return 1 ;;
+    esac
+    return 0
 }
 
 mole_dir_has_cachedir_tag() {
-    local tag="$1/CACHEDIR.TAG" head
+    local tag="$1/CACHEDIR.TAG" head=""
     [[ -f "$tag" && ! -L "$tag" ]] || return 1
-    head=$(LC_ALL=C head -c 43 -- "$tag" 2> /dev/null) || return 1
+    IFS= read -r -n 43 head < "$tag" 2> /dev/null || true
     [[ "$head" == "Signature: 8a477f597d28d172789f06886806bc55" ]]
 }
 

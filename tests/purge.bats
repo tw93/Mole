@@ -564,3 +564,28 @@ rc=2 ok=false"* ]]
         [[ "$output" != *"$HOME/$d"* ]] || { echo "unexpected sync root: $d"; return 1; }
     done
 }
+
+@test "mole_purge_target_of matches mole_purge_target_table and mole_dir_has_cachedir_tag validates tags without head" {
+    mkdir -p "$HOME/tag_ok" "$HOME/tag_exact" "$HOME/tag_bad" "$HOME/tag_link"
+    printf 'Signature: 8a477f597d28d172789f06886806bc55\n# comment\n' > "$HOME/tag_ok/CACHEDIR.TAG"
+    printf 'Signature: 8a477f597d28d172789f06886806bc55' > "$HOME/tag_exact/CACHEDIR.TAG"
+    printf 'Signature: 00000000000000000000000000000000\n' > "$HOME/tag_bad/CACHEDIR.TAG"
+    ln -s "$HOME/tag_ok/CACHEDIR.TAG" "$HOME/tag_link/CACHEDIR.TAG"
+
+    purge_run '
+        while IFS="|" read -r name want; do
+            sample="$name"
+            [[ "$sample" == "cmake-build-*" ]] && sample="cmake-build-debug"
+            mole_purge_target_of "/tmp/$sample" || { echo "missing=$name"; exit 1; }
+            [[ "$MOLE_PURGE_EVIDENCE" == "$want" ]] || { echo "mismatch=$name:$MOLE_PURGE_EVIDENCE"; exit 1; }
+        done < <(mole_purge_target_table)
+        mole_purge_target_of "/tmp/not_a_target" && { echo "unexpected=match"; exit 1; }
+        mole_dir_has_cachedir_tag "$HOME/tag_ok" || { echo "tag_ok=fail"; exit 1; }
+        mole_dir_has_cachedir_tag "$HOME/tag_exact" || { echo "tag_exact=fail"; exit 1; }
+        mole_dir_has_cachedir_tag "$HOME/tag_bad" && { echo "tag_bad=pass"; exit 1; }
+        mole_dir_has_cachedir_tag "$HOME/tag_link" && { echo "tag_link=pass"; exit 1; }
+        echo "all_ok"
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"all_ok"* ]]
+}
