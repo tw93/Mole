@@ -297,6 +297,15 @@ _mole_brew_cask_info() {
             cat -- "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token"
             return
         fi
+        # A token the prefetch could not store is asked about by both
+        # detection stages and by every app sharing its bundle name.
+        local info_output="" info_rc=0
+        info_output=$(_mole_brew_probe "$MOLE_TIMEOUT_PKG_LIST_SEC" info --cask "$token") || info_rc=$?
+        if [[ $info_rc -eq 0 && -d "$_MOLE_BREW_BATCH_INFO_DIR/ok" ]]; then
+            printf '%s\n' "$info_output" > "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token" || true
+        fi
+        printf '%s\n' "$info_output"
+        return "$info_rc"
     fi
     _mole_brew_probe "$MOLE_TIMEOUT_PKG_LIST_SEC" info --cask "$token"
 }
