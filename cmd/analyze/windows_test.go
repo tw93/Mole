@@ -488,3 +488,39 @@ func FuzzIsProtectedPath(f *testing.F) {
 		_ = isProtectedPath(p)
 	})
 }
+
+func TestWriteOperationRefusesReparsePointDirectory(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	junction := filepath.Join(root, "linked-dir")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J failed: %v (%s)", err, string(out))
+	}
+	t.Cleanup(func() {
+		_ = exec.Command("cmd", "/c", "rmdir", junction).Run()
+	})
+
+	file := filepath.Join(junction, "operations.log")
+	prevPath, prevStarted := operationsLogPath, operationsLogStarted
+	operationsLogPath = func() string { return file }
+	operationsLogStarted = false
+	t.Setenv("MO_NO_OPLOG", "")
+	t.Cleanup(func() {
+		operationsLogPath, operationsLogStarted = prevPath, prevStarted
+	})
+
+	writeOperation("RECYCLED", "fixture", "1.0KB")
+	if operationsLogStarted {
+		t.Fatal("reparse-point log directory should not mark operationsLogStarted")
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected target directory behind junction to stay empty, got %d entries", len(entries))
+	}
+}

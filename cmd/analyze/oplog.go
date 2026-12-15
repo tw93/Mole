@@ -97,12 +97,21 @@ func writeOperation(action, path, detail string) {
 	label := operationsLogLabel()
 	text := operationLine(now, label, action, path, detail) + "\r\n"
 	if !operationsLogStarted {
+		if err := ensureSafeLogPath(file); err != nil {
+			debugOperationFailure(file, err)
+			return
+		}
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			debugOperationFailure(file, err)
 			return
 		}
 		if info, err := os.Stat(file); err == nil && info.Size() > operationsLogMaxBytes {
-			_ = os.Rename(file, file+".old")
+			rotated := file + ".old"
+			if err := ensureSafeLogPath(rotated); err != nil {
+				debugOperationFailure(file, err)
+				return
+			}
+			_ = os.Rename(file, rotated)
 		}
 		// The marker goes with the first record, so a run that removes
 		// nothing leaves the log untouched.
@@ -140,6 +149,9 @@ func debugOperationFailure(file string, err error) {
 }
 
 func appendOperationText(file, text string) error {
+	if err := ensureSafeLogPath(file); err != nil {
+		return err
+	}
 	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err

@@ -52,6 +52,28 @@ function ConvertTo-MoleLogValue {
         })
 }
 
+function Assert-MoleSafeLogPath {
+    param([string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { throw "Empty log path" }
+    $parent = [System.IO.DirectoryInfo](Split-Path -Parent $Path)
+    while ($null -ne $parent) {
+        if ($parent.Exists -and ($parent.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing reparse-point log directory: $($parent.FullName)"
+        }
+        $parent = $parent.Parent
+    }
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($null -ne $item) {
+        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing reparse-point log path: $Path"
+        }
+        if ($item.PSIsContainer) {
+            throw "Refusing directory at log file path: $Path"
+        }
+    }
+}
+
 function Write-MoleOperation {
     param(
         [string]$Action,
@@ -70,13 +92,16 @@ function Write-MoleOperation {
         $safeDetail = if ($Detail) { (ConvertTo-MoleLogValue $Detail).Replace("(", "[").Replace(")", "]") } else { "-" }
         $line = "[$timestamp] [$label] $Action $(ConvertTo-MoleLogValue $Path) ($safeDetail)"
         $file = $script:MoleOperationsLogFile
+        Assert-MoleSafeLogPath -Path $file
         $text = "$line`r`n"
         if (-not $script:MoleOperationsLogStarted) {
             $dir = Split-Path -Parent $file
             if (-not [System.IO.Directory]::Exists($dir)) { [void][System.IO.Directory]::CreateDirectory($dir) }
             $info = New-Object System.IO.FileInfo $file
             if ($info.Exists -and $info.Length -gt $script:MoleOperationsLogMaxBytes) {
-                Move-Item -LiteralPath $file -Destination "$file.old" -Force
+                $rotated = "$file.old"
+                Assert-MoleSafeLogPath -Path $rotated
+                Move-Item -LiteralPath $file -Destination $rotated -Force
             }
             # The marker is written with the first record, so a run that removes
             # nothing leaves the log untouched.
@@ -96,6 +121,7 @@ function Write-MoleOperation {
 function Add-MoleOperationText {
     param([string]$File, [string]$Text)
 
+    Assert-MoleSafeLogPath -Path $File
     $encoding = New-Object System.Text.UTF8Encoding $false
     $attempts = 5
     for ($attempt = 1; ; $attempt++) {

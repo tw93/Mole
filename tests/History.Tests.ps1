@@ -194,3 +194,44 @@ Describe "mo history command" {
         (Invoke-History $Arguments).ExitCode | Should -Be 2
     }
 }
+
+Describe "Write-MoleOperation reparse-point safety" {
+    It "Refuses to follow a reparse-point log directory or rotation target" {
+        $script:OriginalOperationsLog = $script:MoleOperationsLogFile
+        $script:OriginalMaxBytes = $script:MoleOperationsLogMaxBytes
+        $originalNoOplog = $env:MO_NO_OPLOG
+        $root = Join-Path $TestDrive ('oplog-reparse-' + [guid]::NewGuid().ToString('N'))
+        $targetDir = Join-Path $root 'target'
+        $junctionDir = Join-Path $root 'linked-dir'
+        $oldTarget = Join-Path $root 'old-target'
+        $logParent = Join-Path $root 'real-dir'
+        New-Item -ItemType Directory -Path $targetDir, $oldTarget, $logParent -Force | Out-Null
+        cmd /c mklink /J "`"$junctionDir`"" "`"$targetDir`"" | Out-Null
+        try {
+            $env:MO_NO_OPLOG = $null
+            $script:MoleOperationsLogStarted = $false
+            $script:MoleOperationsLogFile = Join-Path $junctionDir 'operations.log'
+            Write-MoleOperation -Action 'REMOVED' -Path 'C:\Temp\item' -Detail '1.0KB'
+            @(Get-ChildItem -LiteralPath $targetDir -Force).Count | Should -Be 0
+            $script:MoleOperationsLogStarted | Should -BeFalse
+
+            $realLog = Join-Path $logParent 'operations.log'
+            [System.IO.File]::WriteAllText($realLog, 'existing-content')
+            cmd /c mklink /J "`"$realLog.old`"" "`"$oldTarget`"" | Out-Null
+            $script:MoleOperationsLogMaxBytes = 4
+            $script:MoleOperationsLogStarted = $false
+            $script:MoleOperationsLogFile = $realLog
+            Write-MoleOperation -Action 'REMOVED' -Path 'C:\Temp\item2' -Detail '2.0KB'
+            @(Get-ChildItem -LiteralPath $oldTarget -Force).Count | Should -Be 0
+            $script:MoleOperationsLogStarted | Should -BeFalse
+        }
+        finally {
+            if (Test-Path -LiteralPath $junctionDir) { cmd /c rmdir "`"$junctionDir`"" | Out-Null }
+            if (Test-Path -LiteralPath "$logParent\operations.log.old") { cmd /c rmdir "`"$logParent\operations.log.old`"" | Out-Null }
+            $script:MoleOperationsLogFile = $script:OriginalOperationsLog
+            $script:MoleOperationsLogMaxBytes = $script:OriginalMaxBytes
+            $script:MoleOperationsLogStarted = $false
+            $env:MO_NO_OPLOG = $originalNoOplog
+        }
+    }
+}
