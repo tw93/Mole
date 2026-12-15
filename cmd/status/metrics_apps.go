@@ -277,12 +277,44 @@ func topApps(procs []ProcessInfo, limit int, dirs []string) []AppInfo {
 // buildTopApps is the one call the collector makes per process sample: group,
 // measure GPU memory for the rows on screen, then name them.
 func buildTopApps(root string, procs []ProcessInfo, now time.Time) []AppInfo {
-	if root != "" {
-		rows := groupProcesses(procs)
-		if len(rows) > topAppRows {
-			rows = rows[:topAppRows]
-		}
-		attachGPUMemory(root, procs, rows, now)
+	rows := groupProcesses(procs)
+	if len(rows) > topAppRows {
+		rows = rows[:topAppRows]
 	}
-	return topApps(procs, topAppRows, appDesktopDirs())
+	if root != "" {
+		attachGPUMemory(root, procs, rows, now)
+		if len(rows) > 0 && len(procs) > 0 {
+			byApp := make(map[string]*AppInfo, len(rows))
+			byPID := make(map[int]*AppInfo, len(rows))
+			for i := range rows {
+				rows[i].GPUMemoryBytes = 0
+				if rows[i].Kind == appKindApp {
+					byApp[rows[i].ID] = &rows[i]
+				} else {
+					byPID[rows[i].PID] = &rows[i]
+				}
+			}
+			for _, p := range procs {
+				if p.GPUMemoryBytes == 0 {
+					continue
+				}
+				if p.AppID == "" {
+					if r := byPID[p.PID]; r != nil {
+						r.GPUMemoryBytes += p.GPUMemoryBytes
+					}
+				} else if r := byApp[p.AppID]; r != nil {
+					r.GPUMemoryBytes += p.GPUMemoryBytes
+				}
+			}
+		}
+	}
+	dirs := appDesktopDirs()
+	for i := range rows {
+		if rows[i].Kind == appKindApp {
+			if n := desktopName(rows[i].ID, dirs); n != "" {
+				rows[i].Name = n
+			}
+		}
+	}
+	return rows
 }

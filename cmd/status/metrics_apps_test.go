@@ -4,8 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/shirou/gopsutil/v4/host"
 )
 
 func TestParseAppUnit(t *testing.T) {
@@ -191,5 +194,60 @@ func TestProcessCardShowsGPUMemoryOnlyWhenMeasured(t *testing.T) {
 	}
 	if strings.Contains(without.lines[0], "GPU") {
 		t.Fatalf("line without GPU data = %q", without.lines[0])
+	}
+}
+
+func TestBuildTopAppsAggregatesGPUMemoryWithSingleGrouping(t *testing.T) {
+	drmCache.Lock()
+	drmCache.byPID = map[int]uint64{1: 128, 2: 256, 3: 64}
+	drmCache.at = time.Unix(1000, 0)
+	drmCache.Unlock()
+	t.Cleanup(func() {
+		drmCache.Lock()
+		drmCache.byPID = nil
+		drmCache.at = time.Time{}
+		drmCache.Unlock()
+	})
+
+	procs := []ProcessInfo{
+		{PID: 1, Name: "firefox", AppID: "org.mozilla.firefox", CPU: 20, MemoryBytes: 100},
+		{PID: 2, Name: "Web Content", AppID: "org.mozilla.firefox", CPU: 10, MemoryBytes: 200},
+		{PID: 3, Name: "go", CPU: 5, MemoryBytes: 50},
+	}
+	got := buildTopApps(t.TempDir(), procs, time.Unix(1001, 0))
+	if len(got) != 2 {
+		t.Fatalf("len(got) = %d, want 2", len(got))
+	}
+	if got[0].ID != "org.mozilla.firefox" || got[0].GPUMemoryBytes != 384 {
+		t.Fatalf("got[0] = %+v, want GPU=384", got[0])
+	}
+	if got[1].PID != 3 || got[1].GPUMemoryBytes != 64 {
+		t.Fatalf("got[1] = %+v, want GPU=64", got[1])
+	}
+}
+
+func TestCollectHostInfoCachesStaticMetadata(t *testing.T) {
+	origRaw := collectHostInfoRaw
+	staticHostOnce = sync.Once{}
+	cachedHostStatic = host.InfoStat{}
+	t.Cleanup(func() {
+		collectHostInfoRaw = origRaw
+		staticHostOnce = sync.Once{}
+		cachedHostStatic = host.InfoStat{}
+	})
+
+	var calls int
+	collectHostInfoRaw = func() (*host.InfoStat, error) {
+		calls++
+		return &host.InfoStat{Hostname: "box", Platform: "debian", PlatformVersion: "12"}, nil
+	}
+
+	first := collectHostInfo()
+	second := collectHostInfo()
+	if calls != 1 {
+		t.Fatalf("collectHostInfoRaw called %d times, want 1", calls)
+	}
+	if first.Hostname != "box" || second.Platform != "debian" || second.PlatformVersion != "12" {
+		t.Fatalf("unexpected cached host info: first=%+v second=%+v", first, second)
 	}
 }
