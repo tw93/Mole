@@ -6160,8 +6160,8 @@ EOF
     grep -qx 'BUN:--version' "$trace"
 }
 
-@test "clean_dev_python checks pip3 version under the quick-detect timeout" {
-    local trace="$HOME/pip3-version.trace"
+@test "clean_dev_python checks pip3 cache dir once under the quick-detect timeout" {
+    local trace="$HOME/pip3-cache-dir.trace"
     : > "$trace"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" MOLE_TIMEOUT_QUICK_DETECT_SEC=15 \
         /bin/bash --noprofile --norc <<'EOF'
@@ -6169,15 +6169,16 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-clean_tool_cache() { :; }
+clean_tool_cache() { printf 'CLEAN:%s:%s\n' "$1" "$2" >> "$TRACE"; }
 safe_clean() { :; }
 clean_uv_cache() { return 0; }
 clean_pyinstaller_bincache() { return 0; }
 clean_conda_metadata_caches() { return 0; }
 run_with_timeout() { printf 'TIMEOUT:%s:%s\n' "$1" "${*:2}" >> "$TRACE"; shift; "$@"; }
 pip3() {
-    if [[ "$1" == "--version" ]]; then
-        printf 'PIP3:%s\n' "$*" >> "$TRACE"
+    printf 'PIP3:%s\n' "$*" >> "$TRACE"
+    if [[ "$*" == "cache dir" ]]; then
+        printf '%s/pip-cache\n' "$HOME"
         return 0
     fi
     return 1
@@ -6186,8 +6187,41 @@ export -f pip3
 clean_dev_python
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    grep -qx 'TIMEOUT:15:pip3 --version' "$trace" || { cat "$trace"; return 1; }
-    grep -qx 'PIP3:--version' "$trace"
+    grep -qx 'TIMEOUT:15:pip3 cache dir' "$trace" || { cat "$trace"; return 1; }
+    grep -qx 'PIP3:cache dir' "$trace" || { cat "$trace"; return 1; }
+    ! grep -q 'PIP3:--version' "$trace" || { cat "$trace"; return 1; }
+    grep -qx "CLEAN:pip cache:$HOME/pip-cache" "$trace"
+}
+
+@test "clean_conda_metadata_caches probes conda info --json once without --version" {
+    local trace="$HOME/conda-single-spawn.trace"
+    : > "$trace"
+    mkdir -p "$HOME/conda-pkgs"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" MOLE_TIMEOUT_QUICK_DETECT_SEC=15 \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+DRY_RUN=false
+WHITELIST_PATTERNS=()
+clean_tool_cache() { printf 'CLEAN:%s:%s\n' "$1" "$2" >> "$TRACE"; }
+run_with_timeout() { printf 'TIMEOUT:%s:%s\n' "$1" "${*:2}" >> "$TRACE"; shift; "$@"; }
+conda() {
+    printf 'CONDA:%s\n' "$*" >> "$TRACE"
+    if [[ "$*" == "info --json" ]]; then
+        printf '{"pkgs_dirs":["%s/conda-pkgs"]}\n' "$HOME"
+        return 0
+    fi
+    return 1
+}
+export -f conda
+clean_conda_metadata_caches
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep -qx 'TIMEOUT:15:conda info --json' "$trace" || { cat "$trace"; return 1; }
+    grep -qx 'CONDA:info --json' "$trace" || { cat "$trace"; return 1; }
+    ! grep -q 'CONDA:--version' "$trace" || { cat "$trace"; return 1; }
+    grep -qx "CLEAN:conda index/tarball/log caches:$HOME/conda-pkgs" "$trace"
 }
 
 
