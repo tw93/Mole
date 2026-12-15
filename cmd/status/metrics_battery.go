@@ -368,6 +368,23 @@ func collectThermal() ThermalStatus {
 	return collectThermalWith(nil)
 }
 
+func parseSystemPowerFanSpeed(raw string) int {
+	for line := range strings.Lines(raw) {
+		lower := strings.ToLower(line)
+		if strings.Contains(lower, "fan") && strings.Contains(lower, "speed") {
+			if _, after, found := strings.Cut(line, ":"); found {
+				numStr := strings.TrimSpace(after)
+				numStr = strings.Trim(numStr, `",`)
+				numStr, _, _ = strings.Cut(numStr, " ")
+				if speed, err := strconv.Atoi(numStr); err == nil {
+					return speed
+				}
+			}
+		}
+	}
+	return 0
+}
+
 func collectThermalWith(sb *smartBatteryReader) ThermalStatus {
 	if runtime.GOOS != "darwin" {
 		return ThermalStatus{}
@@ -375,19 +392,13 @@ func collectThermalWith(sb *smartBatteryReader) ThermalStatus {
 
 	var thermal ThermalStatus
 
-	// Fan info from cached system_profiler.
-	out := getSystemPowerOutput()
+	// Fan info from cached system_profiler (reuse JSON payload before text fallback).
+	out := getSystemPowerJSONOutput()
+	if out == "" {
+		out = getSystemPowerOutput()
+	}
 	if out != "" {
-		for line := range strings.Lines(out) {
-			lower := strings.ToLower(line)
-			if strings.Contains(lower, "fan") && strings.Contains(lower, "speed") {
-				if _, after, found := strings.Cut(line, ":"); found {
-					numStr := strings.TrimSpace(after)
-					numStr, _, _ = strings.Cut(numStr, " ")
-					thermal.FanSpeed, _ = strconv.Atoi(numStr)
-				}
-			}
-		}
+		thermal.FanSpeed = parseSystemPowerFanSpeed(out)
 	}
 
 	// Power telemetry can persist for a minute on a desktop Mac.
