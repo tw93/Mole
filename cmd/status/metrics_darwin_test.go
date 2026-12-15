@@ -109,3 +109,12 @@ func TestDarwinDiskPartitionsIncludesRoot(t *testing.T) {
 		t.Fatalf("root mount not found in %+v", parts)
 	}
 }
+
+func BenchmarkCountDarwinProcs(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		if n := countDarwinProcs(); n == 0 {
+			b.Fatal("expected non-zero Darwin process count")
+		}
+	}
+}
