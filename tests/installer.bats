@@ -685,3 +685,29 @@ EOF
         [ "$status" -eq 0 ] || return 1
     done
 }
+
+@test "select_installers preserves caller EXIT, INT, and TERM traps" {
+    local key
+    for key in $'\n' q; do
+        # shellcheck disable=SC2016
+        run env HOME="$HOME" TERM="$TERM" MOLE_TEST_MODE=1 /bin/bash -c '
+            source "$1"
+            INSTALLER_SIZES=(7)
+            caller_exit() { echo CALLER_EXIT_RAN; }
+            caller_int() { echo CALLER_INT_RAN; }
+            caller_term() { echo CALLER_TERM_RAN; }
+            trap caller_exit EXIT
+            trap caller_int INT
+            trap caller_term TERM
+            select_installers "Fixture.dmg" || true
+            trap -p EXIT
+            trap -p INT
+            trap -p TERM
+        ' bash "$PROJECT_ROOT/bin/installer.sh" < <(printf '%s' "$key")
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+        [[ "$output" == *"caller_exit"* ]] || { echo "missing EXIT trap: $output"; return 1; }
+        [[ "$output" == *"caller_int"* ]] || { echo "missing INT trap: $output"; return 1; }
+        [[ "$output" == *"caller_term"* ]] || { echo "missing TERM trap: $output"; return 1; }
+        [[ "$output" == *"CALLER_EXIT_RAN"* ]] || { echo "EXIT trap did not run: $output"; return 1; }
+    done
+}

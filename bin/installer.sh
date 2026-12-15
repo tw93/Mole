@@ -551,6 +551,13 @@ select_installers() {
         original_stty=$(stty -g 2> /dev/null || echo "")
     fi
 
+    local previous_exit_trap=""
+    local previous_int_trap=""
+    local previous_term_trap=""
+    previous_exit_trap=$(trap -p EXIT || true)
+    previous_int_trap=$(trap -p INT || true)
+    previous_term_trap=$(trap -p TERM || true)
+
     restore_terminal() {
         trap - EXIT INT TERM
         if [[ "${IN_ALT_SCREEN:-0}" == "1" ]]; then
@@ -561,10 +568,16 @@ select_installers() {
         if [[ -n "${original_stty:-}" ]]; then
             stty "${original_stty}" 2> /dev/null || stty sane 2> /dev/null || true
         fi
+        # eval: restore caller traps captured by $(trap -p)
+        [[ -n "$previous_exit_trap" ]] && eval "$previous_exit_trap"
+        [[ -n "$previous_int_trap" ]] && eval "$previous_int_trap"
+        [[ -n "$previous_term_trap" ]] && eval "$previous_term_trap"
     }
 
     handle_interrupt() {
         restore_terminal
+        trap - EXIT
+        cleanup_temp_files
         exit 130
     }
 
