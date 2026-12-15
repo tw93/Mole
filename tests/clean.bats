@@ -1621,3 +1621,24 @@ yay build cache"
     [[ "$output" == *"|$HOME/.cargo/registry/cache|"* ]]
     [[ "$output" == *"|$HOME/.cache/node/corepack|"* ]]
 }
+
+@test "mole_path_is_plain_home_item checks lstat ownership on dangling and root-targeted symlinks" {
+    mkdir -p "$HOME/.cache/symtest"
+    ln -s "$HOME/nonexistent-target" "$HOME/.cache/symtest/dangling"
+    ln -s /bin/sh "$HOME/.cache/symtest/to-root"
+    echo ok > "$HOME/.cache/symtest/plain"
+    mole_run clean '
+        mole_path_is_plain_home_item "$HOME/.cache/symtest/plain" && echo plain=ok || echo plain=fail
+        mole_path_is_plain_home_item "$HOME/.cache/symtest/dangling" && echo dangling=ok || echo dangling=fail
+        mole_path_is_plain_home_item "$HOME/.cache/symtest/to-root" && echo toroot=ok || echo toroot=fail
+        DRY_RUN=true mole_trash clean "$HOME/.cache/symtest/dangling" && echo "errors=${#MOLE_TRASH_ERRORS[@]}"
+        mole_c() { [[ "$1 $2 $3" == "stat -c %u" ]] && { echo 99999; return 0; }; "$@"; }
+        mole_path_is_plain_home_item "$HOME/.cache/symtest/dangling" && echo foreign=ok || echo foreign=refused
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"plain=ok"* ]]
+    [[ "$output" == *"dangling=ok"* ]]
+    [[ "$output" == *"toroot=ok"* ]]
+    [[ "$output" == *"errors=0"* ]]
+    [[ "$output" == *"foreign=refused"* ]]
+}
