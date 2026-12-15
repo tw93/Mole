@@ -731,8 +731,10 @@ opt_bounded_find() {
     local errfile="$1" rc=0
     shift
     timeout "$OPT_SCAN_SECONDS" find "$@" 2> "$errfile" || rc=$?
-    [[ $rc -eq 124 ]] && return 124
-    return 0
+    if [[ $rc -eq 0 || $rc -eq 1 ]]; then
+        return 0
+    fi
+    return "$rc"
 }
 
 # Configuration files pacman set aside during upgrades and removals:
@@ -764,6 +766,13 @@ opt_config_merges() {
     out=$(opt_bounded_find "$errfile" "$OPT_ETC_DIR" -xdev -type f \( "${names[@]}" \) ! -path $'*\n*' -print) || rc=$?
     unreadable=$(grep -c . "$errfile" 2> /dev/null) || unreadable=0
     rm -f -- "$errfile"
+    if ((rc >= 128)); then
+        return "$rc"
+    elif [[ $rc -ne 0 && $rc -ne 124 ]]; then
+        opt_gray "Config merge check could not run"
+        opt_outcome unavailable
+        return
+    fi
     local -a files=()
     [[ -n "$out" ]] && mapfile -t files <<< "$out"
     if [[ ${#files[@]} -eq 0 ]]; then
@@ -909,6 +918,13 @@ task_broken_symlinks() {
     }
     out=$(opt_broken_symlinks "$errfile") || rc=$?
     rm -f -- "$errfile"
+    if ((rc >= 128)); then
+        return "$rc"
+    elif [[ $rc -ne 0 && $rc -ne 124 ]]; then
+        opt_gray "Broken link check could not run"
+        opt_outcome unavailable
+        return
+    fi
     local -a links=()
     [[ -n "$out" ]] && mapfile -t links < <(printf '%s\n' "$out" | LC_ALL=C sort)
     if [[ ${#links[@]} -eq 0 ]]; then
@@ -1243,9 +1259,17 @@ task_unowned() {
         [[ -n "$d" ]] && skip+=(-o -path "$(opt_glob_escape "$d")")
     done < <(opt_kernel_module_dirs)
     opt_bounded_find "$tmp/err" "${roots[@]}" -xdev \( "${skip[@]}" \) -prune -o \( -type f -o -type l -o -type d \) ! -path $'*\n*' -printf '%y %p\n' > "$tmp/all" || rc=$?
-    if [[ $rc -eq 124 ]]; then
+    if ((rc >= 128)); then
+        rm -rf -- "$tmp"
+        return "$rc"
+    elif [[ $rc -eq 124 ]]; then
         rm -rf -- "$tmp"
         opt_gray "Unowned file check stopped after ${OPT_SCAN_SECONDS}s, not every file was read"
+        opt_outcome unavailable
+        return
+    elif [[ $rc -ne 0 ]]; then
+        rm -rf -- "$tmp"
+        opt_gray "Unowned file check could not run"
         opt_outcome unavailable
         return
     fi
