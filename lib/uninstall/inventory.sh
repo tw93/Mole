@@ -446,8 +446,16 @@ mole_desktop_is_tui() {
     [[ "$exec" =~ (\$TERMINAL|xdg-terminal-exec).*\ -e\  ]]
 }
 
+_inventory_clean_field() {
+    local s="$1"
+    s="${s//$'\t'/ }"
+    s="${s//$'\r'/}"
+    s="${s//$'\n'/}"
+    printf '%s' "$s"
+}
+
 _inventory_webapps() {
-    local dir="$MOLE_DATA_HOME/applications" f id kind
+    local dir="$MOLE_DATA_HOME/applications" f id kind name
     [[ -d "$dir" ]] || return 0
     for f in "$dir"/*.desktop; do
         [[ -f "$f" && ! -L "$f" ]] || continue
@@ -459,28 +467,33 @@ _inventory_webapps() {
             continue
         fi
         id="$(basename -- "$f" .desktop)"
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$id" "$(mole_desktop_field "$f" Name)" 4 "$id" "" user
+        [[ "$id" == *$'\t'* || "$id" == *$'\n'* ]] && continue
+        name=$(_inventory_clean_field "$(mole_desktop_field "$f" Name)")
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$id" "${name:-$id}" 4 "$id" "" user
     done
 }
 
 # AppImages started from a launcher in ~/.local/share/applications (by hand or
 # by AppImageLauncher / Gear Lever): the launcher's Exec names the file.
 _inventory_appimages() {
-    local dir="$MOLE_DATA_HOME/applications" f target id ids cls kb
+    local dir="$MOLE_DATA_HOME/applications" f target id ids cls kb name
     [[ -d "$dir" ]] || return 0
     for f in "$dir"/*.desktop; do
         [[ -f "$f" && ! -L "$f" ]] || continue
         target=$(mole_desktop_exec_path "$f")
         [[ "$target" == "$HOME/"* ]] || continue
+        [[ "$target" == *$'\t'* || "$target" == *$'\n'* ]] && continue
         mole_ascii_lowercase ids "$target"
         [[ "$ids" == *.appimage ]] || continue
         [[ -f "$target" && ! -L "$target" && -O "$target" ]] || continue
         id="$(basename -- "$f" .desktop)"
+        [[ "$id" == *$'\t'* || "$id" == *$'\n'* ]] && continue
         ids="$id"
         cls=$(mole_desktop_wmclass_id "$f")
         [[ -n "$cls" ]] && ids+=",$cls"
         kb=$(($(mole_c stat -c %s -- "$target" 2> /dev/null || echo 0) / 1024))
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' appimage "$id" "$(mole_desktop_field "$f" Name)" "$kb" "$ids" "$target" user
+        name=$(_inventory_clean_field "$(mole_desktop_field "$f" Name)")
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' appimage "$id" "${name:-$id}" "$kb" "$ids" "$target" user
     done
 }
 

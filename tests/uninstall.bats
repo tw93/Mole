@@ -1031,3 +1031,36 @@ $TEST_ROOT/usr/bin/tool" ]
         mole_run clean 'echo "docker=$MOLE_DOCKER_SYSTEM_SOCKETS apt=$APT_ARCHIVES_DIR snaps=$SNAPD_SNAPS_DIR"'
     [ "$output" = "docker=/var/run/docker.sock /run/docker.sock apt=/var/cache/apt/archives snaps=/var/lib/snapd/snaps" ]
 }
+
+@test "load_apps preserves empty tab fields on orphans and packages without Exec" {
+    mole_run uninstall '
+        mole_list_apps() {
+            printf "orphan\torg.b.Gone\torg.b.Gone\t12\t\t\tuser\n"
+            printf "apt\tlibfoo\tlibfoo\t48\t\t\tsystem\n"
+        }
+        load_apps
+        printf "0:desk=%s|exec=%s|scope=%s\n" "${APP_DESKTOPS[0]}" "${APP_EXEC[0]}" "${APP_SCOPE[0]}"
+        printf "1:desk=%s|exec=%s|scope=%s\n" "${APP_DESKTOPS[1]}" "${APP_EXEC[1]}" "${APP_SCOPE[1]}"
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"0:desk=|exec=|scope=user"* ]]
+    [[ "$output" == *"1:desk=|exec=|scope=system"* ]]
+}
+
+@test "AppImage and webapp launchers with missing or tab-containing Name do not shift columns or crash" {
+    local apps="$HOME/.local/share/applications"
+    mkdir -p "$apps" "$HOME/Apps"
+    printf 'appimage' > "$HOME/Apps/NoName.AppImage"
+    desktop "$apps/noname.desktop" "Exec=$HOME/Apps/NoName.AppImage"
+    desktop "$apps/tabbed.desktop" $'Name=Web\tTool' "Exec=omarchy-launch-webapp https://example.com"
+    mole_run uninstall '
+        load_apps
+        for i in "${!APP_ID[@]}"; do
+            kb_human=$(bytes_to_human_kb "${APP_KB[i]}")
+            printf "%s|%s|%s|%s|%s\n" "${APP_ID[i]}" "${APP_NAME[i]}" "${APP_KB[i]}" "${APP_SCOPE[i]}" "$kb_human"
+        done
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"noname|noname|0|user|"* ]]
+    [[ "$output" == *"tabbed|Web Tool|4|user|"* ]]
+}
