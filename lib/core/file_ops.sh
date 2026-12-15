@@ -372,7 +372,9 @@ _mole_incomplete_download_open_state() {
         restore_failglob=true
         shopt -u failglob
     fi
-    local -a raw_candidates=("$pending_dir"/temp-* "$pending_dir"/[0-9]*-temp-*)
+    # Broad *-temp-* glob avoids a shfmt v3.13 parser quirk on [0-9]* inside
+    # arrays; the regex check below narrows to <n>-temp-* and temp-*.
+    local -a raw_candidates=("$pending_dir"/temp-* "$pending_dir"/*-temp-*)
     if [[ "$restore_failglob" == "true" ]]; then
         shopt -s failglob
     fi
