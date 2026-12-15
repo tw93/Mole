@@ -2,6 +2,16 @@
 
 This is the synchronization entry point for **Mole CLI (Windows)**, branch `windows` of `tw93/Mole`. Workflow and the four canonical product names are in [AGENTS.md](AGENTS.md#product-synchronization). Source review baseline: `ab9e2b7e`, 2026-10-15, Asia/Singapore. The initial source/record review did not establish runtime acceptance or release delivery; dated receipts below keep those layers separate. Record reconciliation on 2026-10-25 froze `windows` at `9c408d72` and `main` at `2fb59782`, both matching their remote refs after that initial fetch. Release candidate source heads are `main` at `8eb31131` and `windows` at `b04cb5ac`; dated earlier receipts below keep their original scope.
 
+## 2026-12-16: Status collector/TUI perf and `%TEMP%` log dry-run deduplication (`#2485`, `#2486`, `#2487`)
+
+Source: Mole CLI (Windows) PR `#2485` (`6c63d103`), PR `#2486` (`a224215e`), and PR `#2487` (`3f0e89e5`), landed on `windows` (2026-12-16 SGT).
+
+| Change | Destinations | Evidence and next check |
+| --- | --- | --- |
+| Reuse rendered `statusBodyCache` across mascot animation ticks and pause `animTick` when `catHidden` is true via `animGen` in `cmd/status/main.go` (`#2485`) | Implemented (Mole CLI (Windows), `6c63d103`); Implemented (Mole CLI (macOS), `66855775`, PR `#2326`); Implemented (Mole CLI (Linux), `7b728faf`, PR `#2478`); Not applicable (Mole Mac, Mole for Windows: native SwiftUI / WinUI status views) | `cmd/status/main_test.go` (`TestStatusBodyCacheMatchesUncachedViews`, `TestStatusHiddenCatPausesAnimationAndDropsStaleGen`, 5/5 PR CI + post-merge `Check` `49584841068` and `Validation` `49584841127` green). |
+| Reuse `winProcBuf` across `readProcesses` calls under `winProcBufMu` and sample `readMemoryFunc` once before concurrent collector tasks in `cmd/status` (`#2486`) | Implemented (Mole CLI (Windows), `a224215e`); Not applicable (Mole CLI (macOS), Mole CLI (Linux): Darwin/Linux `/proc` & `sysctl` collectors do not call `NtQuerySystemInformation`; Mole for Windows: `ProcessSnapshotReader.cs` uses per-call pinned handle; Mole Mac: Swift `MetricsService`) | `TestReadProcessesReusesBufferAcrossCalls`, `TestCollectCallsReadMemoryOnceWithProcesses` (`5/5` PR CI + post-merge `Check` `49584841068` and `Validation` `49584841127` green). |
+| Guard `Clear-UserTempFiles` with `-LiteralPath`, skip redundant `%LOCALAPPDATA%\Temp\*.log` and `MSI*.LOG` sweeps when `Clear-UserTempFiles` already scanned `%TEMP%`, and route remaining log/installer cleanup through `Remove-OldFiles` (`#2487`) | Implemented (Mole CLI (Windows), `3f0e89e5`); Not applicable (Mole for Windows: `CleanCatalog.cs` scans each leaf once via `CleanScanner`; Mole CLI (macOS), Mole Mac: macOS `~/Library/Logs` cleanup) | `tests/CleanupTargets.Tests.ps1` (`Counts %TEMP%\*.log and MSI*.LOG only once`, 5/5 PR CI + post-merge `Check` `49584841068` and `Validation` `49584841127` green). |
+
 ## 2026-12-15: NVIDIA App orphaned OTA artifacts under `--system` (`#2483`)
 
 Source: Mole CLI (Windows) PR `#2483` (`cb4f9e65`), landed on `windows` (2026-12-15 SGT).
