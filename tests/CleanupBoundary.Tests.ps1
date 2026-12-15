@@ -611,4 +611,24 @@ Describe 'Bounded owner process execution' {
             }
         }
     }
+
+    It 'Stops before descending when Get-MoleChildSnapshot marks a subdirectory as a link' {
+        $root = Join-Path $TestDrive ('linkswap-' + [guid]::NewGuid().ToString('N'))
+        $sub = Join-Path $root 'sub'
+        $inner = Join-Path $sub 'inner.txt'
+        New-Item -ItemType Directory -Path $sub -Force | Out-Null
+        Set-Content -LiteralPath $inner -Value 'secret'
+
+        Mock Get-MoleChildSnapshot {
+            param($ParentSnapshot, [string]$Path)
+            $entries = $ParentSnapshot.Entries.Clone()
+            $entries[$Path] = '1:1:1'
+            return @{ Path = $Path; Entries = $entries; AllowLeafLink = $true; IsLink = ($Path -eq $sub) }
+        }
+        Mock Test-MolePathSnapshot { $true }
+
+        $items = @(Get-TreeItemsNoFollow -Path $root)
+        @($items | Where-Object { $_.FullName -eq $sub }).Count | Should -Be 1
+        @($items | Where-Object { $_.FullName -eq $inner }).Count | Should -Be 0
+    }
 }

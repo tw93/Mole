@@ -42,17 +42,18 @@ function Clear-UserTempFiles {
 function Test-MoleOldErrorReport {
     param([string]$Path, [datetime]$Cutoff, [int]$MaxEntries = 4096, [double]$Seconds = 2)
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    $pending = New-Object 'System.Collections.Generic.Stack[string]'
-    $pending.Push($Path)
+    $pending = New-Object 'System.Collections.Generic.Stack[System.IO.FileSystemInfo]'
     $seen = 0
     try {
+        $rootItem = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        $pending.Push($rootItem)
         while ($pending.Count -gt 0) {
             if (++$seen -gt $MaxEntries -or $timer.Elapsed.TotalSeconds -gt $Seconds) { return $false }
-            $item = Get-Item -LiteralPath $pending.Pop() -Force -ErrorAction Stop
+            $item = $pending.Pop()
             if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
                 $item.LastWriteTime -ge $Cutoff -or $item.CreationTime -ge $Cutoff) { return $false }
-            if ($item.PSIsContainer) {
-                foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($item.FullName)) {
+            if ($item -is [IO.DirectoryInfo]) {
+                foreach ($child in $item.EnumerateFileSystemInfos()) {
                     if ($pending.Count + $seen -ge $MaxEntries -or $timer.Elapsed.TotalSeconds -gt $Seconds) { return $false }
                     $pending.Push($child)
                 }
@@ -78,9 +79,9 @@ function Clear-ErrorReports {
         $scan = [Diagnostics.Stopwatch]::StartNew()
         $complete = $true
         try {
-            foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($root)) {
+            foreach ($entry in ([IO.DirectoryInfo]::new($root)).EnumerateFileSystemInfos()) {
                 if ($reports.Count -ge 4096 -or $scan.Elapsed.TotalSeconds -gt 2) { $complete = $false; break }
-                $reports.Add((Get-Item -LiteralPath $entry -Force -ErrorAction Stop))
+                $reports.Add($entry)
             }
         }
         catch { $complete = $false }
@@ -88,7 +89,7 @@ function Clear-ErrorReports {
         if (-not (Test-MolePathSnapshot $snapshot)) { continue }
         foreach ($report in $reports) {
             if ($root -eq "$env:LOCALAPPDATA\CrashDumps" -and
-                ($report.PSIsContainer -or $report.Extension -ine '.dmp')) { continue }
+                (($report -is [IO.DirectoryInfo]) -or $report.Extension -ine '.dmp')) { continue }
             $reportPath = $report.FullName
             if (-not (Test-MoleOldErrorReport -Path $reportPath -Cutoff $cutoff)) { continue }
             $guard = { (Test-MolePathSnapshot $snapshot) -and (Test-MoleOldErrorReport -Path $reportPath -Cutoff $cutoff) }
