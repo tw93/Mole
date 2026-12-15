@@ -77,6 +77,16 @@ Describe 'Application cache boundaries' {
         Test-Path -LiteralPath $insiders | Should -BeFalse
     }
 
+    It 'Counts VS Code cache once in dry-run across Clear-AppCaches and Clear-EditorCaches' {
+        $code = New-CacheFile "$env:APPDATA\Code\Cache\entry"
+        Set-DryRunMode -Enabled $true
+        Clear-AppCaches
+        Clear-EditorCaches
+        $lines = @(Get-Content -LiteralPath $script:ExportListFile | Where-Object { $_ -like "*$env:APPDATA\Code\Cache*" })
+        $lines.Count | Should -Be 1
+        Test-Path -LiteralPath $code | Should -BeTrue
+    }
+
     It 'Cleans only the measured Vesktop disk caches and retains profile state' {
         $root = "$env:APPDATA\vesktop"
         $caches = @(foreach ($leaf in @('Cache','Code Cache','GPUCache')) { New-CacheFile "$root\sessionData\$leaf\entry" })
