@@ -296,9 +296,14 @@ _mole_is_user_cache_sqlite_family_path() {
 # do: `brew fetch` writes `<sha>--<name>.incomplete` and holds it open for the
 # length of the transfer, and a blanket sweep of that directory deleted six
 # in-flight cask downloads out from under a running fetch (#1594).
+# electron-updater writes `temp-<name>` (or `<n>-temp-<name>` on retry) under
+# `~/Library/Caches/<app>-updater/pending/` and renames it on completion;
+# sweeping that directory mid-transfer lets POSIX writes finish on the unlinked
+# descriptor and then fails the final rename with ENOENT.
 _mole_is_incomplete_download_path() {
     local downloads_root="${HOME%/}/Downloads"
     local brew_downloads="${HOME%/}/Library/Caches/Homebrew/downloads"
+    local caches_root="${HOME%/}/Library/Caches"
     local path="$1"
     case "$path" in
         "$downloads_root"/*.download | "$downloads_root"/*.crdownload | "$downloads_root"/*.part)
@@ -307,8 +312,84 @@ _mole_is_incomplete_download_path() {
         "$brew_downloads"/*.incomplete)
             [[ "${path#"$brew_downloads"/}" != */* ]]
             ;;
+        "$caches_root"/*-updater/pending/*temp-*)
+            local rel="${path#"$caches_root"/}"
+            local cache_dir="${rel%%/*}"
+            local after_cache="${rel#*/}"
+            local file="${after_cache#pending/}"
+            [[ "$cache_dir" != "-updater" && "$after_cache" == pending/* && "$file" != */* ]] || return 1
+            [[ "$file" == temp-* || "$file" =~ ^[0-9]+-temp- ]]
+            ;;
         *) return 1 ;;
     esac
+}
+
+# Return 0 when path is a non-symlinked electron-updater cache root
+# (`~/Library/Caches/<app>-updater`) or its `pending/` subdirectory.
+_mole_is_electron_updater_cache_dir() {
+    local caches_root="${HOME%/}/Library/Caches"
+    local path="${1%/}"
+    case "$path" in
+        "$caches_root"/*-updater)
+            local name="${path#"$caches_root"/}"
+            [[ "$name" != "-updater" && "$name" != */* && -d "$path" && ! -L "$path" ]]
+            ;;
+        "$caches_root"/*-updater/pending)
+            local rel="${path#"$caches_root"/}"
+            local name="${rel%/pending}"
+            [[ "$name" != "-updater" && "$name" != */* && -d "$path" && ! -L "$path" ]]
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# Check whether path is an in-use incomplete download file or an
+# electron-updater cache directory holding an active `pending/temp-*` transfer.
+# Returns: 0 = in use, 1 = idle or no partial download present, 2 = could not
+# tell, >=128 = signal.
+_mole_incomplete_download_open_state() {
+    local path="${1%/}"
+    if _mole_is_incomplete_download_path "$path"; then
+        _mole_paths_have_open_handle "$path"
+        return $?
+    fi
+
+    _mole_is_electron_updater_cache_dir "$path" || return 1
+
+    local pending_dir="$path"
+    case "$path" in
+        */pending) ;;
+        *) pending_dir="$path/pending" ;;
+    esac
+    [[ -d "$pending_dir" && ! -L "$pending_dir" ]] || return 1
+    [[ -r "$pending_dir" ]] || return 2
+
+    # Shadow GLOBIGNORE and turn off failglob so caller shell state cannot hide
+    # in-flight temp-* files or abort an empty pending/ directory.
+    local GLOBIGNORE=""
+    local restore_failglob=false
+    if shopt -q failglob; then
+        restore_failglob=true
+        shopt -u failglob
+    fi
+    local -a raw_candidates=("$pending_dir"/temp-* "$pending_dir"/[0-9]*-temp-*)
+    if [[ "$restore_failglob" == "true" ]]; then
+        shopt -s failglob
+    fi
+
+    local -a partial_files=()
+    local candidate base
+    if [[ ${#raw_candidates[@]} -gt 0 ]]; then
+        for candidate in "${raw_candidates[@]}"; do
+            [[ -f "$candidate" && ! -L "$candidate" ]] || continue
+            base="${candidate##*/}"
+            [[ "$base" == temp-* || "$base" =~ ^[0-9]+-temp- ]] || continue
+            partial_files[${#partial_files[@]}]="$candidate"
+        done
+    fi
+
+    [[ ${#partial_files[@]} -gt 0 ]] || return 1
+    _mole_paths_have_open_handle "${partial_files[@]}"
 }
 
 _mole_user_cache_sqlite_main_path() {
@@ -1518,12 +1599,13 @@ validate_path_for_deletion() {
         fi
     fi
 
-    # Browser partial downloads are mutable user files, not ordinary caches.
-    # Recheck them here so safe_remove binds the open-handle evidence at the
-    # final deletion boundary instead of trusting an earlier cleanup scan.
-    if _mole_is_incomplete_download_path "$policy_path"; then
+    # Browser, Homebrew, and electron-updater partial downloads are mutable
+    # files, not ordinary caches. Recheck them here so safe_remove binds the
+    # open-handle evidence at the final deletion boundary instead of trusting
+    # an earlier cleanup scan.
+    if _mole_is_incomplete_download_path "$policy_path" || _mole_is_electron_updater_cache_dir "$policy_path"; then
         local download_open_state=0
-        _mole_paths_have_open_handle "$policy_path" || download_open_state=$?
+        _mole_incomplete_download_open_state "$policy_path" || download_open_state=$?
         if mole_rc_timeout_or_signal "$download_open_state"; then
             _mole_record_clean_cancellation "$download_open_state"
             return "$download_open_state"
@@ -1630,12 +1712,12 @@ _record_file_ops_dry_run_target() {
         fi
     fi
 
-    # A browser can reopen a partial download while the size probe runs. Keep
-    # dry-run eligibility aligned with the real final sink instead of listing a
-    # file that real cleanup would now refuse.
-    if _mole_is_incomplete_download_path "$path"; then
+    # A browser or updater can open a partial download while the size probe
+    # runs. Keep dry-run eligibility aligned with the real final sink instead
+    # of listing a target that real cleanup would now refuse.
+    if _mole_is_incomplete_download_path "$path" || _mole_is_electron_updater_cache_dir "$path"; then
         local download_open_state=0
-        _mole_paths_have_open_handle "$path" || download_open_state=$?
+        _mole_incomplete_download_open_state "$path" || download_open_state=$?
         if mole_rc_timeout_or_signal "$download_open_state"; then
             return "$download_open_state"
         fi
@@ -1959,16 +2041,16 @@ safe_remove() {
         exact_probe_target_id="$sqlite_target_id"
     fi
 
-    # Downloads are outside the user-cache owner guard above. Recheck the exact
-    # file after sizing so a browser that resumed the transfer cannot race the
-    # earlier validation into the unlink.
-    if _mole_is_incomplete_download_path "$path"; then
+    # Downloads and electron-updater caches are outside the reverse-DNS user
+    # cache owner guard above. Recheck after sizing so a transfer that started
+    # or resumed while du ran cannot race the earlier validation into unlink.
+    if _mole_is_incomplete_download_path "$path" || _mole_is_electron_updater_cache_dir "$path"; then
         _mole_snapshot_path_identity "$path" || return 1
         local download_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
         local download_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
         local download_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
         local download_open_state=0
-        _mole_paths_have_open_handle "$path" || download_open_state=$?
+        _mole_incomplete_download_open_state "$path" || download_open_state=$?
         if mole_rc_timeout_or_signal "$download_open_state"; then
             _mole_record_clean_cancellation "$download_open_state"
             return "$download_open_state"

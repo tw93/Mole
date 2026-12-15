@@ -809,6 +809,137 @@ EOF
     [[ "$output" == *"BROWSER:yes"* ]]
 }
 
+@test "electron-updater partial download matcher covers only pending temp files" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+caches="$HOME/Library/Caches"
+_mole_is_incomplete_download_path "$caches/orca-updater/pending/temp-Orca-1.4.310-arm64-mac.zip" && echo "TEMP:yes"
+_mole_is_incomplete_download_path "$caches/orca-updater/pending/0-temp-Orca-1.4.310-arm64-mac.zip" && echo "NUMBERED:yes"
+_mole_is_incomplete_download_path "$caches/orca-updater/pending/Orca-1.4.310-arm64-mac.zip" || echo "FINISHED:no"
+_mole_is_incomplete_download_path "$caches/orca-updater/pending/update-info.json" || echo "META:no"
+_mole_is_incomplete_download_path "$caches/orca-updater/update.zip" || echo "CACHED:no"
+_mole_is_incomplete_download_path "$caches/orca-updater/pending/nested/temp-Orca.zip" || echo "NESTED:no"
+_mole_is_incomplete_download_path "$caches/-updater/pending/temp-Orca.zip" || echo "BARE:no"
+_mole_is_incomplete_download_path "$caches/orca-updater/pending/foo-temp-Orca.zip" || echo "NONNUMERIC:no"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"TEMP:yes"* ]] || return 1
+    [[ "$output" == *"NUMBERED:yes"* ]] || return 1
+    [[ "$output" == *"FINISHED:no"* ]] || return 1
+    [[ "$output" == *"META:no"* ]] || return 1
+    [[ "$output" == *"CACHED:no"* ]] || return 1
+    [[ "$output" == *"NESTED:no"* ]] || return 1
+    [[ "$output" == *"BARE:no"* ]] || return 1
+    [[ "$output" == *"NONNUMERIC:no"* ]]
+}
+
+@test "validate_path_for_deletion gates electron-updater cache dirs with active temp downloads on lsof" {
+    local updater_dir="$HOME/Library/Caches/orca-updater"
+    local pending_dir="$updater_dir/pending"
+    local partial="$pending_dir/temp-Orca-1.4.310-arm64-mac.zip"
+    mkdir -p "$pending_dir"
+    printf 'partial\n' > "$partial"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        updater_dir="$updater_dir" pending_dir="$pending_dir" partial="$partial" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+trace_file=$(mktemp)
+run_with_timeout() { shift; "$@"; }
+
+# Active open handle keeps the updater root, pending/, and the temp file itself.
+lsof() {
+    case " $* " in
+        *" -p 1 "*) printf 'p1\nu0\n'; return 0 ;;
+        *) printf 'target\n' >> "$trace_file"; printf 'n%s\n' "$partial"; return 0 ;;
+    esac
+}
+rc_root=0; validate_path_for_deletion "$updater_dir" || rc_root=$?
+rc_pending=0; validate_path_for_deletion "$pending_dir" || rc_pending=$?
+rc_file=0; validate_path_for_deletion "$partial" || rc_file=$?
+printf 'OPEN=%s,%s,%s REASON=%s\n' "$rc_root" "$rc_pending" "$rc_file" "$_MOLE_VALIDATION_REASON"
+
+# Unknown lsof visibility fails closed on the directory too.
+_MOLE_COMPLETE_LSOF_MODE=""
+lsof() {
+    case " $* " in
+        *" -p 1 "*) return 1 ;;
+        *) return 1 ;;
+    esac
+}
+rc_unknown=0; validate_path_for_deletion "$updater_dir" || rc_unknown=$?
+printf 'UNKNOWN=%s\n' "$rc_unknown"
+
+# Conclusively idle leftover temp file stays cleanable.
+_MOLE_COMPLETE_LSOF_MODE=""
+lsof() {
+    case " $* " in
+        *" -p 1 "*) printf 'p1\nu0\n'; return 0 ;;
+        *) return 1 ;;
+    esac
+}
+rc_idle=0; validate_path_for_deletion "$updater_dir" || rc_idle=$?
+printf 'IDLE=%s\n' "$rc_idle"
+
+# Completed updater cache (no temp-* file) needs no lsof probe at all.
+command rm -f "$partial"
+printf 'done\n' > "$pending_dir/Orca-1.4.310-arm64-mac.zip"
+: > "$trace_file"
+_MOLE_COMPLETE_LSOF_MODE=""
+lsof() { printf 'called\n' >> "$trace_file"; return 1; }
+rc_done=0; validate_path_for_deletion "$updater_dir" || rc_done=$?
+printf 'DONE=%s LSOF=%s\n' "$rc_done" "$(cat "$trace_file")"
+command rm -f "$trace_file"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"OPEN=1,1,1 REASON=active or unknown download"* ]] || return 1
+    [[ "$output" == *"UNKNOWN=1"* ]] || return 1
+    [[ "$output" == *"IDLE=0"* ]] || return 1
+    [[ "$output" == *"DONE=0 LSOF="* && "$output" != *"LSOF=called"* ]]
+}
+
+@test "safe_remove keeps an electron-updater cache dir when a temp download starts during sizing" {
+    local updater_dir="$HOME/Library/Caches/orca-updater"
+    local pending_dir="$updater_dir/pending"
+    local partial="$pending_dir/temp-Orca-1.4.310-arm64-mac.zip"
+    mkdir -p "$pending_dir"
+    printf 'cached\n' > "$updater_dir/update.zip"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        updater_dir="$updater_dir" partial="$partial" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+run_with_timeout() { shift; "$@"; }
+oplog_enabled() { return 0; }
+log_operation() { printf 'OPLOG=%s|%s|%s\n' "$2" "$3" "$4"; }
+lsof() {
+    case " $* " in
+        *" -p 1 "*) printf 'p1\nu0\n'; return 0 ;;
+        *) printf 'n%s\n' "$partial"; return 0 ;;
+    esac
+}
+# Download starts only while safe_remove is measuring the directory, after
+# initial validate_path_for_deletion already passed.
+get_path_size_kb() {
+    printf 'in-flight\n' > "$partial"
+    printf '4096\n'
+}
+rc=0
+safe_remove "$updater_dir" true || rc=$?
+printf 'RC=%s EXISTS=%s\n' "$rc" "$([[ -f "$partial" ]] && echo yes || echo no)"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC=1 EXISTS=yes"* ]] || return 1
+    [[ "$output" == *"OPLOG=SKIPPED|$updater_dir|active or unknown download"* ]] || return 1
+    [[ -f "$partial" ]]
+}
+
 @test "complete lsof mode accepts only a root-owned pid 1 record (#1471)" {
     local record_state
     for record_state in root nonroot; do
