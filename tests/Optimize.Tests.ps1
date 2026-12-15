@@ -49,6 +49,31 @@ Describe "Read-only system health queries" {
         $health.CPUName | Should -Not -BeNullOrEmpty
         $health.CPUCores | Should -BeGreaterThan 0
     }
+
+    It "Avoids Win32_Processor and Win32_LogicalDisk CIM queries on normal Windows hosts" {
+        $script:CimClasses = New-Object System.Collections.Generic.List[string]
+        Mock Get-CimInstance {
+            param($ClassName, $Property, $Filter)
+            $script:CimClasses.Add($ClassName)
+            if ($ClassName -eq 'Win32_OperatingSystem') {
+                return [pscustomobject]@{
+                    TotalVisibleMemorySize = 16777216
+                    FreePhysicalMemory     = 8388608
+                    LastBootUpTime         = (Get-Date).AddDays(-2)
+                }
+            }
+            throw "Unexpected CIM query: $ClassName"
+        }
+
+        $health = Get-SystemHealth
+        $health.CPUName | Should -BeOfType [string]
+        $health.CPUName | Should -Not -BeNullOrEmpty
+        $health.CPUCores | Should -BeOfType [int]
+        $health.CPUCores | Should -BeGreaterThan 0
+        $script:CimClasses | Should -Contain 'Win32_OperatingSystem'
+        $script:CimClasses | Should -Not -Contain 'Win32_Processor'
+        $script:CimClasses | Should -Not -Contain 'Win32_LogicalDisk'
+    }
 }
 
 Describe "mo optimize steps" {

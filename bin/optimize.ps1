@@ -75,25 +75,54 @@ function Get-SystemHealth {
     $health = @{}
 
     # Memory info
-    $os = Get-CimInstance -ClassName Win32_OperatingSystem
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -Property TotalVisibleMemorySize, FreePhysicalMemory, LastBootUpTime
     $health.MemoryTotalGB = [Math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
     $health.MemoryUsedGB = [Math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1MB, 1)
     $health.MemoryUsedPercent = [Math]::Round((($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / $os.TotalVisibleMemorySize) * 100, 0)
 
-    # Disk info
-    $disk = Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'"
-    $health.DiskTotalGB = [Math]::Round($disk.Size / 1GB, 0)
-    $health.DiskUsedGB = [Math]::Round(($disk.Size - $disk.FreeSpace) / 1GB, 0)
-    $health.DiskUsedPercent = [Math]::Round((($disk.Size - $disk.FreeSpace) / $disk.Size) * 100, 0)
+    # Disk info (avoid Win32_LogicalDisk CIM roundtrip when DriveInfo is ready)
+    $diskTotalBytes = 0
+    $diskFreeBytes = 0
+    try {
+        $drive = [System.IO.DriveInfo]::new($env:SystemDrive)
+        if ($drive.IsReady -and $drive.TotalSize -gt 0) {
+            $diskTotalBytes = $drive.TotalSize
+            $diskFreeBytes = $drive.AvailableFreeSpace
+        }
+    }
+    catch {
+    }
+    if ($diskTotalBytes -le 0) {
+        $disk = Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'" -Property Size, FreeSpace
+        $diskTotalBytes = $disk.Size
+        $diskFreeBytes = $disk.FreeSpace
+    }
+    $health.DiskTotalGB = [Math]::Round($diskTotalBytes / 1GB, 0)
+    $health.DiskUsedGB = [Math]::Round(($diskTotalBytes - $diskFreeBytes) / 1GB, 0)
+    $health.DiskUsedPercent = [Math]::Round((($diskTotalBytes - $diskFreeBytes) / $diskTotalBytes) * 100, 0)
 
     # Uptime (reuse Win32_OperatingSystem snapshot queried above)
     $uptime = (Get-Date) - $os.LastBootUpTime
     $health.UptimeDays = [Math]::Round($uptime.TotalDays, 1)
 
-    # CPU info
-    $cpu = Get-CimInstance -ClassName Win32_Processor
-    $health.CPUName = $cpu.Name
-    $health.CPUCores = $cpu.NumberOfLogicalProcessors
+    # CPU info (avoid Win32_Processor LoadPercentage ~1s WMI stall & multi-socket array)
+    $cpuName = ''
+    try {
+        $cpuReg = Get-ItemProperty -LiteralPath 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name ProcessorNameString -ErrorAction Stop
+        if ($cpuReg.ProcessorNameString) {
+            $cpuName = "$($cpuReg.ProcessorNameString)".Trim()
+        }
+    }
+    catch {
+    }
+    if (-not $cpuName) {
+        $cpu = @(Get-CimInstance -ClassName Win32_Processor -Property Name | Select-Object -First 1)
+        if ($cpu.Count -gt 0 -and $cpu[0].Name) {
+            $cpuName = "$($cpu[0].Name)".Trim()
+        }
+    }
+    $health.CPUName = $cpuName
+    $health.CPUCores = [Environment]::ProcessorCount
 
     return $health
 }
