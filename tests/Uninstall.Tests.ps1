@@ -1328,6 +1328,19 @@ Describe 'Uninstall rendered regression' {
         $selected[0].Name | Should -Be 'Clash Party'
     }
 
+    It 'ignores Spacebar when search matches zero apps instead of throwing' {
+        Mock Clear-MoleScreen {}
+        Mock Write-Host {}
+        Mock Get-TerminalSize { @{Width=80;Height=24} }
+        Mock Read-Host { 'NoSuchAppXYZ' }
+        $script:MenuKeys = [System.Collections.Queue]::new()
+        foreach ($key in 'Oem2', 'Spacebar', 'Q') { $script:MenuKeys.Enqueue([pscustomobject]@{Key=$key; KeyChar=' '}) }
+        Mock Read-MenuKey { $script:MenuKeys.Dequeue() }
+        $selected = @(Show-AppSelectionMenu -Apps @(
+            [pscustomobject]@{Name='Clash Party';SizeHuman='683.5MB';SizeKB=699904}))
+        $selected.Count | Should -Be 0
+    }
+
     It 'publishes a measured Store size without ancestor deletion access' {
         $folder = New-TestFolder 'store-inventory'
         Mock Write-Info {}
