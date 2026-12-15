@@ -204,3 +204,73 @@ func TestOldDownloadsCountsCrossDirectoryHardLinksOnce(t *testing.T) {
 		t.Fatalf("old downloads = %d, %v; want 2048", size, err)
 	}
 }
+
+func TestOldDownloadsCountsHardlinksOnce(t *testing.T) {
+	payload := make([]byte, 4096)
+	old := time.Now().AddDate(0, 0, -120)
+
+	cases := []struct {
+		name string
+		kind string
+		want int64
+	}{
+		{name: "independent", kind: "independent", want: 8192},
+		{name: "hardlinks", kind: "hardlinks", want: 4096},
+		{name: "hiddenfirst", kind: "hiddenfirst", want: 4096},
+		{name: "recent", kind: "recent", want: 0},
+		{name: "subdir_hardlink", kind: "subdir", want: 4096},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			first := filepath.Join(dir, "first.bin")
+			if tc.kind == "hiddenfirst" {
+				first = filepath.Join(dir, ".hidden.bin")
+			}
+			if err := os.WriteFile(first, payload, 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			second := filepath.Join(dir, "second.bin")
+			switch tc.kind {
+			case "independent":
+				if err := os.WriteFile(second, payload, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			case "subdir":
+				sub := filepath.Join(dir, "nested")
+				if err := os.Mkdir(sub, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				second = filepath.Join(sub, "second.bin")
+				if err := os.Link(first, second); err != nil {
+					t.Skipf("the test volume cannot create hard links: %v", err)
+				}
+				if err := os.Chtimes(sub, old, old); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := os.Link(first, second); err != nil {
+					t.Skipf("the test volume cannot create hard links: %v", err)
+				}
+			}
+
+			if tc.kind != "recent" {
+				for _, p := range []string{first, second} {
+					if err := os.Chtimes(p, old, old); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+
+			size, err := measureOldDownloads(context.Background(), dir, 90)
+			if err != nil {
+				t.Fatalf("measureOldDownloads failed: %v", err)
+			}
+			if size != tc.want {
+				t.Fatalf("old downloads = %d, want %d", size, tc.want)
+			}
+		})
+	}
+}
