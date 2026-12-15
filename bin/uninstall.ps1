@@ -1206,7 +1206,7 @@ function Show-AppSelectionMenu {
             }
 
             # Page indicator
-            $totalPages = [Math]::Ceiling($filteredApps.Count / $pageSize)
+            $totalPages = [Math]::Max(1, [Math]::Ceiling($filteredApps.Count / $pageSize))
             $currentPage = [Math]::Floor($pageStart / $pageSize) + 1
             Write-Host "$esc[90mPage $currentPage of $totalPages$esc[0m"
 
@@ -1240,12 +1240,14 @@ function Show-AppSelectionMenu {
                     $currentIndex = $pageStart
                 }
                 'Spacebar' {
-                    $selectionKey = Get-AppSelectionKey $filteredApps[$currentIndex]
-                    if ($selectedIndices.ContainsKey($selectionKey)) {
-                        $selectedIndices.Remove($selectionKey)
-                    }
-                    else {
-                        $selectedIndices[$selectionKey] = $true
+                    if ($filteredApps.Count -gt 0 -and $currentIndex -lt $filteredApps.Count) {
+                        $selectionKey = Get-AppSelectionKey $filteredApps[$currentIndex]
+                        if ($selectedIndices.ContainsKey($selectionKey)) {
+                            $selectedIndices.Remove($selectionKey)
+                        }
+                        else {
+                            $selectedIndices[$selectionKey] = $true
+                        }
                     }
                 }
                 'Enter' {
