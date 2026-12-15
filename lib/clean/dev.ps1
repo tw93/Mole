@@ -389,9 +389,9 @@ function Clear-PythonCaches {
         "$env:USERPROFILE\miniconda3\pkgs"
     )
     foreach ($path in $condaCachePaths) {
-        if (Test-Path $path) {
+        if (Test-Path -LiteralPath $path -PathType Container) {
             # Only clean index and temp files, not actual packages
-            $tempFiles = Get-ChildItem -Path $path -Filter "*.tmp" -ErrorAction SilentlyContinue
+            $tempFiles = Get-ChildItem -LiteralPath $path -Filter "*.tmp" -File -ErrorAction SilentlyContinue
             if ($tempFiles) {
                 $paths = $tempFiles | ForEach-Object { $_.FullName }
                 Remove-SafeItems -Paths $paths -Description "Conda temp files"
@@ -889,8 +889,8 @@ function Clear-GitCaches {
     
     # GitHub CLI cache
     $ghCachePath = "$env:APPDATA\GitHub CLI"
-    if (Test-Path $ghCachePath) {
-        $cacheFiles = Get-ChildItem -Path $ghCachePath -Filter "*.json" -ErrorAction SilentlyContinue |
+    if (Test-Path -LiteralPath $ghCachePath -PathType Container) {
+        $cacheFiles = Get-ChildItem -LiteralPath $ghCachePath -Filter "*.json" -File -ErrorAction SilentlyContinue |
                       Where-Object { (Test-MoleOlderThan $_ (Get-Date).AddDays(-7)) }
         if ($cacheFiles) {
             $paths = $cacheFiles | ForEach-Object { $_.FullName }

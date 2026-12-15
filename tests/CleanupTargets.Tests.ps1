@@ -137,3 +137,46 @@ Describe 'Game media scope' {
         finally { $env:USERPROFILE = $savedProfile; ${env:ProgramFiles(x86)} = $savedPrograms }
     }
 }
+
+Describe 'Dev glob cleanup file-only safety' {
+    BeforeAll { . "$(Split-Path -Parent $PSScriptRoot)\lib\clean\dev.ps1" }
+    It 'Selects only files and keeps matching directories in Conda and GitHub CLI caches' {
+        $savedProfile = $env:USERPROFILE
+        $savedAppData = $env:APPDATA
+        try {
+            $env:USERPROFILE = Join-Path $TestDrive ('devhome-' + [guid]::NewGuid().ToString('N'))
+            $env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
+            $condaDir = Join-Path $env:USERPROFILE '.conda\pkgs'
+            $ghDir = Join-Path $env:APPDATA 'GitHub CLI'
+            $condaKeepDir = Join-Path $condaDir 'keep.tmp'
+            $ghKeepDir = Join-Path $ghDir 'keep.json'
+            New-Item -ItemType Directory -Path $condaKeepDir, $ghKeepDir -Force | Out-Null
+            $condaFile = Join-Path $condaDir 'old.tmp'
+            $ghFile = Join-Path $ghDir 'old.json'
+            Set-Content -LiteralPath $condaFile -Value 'tmp'
+            Set-Content -LiteralPath $ghFile -Value '{}'
+            (Get-Item -LiteralPath $ghFile).LastWriteTime = (Get-Date).AddDays(-30)
+            (Get-Item -LiteralPath $ghFile).CreationTime = (Get-Date).AddDays(-30)
+
+            $script:RemovedPaths = New-Object System.Collections.Generic.List[string]
+            Mock Start-Section {}
+            Mock Stop-Section {}
+            Mock Remove-SafeItems {
+                param($Paths, $Description)
+                foreach ($p in @($Paths)) { $script:RemovedPaths.Add($p) }
+            }
+
+            Clear-PythonCaches
+            Clear-GitCaches
+
+            $script:RemovedPaths | Should -Contain $condaFile
+            $script:RemovedPaths | Should -Contain $ghFile
+            $script:RemovedPaths | Should -Not -Contain $condaKeepDir
+            $script:RemovedPaths | Should -Not -Contain $ghKeepDir
+        }
+        finally {
+            $env:USERPROFILE = $savedProfile
+            $env:APPDATA = $savedAppData
+        }
+    }
+}
