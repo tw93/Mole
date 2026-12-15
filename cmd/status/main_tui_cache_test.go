@@ -1,9 +1,11 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // execAnimCmd runs a tea.Cmd (sleeping through tea.Tick) and returns the first
@@ -86,5 +88,57 @@ func TestModelStopsAnimTickWhenCatHidden(t *testing.T) {
 	next, cmd := m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
 	if next.(model).catHidden || cmd == nil {
 		t.Fatal("expected k to show the cat and schedule an animation tick")
+	}
+}
+
+// An animation tick reuses the measured card body. Its frame must be the one
+// a full render prints, byte for byte, with wide names, an alert bar, the cat
+// shown or hidden, and a window that fits exactly or is too small.
+func TestCachedAnimationFrameMatchesFullRender(t *testing.T) {
+	m := planNarrowStatus()
+	m.width, m.cpuCores = 120, 0
+	m.metrics.CPU.PerCore = m.metrics.CPU.PerCore[:8]
+	m.metrics.CPU.LogicalCPU = 8
+	m.metrics.TopProcesses = []ProcessInfo{
+		{PID: 1, Name: "睡眠", CPU: 90}, {PID: 2, Name: "node", CPU: 30}, {PID: 3, Name: "WindowServer", CPU: 12},
+	}
+	m.metrics.ProcessAlerts = []ProcessAlert{{PID: 1, Name: "睡眠", CPU: 90, Threshold: 80, Window: "5m", Status: "active"}}
+
+	m.height = 0
+	tall := len(strings.Split(m.renderView(), "\n"))
+	for _, height := range []int{60, tall, tall - 1} {
+		for _, catHidden := range []bool{false, true} {
+			m.height, m.catHidden = height, catHidden
+			m.bodyCache = &statusBodyCache{}
+			m.renderView() // fills the cache
+			for frame := range 40 {
+				m.animFrame = frame
+				full := m
+				full.bodyCache = nil
+				if got, want := m.renderView(), full.renderView(); got != want {
+					t.Fatalf("height %d, cat hidden %v, frame %d: cached frame differs from a full render\ncached:\n%s\nfull:\n%s", height, catHidden, frame, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestJoinBlocksLeftMatchesLipgloss(t *testing.T) {
+	cases := [][]string{
+		{"header", "body"},
+		{"", "a\nbb\n", "\x1b[1mbold\x1b[0m wide 睡眠"},
+		{"one"},
+		{"x\n", "\n\n", "é 👩‍💻"},
+	}
+	for _, parts := range cases {
+		blocks := make([]textBlock, len(parts))
+		for i, part := range parts {
+			blocks[i] = newTextBlock(part)
+		}
+		got, lines := joinBlocksLeft(blocks...)
+		want := lipgloss.JoinVertical(lipgloss.Left, parts...)
+		if got != want || lines != lipgloss.Height(want) {
+			t.Errorf("joinBlocksLeft(%q) = %q, %d lines; lipgloss gives %q, %d lines", parts, got, lines, want, lipgloss.Height(want))
+		}
 	}
 }

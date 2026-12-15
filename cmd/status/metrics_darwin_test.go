@@ -9,8 +9,8 @@ import (
 )
 
 func TestDarwinHostInfoParity(t *testing.T) {
-	got := collectDarwinHostInfo()
-	ref := collectGopsutilHostInfo()
+	got := collectDarwinHostInfo(true)
+	ref := collectGopsutilHostInfo(true)
 
 	if got.Hostname != ref.Hostname {
 		t.Fatalf("Hostname = %q, want %q", got.Hostname, ref.Hostname)
@@ -31,6 +31,9 @@ func TestDarwinHostInfoParity(t *testing.T) {
 	procDiff := int64(got.Procs) - int64(ref.Procs)
 	if procDiff < -3 || procDiff > 3 {
 		t.Fatalf("Procs = %d, want within 3 of %d", got.Procs, ref.Procs)
+	}
+	if skipped := collectDarwinHostInfo(false); skipped.Procs != 0 || skipped.Hostname != got.Hostname {
+		t.Fatalf("countProcs=false: Procs = %d, Hostname = %q; want 0 and %q", skipped.Procs, skipped.Hostname, got.Hostname)
 	}
 }
 

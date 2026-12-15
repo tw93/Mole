@@ -17,14 +17,193 @@ type processSample struct {
 	parentsAvailable bool
 }
 
-var collectProcessesFunc = collectProcesses
+var (
+	collectProcessesFunc       = collectProcesses
+	collectNativeProcessesFunc = collectNativeProcesses
+)
 
-const zombieParentLimit = 3
+const (
+	zombieParentLimit = 3
+	// topProcessLimit is how many processes a snapshot ranks: the TUI shows
+	// the first three, JSON and NDJSON carry all five.
+	topProcessLimit = 5
+)
 
-func collectProcesses() (processSample, error) {
+func collectProcesses(needs processNameNeeds) (processSample, error) {
 	if runtime.GOOS != "darwin" {
 		return processSample{}, nil
 	}
+	if sample, err := collectNativeProcessesFunc(needs); err == nil {
+		return sample, nil
+	}
+	return collectProcessesWithPS()
+}
+
+// processNameNeeds says which processes a sample must name. A name is the
+// costly part of a ps row, and a snapshot only uses a few: the top list, the
+// CPU watcher's candidates and the parents of zombies. Every other process
+// still counts for ranking, zombie totals and the watcher, unnamed.
+type processNameNeeds struct {
+	top            int
+	watch          bool
+	watchThreshold float64
+}
+
+// unnamedPIDs lists the processes in rows that must carry a name and do not
+// yet. zombieParents adds parents of zombies that are not rows themselves.
+// The watcher keys a process by pid, parent and command, so naming every
+// process at or above its threshold, on every sample, keeps that key stable
+// for as long as the process is tracked.
+func (n processNameNeeds) unnamedPIDs(rows []ProcessInfo, zombieParents []int) []int {
+	need := make(map[int]bool)
+	for _, proc := range topProcesses(rows, n.top) {
+		need[proc.PID] = true
+	}
+	for _, proc := range rows {
+		if n.watch && proc.CPU >= n.watchThreshold {
+			need[proc.PID] = true
+		}
+		if isZombieState(proc.State) && proc.PPID > 0 {
+			need[proc.PPID] = true
+		}
+	}
+	for _, ppid := range zombieParents {
+		need[ppid] = true
+	}
+	var pids []int
+	for _, proc := range rows {
+		if proc.Command == "" && need[proc.PID] {
+			pids = append(pids, proc.PID)
+		}
+	}
+	return pids
+}
+
+// ownProcessSource reads the current user's processes without ps.
+type ownProcessSource interface {
+	listPIDs() ([]int32, error)
+	// readOwn returns the row ps would print for pid, without its name, or
+	// false when only ps can read pid.
+	readOwn(pid int32) (ProcessInfo, bool)
+	// zombieParent returns the parent of a zombie that readOwn could not read.
+	zombieParent(pid int32) (int, bool)
+	// idleOther returns the row the last sample read for a process readOwn
+	// could not read, when that process has not run since. Its usage was
+	// zero, so ps would print the same pcpu again.
+	idleOther(pid int32) (ProcessInfo, bool)
+	// keepIdleOthers offers a finished sample's rows to the next sample.
+	keepIdleOthers(rows []ProcessInfo)
+}
+
+// maxProcessNameLookups bounds the ps calls one sample may make. The first
+// call reads other users' processes and names own ones; a later call runs
+// only when a named process exits before ps sees it and lets an unnamed one
+// into the top list.
+const maxProcessNameLookups = 3
+
+// assembleProcessSample builds the table ps -Aceo would print. Own processes
+// come from src, every other process from runPS, and runPS also names the own
+// processes in needs, so a steady sample costs one ps call over a few hundred
+// pids instead of a full ps over all of them.
+func assembleProcessSample(src ownProcessSource, needs processNameNeeds, runPS func([]int) ([]ProcessInfo, error)) ([]ProcessInfo, error) {
+	// A reused row is exact in pcpu only. A watcher at a zero threshold keys
+	// every process by its parent, which can change while the process sleeps.
+	reuse := !needs.watch || needs.watchThreshold > 0
+	procs, reused, err := assembleProcessRows(src, needs, runPS, reuse)
+	if err != nil {
+		return nil, err
+	}
+	// Ranking breaks a pcpu tie by memory, which a sleeping process can lose
+	// to compression, and the top list shows memory and parent. Both are exact
+	// while every listed process ran; otherwise read every process afresh.
+	if reused {
+		if top := topProcesses(procs, needs.top); len(top) < needs.top || (len(top) > 0 && top[len(top)-1].CPU == 0) {
+			if procs, _, err = assembleProcessRows(src, needs, runPS, false); err != nil {
+				return nil, err
+			}
+		}
+	}
+	src.keepIdleOthers(procs)
+	return procs, nil
+}
+
+func assembleProcessRows(src ownProcessSource, needs processNameNeeds, runPS func([]int) ([]ProcessInfo, error), reuse bool) ([]ProcessInfo, bool, error) {
+	pids, err := src.listPIDs()
+	if err != nil {
+		return nil, false, err
+	}
+	procs := make([]ProcessInfo, 0, len(pids))
+	var others, zombieParents []int
+	var reused bool
+	for _, pid := range pids {
+		if pid <= 0 {
+			continue // ps never lists the kernel task
+		}
+		if proc, ok := src.readOwn(pid); ok {
+			procs = append(procs, proc)
+			continue
+		}
+		if reuse {
+			if row, ok := src.idleOther(pid); ok {
+				procs = append(procs, row)
+				reused = true
+				continue
+			}
+		}
+		others = append(others, int(pid))
+		if ppid, ok := src.zombieParent(pid); ok {
+			zombieParents = append(zombieParents, ppid)
+		}
+	}
+
+	own := make(map[int]int, len(procs))
+	for i, proc := range procs {
+		own[proc.PID] = i
+	}
+	ask := slices.Concat(others, needs.unnamedPIDs(procs, zombieParents))
+	for range maxProcessNameLookups {
+		if len(ask) == 0 {
+			break
+		}
+		rows, err := runPS(ask)
+		if err != nil {
+			return nil, false, err
+		}
+		named := make(map[int]bool, len(rows))
+		for _, row := range rows {
+			if i, ok := own[row.PID]; ok {
+				procs[i].Name, procs[i].Command = row.Name, row.Command
+				named[row.PID] = true
+				continue
+			}
+			procs = append(procs, row)
+		}
+		// An own process ps could not find exited in between; ps -A would
+		// not have listed it either.
+		var gone bool
+		for _, pid := range ask {
+			if i, ok := own[pid]; ok && !named[pid] {
+				procs[i].PID = 0
+				gone = true
+			}
+		}
+		if gone {
+			procs = slices.DeleteFunc(procs, func(proc ProcessInfo) bool { return proc.PID == 0 })
+			clear(own)
+			for i, proc := range procs {
+				if proc.Command == "" {
+					own[proc.PID] = i
+				}
+			}
+		}
+		ask = needs.unnamedPIDs(procs, nil)
+	}
+	return procs, reused, nil
+}
+
+// collectProcessesWithPS reads the whole table through ps. It is the path
+// when libproc cannot be used.
+func collectProcessesWithPS() (processSample, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 

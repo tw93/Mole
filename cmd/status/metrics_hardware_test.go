@@ -60,7 +60,7 @@ func TestCollectFullRunsHardwareInsideConcurrentBurst(t *testing.T) {
 	collectCPUFunc = func() (CPUStatus, error) { return CPUStatus{LogicalCPU: 2}, nil }
 	collectMemoryFunc = func() (MemoryStatus, error) { return MemoryStatus{Total: 8 << 30}, nil }
 	var overlapped atomic.Bool
-	collectProcessesFunc = func() (processSample, error) {
+	collectProcessesFunc = func(processNameNeeds) (processSample, error) {
 		select {
 		case <-hwStarted:
 			overlapped.Store(true)
@@ -80,7 +80,7 @@ func TestCollectFullRunsHardwareInsideConcurrentBurst(t *testing.T) {
 	}
 
 	// Within the 10 minute window the cached card is reused without new probes.
-	collectProcessesFunc = func() (processSample, error) { return processSample{}, nil }
+	collectProcessesFunc = func(processNameNeeds) (processSample, error) { return processSample{}, nil }
 	again, _ := collector.Collect()
 	if osVerCalls.Load() != 1 {
 		t.Fatalf("readOSProductVersionFunc calls = %d, want 1", osVerCalls.Load())
@@ -197,7 +197,7 @@ func TestCollectFullSharesSingleDisplaysProfilerRead(t *testing.T) {
 	}
 	collectCPUFunc = func() (CPUStatus, error) { return CPUStatus{LogicalCPU: 8}, nil }
 	collectMemoryFunc = func() (MemoryStatus, error) { return MemoryStatus{Total: 8 << 30}, nil }
-	collectProcessesFunc = func() (processSample, error) { return processSample{}, nil }
+	collectProcessesFunc = func(processNameNeeds) (processSample, error) { return processSample{}, nil }
 
 	collector := NewCollector(ProcessWatchOptions{})
 	snapshot, _ := collector.Collect()

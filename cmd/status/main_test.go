@@ -524,7 +524,7 @@ func TestStatusJSONProcess(t *testing.T) {
 	diskUsageFunc = func(string) (*disk.UsageStat, error) {
 		return &disk.UsageStat{Total: 2 << 30, Used: 1 << 30, Free: 1 << 30, UsedPercent: 50}, nil
 	}
-	collectProcessesFunc = func() (processSample, error) {
+	collectProcessesFunc = func(processNameNeeds) (processSample, error) {
 		return processSample{}, errors.New("process probe failed")
 	}
 	scenario := os.Getenv("MOLE_STATUS_JSON_TEST")
@@ -538,7 +538,7 @@ func TestStatusJSONProcess(t *testing.T) {
 		case "memory":
 			collectMemoryFunc = func() (MemoryStatus, error) { return MemoryStatus{Total: 8 << 30}, nil }
 		case "processes":
-			collectProcessesFunc = func() (processSample, error) { return processSample{}, nil }
+			collectProcessesFunc = func(processNameNeeds) (processSample, error) { return processSample{}, nil }
 		}
 	}
 	runJSONMode()
@@ -646,5 +646,23 @@ func TestWriteJSONSnapshotReportsOutputFailure(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "error encoding JSON:") {
 		t.Fatalf("missing output error: %q", &stderr)
+	}
+}
+
+func TestStatusMaxProcsCapsSchedulerAtTwo(t *testing.T) {
+	cases := []struct {
+		fromEnv       bool
+		current, want int
+	}{
+		{false, 18, 2},
+		{false, 2, 2},
+		{false, 1, 1},
+		{true, 18, 18}, // the user's GOMAXPROCS wins
+		{true, 1, 1},
+	}
+	for _, tc := range cases {
+		if got := statusMaxProcs(tc.fromEnv, tc.current); got != tc.want {
+			t.Errorf("statusMaxProcs(%v, %d) = %d, want %d", tc.fromEnv, tc.current, got, tc.want)
+		}
 	}
 }

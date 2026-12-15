@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/shirou/gopsutil/v4/disk"
+	"github.com/shirou/gopsutil/v4/host"
 	gopsutilnet "github.com/shirou/gopsutil/v4/net"
 )
 
@@ -23,6 +24,7 @@ func TestSkipTUIUnusedDoesNotAlterJSON(t *testing.T) {
 	origCPU := collectCPUFunc
 	origMemory := collectMemoryFunc
 	origProcesses := collectProcessesFunc
+	origHostInfo := collectHostInfoFunc
 	t.Cleanup(func() {
 		runCmd = origRunCmd
 		readOSProductVersionFunc = origOSVer
@@ -33,6 +35,7 @@ func TestSkipTUIUnusedDoesNotAlterJSON(t *testing.T) {
 		collectCPUFunc = origCPU
 		collectMemoryFunc = origMemory
 		collectProcessesFunc = origProcesses
+		collectHostInfoFunc = origHostInfo
 	})
 
 	readOSProductVersionFunc = func() (string, error) { return "26.2", nil }
@@ -63,18 +66,36 @@ func TestSkipTUIUnusedDoesNotAlterJSON(t *testing.T) {
 	}
 	collectCPUFunc = func() (CPUStatus, error) { return CPUStatus{LogicalCPU: 4}, nil }
 	collectMemoryFunc = func() (MemoryStatus, error) { return MemoryStatus{Total: 8 << 30}, nil }
-	collectProcessesFunc = func() (processSample, error) { return processSample{}, nil }
+	collectProcessesFunc = func(processNameNeeds) (processSample, error) { return processSample{}, nil }
+	var counted []bool
+	collectHostInfoFunc = func(countProcs bool) *host.InfoStat {
+		counted = append(counted, countProcs)
+		if !countProcs {
+			return &host.InfoStat{}
+		}
+		return &host.InfoStat{Procs: 42}
+	}
 
 	tuiCollector := NewCollector(ProcessWatchOptions{})
 	tuiCollector.skipTUIUnused = true
-	_, _ = tuiCollector.Collect()
+	tuiMetrics, _ := tuiCollector.Collect()
 	if btCalls.Load() != 0 {
 		t.Fatalf("skipTUIUnused collector still queried SPBluetoothDataType (%d calls)", btCalls.Load())
 	}
+	if slices.Contains(counted, true) {
+		t.Fatalf("skipTUIUnused collector still counted processes: %v", counted)
+	}
+	if tuiMetrics.Procs != 0 {
+		t.Fatalf("skipTUIUnused Procs = %d, want 0", tuiMetrics.Procs)
+	}
 
+	counted = nil
 	jsonCollector := NewCollector(ProcessWatchOptions{})
-	_, _ = jsonCollector.Collect()
+	jsonMetrics, _ := jsonCollector.Collect()
 	if btCalls.Load() == 0 {
 		t.Fatal("JSON collector expected SPBluetoothDataType call")
+	}
+	if len(counted) == 0 || slices.Contains(counted, false) || jsonMetrics.Procs != 42 {
+		t.Fatalf("JSON collector countProcs calls %v, Procs = %d; want every call counting and 42", counted, jsonMetrics.Procs)
 	}
 }
