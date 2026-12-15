@@ -230,6 +230,90 @@ function Clear-GamingPlatformCaches {
 # Game Media Cleanup (Replays, Screenshots, Recordings)
 # ============================================================================
 
+# Enumerate old media files under one root within a wall-clock budget. Links and
+# junctions are never entered, and a root that cannot be bound via snapshot or
+# fails/times out mid-walk returns an empty list so partial prefixes are never
+# passed to removal.
+function Get-MoleOldFilesWithinBudget {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Root,
+
+        [Parameter(Mandatory)]
+        [datetime]$CutoffDate,
+
+        [string]$ExtensionPattern = '',
+
+        [switch]$Recurse,
+
+        [int]$TimeoutSeconds = 15
+    )
+
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
+        return @()
+    }
+    $rootSnapshot = Get-MolePathSnapshot -Path $Root
+    if (-not $rootSnapshot) {
+        return @()
+    }
+
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $pending = New-Object System.Collections.Generic.Stack[string]
+    $pending.Push($Root)
+    $results = New-Object System.Collections.Generic.List[string]
+
+    while ($pending.Count -gt 0) {
+        if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+            return @()
+        }
+        $directory = $pending.Pop()
+        try {
+            $entries = @([System.IO.Directory]::GetFileSystemEntries($directory))
+        }
+        catch {
+            return @()
+        }
+        foreach ($entry in $entries) {
+            if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                return @()
+            }
+            try {
+                $attributes = [System.IO.File]::GetAttributes($entry)
+            }
+            catch {
+                return @()
+            }
+            if (($attributes -band [System.IO.FileAttributes]::Directory) -ne 0) {
+                if ($Recurse -and (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)) {
+                    $pending.Push($entry)
+                }
+                continue
+            }
+            if ($ExtensionPattern) {
+                $ext = [System.IO.Path]::GetExtension($entry)
+                if ($ext -notmatch $ExtensionPattern) {
+                    continue
+                }
+            }
+            try {
+                $lastWrite = [System.IO.File]::GetLastWriteTime($entry)
+                $created = [System.IO.File]::GetCreationTime($entry)
+            }
+            catch {
+                continue
+            }
+            if ($lastWrite -lt $CutoffDate -and $created -lt $CutoffDate) {
+                $results.Add($entry)
+            }
+        }
+    }
+
+    if (-not (Test-MolePathSnapshot $rootSnapshot)) {
+        return @()
+    }
+    return $results.ToArray()
+}
+
 function Clear-GameMediaFiles {
     <#
     .SYNOPSIS
@@ -257,39 +341,24 @@ function Clear-GameMediaFiles {
     Start-Section "Game media (>${DaysOld}d old)"
     
     $cutoffDate = (Get-Date).AddDays(-$DaysOld)
-    # One recursive enumeration per media root, then one extension filter. The
-    # old per-extension loop read every root eleven times for the same files.
+    # One bounded enumeration per media root without following junctions or
+    # treating '[' / ']' in folder names as wildcards.
     $mediaExtensionPattern = '^\.(mp4|mkv|avi|mov|wmv|webm|png|jpg|jpeg|bmp|gif)$'
     $obsExtensionPattern = '^\.(mp4|mkv|flv|mov|ts)$'
     
     # -------------------------------------------------------------------------
-    # NVIDIA ShadowPlay / GeForce Experience
+    # NVIDIA ShadowPlay / GeForce Experience (also covers Videos\NVIDIA\Highlights)
     # -------------------------------------------------------------------------
     $nvidiaPaths = @(
-        "$env:USERPROFILE\Videos\NVIDIA"                    # Default ShadowPlay location
+        "$env:USERPROFILE\Videos\NVIDIA"                    # Default ShadowPlay & Highlights location
         "$env:USERPROFILE\Videos\ShadowPlay"                # Alternative name
         "$env:USERPROFILE\Videos\GeForce Experience"        # GeForce Experience recordings
     )
     
     foreach ($basePath in $nvidiaPaths) {
-        if (Test-Path $basePath) {
-            $oldFiles = Get-ChildItem -Path $basePath -File -Recurse -ErrorAction SilentlyContinue |
-                        Where-Object { (Test-MoleOlderThan $_ $cutoffDate) -and $_.Extension -match $mediaExtensionPattern }
-            if ($oldFiles) {
-                $paths = $oldFiles | ForEach-Object { $_.FullName }
-                Remove-SafeItems -Paths $paths -Description "NVIDIA recordings (>${DaysOld}d)"
-            }
-        }
-    }
-    
-    # NVIDIA Highlights (game-specific clips)
-    $highlightsPath = "$env:USERPROFILE\Videos\NVIDIA\Highlights"
-    if (Test-Path $highlightsPath) {
-        $oldHighlights = Get-ChildItem -Path $highlightsPath -File -Recurse -ErrorAction SilentlyContinue |
-                         Where-Object { (Test-MoleOlderThan $_ $cutoffDate) -and $_.Extension -match '\.(mp4|mkv|avi|mov)$' }
-        if ($oldHighlights) {
-            $paths = $oldHighlights | ForEach-Object { $_.FullName }
-            Remove-SafeItems -Paths $paths -Description "NVIDIA Highlights (>${DaysOld}d)"
+        $paths = @(Get-MoleOldFilesWithinBudget -Root $basePath -CutoffDate $cutoffDate -ExtensionPattern $mediaExtensionPattern -Recurse)
+        if ($paths.Count -gt 0) {
+            Remove-SafeItems -Paths $paths -Description "NVIDIA recordings (>${DaysOld}d)"
         }
     }
     
@@ -303,13 +372,9 @@ function Clear-GameMediaFiles {
     )
     
     foreach ($basePath in $amdPaths) {
-        if (Test-Path $basePath) {
-            $oldFiles = Get-ChildItem -Path $basePath -File -Recurse -ErrorAction SilentlyContinue |
-                        Where-Object { (Test-MoleOlderThan $_ $cutoffDate) -and $_.Extension -match $mediaExtensionPattern }
-            if ($oldFiles) {
-                $paths = $oldFiles | ForEach-Object { $_.FullName }
-                Remove-SafeItems -Paths $paths -Description "AMD ReLive recordings (>${DaysOld}d)"
-            }
+        $paths = @(Get-MoleOldFilesWithinBudget -Root $basePath -CutoffDate $cutoffDate -ExtensionPattern $mediaExtensionPattern -Recurse)
+        if ($paths.Count -gt 0) {
+            Remove-SafeItems -Paths $paths -Description "AMD ReLive recordings (>${DaysOld}d)"
         }
     }
     
@@ -317,13 +382,9 @@ function Clear-GameMediaFiles {
     # Xbox Game Bar / Windows Game DVR
     # -------------------------------------------------------------------------
     $xboxCapturesPath = "$env:USERPROFILE\Videos\Captures"
-    if (Test-Path $xboxCapturesPath) {
-        $oldFiles = Get-ChildItem -Path $xboxCapturesPath -File -ErrorAction SilentlyContinue |
-                    Where-Object { (Test-MoleOlderThan $_ $cutoffDate) -and $_.Extension -match $mediaExtensionPattern }
-        if ($oldFiles) {
-            $paths = $oldFiles | ForEach-Object { $_.FullName }
-            Remove-SafeItems -Paths $paths -Description "Xbox Game Bar captures (>${DaysOld}d)"
-        }
+    $paths = @(Get-MoleOldFilesWithinBudget -Root $xboxCapturesPath -CutoffDate $cutoffDate -ExtensionPattern $mediaExtensionPattern)
+    if ($paths.Count -gt 0) {
+        Remove-SafeItems -Paths $paths -Description "Xbox Game Bar captures (>${DaysOld}d)"
     }
     
     # -------------------------------------------------------------------------
@@ -331,16 +392,15 @@ function Clear-GameMediaFiles {
     # -------------------------------------------------------------------------
     # Steam stores screenshots in userdata\<userid>\760\remote\<appid>\screenshots
     $steamUserDataPath = "${env:ProgramFiles(x86)}\Steam\userdata"
-    if (Test-Path $steamUserDataPath) {
-        $screenshotFolders = Get-ChildItem -Path $steamUserDataPath -Directory -ErrorAction SilentlyContinue |
+    if (Test-Path -LiteralPath $steamUserDataPath -PathType Container) {
+        $screenshotFolders = Get-ChildItem -LiteralPath $steamUserDataPath -Directory -ErrorAction SilentlyContinue |
+                             Where-Object { ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0 } |
                              ForEach-Object { Join-Path $_.FullName "760\remote" } |
-                             Where-Object { Test-Path $_ }
+                             Where-Object { Test-Path -LiteralPath $_ -PathType Container }
         
         foreach ($folder in $screenshotFolders) {
-            $oldScreenshots = Get-ChildItem -Path $folder -Filter "*.jpg" -File -Recurse -ErrorAction SilentlyContinue |
-                              Where-Object { (Test-MoleOlderThan $_ $cutoffDate) }
-            if ($oldScreenshots) {
-                $paths = $oldScreenshots | ForEach-Object { $_.FullName }
+            $paths = @(Get-MoleOldFilesWithinBudget -Root $folder -CutoffDate $cutoffDate -ExtensionPattern '^\.jpg$' -Recurse)
+            if ($paths.Count -gt 0) {
                 Remove-SafeItems -Paths $paths -Description "Steam screenshots (>${DaysOld}d)"
             }
         }
@@ -348,26 +408,18 @@ function Clear-GameMediaFiles {
     
     # Also check common Steam screenshot export location
     $steamScreenshotsPath = "$env:USERPROFILE\Pictures\Steam Screenshots"
-    if (Test-Path $steamScreenshotsPath) {
-        $oldFiles = Get-ChildItem -Path $steamScreenshotsPath -Filter "*.jpg" -File -Recurse -ErrorAction SilentlyContinue |
-                    Where-Object { (Test-MoleOlderThan $_ $cutoffDate) }
-        if ($oldFiles) {
-            $paths = $oldFiles | ForEach-Object { $_.FullName }
-            Remove-SafeItems -Paths $paths -Description "Steam exported screenshots (>${DaysOld}d)"
-        }
+    $paths = @(Get-MoleOldFilesWithinBudget -Root $steamScreenshotsPath -CutoffDate $cutoffDate -ExtensionPattern '^\.jpg$' -Recurse)
+    if ($paths.Count -gt 0) {
+        Remove-SafeItems -Paths $paths -Description "Steam exported screenshots (>${DaysOld}d)"
     }
     
     # -------------------------------------------------------------------------
     # OBS Studio Recordings
     # -------------------------------------------------------------------------
     $obsRecordingsPath = "$env:USERPROFILE\Videos\OBS"
-    if (Test-Path $obsRecordingsPath) {
-        $oldFiles = Get-ChildItem -Path $obsRecordingsPath -File -Recurse -ErrorAction SilentlyContinue |
-                    Where-Object { (Test-MoleOlderThan $_ $cutoffDate) -and $_.Extension -match $obsExtensionPattern }
-        if ($oldFiles) {
-            $paths = $oldFiles | ForEach-Object { $_.FullName }
-            Remove-SafeItems -Paths $paths -Description "OBS recordings (>${DaysOld}d)"
-        }
+    $paths = @(Get-MoleOldFilesWithinBudget -Root $obsRecordingsPath -CutoffDate $cutoffDate -ExtensionPattern $obsExtensionPattern -Recurse)
+    if ($paths.Count -gt 0) {
+        Remove-SafeItems -Paths $paths -Description "OBS recordings (>${DaysOld}d)"
     }
     
     # -------------------------------------------------------------------------
@@ -376,13 +428,9 @@ function Clear-GameMediaFiles {
     $gameDvrPath = "$env:LOCALAPPDATA\Packages\Microsoft.XboxGamingOverlay_*\LocalState\GameDVR"
     $gameDvrPaths = Resolve-Path $gameDvrPath -ErrorAction SilentlyContinue
     foreach ($path in $gameDvrPaths) {
-        if (Test-Path $path.Path) {
-            $oldFiles = Get-ChildItem -Path $path.Path -File -Recurse -ErrorAction SilentlyContinue |
-                        Where-Object { (Test-MoleOlderThan $_ $cutoffDate) -and $_.Extension -match '\.(mp4|png)$' }
-            if ($oldFiles) {
-                $paths = $oldFiles | ForEach-Object { $_.FullName }
-                Remove-SafeItems -Paths $paths -Description "Game DVR recordings (>${DaysOld}d)"
-            }
+        $paths = @(Get-MoleOldFilesWithinBudget -Root $path.Path -CutoffDate $cutoffDate -ExtensionPattern '^\.(mp4|png)$' -Recurse)
+        if ($paths.Count -gt 0) {
+            Remove-SafeItems -Paths $paths -Description "Game DVR recordings (>${DaysOld}d)"
         }
     }
     
@@ -390,13 +438,9 @@ function Clear-GameMediaFiles {
     # Medal.tv Clips
     # -------------------------------------------------------------------------
     $medalPath = "$env:USERPROFILE\Videos\Medal"
-    if (Test-Path $medalPath) {
-        $oldFiles = Get-ChildItem -Path $medalPath -File -Recurse -ErrorAction SilentlyContinue |
-                    Where-Object { (Test-MoleOlderThan $_ $cutoffDate) -and $_.Extension -match $mediaExtensionPattern }
-        if ($oldFiles) {
-            $paths = $oldFiles | ForEach-Object { $_.FullName }
-            Remove-SafeItems -Paths $paths -Description "Medal.tv clips (>${DaysOld}d)"
-        }
+    $paths = @(Get-MoleOldFilesWithinBudget -Root $medalPath -CutoffDate $cutoffDate -ExtensionPattern $mediaExtensionPattern -Recurse)
+    if ($paths.Count -gt 0) {
+        Remove-SafeItems -Paths $paths -Description "Medal.tv clips (>${DaysOld}d)"
     }
     
     # -------------------------------------------------------------------------
@@ -407,13 +451,9 @@ function Clear-GameMediaFiles {
         "$env:USERPROFILE\Videos\Outplayed"
     )
     foreach ($basePath in $overwolfPaths) {
-        if (Test-Path $basePath) {
-            $oldFiles = Get-ChildItem -Path $basePath -File -Recurse -ErrorAction SilentlyContinue |
-                        Where-Object { (Test-MoleOlderThan $_ $cutoffDate) -and $_.Extension -match $mediaExtensionPattern }
-            if ($oldFiles) {
-                $paths = $oldFiles | ForEach-Object { $_.FullName }
-                Remove-SafeItems -Paths $paths -Description "Overwolf/Outplayed recordings (>${DaysOld}d)"
-            }
+        $paths = @(Get-MoleOldFilesWithinBudget -Root $basePath -CutoffDate $cutoffDate -ExtensionPattern $mediaExtensionPattern -Recurse)
+        if ($paths.Count -gt 0) {
+            Remove-SafeItems -Paths $paths -Description "Overwolf/Outplayed recordings (>${DaysOld}d)"
         }
     }
     
@@ -436,14 +476,10 @@ function Clear-GameMediaFiles {
     )
     
     foreach ($path in $gameReplayPaths) {
-        if (Test-Path $path) {
-            $oldFiles = Get-ChildItem -Path $path -File -Recurse -ErrorAction SilentlyContinue |
-                        Where-Object { (Test-MoleOlderThan $_ $cutoffDate) }
-            if ($oldFiles) {
-                $gameName = (Split-Path (Split-Path $path -Parent) -Leaf)
-                $paths = $oldFiles | ForEach-Object { $_.FullName }
-                Remove-SafeItems -Paths $paths -Description "$gameName replays (>${DaysOld}d)"
-            }
+        $paths = @(Get-MoleOldFilesWithinBudget -Root $path -CutoffDate $cutoffDate -Recurse)
+        if ($paths.Count -gt 0) {
+            $gameName = (Split-Path (Split-Path $path -Parent) -Leaf)
+            Remove-SafeItems -Paths $paths -Description "$gameName replays (>${DaysOld}d)"
         }
     }
     
