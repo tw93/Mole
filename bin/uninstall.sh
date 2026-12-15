@@ -163,12 +163,28 @@ last_used_label() {
 load_apps() {
     local kind id name kb desktops exec scope i
     APP_KIND=() APP_ID=() APP_NAME=() APP_KB=() APP_DESKTOPS=() APP_EXEC=() APP_SCOPE=() APP_LAST=()
-    while IFS=$'\t' read -r kind id name kb desktops exec scope; do
+    local line rest kind id name kb desktops exec scope
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        kind="${line%%$'\t'*}"
+        rest="${line#*$'\t'}"
+        [[ "$rest" != "$line" ]] || continue
+        id="${rest%%$'\t'*}"
+        rest="${rest#*$'\t'}"
+        name="${rest%%$'\t'*}"
+        rest="${rest#*$'\t'}"
+        kb="${rest%%$'\t'*}"
+        rest="${rest#*$'\t'}"
+        desktops="${rest%%$'\t'*}"
+        rest="${rest#*$'\t'}"
+        exec="${rest%%$'\t'*}"
+        scope="${rest#*$'\t'}"
         [[ -n "$id" ]] || continue
+        [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
         APP_KIND+=("$kind")
         APP_ID+=("$id")
         APP_NAME+=("$name")
-        APP_KB+=("${kb:-0}")
+        APP_KB+=("$kb")
         APP_DESKTOPS+=("$desktops")
         APP_EXEC+=("$exec")
         APP_SCOPE+=("$scope")
