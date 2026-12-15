@@ -3803,6 +3803,8 @@ clean_project_artifacts() {
         _stmp=$(mktemp)
         register_temp_file "$_stmp"
         _size_tmpfiles+=("$_stmp")
+        # Scratch creation can finish after the owner receives cancellation.
+        [[ $_size_interrupt_status -ge 128 ]] && break
         if [[ $SECONDS -ge $_size_deadline ]]; then
             printf 'TIMEOUT\n' > "$_stmp"
             continue
@@ -3824,10 +3826,12 @@ clean_project_artifacts() {
     _restore_purge_size_traps
 
     if [[ $_size_interrupt_status -ge 128 ]]; then
+        _cleanup_purge_size_workers
         local interrupted_size_temp
         for interrupted_size_temp in "${_size_tmpfiles[@]+"${_size_tmpfiles[@]}"}"; do
             rm -f "$interrupted_size_temp" 2> /dev/null || true # SAFE: exact scratch file created by mktemp above
         done
+        PURGE_RUN_OUTCOME="cancelled"
         if [[ -t 1 ]]; then
             stop_inline_spinner
         fi
