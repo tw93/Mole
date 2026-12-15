@@ -59,6 +59,13 @@ Describe 'Conservative cleanup targets' {
         Clear-AppCaches
         Should -Invoke Clear-DirectoryContents -Times 0 -Exactly -ParameterFilter { $Description -eq 'Adobe cache' }
     }
+    It 'Leaves VS Code caches to the Developer Tools section so a run counts them once' {
+        foreach ($dir in @("$env:APPDATA\Code\Cache", "$env:APPDATA\Code\Code Cache")) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        Clear-AppCaches
+        Should -Invoke Clear-DirectoryContents -Times 0 -Exactly -ParameterFilter { $Description -eq 'VS Code cache' }
+    }
     It 'Keeps Explorer thumbnails and icons during ordinary user cleanup' {
         Invoke-UserCleanup
         Should -Invoke Clear-UserTempFiles -Times 1 -Exactly

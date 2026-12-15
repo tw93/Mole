@@ -233,20 +233,8 @@ function Clear-AppCaches {
         Remove-OldFiles -Path $log.Path -DaysOld 7 -Description "$($log.Name) logs"
     }
 
-    # VS Code
-    $vscodeCachePaths = @(
-        "$env:APPDATA\Code\Cache"
-        "$env:APPDATA\Code\CachedData"
-        "$env:APPDATA\Code\CachedExtensions"
-        "$env:APPDATA\Code\CachedExtensionVSIXs"
-        "$env:APPDATA\Code\Code Cache"
-        "$env:APPDATA\Code\GPUCache"
-    )
-    foreach ($path in $vscodeCachePaths) {
-        if (Test-Path $path) {
-            Clear-MoleAppCache -Path $path -Description "VS Code cache" -Processes @('Code')
-        }
-    }
+    # VS Code caches are cleaned in Clear-EditorCaches (lib/clean/dev.ps1)
+    # alongside VS Code Insiders and vscode-cpptools so dry-run counts them once.
     
     Stop-Section
 }
