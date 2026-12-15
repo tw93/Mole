@@ -1465,7 +1465,27 @@ opt_shared_file_list_repair() {
         [[ -f "$sfl_file" ]] || continue
         # Skip recent-documents list (user data, not a cache)
         [[ "$sfl_file" == *"ApplicationRecentDocuments"* ]] && continue
-        if ! plutil -lint "$sfl_file" > /dev/null 2>&1; then
+        # An unreadable shared file list is unknown, never corrupt.
+        if [[ ! -r "$sfl_file" ]]; then
+            debug_log "Kept unreadable shared file list: $sfl_file"
+            if declare -f log_operation > /dev/null 2>&1; then
+                log_operation "optimize" "SKIPPED" "$sfl_file" "unreadable shared file list"
+            fi
+            continue
+        fi
+        if declare -f should_protect_path > /dev/null 2>&1 && should_protect_path "$sfl_file"; then
+            continue
+        fi
+        if declare -f is_path_whitelisted > /dev/null 2>&1 && is_path_whitelisted "$sfl_file"; then
+            continue
+        fi
+        local lint_rc=0
+        if declare -f _mole_plutil_lint > /dev/null 2>&1; then
+            _mole_plutil_lint "$sfl_file" > /dev/null 2>&1 || lint_rc=$?
+        else
+            /usr/bin/plutil -lint "$sfl_file" > /dev/null 2>&1 || lint_rc=$?
+        fi
+        if [[ $lint_rc -ne 0 ]]; then
             local remove_rc=0
             if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
                 safe_remove "$sfl_file" true > /dev/null 2>&1 || remove_rc=$?
