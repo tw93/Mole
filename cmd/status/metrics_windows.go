@@ -400,50 +400,58 @@ func readSystemProxy() ProxyStatus {
 
 // --- Processes ---
 
+var (
+	winProcBufMu   sync.Mutex
+	winProcBuf     []byte
+	winProcCapHint int
+)
+
 // readProcesses reads the whole process table in one NtQuerySystemInformation
 // call: CPU times, private working set and image name, with no per-process
 // handle, so protected processes are included without elevation.
 func readProcesses() ([]procSample, error) {
-	size := uint32(512 * 1024)
-	var buf []byte
+	winProcBufMu.Lock()
+	defer winProcBufMu.Unlock()
+
+	buf := winProcBuf
+	if len(buf) < 512*1024 {
+		buf = make([]byte, 512*1024)
+	}
 	for range 6 {
-		buf = make([]byte, size)
 		var needed uint32
-		err := windows.NtQuerySystemInformation(windows.SystemProcessInformation, unsafe.Pointer(&buf[0]), size, &needed)
+		err := windows.NtQuerySystemInformation(windows.SystemProcessInformation, unsafe.Pointer(&buf[0]), uint32(len(buf)), &needed)
 		if err == nil {
-			break
+			winProcBuf = buf
+			samples := make([]procSample, 0, max(winProcCapHint, 64))
+			offset := uintptr(0)
+			for {
+				p := (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Pointer(&buf[offset]))
+				samples = append(samples, procSample{
+					PID:         int(p.UniqueProcessID),
+					PPID:        int(p.InheritedFromUniqueProcessID),
+					Image:       p.ImageName.String(),
+					CreateTime:  p.CreateTime,
+					CPUTime:     p.UserTime + p.KernelTime,
+					MemoryBytes: uint64(max(p.WorkingSetPrivateSize, 0)),
+				})
+				if p.NextEntryOffset == 0 {
+					break
+				}
+				offset += uintptr(p.NextEntryOffset)
+				if offset >= uintptr(len(buf)) {
+					break
+				}
+			}
+			winProcCapHint = len(samples)
+			return samples, nil
 		}
 		if !errors.Is(err, windows.STATUS_INFO_LENGTH_MISMATCH) {
 			return nil, err
 		}
-		size = max(needed+64*1024, size*2)
-		buf = nil
+		size := max(int(needed)+64*1024, len(buf)*2)
+		buf = make([]byte, size)
 	}
-	if buf == nil {
-		return nil, errors.New("process table kept growing")
-	}
-
-	var samples []procSample
-	offset := uintptr(0)
-	for {
-		p := (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Pointer(&buf[offset]))
-		samples = append(samples, procSample{
-			PID:         int(p.UniqueProcessID),
-			PPID:        int(p.InheritedFromUniqueProcessID),
-			Image:       p.ImageName.String(),
-			CreateTime:  p.CreateTime,
-			CPUTime:     p.UserTime + p.KernelTime,
-			MemoryBytes: uint64(max(p.WorkingSetPrivateSize, 0)),
-		})
-		if p.NextEntryOffset == 0 {
-			break
-		}
-		offset += uintptr(p.NextEntryOffset)
-		if offset >= uintptr(len(buf)) {
-			break
-		}
-	}
-	return samples, nil
+	return nil, errors.New("process table kept growing")
 }
 
 // --- Battery ---

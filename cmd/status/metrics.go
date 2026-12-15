@@ -351,8 +351,11 @@ func (c *Collector) collect(includeProcesses, full bool) (MetricsSnapshot, error
 
 	// Sample CPU before the other collectors start so their own work does not
 	// land in the usage window, the same ordering main uses (#1237).
-	var cpuErr error
+	// Sample CPU and memory before concurrent tasks so collectProcessesInto can
+	// reuse memStats.Total without a second GlobalMemoryStatusEx call.
+	var cpuErr, memErr error
 	collected.cpuStats, cpuErr = readCPUFunc()
+	collected.memStats, memErr = readMemoryFunc()
 
 	if full {
 		external, err := readExternalDrives()
@@ -367,7 +370,7 @@ func (c *Collector) collect(includeProcesses, full bool) (MetricsSnapshot, error
 
 	tasks := []func() error{
 		func() error { return cpuErr },
-		func() (err error) { collected.memStats, err = readMemoryFunc(); return },
+		func() error { return memErr },
 		func() (err error) { collected.diskStats, err = readDisksFunc(next.external); return },
 		func() error { collected.diskIO = c.collectDiskIO(now); return nil },
 		func() error { collected.netStats = c.collectNetwork(now, adapters); return nil },
@@ -827,12 +830,7 @@ func (c *Collector) collectProcessesInto(collected *collectedMetrics) error {
 	now := time.Now()
 	elapsed := now.Sub(c.lastProcAt)
 	logical := max(collected.cpuStats.LogicalCPU, 1)
-	// The memory task fills collected.memStats concurrently, so read the total
-	// here; GlobalMemoryStatusEx is a cheap call.
-	var totalMem uint64
-	if mem, err := readMemoryFunc(); err == nil {
-		totalMem = mem.Total
-	}
+	totalMem := collected.memStats.Total
 
 	collected.allProcs = processInfoFromSamples(samples, c.prevProcs, elapsed, logical, totalMem)
 	collected.hasProcesses = true
