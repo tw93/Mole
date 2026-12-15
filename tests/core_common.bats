@@ -1514,6 +1514,20 @@ EOF
     [ "$output" = "QUIT" ]
 }
 
+@test "read_key passes UTF-8 high bytes as CHAR under LC_ALL=C while rejecting control bytes" {
+    run env LC_ALL=C LANG=C /bin/bash -c "export MOLE_BASE_LOADED=1; export MOLE_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf '\\303\\251' | read_key"
+    [ "$status" -eq 0 ]
+    [ "$output" = $'CHAR:\xc3' ]
+
+    run env LC_ALL=C LANG=C /bin/bash -c "export MOLE_BASE_LOADED=1; export MOLE_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf '\\001' | read_key"
+    [ "$status" -eq 0 ]
+    [ "$output" = "OTHER" ]
+
+    run env LC_ALL=C LANG=C /bin/bash -c "export MOLE_BASE_LOADED=1; export MOLE_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf '\\t' | read_key"
+    [ "$status" -eq 0 ]
+    [ "$output" = "OTHER" ]
+}
+
 @test "ensure_sudo_session returns 1 and sets MOLE_SUDO_ESTABLISHED=false in test mode" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'SCRIPT'
 source "$PROJECT_ROOT/lib/core/base.sh"

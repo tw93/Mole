@@ -1250,6 +1250,117 @@ SCRIPT
     [[ "$output" != *"Skipped"* ]]
 }
 
+@test "mo clean sudo prompt strips bracketed-paste tail and preserves UTF-8 password under LC_ALL=C" {
+    run python3 - "$PROJECT_ROOT" "$HOME" << 'PY'
+import errno, fcntl, os, pty, select, subprocess, sys, termios, time, tty
+
+root, home = sys.argv[1], sys.argv[2]
+script = r'''
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+ensure_sudo_session() { echo "ENSURE_PLAIN"; return 1; }
+ensure_sudo_session_with_password() {
+    printf 'PW_HEX=%s\n' "$(printf '%s' "$1" | od -An -tx1 | tr -d ' \n')"
+    [[ "$1" == $'\xc3\xa9pass' ]]
+}
+drain_pending_input() { :; }
+prompt_for_system_clean
+printf '\nSYSTEM_CLEAN=%s\n' "$SYSTEM_CLEAN"
+'''
+
+def own_tty():
+    os.setsid()
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+master, slave = pty.openpty()
+try:
+    tty.setcbreak(slave)
+    os.write(master, b'\xc3\xa9pass\x1b[201~\r\n')
+    env = dict(os.environ, PROJECT_ROOT=root, HOME=home, TERM='xterm-256color')
+    proc = subprocess.Popen(
+        ['/bin/bash', '--noprofile', '--norc', '-c', script],
+        env=env, stdin=slave, stdout=slave, stderr=slave, preexec_fn=own_tty
+    )
+    os.close(slave)
+    slave = None
+    buf = bytearray()
+    deadline = time.monotonic() + 10
+    while select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError as exc:
+            if exc.errno == errno.EIO:
+                break
+            raise
+        if not chunk:
+            break
+        buf.extend(chunk)
+    proc.wait(timeout=5)
+    sys.stdout.write(buf.decode('utf-8', 'replace'))
+    sys.exit(proc.returncode)
+finally:
+    os.close(master)
+    if slave is not None:
+        os.close(slave)
+PY
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"PW_HEX=c3a970617373"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"ENSURE_PLAIN"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"SYSTEM_CLEAN=true"* ]] || { echo "$output"; return 1; }
+}
+
+@test "mo clean sudo prompt falls back to native sudo prompt when direct password fails" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        /bin/bash --noprofile --norc << 'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+
+ensure_sudo_session_with_password() {
+    echo "ENSURE_PASSWORD_FAILED"
+    return 1
+}
+ensure_sudo_session() {
+    echo "ENSURE_NATIVE_FALLBACK"
+    return 0
+}
+drain_pending_input() { :; }
+read_key() { echo "CHAR:x"; }
+read_clean_sudo_password_remainder() { printf -v "$1" '%s' "wrong"; }
+
+prompt_for_system_clean
+printf '\nSYSTEM_CLEAN=%s\n' "$SYSTEM_CLEAN"
+SCRIPT
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"ENSURE_PASSWORD_FAILED"* ]] || return 1
+    [[ "$output" == *"ENSURE_NATIVE_FALLBACK"* ]] || return 1
+    [[ "$output" == *"SYSTEM_CLEAN=true"* ]] || return 1
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        /bin/bash --noprofile --norc << 'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+
+ensure_sudo_session_with_password() { return 1; }
+ensure_sudo_session() {
+    echo "ENSURE_NATIVE_FALLBACK_FAILED"
+    return 1
+}
+drain_pending_input() { :; }
+read_key() { echo "CHAR:x"; }
+read_clean_sudo_password_remainder() { printf -v "$1" '%s' "wrong"; }
+
+prompt_for_system_clean
+printf '\nSYSTEM_CLEAN=%s\n' "$SYSTEM_CLEAN"
+SCRIPT
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"ENSURE_NATIVE_FALLBACK_FAILED"* ]] || return 1
+    [[ "$output" == *"Authentication failed"* ]] || return 1
+    [[ "$output" == *"SYSTEM_CLEAN=false"* ]]
+}
+
 @test "mo clean sudo prompt still skips on explicit Space (#1059)" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         /bin/bash --noprofile --norc << 'SCRIPT'

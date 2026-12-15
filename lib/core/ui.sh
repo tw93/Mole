@@ -487,7 +487,8 @@ read_key() {
             ' ') echo "SPACE" ;;          # Search input or selection, decided by the menu
             $'\x03') echo "QUIT" ;;
             [[:print:]]) echo "CHAR:$key" ;;
-            *) echo "OTHER" ;;
+            [[:cntrl:]]) echo "OTHER" ;;
+            *) echo "CHAR:$key" ;; # Preserve UTF-8 high bytes under LC_ALL=C
         esac
         return 0
     fi

@@ -4,6 +4,15 @@ This is the synchronization entry point for **Mole CLI (macOS)**, branch `main` 
 
 Dated sections whose rows are all closed for every destination move verbatim to [docs/sync-archive.md](docs/sync-archive.md), which stays searchable; a standing decision from an archived section keeps a pointer row in Current disposition.
 
+## 2026-12-15: Clean sudo direct-password input fallback and UTF-8 / paste handling
+
+| Destination | Status | Source and verification |
+|---|---|---|
+| Mole CLI (macOS) | Implemented (unreleased `main`) | `bin/clean.sh` strips trailing CR and bracketed-paste end markers on direct-typed passwords and falls back to native `ensure_sudo_session` (`sudo -v`) on failure instead of silently abandoning system cleanup; `lib/core/ui.sh` preserves UTF-8 high bytes under `LC_ALL=C` when `MOLE_READ_KEY_FORCE_CHAR=1`. |
+| Mole CLI (Linux) | Not applicable | `origin/linux:bin/clean.sh` (`prompt_for_system_clean`) already drains any directly typed key and hands off immediately to native `sudo` without `sudo -S`. |
+| Mole CLI (Windows) | Not applicable | Windows uses UAC elevation rather than interactive POSIX TTY `sudo`. |
+| Mole Mac and Mole for Windows | Not applicable | GUI apps authenticate via system authorization dialogs / privileged helpers, not terminal `read_key`. |
+
 ## 2026-12-11: CLI end-of-options handling
 
 | Destination | Status | Source and verification |
