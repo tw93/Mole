@@ -329,4 +329,41 @@ Describe "Adversarial path protection property matrix" {
         $strAst = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)
         $strAst.Value | Should -Be $sample
     }
+
+    It "Expands environment variables in user whitelist.txt entries" {
+        $savedWhitelist = $script:Config.WhitelistFile
+        $wlFile = Join-Path $script:TestRoot 'whitelist-env.txt'
+        try {
+            Set-Content -LiteralPath $wlFile -Value '%LOCALAPPDATA%\KeepMe'
+            $script:Config.WhitelistFile = $wlFile
+            $wlState = Get-WhitelistState
+            $target = Join-Path $env:LOCALAPPDATA 'KeepMe\sub'
+            (Test-Whitelisted -Path $target -State $wlState) | Should -BeTrue
+        }
+        finally {
+            $script:Config.WhitelistFile = $savedWhitelist
+        }
+    }
+
+    It "Protects non-C: Program Files and Defender paths when configured via environment" {
+        $repo = Split-Path -Parent $PSScriptRoot
+        $out = & pwsh -NoProfile -Command "
+            `$env:ProgramFiles = 'D:\Program Files'
+            `${env:ProgramFiles(x86)} = 'D:\Program Files (x86)'
+            `$env:ProgramData = 'D:\ProgramData'
+            . '$repo\lib\core\base.ps1'
+            @((Test-ProtectedPath -Path 'D:\Program Files\SomeApp'), (Test-ProtectedPath -Path 'D:\ProgramData\Microsoft\Windows Defender\Scan')) -join ','
+        " 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $out) {
+            # Fallback to powershell when pwsh is absent on host
+            $out = & powershell -NoProfile -Command "
+                `$env:ProgramFiles = 'D:\Program Files'
+                `${env:ProgramFiles(x86)} = 'D:\Program Files (x86)'
+                `$env:ProgramData = 'D:\ProgramData'
+                . '$repo\lib\core\base.ps1'
+                @((Test-ProtectedPath -Path 'D:\Program Files\SomeApp'), (Test-ProtectedPath -Path 'D:\ProgramData\Microsoft\Windows Defender\Scan')) -join ','
+            "
+        }
+        ($out.Trim()) | Should -Be 'True,True'
+    }
 }
