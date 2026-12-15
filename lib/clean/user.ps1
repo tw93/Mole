@@ -27,7 +27,7 @@ function Clear-UserTempFiles {
     
     # User temp directory
     $userTemp = $env:TEMP
-    if (Test-Path $userTemp) {
+    if ($userTemp -and (Test-Path -LiteralPath $userTemp -PathType Container)) {
         Remove-OldFiles -Path $userTemp -DaysOld $DaysOld -Description "User temp files"
     }
     
@@ -113,19 +113,17 @@ function Clear-UserLogs {
         "$env:APPDATA\*.log"
     )
     
+    $normalizedTemp = if ($env:TEMP) { [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') } else { '' }
     foreach ($location in $logLocations) {
         $parent = Split-Path -Parent $location
         $filter = Split-Path -Leaf $location
-        
-        if (Test-Path $parent) {
-            $logs = Get-ChildItem -Path $parent -Filter $filter -File -ErrorAction SilentlyContinue |
-                    Where-Object { (Test-MoleOlderThan $_ (Get-Date).AddDays(-$DaysOld)) }
-            
-            if ($logs) {
-                $paths = $logs | ForEach-Object { $_.FullName }
-                Remove-SafeItems -Paths $paths -Description "Old log files"
+        if ($normalizedTemp -and (Test-Path -LiteralPath $parent -PathType Container)) {
+            $normalizedParent = [IO.Path]::GetFullPath($parent).TrimEnd('\')
+            if ($normalizedParent -ieq $normalizedTemp) {
+                continue
             }
         }
+        Remove-OldFiles -Path $parent -DaysOld $DaysOld -Filter $filter -Description "Old log files"
     }
 }
 
@@ -147,6 +145,7 @@ function Invoke-UserCleanup {
     
     # Always clean these
     Clear-UserTempFiles -DaysOld $TempDaysOld
+    $script:MoleUserTempCleanedDays = $TempDaysOld
     Clear-ErrorReports -DaysOld 7
     Clear-UserLogs -DaysOld $LogDaysOld
     
