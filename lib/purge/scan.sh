@@ -273,7 +273,8 @@ mole_purge_load_roots() {
 # Candidate folders under one physical root, one per line. Matched names are
 # not descended into, dot folders that are not targets are pruned (editor and
 # tool homes), and the walk stays on the root's filesystem. Returns 124 when
-# the walk ran out of time (what it found so far is still printed).
+# the walk ran out of time (what it found so far is still printed), and
+# preserves signal exits (>=128) or tool failures (125-127).
 mole_purge_walk() {
     local root="$1" name
     local -a names=()
@@ -285,8 +286,10 @@ mole_purge_walk() {
     mole_c timeout "$MOLE_PURGE_WALK_TIMEOUT" find "$root" -xdev -mindepth 1 -maxdepth "$MOLE_PURGE_MAX_DEPTH" \
         \( -type d \( "${names[@]}" \) -print -prune \) -o \
         \( -name '.*' -prune \) 2> /dev/null || rc=$?
-    [[ $rc -eq 124 ]] && return 124
-    return 0
+    if [[ $rc -eq 0 || $rc -eq 1 ]]; then
+        return 0
+    fi
+    return "$rc"
 }
 
 # 0 when files inside $1 hold authored work: a git repository, Solana/Anchor

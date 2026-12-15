@@ -151,9 +151,9 @@ TEMPLATE
 
 # Find candidates under every root and sort them by size, largest first.
 scan() {
-    local root path reason state id kb busy_rc=0 incomplete=()
+    local root path reason state id kb busy_rc=0 incomplete=() walk_failed=()
     local -a roots=()
-    mole_purge_load_roots || return 1
+    mole_purge_load_roots || return 2
     roots=("${MOLE_PURGE_ROOTS[@]+"${MOLE_PURGE_ROOTS[@]}"}")
     SCAN_ROOTS=("${roots[@]+"${roots[@]}"}")
     [[ ${#roots[@]} -gt 0 ]] || return 0
@@ -163,7 +163,14 @@ scan() {
         start_inline_spinner "Scanning $(mole_display_path "$root")..."
         local rc=0 list
         list=$(mole_purge_walk "$root") || rc=$?
-        [[ $rc -eq 124 ]] && incomplete+=("$root")
+        if ((rc >= 128)); then
+            stop_inline_spinner
+            return "$rc"
+        elif [[ $rc -eq 124 ]]; then
+            incomplete+=("$root")
+        elif [[ $rc -ne 0 ]]; then
+            walk_failed+=("$root")
+        fi
         while IFS= read -r path; do
             [[ -n "$path" ]] || continue
             found+=("$path")
@@ -172,6 +179,7 @@ scan() {
         stop_inline_spinner
     done
     SCAN_INCOMPLETE=("${incomplete[@]+"${incomplete[@]}"}")
+    SCAN_WALK_FAILED=("${walk_failed[@]+"${walk_failed[@]}"}")
     local i n=${#found[@]}
     for ((i = 0; i < n; i++)); do
         path="${found[i]}"
@@ -287,7 +295,12 @@ main() {
 
     SCAN_ROOTS=()
     SCAN_INCOMPLETE=()
-    if ! scan; then
+    SCAN_WALK_FAILED=()
+    local scan_rc=0
+    scan || scan_rc=$?
+    if ((scan_rc >= 128)); then
+        exit "$scan_rc"
+    elif ((scan_rc != 0)); then
         echo "Cannot read $(mole_display_path "$MOLE_PURGE_CONFIG_FILE"); fix or remove it, then run mo purge again." >&2
         exit 1
     fi
@@ -298,6 +311,9 @@ main() {
     local root
     for root in "${SCAN_INCOMPLETE[@]+"${SCAN_INCOMPLETE[@]}"}"; do
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} $(mole_display_path "$root") took too long to scan; only part of it was checked"
+    done
+    for root in "${SCAN_WALK_FAILED[@]+"${SCAN_WALK_FAILED[@]}"}"; do
+        echo -e "  ${YELLOW}${ICON_WARNING}${NC} $(mole_display_path "$root") could not be scanned completely"
     done
     if [[ ${#P_PATH[@]} -eq 0 ]]; then
         echo -e "  ${GREEN}${ICON_SUCCESS}${NC} No build output to remove in $(mole_count_label "${#SCAN_ROOTS[@]}" folder)"
