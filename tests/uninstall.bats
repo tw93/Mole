@@ -4275,3 +4275,65 @@ EOF
     [ "$(printf '%s\n' "$output" | grep -c '^CALL:')" -eq 1 ]
 }
 
+@test "_uninstall_localized_bundle_name skips CFBundleDevelopmentRegion plutil without Base.lproj" {
+    local lproj_home="$HOME/lazy-lproj-home"
+    rm -rf "$lproj_home"
+    mkdir -p "$lproj_home/NoBase.app/Contents/Resources/en.lproj" \
+        "$lproj_home/OnlyBase.app/Contents/Resources/Base.lproj"
+    : > "$lproj_home/NoBase.app/Contents/Info.plist"
+    : > "$lproj_home/OnlyBase.app/Contents/Info.plist"
+    : > "$lproj_home/NoBase.app/Contents/Resources/en.lproj/InfoPlist.strings"
+    : > "$lproj_home/OnlyBase.app/Contents/Resources/Base.lproj/InfoPlist.strings"
+
+    local trace="$lproj_home/plutil.trace"
+    : > "$trace"
+    run env HOME="$lproj_home" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+defaults() { printf '(\n    "en-US"\n)\n'; }
+export -f defaults
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/uninstall.sh"
+plutil() {
+    printf 'PLUTIL:%s\n' "$*" >> "$TRACE"
+    case "$*" in
+        *"NoBase.app/Contents/Resources/en.lproj/InfoPlist.strings"*)
+            printf 'NoBase Localized'
+            ;;
+        *"OnlyBase.app/Contents/Info.plist"*)
+            printf 'English'
+            ;;
+        *"OnlyBase.app/Contents/Resources/Base.lproj/InfoPlist.strings"*)
+            printf 'OnlyBase Localized'
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+printf 'NO_BASE=%s\n' "$(_uninstall_localized_bundle_name "$HOME/NoBase.app")"
+printf 'ONLY_BASE=%s\n' "$(_uninstall_localized_bundle_name "$HOME/OnlyBase.app")"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"NO_BASE=NoBase Localized"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"ONLY_BASE=OnlyBase Localized"* ]] || { echo "$output"; return 1; }
+    ! grep -q "NoBase.app/Contents/Info.plist" "$trace" || { cat "$trace"; return 1; }
+    grep -q "OnlyBase.app/Contents/Info.plist" "$trace" || { cat "$trace"; return 1; }
+    rm -rf "$lproj_home"
+}
+
+@test "_scan_resolve_uncached honors <=8GiB get_optimal_parallel_jobs cap of 4" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+export MOLE_CPU_CORES_CACHE=2
+export MOLE_MEM_BYTES_CACHE=6442450944
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/uninstall.sh"
+printf 'JOBS=%s\n' "$(get_optimal_parallel_jobs io)"
+# Verify _scan_resolve_uncached does not clamp max_parallel up to 8.
+fn_body=$(declare -f _scan_resolve_uncached)
+[[ "$fn_body" != *"max_parallel=8"* ]] || { echo "unexpected floor 8"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"JOBS=4"* ]] || { echo "$output"; return 1; }
+}
+
