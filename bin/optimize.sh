@@ -117,7 +117,9 @@ run_task() {
     echo -e "${BLUE}${ICON_ARROW} ${name}${NC}"
     _OPT_CURRENT="$name"
     before=${#OPT_TASK_OUTCOMES[@]}
-    "$fn" || true
+    local task_rc=0
+    "$fn" || task_rc=$?
+    ((task_rc >= 128)) && exit "$task_rc"
     # Every task records exactly one outcome; a task that did not is a bug.
     if ((${#OPT_TASK_OUTCOMES[@]} != before + 1)); then
         OPT_TASK_NAMES=("${OPT_TASK_NAMES[@]:0:before}" "$name")

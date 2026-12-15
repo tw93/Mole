@@ -605,3 +605,37 @@ done'
     mole_run optimize 'task_apt_residual; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
     [[ "$output" == *"No removed packages left configuration behind"* ]]
 }
+
+@test "opt_bounded_find propagates signals and tool failures while keeping 0 and 1 as ok" {
+    mole_run optimize '
+        err=$(mktemp)
+        for code in 0 1 124 127 137; do
+            timeout() { return "$FAKE_RC"; }
+            FAKE_RC=$code
+            rc=0
+            opt_bounded_find "$err" /tmp || rc=$?
+            echo "in=$code out=$rc"
+        done
+        rm -f -- "$err"
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"in=0 out=0"* ]]
+    [[ "$output" == *"in=1 out=0"* ]]
+    [[ "$output" == *"in=124 out=124"* ]]
+    [[ "$output" == *"in=127 out=127"* ]]
+    [[ "$output" == *"in=137 out=137"* ]]
+}
+
+@test "opt_config_merges and task_broken_symlinks mark tool failures unavailable and exit on signal" {
+    mkdir -p "$TEST_ROOT/etc"
+    fake_command timeout 'exit 127'
+    mole_run optimize 'OPT_ETC_DIR="'"$TEST_ROOT"'/etc"; opt_config_merges pacman; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"outcome=unavailable"* ]]
+    [[ "$output" != *"No pending config merges"* ]]
+
+    fake_command timeout 'exit 137'
+    run bash "$REPO/mole" optimize --dry-run < /dev/null
+    [ "$status" -eq 137 ]
+    [[ "$output" != *"No pending config merges"* ]]
+}
