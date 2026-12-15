@@ -287,6 +287,46 @@ EOF
     [[ "$output" == *"SUDO_SINK_RECORDED=$logs/install.log"* ]] || { echo "$output"; return 1; }
 }
 
+@test "record_dry_run_cleanup_target skips an electron-updater cache with an active temp download" {
+    local updater_dir="$HOME/Library/Caches/orca-updater"
+    local partial="$updater_dir/pending/temp-Orca-1.4.310-arm64-mac.zip"
+    mkdir -p "$updater_dir/pending"
+    printf 'partial\n' > "$partial"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 \
+        updater_dir="$updater_dir" partial="$partial" \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+export MOLE_DRY_RUN=1
+run_with_timeout() { shift; "$@"; }
+register_dry_run_cleanup_target() { :; }
+append_dry_run_cleanup_target() { echo "RECORDED=$1"; }
+lsof() {
+    case " $* " in
+        *" -p 1 "*) printf 'p1\nu0\n'; return 0 ;;
+        *) printf 'n%s\n' "$partial"; return 0 ;;
+    esac
+}
+rc_active=0
+record_dry_run_cleanup_target "$updater_dir" 1024 1 true || rc_active=$?
+printf 'ACTIVE_RC=%s\n' "$rc_active"
+
+command rm -f "$partial"
+printf 'finished\n' > "$updater_dir/pending/Orca-1.4.310-arm64-mac.zip"
+rc_finished=0
+record_dry_run_cleanup_target "$updater_dir" 1024 1 true || rc_finished=$?
+printf 'FINISHED_RC=%s\n' "$rc_finished"
+EOF
+    rm -rf "$updater_dir"
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"ACTIVE_RC=1"* ]] || return 1
+    [[ "$output" == *"FINISHED_RC=0"* ]] || return 1
+    [[ "$output" == *"RECORDED=$updater_dir"* ]]
+}
+
 @test "cleaners that record their own preview leave out an item another user owns" {
     # safe_find_delete stands in for the twenty cleaners that preview through
     # mole_record_user_sink_dry_run_target and remove through safe_remove: the
