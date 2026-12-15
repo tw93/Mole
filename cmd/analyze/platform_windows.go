@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"syscall"
@@ -378,4 +379,58 @@ func compressedFileSize(path string) (int64, error) {
 		return 0, callErr
 	}
 	return int64(high)<<32 | int64(uint32(low)), nil
+}
+
+// ensureSafeLogPath rejects symlinks, junctions, and other reparse points on
+// the log path and any existing ancestor directory so an unprivileged or
+// elevated run never follows a redirected log file or rotation target.
+func ensureSafeLogPath(path string) error {
+	if path == "" {
+		return errors.New("empty log path")
+	}
+	cleaned := filepath.Clean(path)
+	for dir := filepath.Dir(cleaned); dir != ""; {
+		attrs, err := windowsFileAttributes(dir)
+		if err == nil {
+			if attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+				return fmt.Errorf("refusing reparse-point log directory: %s", dir)
+			}
+		} else if !isNotFoundWinErr(err) {
+			return err
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+
+	attrs, err := windowsFileAttributes(cleaned)
+	if err == nil {
+		if attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return fmt.Errorf("refusing reparse-point log path: %s", cleaned)
+		}
+		if attrs&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+			return fmt.Errorf("refusing directory at log path: %s", cleaned)
+		}
+	} else if !isNotFoundWinErr(err) {
+		return err
+	}
+	return nil
+}
+
+func windowsFileAttributes(path string) (uint32, error) {
+	ptr, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, err
+	}
+	attrs, err := windows.GetFileAttributes(ptr)
+	if err != nil {
+		return 0, err
+	}
+	return attrs, nil
+}
+
+func isNotFoundWinErr(err error) bool {
+	return errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND)
 }
