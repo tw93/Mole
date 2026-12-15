@@ -1009,15 +1009,18 @@ function Test-MoleAiReleaseInUse {
 
     if ([IO.File]::Exists($Path)) { return Test-MoleFilesInUse -Paths @($Path) }
     $code = New-Object System.Collections.Generic.List[string]
-    $pending = New-Object System.Collections.Generic.Stack[string]
-    $pending.Push($Path)
+    $pending = New-Object System.Collections.Generic.Stack[IO.DirectoryInfo]
     $seen = 0
     try {
+        $root = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        if (-not ($root -is [IO.DirectoryInfo]) -or
+            ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $null }
+        $pending.Push($root)
         while ($pending.Count -gt 0) {
-            foreach ($item in @(Get-ChildItem -LiteralPath $pending.Pop() -Force -ErrorAction Stop)) {
+            foreach ($item in $pending.Pop().EnumerateFileSystemInfos()) {
                 if (++$seen -gt $script:MoleAiMaxWalkEntries) { return $null }
                 if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $null }
-                if ($item.PSIsContainer) { $pending.Push($item.FullName); continue }
+                if ($item -is [IO.DirectoryInfo]) { $pending.Push($item); continue }
                 if ($item.Extension -in @('.exe', '.dll', '.node')) {
                     if ($code.Count -ge $script:MoleAiMaxCodeFiles) { return $null }
                     $code.Add($item.FullName)

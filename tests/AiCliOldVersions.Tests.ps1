@@ -214,6 +214,11 @@ Describe 'AI CLI old releases' {
 
         Mock Test-MoleFilesInUse { $null }
         Test-MoleAiReleaseInUse -Path $script:CursorOld | Should -BeNullOrEmpty
+
+        $target = Join-Path $script:Drive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $target -Force | Out-Null
+        Set-Junction "$script:CursorOld\nested-link" $target
+        Test-MoleAiReleaseInUse -Path $script:CursorOld | Should -BeNullOrEmpty
     }
 
     It 'Removes the superseded releases and nothing it still runs' {
