@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -519,5 +520,56 @@ func TestFindDuBinaryPrefersGNUDuOverUutilsDu(t *testing.T) {
 	}
 	if duCandidates[0] != "/usr/bin/gnudu" {
 		t.Fatalf("duCandidates = %v, want /usr/bin/gnudu first", duCandidates)
+	}
+}
+
+func TestReadDirUnsortedMatchesOsReadDirEntries(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"zebra.txt", "alpha.txt", "middle.txt"} {
+		writeFileWithSize(t, filepath.Join(dir, name), 64)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	unsorted, err := readDirUnsorted(dir)
+	if err != nil {
+		t.Fatalf("readDirUnsorted() error = %v", err)
+	}
+	std, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("os.ReadDir() error = %v", err)
+	}
+
+	gotNames := make([]string, len(unsorted))
+	for i, e := range unsorted {
+		gotNames[i] = e.Name()
+	}
+	wantNames := make([]string, len(std))
+	for i, e := range std {
+		wantNames[i] = e.Name()
+	}
+	slices.Sort(gotNames)
+	slices.Sort(wantNames)
+	if !slices.Equal(gotNames, wantNames) {
+		t.Fatalf("readDirUnsorted names = %v, want %v", gotNames, wantNames)
+	}
+}
+
+func BenchmarkCalculateDirSizeFast(b *testing.B) {
+	root := b.TempDir()
+	for d := range 20 {
+		sub := filepath.Join(root, fmt.Sprintf("dir_%02d", d))
+		for f := range 50 {
+			writeFileWithSize(b, filepath.Join(sub, fmt.Sprintf("file_%02d.bin", f)), 128)
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		var files, dirs, bytes int64
+		total, err := calculateDirSizeFast(context.Background(), root, &files, &dirs, &bytes, nil)
+		if err != nil || files != 1000 || total == 0 {
+			b.Fatalf("unexpected scan result: total=%d files=%d err=%v", total, files, err)
+		}
 	}
 }

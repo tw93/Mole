@@ -754,7 +754,18 @@ func shouldSkipFileForLargeTracking(path string) bool {
 	return skipExtensions[ext]
 }
 
-// calculateDirSizeFast performs concurrent dir sizing using os.ReadDir.
+// readDirUnsorted reads all directory entries without sorting by name.
+func readDirUnsorted(dirPath string) ([]fs.DirEntry, error) {
+	f, err := os.Open(dirPath)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := f.ReadDir(-1)
+	_ = f.Close()
+	return entries, err
+}
+
+// calculateDirSizeFast performs concurrent dir sizing using unsorted ReadDir.
 func calculateDirSizeFast(ctx context.Context, root string, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value) (int64, error) {
 	return calculateDirSizeFastWithLimiter(ctx, root, newScanLimiter(0), filesScanned, dirsScanned, bytesScanned, currentPath)
 }
@@ -785,7 +796,7 @@ func calculateDirSizeFastWithLimiter(ctx context.Context, root string, limiter *
 			currentPath.Store(dirPath)
 		}
 
-		entries, err := os.ReadDir(dirPath)
+		entries, err := readDirUnsorted(dirPath)
 		if err != nil {
 			failures.record(err)
 			return
@@ -818,7 +829,7 @@ func calculateDirSizeFastWithLimiter(ctx context.Context, root string, limiter *
 				info, err := entry.Info()
 				failures.record(err)
 				if err == nil {
-					size := getActualFileSize(filepath.Join(dirPath, entry.Name()), info)
+					size := getActualFileSize("", info)
 					localBytes += size
 					localFiles++
 				}
