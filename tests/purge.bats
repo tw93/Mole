@@ -589,3 +589,35 @@ rc=2 ok=false"* ]]
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"all_ok"* ]]
 }
+
+@test "mole_purge_walk propagates signals and tool failures instead of returning 0" {
+    mkdir -p "$HOME/www"
+    purge_run '
+        for code in 1 124 127 137; do
+            timeout() { return "$FAKE_RC"; }
+            FAKE_RC=$code
+            rc=0
+            mole_purge_walk "$HOME/www" || rc=$?
+            echo "in=$code out=$rc"
+        done
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"in=1 out=0"* ]]
+    [[ "$output" == *"in=124 out=124"* ]]
+    [[ "$output" == *"in=127 out=127"* ]]
+    [[ "$output" == *"in=137 out=137"* ]]
+}
+
+@test "mo purge --dry-run exits with signal status instead of misreporting unreadable config" {
+    make_node_project "$HOME/www/app"
+    mkdir -p "$TEST_ROOT/bin"
+    cat > "$TEST_ROOT/bin/timeout" << 'EOF'
+#!/bin/bash
+exit 137
+EOF
+    chmod +x "$TEST_ROOT/bin/timeout"
+    PATH="$TEST_ROOT/bin:$PATH" run bash "$REPO/mole" purge --dry-run < /dev/null
+    [ "$status" -eq 137 ]
+    [[ "$output" != *"Cannot read"* ]]
+    [[ "$output" != *"No build output to remove"* ]]
+}
