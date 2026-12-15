@@ -180,3 +180,61 @@ Describe 'Dev glob cleanup file-only safety' {
         }
     }
 }
+
+Describe 'User temp and log dry-run deduplication' {
+    BeforeAll {
+        $repo = Split-Path -Parent $PSScriptRoot
+        . "$repo\lib\clean\user.ps1"
+        . "$repo\lib\clean\system.ps1"
+    }
+    It 'Counts %TEMP%\\*.log and MSI*.LOG only once across user and system dry-run cleanup' {
+        $savedTemp = $env:TEMP
+        $savedLocal = $env:LOCALAPPDATA
+        $savedAppData = $env:APPDATA
+        $savedDryRun = $script:MoleDryRunMode
+        $savedExport = Get-Variable -Name ExportListFile -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        try {
+            $root = Join-Path $TestDrive ('temp-dedupe-' + [guid]::NewGuid().ToString('N'))
+            $env:LOCALAPPDATA = Join-Path $root 'Local'
+            $env:APPDATA = Join-Path $root 'Roaming'
+            $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+            New-Item -ItemType Directory -Path $env:TEMP, $env:APPDATA -Force | Out-Null
+            $tempLog = Join-Path $env:TEMP 'old.log'
+            $msiLog = Join-Path $env:TEMP 'MSI1234.LOG'
+            $roamingLog = Join-Path $env:APPDATA 'app.log'
+            foreach ($f in @($tempLog, $msiLog, $roamingLog)) {
+                Set-Content -LiteralPath $f -Value 'log-entry'
+                (Get-Item -LiteralPath $f).LastWriteTime = (Get-Date).AddDays(-45)
+                (Get-Item -LiteralPath $f).CreationTime = (Get-Date).AddDays(-45)
+            }
+
+            $script:ExportListFile = Join-Path $root 'clean-list.txt'
+            $script:MoleUserTempCleanedDays = $null
+            Set-DryRunMode -Enabled $true
+            Reset-CleanupStats
+            Mock Start-Section {}
+            Mock Stop-Section {}
+            Mock Test-IsAdmin { $true }
+            Mock Clear-WindowsLogs {}
+            Mock Clear-NvidiaDriverInstallers {}
+            Mock Clear-DeliveryOptimizationFiles {}
+            Mock Clear-ErrorReports {}
+
+            Invoke-UserCleanup -TempDaysOld 7 -LogDaysOld 7
+            Invoke-SystemCleanup
+
+            $listed = @(Get-Content -LiteralPath $script:ExportListFile | Where-Object { $_ -and -not $_.StartsWith('#') })
+            @($listed | Where-Object { $_ -eq $tempLog }).Count | Should -Be 1
+            @($listed | Where-Object { $_ -eq $msiLog }).Count | Should -Be 1
+            @($listed | Where-Object { $_ -eq $roamingLog }).Count | Should -Be 1
+        }
+        finally {
+            $env:TEMP = $savedTemp
+            $env:LOCALAPPDATA = $savedLocal
+            $env:APPDATA = $savedAppData
+            $script:MoleUserTempCleanedDays = $null
+            Set-DryRunMode -Enabled $savedDryRun
+            $script:ExportListFile = $savedExport
+        }
+    }
+}

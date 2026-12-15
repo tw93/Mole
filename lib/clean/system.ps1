@@ -55,12 +55,8 @@ function Clear-InstallerCache {
         Clean old Windows Installer logs from the temp folder
     #>
 
-    # Installer logs in temp
-    $installerLogs = Get-ChildItem -Path $env:TEMP -Filter "MSI*.LOG" -File -ErrorAction SilentlyContinue |
-                     Where-Object { (Test-MoleOlderThan $_ (Get-Date).AddDays(-30)) }
-    if ($installerLogs) {
-        $paths = $installerLogs | ForEach-Object { $_.FullName }
-        Remove-SafeItems -Paths $paths -Description "Old MSI logs"
+    if ($env:TEMP) {
+        Remove-OldFiles -Path $env:TEMP -DaysOld 30 -Filter "MSI*.LOG" -Description "Old MSI logs"
     }
 }
 
@@ -83,8 +79,12 @@ function Invoke-SystemCleanup {
     # Windows logs
     Clear-WindowsLogs -DaysOld 7
 
-    # Installer cache
-    Clear-InstallerCache
+    # Installer cache (skip when Clear-UserTempFiles already scanned %TEMP% with <=30d cutoff)
+    $tempCleanedDays = Get-Variable -Name 'MoleUserTempCleanedDays' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    $script:MoleUserTempCleanedDays = $null
+    if ($null -eq $tempCleanedDays -or $tempCleanedDays -gt 30) {
+        Clear-InstallerCache
+    }
 
     # NVIDIA driver installer extraction folders and Delivery Optimization files
     Clear-NvidiaDriverInstallers
