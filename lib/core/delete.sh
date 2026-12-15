@@ -96,7 +96,13 @@ mole_path_is_plain_home_item() {
         home_real="${both#*$'\n'}"
     fi
     [[ "$resolved" == "$home_real${dir#"$HOME"}" ]] || return 1
-    [[ -O "$path" ]] || return 1
+    if [[ -L "$path" ]]; then
+        local owner_uid
+        owner_uid=$(mole_c stat -c %u -- "$path" 2> /dev/null) || return 1
+        [[ "$owner_uid" == "${_MOLE_UID:-$(id -u)}" ]] || return 1
+    else
+        [[ -O "$path" ]] || return 1
+    fi
     mole_is_protected_path "$path" && return 1
     return 0
 }
