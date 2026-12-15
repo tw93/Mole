@@ -2,6 +2,14 @@
 
 This is the synchronization entry point for **Mole CLI (Windows)**, branch `windows` of `tw93/Mole`. Workflow and the four canonical product names are in [AGENTS.md](AGENTS.md#product-synchronization). Source review baseline: `ab9e2b7e`, 2026-10-15, Asia/Singapore. The initial source/record review did not establish runtime acceptance or release delivery; dated receipts below keep those layers separate. Record reconciliation on 2026-10-25 froze `windows` at `9c408d72` and `main` at `2fb59782`, both matching their remote refs after that initial fetch. Release candidate source heads are `main` at `8eb31131` and `windows` at `b04cb5ac`; dated earlier receipts below keep their original scope.
 
+## 2026-12-15: NVIDIA App orphaned OTA artifacts under `--system` (`#2483`)
+
+Source: Mole CLI (Windows) PR `#2483` (`cb4f9e65`), landed on `windows` (2026-12-15 SGT).
+
+| Change | Destinations | Evidence and next check |
+| --- | --- | --- |
+| Remove orphaned `%PROGRAMDATA%\NVIDIA Corporation\NVIDIA app\UpdateFramework\ota-artifacts` directories under admin-only `mo clean --system` (`Clear-NvidiaOtaArtifacts` in `lib/clean/system.ps1`), skipping while NVIDIA App or NVIDIA Container processes are running and preserving the newest active artifact plus files modified within 7 days (`#2483`) | Implemented (Mole CLI (Windows), `cb4f9e65`); Pending (Mole for Windows: `src/Mole.Core/Clean/AdminCleanCatalog.cs:38` covers `NVIDIA\DisplayDriver` but not `NVIDIA Corporation\NVIDIA app\UpdateFramework\ota-artifacts`; next check: evaluate adding an admin NVIDIA App OTA artifacts rule with running-process and age guards in `mole-windows`); Not applicable (Mole CLI (macOS), Mole Mac: Windows NVIDIA App only) | `tests/AppCacheSafety.Tests.ps1` (5/5 PR CI + post-merge `Check` `49557803635` and `Validation` `49557803603` green); verified `AdminCleanCatalog.cs`. |
+
 ## 2026-12-15: Dynamic Program Files protection and whitelist env expansion (`#2480`, `#2482`)
 
 Source: Mole CLI (Windows) PR `#2480` (`06978b7f`) and PR `#2482` (`9c88c09b`), landed on `windows` (2026-12-15 SGT).
