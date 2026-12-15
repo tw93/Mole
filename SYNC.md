@@ -2,6 +2,15 @@
 
 This is the synchronization entry point for **Mole CLI (Windows)**, branch `windows` of `tw93/Mole`. Workflow and the four canonical product names are in [AGENTS.md](AGENTS.md#product-synchronization). Source review baseline: `ab9e2b7e`, 2026-10-15, Asia/Singapore. The initial source/record review did not establish runtime acceptance or release delivery; dated receipts below keep those layers separate. Record reconciliation on 2026-10-25 froze `windows` at `9c408d72` and `main` at `2fb59782`, both matching their remote refs after that initial fetch. Release candidate source heads are `main` at `8eb31131` and `windows` at `b04cb5ac`; dated earlier receipts below keep their original scope.
 
+## 2026-12-15: Dynamic Program Files protection and whitelist env expansion (`#2480`, `#2482`)
+
+Source: Mole CLI (Windows) PR `#2480` (`06978b7f`) and PR `#2482` (`9c88c09b`), landed on `windows` (2026-12-15 SGT).
+
+| Change | Destinations | Evidence and next check |
+| --- | --- | --- |
+| Protect dynamic `$env:ProgramFiles`, `${env:ProgramFiles(x86)}`, and `$env:ProgramData` Windows Defender paths for non-`C:` Windows installs, and expand `%ENV%` variables in `Get-WhitelistState` (`whitelist.txt`) while retaining the raw spelling (`#2480`) | Implemented (Mole CLI (Windows), `06978b7f`); Pending (Mole for Windows: `PathGuard.cs:303,378` already uses dynamic `folders.ProgramFiles`/`ProgramFilesX86`/`ProgramData`, while `CliWhitelist.cs:189` parses `whitelist.txt` without `Environment.ExpandEnvironmentVariables`; next check: evaluate expanding `%ENV%` entries when `CliWhitelist` reads CLI `whitelist.txt`); Not applicable (Mole CLI (macOS), Mole Mac: POSIX `whitelist` expands leading `~` and has no `%ProgramFiles%` drive letters) | `tests/Protection.Tests.ps1` (5/5 PR CI + post-merge `Check` `49535773616` and `Validation` `49535773705` green); verified `PathGuard.cs` and `CliWhitelist.cs`. |
+| Reject reparse points (junctions, symlinks) and directory targets across existing ancestors, active files, and `.old` rotations when writing `operations.log` (`Assert-MoleSafeLogPath` in `lib/core/log.ps1` and `ensureSafeLogPath` in `cmd/analyze`) (`#2482`) | Implemented (Mole CLI (Windows), `9c88c09b`); Implemented (Mole CLI (macOS), `3adae42c`, PR `#2305`); Implemented (Mole for Windows, its own protected log store); Not applicable (Mole Mac: Swift `OperationsLog` in Application Support) | `tests/History.Tests.ps1` and `cmd/analyze` `TestWriteOperationRefusesReparsePointDirectory` (`5/5` PR CI + post-merge `Check` `49535773616` and `Validation` `49535773705` green). No next check. |
+
 ## 2026-11-22: App and macOS CLI rows checked against this branch
 
 Source reading at `windows` `67b27e3d`, plus two read-only probes on the physical x64 PC that loaded this tree's `lib/core` and ran `Remove-SafeItem` in preview and real mode against fixtures in a scratch folder, with the whitelist and operation log redirected there (deleted afterwards). No code change came out of these rows.
