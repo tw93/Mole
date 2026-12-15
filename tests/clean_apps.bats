@@ -3171,6 +3171,81 @@ EOF
     [[ "$output" != *"UNEXPECTED_LAUNCHCTL"* ]]
 }
 
+# OpenCore Legacy Patcher's .pkg puts the app in /Library/Application Support/
+# Dortania and only symlinks it into /Applications, so the installed-app scan
+# and Spotlight miss it and its privileged helper looked orphaned (#2459).
+_run_oclp_helper_sweep() {
+    mole_test_fake_command mdfind
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
+        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+scan_installed_apps() { : > "$1"; }
+
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+debug_log() { :; }
+should_protect_path() { return 1; }
+_privileged_helper_root_exists() { return 0; }
+# Spotlight and the installed-app scan miss the symlinked bundle, as in #2459.
+bundle_has_installed_app() { return 1; }
+_privileged_helper_is_developer_id_signed() { return 0; }
+mole_spotlight_answers_bundle_queries() { return 0; }
+
+tmp_dir="$(mktemp -d)"
+helper="$tmp_dir/com.dortania.opencore-legacy-patcher.privileged-helper"
+printf 'helper' > "$helper"
+
+_mole_materialize_bounded_sudo_find() {
+    if [[ "$3" == "/Library/PrivilegedHelperTools" ]]; then
+        printf '%s\0' "$helper" > "$1"
+    else
+        : > "$1"
+    fi
+}
+sudo() {
+    [[ "${1:-}" == "-n" ]] && shift
+    case "${1:-}" in
+        true) return 0 ;;
+        du) printf '4 %s\n' "$helper" ;;
+        launchctl)
+            printf 'UNEXPECTED_LAUNCHCTL:%s\n' "$*"
+            return 0
+            ;;
+        *) command "$@" ;;
+    esac
+}
+safe_sudo_remove() {
+    printf 'REMOVED:%s\n' "$1"
+    return 0
+}
+
+clean_orphaned_system_services
+EOF
+}
+
+@test "clean_orphaned_system_services keeps the OpenCore Legacy Patcher helper while the app is installed (#2459)" {
+    mkdir -p "$HOME/Applications/OpenCore-Patcher.app"
+    _run_oclp_helper_sweep
+    rm -rf "$HOME/Applications/OpenCore-Patcher.app"
+
+    [ "$status" -eq 0 ] || return 1
+    [[ "$output" != *"REMOVED:"* ]] || return 1
+    [[ "$output" != *"UNEXPECTED_LAUNCHCTL"* ]] || return 1
+    [[ "$output" != *"Orphaned services · cleaned"* ]]
+}
+
+@test "clean_orphaned_system_services still reclaims the OpenCore Legacy Patcher helper once the app is gone (#2459)" {
+    rm -rf "$HOME/Applications/OpenCore-Patcher.app"
+    _run_oclp_helper_sweep
+
+    [ "$status" -eq 0 ] || return 1
+    [[ "$output" == *"REMOVED:"*"com.dortania.opencore-legacy-patcher.privileged-helper"* ]] || return 1
+    [[ "$output" == *"Orphaned services · cleaned 1"* ]]
+}
+
 @test "clean_orphaned_system_services adds the removed services to the run totals (#2045)" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail

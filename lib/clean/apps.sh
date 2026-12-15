@@ -1532,6 +1532,10 @@ clean_orphaned_system_services() {
         "com.docker.*:/Applications/Docker.app"
         # NetBird / Wiretrustee – CLI-managed daemon (binary in /usr/local/bin)
         "netbird:/usr/local/bin/netbird"
+        # OpenCore Legacy Patcher – its .pkg installs the app under
+        # /Library/Application Support/Dortania and only symlinks it into
+        # /Applications, so the installed-app scan misses it. See #2459.
+        "com.dortania.opencore-legacy-patcher*:/Applications/OpenCore-Patcher.app|/Library/Application Support/Dortania/OpenCore-Patcher.app"
         # Intego (One, VirusBarrier, NetBarrier) – self-protecting AV whose
         # /Library/Intego tree is root-only readable; never treat its services
         # as orphans while any Intego install evidence exists. See #1188.
