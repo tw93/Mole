@@ -65,7 +65,7 @@ func readDirIdentityRecords(path string) ([]idBothDirEntry, error) {
 	defer dirEnumBufferPool.Put(bufferPointer)
 	buffer := *bufferPointer
 
-	var entries []idBothDirEntry
+	entries := make([]idBothDirEntry, 0, 32)
 	class := uint32(windows.FileIdBothDirectoryRestartInfo)
 	for {
 		callErr := windows.GetFileInformationByHandleEx(handle, class, &buffer[0], uint32(len(buffer)))
