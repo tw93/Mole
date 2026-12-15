@@ -1,12 +1,15 @@
 # Optional, bounded update notices. Never install anything from this path.
 #Requires -Version 5.1
 
+function Test-MoleErrorRedirected { [Console]::IsErrorRedirected }
+
 function Test-MoleUpdateNoticeAllowed {
     param([string]$CommandName, [string[]]$Arguments)
-    if (-not (Test-MoleInteractiveOutput) -or [Console]::IsErrorRedirected) { return $false }
+    if (-not (Test-MoleInteractiveOutput) -or (Test-MoleErrorRedirected)) { return $false }
     if ($env:MOLE_DRY_RUN -eq '1') { return $false }
     if ($CommandName -and $CommandName -notin @('clean', 'uninstall', 'optimize', 'purge', 'installer', 'analyze', 'status')) { return $false }
     foreach ($argument in $Arguments) {
+        if ($argument -eq '--') { break }
         if ($argument -match '^--?(json|ndjson|watch|help|h|version|v|list|dry-run|whitelist)([=:]|$)') { return $false }
     }
     return $true

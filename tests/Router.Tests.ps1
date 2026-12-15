@@ -83,6 +83,20 @@ Describe "mole.ps1 command router" {
         $script:DebugSessionCalls.Count | Should -Be 0
     }
 
+    It "Stops option parsing at -- for non-analyze commands without enabling debug" {
+        $output = @(Invoke-MoleCommand -CommandName "fake" -Arguments @("--dry-run", "--", "--debug"))
+        $output | Should -Be @("DRYRUN")
+        $script:MoleExitCode | Should -Be 0
+        $script:DebugSessionCalls | Should -BeNullOrEmpty
+    }
+
+    It "Refuses a missing option value before -- for non-analyze commands" {
+        Set-Content -LiteralPath (Join-Path $script:MOLE_BIN "watch.ps1") -Value 'param([switch]$Json, [string]$Interval) "json=$Json interval=$Interval"'
+        $output = @(Invoke-MoleCommand -CommandName "watch" -Arguments @("--interval", "--", "--json"))
+        $output | Should -BeNullOrEmpty
+        $script:MoleExitCode | Should -Be 2
+    }
+
     It "Preserves a literal trailing apostrophe in positional and named paths" {
         Set-Content -LiteralPath (Join-Path $script:MOLE_BIN "path.ps1") -Value 'param([string]$Path) $Path'
         $literal = "C:\fixture\reports'"
@@ -184,6 +198,18 @@ Describe "mo --help and --version" {
     It "Returns failure for an unknown command from the installed File entrypoint" {
         & powershell -NoProfile -ExecutionPolicy Bypass -File $script:Mole not-a-command 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 2
+    }
+
+    It "Rejects bare -- before --help from the CLI entrypoint" {
+        $output = (& powershell -NoProfile -ExecutionPolicy Bypass -Command "& '$($script:Mole)' '--' '--help'; exit `$LASTEXITCODE" 2>&1 | Out-String)
+        $LASTEXITCODE | Should -Be 2 -Because $output
+        $output | Should -Match "Unknown command: --"
+    }
+
+    It "Shows help when --help precedes -- from the CLI entrypoint" {
+        $output = (& powershell -NoProfile -ExecutionPolicy Bypass -Command "& '$($script:Mole)' '--help' '--' '--version'; exit `$LASTEXITCODE" 2>&1 | Out-String)
+        $LASTEXITCODE | Should -Be 0 -Because $output
+        $output | Should -Match "COMMANDS"
     }
 
     It "Reports the version, platform and install method" {
