@@ -86,8 +86,9 @@ function Invoke-SystemCleanup {
     # Installer cache
     Clear-InstallerCache
 
-    # NVIDIA driver installer extraction folders and Delivery Optimization files
+    # NVIDIA driver extraction folders, NVIDIA App OTA packages and Delivery Optimization
     Clear-NvidiaDriverInstallers
+    Clear-NvidiaOtaArtifacts
     Clear-DeliveryOptimizationFiles
 
     Stop-Section
@@ -136,6 +137,116 @@ function Clear-NvidiaDriverInstallers {
         if (-not (Test-MoleOldErrorReport -Path $versionPath -Cutoff $cutoff -MaxEntries 50000 -Seconds 10)) { continue }
         $guard = { (Test-MolePathSnapshot $snapshot) -and -not (Test-MoleNvidiaInstallerRunning -Root $root) -and (Test-MoleOldErrorReport -Path $versionPath -Cutoff $cutoff -MaxEntries 50000 -Seconds 10) }
         Remove-SafeItems -Paths @($versionPath) -Description 'NVIDIA driver installers' -CanRemove $guard
+    }
+}
+
+# NVIDIA App's UpdateFramework downloads each update into
+# ProgramData\NVIDIA Corporation\NVIDIA app\UpdateFramework\ota-artifacts\<component>\<32-hex>
+# and unpacks it into <component>\post-processing\<32-hex> (884 MB for one
+# NVIDIA App update). Staged tasks stay listed in status\<component>\download.json
+# and postprocessing.json until applied, then those queues reset to []. Only
+# week-old 32-hex task folders absent from both queues go while NVIDIA App is
+# closed and no process runs from ota-artifacts; unreadable status, containers
+# and sibling UpdateFramework folders stay.
+function Test-MoleNvidiaOtaActive {
+    param([string]$Root)
+    try { $processes = @(Get-CimInstance -ClassName Win32_Process -Property Name, ExecutablePath -OperationTimeoutSec 10 -ErrorAction Stop) }
+    catch { return $true }
+    if ($processes.Count -eq 0) { return $true }
+    $prefix = $Root.TrimEnd('\') + '\'
+    foreach ($process in $processes) {
+        if ($process.PSObject.Properties['Name'] -and ([string]$process.Name -ieq 'NVIDIA App.exe')) { return $true }
+        if ($process.PSObject.Properties['ExecutablePath']) {
+            $path = [string]$process.ExecutablePath
+            if ($path -and $path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+    }
+    return $false
+}
+
+function Get-MoleNvidiaBoundedDirs {
+    param([string]$Root, [int]$Max = 64)
+    $snapshot = Get-MolePathSnapshot -Path $Root
+    if (-not $snapshot) { return $null }
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $dirs = New-Object 'System.Collections.Generic.List[string]'
+    try {
+        foreach ($dir in [IO.Directory]::EnumerateDirectories($Root)) {
+            if ($dirs.Count -ge $Max -or $timer.Elapsed.TotalSeconds -gt 2) { return $null }
+            $dirs.Add($dir)
+        }
+    }
+    catch { return $null }
+    if ($timer.Elapsed.TotalSeconds -gt 2 -or -not (Test-MolePathSnapshot $snapshot)) { return $null }
+    return @{ Snapshot = $snapshot; Dirs = $dirs.ToArray() }
+}
+
+# Returns a hashtable of staged taskIds for ComponentName, or $null when status
+# cannot be verified (linked folder, unreadable file or malformed JSON).
+function Get-MoleNvidiaPinnedOtaTasks {
+    param([string]$UpdateFrameworkRoot, [string]$ComponentName)
+    $pinned = @{}
+    $statusRoot = Join-Path $UpdateFrameworkRoot 'status'
+    if ([IO.Directory]::Exists($statusRoot) -and -not (Get-MolePathSnapshot -Path $statusRoot)) { return $null }
+    $componentStatus = Join-Path $statusRoot $ComponentName
+    if (-not [IO.Directory]::Exists($componentStatus)) { return $pinned }
+    if (-not (Get-MolePathSnapshot -Path $componentStatus)) { return $null }
+    foreach ($queue in @('download.json', 'postprocessing.json')) {
+        $queuePath = Join-Path $componentStatus $queue
+        if (-not [IO.File]::Exists($queuePath)) { continue }
+        try {
+            $item = Get-Item -LiteralPath $queuePath -Force -ErrorAction Stop
+            if (($item.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) -or $item.Length -gt 1MB) { return $null }
+            $raw = [IO.File]::ReadAllText($queuePath, [Text.Encoding]::UTF8).Trim()
+            if (-not $raw.StartsWith('[', [StringComparison]::Ordinal)) { return $null }
+            $parsed = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+            $rows = if ($null -eq $parsed) { @() } elseif ($parsed -is [System.Array]) { $parsed } else { @($parsed) }
+            foreach ($row in $rows) {
+                if ($null -eq $row -or -not $row.PSObject.Properties['taskId']) { return $null }
+                $id = [string]$row.taskId
+                if (-not $id) { return $null }
+                $pinned[$id.ToLowerInvariant()] = $true
+            }
+        }
+        catch { return $null }
+    }
+    return $pinned
+}
+
+function Clear-NvidiaOtaArtifacts {
+    param([int]$DaysOld = 7, [int]$MaxEntries = 64)
+    if (-not (Test-IsAdmin)) { return }
+    if (-not $env:PROGRAMDATA) { return }
+    $ufRoot = Join-Path $env:PROGRAMDATA 'NVIDIA Corporation\NVIDIA app\UpdateFramework'
+    $root = Join-Path $ufRoot 'ota-artifacts'
+    $components = Get-MoleNvidiaBoundedDirs -Root $root -Max $MaxEntries
+    if (-not $components) { return }
+    if (Test-MoleNvidiaOtaActive -Root $root) { return }
+    $cutoff = (Get-Date).AddDays(-$DaysOld)
+    foreach ($component in $components.Dirs) {
+        $componentName = Split-Path -Leaf $component
+        $pinned = Get-MoleNvidiaPinnedOtaTasks -UpdateFrameworkRoot $ufRoot -ComponentName $componentName
+        if ($null -eq $pinned) { continue }
+        foreach ($container in @($component, (Join-Path $component 'post-processing'))) {
+            $listed = Get-MoleNvidiaBoundedDirs -Root $container -Max $MaxEntries
+            if (-not $listed) { continue }
+            $containerSnapshot = $listed.Snapshot
+            foreach ($dir in $listed.Dirs) {
+                $leaf = Split-Path -Leaf $dir
+                if ($leaf -notmatch '^[0-9a-f]{32}$') { continue }
+                $taskKey = $leaf.ToLowerInvariant()
+                if ($pinned.ContainsKey($taskKey)) { continue }
+                $taskPath = $dir
+                if (-not (Test-MoleOldErrorReport -Path $taskPath -Cutoff $cutoff -MaxEntries 50000 -Seconds 10)) { continue }
+                $guard = {
+                    $nowPinned = Get-MoleNvidiaPinnedOtaTasks -UpdateFrameworkRoot $ufRoot -ComponentName $componentName
+                    ($null -ne $nowPinned) -and -not $nowPinned.ContainsKey($taskKey) -and
+                    (Test-MolePathSnapshot $containerSnapshot) -and -not (Test-MoleNvidiaOtaActive -Root $root) -and
+                    (Test-MoleOldErrorReport -Path $taskPath -Cutoff $cutoff -MaxEntries 50000 -Seconds 10)
+                }
+                Remove-SafeItems -Paths @($taskPath) -Description 'NVIDIA App update packages' -CanRemove $guard
+            }
+        }
     }
 }
 
