@@ -179,3 +179,28 @@ func TestRingBuffer_NegativeAndZeroValues(t *testing.T) {
 		t.Errorf("Slice() with negative/zero values = %v, want %v", got, want)
 	}
 }
+
+func TestCollectCallsReadMemoryOnceWithProcesses(t *testing.T) {
+	stubPlatform(t)
+
+	var memCalls int
+	readMemoryFunc = func() (MemoryStatus, error) {
+		memCalls++
+		return MemoryStatus{Total: 16 << 30, Used: 8 << 30, UsedPercent: 50}, nil
+	}
+	readProcessesFunc = func() ([]procSample, error) {
+		return []procSample{{PID: 100, Image: "test.exe", MemoryBytes: 4 << 30}}, nil
+	}
+
+	c := NewCollector(ProcessWatchOptions{})
+	snap, err := c.Collect()
+	if err != nil {
+		t.Fatalf("Collect() failed: %v", err)
+	}
+	if memCalls != 1 {
+		t.Fatalf("expected readMemoryFunc to be called once, got %d", memCalls)
+	}
+	if len(snap.TopProcesses) != 1 || snap.TopProcesses[0].Memory <= 0 {
+		t.Fatalf("expected TopProcesses memory percentage populated from memStats, got %+v", snap.TopProcesses)
+	}
+}

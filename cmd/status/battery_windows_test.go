@@ -56,3 +56,36 @@ func TestBatteryNativeQueryBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestReadProcessesReusesBufferAcrossCalls(t *testing.T) {
+	first, err := readProcesses()
+	if err != nil {
+		t.Fatalf("first readProcesses() failed: %v", err)
+	}
+	if len(first) == 0 {
+		t.Fatal("expected at least one running process")
+	}
+	winProcBufMu.Lock()
+	cap1 := cap(winProcBuf)
+	winProcBufMu.Unlock()
+	if cap1 == 0 {
+		t.Fatal("expected winProcBuf to be retained after first call")
+	}
+
+	second, err := readProcesses()
+	if err != nil {
+		t.Fatalf("second readProcesses() failed: %v", err)
+	}
+	if len(second) == 0 {
+		t.Fatal("expected at least one running process on second call")
+	}
+}
+
+func BenchmarkReadProcesses(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := readProcesses(); err != nil {
+			b.Fatalf("readProcesses failed: %v", err)
+		}
+	}
+}
