@@ -15,24 +15,18 @@ source "$mole_hints_dir/purge_shared.sh"
 hint_get_path_size_kb_with_timeout() {
     local path="$1"
     local timeout_seconds="${2:-0.8}"
-    local du_tmp
-    du_tmp=$(mktemp)
+    local du_output="" du_status=0
 
-    local du_status=0
-    if run_with_timeout "$timeout_seconds" du -skP "$path" > "$du_tmp" 2> /dev/null; then
+    if du_output=$(run_with_timeout "$timeout_seconds" du -skP "$path" 2> /dev/null); then
         du_status=0
     else
         du_status=$?
     fi
 
-    if [[ $du_status -ne 0 ]]; then
-        rm -f "$du_tmp"
-        return 1
-    fi
+    [[ $du_status -eq 0 ]] || return 1
 
-    local size_kb
-    size_kb=$(awk 'NR==1 {print $1; exit}' "$du_tmp")
-    rm -f "$du_tmp"
+    local size_kb="${du_output%%$'\n'*}"
+    size_kb="${size_kb%%[[:space:]]*}"
 
     [[ "$size_kb" =~ ^[0-9]+$ ]] || return 1
     printf '%s\n' "$size_kb"
@@ -58,6 +52,36 @@ hint_is_local_dir() {
     local found
     found=$(hint_find_local_dirs "$timeout_seconds" "$skip_dataless" -print -H -f "$path" -- -maxdepth 0) || return $?
     [[ -n "$found" ]]
+}
+
+# Fast local precheck so projects that only hold build artifacts or dotfiles skip
+# spawning a per-project mktemp + find + rm subprocess pass.
+_hint_dir_has_non_artifact_child() {
+    local dir="$1"
+    local GLOBIGNORE=""
+    local restore_nullglob=false restore_failglob=false
+    shopt -q nullglob && restore_nullglob=true
+    shopt -q failglob && restore_failglob=true
+    shopt -s nullglob
+    shopt -u failglob
+
+    local child name found=1
+    for child in "$dir"/*/; do
+        [[ -d "$child" ]] || continue
+        name="${child%/}"
+        name="${name##*/}"
+        case "$name" in
+            .* | node_modules | target | build | dist | DerivedData | Pods) continue ;;
+            *)
+                found=0
+                break
+                ;;
+        esac
+    done
+
+    [[ "$restore_nullglob" == true ]] || shopt -u nullglob
+    [[ "$restore_failglob" == true ]] && shopt -s failglob
+    return "$found"
 }
 
 # shellcheck disable=SC2329
@@ -492,6 +516,10 @@ probe_project_artifact_hints() {
                 PROJECT_ARTIFACT_HINT_SCAN_SKIPPED=true
                 stop_scan=true
                 break
+            fi
+
+            if [[ -r "$project_dir" && -x "$project_dir" ]] && ! _hint_dir_has_non_artifact_child "$project_dir"; then
+                continue
             fi
 
             local nested_count=0
