@@ -640,3 +640,49 @@ for n in 1 2 3 4 5; do record_project_artifact_hint "$HOME/project$n/dist"; done
 BASH
     [ "$status" -eq 0 ]
 }
+
+@test "hint_get_path_size_kb_with_timeout parses du output without temp files or awk" {
+    local target="$HOME/hint-size-target"
+    mkdir -p "$target"
+    printf 'hello\n' > "$target/data.txt"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET="$target" /bin/bash --noprofile --norc <<'BASH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/hints.sh"
+
+mktemp() { echo "UNEXPECTED_MKTEMP" >&2; return 99; }
+awk() { echo "UNEXPECTED_AWK" >&2; return 99; }
+
+size_kb=$(hint_get_path_size_kb_with_timeout "$TARGET" 2)
+[[ "$size_kb" =~ ^[0-9]+$ ]] || exit 1
+BASH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "probe_project_artifact_hints skips nested child listing when project has only artifact dirs" {
+    local root="$HOME/hints-only-artifacts"
+    mkdir -p "$root/proj-a/node_modules" "$root/proj-b/packages/dist"
+    printf '%s\n' "$root" > "$HOME/.config/mole/purge_paths"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" HINTS_ROOT="$root" /bin/bash --noprofile --norc <<'BASH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/hints.sh"
+
+calls_file="$HOME/child-calls.log"
+: > "$calls_file"
+hint_collect_child_dirs_with_timeout() {
+    printf '%s\n' "$1" >> "$calls_file"
+    local parent="$1" out="$2"
+    find "$parent" -mindepth 1 -maxdepth 1 -type d -print0 > "$out"
+}
+
+probe_project_artifact_hints
+[[ "$PROJECT_ARTIFACT_HINT_COUNT" -eq 2 ]] || exit 1
+calls=$(cat "$calls_file")
+[[ "$calls" != *"proj-a"* ]] || { echo "proj-a should skip nested find"; exit 2; }
+[[ "$calls" == *"proj-b"* ]] || { echo "proj-b should still scan packages"; exit 3; }
+BASH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
