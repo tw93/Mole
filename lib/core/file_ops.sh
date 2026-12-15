@@ -419,10 +419,16 @@ _mole_sqlite_family_base_path() {
 # at it, which would make every slowly-measured cache report its owner as live.
 _MOLE_PROCESS_TABLE=""
 _MOLE_PROCESS_TABLE_STATE=""
+_MOLE_PROCESS_TABLE_LOWER=""
+_MOLE_PROCESS_TABLE_LOWER_SRC=""
+_MOLE_PROCESS_TABLE_LOWER_SET=false
 
 _mole_reset_process_snapshot() {
     _MOLE_PROCESS_TABLE=""
     _MOLE_PROCESS_TABLE_STATE=""
+    _MOLE_PROCESS_TABLE_LOWER=""
+    _MOLE_PROCESS_TABLE_LOWER_SRC=""
+    _MOLE_PROCESS_TABLE_LOWER_SET=false
     _MOLE_USER_CACHE_OWNER_STATE_CACHE=""
 }
 
@@ -565,18 +571,30 @@ _mole_user_cache_owner_process_state() {
         return 2
     fi
     local table="$_MOLE_PROCESS_TABLE"
+    if [[ "$_MOLE_PROCESS_TABLE_LOWER_SET" != true || "$_MOLE_PROCESS_TABLE_LOWER_SRC" != "$table" ]]; then
+        if [[ -n "$table" ]]; then
+            _MOLE_PROCESS_TABLE_LOWER=$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<< "$table")
+        else
+            _MOLE_PROCESS_TABLE_LOWER=""
+        fi
+        _MOLE_PROCESS_TABLE_LOWER_SRC="$table"
+        _MOLE_PROCESS_TABLE_LOWER_SET=true
+    fi
+    local lower_table="$_MOLE_PROCESS_TABLE_LOWER"
 
-    # Feed the table by here-string, never through a pipe. `grep -q` exits on
-    # its first match, and the printf still writing into that closed pipe takes
-    # SIGPIPE, which bash reports as "printf: write error: Broken pipe" on
-    # stderr; during `mo clean` that lands in the middle of the user's output.
+    local lower_owner=""
+    mole_ascii_lowercase lower_owner "$owner"
     local state=1
-    if LC_ALL=C grep -qiF -- "$owner" <<< "$table"; then
+    if [[ -n "$lower_owner" && "$lower_table" == *"$lower_owner"* ]]; then
         state=0
     fi
 
     local leaf="${owner##*.}"
+    local lower_leaf=""
     if [[ $state -eq 1 && -n "$leaf" && "$leaf" != "$owner" && ${#leaf} -ge 4 ]]; then
+        mole_ascii_lowercase lower_leaf "$leaf"
+    fi
+    if [[ $state -eq 1 && -n "$lower_leaf" && "$lower_table" == *"$lower_leaf"* ]]; then
         # "com" is in every reverse-DNS id and corroborates nothing.
         local -a corroborators=()
         local old_ifs="$IFS"

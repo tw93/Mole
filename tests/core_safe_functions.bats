@@ -4849,3 +4849,47 @@ EOF
     [[ "$output" == *"DEFER_RC=1 DEFER_OUT=PS_CALLED"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"MISSING_RC=1"* ]] || { echo "$output"; return 1; }
 }
+
+@test "_mole_user_cache_owner_process_state skips grep and sed when leaf is absent" {
+    local calls_log="$HOME/grep-sed-calls.log"
+    run env HOME="$HOME" CALLS_LOG="$calls_log" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/core/file_ops.sh"
+
+_MOLE_PROCESS_TABLE=$'/Applications/Firefox.app/Contents/MacOS/firefox --app org.mozilla.firefox\n/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder'
+_MOLE_PROCESS_TABLE_STATE="ok"
+_MOLE_USER_CACHE_OWNER_STATE_CACHE=""
+: > "$CALLS_LOG"
+
+grep() {
+    printf 'grep\n' >> "$CALLS_LOG"
+    command grep "$@"
+}
+sed() {
+    printf 'sed\n' >> "$CALLS_LOG"
+    command sed "$@"
+}
+
+rc=0
+_mole_user_cache_owner_process_state "com.example.MissingApp" || rc=$?
+[[ "$rc" -eq 1 ]] || exit 1
+[[ ! -s "$CALLS_LOG" ]] || {
+    echo "expected zero forks for absent owner, got: $(cat "$CALLS_LOG")"
+    exit 2
+}
+
+rc=0
+_mole_user_cache_owner_process_state "org.mozilla.FIREFOX" || rc=$?
+[[ "$rc" -eq 0 ]] || exit 3
+
+# Updating _MOLE_PROCESS_TABLE directly must invalidate the cached lowercase table.
+_MOLE_PROCESS_TABLE=$'/usr/local/bin/example-helper --mode=MissingApp'
+_MOLE_USER_CACHE_OWNER_STATE_CACHE=""
+rc=0
+_mole_user_cache_owner_process_state "com.example.MissingApp" || rc=$?
+[[ "$rc" -eq 0 ]] || exit 4
+[[ -s "$CALLS_LOG" ]] || exit 5
+BASH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
