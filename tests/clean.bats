@@ -1642,3 +1642,23 @@ yay build cache"
     [[ "$output" == *"errors=0"* ]]
     [[ "$output" == *"foreign=refused"* ]]
 }
+
+@test "clean_trash short-circuits dry-run without mole_remove_cache and counts hardlinks once" {
+    mkdir -p "$HOME/.local/share/Trash/files" "$HOME/.local/share/Trash/info"
+    dd if=/dev/zero of="$HOME/.local/share/Trash/files/a.bin" bs=1024 count=64 2>/dev/null
+    ln "$HOME/.local/share/Trash/files/a.bin" "$HOME/.local/share/Trash/files/b.bin"
+    printf '[Trash Info]\nPath=/tmp/a.bin\n' > "$HOME/.local/share/Trash/info/a.bin.trashinfo"
+    printf '[Trash Info]\nPath=/tmp/b.bin\n' > "$HOME/.local/share/Trash/info/b.bin.trashinfo"
+
+    mole_run clean '
+        mole_remove_cache() { echo "UNEXPECTED_REMOVE:$1"; return 0; }
+        DRY_RUN=true
+        clean_trash
+        echo "TOTAL_KB=$TOTAL_KB"
+    '
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"UNEXPECTED_REMOVE"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"TOTAL_KB=64"* ]] || { echo "expected single-counted 64KB, got: $output"; return 1; }
+    [ -f "$HOME/.local/share/Trash/files/a.bin" ]
+    [ -f "$HOME/.local/share/Trash/files/b.bin" ]
+}
