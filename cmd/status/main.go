@@ -48,7 +48,7 @@ func shouldUseJSONOutput(forceJSON bool, stdout *os.File) bool {
 }
 
 type tickMsg struct{}
-type animTickMsg struct{}
+type animTickMsg struct{ gen uint64 }
 
 type model struct {
 	collector     *Collector
@@ -61,8 +61,23 @@ type model struct {
 	lastUpdated   time.Time
 	collecting    bool
 	animFrame     int
-	catHidden     bool // true = hidden, false = visible
-	cpuCores      int  // how many CPU cores to list; 0 = all
+	animGen       uint64 // current animation chain; ticks from older chains are dropped
+	catHidden     bool   // true = hidden, false = visible
+	cpuCores      int    // how many CPU cores to list; 0 = all
+	metricsRev    uint64
+	bodyCache     *statusBodyCache
+}
+
+type statusBodyCache struct {
+	valid         bool
+	rev           uint64
+	width         int
+	height        int
+	cpuCores      int
+	fullCollected bool
+	catHidden     bool
+	errMessage    string
+	body          string
 }
 
 // padViewToHeight ensures the rendered frame always overwrites the full
@@ -85,6 +100,7 @@ func newModel() model {
 		collector: NewCollector(processWatchOptionsFromFlags()),
 		catHidden: loadCatHidden(),
 		cpuCores:  loadCPUCores(),
+		bodyCache: &statusBodyCache{},
 	}
 }
 
@@ -107,7 +123,10 @@ func validateFlags() error {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(tickAfter(0), animTick())
+	if m.catHidden {
+		return tickAfter(0)
+	}
+	return tea.Batch(tickAfter(0), animTick(m.animGen))
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -120,6 +139,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Toggle cat visibility and persist preference
 			m.catHidden = !m.catHidden
 			saveCatHidden(m.catHidden)
+			// Retire any tick still in flight; showing starts one fresh chain.
+			m.animGen++
+			if !m.catHidden {
+				return m, animTick(m.animGen)
+			}
 			return m, nil
 		case "c":
 			// Cycle how many CPU cores the card lists (2 → 4 → 8 → all) and persist.
@@ -146,6 +170,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !msg.data.CollectedAt.IsZero() {
 			m.metrics = msg.data
 			m.lastUpdated = msg.data.CollectedAt
+			m.metricsRev++
 		}
 		if msg.mode == collectionFull && msg.err == nil {
 			m.fullCollected = true
@@ -154,8 +179,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		delay := m.schedule.recordCompletion(msg, refreshInterval)
 		return m, tickAfter(delay)
 	case animTickMsg:
+		if m.catHidden || msg.gen != m.animGen {
+			return m, nil
+		}
 		m.animFrame++
-		return m, animTickWithSpeed(m.metrics.CPU.Usage)
+		return m, animTickWithSpeed(m.animGen, m.metrics.CPU.Usage)
 	}
 	return m, nil
 }
@@ -178,8 +206,29 @@ func (m model) View() string {
 		termWidth,
 	)
 
-	renderFrame := func(cpuCores int, twoColumns bool) string {
-		var cardContent string
+	// Fast path for cat-animation ticks: cards, alert bar, and terminal size
+	// stay fixed across frames, so reuse cached rendered card body.
+	if m.bodyCache != nil && m.bodyCache.valid &&
+		m.bodyCache.rev == m.metricsRev &&
+		m.bodyCache.width == termWidth &&
+		m.bodyCache.height == m.height &&
+		m.bodyCache.cpuCores == m.cpuCores &&
+		m.bodyCache.fullCollected == m.fullCollected &&
+		m.bodyCache.catHidden == m.catHidden &&
+		m.bodyCache.errMessage == m.errMessage {
+		parts := []string{header}
+		if alertBar != "" {
+			parts = append(parts, alertBar)
+		}
+		if mole != "" {
+			parts = append(parts, mole)
+		}
+		parts = append(parts, m.bodyCache.body)
+		output := lipgloss.JoinVertical(lipgloss.Left, parts...)
+		return padViewToHeight(output, m.height)
+	}
+
+	buildBody := func(cpuCores int, twoColumns bool) string {
 		if !twoColumns {
 			cardWidth := termWidth
 			if cardWidth > 2 {
@@ -187,20 +236,21 @@ func (m model) View() string {
 			}
 			cards := buildCards(m.metrics, cardWidth, cpuCores, m.fullCollected)
 
-			var rendered []string
+			rendered := make([]string, 0, len(cards)*2)
 			for i, c := range cards {
 				if i > 0 {
 					rendered = append(rendered, "")
 				}
 				rendered = append(rendered, renderCard(c, cardWidth))
 			}
-			cardContent = lipgloss.JoinVertical(lipgloss.Left, rendered...)
-		} else {
-			cardWidth := max(24, termWidth/2-4)
-			cards := buildCards(m.metrics, cardWidth, cpuCores, m.fullCollected)
-			cardContent = renderTwoColumns(cards, termWidth)
+			return lipgloss.JoinVertical(lipgloss.Left, rendered...)
 		}
+		cardWidth := max(24, termWidth/2-4)
+		cards := buildCards(m.metrics, cardWidth, cpuCores, m.fullCollected)
+		return renderTwoColumns(cards, termWidth)
+	}
 
+	assembleOutput := func(cardBody string) string {
 		// Combine header, mole, and cards with consistent spacing
 		parts := []string{header}
 		if alertBar != "" {
@@ -209,7 +259,7 @@ func (m model) View() string {
 		if mole != "" {
 			parts = append(parts, mole)
 		}
-		parts = append(parts, cardContent)
+		parts = append(parts, cardBody)
 		return lipgloss.JoinVertical(lipgloss.Left, parts...)
 	}
 
@@ -219,15 +269,29 @@ func (m model) View() string {
 	// preference is untouched, so a taller window gets it back.
 	cpuCores := m.cpuCores
 	twoColumns := termWidth > 80
-	output := renderFrame(cpuCores, twoColumns)
+	body := buildBody(cpuCores, twoColumns)
+	output := assembleOutput(body)
 	for m.height > 0 && lipgloss.Height(output) > m.height && cpuCores != cpuCoresCycle[0] {
 		cpuCores = smallerCPUCores(cpuCores)
-		output = renderFrame(cpuCores, twoColumns)
+		body = buildBody(cpuCores, twoColumns)
+		output = assembleOutput(body)
 	}
 	// Reuse the two-column layout when a short console cannot fit the stacked
 	// cards. Keep tall narrow windows stacked and preserve every card.
 	if m.height > 0 && lipgloss.Height(output) > m.height && !twoColumns && termWidth >= 60 {
-		output = renderFrame(cpuCores, true)
+		body = buildBody(cpuCores, true)
+		output = assembleOutput(body)
+	}
+	if m.bodyCache != nil {
+		m.bodyCache.valid = true
+		m.bodyCache.rev = m.metricsRev
+		m.bodyCache.width = termWidth
+		m.bodyCache.height = m.height
+		m.bodyCache.cpuCores = m.cpuCores
+		m.bodyCache.fullCollected = m.fullCollected
+		m.bodyCache.catHidden = m.catHidden
+		m.bodyCache.errMessage = m.errMessage
+		m.bodyCache.body = body
 	}
 	return padViewToHeight(output, m.height)
 }
@@ -242,14 +306,14 @@ func tickAfter(delay time.Duration) tea.Cmd {
 	return tea.Tick(delay, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
-func animTick() tea.Cmd {
-	return tea.Tick(200*time.Millisecond, func(time.Time) tea.Msg { return animTickMsg{} })
+func animTick(gen uint64) tea.Cmd {
+	return tea.Tick(200*time.Millisecond, func(time.Time) tea.Msg { return animTickMsg{gen: gen} })
 }
 
-func animTickWithSpeed(cpuUsage float64) tea.Cmd {
+func animTickWithSpeed(gen uint64, cpuUsage float64) tea.Cmd {
 	// Higher CPU = faster animation.
 	interval := max(300-int(cpuUsage*2.5), 50)
-	return tea.Tick(time.Duration(interval)*time.Millisecond, func(time.Time) tea.Msg { return animTickMsg{} })
+	return tea.Tick(time.Duration(interval)*time.Millisecond, func(time.Time) tea.Msg { return animTickMsg{gen: gen} })
 }
 
 // runJSONMode collects metrics once and outputs as JSON.
