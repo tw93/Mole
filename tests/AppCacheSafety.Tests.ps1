@@ -954,3 +954,147 @@ Describe 'NVIDIA driver installers' {
         Test-Path -LiteralPath $file | Should -BeTrue
     }
 }
+
+Describe 'NVIDIA App OTA artifacts' {
+    BeforeEach {
+        $script:SavedUserProfile = $env:USERPROFILE
+        $script:SavedNoOplog = $env:MO_NO_OPLOG
+        $script:SavedProgramData = $env:PROGRAMDATA
+        $script:SavedSystemDrive = $env:SystemDrive
+        $script:SavedWhitelist = $script:Config.WhitelistFile
+        $env:USERPROFILE = Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0,8))
+        $env:MO_NO_OPLOG = '1'
+        $env:PROGRAMDATA = Join-Path $env:USERPROFILE 'ProgramData'
+        $env:SystemDrive = Join-Path $env:USERPROFILE 'drive'
+        $script:Config.WhitelistFile = Join-Path $env:USERPROFILE 'whitelist.txt'
+        $script:UfRoot = Join-Path $env:PROGRAMDATA 'NVIDIA Corporation\NVIDIA app\UpdateFramework'
+        $script:OtaRoot = Join-Path $script:UfRoot 'ota-artifacts'
+        $script:MoleCleanPathGuard = $true
+        Set-DryRunMode -Enabled $false
+        Reset-CleanupStats
+        Mock Test-IsAdmin { $true }
+        $script:NvidiaOtaProcesses = @(
+            [pscustomobject]@{ Name = 'explorer.exe'; ExecutablePath = "$env:WINDIR\explorer.exe" },
+            [pscustomobject]@{ Name = 'nvcontainer.exe'; ExecutablePath = "$env:ProgramFiles\NVIDIA Corporation\NvContainer\nvcontainer.exe" },
+            [pscustomobject]@{ Name = 'System'; ExecutablePath = $null }
+        )
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_Process' } { $script:NvidiaOtaProcesses }
+        function New-TaskId { [guid]::NewGuid().ToString('N') }
+        function Set-Age([string]$Path, [int]$Days) {
+            foreach ($item in @(Get-Item -LiteralPath $Path -Force) + @(Get-ChildItem -LiteralPath $Path -Recurse -Force)) {
+                $item.LastWriteTime = (Get-Date).AddDays(-$Days); $item.CreationTime = (Get-Date).AddDays(-$Days)
+            }
+        }
+    }
+    AfterEach {
+        $env:PROGRAMDATA = $script:SavedProgramData
+        $env:SystemDrive = $script:SavedSystemDrive
+        $env:USERPROFILE = $script:SavedUserProfile
+        $env:MO_NO_OPLOG = $script:SavedNoOplog
+        $script:Config.WhitelistFile = $script:SavedWhitelist
+    }
+
+    It 'Removes only week-old 32-hex task folders and keeps containers, fresh tasks and UpdateFramework state' {
+        $oldId = New-TaskId
+        $freshId = New-TaskId
+        $mixedId = New-TaskId
+
+        $null = New-CacheFile "$script:OtaRoot\nvapp\$oldId\NvidiaAppSetupInt.exe"
+        $null = New-CacheFile "$script:OtaRoot\nvapp\post-processing\$oldId\setup.exe"
+        $freshPkg = New-CacheFile "$script:OtaRoot\nvapp\$freshId\NvidiaAppSetupInt.exe"
+        $mixedExtracted = New-CacheFile "$script:OtaRoot\nvapp\post-processing\$mixedId\setup.exe"
+        $emptyChannel = New-Item -ItemType Directory -Path "$script:OtaRoot\grd\post-processing" -Force
+        $rootNote = New-CacheFile "$script:OtaRoot\manifest.json"
+        $componentNote = New-CacheFile "$script:OtaRoot\nvapp\state.json"
+        $nonHexDir = New-CacheFile "$script:OtaRoot\nvapp\keep-me\notes.txt"
+        $statusFile = New-CacheFile "$script:UfRoot\status\nvapp\download.json"
+        Set-Content -LiteralPath $statusFile -Value '[]' -NoNewline
+        $registryFile = New-CacheFile "$script:UfRoot\registry\nvapp.json"
+
+        foreach ($aged in @("$script:OtaRoot\nvapp\$oldId", "$script:OtaRoot\nvapp\post-processing\$oldId", "$script:OtaRoot\nvapp\post-processing\$mixedId", "$script:OtaRoot\grd", $rootNote, $componentNote, "$script:OtaRoot\nvapp\keep-me", $statusFile, $registryFile)) {
+            Set-Age $aged 30
+        }
+        (Get-Item -LiteralPath $mixedExtracted).LastWriteTime = Get-Date
+        (Get-Item -LiteralPath $mixedExtracted).CreationTime = Get-Date
+
+        Mock Clear-WindowsLogs { }
+        Mock Clear-InstallerCache { }
+        Mock Get-MoleDeliveryOptimizationFiles { return $null }
+        Invoke-SystemCleanup
+
+        Test-Path -LiteralPath "$script:OtaRoot\nvapp\$oldId" | Should -BeFalse
+        Test-Path -LiteralPath "$script:OtaRoot\nvapp\post-processing\$oldId" | Should -BeFalse
+        foreach ($kept in @($freshPkg, $mixedExtracted, $emptyChannel.FullName, $rootNote, $componentNote, $nonHexDir, $statusFile, $registryFile, "$script:OtaRoot\nvapp\post-processing")) {
+            Test-Path -LiteralPath $kept | Should -BeTrue
+        }
+    }
+
+    It 'Keeps every task folder while NVIDIA App or an installer runs or the process list is unknown: <Case>' -ForEach @(
+        @{ Case = 'NVIDIA App running' }, @{ Case = 'installer running' }, @{ Case = 'unknown' }, @{ Case = 'empty' }
+    ) {
+        $taskId = New-TaskId
+        $file = New-CacheFile "$script:OtaRoot\nvapp\post-processing\$taskId\setup.exe"
+        Set-Age "$script:OtaRoot\nvapp\post-processing\$taskId" 30
+        $script:NvidiaOtaSetup = $file
+        switch ($Case) {
+            'NVIDIA App running' { $script:NvidiaOtaProcesses += [pscustomobject]@{ Name = 'NVIDIA App.exe'; ExecutablePath = "$env:ProgramFiles\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe" } }
+            'installer running' { $script:NvidiaOtaProcesses += [pscustomobject]@{ Name = 'setup.exe'; ExecutablePath = $script:NvidiaOtaSetup } }
+            'unknown' { Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_Process' } { throw 'incomplete inventory' } }
+            'empty' { Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_Process' } { @() } }
+        }
+        Clear-NvidiaOtaArtifacts
+        Test-Path -LiteralPath $file | Should -BeTrue
+    }
+
+    It 'Keeps the folder when NVIDIA App starts after the first check' {
+        $taskId = New-TaskId
+        $file = New-CacheFile "$script:OtaRoot\nvapp\$taskId\NvidiaAppSetupInt.exe"
+        Set-Age "$script:OtaRoot\nvapp\$taskId" 30
+        $script:NvidiaOtaCalls = 0
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_Process' } {
+            $script:NvidiaOtaCalls++
+            if ($script:NvidiaOtaCalls -gt 1) { [pscustomobject]@{ Name = 'NVIDIA App.exe'; ExecutablePath = "$env:ProgramFiles\NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe" } }
+            else { [pscustomobject]@{ Name = 'explorer.exe'; ExecutablePath = "$env:WINDIR\explorer.exe" } }
+        }
+        Clear-NvidiaOtaArtifacts
+        $script:NvidiaOtaCalls | Should -BeGreaterThan 1
+        Test-Path -LiteralPath $file | Should -BeTrue
+    }
+
+    It 'Keeps a task folder that changes after sizing' {
+        $taskId = New-TaskId
+        $file = New-CacheFile "$script:OtaRoot\nvapp\post-processing\$taskId\setup.exe"
+        Set-Age "$script:OtaRoot\nvapp\post-processing\$taskId" 30
+        $script:Touched = $false
+        Mock Get-ValidatedTreeSize { if (-not $script:Touched) { $script:Touched = $true; (Get-Item -LiteralPath $file).LastWriteTime = Get-Date }; return 13 }
+        Clear-NvidiaOtaArtifacts
+        Test-Path -LiteralPath $file | Should -BeTrue
+    }
+
+    It 'Keeps staged tasks listed in status queues and fails closed on malformed status or oversized listings' {
+        $stagedDl = New-TaskId
+        $stagedPp = New-TaskId
+        $orphan = New-TaskId
+        $badCompTask = New-TaskId
+
+        $dlFile = New-CacheFile "$script:OtaRoot\grd\$stagedDl\driver.exe"
+        $ppFile = New-CacheFile "$script:OtaRoot\grd\post-processing\$stagedPp\setup.exe"
+        $orphanFile = New-CacheFile "$script:OtaRoot\grd\$orphan\driver.exe"
+        $badFile = New-CacheFile "$script:OtaRoot\crd\$badCompTask\driver.exe"
+        foreach ($d in @("$script:OtaRoot\grd\$stagedDl", "$script:OtaRoot\grd\post-processing\$stagedPp", "$script:OtaRoot\grd\$orphan", "$script:OtaRoot\crd\$badCompTask")) { Set-Age $d 30 }
+
+        $null = New-Item -ItemType Directory -Path "$script:UfRoot\status\grd", "$script:UfRoot\status\crd" -Force
+        Set-Content -LiteralPath "$script:UfRoot\status\grd\download.json" -Value (ConvertTo-Json -InputObject @(@{ state = 8; taskId = $stagedDl }) -Compress) -NoNewline
+        Set-Content -LiteralPath "$script:UfRoot\status\grd\postprocessing.json" -Value (ConvertTo-Json -InputObject @(@{ status = 1; taskId = $stagedPp }) -Compress) -NoNewline
+        Set-Content -LiteralPath "$script:UfRoot\status\crd\download.json" -Value 'corrupt-json' -NoNewline
+
+        Clear-NvidiaOtaArtifacts -MaxEntries 1
+        Test-Path -LiteralPath $orphanFile | Should -BeTrue
+
+        Clear-NvidiaOtaArtifacts
+        Test-Path -LiteralPath $dlFile | Should -BeTrue
+        Test-Path -LiteralPath $ppFile | Should -BeTrue
+        Test-Path -LiteralPath $orphanFile | Should -BeFalse
+        Test-Path -LiteralPath $badFile | Should -BeTrue
+    }
+}
