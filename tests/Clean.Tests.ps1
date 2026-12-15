@@ -191,6 +191,49 @@ Describe "Game media enumeration" {
         $script:MediaPaths | Should -Contain (Join-Path $script:MediaRoot "photo.JPG")
         $script:MediaPaths | Should -Not -Contain (Join-Path $script:MediaRoot "notes.txt")
     }
+
+    It "Skips directory junctions so linked folders are not traversed" {
+        $outside = Join-Path $TestDrive ("outside-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $outside -Force | Out-Null
+        $outsideClip = Join-Path $outside "linked.mp4"
+        Set-Content -LiteralPath $outsideClip -Value "video"
+        (Get-Item -LiteralPath $outsideClip).LastWriteTime = (Get-Date).AddDays(-120)
+        (Get-Item -LiteralPath $outsideClip).CreationTime = (Get-Date).AddDays(-120)
+        $junctionPath = Join-Path $script:MediaRoot "LinkedOut"
+        New-Item -ItemType Junction -Path $junctionPath -Target $outside | Out-Null
+
+        Clear-GameMediaFiles -DaysOld 90
+        @($script:MediaPaths | Where-Object { $_ -like "*LinkedOut*" -or $_ -like "*linked.mp4*" }).Count | Should -Be 0
+    }
+
+    It "Selects NVIDIA Highlights files once without double-counting" {
+        $highlightsDir = Join-Path $script:MediaHome "Videos\NVIDIA\Highlights"
+        New-Item -ItemType Directory -Path $highlightsDir -Force | Out-Null
+        $highlight = Join-Path $highlightsDir "highlight.mp4"
+        Set-Content -LiteralPath $highlight -Value "video"
+        (Get-Item -LiteralPath $highlight).LastWriteTime = (Get-Date).AddDays(-120)
+        (Get-Item -LiteralPath $highlight).CreationTime = (Get-Date).AddDays(-120)
+
+        Clear-GameMediaFiles -DaysOld 90
+        @($script:MediaPaths | Where-Object { $_ -eq $highlight }).Count | Should -Be 1
+    }
+
+    It "Handles bracketed subfolder names literally" {
+        $bracketDir = Join-Path $script:MediaRoot "Game [1]"
+        New-Item -ItemType Directory -Path $bracketDir -Force | Out-Null
+        $clip = Join-Path $bracketDir "match.mp4"
+        Set-Content -LiteralPath $clip -Value "video"
+        (Get-Item -LiteralPath $clip).LastWriteTime = (Get-Date).AddDays(-120)
+        (Get-Item -LiteralPath $clip).CreationTime = (Get-Date).AddDays(-120)
+
+        Clear-GameMediaFiles -DaysOld 90
+        $script:MediaPaths | Should -Contain $clip
+    }
+
+    It "Returns empty when enumeration exceeds its time budget" {
+        $timedOut = @(Get-MoleOldFilesWithinBudget -Root $script:MediaRoot -CutoffDate (Get-Date).AddDays(-90) -ExtensionPattern '^\.mp4$' -Recurse -TimeoutSeconds 0)
+        $timedOut.Count | Should -Be 0
+    }
 }
 
 Describe "Apps Cleanup Module" {
