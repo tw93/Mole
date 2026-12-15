@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
@@ -25,19 +26,46 @@ func collectCPUFast() (CPUStatus, error) {
 	return collectCPUWithOptions(false)
 }
 
-func collectCPUWithOptions(includeSlowFallbacks bool) (CPUStatus, error) {
-	counts, countsErr := cpu.Counts(false)
-	if countsErr != nil || counts == 0 {
-		counts = runtime.NumCPU()
-	}
+type staticCPUTopology struct {
+	physical int
+	logical  int
+	pCores   int
+	eCores   int
+}
 
-	logical, logicalErr := cpu.Counts(true)
-	if logicalErr != nil || logical == 0 {
-		logical = runtime.NumCPU()
-	}
-	if logical <= 0 {
-		logical = 1
-	}
+var (
+	cpuTopologyOnce   sync.Once
+	cachedCPUTopology staticCPUTopology
+)
+
+func getStaticCPUTopology() staticCPUTopology {
+	cpuTopologyOnce.Do(func() {
+		counts, countsErr := cpu.Counts(false)
+		if countsErr != nil || counts == 0 {
+			counts = runtime.NumCPU()
+		}
+		logical, logicalErr := cpu.Counts(true)
+		if logicalErr != nil || logical == 0 {
+			logical = runtime.NumCPU()
+		}
+		if logical <= 0 {
+			logical = 1
+		}
+		pCores, eCores := readHybridCores("/")
+		cachedCPUTopology = staticCPUTopology{
+			physical: counts,
+			logical:  logical,
+			pCores:   pCores,
+			eCores:   eCores,
+		}
+	})
+	return cachedCPUTopology
+}
+
+func collectCPUWithOptions(includeSlowFallbacks bool) (CPUStatus, error) {
+	topo := getStaticCPUTopology()
+	counts := topo.physical
+	logical := topo.logical
 
 	var percents []float64
 	var err error
@@ -82,7 +110,7 @@ func collectCPUWithOptions(includeSlowFallbacks bool) (CPUStatus, error) {
 		loadAvg = *loadStats
 	}
 
-	pCores, eCores := readHybridCores("/")
+	pCores, eCores := topo.pCores, topo.eCores
 	freqAvg, freqMax := readCPUFrequency("/")
 
 	return CPUStatus{

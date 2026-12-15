@@ -12,6 +12,7 @@ import (
 
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/host"
+	"golang.org/x/sys/unix"
 )
 
 // RingBuffer is a fixed-size circular buffer for float64 values.
@@ -354,10 +355,52 @@ func NewCollector(options ProcessWatchOptions) *Collector {
 	return c
 }
 
+var (
+	staticHostOnce     sync.Once
+	cachedHostStatic   host.InfoStat
+	collectHostInfoRaw = host.Info
+)
+
+func getStaticHostInfo() host.InfoStat {
+	staticHostOnce.Do(func() {
+		if info, err := collectHostInfoRaw(); err == nil && info != nil {
+			cachedHostStatic = host.InfoStat{
+				Hostname:        info.Hostname,
+				Platform:        info.Platform,
+				PlatformVersion: info.PlatformVersion,
+			}
+			return
+		}
+		if name, err := os.Hostname(); err == nil {
+			cachedHostStatic.Hostname = name
+		}
+	})
+	return cachedHostStatic
+}
+
 func collectHostInfo() *host.InfoStat {
-	hostInfo, _ := host.Info()
+	meta := getStaticHostInfo()
+	var si unix.Sysinfo_t
+	if err := unix.Sysinfo(&si); err == nil {
+		var uptime uint64
+		if si.Uptime > 0 {
+			uptime = uint64(si.Uptime)
+		}
+		return &host.InfoStat{
+			Hostname:        meta.Hostname,
+			Uptime:          uptime,
+			Procs:           uint64(si.Procs),
+			Platform:        meta.Platform,
+			PlatformVersion: meta.PlatformVersion,
+		}
+	}
+	hostInfo, _ := collectHostInfoRaw()
 	if hostInfo == nil {
-		hostInfo = &host.InfoStat{}
+		hostInfo = &host.InfoStat{
+			Hostname:        meta.Hostname,
+			Platform:        meta.Platform,
+			PlatformVersion: meta.PlatformVersion,
+		}
 	}
 	return hostInfo
 }
