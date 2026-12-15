@@ -361,6 +361,10 @@ func diskSize(path string, info fs.FileInfo) int64 {
 	return onDiskSize(path, info.Size(), data.FileAttributes, compressedFileSize)
 }
 
+func recordDiskSize(dirPath string, rec *idBothDirEntry) int64 {
+	return onDiskSizeLazy(dirPath, rec.Name, rec.Size, rec.Attributes, compressedFileSize)
+}
+
 // compressedFileSize asks for the allocated bytes of a sparse, compressed or
 // partly downloaded file. It reads metadata only and recalls no file data.
 func compressedFileSize(path string) (int64, error) {

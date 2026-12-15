@@ -1,5 +1,7 @@
 package main
 
+import "path/filepath"
+
 // File attribute bits whose length overstates what the file occupies on disk.
 const (
 	attrSparse             = 0x00000200
@@ -35,4 +37,16 @@ func onDiskSize(path string, length int64, attrs uint32, allocated func(string) 
 		return length
 	}
 	return size
+}
+
+// onDiskSizeLazy avoids building dirPath+name when attributes already settle
+// the size (all ordinary files and online-only cloud placeholders).
+func onDiskSizeLazy(dirPath, name string, length int64, attrs uint32, allocated func(string) (int64, error)) int64 {
+	if attrs&attrRecallOnOpen != 0 || (attrs&attrRecallOnDataAccess != 0 && attrs&attrOffline != 0) {
+		return 0
+	}
+	if attrs&(attrRecallOnDataAccess|attrSparse|attrCompressed) == 0 || allocated == nil {
+		return length
+	}
+	return onDiskSize(filepath.Join(dirPath, name), length, attrs, allocated)
 }

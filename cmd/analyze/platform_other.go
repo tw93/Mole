@@ -22,6 +22,8 @@ var lastAccessTracked = func() bool { return false }
 
 func diskSize(_ string, info fs.FileInfo) int64 { return info.Size() }
 
+func recordDiskSize(_ string, rec *idBothDirEntry) int64 { return rec.Size }
+
 func volumeUsedBytes(string) (int64, error) { return 0, errUnsupported }
 
 func volumeFreeBytes(string) int64 { return 0 }

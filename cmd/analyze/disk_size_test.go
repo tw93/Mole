@@ -34,3 +34,31 @@ func TestOnDiskSize(t *testing.T) {
 		}
 	}
 }
+
+func TestOnDiskSizeLazy(t *testing.T) {
+	var seenPath string
+	alloc := func(path string) (int64, error) {
+		seenPath = path
+		return 250, nil
+	}
+
+	if got := onDiskSizeLazy(`C:\work\dir`, "normal.bin", 1000, 0x20, alloc); got != 1000 || seenPath != "" {
+		t.Fatalf("ordinary file = (%d, %q), want (1000, \"\")", got, seenPath)
+	}
+	if got := onDiskSizeLazy(`C:\work\dir`, "cloud.bin", 1000, attrRecallOnDataAccess|attrOffline, alloc); got != 0 || seenPath != "" {
+		t.Fatalf("online-only placeholder = (%d, %q), want (0, \"\")", got, seenPath)
+	}
+	if got := onDiskSizeLazy(`C:\work\dir`, "comp.bin", 1000, attrCompressed, alloc); got != 250 || seenPath == "" {
+		t.Fatalf("compressed file = (%d, %q), want (250, non-empty)", got, seenPath)
+	}
+}
+
+func BenchmarkOnDiskSizeLazy(b *testing.B) {
+	alloc := func(string) (int64, error) { return 250, nil }
+	b.ReportAllocs()
+	for b.Loop() {
+		if got := onDiskSizeLazy(`C:\work\dir`, "normal.bin", 1000, 0x20, alloc); got != 1000 {
+			b.Fatalf("unexpected size: %d", got)
+		}
+	}
+}
