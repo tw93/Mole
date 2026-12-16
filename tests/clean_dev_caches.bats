@@ -4837,22 +4837,24 @@ source "$PROJECT_ROOT/lib/clean/caches.sh"
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
 create_temp_file() { mktemp; }
-safe_clean() { echo "$2|$1"; }
-safe_clean_guarded() { shift; safe_clean "$@"; }
+safe_clean() { :; }
+safe_clean_guarded() { shift; printf '%s|' "$@"; }
 DRY_RUN=false
 clean_project_caches
 EOF
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Flutter build cache (.dart_tool)"* ]] || return 1
-    [[ "$output" == *"Flutter build cache (build/)"* ]]
+    [[ "$output" == *"$HOME/Code/flutter_app/.dart_tool|$HOME/Code/flutter_app/build|Flutter build cache · flutter_app|"* ]] || { echo "$output"; return 1; }
 }
 
 @test "project cache processing stops after a Python size timeout" {
-    local python_root="$HOME/Code/A"
-    local next_root="$HOME/Code/B"
-    mkdir -p "$python_root/__pycache__" "$next_root/.next/cache"
-    touch "$python_root/__pycache__/module.pyc" "$next_root/.next/cache/output"
+    local project
+    for project in B C; do
+        mkdir -p "$HOME/Code/$project/__pycache__"
+        touch "$HOME/Code/$project/__pycache__/module.pyc"
+    done
+    mkdir -p "$HOME/Code/A/.next/cache"
+    touch "$HOME/Code/A/.next/cache/output"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
         MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
@@ -4861,10 +4863,16 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/caches.sh"
 matches_file=$(mktemp)
-printf '%s\t%s\n' "$HOME/Code/A" "$HOME/Code/A/__pycache__" > "$matches_file"
-printf '%s\t%s\n' "$HOME/Code/B" "$HOME/Code/B/.next" >> "$matches_file"
-get_path_size_kb() { return 124; }
-safe_clean() { echo "UNEXPECTED_CONTINUATION:$2|$1"; }
+printf '%s\t%s\n' "$HOME/Code/A" "$HOME/Code/A/.next" > "$matches_file"
+for project in B C; do
+    printf '%s\t%s\n' "$HOME/Code/$project" "$HOME/Code/$project/__pycache__" >> "$matches_file"
+done
+get_path_size_kb() {
+    [[ "$1" != "$HOME/Code/B/"* ]] || return 124
+    echo 1
+}
+safe_clean() { :; }
+safe_clean_guarded() { echo "CLEANED:$2"; }
 safe_remove() { echo "UNEXPECTED_DELETE:$1"; }
 
 set +e
@@ -4878,7 +4886,8 @@ EOF
 
     [ "$status" -eq 0 ] || return 1
     [[ "$output" == *"RC=124 CANCEL=124"* ]] || return 1
-    [[ "$output" != *"UNEXPECTED_CONTINUATION"* ]] || return 1
+    # The Next.js cache found before it is already cleaned (#2506).
+    [[ "$output" == *"CLEANED:$HOME/Code/A/.next/cache/output"* ]] || return 1
     [[ "$output" != *"UNEXPECTED_DELETE"* ]]
 }
 
