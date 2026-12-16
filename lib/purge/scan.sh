@@ -317,7 +317,10 @@ mole_purge_has_authored() {
     rel="${path#"$repo"/}"
     [[ "$rel" != "$path" && -n "$rel" ]] || return 2
     rc=0
-    n=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR LC_ALL=C LANG=C \
+    # In literal mode Git reads the :(literal) prefix as filename text,
+    # silently returning no matches even for tracked build output.
+    n=$(env -u GIT_LITERAL_PATHSPECS -u GIT_GLOB_PATHSPECS -u GIT_NOGLOB_PATHSPECS -u GIT_ICASE_PATHSPECS \
+        -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR LC_ALL=C LANG=C \
         timeout "$MOLE_PURGE_PROBE_TIMEOUT" git -C "$repo" ls-files -z -- ":(literal)$rel" 2> /dev/null | wc -c) || rc=$?
     [[ $rc -eq 0 && "$n" =~ ^[0-9]+$ ]] || return 2
     ((n == 0)) && return 1

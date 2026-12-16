@@ -88,6 +88,28 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" == *"patched=no lockfile record, or changed after install"* ]]
 }
 
+@test "purge git pathspec settings cannot hide tracked files or select a sibling" {
+    local repo="$HOME/www/app"
+    mkdir -p "$repo/pkg[1]/target" "$repo/pkg1/target"
+    git -C "$repo" init -q
+    touch "$repo/pkg[1]/target/source" "$repo/pkg1/target/cache"
+    git -C "$repo" add -f -- ':(literal)pkg[1]/target/source'
+    local mode
+    for mode in GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS; do
+        export "$mode=1"
+        purge_run '
+            for dir in "pkg[1]" pkg1; do
+                rc=0
+                mole_purge_has_authored "$HOME/www/app/$dir/target" || rc=$?
+                echo "$dir=$rc"
+            done
+        '
+        unset "$mode"
+        [ "$status" -eq 0 ]
+        [ "$output" = $'pkg[1]=0\npkg1=1' ] || { echo "$mode: $output"; return 1; }
+    done
+}
+
 @test "node_modules ignores Finder metadata timestamps and protects tracked files (#2157)" {
     make_node_project "$HOME/www/app"
     touch "$HOME/www/app/node_modules/left-pad/.DS_Store"
