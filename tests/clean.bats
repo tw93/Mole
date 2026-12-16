@@ -1270,6 +1270,22 @@ app_cache_assert_removed() {
     [ ! -e "$a/fontconfig" ]
 }
 
+@test "a failed app cache leaf listing keeps the whole rule" {
+    local root="$HOME/.var/app/org.test.App/cache"
+    make_cache "$root/deno/deps"
+    make_cache "$root/ordinary"
+    fake_command find '
+        if [[ "$1" == "$HOME/.var/app/org.test.App/cache/deno/deps" ]]; then
+            printf "%s\0" "$1/entry"
+            exit 1
+        fi
+        exec /usr/bin/find "$@"'
+    mole_run clean 'clean_rule "App cache" "$HOME/.var/app/org.test.App/cache" ""'
+    [ "$status" -eq 0 ]
+    [ -f "$root/deno/deps/entry/blob" ]
+    [ -f "$root/ordinary/entry/blob" ]
+}
+
 @test "a Flatpak app cache keeps JetBrains LocalHistory, Lutris tokens and what native rules narrow" {
     v="$HOME/.var/app/com.jetbrains.IntelliJ-IDEA-Community/cache"
     app_cache_fixture "$v"

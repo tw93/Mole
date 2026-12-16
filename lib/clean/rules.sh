@@ -485,13 +485,17 @@ mole_rule_children() {
 # mole_cache_child_ok asks mole_app_cache_path_ok again for every one.
 mole_select_app_cache_children() {
     local root="$1" child name kind leaf dir
-    while IFS= read -r -d '' child; do
+    # Publish only a complete selection, including the narrowed subfolders.
+    local -a children=() items=() selected=()
+    mapfile -d '' -t children < <(find "$root" -mindepth 1 -maxdepth 1 -print0 2> /dev/null) || return 0
+    wait "$!" || return 0
+    for child in "${children[@]}"; do
         name="${child##*/}"
         kind=$(mole_app_cache_name_kind "$name") || kind=""
         case "$kind" in
             keep) continue ;;
             "" | whole)
-                printf '%s\0' "$child"
+                selected+=("$child")
                 continue
                 ;;
         esac
@@ -500,16 +504,21 @@ mole_select_app_cache_children() {
             # shellcheck disable=SC2086  # The leaf is a glob on purpose.
             for dir in "$root"/$leaf; do
                 [[ -d "$dir" && ! -L "$dir" ]] || continue
-                find "$dir" -mindepth 1 -maxdepth 1 -print0 2> /dev/null
+                mapfile -d '' -t items < <(find "$dir" -mindepth 1 -maxdepth 1 -print0 2> /dev/null) || return 0
+                wait "$!" || return 0
+                selected+=("${items[@]}")
             done
         done < <(mole_app_cache_leaves "$name")
         # Google holds more than Android Studio; its other folders go whole.
         if [[ "$name" == Google ]]; then
-            while IFS= read -r -d '' dir; do
-                [[ "${dir##*/}" == AndroidStudio* ]] || printf '%s\0' "$dir"
-            done < <(find "$child" -mindepth 1 -maxdepth 1 -print0 2> /dev/null)
+            mapfile -d '' -t items < <(find "$child" -mindepth 1 -maxdepth 1 -print0 2> /dev/null) || return 0
+            wait "$!" || return 0
+            for dir in "${items[@]}"; do
+                [[ "${dir##*/}" == AndroidStudio* ]] || selected+=("$dir")
+            done
         fi
-    done < <(find "$root" -mindepth 1 -maxdepth 1 -print0 2> /dev/null)
+    done
+    if ((${#selected[@]})); then printf '%s\0' "${selected[@]}"; fi
     return 0
 }
 
