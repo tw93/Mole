@@ -741,6 +741,44 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     [ "$output" = "$v/1.0.0" ]
 }
 
+@test "Node cache owners remain visible after a process title change" {
+    export PROC="$TEST_ROOT/proc"
+    fake_command pgrep 'exit 1'
+    fake_proc "$PROC" 101 "$UID" "PM2 daemon" /usr/bin/node "PM2 daemon"
+    mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state npm,node'
+    [ "$status" -eq 0 ]
+    mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state yarn'
+    [ "$status" -eq 1 ]
+}
+
+@test "Node owner fallback checks the real uid, exact basename and visibility" {
+    export PROC="$TEST_ROOT/proc"
+    fake_command pgrep 'exit 1'
+    fake_proc "$PROC" 101 "$((UID + 1))" "server" /bin/node
+    fake_proc "$PROC" 102 "$UID" "server" /bin/mynode
+    mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state node'
+    [ "$status" -eq 1 ]
+    fake_proc "$PROC" 103 "$UID" "server" -
+    mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state node'
+    [ "$status" -eq 2 ]
+}
+
+@test "Node preview reuses its probe but real cleanup probes again" {
+    export PROC="$TEST_ROOT/proc"
+    fake_command pgrep 'exit 1'
+    fake_proc "$PROC" 101 "$UID" "server" /bin/server
+    mole_run clean '
+        _MOLE_PROC_ROOT=$PROC
+        DRY_RUN=true
+        rule_owner_state node || echo "before=$?"
+        ln -sfn /bin/node "$PROC/101/exe"
+        rule_owner_state npm,node || echo "preview=$?"
+        DRY_RUN=false
+        rule_owner_state npm,node'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'before=1\npreview=1' ]
+}
+
 @test "folder-style agent versions: a hidden node or cursor-agent process keeps every version" {
     v="$HOME/.local/share/cursor-agent/versions"
     mkdir -p "$HOME/.local/bin"
@@ -1661,42 +1699,4 @@ yay build cache"
     [[ "$output" == *"TOTAL_KB=64"* ]] || { echo "expected single-counted 64KB, got: $output"; return 1; }
     [ -f "$HOME/.local/share/Trash/files/a.bin" ]
     [ -f "$HOME/.local/share/Trash/files/b.bin" ]
-}
-
-@test "Node cache owners remain visible after a process title change" {
-    export PROC="$TEST_ROOT/proc"
-    fake_command pgrep 'exit 1'
-    fake_proc "$PROC" 101 "$UID" "PM2 daemon" /usr/bin/node "PM2 daemon"
-    mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state npm,node'
-    [ "$status" -eq 0 ]
-    mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state yarn'
-    [ "$status" -eq 1 ]
-}
-
-@test "Node owner fallback checks the real uid, exact basename and visibility" {
-    export PROC="$TEST_ROOT/proc"
-    fake_command pgrep 'exit 1'
-    fake_proc "$PROC" 101 "$((UID + 1))" "server" /bin/node
-    fake_proc "$PROC" 102 "$UID" "server" /bin/mynode
-    mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state node'
-    [ "$status" -eq 1 ]
-    fake_proc "$PROC" 103 "$UID" "server" -
-    mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state node'
-    [ "$status" -eq 2 ]
-}
-
-@test "Node preview reuses its probe but real cleanup probes again" {
-    export PROC="$TEST_ROOT/proc"
-    fake_command pgrep 'exit 1'
-    fake_proc "$PROC" 101 "$UID" "server" /bin/server
-    mole_run clean '
-        _MOLE_PROC_ROOT=$PROC
-        DRY_RUN=true
-        rule_owner_state node || echo "before=$?"
-        ln -sfn /bin/node "$PROC/101/exe"
-        rule_owner_state npm,node || echo "preview=$?"
-        DRY_RUN=false
-        rule_owner_state npm,node'
-    [ "$status" -eq 0 ]
-    [ "$output" = $'before=1\npreview=1' ]
 }
