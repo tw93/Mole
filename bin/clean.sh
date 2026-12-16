@@ -93,6 +93,7 @@ CLEAN_FLATPAK_PS_STATE=""
 CLEAN_FLATPAK_PS=""
 rule_owner_state() {
     local owners="$1" token probe rc=1
+    MOLE_MATCHED_PROCESS=""
     [[ -n "$owners" ]] || return 1
     if [[ "$owners" == flatpak:* ]]; then
         # A dry run removes nothing, so one flatpak ps answers for all its
@@ -136,9 +137,11 @@ rule_owner_state() {
     return "$rc"
 }
 
-# The name shown for a rule's owners: the first one, without its prefix.
+# Selectors without an exact process match keep their usual label.
 rule_owner_name() {
-    local first="${1%%,*}"
+    local first="${MOLE_MATCHED_PROCESS:-${1%%,*}}"
+    [[ "$first" == "$MOLE_SYSTEM_ELECTRON" ]] && first=electron
+    first="${first//\[.\]/.}"
     first="${first#flatpak:}"
     first="${first#snap:}"
     printf '%s' "${first#cmd:}"
