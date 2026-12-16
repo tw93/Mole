@@ -329,7 +329,7 @@ Developer tools|npm cache|$HOME/.npm/_cacache|npm,node
 Developer tools|Yarn cache|$c/yarn|yarn,node
 Developer tools|pnpm metadata cache|$c/pnpm|pnpm,node
 Developer tools|Corepack cache|$corepack|corepack,node,pnpm,yarn
-Developer tools|Bun install cache|$HOME/.bun/install/cache|bun,bunx
+Developer tools|Bun install cache|$HOME/.bun/install/cache|bun,bunx,bun[.]exe
 RULES
     # DENO_DIR also holds location_data (localStorage, KV) and downloaded
     # runtimes, so only its remote-import, npm and compiled-output caches go

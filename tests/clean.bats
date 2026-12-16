@@ -1846,3 +1846,25 @@ yay build cache"
     [ -f "$HOME/.local/share/Trash/files/a.bin" ]
     [ -f "$HOME/.local/share/Trash/files/b.bin" ]
 }
+
+@test "Bun install cache waits for bun.exe but not bunXexe" {
+    make_cache "$HOME/.bun/install/cache"
+    for name in bun.exe bunXexe; do
+        copy_sleep "$TEST_ROOT/$name"
+        "$TEST_ROOT/$name" 30 &
+        OWNER_PID=$!
+        sleep 0.1
+        mole_run clean '
+            row=$(mole_developer_rules | grep "|Bun install cache|") || exit 1
+            clean_rule "Bun install cache" "$HOME/.bun/install/cache" "${row##*|}"'
+        [ "$status" -eq 0 ]
+        if [[ "$name" == bun.exe ]]; then
+            [ -f "$HOME/.bun/install/cache/entry/blob" ]
+        else
+            [ ! -e "$HOME/.bun/install/cache/entry" ]
+        fi
+        kill "$OWNER_PID"
+        wait "$OWNER_PID" 2>/dev/null || true
+        OWNER_PID=""
+    done
+}
