@@ -2,7 +2,7 @@ name: Bundle Drift Audit
 
 # Monthly check that mole's protected bundle lists still cover every system
 # app shipped in the latest macOS image. Opens an issue if /System/Applications
-# contains a bundle ID not matched by the protection patterns.
+# contains an unmatched bundle ID or the inventory is incomplete.
 
 on:
   schedule:
@@ -29,19 +29,25 @@ jobs:
         id: drift
         continue-on-error: true
         run: |
-          # pipefail so the audit's exit 2 (drift found) propagates through
-          # tee. Without it the step's status is tee's 0, outcome stays
-          # 'success', and the "Open issue on drift" gate below never fires.
           set -o pipefail
-          ./scripts/audit_bundle_drift.sh | tee /tmp/audit.txt
+          ./scripts/audit_bundle_drift.sh | tee /tmp/audit.txt || {
+            status=$?
+            echo "status=$status" >> "$GITHUB_OUTPUT"
+            exit "$status"
+          }
 
-      - name: Open issue on drift
+      - name: Report audit findings
         if: ${{ steps.drift.outcome != 'success' }}
         env:
+          AUDIT_STATUS: ${{ steps.drift.outputs.status }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           MACOS=$(sw_vers -productVersion)
-          TITLE="Bundle drift on macOS $MACOS"
+          if [[ "$AUDIT_STATUS" == 2 ]]; then
+            TITLE="Bundle drift on macOS $MACOS"
+          else
+            TITLE="Bundle audit incomplete on macOS $MACOS"
+          fi
           # Avoid duplicate issues for the same macOS version.
           EXISTING=$(gh issue list --label bundle-drift --search "$TITLE in:title" --json number --jq '.[0].number' || true)
           if [[ -n "$EXISTING" ]]; then

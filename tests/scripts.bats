@@ -1016,3 +1016,49 @@ EOF
     [ "$status" -eq 1 ]
     [[ "$output" != *"all system apps covered"* ]] || return 1
 }
+
+@test "bundle audit workflow reports incomplete scans separately from confirmed drift" {
+    local workflow="$PROJECT_ROOT/.github/workflows/bundle_audit.yml"
+    local root="$HOME/workflow"
+    mkdir -p "$root/scripts" "$root/bin"
+    cd "$root"
+    awk '/^        run: \|/ {block++; active=1; next} /^      - name:/ {active=0} active && /^          / {sub(/^          /, ""); print > ("step" block)}' "$workflow"
+    grep -Fq "AUDIT_STATUS: \${{ steps.drift.outputs.status }}" "$workflow"
+    grep -Fq "steps.drift.outcome != 'success'" "$workflow"
+    sed -i.bak 's|/tmp/audit.txt|audit.txt|g' step1 step2
+    cat > scripts/audit_bundle_drift.sh <<'AUDIT'
+#!/bin/bash
+echo "report $RESULT"
+exit "$RESULT"
+AUDIT
+    printf '%s\n' '#!/bin/bash' 'echo 15.0' > bin/sw_vers
+    cat > bin/gh <<'MOCK'
+#!/bin/bash
+echo "$*" >> calls
+if [[ "$2" == list ]]; then echo "$EXISTING_NUMBER"; fi
+MOCK
+    chmod +x scripts/audit_bundle_drift.sh bin/*
+    export PATH="$root/bin:$PATH" GITHUB_OUTPUT="$root/outputs"
+    local result title
+    for result in 0 1 2; do
+        : > outputs
+        : > calls
+        run env RESULT="$result" bash -e step1
+        [ "$status" -eq "$result" ]
+        if [[ "$result" == 0 ]]; then
+            [ ! -s outputs ]
+            continue
+        fi
+        [ "$(cat outputs)" = "status=$result" ]
+        title="Bundle audit incomplete on macOS 15.0"
+        if [[ "$result" == 2 ]]; then title="Bundle drift on macOS 15.0"; fi
+        export AUDIT_STATUS="$result"
+        EXISTING_NUMBER="" bash -e step2
+        grep -Fq -- "--search $title in:title" calls
+        grep -Fq "issue create --title $title --label bundle-drift --body report $result" calls
+        : > calls
+        EXISTING_NUMBER=42 bash -e step2
+        grep -Fxq "issue comment 42 --body report $result" calls
+        ! grep -q "issue create" calls || return 1
+    done
+}
