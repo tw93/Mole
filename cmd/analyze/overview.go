@@ -68,12 +68,26 @@ func createInsightEntries() []dirEntry {
 	}{
 		{"Old Downloads (90d+)", filepath.Join(home, "Downloads")},
 		{"Temp Files", os.Getenv("TEMP")},
+		{"Windows.old", filepath.Join(systemDriveRoot(), "Windows.old")},
+		{"NVIDIA DXCache", filepath.Join(localAppData, "NVIDIA", "DXCache")},
 		{"npm Cache", filepath.Join(localAppData, "npm-cache")},
 		{"pip Cache", filepath.Join(localAppData, "pip", "Cache")},
 		{"uv Cache", filepath.Join(localAppData, "uv", "cache")},
 		{"Gradle Cache", filepath.Join(home, ".gradle", "caches")},
 		{"JetBrains Cache", filepath.Join(localAppData, "JetBrains")},
+		{"Hugging Face Cache", filepath.Join(home, ".cache", "huggingface")},
 		{"Docker Data", filepath.Join(localAppData, "Docker", "wsl")},
+		{"Podman Storage", filepath.Join(home, ".local", "share", "containers")},
+		{"WSL Data", filepath.Join(localAppData, "wsl")},
+	}
+	// Store-installed WSL distributions keep their disk in their package folder.
+	if matches, err := filepath.Glob(filepath.Join(localAppData, "Packages", "*", "LocalState", "ext4.vhdx")); err == nil {
+		for _, match := range matches {
+			candidates = append(candidates, struct {
+				name string
+				path string
+			}{"WSL Data", filepath.Dir(match)})
+		}
 	}
 
 	var entries []dirEntry
