@@ -329,7 +329,7 @@ Developer tools|npm cache|$HOME/.npm/_cacache|npm,node
 Developer tools|Yarn cache|$c/yarn|yarn,node
 Developer tools|pnpm metadata cache|$c/pnpm|pnpm,node
 Developer tools|Corepack cache|$corepack|corepack,node,pnpm,yarn
-Developer tools|Bun install cache|$HOME/.bun/install/cache|bun,bunx
+Developer tools|Bun install cache|$HOME/.bun/install/cache|bun,bunx,bun[.]exe
 RULES
     # DENO_DIR also holds location_data (localStorage, KV) and downloaded
     # runtimes, so only its remote-import, npm and compiled-output caches go
@@ -356,7 +356,7 @@ Developer tools|Parcel cache|$HOME/.parcel-cache|parcel,node
 Developer tools|TypeScript cache|$c/typescript|tsserver,node,code,code-oss,code-insiders,codium,vscodium,cursor,windsurf,zed,zed-editor,$MOLE_SYSTEM_ELECTRON,cmd:tsserver,cmd:vtsls,cmd:typescript-language-server
 Developer tools|Prisma engines cache|$c/prisma|prisma,node
 Developer tools|sccache|$c/sccache|sccache
-Developer tools|pip cache|$c/pip|pip,pip3,python,python3
+Developer tools|pip cache|$c/pip|pip,pip3,pip-python
 Developer tools|uv cache|$c/uv|uv,uvx|tool:uv
 Developer tools|Poetry cache|$c/pypoetry/cache|poetry
 Developer tools|Poetry artifacts|$c/pypoetry/artifacts|poetry
