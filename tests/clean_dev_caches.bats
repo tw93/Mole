@@ -4837,15 +4837,14 @@ source "$PROJECT_ROOT/lib/clean/caches.sh"
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
 create_temp_file() { mktemp; }
-safe_clean() { echo "$2|$1"; }
-safe_clean_guarded() { shift; safe_clean "$@"; }
+safe_clean() { :; }
+safe_clean_guarded() { shift; printf '%s|' "$@"; }
 DRY_RUN=false
 clean_project_caches
 EOF
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Flutter build cache (.dart_tool)"* ]] || return 1
-    [[ "$output" == *"Flutter build cache (build/)"* ]]
+    [[ "$output" == *"$HOME/Code/flutter_app/.dart_tool|$HOME/Code/flutter_app/build|Flutter build cache · flutter_app|"* ]] || { echo "$output"; return 1; }
 }
 
 @test "project cache processing stops after a Python size timeout" {

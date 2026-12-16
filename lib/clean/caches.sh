@@ -1062,6 +1062,46 @@ flush_python_group_if_needed() {
     clean_python_bytecode_cache_group "$group_root" "${group_dirs[@]}"
 }
 
+# Flutter and Next.js caches print one row per repository, so a checkout with a
+# hundred packages reads as one line (#2506). Queue the paths under a row key,
+# "<label> · <name><TAB><owner>": the nearest repository, or the package folder
+# outside one. A repository that holds HOME (dotfiles) owns no project row. Both
+# arrays belong to the caller, _process_project_cache_matches_indexed.
+_project_cache_queue_row() {
+    local label="$1" package_dir="$2"
+    shift 2
+    local owner="$package_dir" path
+    if mole_find_git_repo_root "$package_dir" && [[ "${HOME%/}/" != "$MOLE_GIT_REPO_ROOT"/* ]]; then
+        owner="$MOLE_GIT_REPO_ROOT"
+    fi
+    for path in "$@"; do
+        queued_row_keys+=("$label · ${owner##*/}"$'\t'"$owner")
+        queued_row_paths+=("$path")
+    done
+}
+
+# Clean each queued row in one call. Siblings sort between a repository and its
+# packages (shop, shop-admin, shop/app), so a row is picked out of the whole
+# queue, not cut from a run of neighbors. Every path is still checked again
+# right before it is removed, and a refused one does not stop its row.
+_project_cache_clean_queued_rows() {
+    local row_key index
+    while [[ ${#queued_row_keys[@]} -gt 0 ]]; do
+        local -a row_paths=()
+        # Unset entries leave gaps, so the first one left is not always 0.
+        for index in "${!queued_row_keys[@]}"; do
+            row_key="${queued_row_keys[$index]}"
+            break
+        done
+        for index in "${!queued_row_keys[@]}"; do
+            [[ "${queued_row_keys[$index]}" == "$row_key" ]] || continue
+            row_paths+=("${queued_row_paths[$index]}")
+            unset 'queued_row_keys[index]' 'queued_row_paths[index]'
+        done
+        clean_project_cache_target "${row_paths[@]}" "${row_key%%$'\t'*}" || return $?
+    done
+}
+
 process_project_cache_matches() {
     local matches_file="$1"
     [[ -f "$matches_file" ]] || return 0
@@ -1097,6 +1137,7 @@ _process_project_cache_matches_indexed() {
 
     local current_python_root=""
     local -a current_python_dirs=()
+    local -a queued_row_keys=() queued_row_paths=()
     local record_root=""
     local cache_dir=""
     while IFS=$'\t' read -r record_root cache_dir; do
@@ -1113,7 +1154,7 @@ _process_project_cache_matches_indexed() {
                     next_children+=("$next_child")
                 done < "$next_children_file"
                 if [[ ${#next_children[@]} -gt 0 ]]; then
-                    clean_project_cache_target "${next_children[@]}" "Next.js build cache" || return $?
+                    _project_cache_queue_row "Next.js build cache" "${cache_dir%/*}" "${next_children[@]}"
                 fi
                 ;;
             "__pycache__")
@@ -1138,14 +1179,14 @@ _process_project_cache_matches_indexed() {
                     project_cache_has_tracked_files "$cache_dir" || tracked_rc=$?
                     [[ $tracked_rc -le 128 ]] || return "$tracked_rc"
                     [[ $tracked_rc -ne 0 ]] || continue
-                    clean_project_cache_target "$cache_dir" "Flutter build cache (.dart_tool)" || return $?
-                    local build_dir="$(dirname "$cache_dir")/build"
+                    _project_cache_queue_row "Flutter build cache" "${cache_dir%/*}" "$cache_dir"
+                    local build_dir="${cache_dir%/*}/build"
                     if [[ -d "$build_dir" ]]; then
                         local nested_rc=0
                         _project_cache_holds_nested_repo "$build_dir" || nested_rc=$?
                         [[ $nested_rc -gt 128 ]] && return "$nested_rc"
                         if [[ $nested_rc -eq 1 ]]; then
-                            clean_project_cache_target "$build_dir" "Flutter build cache (build/)" || return $?
+                            _project_cache_queue_row "Flutter build cache" "${cache_dir%/*}" "$build_dir"
                         fi
                     fi
                 fi
@@ -1153,7 +1194,8 @@ _process_project_cache_matches_indexed() {
         esac
     done < <(LC_ALL=C sort -u "$matches_file" 2> /dev/null)
 
-    flush_python_group_if_needed "$current_python_root" current_python_dirs
+    flush_python_group_if_needed "$current_python_root" current_python_dirs || return $?
+    _project_cache_clean_queued_rows
 }
 
 clean_python_bytecode_cache_group() {
