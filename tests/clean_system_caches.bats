@@ -1776,6 +1776,26 @@ EOF
     [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
 }
 
+@test "clean_project_caches ignores a dotfiles repository when HOME ends with a slash" {
+    local fixture_home
+    fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/slash-home"
+    mkdir -p "$fixture_home/.config/mole" "$fixture_home/Code/notes/.dart_tool" "$fixture_home/Code/weather/.dart_tool"
+    touch "$fixture_home/Code/notes/pubspec.yaml" "$fixture_home/Code/weather/pubspec.yaml"
+    git init -q "$fixture_home"
+
+    run env HOME="$fixture_home/" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+safe_clean() { :; }
+safe_clean_guarded() { printf 'ROW=%s\n' "${*: -1}"; }
+clean_project_caches
+EOF
+    [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
+    [[ "$output" == *"ROW=Flutter build cache · notes"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"ROW=Flutter build cache · weather"* ]] || { echo "$output"; return 1; }
+}
+
 @test "clean_project_caches keeps a refused package and still cleans the rest of its repository" {
     local fixture_home
     fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/row-refusals"
