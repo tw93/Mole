@@ -1782,3 +1782,35 @@ yay build cache"
     [ -f "$HOME/.local/share/Trash/files/a.bin" ]
     [ -f "$HOME/.local/share/Trash/files/b.bin" ]
 }
+
+@test "config IO: a hidden whitelist is not an absent whitelist" {
+    mkdir -p "$HOME/.config/mole"
+    echo Trash > "$HOME/.config/mole/whitelist"
+    chmod 000 "$HOME/.config"
+    mole_run clean 'mole_whitelist_load && echo loaded || echo refused'
+    chmod 700 "$HOME/.config"
+    [ "$output" = refused ]
+    mole_run clean 'mole_whitelist_load; mole_whitelisted Trash'
+    [ "$status" -eq 0 ]
+}
+
+@test "config IO: a failed whitelist read discards even valid lines" {
+    mkdir -p "$HOME/.config/mole"
+    printf 'Trash\nThumbnails' > "$HOME/.config/mole/whitelist"
+    mole_run clean '
+        cat() { echo Trash; return 1; }
+        rc=0
+        mole_whitelist_load || rc=$?
+        echo "$rc:${#MOLE_WHITELIST[@]}"
+    '
+    [ "$output" = "1:0" ]
+    mole_run clean 'mole_whitelist_load; mole_whitelisted Thumbnails'
+    [ "$status" -eq 0 ]
+}
+
+@test "config IO: saving cannot move a whitelist into a replacement directory" {
+    mkdir -p "$HOME/.config/mole/whitelist"
+    mole_run clean 'mole_whitelist_save Trash'
+    [ "$status" -ne 0 ]
+    [ -z "$(find "$HOME/.config/mole" -name '.whitelist.*')" ]
+}

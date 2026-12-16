@@ -212,8 +212,9 @@ mole_purge_load_roots() {
     local -a roots=() kept=()
     MOLE_PURGE_ROOTS=()
     MOLE_PURGE_ROOTS_FROM_CONFIG=false
-    if [[ -f "$MOLE_PURGE_CONFIG_FILE" ]]; then
-        [[ -r "$MOLE_PURGE_CONFIG_FILE" ]] || return 2
+    local contents
+    contents=$(mole_read_optional_config "$MOLE_PURGE_CONFIG_FILE") || return 2
+    if [[ -n "$contents" ]]; then
         while IFS= read -r line || [[ -n "$line" ]]; do
             line="${line#"${line%%[![:space:]]*}"}"
             line="${line%"${line##*[![:space:]]}"}"
@@ -223,7 +224,7 @@ mole_purge_load_roots() {
             [[ "$line" == "~/"* ]] && line="$HOME/${line#"~/"}"
             [[ "$line" == /* ]] || continue
             roots+=("$line")
-        done < "$MOLE_PURGE_CONFIG_FILE"
+        done <<< "$contents"
         [[ ${#roots[@]} -gt 0 ]] && MOLE_PURGE_ROOTS_FROM_CONFIG=true
     fi
     if [[ "$MOLE_PURGE_ROOTS_FROM_CONFIG" == false ]]; then
