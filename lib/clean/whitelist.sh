@@ -41,6 +41,15 @@ mole_whitelist_load() {
     return 0
 }
 
+# A glob that matches a directory protects its descendants just like a
+# literal path. Require a slash before the suffix so data never covers
+# database. Keep literal comparisons for names containing glob characters.
+mole_whitelist_matches_path() {
+    local path="$1" pattern="$2"
+    # shellcheck disable=SC2053  # Both unquoted expansions are intentional globs.
+    [[ "$path" == "$pattern" || "$path" == "$pattern/"* || "$path" == $pattern || "$path" == $pattern/* ]]
+}
+
 # 0 when the rule (label, folder) is whitelisted.
 mole_whitelisted() {
     local label="$1" root="${2:-}" entry pattern
@@ -53,10 +62,7 @@ mole_whitelisted() {
     done
     [[ -n "$root" ]] || return 1
     for pattern in ${MOLE_WHITELIST_PATTERNS[@]+"${MOLE_WHITELIST_PATTERNS[@]}"}; do
-        # shellcheck disable=SC2053  # The pattern is a glob on purpose.
-        if [[ "$root" == "$pattern" || "$root" == "$pattern/"* || "$root" == $pattern ]]; then
-            return 0
-        fi
+        mole_whitelist_matches_path "$root" "$pattern" && return 0
     done
     return 1
 }
@@ -72,10 +78,7 @@ mole_whitelist_keeps_child() {
     slashes="${child//[!\/]/}"
     cn=${#slashes}
     for pattern in "${MOLE_WHITELIST_PATTERNS[@]}"; do
-        # shellcheck disable=SC2053  # The pattern is a glob on purpose.
-        if [[ "$child" == "$pattern" || "$child" == "$pattern/"* || "$child" == $pattern ]]; then
-            return 0
-        fi
+        mole_whitelist_matches_path "$child" "$pattern" && return 0
         [[ "$pattern" == "$child/"* ]] && return 0
         slashes="${pattern//[!\/]/}"
         pn=${#slashes}
