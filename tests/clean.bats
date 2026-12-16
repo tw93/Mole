@@ -868,6 +868,36 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     [ ! -e "$v/1.0.0" ]
 }
 
+@test "version path records keep active and running names with newlines" {
+    local v="$HOME/versions"
+    mkdir -p "$v"
+    touch "$v/1" "$v/2" "$v/3" "$v/1"$'\n' "$v/2"$'\nrun'
+    touch -d tomorrow "$v/3"
+    ln -s "$v/1"$'\n' "$HOME/current"
+    fake_proc "$HOME/proc" 123 "$(id -u)" agent "$v/2"$'\nrun'
+    mole_run clean '
+        _MOLE_PROC_ROOT="$HOME/proc"
+        mole_select_old_versions "$HOME/versions" "$HOME/current" | tr "\0" "\n"
+    '
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "version path records skip ambiguous entries without losing ordinary candidates" {
+    local v="$HOME/versions"
+    mkdir -p "$v"
+    touch "$v/1" "$v/4" "$v/3" "$v/2"$'\nrun'
+    touch -d tomorrow "$v/3"
+    ln -s "$v/1" "$HOME/current"
+    fake_proc "$HOME/proc" 123 "$(id -u)" agent "$v/2"$'\nrun'
+    mole_run clean '
+        _MOLE_PROC_ROOT="$HOME/proc"
+        mole_select_old_versions "$HOME/versions" "$HOME/current" | tr "\0" "\n"
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = "$HOME/versions/4" ]
+}
+
 @test "old agent versions: unreadable /proc selects nothing, a non-dumpable runner keeps its version" {
     v="$HOME/.local/share/claude/versions"
     mkdir -p "$v" "$HOME/.local/bin"
