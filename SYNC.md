@@ -2,6 +2,14 @@
 
 This is the synchronization entry point for **Mole CLI (Windows)**, branch `windows` of `tw93/Mole`. Workflow and the four canonical product names are in [AGENTS.md](AGENTS.md#product-synchronization). Source review baseline: `ab9e2b7e`, 2026-10-15, Asia/Singapore. The initial source/record review did not establish runtime acceptance or release delivery; dated receipts below keep those layers separate. Record reconciliation on 2026-10-25 froze `windows` at `9c408d72` and `main` at `2fb59782`, both matching their remote refs after that initial fetch. Release candidate source heads are `main` at `8eb31131` and `windows` at `b04cb5ac`; dated earlier receipts below keep their original scope.
 
+## 2026-12-16: SquirrelTemp week-old staging cleanup (`#2492`)
+
+Source: Mole CLI (Windows) PR `#2492` (`e7c4b60d`, maintainer approved 2026-12-16), landed on `windows` (2026-12-16 SGT).
+
+| Change | Destinations | Evidence and next check |
+| --- | --- | --- |
+| Clean week-old `%LOCALAPPDATA%\SquirrelTemp` staging entries via `Clear-SquirrelTemp` in `lib/clean/user.ps1` while keeping the root, reparse points, and recently touched trees, skipping while `Update`/`Squirrel` processes run or `%TEMP%\.squirrel-lock-*` handles are held and rechecking at the removal boundary (`#2492`) | Implemented (Mole CLI (Windows), `e7c4b60d`); Implemented already (Mole for Windows: `src/Mole.Core/Clean/CleanCatalog.cs:102` already cleans `SquirrelTemp` with `MinAgeDays: 7`); Not applicable (Mole CLI (macOS), Mole Mac: Windows Squirrel installer staging only) | `tests/AppCacheSafety.Tests.ps1` (`Squirrel installer temp`), 5/5 PR CI + post-merge `windows` `Check` (`49731407074`) and `Validation` (`49731407158`) green; verified `CleanCatalog.cs:102` |
+
 ## 2026-12-16: DirectoryInfo tree/error-report perf, -- across commands, and NTFS hardlink regression (#2497, #2498, #2499)
 
 Source: Mole CLI (Windows) PR `#2497` (`ae93910d`), PR `#2498` (`aa1e0eeb`), and PR `#2499` (`bacaf402`), landed on `windows` (2026-12-16 SGT).
