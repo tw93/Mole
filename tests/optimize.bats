@@ -660,12 +660,17 @@ done'
         : > "$BROWSER_CALLS"
         mole_run optimize "DRY_RUN=$dry; task_browser_dbs"
         [ "$status" -eq 0 ]
-        {
-            printf 'file:%s?mode=ro&immutable=1\0' "$ch/History"
-            if [[ "$dry" == false ]]; then printf '%s\0' "$ch/History"; fi
-            printf 'file:%s?mode=ro&immutable=1\0' "$db"
-            if [[ "$dry" == false ]]; then printf '%s\0' "$db"; fi
-        } > "$TEST_ROOT/expected"
-        cmp "$TEST_ROOT/expected" "$BROWSER_CALLS"
+        local -a calls=()
+        mapfile -d "" -t calls < "$BROWSER_CALLS"
+        [ "${calls[0]}" = "file:$ch/History?mode=ro&immutable=1" ]
+        if [[ "$dry" == true ]]; then
+            [ "${#calls[@]}" -eq 2 ]
+            [ "${calls[1]}" = "file:$db?mode=ro&immutable=1" ]
+        else
+            [ "${#calls[@]}" -eq 4 ]
+            [ "${calls[1]}" = "$ch/History" ]
+            [ "${calls[2]}" = "file:$db?mode=ro&immutable=1" ]
+            [ "${calls[3]}" = "$db" ]
+        fi
     done
 }
