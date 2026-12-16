@@ -1064,3 +1064,26 @@ $TEST_ROOT/usr/bin/tool" ]
     [[ "$output" == *"noname|noname|0|user|"* ]]
     [[ "$output" == *"tabbed|Web Tool|4|user|"* ]]
 }
+
+@test "desktop Exec parsing never promotes ambiguous env operands to AppImages" {
+    local dir="$HOME/.local/share/applications" app="$HOME/My Tool.AppImage"
+    mkdir -p "$dir"
+    touch "$app"
+    printf '[Desktop Entry]\nExec="%s\n' "$app" > "$dir/unclosed.desktop"
+    printf '[Desktop Entry]\nExec=env -S "%s"\n' "$app" > "$dir/split.desktop"
+    printf '[Desktop Entry]\nExec=env --argv0 "%s" sh\n' "$app" > "$dir/argv.desktop"
+    printf '[Desktop Entry]\nExec=env -u OLD -- "%s" %%U\n' "$app" > "$dir/valid.desktop"
+    mole_run uninstall '
+        for f in "$HOME/.local/share/applications/"*.desktop; do
+            echo "${f##*/}=$(mole_desktop_exec_path "$f")"
+        done
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = "argv.desktop=sh
+split.desktop=
+unclosed.desktop=
+valid.desktop=$app" ]
+    mole_run uninstall '_inventory_appimages | cut -f2'
+    [ "$status" -eq 0 ]
+    [ "$output" = valid ]
+}
