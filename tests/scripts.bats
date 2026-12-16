@@ -1053,3 +1053,111 @@ PYTHON
     run grep -F 'python3 scripts/audit_incidents.py' "$PROJECT_ROOT/.github/workflows/test.yml"
     [ "$status" -eq 0 ]
 }
+
+# Exercise the CI script without reading the host's installed applications.
+setup_bundle_audit() {
+    local root="$HOME/audit"
+    mkdir -p "$root/scripts" "$root/lib/core" "$root/system/Known.app/Contents" "$root/apps"
+    printf 'org.example.known\n' > "$root/system/Known.app/Contents/Info.plist"
+    cat > "$root/lib/core/common.sh" <<'EOF'
+SYSTEM_CRITICAL_BUNDLES=(org.example.known)
+DATA_PROTECTED_BUNDLES=(org.example.data)
+bundle_matches_pattern() { [[ "$1" == "$2" ]]; }
+plutil() { cat "$4"; }
+find() {
+    /usr/bin/find "$@" || return 1
+    [[ "$1" != system || "${FAIL_ENUMERATION:-0}" != 1 ]]
+}
+EOF
+    sed -e 's|/System/Applications|system|g' -e 's|/Applications|apps|g' \
+        "$PROJECT_ROOT/scripts/audit_bundle_drift.sh" > "$root/scripts/audit.sh"
+}
+
+@test "bundle drift audit distinguishes full coverage from a new system app" {
+    setup_bundle_audit
+    run /bin/bash "$HOME/audit/scripts/audit.sh"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"all system apps covered"* ]] || return 1
+
+    mkdir -p "$HOME/audit/system/New.app/Contents"
+    printf 'org.example.new\n' > "$HOME/audit/system/New.app/Contents/Info.plist"
+    run /bin/bash "$HOME/audit/scripts/audit.sh"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"org.example.new"* ]] || return 1
+}
+
+@test "bundle drift audit rejects incomplete system enumeration even after valid output" {
+    setup_bundle_audit
+    run env FAIL_ENUMERATION=1 /bin/bash "$HOME/audit/scripts/audit.sh"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"incomplete"* ]] || return 1
+    [[ "$output" != *"all system apps covered"* ]] || return 1
+}
+
+@test "bundle drift audit retains known drift when another system app has no readable identifier" {
+    setup_bundle_audit
+    mkdir -p "$HOME/audit/system/New.app/Contents" "$HOME/audit/system/Unknown.app/Contents"
+    printf 'org.example.new\n' > "$HOME/audit/system/New.app/Contents/Info.plist"
+    : > "$HOME/audit/system/Unknown.app/Contents/Info.plist"
+    run /bin/bash "$HOME/audit/scripts/audit.sh"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"incomplete"* ]] || return 1
+    [[ "$output" == *"org.example.new"* ]] || return 1
+}
+
+@test "bundle drift audit rejects a missing system plist but tolerates an optional app" {
+    setup_bundle_audit
+    mkdir -p "$HOME/audit/apps/Optional.app"
+    run /bin/bash "$HOME/audit/scripts/audit.sh"
+    [ "$status" -eq 0 ]
+    mkdir -p "$HOME/audit/system/Unknown.app"
+    run /bin/bash "$HOME/audit/scripts/audit.sh"
+    [ "$status" -eq 1 ]
+    [[ "$output" != *"all system apps covered"* ]] || return 1
+}
+
+@test "bundle audit workflow reports incomplete scans separately from confirmed drift" {
+    local workflow="$PROJECT_ROOT/.github/workflows/bundle_audit.yml"
+    local root="$HOME/workflow"
+    mkdir -p "$root/scripts" "$root/bin"
+    cd "$root"
+    awk '/^        run: \|/ {block++; active=1; next} /^      - name:/ {active=0} active && /^          / {sub(/^          /, ""); print > ("step" block)}' "$workflow"
+    grep -Fq "AUDIT_STATUS: \${{ steps.drift.outputs.status }}" "$workflow"
+    grep -Fq "steps.drift.outcome != 'success'" "$workflow"
+    sed -i.bak 's|/tmp/audit.txt|audit.txt|g' step1 step2
+    cat > scripts/audit_bundle_drift.sh <<'AUDIT'
+#!/bin/bash
+echo "report $RESULT"
+exit "$RESULT"
+AUDIT
+    printf '%s\n' '#!/bin/bash' 'echo 15.0' > bin/sw_vers
+    cat > bin/gh <<'MOCK'
+#!/bin/bash
+echo "$*" >> calls
+if [[ "$2" == list ]]; then echo "$EXISTING_NUMBER"; fi
+MOCK
+    chmod +x scripts/audit_bundle_drift.sh bin/*
+    export PATH="$root/bin:$PATH" GITHUB_OUTPUT="$root/outputs"
+    local result title
+    for result in 0 1 2; do
+        : > outputs
+        : > calls
+        run env RESULT="$result" bash -e step1
+        [ "$status" -eq "$result" ]
+        if [[ "$result" == 0 ]]; then
+            [ ! -s outputs ]
+            continue
+        fi
+        [ "$(cat outputs)" = "status=$result" ]
+        title="Bundle audit incomplete on macOS 15.0"
+        if [[ "$result" == 2 ]]; then title="Bundle drift on macOS 15.0"; fi
+        export AUDIT_STATUS="$result"
+        EXISTING_NUMBER="" bash -e step2
+        grep -Fq -- "--search $title in:title" calls
+        grep -Fq "issue create --title $title --label bundle-drift --body report $result" calls
+        : > calls
+        EXISTING_NUMBER=42 bash -e step2
+        grep -Fxq "issue comment 42 --body report $result" calls
+        ! grep -q "issue create" calls || return 1
+    done
+}
