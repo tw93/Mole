@@ -688,6 +688,38 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     [ -z "$(grep -E '\$\([^(]|`' <<< "$body")" ]
 }
 
+@test "config IO: a hidden whitelist is not an absent whitelist" {
+    mkdir -p "$HOME/.config/mole"
+    echo Trash > "$HOME/.config/mole/whitelist"
+    chmod 000 "$HOME/.config"
+    mole_run clean 'mole_whitelist_load && echo loaded || echo refused'
+    chmod 700 "$HOME/.config"
+    [ "$output" = refused ]
+    mole_run clean 'mole_whitelist_load; mole_whitelisted Trash'
+    [ "$status" -eq 0 ]
+}
+
+@test "config IO: a failed whitelist read discards even valid lines" {
+    mkdir -p "$HOME/.config/mole"
+    printf 'Trash\nThumbnails' > "$HOME/.config/mole/whitelist"
+    mole_run clean '
+        cat() { echo Trash; return 1; }
+        rc=0
+        mole_whitelist_load || rc=$?
+        echo "$rc:${#MOLE_WHITELIST[@]}"
+    '
+    [ "$output" = "1:0" ]
+    mole_run clean 'mole_whitelist_load; mole_whitelisted Thumbnails'
+    [ "$status" -eq 0 ]
+}
+
+@test "config IO: saving cannot move a whitelist into a replacement directory" {
+    mkdir -p "$HOME/.config/mole/whitelist"
+    mole_run clean 'mole_whitelist_save Trash'
+    [ "$status" -ne 0 ]
+    [ -z "$(find "$HOME/.config/mole" -name '.whitelist.*')" ]
+}
+
 @test "an unreadable whitelist stops clean before anything is removed" {
     make_cache "$HOME/.cache/thumbnails"
     mkdir -p "$HOME/.config/mole/whitelist"
@@ -802,6 +834,50 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     mole_run clean '_MOLE_PROC_ROOT="'"$TEST_ROOT"'/proc"; mole_select_old_versions "$HOME/.local/share/claude/versions" "$HOME/.local/bin/claude" | tr "\0" "\n"'
     [ "$status" -eq 0 ]
     [ "$output" = "$v/1.0.0" ]
+}
+
+@test "Node cache owners remain visible after a process title change" {
+    export PROC="$TEST_ROOT/proc"
+    fake_command pgrep 'exit 1'
+    fake_proc "$PROC" 101 "$UID" "PM2 daemon" /usr/bin/node "PM2 daemon"
+    make_cache "$HOME/.npm/_cacache"
+    mole_run clean '
+        _MOLE_PROC_ROOT=$PROC
+        row=$(mole_developer_rules | grep "|npm cache|") || exit 3
+        clean_rule "npm cache" "$HOME/.npm/_cacache" "${row##*|}"'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"is running"* ]]
+    [ -f "$HOME/.npm/_cacache/entry/blob" ]
+    mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state yarn'
+    [ "$status" -eq 1 ]
+}
+
+@test "Node owner fallback checks the real uid, exact basename and visibility" {
+    export PROC="$TEST_ROOT/proc"
+    fake_command pgrep 'exit 1'
+    fake_proc "$PROC" 101 "$((UID + 1))" "server" /bin/node
+    fake_proc "$PROC" 102 "$UID" "server" /bin/mynode
+    mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state node'
+    [ "$status" -eq 1 ]
+    fake_proc "$PROC" 103 "$UID" "server" -
+    mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state node'
+    [ "$status" -eq 2 ]
+}
+
+@test "Node preview reuses its probe but real cleanup probes again" {
+    export PROC="$TEST_ROOT/proc"
+    fake_command pgrep 'exit 1'
+    fake_proc "$PROC" 101 "$UID" "server" /bin/server
+    mole_run clean '
+        _MOLE_PROC_ROOT=$PROC
+        DRY_RUN=true
+        rule_owner_state node || echo "before=$?"
+        ln -sfn /bin/node "$PROC/101/exe"
+        rule_owner_state npm,node || echo "preview=$?"
+        DRY_RUN=false
+        rule_owner_state npm,node'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'before=1\npreview=1' ]
 }
 
 @test "folder-style agent versions: a hidden node or cursor-agent process keeps every version" {
@@ -1269,6 +1345,26 @@ fake_snap_proc() {
     rm -rf "$proc/1"
     mole_run core '_MOLE_PROC_ROOT="'"$proc"'"; rc=0; mole_apt_busy || rc=$?; echo "rc=$rc"'
     [[ "$output" == *"rc=2"* ]]
+}
+
+@test "pip cache distinguishes Python services from package installers" {
+    export PROC="$TEST_ROOT/proc"
+    fake_command pgrep 'case "${!#}" in python*) echo 101 ;; *) exit 1 ;; esac'
+    fake_proc "$PROC" 101 "$UID" python3 /usr/bin/python3 python3 server.py
+    local probe='_MOLE_PROC_ROOT=$PROC
+        row=$(mole_developer_rules | grep "|pip cache|") || exit 3
+        rule_owner_state "${row##*|}"'
+    mole_run clean "$probe"
+    [ "$status" -eq 1 ]
+    printf '%s\0' /env/bin/python3 -I -m pip install example > "$PROC/101/cmdline"
+    mole_run clean "$probe"
+    [ "$status" -eq 0 ]
+    printf '%s\0' python3 /env/bin/pip3.12 install example > "$PROC/101/cmdline"
+    mole_run clean "$probe"
+    [ "$status" -eq 0 ]
+    : > "$PROC/101/cmdline"
+    mole_run clean "$probe"
+    [ "$status" -eq 2 ]
 }
 
 @test "mo clean refuses a shell that may not write, and removes nothing" {
@@ -1783,34 +1879,24 @@ yay build cache"
     [ -f "$HOME/.local/share/Trash/files/b.bin" ]
 }
 
-@test "config IO: a hidden whitelist is not an absent whitelist" {
-    mkdir -p "$HOME/.config/mole"
-    echo Trash > "$HOME/.config/mole/whitelist"
-    chmod 000 "$HOME/.config"
-    mole_run clean 'mole_whitelist_load && echo loaded || echo refused'
-    chmod 700 "$HOME/.config"
-    [ "$output" = refused ]
-    mole_run clean 'mole_whitelist_load; mole_whitelisted Trash'
-    [ "$status" -eq 0 ]
-}
-
-@test "config IO: a failed whitelist read discards even valid lines" {
-    mkdir -p "$HOME/.config/mole"
-    printf 'Trash\nThumbnails' > "$HOME/.config/mole/whitelist"
-    mole_run clean '
-        cat() { echo Trash; return 1; }
-        rc=0
-        mole_whitelist_load || rc=$?
-        echo "$rc:${#MOLE_WHITELIST[@]}"
-    '
-    [ "$output" = "1:0" ]
-    mole_run clean 'mole_whitelist_load; mole_whitelisted Thumbnails'
-    [ "$status" -eq 0 ]
-}
-
-@test "config IO: saving cannot move a whitelist into a replacement directory" {
-    mkdir -p "$HOME/.config/mole/whitelist"
-    mole_run clean 'mole_whitelist_save Trash'
-    [ "$status" -ne 0 ]
-    [ -z "$(find "$HOME/.config/mole" -name '.whitelist.*')" ]
+@test "Bun install cache waits for bun.exe but not bunXexe" {
+    make_cache "$HOME/.bun/install/cache"
+    for name in bun.exe bunXexe; do
+        copy_sleep "$TEST_ROOT/$name"
+        "$TEST_ROOT/$name" 30 &
+        OWNER_PID=$!
+        sleep 0.1
+        mole_run clean '
+            row=$(mole_developer_rules | grep "|Bun install cache|") || exit 1
+            clean_rule "Bun install cache" "$HOME/.bun/install/cache" "${row##*|}"'
+        [ "$status" -eq 0 ]
+        if [[ "$name" == bun.exe ]]; then
+            [ -f "$HOME/.bun/install/cache/entry/blob" ]
+        else
+            [ ! -e "$HOME/.bun/install/cache/entry" ]
+        fi
+        kill "$OWNER_PID"
+        wait "$OWNER_PID" 2>/dev/null || true
+        OWNER_PID=""
+    done
 }
