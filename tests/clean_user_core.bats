@@ -6294,3 +6294,105 @@ EOF
     [[ "$output" == *"$order_home/Library/Application Support/JetBrains/PyCharm2024.3"* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"$order_home/Library/Application Support/JetBrains/PyCharm2025.2"* ]] || { echo "$output"; return 1; }
 }
+
+@test "clean_user_essentials batches shallow socket scan across user cache directories" {
+    local batch_home="$HOME/batch-socket-home"
+    rm -rf "$batch_home"
+    mkdir -p "$batch_home/Library/Caches/app-one" \
+        "$batch_home/Library/Caches/app-two" \
+        "$batch_home/Library/Caches/daemon-d1" \
+        "$batch_home/Library/Caches/daemon-d2/sub" \
+        "$batch_home/Library/Logs" \
+        "$batch_home/deno-target" \
+        "$batch_home/.Trash"
+    ln -s "$batch_home/deno-target" "$batch_home/Library/Caches/deno-alias"
+    (cd "$batch_home/Library/Caches/daemon-d1" && python3 -c 'import socket; s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind("daemon.sock"); s.close()')
+    (cd "$batch_home/Library/Caches/daemon-d2/sub" && python3 -c 'import socket; s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind("daemon.sock"); s.close()')
+
+    local trace="$batch_home/socket-find.trace"
+    : > "$trace"
+
+    run env HOME="$batch_home" DENO_DIR="$batch_home/deno-target" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+DRY_RUN=true
+_clean_user_log_directory() { return 0; }
+clean_trash() { return 0; }
+_clean_recent_items() { return 0; }
+_clean_mail_downloads() { return 0; }
+safe_clean_guarded() {
+    local guard="$1"
+    shift
+    local label="${!#}"
+    local item=""
+    for ((i = 1; i < $#; i++)); do
+        item="${!i}"
+        if "$guard" "$item"; then
+            printf 'ALLOWED:%s:%s\n' "$label" "${item##*/}"
+        fi
+    done
+}
+_orig_run_with_timeout() { shift; "$@"; }
+run_with_timeout() {
+    if [[ "$*" == *"-maxdepth 2 -type s"* ]]; then
+        printf 'SOCK_FIND:%s\n' "$*" >> "$TRACE"
+    fi
+    _orig_run_with_timeout "$@"
+}
+clean_user_essentials
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local find_calls
+    find_calls=$(wc -l < "$trace" | tr -d ' ')
+    [ "$find_calls" -eq 1 ] || { cat "$trace"; echo "expected 1 batched socket find, got $find_calls"; return 1; }
+    [[ "$output" == *"ALLOWED:User app cache:app-one"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"ALLOWED:User app cache:app-two"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"daemon-d1"* && "$output" != *"daemon-d2"* && "$output" != *"deno-alias"* ]] || { echo "$output"; return 1; }
+
+    # 2. Timeout falls back to per-directory _user_cache_holds_socket; signal cancels.
+    local fallback_trace="$batch_home/fallback.trace"
+    : > "$fallback_trace"
+    run env HOME="$batch_home" DENO_DIR="$batch_home/deno-target" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$fallback_trace" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+DRY_RUN=true
+_clean_user_log_directory() { return 0; }
+clean_trash() { return 0; }
+_clean_recent_items() { return 0; }
+_clean_mail_downloads() { return 0; }
+safe_clean_guarded() {
+    local guard="$1"
+    shift
+    local item=""
+    for ((i = 1; i < $#; i++)); do
+        item="${!i}"
+        "$guard" "$item" || true
+    done
+}
+run_with_timeout() { return 124; }
+_user_cache_holds_socket() {
+    printf 'FALLBACK:%s\n' "${1##*/}" >> "$TRACE"
+    return 1
+}
+clean_user_essentials
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep -qx 'FALLBACK:app-one' "$fallback_trace" || { cat "$fallback_trace"; return 1; }
+    grep -qx 'FALLBACK:app-two' "$fallback_trace" || { cat "$fallback_trace"; return 1; }
+
+    run env HOME="$batch_home" DENO_DIR="$batch_home/deno-target" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+DRY_RUN=true
+run_with_timeout() { return 130; }
+rc=0
+clean_user_essentials || rc=$?
+printf 'SIGNAL_RC=%s\n' "$rc"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"SIGNAL_RC=130"* ]] || { echo "$output"; return 1; }
+    rm -rf "$batch_home"
+}
