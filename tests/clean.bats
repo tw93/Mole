@@ -27,6 +27,19 @@ make_cache() {
     [ ! -e "$HOME/.cache/moletool/entry" ]
 }
 
+@test "owner notes name the matched process and reset between rules" {
+    make_cache "$HOME/.cache/first"
+    make_cache "$HOME/.cache/second"
+    fake_command pgrep 'case "${!#}" in pip3|yarn) exit 0 ;; *) exit 1 ;; esac'
+    mole_run clean '
+        DRY_RUN=true
+        clean_rule "pip cache" "$HOME/.cache/first" "pip,pip3"
+        clean_rule "Yarn cache" "$HOME/.cache/second" "yarn,node"'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"pip cache · skipped while pip3 is running"* ]]
+    [[ "$output" == *"Yarn cache · skipped while yarn is running"* ]]
+}
+
 @test "a rule is skipped when the owner probe cannot run" {
     make_cache "$HOME/.cache/moletool"
     fake_command pgrep 'exit 3'
@@ -90,6 +103,29 @@ make_cache() {
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" =~ ^[0-9]+$ ]] || return 1
     [ "$output" -lt "$((first_kb + second_kb))" ]
+}
+
+@test "partial cache and Trash listings never feed preview or removal" {
+    local trash="$HOME/.local/share/Trash"
+    make_cache "$trash/files"
+    make_cache "$HOME/.cache/sample"
+    fake_command find '
+        case "$1" in
+            "$HOME/.cache/sample"|"$HOME/.local/share/Trash/files")
+                printf "%s\0" "$1/entry"
+                exit 1 ;;
+        esac
+        exec /usr/bin/find "$@"'
+    for dry in true false; do
+        mole_run clean 'DRY_RUN='"$dry"'
+            clean_rule Sample "$HOME/.cache/sample" ""
+            clean_trash
+            echo "items=$TOTAL_ITEMS"'
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"items=0"* ]]
+        [ -f "$HOME/.cache/sample/entry/blob" ]
+        [ -f "$trash/files/entry/blob" ]
+    done
 }
 
 @test "failed batch sizing falls back to per-path sizing and logs the failure" {
@@ -363,6 +399,20 @@ start_owner() {
     [ -f "$HOME/.cache/deno/dl/entry/blob" ]
 }
 
+@test "uv skips the whole prune for a whitelisted path inside its reported cache" {
+    make_cache "$HOME/custom/uv"
+    fake_command uv 'case "$1 $2" in "cache dir") echo "$HOME/custom/uv" ;; "cache prune") touch "$HOME/pruned" ;; esac'
+    fake_command pgrep 'exit 1'
+    mkdir -p "$HOME/.config/mole"
+    echo "$HOME/custom/uv/entry/*" > "$HOME/.config/mole/whitelist"
+    for dry in true false; do
+        mole_run clean 'mole_whitelist_load; DRY_RUN='"$dry"'; clean_rule "uv cache" "$HOME/.cache/uv" "uv,uvx" "tool:uv"'
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"whitelist"* ]]
+        [ ! -e "$HOME/pruned" ]
+    done
+}
+
 @test "uv: uv cache prune runs when uv exists, the folder is never rm'd, and without uv nothing happens" {
     make_cache "$HOME/.cache/uv"
     # The host's own uv would prune this fake cache.
@@ -563,7 +613,7 @@ start_owner() {
     echo '{}' > "$HOME/.config/obsidian/obsidian.json"
     start_owner electron37
     mole_run clean 'clean_user_rules'
-    [[ "$output" == *"Obsidian cache · skipped while obsidian is running"* ]]
+    [[ "$output" == *"Obsidian cache · skipped while electron is running"* ]]
     [ -f "$HOME/.config/obsidian/Cache/entry/blob" ]
     kill "$OWNER_PID"; wait "$OWNER_PID" 2> /dev/null || true
     OWNER_PID=""
@@ -679,6 +729,19 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     mole_run clean 'SYSTEM_FLATPAK_DIR="'"$TEST_ROOT"'/sysflatpak"; DRY_RUN=true; clean_system'
     [[ "$output" == *"sudo flatpak uninstall --system --unused"* ]]
     [ -z "$(grep -- flatpak "$TEST_ROOT/sudo.log" 2> /dev/null)" ]
+}
+
+@test "Docker reclaimable uses decimal units without changing Podman" {
+    mkdir -p "$HOME/.local/share/containers"
+    fake_command docker 'printf "Images\t494.5MB (50%%)\n"'
+    fake_command podman 'printf "Images\t200MB (50%%)\n"'
+    mole_run clean 'docker_daemon_present() { return 0; }; report_container_storage'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Docker reclaimable"*"494.5MB"*"docker system prune"* ]]
+    [[ "$output" == *"Podman reclaimable"*"209.7MB"*"podman system prune"* ]]
+    fake_command docker 'printf "Images\t0.3GB (10%%)\nContainers\t194500kB (20%%)\n"'
+    mole_run clean 'docker_daemon_present() { return 0; }; report_container_storage'
+    [[ "$output" == *"Docker reclaimable"*"494.5MB"* ]]
 }
 
 @test "container storage: podman is not asked before its storage exists, docker not without a socket" {
@@ -1152,6 +1215,26 @@ fake_snap_proc() {
     [ "$output" = "Package cache and journal need sudo" ]
 }
 
+@test "journal vacuum logs the action without claiming unmeasured savings" {
+    fake_command sudo '[[ "$*" == "journalctl --vacuum-time=2weeks" ]] && touch "$HOME/vacuumed"'
+    fake_command journalctl '
+        if [[ ! -e "$HOME/vacuumed" ]]; then
+            echo "Archived and active journals take up 2.0G in the file system."
+        elif [[ -n "$AFTER" ]]; then
+            echo "Archived and active journals take up $AFTER in the file system."
+        else
+            exit 1
+        fi'
+    local operation='clean_system_sudo_items false true false; echo "total=$TOTAL_KB items=$TOTAL_ITEMS"'
+    AFTER="" mole_run clean "$operation"
+    [ "$status" -eq 0 ]
+    [ "$output" = "total=0 items=0" ]
+    grep -Fq 'REMOVED /var/log/journal (journalctl --vacuum-time=2weeks)' "$HOME/.local/state/mole/operations.log"
+    rm -f "$HOME/vacuumed"
+    AFTER=1.0G mole_run clean "$operation"
+    [[ "$output" == *"total=1048576 items=1"* ]]
+}
+
 @test "apt: autoclean's own preview gives the count and size, the real run is apt-get autoclean under sudo, never apt-get clean" {
     mkdir -p "$TEST_ROOT/archives"
     fake_command pgrep 'exit 1'
@@ -1168,6 +1251,18 @@ fake_snap_proc() {
     grep -qx -- "apt-get autoclean" "$TEST_ROOT/sudo.log"
     [ -z "$(grep -E -- '(^| )clean( |$)' "$TEST_ROOT/apt.log")" ]
     grep -q "REMOVED $TEST_ROOT/archives (apt-get autoclean, 3 files)" "$HOME/.local/state/mole/operations.log"
+}
+
+@test "apt: a failed simulation cannot authorize autoclean or add partial totals" {
+    fake_command pgrep 'exit 1'
+    fake_command apt-get 'echo "Del partial 1 [300 kB]"; exit 100'
+    fake_command sudo 'echo called >> "$HOME/sudo.log"'
+    for dry in true false; do
+        mole_run clean 'DRY_RUN='"$dry"'; clean_apt_cache; echo "total=$TOTAL_KB items=$TOTAL_ITEMS"'
+        [ "$status" -eq 0 ]
+        [ "$output" = "total=0 items=0" ]
+        [ ! -e "$HOME/sudo.log" ]
+    done
 }
 
 @test "apt: the package cache waits while apt or dpkg runs, or when Mole cannot tell" {
@@ -1218,6 +1313,26 @@ fake_snap_proc() {
     rm -rf "$proc/1"
     mole_run core '_MOLE_PROC_ROOT="'"$proc"'"; rc=0; mole_apt_busy || rc=$?; echo "rc=$rc"'
     [[ "$output" == *"rc=2"* ]]
+}
+
+@test "pip cache distinguishes Python services from package installers" {
+    export PROC="$TEST_ROOT/proc"
+    fake_command pgrep 'case "${!#}" in python*) echo 101 ;; *) exit 1 ;; esac'
+    fake_proc "$PROC" 101 "$UID" python3 /usr/bin/python3 python3 server.py
+    local probe='_MOLE_PROC_ROOT=$PROC
+        row=$(mole_developer_rules | grep "|pip cache|") || exit 3
+        rule_owner_state "${row##*|}"'
+    mole_run clean "$probe"
+    [ "$status" -eq 1 ]
+    printf '%s\0' /env/bin/python3 -I -m pip install example > "$PROC/101/cmdline"
+    mole_run clean "$probe"
+    [ "$status" -eq 0 ]
+    printf '%s\0' python3 /env/bin/pip3.12 install example > "$PROC/101/cmdline"
+    mole_run clean "$probe"
+    [ "$status" -eq 0 ]
+    : > "$PROC/101/cmdline"
+    mole_run clean "$probe"
+    [ "$status" -eq 2 ]
 }
 
 @test "mo clean refuses a shell that may not write, and removes nothing" {
@@ -1685,6 +1800,31 @@ yay build cache"
     [[ "$output" == *"toroot=ok"* ]]
     [[ "$output" == *"errors=0"* ]]
     [[ "$output" == *"foreign=refused"* ]]
+}
+
+@test "Trash keeps a whitelisted entry and its restore metadata out of both passes" {
+    local trash="$HOME/.local/share/Trash"
+    mkdir -p "$trash/info" "$HOME/.config/mole"
+    for name in kept meta other; do
+        make_cache "$trash/files/$name"
+        echo 'Trash Info' > "$trash/info/$name.trashinfo"
+    done
+    printf '%s\n' "$trash/files/kept/entry/blob" "$trash/info/meta.trashinfo" > "$HOME/.config/mole/whitelist"
+    for dry in true false; do
+        mole_run clean 'mole_whitelist_load; DRY_RUN='"$dry"'; clean_trash; echo "count=$TOTAL_ITEMS"'
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"count=1"* ]]
+        for name in kept meta; do
+            [ -f "$trash/files/$name/entry/blob" ]
+            [ -f "$trash/info/$name.trashinfo" ]
+        done
+        if [[ "$dry" == true ]]; then
+            [ -f "$trash/files/other/entry/blob" ]
+        else
+            [ ! -e "$trash/files/other" ]
+            [ ! -e "$trash/info/other.trashinfo" ]
+        fi
+    done
 }
 
 @test "clean_trash short-circuits dry-run without mole_remove_cache and counts hardlinks once" {

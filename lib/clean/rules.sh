@@ -356,7 +356,7 @@ Developer tools|Parcel cache|$HOME/.parcel-cache|parcel,node
 Developer tools|TypeScript cache|$c/typescript|tsserver,node,code,code-oss,code-insiders,codium,vscodium,cursor,windsurf,zed,zed-editor,$MOLE_SYSTEM_ELECTRON,cmd:tsserver,cmd:vtsls,cmd:typescript-language-server
 Developer tools|Prisma engines cache|$c/prisma|prisma,node
 Developer tools|sccache|$c/sccache|sccache
-Developer tools|pip cache|$c/pip|pip,pip3,python,python3
+Developer tools|pip cache|$c/pip|pip,pip3,pip-python
 Developer tools|uv cache|$c/uv|uv,uvx|tool:uv
 Developer tools|Poetry cache|$c/pypoetry/cache|poetry
 Developer tools|Poetry artifacts|$c/pypoetry/artifacts|poetry
