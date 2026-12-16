@@ -339,32 +339,58 @@ _uninstall_localized_bundle_name() {
     local resources="$app_path/Contents/Resources"
     [[ -d "$resources" ]] || return 0
 
-    local dev_region=""
-    dev_region=$(plutil -extract CFBundleDevelopmentRegion raw "$app_path/Contents/Info.plist" 2> /dev/null || echo "")
-    case "$dev_region" in
-        English) dev_region="en" ;;
-        Japanese) dev_region="ja" ;;
-        French) dev_region="fr" ;;
-        German) dev_region="de" ;;
-    esac
-    local dev_base="${dev_region%%-*}"
-
-    local lang candidate lproj=""
+    local dev_base="" dev_region_loaded=false
+    local lang candidate rest second script region lproj=""
+    local -a lang_candidates=()
     while IFS= read -r lang; do
         [[ -n "$lang" ]] || continue
-        while IFS= read -r candidate; do
+        local base="${lang%%-*}"
+        rest="${lang#"$base"}"
+        rest="${rest#-}"
+        script=""
+        region=""
+        if [[ -n "$rest" ]]; then
+            second="${rest%%-*}"
+            if [[ "$second" =~ ^[A-Z][a-z]{3}$ ]]; then
+                script="$second"
+                region="${rest#"$second"}"
+                region="${region#-}"
+            else
+                region="$second"
+            fi
+        fi
+        lang_candidates=("$lang" "${lang//-/_}")
+        [[ -n "$script" ]] && lang_candidates+=("${base}-${script}" "${base}_${script}")
+        [[ -n "$region" ]] && lang_candidates+=("${base}_${region}" "${base}-${region}")
+        lang_candidates+=("$base")
+        for candidate in "${lang_candidates[@]}"; do
             if [[ -d "$resources/$candidate.lproj" ]]; then
                 lproj="$resources/$candidate.lproj"
                 break
             fi
-        done < <(_uninstall_lproj_candidates "$lang")
+        done
         [[ -n "$lproj" ]] && break
 
         # Base.lproj carries the development region, so a bundle with only
-        # Base.lproj still counts as localized for that language.
-        if [[ -n "$dev_base" && "${lang%%-*}" == "$dev_base" && -d "$resources/Base.lproj" ]]; then
-            lproj="$resources/Base.lproj"
-            break
+        # Base.lproj still counts as localized for that language. Resolve
+        # CFBundleDevelopmentRegion lazily only when Base.lproj exists.
+        if [[ -d "$resources/Base.lproj" ]]; then
+            if [[ "$dev_region_loaded" == "false" ]]; then
+                local dev_region=""
+                dev_region=$(plutil -extract CFBundleDevelopmentRegion raw "$app_path/Contents/Info.plist" 2> /dev/null || echo "")
+                case "$dev_region" in
+                    English) dev_region="en" ;;
+                    Japanese) dev_region="ja" ;;
+                    French) dev_region="fr" ;;
+                    German) dev_region="de" ;;
+                esac
+                dev_base="${dev_region%%-*}"
+                dev_region_loaded=true
+            fi
+            if [[ -n "$dev_base" && "$base" == "$dev_base" ]]; then
+                lproj="$resources/Base.lproj"
+                break
+            fi
         fi
     done <<< "$MOLE_UNINSTALL_PREFERRED_LANGS"
 
@@ -1376,8 +1402,8 @@ _scan_resolve_uncached() {
     fi
     local max_parallel
     max_parallel=$(get_optimal_parallel_jobs "io")
-    if [[ $max_parallel -lt 8 ]]; then
-        max_parallel=8 # At least 8 for good performance
+    if [[ ! "$max_parallel" =~ ^[0-9]+$ || $max_parallel -lt 1 ]]; then
+        max_parallel=1
     elif [[ $max_parallel -gt 32 ]]; then
         max_parallel=32 # Cap at 32 to avoid too many processes
     fi
