@@ -500,8 +500,26 @@ mole_purge_proc_holders() {
 # placed, or the open and mapped files could not all be listed, and then every project counts as busy.
 MOLE_PURGE_PROC_PATHS=()
 MOLE_PURGE_PROC_OK=false
+# Resolve path-like arguments against the owning process without probing
+# the filesystem or starting a helper per argument. Keep absolute arguments
+# on the existing fast path. A missing cwd cannot anchor a relative name.
+mole_purge_relative_arg() {
+    local base="$1" rest="$2" part
+    [[ "$base" == /* && "$rest" == */* && "$rest" != -* && "$rest" != *://* ]] || return 1
+    while [[ -n "$rest" ]]; do
+        part="${rest%%/*}"
+        if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+        case "$part" in
+            "" | .) ;;
+            ..) base="${base%/*}" ;;
+            *) base="${base%/}/$part" ;;
+        esac
+    done
+    printf -v "$3" '%s' "${base:-/}"
+}
+
 mole_purge_proc_snapshot() {
-    local pid dir path arg
+    local pid dir path arg cwd
     local -a pid_dirs=()
     local -A seen=()
     MOLE_PURGE_PROC_PATHS=()
@@ -521,13 +539,17 @@ mole_purge_proc_snapshot() {
         esac
         dir="$_MOLE_PROC_ROOT/$pid"
         pid_dirs+=("$dir")
-        for path in "$(readlink -- "$dir/cwd" 2> /dev/null)" "$(readlink -- "$dir/exe" 2> /dev/null)"; do
+        cwd=$(readlink -- "$dir/cwd" 2> /dev/null) || cwd=""
+        for path in "$cwd" "$(readlink -- "$dir/exe" 2> /dev/null)"; do
             [[ "$path" == /* && -z "${seen[$path]:-}" ]] || continue
             seen[$path]=1
             MOLE_PURGE_PROC_PATHS+=("$path")
         done
         { while IFS= read -r -d '' arg; do
             arg="${arg#--*=}"
+            if [[ "$arg" != /* ]]; then
+                mole_purge_relative_arg "$cwd" "$arg" arg || continue
+            fi
             [[ "$arg" == /* && -z "${seen[$arg]:-}" ]] || continue
             seen[$arg]=1
             MOLE_PURGE_PROC_PATHS+=("$arg")

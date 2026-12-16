@@ -434,6 +434,30 @@ fd=os.open(os.environ["HELD_LIBRARY"],os.O_RDONLY); libc.mmap(None,4096,1,2,fd,0
     [[ "$output" != *"busy idle"* ]]
 }
 
+@test "relative process arguments use each process cwd and keep sibling projects idle" {
+    local proc="$HOME/proc"
+    mkdir -p "$proc"/{self,11,12,13} "$HOME/www/tools" "$HOME/other"
+    ln -s "$HOME/www" "$proc/11/cwd"
+    ln -s "$HOME/www/tools" "$proc/12/cwd"
+    printf '%s\0' node './app one/dist/start.js' '--config=lib//config.json' > "$proc/11/cmdline"
+    printf '%s\0' python '../web/./main.py' 'https://example.org' > "$proc/12/cmdline"
+    # No cwd available for pid 13. Never borrow the previous cwd.
+    printf '%s\0' node '../idle/main.js' "$HOME/www/absolute/main.js" > "$proc/13/cmdline"
+    purge_run '
+        _MOLE_PROC_ROOT="$HOME/proc"
+        mole_purge_other_pids() { printf "%s\n" 11 12 13 done; }
+        mole_purge_proc_holders() { printf "%s\0" "$MOLE_PURGE_HOLDERS_DONE"; }
+        mole_purge_proc_snapshot
+        for project in "app one" lib web idle absolute app library; do
+            if mole_purge_project_busy "$HOME/www/$project" "$HOME/www"; then
+                echo "$project"
+            fi
+        done
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = $'app one\nlib\nweb\nabsolute' ]
+}
+
 @test "a process that vanished does not lose what the others hold" {
     mkdir -p "$HOME/www/held/dist" "$HOME/elsewhere"
     : > "$HOME/www/held/dist/server.log"
