@@ -728,6 +728,18 @@ docker_daemon_present() {
     [[ -n "${XDG_RUNTIME_DIR:-}" && -S "$XDG_RUNTIME_DIR/docker.sock" ]]
 }
 
+# Docker system df reports decimal sizes. Keep the existing KiB threshold
+# and the binary conversions used by journalctl and Podman.
+docker_size_kb() {
+    LC_ALL=C awk -v size="$1" 'BEGIN {
+        if (size !~ /^[0-9]+([.][0-9]+)?([kKMGTPE]?B)$/) exit
+        unit = size
+        sub(/^[0-9.]+/, "", unit)
+        power = index("KMGTPE", toupper(substr(unit, 1, 1)))
+        printf "%.0f", int((size + 0) * (1000 ^ power) / 1024)
+    }'
+}
+
 # Report-only: what Docker or Podman says it could reclaim, when it answers
 # without sudo. Mole never prunes containers, images or volumes. Podman is
 # asked only when its storage exists (podman system df would create it), and
@@ -745,7 +757,11 @@ report_container_storage() {
         total=0
         while IFS=$'\t' read -r type reclaim; do
             [[ -n "$type" ]] || continue
-            kb=$(human_to_kb "${reclaim%% *}")
+            if [[ "$tool" == docker ]]; then
+                kb=$(docker_size_kb "${reclaim%% *}")
+            else
+                kb=$(human_to_kb "${reclaim%% *}")
+            fi
             [[ "$kb" =~ ^[0-9]+$ ]] && total=$((total + kb))
         done <<< "$out"
         ((total >= 102400)) || continue
