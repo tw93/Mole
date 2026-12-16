@@ -1163,6 +1163,18 @@ fake_snap_proc() {
     grep -q "REMOVED $TEST_ROOT/archives (apt-get autoclean, 3 files)" "$HOME/.local/state/mole/operations.log"
 }
 
+@test "apt: a failed simulation cannot authorize autoclean or add partial totals" {
+    fake_command pgrep 'exit 1'
+    fake_command apt-get 'echo "Del partial 1 [300 kB]"; exit 100'
+    fake_command sudo 'echo called >> "$HOME/sudo.log"'
+    for dry in true false; do
+        mole_run clean 'DRY_RUN='"$dry"'; clean_apt_cache; echo "total=$TOTAL_KB items=$TOTAL_ITEMS"'
+        [ "$status" -eq 0 ]
+        [ "$output" = "total=0 items=0" ]
+        [ ! -e "$HOME/sudo.log" ]
+    done
+}
+
 @test "apt: the package cache waits while apt or dpkg runs, or when Mole cannot tell" {
     mkdir -p "$TEST_ROOT/archives"
     fake_command apt-get 'echo "$*" >> "'"$TEST_ROOT"'/apt.log"; exit 0'

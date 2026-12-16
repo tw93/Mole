@@ -877,8 +877,10 @@ clean_apt_cache() {
         skip_line "Package cache · skipped while apt or dpkg is running"
         return 0
     fi
-    local count kb
-    read -r count kb < <(apt_autoclean_preview) || { count=0; kb=0; }
+    # awk can emit a subtotal even if apt-get exits with an error.
+    local count kb preview
+    preview=$(apt_autoclean_preview) || return 0
+    read -r count kb <<< "$preview" || return 0
     ((count > 0)) || return 0
     local note=" ${GRAY}(no longer downloadable)${NC}" freed_kb="$kb" state=0
     mole_snapshot_state "$APT_ARCHIVES_DIR" || state=$?
