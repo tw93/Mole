@@ -589,12 +589,31 @@ mole_select_old_versions() {
 
 # Extension folders an editor's .obsolete file marks (keys set to true).
 mole_select_obsolete_extensions() {
-    local root="$1" key
+    local root="$1" key keys
     [[ -f "$root/.obsolete" && ! -L "$root/.obsolete" ]] || return 0
+    # A partial document or a nested true is not an editor removal decision.
+    # Validate decoded names before crossing the line-delimited boundary.
+    keys=$(timeout 5 python3 -IS -c '
+import json, re, sys
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate key")
+    return result
+
+def invalid(value):
+    raise ValueError(value)
+
+data = json.load(sys.stdin, object_pairs_hook=unique, parse_constant=invalid)
+if isinstance(data, dict):
+    for name, value in data.items():
+        if value is True and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", name):
+            print(name)
+' 2> /dev/null < "$root/.obsolete") || return 0
     while IFS= read -r key; do
-        [[ "$key" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || continue
-        [[ -d "$root/$key" && ! -L "$root/$key" ]] || continue
+        [[ -n "$key" && -d "$root/$key" && ! -L "$root/$key" ]] || continue
         printf '%s\0' "$root/$key"
-    done < <(grep -oE '"[^"\\]+"[[:space:]]*:[[:space:]]*true' "$root/.obsolete" 2> /dev/null | sed -E 's/^"([^"]+)".*/\1/')
+    done <<< "$keys"
     return 0
 }
