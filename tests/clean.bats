@@ -882,6 +882,23 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     [ -f "$v/1.0.0" ] && [ -f "$v/1.1.0" ] && [ -f "$v/1.2.0" ]
 }
 
+@test "obsolete extensions require a complete object and a top-level boolean" {
+    local root="$HOME/.vscode/extensions"
+    for name in nested number string stale; do make_cache "$root/$name"; done
+    local rule='clean_rule "Obsolete extensions" "$HOME/.vscode/extensions" "" obsolete'
+    for data in '{"stale":true,' '{"stale":true,"stale":false}' '{"stale":true,"bad":NaN}'; do
+        printf '%s' "$data" > "$root/.obsolete"
+        mole_run clean "$rule"
+        [ "$status" -eq 0 ]
+        [ -f "$root/stale/entry/blob" ]
+    done
+    printf '{"other":{"nested":true},"number":1,"string":"true","stale":true}' > "$root/.obsolete"
+    mole_run clean "$rule"
+    [ "$status" -eq 0 ]
+    for name in nested number string; do [ -f "$root/$name/entry/blob" ]; done
+    [ ! -e "$root/stale" ]
+}
+
 @test "editor extensions go only when .obsolete lists them" {
     e="$HOME/.vscode/extensions"
     make_cache "$e/ms-python.python-1.0.0"
