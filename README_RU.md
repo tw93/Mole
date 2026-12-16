@@ -506,6 +506,7 @@ curl -fsSL https://raw.githubusercontent.com/tw93/Mole/main/scripts/setup-quick-
 ## Поддержать проект
 
 - Самый прямой способ поддержать разработку Mole: приобрести [Mole for Mac](https://mole.fit)
+- Ищете Mole для iPhone? С [Yado](https://yado.house/) можно освободить место на iPhone и управлять им с Mac.
 - Если Mole вам помог, поставьте звезду, [расскажите о нём](https://x.com/intent/tweet?url=https://github.com/tw93/Mole&text=Mole%20-%20Deep%20clean%20and%20optimize%20your%20Mac.) или откройте issue либо PR
 - У меня двое котов, TangYuan и Coke; если Mole хоть немного облегчил вам жизнь, можете угостить их <a href="https://cats.tw93.fun?name=Mole" target="_blank">консервами 🥩</a>
 

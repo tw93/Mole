@@ -514,6 +514,7 @@ Assista ao [vídeo tutorial do Mole](https://www.youtube.com/watch?v=UEe9-w4CcQ0
 ## Apoio
 
 - Adquirir o [Mole for Mac](https://mole.fit) é a forma mais direta de apoiar o desenvolvimento do Mole
+- Procurando o Mole para iPhone? Com o [Yado](https://yado.house/), você pode liberar espaço no iPhone e gerenciá-lo pelo Mac.
 - Se o Mole ajudou você, dê uma estrela, [compartilhe](https://x.com/intent/tweet?url=https://github.com/tw93/Mole&text=Mole%20-%20Deep%20clean%20and%20optimize%20your%20Mac.) ou abra uma issue ou um PR
 - Tenho dois gatos, TangYuan e Coke, e se o Mole deixa sua vida um pouco mais fácil, fique à vontade para pagar uma <a href="https://cats.tw93.fun?name=Mole" target="_blank">ração em lata 🥩</a> para eles
 

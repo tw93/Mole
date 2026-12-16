@@ -514,6 +514,7 @@ Watch the [Mole tutorial video](https://www.youtube.com/watch?v=UEe9-w4CcQ0) by 
 ## Support
 
 - Getting [Mole for Mac](https://mole.fit) is the most direct way to support Mole's development
+- Looking for Mole for your iPhone? Meet [Yado](https://yado.house/), a Mac app for cleaning up and managing your iPhone.
 - If Mole helped you, give it a star, [share it](https://x.com/intent/tweet?url=https://github.com/tw93/Mole&text=Mole%20-%20Deep%20clean%20and%20optimize%20your%20Mac.), or open an issue or PR
 - I have two cats, TangYuan and Coke, and if Mole makes your life a little easier, feel free to treat them to <a href="https://cats.tw93.fun?name=Mole" target="_blank">canned food 🥩</a>
 
