@@ -571,7 +571,8 @@ human_to_kb() {
 journal_usage_kb() {
     local usage
     usage=$(mole_c journalctl --disk-usage 2> /dev/null | grep -oE 'take up [0-9.]+[KMGT]?' | awk '{print $3}') || usage=""
-    human_to_kb "${usage:-0}"
+    [[ -n "$usage" ]] || return 1
+    human_to_kb "$usage"
 }
 
 PACMAN_CACHE_DIR=/var/cache/pacman/pkg
@@ -825,11 +826,15 @@ clean_system_sudo_items() {
         if mole_whitelisted "Journal logs" /var/log/journal; then
             skip_line "$(whitelist_note "Journal logs")"
         else
-            before=$(journal_usage_kb)
+            before=$(journal_usage_kb) || before=""
             if [[ "$DRY_RUN" == "true" ]]; then
                 ((before > 0)) && skip_line "Journal logs older than 2 weeks · journal uses $(bytes_to_human_kb "$before") now"
             elif mole_c sudo journalctl --vacuum-time=2weeks > /dev/null 2>&1; then
-                after=$(journal_usage_kb)
+                after=$(journal_usage_kb) || after=""
+                if [[ -z "$before" || -z "$after" ]]; then
+                    log_operation clean REMOVED /var/log/journal "journalctl --vacuum-time=2weeks"
+                    return 0
+                fi
                 # The vacuum ran as root; it is logged even when the size could
                 # not be read before and after.
                 log_operation clean REMOVED /var/log/journal "journalctl --vacuum-time=2weeks, $(bytes_to_human_kb "$before") before, $(bytes_to_human_kb "$after") after"
