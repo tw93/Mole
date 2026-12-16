@@ -262,6 +262,7 @@ mole_pid_mine() {
 # confirmed by the basename of /proc/<pid>/exe or of argv[0].
 mole_process_running() {
     local name rc=1 probe
+    MOLE_MATCHED_PROCESS=""
     for name in "$@"; do
         [[ -n "$name" ]] || continue
         probe=0
@@ -272,7 +273,10 @@ mole_process_running() {
         else
             probe=2
         fi
-        [[ $probe -eq 0 ]] && return 0
+        if [[ $probe -eq 0 ]]; then
+            MOLE_MATCHED_PROCESS=$name
+            return 0
+        fi
         [[ $probe -eq 1 ]] || rc=2
     done
     return "$rc"
