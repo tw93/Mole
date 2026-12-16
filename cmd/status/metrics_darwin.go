@@ -73,10 +73,10 @@ var getDarwinStaticHostMeta = sync.OnceValue(func() darwinStaticHostMeta {
 	}
 })
 
-func collectDarwinHostInfo() *host.InfoStat {
+func collectDarwinHostInfo(countProcs bool) *host.InfoStat {
 	meta := getDarwinStaticHostMeta()
 	if meta.platformVersion == "" {
-		return collectGopsutilHostInfo()
+		return collectGopsutilHostInfo(countProcs)
 	}
 
 	var uptime uint64
@@ -87,7 +87,12 @@ func collectDarwinHostInfo() *host.InfoStat {
 		}
 	}
 
-	procs := countDarwinProcs()
+	// Counting copies the kernel's whole process table, about 600 KB on a
+	// Mac running 900 processes, so it runs only when the count is reported.
+	var procs uint64
+	if countProcs {
+		procs = countDarwinProcs()
+	}
 
 	return &host.InfoStat{
 		Hostname:        meta.hostname,

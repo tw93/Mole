@@ -464,7 +464,7 @@ func TestCollectDisksDeduplicatesByDevice(t *testing.T) {
 					// default, so only capacity determines their order.
 					want = []string{"/dev/disk9s1", "/dev/disk10s1", "/dev/disk8s1"}
 				}
-				got, err := collectDisksWithCorrections(mode != "fast")
+				got, err := collectDisksWithCorrections(mode != "fast", nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -530,6 +530,76 @@ func TestCorrectDiskTotalBytes(t *testing.T) {
 			t.Fatalf("correctDiskTotalBytes() = %d, want %d", got, uint64(rawTotal))
 		}
 	})
+}
+
+// A collector reads a volume's diskutil total once and reuses the corrected
+// total until the statfs total says the volume changed. A failed read is not
+// remembered.
+func TestCollectorDiskTotalsSpareDiskutilUntilTheVolumeChanges(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("diskutil corrections are macOS-only")
+	}
+	origPartitions := diskPartitionsFunc
+	origUsage := diskUsageFunc
+	origRunCmd := runCmd
+	origCommandExists := commandExists
+	t.Cleanup(func() {
+		diskPartitionsFunc = origPartitions
+		diskUsageFunc = origUsage
+		runCmd = origRunCmd
+		commandExists = origCommandExists
+		delete(diskMetadataCache, "disk87")
+	})
+
+	const mountpoint = "/Volumes/CachedTotal"
+	const plistTotal = uint64(1) << 40 // 1 TiB
+	rawTotal := uint64(2) << 40        // 2 TiB, doubled statfs
+	diskPartitionsFunc = func(bool) ([]disk.PartitionStat, error) {
+		// Not APFS, so the container-free fallback never needs the probe.
+		return []disk.PartitionStat{{Device: "/dev/disk87s1", Mountpoint: mountpoint, Fstype: "hfs"}}, nil
+	}
+	diskUsageFunc = func(path string) (*disk.UsageStat, error) {
+		return &disk.UsageStat{Path: path, Fstype: "hfs", Total: rawTotal, Free: rawTotal / 2, Used: rawTotal / 2}, nil
+	}
+	commandExists = func(name string) bool { return name == "diskutil" }
+	var probes int
+	fail := true
+	runCmd = func(_ context.Context, name string, args ...string) (string, error) {
+		if name != "diskutil" {
+			t.Fatalf("unexpected command %q", name)
+		}
+		probes++
+		if fail {
+			return "", errors.New("diskutil failed")
+		}
+		return `<plist><dict>
+<key>TotalSize</key><integer>1099511627776</integer>
+<key>Internal</key><false/>
+<key>SMARTStatus</key><string>Verified</string>
+</dict></plist>`, nil
+	}
+
+	var totals diskTotalCache
+	pass := func(wantProbes int, wantTotal uint64) {
+		t.Helper()
+		got, err := collectDisksWith(&totals)
+		if err != nil {
+			t.Fatalf("collectDisksWith() error = %v", err)
+		}
+		if probes != wantProbes || len(got) != 1 || got[0].Total != wantTotal {
+			t.Fatalf("after %d diskutil reads, disks = %#v; want %d reads and total %d", probes, got, wantProbes, wantTotal)
+		}
+	}
+
+	// The text fallback for metadata runs too when the plist read fails.
+	pass(2, rawTotal)
+	fail = false
+	pass(3, plistTotal) // the failure was not remembered
+	pass(3, plistTotal)
+	pass(3, plistTotal)
+	rawTotal = uint64(3) << 40 // resized: read again
+	pass(4, plistTotal)
+	pass(4, plistTotal)
 }
 
 func TestCollectDisksReadsDiskutilPlistOncePerVolume(t *testing.T) {

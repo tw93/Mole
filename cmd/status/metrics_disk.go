@@ -58,14 +58,20 @@ const (
 )
 
 func collectDisks() ([]DiskStatus, error) {
-	return collectDisksWithCorrections(true)
+	return collectDisksWithCorrections(true, nil)
+}
+
+// collectDisksWith is collectDisks for a collector, whose totals cache spares
+// diskutil on later passes.
+func collectDisksWith(totals *diskTotalCache) ([]DiskStatus, error) {
+	return collectDisksWithCorrections(true, totals)
 }
 
 func collectDisksFast() ([]DiskStatus, error) {
-	return collectDisksWithCorrections(false)
+	return collectDisksWithCorrections(false, nil)
 }
 
-func collectDisksWithCorrections(useCorrections bool) ([]DiskStatus, error) {
+func collectDisksWithCorrections(useCorrections bool, totals *diskTotalCache) ([]DiskStatus, error) {
 	partitions, err := diskPartitionsFunc(false)
 	if err != nil {
 		return nil, err
@@ -100,7 +106,7 @@ func collectDisksWithCorrections(useCorrections bool) ([]DiskStatus, error) {
 			// both read the same `diskutil info -plist` document, so one bounded
 			// probe per mount serves both instead of spawning diskutil twice.
 			plistProbe = newDiskPlistProbe(part.Mountpoint)
-			total = correctDiskTotalBytesWithProbe(total, plistProbe)
+			total = totals.correctTotal(diskTotalKey{part.Device, part.Mountpoint, total}, plistProbe)
 		}
 		// Skip <1GB volumes.
 		if total < 1<<30 {
@@ -376,6 +382,7 @@ func diskMetadataFromPlistProbe(probe *diskPlistProbe) (diskMetadata, bool) {
 type diskPlistProbe struct {
 	mountpoint string
 	once       sync.Once
+	ran        bool
 	raw        string
 	err        error
 }
@@ -391,6 +398,7 @@ func (p *diskPlistProbe) output() (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		p.raw, p.err = runCmd(ctx, "diskutil", "info", "-plist", p.mountpoint)
+		p.ran = true
 	})
 	return p.raw, p.err
 }
@@ -429,6 +437,49 @@ func rawDiskUsage(goos string, usage *disk.UsageStat) (used uint64, usedPercent 
 	}
 	used = usage.Total - usage.Free
 	return used, float64(used) / float64(usage.Total) * 100.0
+}
+
+// diskTotalCache keeps each volume's corrected total between full passes.
+// diskutil reports the size of a volume's partition or APFS container, which
+// changes only when that is resized, and resizing changes the statfs total in
+// the key too. Without it every full pass ran `diskutil info -plist /`, about
+// 150 ms of CPU, to confirm a number that had not moved; the probe now runs
+// only when the metadata cache or a container-free fallback needs it.
+type diskTotalCache struct {
+	mu      sync.Mutex
+	entries map[diskTotalKey]uint64
+}
+
+type diskTotalKey struct {
+	device     string
+	mountpoint string
+	rawTotal   uint64
+}
+
+// diskTotalCacheLimit bounds the volumes remembered; past it the cache starts
+// over, which costs one diskutil read per mounted volume.
+const diskTotalCacheLimit = 64
+
+// correctTotal is correctDiskTotalBytesWithProbe, remembered per key. A total
+// is remembered only once diskutil answered, so a failed probe is retried on
+// the next pass as before. A nil cache remembers nothing.
+func (c *diskTotalCache) correctTotal(key diskTotalKey, probe *diskPlistProbe) uint64 {
+	if c == nil {
+		return correctDiskTotalBytesWithProbe(key.rawTotal, probe)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if total, ok := c.entries[key]; ok {
+		return total
+	}
+	total := correctDiskTotalBytesWithProbe(key.rawTotal, probe)
+	if probe.ran && probe.err == nil {
+		if c.entries == nil || len(c.entries) >= diskTotalCacheLimit {
+			c.entries = make(map[diskTotalKey]uint64)
+		}
+		c.entries[key] = total
+	}
+	return total
 }
 
 // correctDiskTotalBytesWithProbe uses diskutil's plist output when macOS

@@ -268,6 +268,7 @@ type Collector struct {
 	hasProcessData    bool
 	readDesktopPower  func() float64
 	skipTUIUnused     bool
+	diskTotals        diskTotalCache
 }
 
 type collectedMetrics struct {
@@ -335,7 +336,9 @@ func NewCollector(options ProcessWatchOptions) *Collector {
 
 var collectHostInfoFunc = collectGopsutilHostInfo
 
-func collectGopsutilHostInfo() *host.InfoStat {
+// The countProcs argument lets a platform skip its process count; gopsutil
+// always counts.
+func collectGopsutilHostInfo(bool) *host.InfoStat {
 	hostInfo, _ := host.Info()
 	if hostInfo == nil {
 		hostInfo = &host.InfoStat{}
@@ -343,8 +346,10 @@ func collectGopsutilHostInfo() *host.InfoStat {
 	return hostInfo
 }
 
-func collectHostInfo() *host.InfoStat {
-	if info := collectHostInfoFunc(); info != nil {
+// collectHostInfo reads host metadata. The process count is the costly part
+// on darwin and only JSON and NDJSON report it, so the TUI skips it.
+func (c *Collector) collectHostInfo() *host.InfoStat {
+	if info := collectHostInfoFunc(!c.skipTUIUnused); info != nil {
 		return info
 	}
 	return &host.InfoStat{}
@@ -397,7 +402,7 @@ func (c *Collector) CollectProcesses() (MetricsSnapshot, error) {
 
 func (c *Collector) collectFast(includeProcesses bool) (MetricsSnapshot, error) {
 	now := time.Now()
-	hostInfo := collectHostInfo()
+	hostInfo := c.collectHostInfo()
 	var collected collectedMetrics
 
 	tasks := []func() error{
@@ -408,7 +413,7 @@ func (c *Collector) collectFast(includeProcesses bool) (MetricsSnapshot, error) 
 		func() (err error) { collected.netStats = c.collectNetwork(now); return nil },
 	}
 	if includeProcesses {
-		tasks = append(tasks, func() error { return collectProcessesInto(&collected) })
+		tasks = append(tasks, func() error { return collectProcessesInto(&collected, c.processNameNeeds()) })
 	}
 
 	mergeErr := collectConcurrently(tasks...)
@@ -432,7 +437,7 @@ var (
 
 func (c *Collector) collectFull() (MetricsSnapshot, error) {
 	now := time.Now()
-	hostInfo := collectHostInfo()
+	hostInfo := c.collectHostInfo()
 	var collected collectedMetrics
 	// Each task owns its enrichment fields. If it returns an error or panics,
 	// keep that group's previous values; publish after all tasks finish.
@@ -467,7 +472,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			return
 		},
 		func() (err error) {
-			collected.diskStats, err = collectDisks()
+			collected.diskStats, err = collectDisksWith(&c.diskTotals)
 			if err == nil {
 				next.disks = slices.Clone(collected.diskStats)
 				next.hasDisks = true
@@ -501,7 +506,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			}
 			return
 		},
-		func() error { return collectProcessesInto(&collected) },
+		func() error { return collectProcessesInto(&collected, c.processNameNeeds()) },
 	}
 	if !c.skipTUIUnused {
 		tasks = append(tasks,
@@ -553,8 +558,16 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 	return snapshot, mergeErr
 }
 
-func collectProcessesInto(collected *collectedMetrics) error {
-	sample, err := collectProcessesFunc()
+func (c *Collector) processNameNeeds() processNameNeeds {
+	return processNameNeeds{
+		top:            topProcessLimit,
+		watch:          c.processWatch.Enabled,
+		watchThreshold: c.processWatch.CPUThreshold,
+	}
+}
+
+func collectProcessesInto(collected *collectedMetrics, needs processNameNeeds) error {
+	sample, err := collectProcessesFunc(needs)
 	if err != nil {
 		return err
 	}
@@ -583,7 +596,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 	var zombieParents []ZombieParent
 	var zombieParentsComplete *bool
 	if collected.hasProcesses {
-		topProcs = topProcesses(collected.allProcs, 5)
+		topProcs = topProcesses(collected.allProcs, topProcessLimit)
 		processTime := now
 		stale := false
 		processCollectedAt = &processTime
@@ -748,7 +761,11 @@ func (e processEnrichment) apply(snapshot *MetricsSnapshot) {
 
 var runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = cLocaleEnv()
+	if name == "ps" {
+		cmd.Env = psLocaleEnv()
+	} else {
+		cmd.Env = cLocaleEnv()
+	}
 	output, err := cmd.Output()
 	if err != nil {
 		return "", err
@@ -756,11 +773,24 @@ var runCmd = func(ctx context.Context, name string, args ...string) (string, err
 	return string(output), nil
 }
 
-// cLocaleEnv forces the C locale on every metric subprocess. ps and uptime
+// cLocaleEnv forces the C locale on metric subprocesses other than ps. ps and uptime
 // localize their decimal separator, so under ru_RU.UTF-8 they emit "8,0" and
 // every strconv.ParseFloat in the collectors fails (#1267). The shell commands
 // in bin/ already export LC_ALL=C; status-go is exec'd directly and did not.
 func cLocaleEnv() []string {
+	return append(environWithoutLocale(), "LC_ALL=C")
+}
+
+// psLocaleEnv sets only LC_CTYPE, to UTF-8, so ps prints a process name such
+// as "睡眠" as it is rather than vis-encoded ("M-gM^]M-!..."), as it does in
+// the C locale. Every other category stays C because none is set, which keeps
+// the decimal point that #1267 needs. ps falls back to vis-encoding whenever
+// another category is set too, even LC_NUMERIC=C, so none is.
+func psLocaleEnv() []string {
+	return append(environWithoutLocale(), "LC_CTYPE=UTF-8")
+}
+
+func environWithoutLocale() []string {
 	env := os.Environ()
 	filtered := make([]string, 0, len(env)+1)
 	for _, kv := range env {
@@ -770,7 +800,7 @@ func cLocaleEnv() []string {
 		}
 		filtered = append(filtered, kv)
 	}
-	return append(filtered, "LC_ALL=C")
+	return filtered
 }
 
 var commandExists = func(name string) bool {

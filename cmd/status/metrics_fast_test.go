@@ -135,7 +135,7 @@ func TestCollectProcessesKeepsLiveProcessesWithCachedEnrichment(t *testing.T) {
 	ioCountersFunc = func(bool) ([]gopsutilnet.IOCountersStat, error) {
 		return []gopsutilnet.IOCountersStat{{Name: "en0", BytesRecv: 1024, BytesSent: 2048}}, nil
 	}
-	collectProcessesFunc = func() (processSample, error) {
+	collectProcessesFunc = func(processNameNeeds) (processSample, error) {
 		return processSample{processes: []ProcessInfo{
 			{PID: 200, PPID: 1, Name: "new-hot-process", Command: "/usr/bin/new-hot-process", CPU: 240, Memory: 1.5},
 			{PID: 201, PPID: 200, State: "Z+", Name: "defunct-child", Command: "defunct-child"},
@@ -262,7 +262,7 @@ func TestCollectFullKeepsCachedProcessSummaryWhenProcessCollectionFails(t *testi
 	t.Cleanup(func() {
 		collectProcessesFunc = origCollectProcesses
 	})
-	collectProcessesFunc = func() (processSample, error) {
+	collectProcessesFunc = func(processNameNeeds) (processSample, error) {
 		return processSample{}, errors.New("transient process collection failure")
 	}
 
@@ -340,7 +340,7 @@ func TestFullCollectionPublishesIndependentEnrichment(t *testing.T) {
 			diskUsageFunc = func(string) (*disk.UsageStat, error) {
 				return &disk.UsageStat{Total: total, Used: total / 2, Free: total / 2, UsedPercent: 50}, nil
 			}
-			collectProcessesFunc = func() (processSample, error) {
+			collectProcessesFunc = func(processNameNeeds) (processSample, error) {
 				return processSample{parentsAvailable: true}, nil
 			}
 			assertMetrics := func(snapshot MetricsSnapshot, wantPressure string, wantTotal uint64) {

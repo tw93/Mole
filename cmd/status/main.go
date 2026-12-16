@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const (
@@ -82,7 +84,57 @@ type statusBodyCache struct {
 	fullCollected bool
 	catHidden     bool
 	errMessage    string
-	body          string
+	body          textBlock
+}
+
+// textBlock is rendered text split into lines, with each line's display
+// width measured once. The card body is most of a frame, and an animation
+// tick changes only the mascot above it.
+type textBlock struct {
+	lines  []string
+	widths []int
+	widest int
+}
+
+func newTextBlock(s string) textBlock {
+	lines := strings.Split(s, "\n")
+	block := textBlock{lines: lines, widths: make([]int, len(lines))}
+	for i, line := range lines {
+		block.widths[i] = ansi.StringWidth(line)
+		block.widest = max(block.widest, block.widths[i])
+	}
+	return block
+}
+
+// joinBlocksLeft is lipgloss.JoinVertical(lipgloss.Left, ...) over measured
+// blocks: every line padded with spaces to the widest. It also returns the
+// line count, which lipgloss.Height would count again.
+func joinBlocksLeft(blocks ...textBlock) (string, int) {
+	if len(blocks) == 1 {
+		return strings.Join(blocks[0].lines, "\n"), len(blocks[0].lines)
+	}
+	widest, lines, size := 0, 0, 0
+	for _, block := range blocks {
+		widest = max(widest, block.widest)
+		lines += len(block.lines)
+		for _, line := range block.lines {
+			size += len(line) + 1
+		}
+	}
+	var b strings.Builder
+	b.Grow(size + lines*widest)
+	for i, block := range blocks {
+		for j, line := range block.lines {
+			b.WriteString(line)
+			for range widest - block.widths[j] {
+				b.WriteByte(' ')
+			}
+			if i < len(blocks)-1 || j < len(block.lines)-1 {
+				b.WriteByte('\n')
+			}
+		}
+	}
+	return b.String(), lines
 }
 
 // padViewToHeight ensures the rendered frame always overwrites the full
@@ -235,20 +287,22 @@ func (m model) renderView() string {
 		m.bodyCache.fullCollected == m.fullCollected &&
 		m.bodyCache.catHidden == m.catHidden &&
 		m.bodyCache.errMessage == m.errMessage {
-		body = m.bodyCache.body
-		parts := []string{header}
+		blocks := []textBlock{newTextBlock(header)}
 		if alertBar != "" {
-			parts = append(parts, alertBar)
+			blocks = append(blocks, newTextBlock(alertBar))
 		}
 		if mole != "" {
-			parts = append(parts, mole)
+			blocks = append(blocks, newTextBlock(mole))
 		}
-		parts = append(parts, body)
-		output := lipgloss.JoinVertical(lipgloss.Left, parts...)
-		if m.height > 0 && lipgloss.Height(output) > m.height {
-			output = renderTerminalTooSmall(termWidth, m.height)
+		blocks = append(blocks, m.bodyCache.body)
+		output, lines := joinBlocksLeft(blocks...)
+		if m.height > 0 && lines > m.height {
+			return padViewToHeight(renderTerminalTooSmall(termWidth, m.height), m.height)
 		}
-		return padViewToHeight(output, m.height)
+		if lines < m.height {
+			output += strings.Repeat("\n", m.height-lines)
+		}
+		return output
 	}
 
 	buildBody := func(cpuCores int) string {
@@ -309,7 +363,7 @@ func (m model) renderView() string {
 		m.bodyCache.fullCollected = m.fullCollected
 		m.bodyCache.catHidden = m.catHidden
 		m.bodyCache.errMessage = m.errMessage
-		m.bodyCache.body = body
+		m.bodyCache.body = newTextBlock(body)
 	}
 	return padViewToHeight(output, m.height)
 }
@@ -463,7 +517,22 @@ func parseArgs(args []string, stdout, stderr io.Writer) (int, bool) {
 	return 0, true
 }
 
+// statusMaxProcs is the GOMAXPROCS mo status runs with. Its work is a burst
+// of small collectors once a second, mostly waiting on the kernel and on
+// child processes, which never hold a P. With one P per core (18 on an M5
+// Pro) each burst wakes and parks many scheduler threads, a fifth of Mole's
+// own CPU time; two keep a refresh as fast as with all cores, and one does
+// not (collection and rendering then wait on each other). A GOMAXPROCS the
+// user sets is kept.
+func statusMaxProcs(fromEnv bool, current int) int {
+	if fromEnv {
+		return current
+	}
+	return min(current, 2)
+}
+
 func main() {
+	runtime.GOMAXPROCS(statusMaxProcs(os.Getenv("GOMAXPROCS") != "", runtime.GOMAXPROCS(0)))
 	if code, keepGoing := parseArgs(os.Args[1:], os.Stdout, os.Stderr); !keepGoing {
 		os.Exit(code)
 	}

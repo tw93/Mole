@@ -55,7 +55,7 @@ func TestStatusWatchProcess(t *testing.T) {
 	diskUsageFunc = func(string) (*disk.UsageStat, error) {
 		return &disk.UsageStat{Total: 2 << 30, Used: 1 << 30, Free: 1 << 30, UsedPercent: 50}, nil
 	}
-	collectProcessesFunc = func() (processSample, error) {
+	collectProcessesFunc = func(processNameNeeds) (processSample, error) {
 		if mode == "process-failed" {
 			return processSample{}, errors.New("process probe failed")
 		}

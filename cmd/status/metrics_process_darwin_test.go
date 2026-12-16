@@ -1,0 +1,206 @@
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"strconv"
+	"testing"
+	"time"
+)
+
+// The C expressions ps uses for pcpu and pmem, printed with %.1f and parsed
+// back, must equal what the native reader computes for the same inputs.
+func TestPSPercentsMatchPSFormulas(t *testing.T) {
+	for usage := range int64(20000) {
+		want, _ := strconv.ParseFloat(fmt.Sprintf("%.1f", float64(usage)*100.0/1000.0), 64)
+		if got := psPercentCPU(usage); got != want {
+			t.Fatalf("psPercentCPU(%d) = %v, want %v", usage, got, want)
+		}
+	}
+	const memsize = 48 << 30
+	for resident := uint64(0); resident < memsize; resident += 7919 * 4096 {
+		want, _ := strconv.ParseFloat(fmt.Sprintf("%.1f", 100.0*(float64(float32(resident))/float64(memsize))), 64)
+		if got := psPercentMemory(resident, memsize); got != want {
+			t.Fatalf("psPercentMemory(%d) = %v, want %v", resident, got, want)
+		}
+	}
+}
+
+// A native sample is the table ps -Aceo prints. An idle child is stable
+// enough to compare exactly; every other process can move between the two
+// reads, so only its parent and name are compared.
+func TestNativeProcessSampleMatchesPS(t *testing.T) {
+	child := exec.Command("/bin/sleep", "30")
+	if err := child.Start(); err != nil {
+		t.Fatalf("start child: %v", err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	time.Sleep(300 * time.Millisecond)
+
+	// Watching everything names every process, so names compare too.
+	native, err := collectNativeProcesses(processNameNeeds{top: topProcessLimit, watch: true, watchThreshold: 0})
+	if err != nil {
+		t.Fatalf("collectNativeProcesses() error = %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := runCmd(ctx, "ps", "-Aceo", "pid=,ppid=,state=,pcpu=,pmem=,rss=,comm=")
+	if err != nil {
+		t.Fatalf("ps error = %v", err)
+	}
+	reference, err := parseProcessOutputStrict(out)
+	if err != nil {
+		t.Fatalf("parse ps: %v", err)
+	}
+
+	byPID := make(map[int]ProcessInfo, len(native.processes))
+	for _, proc := range native.processes {
+		byPID[proc.PID] = proc
+	}
+	common, differ := 0, 0
+	for _, want := range reference {
+		got, ok := byPID[want.PID]
+		if !ok {
+			continue
+		}
+		common++
+		if want.PID == child.Process.Pid {
+			// State feeds only zombie detection and a native row is never a
+			// zombie; CPU is a decaying average that moves between reads.
+			if got.PPID != want.PPID || got.Name != want.Name || got.Command != want.Command ||
+				got.Memory != want.Memory || got.MemoryBytes != want.MemoryBytes || math.Abs(got.CPU-want.CPU) > 0.5 {
+				t.Errorf("idle child: native %#v != ps %#v", got, want)
+			}
+		}
+		// A process mid-exec or mid-exit can make one of the two ps runs fall
+		// back to "(comm)"; anything else would be a real difference.
+		if got.PPID != want.PPID || got.Command != want.Command {
+			differ++
+			t.Logf("pid %d: native (%d, %q), ps (%d, %q)", want.PID, got.PPID, got.Command, want.PPID, want.Command)
+		}
+	}
+	if _, ok := byPID[child.Process.Pid]; !ok {
+		t.Fatal("native sample missed the child process")
+	}
+	if common < len(reference)*95/100 {
+		t.Fatalf("native sample shares %d of ps's %d processes", common, len(reference))
+	}
+	if differ > common/100 {
+		t.Fatalf("%d of %d shared processes differ in parent or name", differ, common)
+	}
+}
+
+// A process skipped as idle must be one whose threads still sum to zero, or
+// the skip would show 0.0% for a process ps shows as busy. This walks every
+// skipped process anyway and compares.
+func TestIdleProcessSkipMatchesThreadWalk(t *testing.T) {
+	syms := libprocFuncs()
+	if syms.pidInfo == 0 {
+		t.Skip("libproc unavailable")
+	}
+	r := &libprocReader{listAllPIDs: syms.listAllPIDs, pidInfoFn: syms.pidInfo}
+	r.memsize, _ = physicalMemoryBytes()
+	var skipped int
+	for sample := range 3 {
+		if sample > 0 {
+			time.Sleep(time.Second)
+		}
+		r.beginSample()
+		pids, err := r.listPIDs()
+		if err != nil {
+			t.Fatalf("listPIDs() error = %v", err)
+		}
+		for _, pid := range pids {
+			info := r.info[:]
+			if pid <= 0 || r.pidInfo(pid, procPIDTaskAllInfo, 0, info) != len(info) {
+				continue
+			}
+			key := idleKey(info)
+			threadCount := int(int32(binary.LittleEndian.Uint32(info[taskAllInfoThreadNumOff:])))
+			usage, ok := r.cpuUsage(pid, threadCount)
+			if !ok {
+				continue
+			}
+			if last, ok := r.idle[pid]; ok && last == key {
+				skipped++
+				if usage != 0 {
+					t.Errorf("pid %d would be skipped as idle, but its threads sum to %d", pid, usage)
+				}
+			}
+			if usage == 0 {
+				r.idleNext[pid] = key
+			}
+		}
+	}
+	if skipped == 0 {
+		t.Fatal("no process was idle across samples; the skip never applies")
+	}
+}
+
+// A reused row of another user's process must be the row ps would print now.
+// ps runs over every reused process anyway; where the coalition's CPU time is
+// still unchanged after ps returns, nothing ran in between, so ps must print
+// zero pcpu as the reused row says. MOLE_TEST_REUSE_SAMPLES runs it longer.
+func TestIdleOtherReuseMatchesPS(t *testing.T) {
+	syms := libprocFuncs()
+	if syms.pidInfo == 0 || syms.coalitionUsage == 0 {
+		t.Skip("libproc coalition usage unavailable")
+	}
+	r := &libprocReader{listAllPIDs: syms.listAllPIDs, pidInfoFn: syms.pidInfo, coalitionUsageFn: syms.coalitionUsage}
+	r.memsize, _ = physicalMemoryBytes()
+	samples := 3
+	if n, err := strconv.Atoi(os.Getenv("MOLE_TEST_REUSE_SAMPLES")); err == nil && n > samples {
+		samples = n
+	}
+	var reused, checked int
+	for sample := range samples {
+		if sample > 0 {
+			time.Sleep(time.Second)
+		}
+		r.beginSample()
+		asked := make(map[int]bool)
+		procs, err := assembleProcessSample(r, processNameNeeds{}, func(pids []int) ([]ProcessInfo, error) {
+			for _, pid := range pids {
+				asked[pid] = true
+			}
+			return runPSForPIDs(pids)
+		})
+		if err != nil {
+			t.Fatalf("assembleProcessSample() error = %v", err)
+		}
+		// A row of another user's process that ps never read was reused.
+		var pids []int
+		for _, proc := range procs {
+			if _, other := r.otherKeys[int32(proc.PID)]; other && !asked[proc.PID] {
+				pids = append(pids, proc.PID)
+			}
+		}
+		reused += len(pids)
+		if len(pids) == 0 {
+			continue
+		}
+		fresh, err := runPSForPIDs(pids)
+		if err != nil {
+			t.Fatalf("runPSForPIDs() error = %v", err)
+		}
+		clear(r.coalitionCPU)
+		for _, row := range fresh {
+			key, ok := r.coalitionKey(int32(row.PID))
+			if !ok || key != r.otherKeys[int32(row.PID)] {
+				continue // it ran since, or exited
+			}
+			checked++
+			if row.CPU != 0 {
+				t.Errorf("pid %d (%s) was reused at 0.0%% CPU, but ps prints %.1f%% with its coalition idle", row.PID, row.Name, row.CPU)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatalf("no reused row could be checked (%d reused); the reuse never applies", reused)
+	}
+	t.Logf("%d rows reused, %d checked against ps", reused, checked)
+}
