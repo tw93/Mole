@@ -484,6 +484,7 @@ SPECS
 
 # Database files of one browser: Chromium keeps them in Default and Profile N,
 # Firefox, Zen and Thunderbird in one folder per profile.
+# Use NUL records so profile and database names stay intact through VACUUM.
 opt_browser_dbs() {
     local root="$1" names="$2" profile name f
     local -a files=()
@@ -494,12 +495,12 @@ opt_browser_dbs() {
         if [[ "$names" == "*.sqlite" ]]; then
             for f in "$profile"/*.sqlite; do
                 [[ "${f##*/}" == cookies.sqlite ]] && continue
-                [[ -f "$f" && ! -L "$f" ]] && printf '%s\n' "$f"
+                [[ -f "$f" && ! -L "$f" ]] && printf '%s\0' "$f"
             done
             continue
         fi
         for name in "${files[@]}"; do
-            [[ -f "$profile/$name" && ! -L "$profile/$name" ]] && printf '%s\n' "$profile/$name"
+            [[ -f "$profile/$name" && ! -L "$profile/$name" ]] && printf '%s\0' "$profile/$name"
         done
     done
     return 0
@@ -534,19 +535,27 @@ opt_sqlite_inspect() {
     fi
 }
 
+# VACUUM opens the path again after quick_check. A profile sync may
+# replace the database during that check, even with one of the same size.
+opt_browser_db_snapshot() {
+    local db="$1" profile="${1%/*}"
+    [[ -f "$db" && ! -L "$db" && ! -L "$profile" && ! -L "${profile%/*}" ]] || return 1
+    stat -c '%d:%i:%z:%s' -- "$db" 2> /dev/null
+}
+
 task_browser_dbs() {
     if ! command -v sqlite3 > /dev/null 2>&1; then
         opt_gray "Browser databases skipped, sqlite3 is not installed"
         opt_outcome unavailable
         return
     fi
-    local label owners root names db size reclaim verdict rc after info
+    local label owners root names db snapshot current size reclaim verdict rc after info
     local found=0 compact=0 done_count=0 failed=0 unreadable=0 skipped_any=false
     local -a open=() unsure=() names_list=()
     while IFS='|' read -r label owners root names; do
         [[ -d "$root" && ! -L "$root" ]] || continue
         local -a dbs=()
-        mapfile -t dbs < <(opt_browser_dbs "$root" "$names")
+        mapfile -d "" -t dbs < <(opt_browser_dbs "$root" "$names")
         [[ ${#dbs[@]} -gt 0 && -n "${dbs[0]}" ]] || continue
         IFS=',' read -ra names_list <<< "$owners"
         for db in "${dbs[@]}"; do
@@ -564,10 +573,11 @@ task_browser_dbs() {
                 break
             fi
             found=$((found + 1))
-            size=$(stat -c %s -- "$db" 2> /dev/null) || {
+            snapshot=$(opt_browser_db_snapshot "$db") || {
                 unreadable=$((unreadable + 1))
                 continue
             }
+            size="${snapshot##*:}"
             if ((size > MOLE_OPT_SQLITE_MAX_BYTES)); then
                 compact=$((compact + 1))
                 continue
@@ -590,6 +600,10 @@ task_browser_dbs() {
             if [[ "${DRY_RUN:-false}" == "true" ]]; then
                 done_count=$((done_count + 1))
                 OPT_RECLAIMED_BYTES=$((OPT_RECLAIMED_BYTES + reclaim))
+                continue
+            fi
+            if ! current=$(opt_browser_db_snapshot "$db") || [[ "$current" != "$snapshot" ]]; then
+                unreadable=$((unreadable + 1))
                 continue
             fi
             if mole_c sqlite3 -batch -cmd '.timeout 2000' "$db" 'VACUUM;' > /dev/null 2>&1; then

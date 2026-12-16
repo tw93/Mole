@@ -212,8 +212,9 @@ mole_purge_load_roots() {
     local -a roots=() kept=()
     MOLE_PURGE_ROOTS=()
     MOLE_PURGE_ROOTS_FROM_CONFIG=false
-    if [[ -f "$MOLE_PURGE_CONFIG_FILE" ]]; then
-        [[ -r "$MOLE_PURGE_CONFIG_FILE" ]] || return 2
+    local contents
+    contents=$(mole_read_optional_config "$MOLE_PURGE_CONFIG_FILE") || return 2
+    if [[ -n "$contents" ]]; then
         while IFS= read -r line || [[ -n "$line" ]]; do
             line="${line#"${line%%[![:space:]]*}"}"
             line="${line%"${line##*[![:space:]]}"}"
@@ -223,7 +224,7 @@ mole_purge_load_roots() {
             [[ "$line" == "~/"* ]] && line="$HOME/${line#"~/"}"
             [[ "$line" == /* ]] || continue
             roots+=("$line")
-        done < "$MOLE_PURGE_CONFIG_FILE"
+        done <<< "$contents"
         [[ ${#roots[@]} -gt 0 ]] && MOLE_PURGE_ROOTS_FROM_CONFIG=true
     fi
     if [[ "$MOLE_PURGE_ROOTS_FROM_CONFIG" == false ]]; then
@@ -248,7 +249,11 @@ mole_purge_load_roots() {
     home_real=$(readlink -e -- "$HOME" 2> /dev/null) || home_real="$HOME"
     local -A seen=()
     for path in "${roots[@]+"${roots[@]}"}"; do
-        real=$(readlink -e -- "$path" 2> /dev/null) || continue
+        # A command substitution strips trailing newlines and can turn a
+        # symlink target into a different existing directory. Keep the exact
+        # name until we know it fits the walk's line-oriented records.
+        IFS= read -r -d '' real < <(readlink -ez -- "$path" 2> /dev/null) || continue
+        [[ "$real" != *$'\n'* ]] || continue
         [[ -d "$real" ]] || continue
         # The whole filesystem or the whole home is not a project folder: the
         # walk would reach editor extensions and tool caches that ship
@@ -284,6 +289,7 @@ mole_purge_walk() {
     done < <(mole_purge_target_table)
     local rc=0
     mole_c timeout "$MOLE_PURGE_WALK_TIMEOUT" find "$root" -xdev -mindepth 1 -maxdepth "$MOLE_PURGE_MAX_DEPTH" \
+        \( -name $'*\n*' -prune \) -o \
         \( -type d \( "${names[@]}" \) -print -prune \) -o \
         \( -name '.*' -prune \) 2> /dev/null || rc=$?
     if [[ $rc -eq 0 || $rc -eq 1 ]]; then
@@ -312,7 +318,10 @@ mole_purge_has_authored() {
     rel="${path#"$repo"/}"
     [[ "$rel" != "$path" && -n "$rel" ]] || return 2
     rc=0
-    n=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR LC_ALL=C LANG=C \
+    # In literal mode Git reads the :(literal) prefix as filename text,
+    # silently returning no matches even for tracked build output.
+    n=$(env -u GIT_LITERAL_PATHSPECS -u GIT_GLOB_PATHSPECS -u GIT_NOGLOB_PATHSPECS -u GIT_ICASE_PATHSPECS \
+        -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR LC_ALL=C LANG=C \
         timeout "$MOLE_PURGE_PROBE_TIMEOUT" git -C "$repo" ls-files -z -- ":(literal)$rel" 2> /dev/null | wc -c) || rc=$?
     [[ $rc -eq 0 && "$n" =~ ^[0-9]+$ ]] || return 2
     ((n == 0)) && return 1

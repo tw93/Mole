@@ -21,10 +21,8 @@ MOLE_WHITELIST_PATTERNS=()
 mole_whitelist_load() {
     MOLE_WHITELIST=()
     MOLE_WHITELIST_PATTERNS=()
-    # A link whose target is gone is a whitelist that cannot be read, not none.
-    [[ -e "$MOLE_WHITELIST_FILE" || -L "$MOLE_WHITELIST_FILE" ]] || return 0
-    [[ -f "$MOLE_WHITELIST_FILE" && -r "$MOLE_WHITELIST_FILE" ]] || return 1
-    local line pattern
+    local line pattern contents
+    contents=$(mole_read_optional_config "$MOLE_WHITELIST_FILE") || return 1
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%$'\r'}"
         line="${line#"${line%%[![:space:]]*}"}"
@@ -39,7 +37,7 @@ mole_whitelist_load() {
                 [[ -n "$pattern" ]] && MOLE_WHITELIST_PATTERNS+=("$pattern")
                 ;;
         esac
-    done < "$MOLE_WHITELIST_FILE"
+    done <<< "$contents"
     return 0
 }
 
@@ -109,19 +107,18 @@ mole_whitelist_labels() {
 }
 
 mole_whitelist_save() {
-    local dir tmp entry
+    local dir tmp
     dir=$(dirname -- "$MOLE_WHITELIST_FILE")
     mkdir -p -- "$dir" || return 1
     tmp=$(mktemp "$dir/.whitelist.XXXXXX") || return 1
-    {
-        echo "# Mole whitelist: rules listed here are never cleaned."
-        echo "# One rule label per line, or a path or glob starting with / or ~."
-        for entry in "$@"; do printf '%s\n' "$entry"; done
-    } > "$tmp" || {
+    printf '%s\n' \
+        "# Mole whitelist: rules listed here are never cleaned." \
+        "# One rule label per line, or a path or glob starting with / or ~." \
+        "$@" > "$tmp" || {
         rm -f -- "$tmp"
         return 1
     }
-    mv -f -- "$tmp" "$MOLE_WHITELIST_FILE" || {
+    mv -fT -- "$tmp" "$MOLE_WHITELIST_FILE" || {
         rm -f -- "$tmp"
         return 1
     }

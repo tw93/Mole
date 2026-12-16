@@ -171,6 +171,12 @@ scan() {
         elif [[ $rc -ne 0 ]]; then
             walk_failed+=("$root")
         fi
+        # Never turn a partial walk into removal candidates. Other roots
+        # still get their own independent walk.
+        if [[ $rc -ne 0 ]]; then
+            stop_inline_spinner
+            continue
+        fi
         while IFS= read -r path; do
             [[ -n "$path" ]] || continue
             found+=("$path")

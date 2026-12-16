@@ -216,6 +216,39 @@ systemd_up() { mkdir -p "$TEST_ROOT/run-systemd"; export OPT_SYSTEMD_RUN_DIR="$T
     [ "$(stat -c %s "$ch")" -lt "$ch_before" ]
 }
 
+@test "browser identity changes after inspection leave replacements alone" {
+    export CALLS="$TEST_ROOT/vacuum"
+    fake_command pgrep 'exit 1'
+    fake_command sqlite3 '
+        if [[ "$*" == *quick_check* ]]; then
+            case "$CHANGE" in
+                replace) mv "$PROFILE/History" "$PROFILE/old"; touch "$PROFILE/History" ;;
+                link) mv "$PROFILE/History" "$PROFILE/old"; ln -s old "$PROFILE/History" ;;
+                profile) mv "$PROFILE" "$PROFILE.old"; ln -s "$PROFILE.old" "$PROFILE" ;;
+                grow) echo more >> "$PROFILE/History" ;;
+            esac
+            printf "4096\n512\nok\n"
+        else
+            echo "$*" >> "$CALLS"
+        fi'
+    local change
+    for change in replace link grow profile stable; do
+        export CHANGE="$change"
+        export PROFILE="$HOME/.config/chromium/$change"
+        mkdir -p "$PROFILE"
+        touch "$PROFILE/History"
+        mole_run optimize 'task_browser_dbs'
+        [ "$status" -eq 0 ]
+        if [[ "$change" == stable ]]; then
+            [ "$(wc -l < "$CALLS")" -eq 1 ]
+            grep -F "$PROFILE/History" "$CALLS"
+        else
+            [ ! -e "$CALLS" ]
+        fi
+        mv "$HOME/.config/chromium" "$TEST_ROOT/done-$change"
+    done
+}
+
 @test "a database over 100MB, or in a symlinked profile, is never vacuumed" {
     command -v sqlite3 > /dev/null || skip "sqlite3 not installed"
     local db="$HOME/.config/chromium/Default/History"
@@ -263,7 +296,7 @@ systemd_up() { mkdir -p "$TEST_ROOT/run-systemd"; export OPT_SYSTEMD_RUN_DIR="$T
     local p="$HOME/.config/chromium/Default"
     mkdir -p "$p"
     touch "$p/History" "$p/Web Data" "$p/Top Sites" "$p/Shortcuts" "$p/Cookies" "$p/Login Data"
-    mole_run optimize 'while IFS="|" read -r l o r n; do opt_browser_dbs "$r" "$n"; done < <(opt_browser_specs)'
+    mole_run optimize 'while IFS="|" read -r l o r n; do opt_browser_dbs "$r" "$n" | tr "\0" "\n"; done < <(opt_browser_specs)'
     [[ "$output" == *"$p/Web Data"* ]]
     [[ "$output" == *"$p/Top Sites"* ]]
     [[ "$output" == *"$p/Shortcuts"* ]]
@@ -276,7 +309,7 @@ systemd_up() { mkdir -p "$TEST_ROOT/run-systemd"; export OPT_SYSTEMD_RUN_DIR="$T
     mkdir -p "$old/storage" "$new" "$tb"
     touch "$old/places.sqlite" "$old/formhistory.sqlite" "$old/cookies.sqlite" "$old/storage/x.sqlite" "$old/key4.db"
     touch "$new/places.sqlite" "$tb/global-messages-db.sqlite" "$tb/cookies.sqlite"
-    mole_run optimize 'while IFS="|" read -r l o r n; do opt_browser_dbs "$r" "$n" | sed "s/^/$l: /"; done < <(opt_browser_specs)'
+    mole_run optimize 'while IFS="|" read -r l o r n; do opt_browser_dbs "$r" "$n" | tr "\0" "\n" | sed "s/^/$l: /"; done < <(opt_browser_specs)'
     [[ "$output" == *"Firefox: $old/places.sqlite"* ]]
     [[ "$output" == *"Firefox: $old/formhistory.sqlite"* ]]
     [[ "$output" == *"Firefox: $new/places.sqlite"* ]]
@@ -638,4 +671,39 @@ done'
     run bash "$REPO/mole" optimize --dry-run < /dev/null
     [ "$status" -eq 137 ]
     [[ "$output" != *"No pending config merges"* ]]
+}
+
+@test "browser paths keep embedded newlines through inspection and VACUUM" {
+    local ch="$HOME/.config/chromium/"$'Profile\nTwo' fx="$HOME/.mozilla/firefox/default"
+    mkdir -p "$ch" "$fx"
+    local db="$fx/"$'places\ncopy.sqlite'
+    touch "$ch/History" "$db" "$fx/cookies.sqlite" "$ch/Login Data"
+    export BROWSER_CALLS="$TEST_ROOT/calls"
+    fake_command sqlite3 '
+        if [[ "$*" == *quick_check* ]]; then
+            printf "%s\0" "$2" >> "$BROWSER_CALLS"
+            printf "4096\n512\nok\n"
+        elif [[ "$*" == *VACUUM* ]]; then
+            printf "%s\0" "$4" >> "$BROWSER_CALLS"
+        else
+            exit 1
+        fi'
+    local dry
+    for dry in true false; do
+        : > "$BROWSER_CALLS"
+        mole_run optimize "DRY_RUN=$dry; task_browser_dbs"
+        [ "$status" -eq 0 ]
+        local -a calls=()
+        mapfile -d "" -t calls < "$BROWSER_CALLS"
+        [ "${calls[0]}" = "file:$ch/History?mode=ro&immutable=1" ]
+        if [[ "$dry" == true ]]; then
+            [ "${#calls[@]}" -eq 2 ]
+            [ "${calls[1]}" = "file:$db?mode=ro&immutable=1" ]
+        else
+            [ "${#calls[@]}" -eq 4 ]
+            [ "${calls[1]}" = "$ch/History" ]
+            [ "${calls[2]}" = "file:$db?mode=ro&immutable=1" ]
+            [ "${calls[3]}" = "$db" ]
+        fi
+    done
 }
