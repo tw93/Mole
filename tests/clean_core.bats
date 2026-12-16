@@ -1611,7 +1611,7 @@ PLIST
     test_home="$(mktemp -d "${BATS_TEST_TMPDIR}/clean-1282-home.XXXXXX")"
     mkdir -p "$test_home/.config/mole"
 
-    local explicit_cache="$test_home/Library/Containers/com.apple.mediaanalysisd/Data/Library/Caches"
+    local explicit_cache="$test_home/Library/Containers/com.apple.AppStore/Data/Library/Caches"
     local generic_cache="$test_home/Library/Containers/com.example.generic/Data/Library/Caches"
     local compiled_cache="$generic_cache/com.apple.e5rt.e5bundlecache"
     local whitelisted_cache="$test_home/Library/Containers/com.example.whitelisted/Data/Library/Caches"
@@ -1649,6 +1649,47 @@ PLIST
         grep -qF "$preview_total" || return 1
     # The box keeps two lines: the total and the file list.
     [[ "$output" != *"Categories:"* && "$output" != *"add protection rules"* ]] || return 1
+}
+
+@test "mo clean protects mediaanalysisd, SiriEntityCache, and Suggestions (#2504)" {
+    local test_home
+    test_home="$(mktemp -d "${BATS_TEST_TMPDIR}/clean-2504-home.XXXXXX")"
+    mkdir -p "$test_home/.config/mole"
+
+    local media_tmp="$test_home/Library/Containers/com.apple.mediaanalysisd/Data/tmp/Pissarro"
+    local media_cache="$test_home/Library/Containers/com.apple.mediaanalysisd/Data/Library/Caches/com.apple.VisualIntelligence"
+    local siri_cache="$test_home/Library/Caches/SiriEntityCache"
+    local suggestions_dir="$test_home/Library/Suggestions/Harvesting"
+    mkdir -p "$media_tmp" "$media_cache" "$siri_cache" "$suggestions_dir"
+    dd if=/dev/zero of="$media_tmp/state.bin" bs=1024 count=64 2> /dev/null
+    dd if=/dev/zero of="$media_cache/ocr.index" bs=1024 count=64 2> /dev/null
+    dd if=/dev/zero of="$siri_cache/entities.db" bs=1024 count=64 2> /dev/null
+    dd if=/dev/zero of="$suggestions_dir/harvest.kvcache" bs=1024 count=64 2> /dev/null
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+should_protect_path "$HOME/Library/Containers/com.apple.mediaanalysisd/Data/tmp/Pissarro"
+should_protect_path "$HOME/Library/Containers/com.apple.mediaanalysisd/Data/Library/Caches/com.apple.VisualIntelligence"
+should_protect_path "$HOME/Library/Caches/SiriEntityCache"
+should_protect_path "$HOME/Library/Suggestions/Harvesting"
+EOF
+    [ "$status" -eq 0 ]
+
+    set_mock_sudo_uncached "$test_home"
+    set_mock_host_toolchains "$test_home"
+    run env HOME="$test_home" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=1 \
+        MOLE_TIMEOUT_MEDIUM_PROBE_SEC=30 \
+        PATH="$TEST_MOCK_BIN:$MOCK_TOOLCHAIN_BIN:$PATH" \
+        "$PROJECT_ROOT/mole" clean --dry-run
+    [ "$status" -eq 0 ]
+
+    local preview="$test_home/.config/mole/clean-list.txt"
+    if [[ -f "$preview" ]]; then
+        [[ "$(grep -cF "com.apple.mediaanalysisd" "$preview")" -eq 0 ]] || return 1
+        [[ "$(grep -cF "SiriEntityCache" "$preview")" -eq 0 ]] || return 1
+        [[ "$(grep -cF "Library/Suggestions" "$preview")" -eq 0 ]] || return 1
+    fi
 }
 
 @test "dry-run ledger keeps shell-timeout child candidates and unknown sizes" {

@@ -1532,7 +1532,8 @@ clean_app_caches() {
     # Do not clean ~/Library/Autosave Information by default: it can contain
     # recoverable user documents, not only disposable cache data.
     safe_clean ~/Library/IdentityCaches/* "Identity caches" || true
-    safe_clean ~/Library/Suggestions/* "Siri suggestions cache" || true
+    # Do not clean ~/Library/Suggestions: Siri Suggestions and Visual Intelligence
+    # keep active state here that macOS does not always rebuild cleanly (#2504).
     # Do not clean ~/Library/Calendars/Calendar Cache*: CalendarAgent keeps this
     # SQLite index open in the background. Deleting it while the daemon is
     # running can crash Calendar.app until logout/login (#1508). Apple treats
@@ -1549,8 +1550,9 @@ clean_app_caches() {
 
     # Sandboxed app caches
     _clean_wallpaper_renders || return $?
-    safe_clean ~/Library/Containers/com.apple.mediaanalysisd/Data/Library/Caches/* "Media analysis cache"
-    safe_clean ~/Library/Containers/com.apple.mediaanalysisd/Data/tmp/* "Media analysis temp files"
+    # Do not clean com.apple.mediaanalysisd (Data/Library/Caches or Data/tmp):
+    # wiping its temp/index state breaks macOS Visual Intelligence / Siri screen
+    # shortcut ("OCR models not yet compiled") until Siri is reset or macOS updates (#2504).
     safe_clean ~/Library/Containers/com.apple.AppStore/Data/Library/Caches/* "App Store cache"
     safe_clean ~/Library/Containers/com.apple.configurator.xpc.InternetService/Data/tmp/* "Apple Configurator temp files"
     safe_clean ~/Library/Containers/com.apple.wallpaper.extension.aerials/Data/tmp/* "Wallpaper aerials temp files"

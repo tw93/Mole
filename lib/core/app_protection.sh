@@ -206,7 +206,7 @@ should_protect_data() {
     local bundle_id="$1"
 
     case "$bundle_id" in
-        com.apple.* | loginwindow | dock | systempreferences | finder | safari)
+        com.apple.* | loginwindow | dock | systempreferences | finder | safari | SiriEntityCache)
             return 0
             ;;
         # CUPS is an OS-provided subsystem with no user-facing app; without this
@@ -642,6 +642,12 @@ should_protect_path() {
     # 4. Check for specific hardcoded critical patterns
     case "$lower_path" in
         *com.apple.settings* | *com.apple.systemsettings* | *com.apple.controlcenter* | *com.apple.finder* | *com.apple.dock*)
+            return 0
+            ;;
+        */library/containers/com.apple.mediaanalysisd | */library/containers/com.apple.mediaanalysisd/* | \
+            *com.apple.visualintelligence* | \
+            */library/caches/sirientitycache | */library/caches/sirientitycache/* | \
+            */library/suggestions | */library/suggestions/*)
             return 0
             ;;
     esac
