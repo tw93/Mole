@@ -745,8 +745,14 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     export PROC="$TEST_ROOT/proc"
     fake_command pgrep 'exit 1'
     fake_proc "$PROC" 101 "$UID" "PM2 daemon" /usr/bin/node "PM2 daemon"
-    mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state npm,node'
+    make_cache "$HOME/.npm/_cacache"
+    mole_run clean '
+        _MOLE_PROC_ROOT=$PROC
+        row=$(mole_developer_rules | grep "|npm cache|") || exit 3
+        clean_rule "npm cache" "$HOME/.npm/_cacache" "${row##*|}"'
     [ "$status" -eq 0 ]
+    [[ "$output" == *"is running"* ]]
+    [ -f "$HOME/.npm/_cacache/entry/blob" ]
     mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state yarn'
     [ "$status" -eq 1 ]
 }
