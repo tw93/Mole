@@ -88,6 +88,21 @@ whitelist_note() {
     fi
 }
 
+# Node can rewrite both comm and argv[0] (for example, PM2 does).
+# Reuse a preview snapshot only. A real cleanup needs a fresh check.
+CLEAN_NODE_STATE=""
+clean_node_executable() {
+    local exes line rc=1
+    exes=$(mole_running_exes) || return 2
+    while IFS= read -r line; do
+        case "$line" in
+            comm:*) rc=2 ;;
+            */node) return 0 ;;
+        esac
+    done <<< "$exes"
+    return "$rc"
+}
+
 # 0 when any owner runs, 1 when none does, 2 when a probe cannot tell.
 CLEAN_FLATPAK_PS_STATE=""
 CLEAN_FLATPAK_PS=""
@@ -130,6 +145,17 @@ rule_owner_state() {
     if [[ ${#names[@]} -gt 0 ]]; then
         probe=0
         mole_process_running "${names[@]}" || probe=$?
+        [[ $probe -eq 0 ]] && return 0
+        [[ $probe -eq 1 ]] || rc=2
+    fi
+    if [[ ",$owners," == *,node,* ]]; then
+        if [[ "$DRY_RUN" == true && -n "$CLEAN_NODE_STATE" ]]; then
+            probe=$CLEAN_NODE_STATE
+        else
+            probe=0
+            clean_node_executable || probe=$?
+            if [[ "$DRY_RUN" == true ]]; then CLEAN_NODE_STATE=$probe; fi
+        fi
         [[ $probe -eq 0 ]] && return 0
         [[ $probe -eq 1 ]] || rc=2
     fi
