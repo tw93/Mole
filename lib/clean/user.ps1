@@ -13,6 +13,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 . "$scriptDir\..\core\base.ps1"
 . "$scriptDir\..\core\log.ps1"
 . "$scriptDir\..\core\file_ops.ps1"
+. "$PSScriptRoot\cache_guard.ps1"
 
 # ============================================================================
 # Windows Temp Files Cleanup
@@ -98,6 +99,43 @@ function Clear-ErrorReports {
 }
 
 # ============================================================================
+# Squirrel Installer Staging Cleanup
+# ============================================================================
+
+function Test-MoleSquirrelIdle {
+    if (-not (Test-MoleCacheOwnerIdle -Names @('Update', 'Squirrel'))) { return $false }
+    if (-not $env:TEMP -or -not [IO.Directory]::Exists($env:TEMP)) { return $true }
+    try {
+        foreach ($lock in [IO.Directory]::EnumerateFileSystemEntries($env:TEMP, '.squirrel-lock-*')) {
+            try { $attr = [IO.File]::GetAttributes($lock) }
+            catch [IO.FileNotFoundException] { continue }
+            if ($attr -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) { return $false }
+            ([IO.File]::Open($lock, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)).Dispose()
+        }
+        return $true
+    }
+    catch { return $false }
+}
+
+function Clear-SquirrelTemp {
+    param([int]$DaysOld = 7)
+    if (-not $env:LOCALAPPDATA) { return }
+    $root = Join-Path $env:LOCALAPPDATA 'SquirrelTemp'
+    $snapshot = Get-MolePathSnapshot -Path $root
+    if (-not $snapshot) { return }
+    $cutoff = (Get-Date).AddDays(-$DaysOld)
+    try { $entries = @([IO.Directory]::EnumerateFileSystemEntries($root) | Select-Object -First 256) }
+    catch { return }
+    if (-not (Test-MolePathSnapshot $snapshot) -or -not (Test-MoleSquirrelIdle)) { return }
+    foreach ($entry in $entries) {
+        $entryPath = $entry
+        if (-not (Test-MoleOldErrorReport -Path $entryPath -Cutoff $cutoff -MaxEntries 50000 -Seconds 10)) { continue }
+        $guard = { (Test-MolePathSnapshot $snapshot) -and (Test-MoleSquirrelIdle) -and (Test-MoleOldErrorReport -Path $entryPath -Cutoff $cutoff -MaxEntries 50000 -Seconds 10) }
+        Remove-SafeItems -Paths @($entryPath) -Description 'Squirrel installer temp' -CanRemove $guard
+    }
+}
+
+# ============================================================================
 # Log Files Cleanup
 # ============================================================================
 
@@ -146,6 +184,7 @@ function Invoke-UserCleanup {
     # Always clean these
     Clear-UserTempFiles -DaysOld $TempDaysOld
     $script:MoleUserTempCleanedDays = $TempDaysOld
+    Clear-SquirrelTemp -DaysOld $TempDaysOld
     Clear-ErrorReports -DaysOld 7
     Clear-UserLogs -DaysOld $LogDaysOld
     
