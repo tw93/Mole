@@ -211,6 +211,14 @@ type initializeMsg struct{}
 
 type tickMsg time.Time
 
+// A message and not an optimistic status, so the footer shows "Copied" only
+// after pbcopy accepted the text.
+type clipboardResultMsg struct {
+	seq   uint64
+	paths []string
+	err   error
+}
+
 type deleteProgressMsg struct {
 	done         bool
 	err          error
@@ -246,6 +254,8 @@ type model struct {
 	deleting            bool
 	deleteCount         *int64
 	deleteNotice        string
+	copyNotice          string
+	copySeq             uint64
 	cache               map[string]historyEntry
 	cacheClock          uint64
 	largeSelected       int
