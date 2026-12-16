@@ -27,6 +27,19 @@ make_cache() {
     [ ! -e "$HOME/.cache/moletool/entry" ]
 }
 
+@test "owner notes name the matched process and reset between rules" {
+    make_cache "$HOME/.cache/first"
+    make_cache "$HOME/.cache/second"
+    fake_command pgrep 'case "${!#}" in pip3|yarn) exit 0 ;; *) exit 1 ;; esac'
+    mole_run clean '
+        DRY_RUN=true
+        clean_rule "pip cache" "$HOME/.cache/first" "pip,pip3"
+        clean_rule "Yarn cache" "$HOME/.cache/second" "yarn,node"'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"pip cache · skipped while pip3 is running"* ]]
+    [[ "$output" == *"Yarn cache · skipped while yarn is running"* ]]
+}
+
 @test "a rule is skipped when the owner probe cannot run" {
     make_cache "$HOME/.cache/moletool"
     fake_command pgrep 'exit 3'
@@ -563,7 +576,7 @@ start_owner() {
     echo '{}' > "$HOME/.config/obsidian/obsidian.json"
     start_owner electron37
     mole_run clean 'clean_user_rules'
-    [[ "$output" == *"Obsidian cache · skipped while obsidian is running"* ]]
+    [[ "$output" == *"Obsidian cache · skipped while electron is running"* ]]
     [ -f "$HOME/.config/obsidian/Cache/entry/blob" ]
     kill "$OWNER_PID"; wait "$OWNER_PID" 2> /dev/null || true
     OWNER_PID=""
