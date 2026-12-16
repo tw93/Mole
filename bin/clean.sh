@@ -491,17 +491,33 @@ clean_trash() {
     for e in "${entries[@]}"; do
         mole_cache_child_ok "$e" "$files" || continue
         eligible+=("$e")
-        kb=$((kb + $(mole_path_kb "$e")))
     done
+    if [[ ${#eligible[@]} -gt 0 ]]; then
+        kb=$(mole_rule_paths_kb "${eligible[@]}")
+    fi
+    if [[ "$DRY_RUN" == "true" ]]; then
+        if [[ ${#eligible[@]} -gt 0 ]]; then
+            report_line "Trash" "$kb" "${#eligible[@]}"
+            add_total "$kb" "${#eligible[@]}"
+        fi
+        end_section
+        return 0
+    fi
+    local -a failed_entries=()
     for e in ${eligible[@]+"${eligible[@]}"}; do
         if mole_remove_cache "$e" "$files" clean "Trash"; then
             removed=$((removed + 1))
             meta="$info/${e##*/}.trashinfo"
-            [[ -f "$meta" ]] && mole_remove_cache "$meta" "$info" clean "Trash info" || true
+            if [[ -f "$meta" ]]; then
+                mole_remove_cache "$meta" "$info" clean "Trash info" || true
+            fi
         else
-            left=$((left + $(mole_path_kb "$e")))
+            failed_entries+=("$e")
         fi
     done
+    if [[ ${#failed_entries[@]} -gt 0 ]]; then
+        left=$(mole_rule_paths_kb "${failed_entries[@]}")
+    fi
     kb=$((kb > left ? kb - left : 0))
     if ((removed > 0)); then
         report_line "Trash" "$kb" "$removed"
