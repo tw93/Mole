@@ -2,6 +2,16 @@
 
 This is the synchronization entry point for **Mole CLI (Windows)**, branch `windows` of `tw93/Mole`. Workflow and the four canonical product names are in [AGENTS.md](AGENTS.md#product-synchronization). Source review baseline: `ab9e2b7e`, 2026-10-15, Asia/Singapore. The initial source/record review did not establish runtime acceptance or release delivery; dated receipts below keep those layers separate. Record reconciliation on 2026-10-25 froze `windows` at `9c408d72` and `main` at `2fb59782`, both matching their remote refs after that initial fetch. Release candidate source heads are `main` at `8eb31131` and `windows` at `b04cb5ac`; dated earlier receipts below keep their original scope.
 
+## 2026-12-16: DirectoryInfo tree/error-report perf, -- across commands, and NTFS hardlink regression (#2497, #2498, #2499)
+
+Source: Mole CLI (Windows) PR `#2497` (`ae93910d`), PR `#2498` (`aa1e0eeb`), and PR `#2499` (`bacaf402`), landed on `windows` (2026-12-16 SGT).
+
+| Change | Destinations | Evidence and next check |
+| --- | --- | --- |
+| Switch `Get-TreeItemsNoFollow`, `Test-MoleOldErrorReport`, and `Clear-ErrorReports` to `[IO.DirectoryInfo].EnumerateFileSystemInfos()` and expose `IsLink` in `Get-MoleChildSnapshot` to stop before descending into directories swapped to junctions (`#2497`) | Implemented (Mole CLI (Windows), `ae93910d`); Not applicable (Mole for Windows: `WindowsFileSystem.cs` already enumerates via Win32 handles without traversing reparse points; Mole CLI (macOS), Mole Mac: POSIX/Darwin link-safe traversal) | `tests/CleanupBoundary.Tests.ps1` (`Stops before descending when Get-MoleChildSnapshot marks a subdirectory as a link`), 5/5 PR CI + post-merge `windows` `Check` (`49715166887`) & `Validation` (`49715166731`) green |
+| Stop option parsing and `Test-MoleUpdateNoticeAllowed` flag scanning at literal `--` across all commands in `mole.ps1` and keep `mo -- --help` exiting 2 (`#2498`) | Implemented (Mole CLI (Windows), `aa1e0eeb`); Implemented (Mole CLI (macOS), `a09130e5` / `32e50eba`, `I-209` / `I-229`); Not applicable (Mole Mac, Mole for Windows: native GUI apps without shell CLI `--` terminator loop) | `tests/Router.Tests.ps1`, `tests/UpdateNotice.Tests.ps1`, 5/5 PR CI + post-merge `windows` `Check` & `Validation` green |
+| Lock `measureOldDownloads` aged loose NTFS hardlink single-counting with `TestOldDownloadsCountsHardlinksOnce` in `cmd/analyze/hardlink_windows_test.go` (`#2499`) | Implemented (Mole CLI (Windows), `bacaf402`); Implemented (Mole CLI (macOS), `232163fe`, PR `#2384`, `I-213`); Not applicable (Mole Mac, Mole for Windows: native GUI Analyze views without Go `measureOldDownloads`) | `GOOS=windows go test -c ./cmd/analyze/...`, Windows CI `Tests (pwsh)` / `Tests (powershell)` + post-merge `Check` & `Validation` green |
+
 ## 2026-12-16: Status collector/TUI perf and `%TEMP%` log dry-run deduplication (`#2485`, `#2486`, `#2487`)
 
 Source: Mole CLI (Windows) PR `#2485` (`6c63d103`), PR `#2486` (`a224215e`), and PR `#2487` (`3f0e89e5`), landed on `windows` (2026-12-16 SGT).
