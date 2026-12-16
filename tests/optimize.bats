@@ -263,7 +263,7 @@ systemd_up() { mkdir -p "$TEST_ROOT/run-systemd"; export OPT_SYSTEMD_RUN_DIR="$T
     local p="$HOME/.config/chromium/Default"
     mkdir -p "$p"
     touch "$p/History" "$p/Web Data" "$p/Top Sites" "$p/Shortcuts" "$p/Cookies" "$p/Login Data"
-    mole_run optimize 'while IFS="|" read -r l o r n; do opt_browser_dbs "$r" "$n"; done < <(opt_browser_specs)'
+    mole_run optimize 'while IFS="|" read -r l o r n; do opt_browser_dbs "$r" "$n" | tr "\0" "\n"; done < <(opt_browser_specs)'
     [[ "$output" == *"$p/Web Data"* ]]
     [[ "$output" == *"$p/Top Sites"* ]]
     [[ "$output" == *"$p/Shortcuts"* ]]
@@ -276,7 +276,7 @@ systemd_up() { mkdir -p "$TEST_ROOT/run-systemd"; export OPT_SYSTEMD_RUN_DIR="$T
     mkdir -p "$old/storage" "$new" "$tb"
     touch "$old/places.sqlite" "$old/formhistory.sqlite" "$old/cookies.sqlite" "$old/storage/x.sqlite" "$old/key4.db"
     touch "$new/places.sqlite" "$tb/global-messages-db.sqlite" "$tb/cookies.sqlite"
-    mole_run optimize 'while IFS="|" read -r l o r n; do opt_browser_dbs "$r" "$n" | sed "s/^/$l: /"; done < <(opt_browser_specs)'
+    mole_run optimize 'while IFS="|" read -r l o r n; do opt_browser_dbs "$r" "$n" | tr "\0" "\n" | sed "s/^/$l: /"; done < <(opt_browser_specs)'
     [[ "$output" == *"Firefox: $old/places.sqlite"* ]]
     [[ "$output" == *"Firefox: $old/formhistory.sqlite"* ]]
     [[ "$output" == *"Firefox: $new/places.sqlite"* ]]
@@ -638,4 +638,34 @@ done'
     run bash "$REPO/mole" optimize --dry-run < /dev/null
     [ "$status" -eq 137 ]
     [[ "$output" != *"No pending config merges"* ]]
+}
+
+@test "browser paths keep embedded newlines through inspection and VACUUM" {
+    local ch="$HOME/.config/chromium/"$'Profile\nTwo' fx="$HOME/.mozilla/firefox/default"
+    mkdir -p "$ch" "$fx"
+    local db="$fx/"$'places\ncopy.sqlite'
+    touch "$ch/History" "$db" "$fx/cookies.sqlite" "$ch/Login Data"
+    export BROWSER_CALLS="$TEST_ROOT/calls"
+    fake_command sqlite3 '
+        if [[ "$*" == *quick_check* ]]; then
+            printf "%s\0" "$2" >> "$BROWSER_CALLS"
+            printf "4096\n512\nok\n"
+        elif [[ "$*" == *VACUUM* ]]; then
+            printf "%s\0" "$4" >> "$BROWSER_CALLS"
+        else
+            exit 1
+        fi'
+    local dry
+    for dry in true false; do
+        : > "$BROWSER_CALLS"
+        mole_run optimize "DRY_RUN=$dry; task_browser_dbs"
+        [ "$status" -eq 0 ]
+        {
+            printf 'file:%s?mode=ro&immutable=1\0' "$ch/History"
+            if [[ "$dry" == false ]]; then printf '%s\0' "$ch/History"; fi
+            printf 'file:%s?mode=ro&immutable=1\0' "$db"
+            if [[ "$dry" == false ]]; then printf '%s\0' "$db"; fi
+        } > "$TEST_ROOT/expected"
+        cmp "$TEST_ROOT/expected" "$BROWSER_CALLS"
+    done
 }
