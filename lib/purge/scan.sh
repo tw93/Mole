@@ -169,7 +169,7 @@ mole_purge_git_top() {
     local d="$1" home_real
     home_real=$(readlink -e -- "$HOME" 2> /dev/null) || home_real="$HOME"
     while [[ -n "$d" && "$d" != / && "$d" != "$home_real" && "$d" != "$HOME" ]]; do
-        if [[ -e "$d/.git" ]]; then
+        if [[ -e "$d/.git" || -L "$d/.git" ]]; then
             printf '%s' "$d"
             return 0
         fi
@@ -308,13 +308,17 @@ mole_purge_has_authored() {
     out=$(mole_c timeout "$MOLE_PURGE_PROBE_TIMEOUT" find "$path" \( -name .git -o -name '*-keypair.json' \) -print -quit 2> /dev/null) || rc=$?
     [[ $rc -eq 0 ]] || return 2
     [[ -z "$out" ]] || return 0
-    mole_purge_git_top "${path%/*}" > /dev/null || return 1
+    local nearest
+    nearest=$(mole_purge_git_top "${path%/*}") || return 1
+    # A broken metadata link can make Git silently discover the outer
+    # repository. Its index cannot answer for this project.
+    [[ ! -L "$nearest/.git" || -e "$nearest/.git" ]] || return 2
     command -v git > /dev/null 2>&1 || return 2
     # The user's GIT_DIR or GIT_WORK_TREE (a dotfiles repo) must not answer
     # for the project's own repository.
     repo=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR LC_ALL=C LANG=C \
-        git -C "${path%/*}" rev-parse --show-toplevel 2> /dev/null) || return 2
-    repo=$(readlink -e -- "$repo" 2> /dev/null) || return 2
+        timeout "$MOLE_PURGE_PROBE_TIMEOUT" git -C "${path%/*}" rev-parse --show-toplevel 2> /dev/null) || return 2
+    repo=$(mole_c timeout "$MOLE_PURGE_PROBE_TIMEOUT" readlink -e -- "$repo" 2> /dev/null) || return 2
     rel="${path#"$repo"/}"
     [[ "$rel" != "$path" && -n "$rel" ]] || return 2
     rc=0

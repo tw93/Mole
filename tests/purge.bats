@@ -52,6 +52,54 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" == *"bin=not build output"* ]]
 }
 
+@test "unresolved Git markers cannot fall through to a parent repository" {
+    local repo="$HOME/www/outer"
+    mkdir -p "$repo"/{broken,normal}/target
+    git -C "$repo" init -q
+    touch "$repo"/{broken,normal}/Cargo.toml
+    ln -s "$HOME/missing" "$repo/broken/.git"
+    purge_run '
+        for project in broken normal; do
+            echo "$project=$(mole_purge_refusal "$HOME/www/outer/$project/target")"
+        done
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = $'broken=could not be checked in time\nnormal=ok' ]
+}
+
+@test "purge repository probes discard partial roots and keep scanning other projects" {
+    local project stage
+    for project in slow other; do
+        mkdir -p "$HOME/www/$project/target"
+        touch "$HOME/www/$project/Cargo.toml"
+        git -C "$HOME/www/$project" init -q
+    done
+    export REAL_TIMEOUT
+    REAL_TIMEOUT=$(command -v timeout)
+    fake_command timeout '
+        if [[ "$1" == 7 ]]; then
+            case "$STAGE:$2:$3:$4:$5" in
+                "git:git:-C:$HOME/www/slow:rev-parse" | "path:readlink:-e:--:$HOME/www/slow")
+                    # The prefix alone is a valid repository, but the probe timed out.
+                    echo "$HOME/www/slow"
+                    exit 124
+                    ;;
+            esac
+        fi
+        exec "$REAL_TIMEOUT" "$@"'
+    for stage in git path; do
+        export STAGE="$stage"
+        purge_run '
+            MOLE_PURGE_PROBE_TIMEOUT=7
+            for project in slow other; do
+                echo "$project=$(mole_purge_refusal "$HOME/www/$project/target")"
+            done
+        '
+        [ "$status" -eq 0 ]
+        [ "$output" = $'slow=could not be checked in time\nother=ok' ] || { echo "$stage: $output"; return 1; }
+    done
+}
+
 @test "authored content keeps a folder: a repository, keypairs, files git tracks" {
     for n in a b c; do mkdir -p "$HOME/www/$n/target/x"; echo x > "$HOME/www/$n/Cargo.toml"; done
     mkdir -p "$HOME/www/a/target/x/.git"
