@@ -1549,8 +1549,9 @@ clean_app_caches() {
 
     # Sandboxed app caches
     _clean_wallpaper_renders || return $?
+    # Leave mediaanalysisd's Data/tmp alone. Visual Intelligence stopped
+    # working after cleanup removed Pissarro and other state there (#2504).
     safe_clean ~/Library/Containers/com.apple.mediaanalysisd/Data/Library/Caches/* "Media analysis cache"
-    safe_clean ~/Library/Containers/com.apple.mediaanalysisd/Data/tmp/* "Media analysis temp files"
     safe_clean ~/Library/Containers/com.apple.AppStore/Data/Library/Caches/* "App Store cache"
     safe_clean ~/Library/Containers/com.apple.configurator.xpc.InternetService/Data/tmp/* "Apple Configurator temp files"
     safe_clean ~/Library/Containers/com.apple.wallpaper.extension.aerials/Data/tmp/* "Wallpaper aerials temp files"

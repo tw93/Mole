@@ -1612,11 +1612,14 @@ PLIST
     mkdir -p "$test_home/.config/mole"
 
     local explicit_cache="$test_home/Library/Containers/com.apple.mediaanalysisd/Data/Library/Caches"
+    local media_tmp="$test_home/Library/Containers/com.apple.mediaanalysisd/Data/tmp"
     local generic_cache="$test_home/Library/Containers/com.example.generic/Data/Library/Caches"
     local compiled_cache="$generic_cache/com.apple.e5rt.e5bundlecache"
     local whitelisted_cache="$test_home/Library/Containers/com.example.whitelisted/Data/Library/Caches"
     local protected_cache="$test_home/Library/Containers/com.apple.Safari/Data/Library/Caches"
     mkdir -p "$explicit_cache" "$generic_cache" "$compiled_cache" "$whitelisted_cache" "$protected_cache"
+    mkdir -p "$media_tmp/Pissarro"
+    touch "$media_tmp/Pissarro/state"
     dd if=/dev/zero of="$explicit_cache/explicit.bin" bs=1024 count=1024 2> /dev/null
     dd if=/dev/zero of="$generic_cache/generic.bin" bs=1024 count=1024 2> /dev/null
     dd if=/dev/zero of="$compiled_cache/model.bin" bs=1024 count=1024 2> /dev/null
@@ -1634,6 +1637,7 @@ PLIST
     local preview="$test_home/.config/mole/clean-list.txt"
     [[ -f "$preview" ]] || return 1
     [[ "$(grep -cF "$explicit_cache/explicit.bin" "$preview")" -eq 1 ]] || return 1
+    [[ "$(grep -cF "$media_tmp" "$preview")" -eq 0 ]] || return 1
     [[ "$(grep -cF "$generic_cache/generic.bin" "$preview")" -eq 1 ]] || return 1
     [[ "$(grep -cF "$compiled_cache/model.bin" "$preview")" -eq 0 ]] || return 1
     [[ "$(grep -cF "$whitelisted_cache/keep.bin" "$preview")" -eq 0 ]] || return 1
