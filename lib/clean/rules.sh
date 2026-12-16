@@ -561,12 +561,15 @@ mole_select_old_versions() {
     active="${active%%/*}"
     [[ -n "$active" && -e "$root/$active" ]] || return 0
 
-    local -a others=()
-    while IFS= read -r -d '' entry; do
+    local -a others=() entries=()
+    # A sorted prefix cannot establish which other version is newest.
+    mapfile -d '' -t entries < <(find "$root" -mindepth 1 -maxdepth 1 -printf '%T@\t%f\0' 2> /dev/null | sort -z -t $'\t' -k1,1 -rn) || return 0
+    wait "$!" || return 0
+    for entry in "${entries[@]}"; do
         name="${entry#*$'\t'}"
         [[ "$name" == [0-9]* && "$name" != "$active" ]] || continue
         others+=("$name")
-    done < <(find "$root" -mindepth 1 -maxdepth 1 -printf '%T@\t%f\0' 2> /dev/null | sort -z -t $'\t' -k1,1 -rn)
+    done
     ((${#others[@]} > 1)) || return 0
 
     # Which versions run cannot be told: nothing is selected (clean says so).

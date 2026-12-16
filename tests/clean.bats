@@ -703,6 +703,23 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     grep -q "system df" "$TEST_ROOT/docker.log"
 }
 
+@test "old versions stay when the timestamp listing fails after emitting names" {
+    local root="$HOME/versions"
+    for name in 1.0 2.0 3.0; do make_cache "$root/$name"; done
+    ln -s "$root/3.0" "$HOME/current"
+    fake_command find '
+        if [[ "$1" == "$HOME/versions" ]]; then
+            printf "2\t2.0\0%s\t1.0\0" 1
+            exit 1
+        fi
+        exec /usr/bin/find "$@"'
+    mole_run clean 'mole_running_exes() { return 0; }
+        clean_rule "Old versions" "$HOME/versions" "" "versions:$HOME/current"'
+    [ "$status" -eq 0 ]
+    [ -f "$root/1.0/entry/blob" ]
+    [ -f "$root/2.0/entry/blob" ]
+}
+
 @test "old agent versions: the active one and the newest other stay" {
     v="$HOME/.local/share/claude/versions"
     mkdir -p "$v" "$HOME/.local/bin"
