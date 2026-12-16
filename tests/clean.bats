@@ -92,6 +92,29 @@ make_cache() {
     [ "$output" -lt "$((first_kb + second_kb))" ]
 }
 
+@test "partial cache and Trash listings never feed preview or removal" {
+    local trash="$HOME/.local/share/Trash"
+    make_cache "$trash/files"
+    make_cache "$HOME/.cache/sample"
+    fake_command find '
+        case "$1" in
+            "$HOME/.cache/sample"|"$HOME/.local/share/Trash/files")
+                printf "%s\0" "$1/entry"
+                exit 1 ;;
+        esac
+        exec /usr/bin/find "$@"'
+    for dry in true false; do
+        mole_run clean 'DRY_RUN='"$dry"'
+            clean_rule Sample "$HOME/.cache/sample" ""
+            clean_trash
+            echo "items=$TOTAL_ITEMS"'
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"items=0"* ]]
+        [ -f "$HOME/.cache/sample/entry/blob" ]
+        [ -f "$trash/files/entry/blob" ]
+    done
+}
+
 @test "failed batch sizing falls back to per-path sizing and logs the failure" {
     local root="$HOME/.bun/install/cache" expected
     export MOLE_TEST_DU
@@ -361,6 +384,20 @@ start_owner() {
     for d in deps remote gen npm; do [ ! -e "$HOME/.cache/deno/$d/entry" ]; done
     [ -f "$HOME/.cache/deno/location_data/entry/blob" ]
     [ -f "$HOME/.cache/deno/dl/entry/blob" ]
+}
+
+@test "uv skips the whole prune for a whitelisted path inside its reported cache" {
+    make_cache "$HOME/custom/uv"
+    fake_command uv 'case "$1 $2" in "cache dir") echo "$HOME/custom/uv" ;; "cache prune") touch "$HOME/pruned" ;; esac'
+    fake_command pgrep 'exit 1'
+    mkdir -p "$HOME/.config/mole"
+    echo "$HOME/custom/uv/entry/*" > "$HOME/.config/mole/whitelist"
+    for dry in true false; do
+        mole_run clean 'mole_whitelist_load; DRY_RUN='"$dry"'; clean_rule "uv cache" "$HOME/.cache/uv" "uv,uvx" "tool:uv"'
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"whitelist"* ]]
+        [ ! -e "$HOME/pruned" ]
+    done
 }
 
 @test "uv: uv cache prune runs when uv exists, the folder is never rm'd, and without uv nothing happens" {

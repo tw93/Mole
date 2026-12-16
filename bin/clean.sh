@@ -243,9 +243,9 @@ clean_rule_collect() {
         ((n > 2)) && group_note "$label · skipped (process state unknown)"
         return 0
     fi
-    while IFS= read -r -d '' child; do
-        children+=("$child")
-    done < <(mole_rule_children "$root" "$selector")
+    # Reading to EOF does not mean the producer completed successfully.
+    mapfile -d '' -t children < <(mole_rule_children "$root" "$selector") || return 0
+    wait "$!" || return 0
     [[ ${#children[@]} -gt 0 ]] || return 0
 
     if mole_whitelisted "$label" "$root"; then
@@ -323,7 +323,8 @@ clean_uv_cache() {
     command -v uv > /dev/null 2>&1 || return 0
     dir=$(mole_c timeout 10 uv cache dir 2> /dev/null) || return 0
     [[ "$dir" == /* && "$dir" != *$'\n'* && -d "$dir" ]] || return 0
-    if mole_whitelisted "$label" "$dir" || mole_whitelisted "$label" "$root"; then
+    # uv prunes the entire cache and cannot exclude individual entries.
+    if mole_whitelisted "$label" "$dir" || mole_whitelisted "$label" "$root" || mole_whitelist_keeps_child "$dir"; then
         group_note "$(whitelist_note "$label")"
         return 0
     fi
@@ -473,8 +474,8 @@ clean_trash() {
     fi
     local -a entries=() eligible=()
     local e
-    while IFS= read -r -d '' e; do entries+=("$e"); done < <(find "$files" -mindepth 1 -maxdepth 1 -print0 2> /dev/null)
-    if [[ ${#entries[@]} -eq 0 ]]; then
+    mapfile -d '' -t entries < <(find "$files" -mindepth 1 -maxdepth 1 -print0 2> /dev/null)
+    if ! wait "$!" || [[ ${#entries[@]} -eq 0 ]]; then
         end_section
         return 0
     fi
