@@ -1145,6 +1145,26 @@ fake_snap_proc() {
     [ "$output" = "Package cache and journal need sudo" ]
 }
 
+@test "journal vacuum logs the action without claiming unmeasured savings" {
+    fake_command sudo '[[ "$*" == "journalctl --vacuum-time=2weeks" ]] && touch "$HOME/vacuumed"'
+    fake_command journalctl '
+        if [[ ! -e "$HOME/vacuumed" ]]; then
+            echo "Archived and active journals take up 2.0G in the file system."
+        elif [[ -n "$AFTER" ]]; then
+            echo "Archived and active journals take up $AFTER in the file system."
+        else
+            exit 1
+        fi'
+    local operation='clean_system_sudo_items false true false; echo "total=$TOTAL_KB items=$TOTAL_ITEMS"'
+    AFTER="" mole_run clean "$operation"
+    [ "$status" -eq 0 ]
+    [ "$output" = "total=0 items=0" ]
+    grep -Fq 'REMOVED /var/log/journal (journalctl --vacuum-time=2weeks)' "$HOME/.local/state/mole/operations.log"
+    rm -f "$HOME/vacuumed"
+    AFTER=1.0G mole_run clean "$operation"
+    [[ "$output" == *"total=1048576 items=1"* ]]
+}
+
 @test "apt: autoclean's own preview gives the count and size, the real run is apt-get autoclean under sudo, never apt-get clean" {
     mkdir -p "$TEST_ROOT/archives"
     fake_command pgrep 'exit 1'
