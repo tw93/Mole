@@ -33,9 +33,21 @@ function Set-MoleArguments {
 }
 
 # -File treats a bare -- as an ambiguous parameter before the script runs.
-# Bind Analyze's arguments as data in that case. Dot-source the same binder
-# for ordinary calls so named parameters and common switches still work.
-if ($args.Count -gt 0 -and $args[0] -in @('analyze', 'analyse') -and $args -contains '--') {
+# Bind any arguments from -- onward as literal data so every command and
+# unknown-command check sees -- intact. Dot-source the same binder for
+# ordinary calls so named parameters and common switches still work.
+$Command = $null
+$CommandArgs = $null
+$Version = $false
+$ShowHelp = $false
+$separatorIndex = [Array]::IndexOf($args, '--')
+if ($separatorIndex -eq 0) {
+    # Keep `mo -- --help` as command "--" so Main() rejects it with exit 2
+    # instead of promoting a later token or printing help.
+    $Command = '--'
+    $CommandArgs = if ($args.Count -gt 1) { @($args[1..($args.Count - 1)]) } else { @() }
+}
+elseif ($separatorIndex -gt 0) {
     . Set-MoleArguments -Command $args[0] -CommandArgs $args[1..($args.Count - 1)]
 }
 else {
@@ -341,7 +353,7 @@ function Invoke-MoleCommand {
             # characters belong to the argument and must be preserved.
             $cleanArg = $argList[$index]
 
-            if ($CommandName -eq 'analyze' -and $cleanArg -eq '--') {
+            if ($cleanArg -eq '--') {
                 for ($index++; $index -lt $argList.Count; $index++) {
                     $positionalArgs += $argList[$index]
                 }
@@ -360,8 +372,8 @@ function Invoke-MoleCommand {
                 }
                 $takesValue = $declared[$paramName].ParameterType -ne [System.Management.Automation.SwitchParameter]
                 $next = $index + 1
-                if ($CommandName -eq 'analyze' -and $takesValue -and $next -lt $argList.Count -and $argList[$next] -eq '--') {
-                    Write-MoleError "Missing value for mo analyze option: $cleanArg"
+                if ($takesValue -and $next -lt $argList.Count -and $argList[$next] -eq '--') {
+                    Write-MoleError "Missing value for mo $CommandName option: $cleanArg"
                     $script:MoleExitCode = 2
                     return
                 }
@@ -433,7 +445,7 @@ function Main {
     $effectiveCommand = $Command
     $effectiveArguments = @()
     if ($null -ne $CommandArgs) { $effectiveArguments = @($CommandArgs) }
-    if (-not $effectiveCommand -and $effectiveArguments.Count -gt 0) {
+    if (-not $effectiveCommand -and -not $effectiveShowHelp -and -not $effectiveVersion -and $effectiveArguments.Count -gt 0) {
         $effectiveCommand = $effectiveArguments[0]
         if ($effectiveArguments.Count -gt 1) {
             $effectiveArguments = @($effectiveArguments[1..($effectiveArguments.Count - 1)])

@@ -180,6 +180,13 @@ Describe 'Automatic update notices' {
         Mock Test-MoleInteractiveOutput { $true }
         Test-MoleUpdateNoticeAllowed -CommandName $CommandName -Arguments @($Argument) | Should -BeFalse
     }
+
+    It 'Stops scanning arguments at -- so literal operands do not suppress notices' {
+        Mock Test-MoleInteractiveOutput { $true }
+        Mock Test-MoleErrorRedirected { $false }
+        Test-MoleUpdateNoticeAllowed -CommandName 'analyze' -Arguments @('--', '--json') | Should -BeTrue
+        Test-MoleUpdateNoticeAllowed -CommandName 'analyze' -Arguments @('--json', '--', 'path') | Should -BeFalse
+    }
 }
 
 Describe 'Release highlights after mo update' {
