@@ -731,6 +731,19 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     [ -z "$(grep -- flatpak "$TEST_ROOT/sudo.log" 2> /dev/null)" ]
 }
 
+@test "Docker reclaimable uses decimal units without changing Podman" {
+    mkdir -p "$HOME/.local/share/containers"
+    fake_command docker 'printf "Images\t494.5MB (50%%)\n"'
+    fake_command podman 'printf "Images\t200MB (50%%)\n"'
+    mole_run clean 'docker_daemon_present() { return 0; }; report_container_storage'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Docker reclaimable"*"494.5MB"*"docker system prune"* ]]
+    [[ "$output" == *"Podman reclaimable"*"209.7MB"*"podman system prune"* ]]
+    fake_command docker 'printf "Images\t0.3GB (10%%)\nContainers\t194500kB (20%%)\n"'
+    mole_run clean 'docker_daemon_present() { return 0; }; report_container_storage'
+    [[ "$output" == *"Docker reclaimable"*"494.5MB"* ]]
+}
+
 @test "container storage: podman is not asked before its storage exists, docker not without a socket" {
     fake_command podman 'echo "$*" >> "'"$TEST_ROOT"'/podman.log"; printf "Images\t200MB (50%%)\n"'
     fake_command docker 'echo "$*" >> "'"$TEST_ROOT"'/docker.log"; printf "Images\t300MB (50%%)\n"'
