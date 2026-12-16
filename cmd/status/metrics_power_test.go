@@ -117,8 +117,9 @@ func TestPeripheralsEncodeAsEmptyArray(t *testing.T) {
 func TestReadZramTotalsDevices(t *testing.T) {
 	root := writeTree(t, map[string]string{
 		"sys/block/zram0/mm_stat": "2000000000 600000000 640000000 0 700000000 1234 0 0 0\n",
-		"sys/block/zram1/mm_stat": "1000000000 300000000 360000000 0 400000000 0 0 0 0\n",
-		"sys/block/zram2/mm_stat": "garbage\n",
+		"sys/block/zram1/mm_stat": "2000 500 invalid\n",
+		"sys/block/zram2/mm_stat": "1000000000 300000000 360000000 0 400000000 0 0 0 0\n",
+		"sys/block/zram3/mm_stat": "garbage\n",
 	})
 	z := readZram(root)
 	if z == nil || z.Devices != 2 || z.Original != 3e9 || z.Compressed != 9e8 || z.MemUsed != 1e9 || z.Ratio != 3 {
