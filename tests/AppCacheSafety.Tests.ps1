@@ -1098,3 +1098,88 @@ Describe 'NVIDIA App OTA artifacts' {
         Test-Path -LiteralPath $badFile | Should -BeTrue
     }
 }
+
+Describe 'Squirrel installer temp' {
+    BeforeEach {
+        $script:SavedTemp = $env:TEMP
+        $env:USERPROFILE = Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0,8))
+        $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'Local'
+        $env:APPDATA = Join-Path $env:USERPROFILE 'Roaming'
+        $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+        $env:MO_NO_OPLOG = '1'
+        $script:Config.WhitelistFile = Join-Path $env:USERPROFILE 'whitelist.txt'
+        $script:SquirrelRoot = Join-Path $env:LOCALAPPDATA 'SquirrelTemp'
+        $script:MoleCleanPathGuard = $true
+        Set-DryRunMode -Enabled $false
+        Reset-CleanupStats
+        Mock Get-Process { @() }
+        Mock Start-Section {}
+        Mock Stop-Section {}
+        function Set-Age([string]$Path, [int]$Days) {
+            foreach ($item in @(Get-Item -LiteralPath $Path -Force) + @(Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue)) {
+                $item.LastWriteTime = (Get-Date).AddDays(-$Days); $item.CreationTime = (Get-Date).AddDays(-$Days)
+            }
+        }
+    }
+    AfterEach { $env:TEMP = $script:SavedTemp }
+
+    It 'Removes only week-old SquirrelTemp entries and keeps the root, recent trees and links' {
+        $oldShasum = New-CacheFile "$script:SquirrelRoot\tempd\lib\net45\emoji.shasum"
+        $oldLog = New-CacheFile "$script:SquirrelRoot\SquirrelSetup.log"
+        $freshExe = New-CacheFile "$script:SquirrelRoot\tempa\Update.exe"
+        $mixedFresh = New-CacheFile "$script:SquirrelRoot\tempb\fresh.diff"
+        $linkTarget = New-CacheFile "$env:USERPROFILE\outside\keep.txt"
+        $null = New-Item -ItemType Junction -Path "$script:SquirrelRoot\templ" -Target (Split-Path -Parent $linkTarget)
+        $staleLock = New-CacheFile "$env:TEMP\.squirrel-lock-stale"
+
+        foreach ($aged in @("$script:SquirrelRoot\tempd", $oldLog, "$script:SquirrelRoot\tempb", $staleLock)) { Set-Age $aged 30 }
+        [IO.File]::SetAttributes($oldShasum, [IO.FileAttributes]::ReadOnly)
+        (Get-Item -LiteralPath $mixedFresh).LastWriteTime = Get-Date
+
+        Mock Clear-UserTempFiles {}
+        Mock Clear-ErrorReports {}
+        Mock Clear-UserLogs {}
+        Invoke-UserCleanup
+
+        Test-Path -LiteralPath "$script:SquirrelRoot\tempd" | Should -BeFalse
+        Test-Path -LiteralPath $oldLog | Should -BeFalse
+        foreach ($kept in @($script:SquirrelRoot, $freshExe, $mixedFresh, $linkTarget)) {
+            Test-Path -LiteralPath $kept | Should -BeTrue
+        }
+    }
+
+    It 'Keeps every entry while an updater runs, a lock is held or processes are unknown: <Case>' -ForEach @(
+        @{ Case = 'Update' }, @{ Case = 'squirrel' }, @{ Case = 'lock' }, @{ Case = 'unknown' }
+    ) {
+        $file = New-CacheFile "$script:SquirrelRoot\tempa\app.nupkg"
+        Set-Age "$script:SquirrelRoot\tempa" 30
+        $handle = $null
+        try {
+            switch ($Case) {
+                'lock' { $handle = [IO.File]::Open((New-CacheFile "$env:TEMP\.squirrel-lock-1"), 'Open', 'ReadWrite', 'None') }
+                'unknown' { Mock Get-Process { throw 'incomplete inventory' } }
+                default { Mock Get-Process { [pscustomobject]@{ ProcessName = $Case } } }
+            }
+            Clear-SquirrelTemp
+            Test-Path -LiteralPath $file | Should -BeTrue
+        }
+        finally { if ($null -ne $handle) { $handle.Dispose() } }
+    }
+
+    It 'Keeps the entry when an updater starts or a file changes after sizing: <Case>' -ForEach @(
+        @{ Case = 'updater' }, @{ Case = 'touched' }
+    ) {
+        $file = New-CacheFile "$script:SquirrelRoot\tempa\setup.exe"
+        Set-Age "$script:SquirrelRoot\tempa" 30
+        if ($Case -eq 'updater') {
+            $script:Calls = 0
+            Mock Get-Process { if (++$script:Calls -gt 1) { [pscustomobject]@{ ProcessName = 'Update' } } else { @() } }
+        }
+        else {
+            $script:Touched = $false
+            Mock Get-ValidatedTreeSize { if (-not $script:Touched) { $script:Touched = $true; (Get-Item -LiteralPath $file).LastWriteTime = Get-Date }; return 13 }
+        }
+        Clear-SquirrelTemp
+        Test-Path -LiteralPath $file | Should -BeTrue
+    }
+}
