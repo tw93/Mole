@@ -490,6 +490,9 @@ clean_trash() {
     mole_mount_snapshot "$files" || true
     local kb=0 removed=0 left=0 meta
     for e in "${entries[@]}"; do
+        # Keep the payload and its restore record together.
+        mole_whitelist_keeps_child "$e" && continue
+        mole_whitelist_keeps_child "$info/${e##*/}.trashinfo" && continue
         mole_cache_child_ok "$e" "$files" || continue
         eligible+=("$e")
     done
