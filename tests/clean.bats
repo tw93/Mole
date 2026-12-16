@@ -105,6 +105,29 @@ make_cache() {
     [ "$output" -lt "$((first_kb + second_kb))" ]
 }
 
+@test "partial cache and Trash listings never feed preview or removal" {
+    local trash="$HOME/.local/share/Trash"
+    make_cache "$trash/files"
+    make_cache "$HOME/.cache/sample"
+    fake_command find '
+        case "$1" in
+            "$HOME/.cache/sample"|"$HOME/.local/share/Trash/files")
+                printf "%s\0" "$1/entry"
+                exit 1 ;;
+        esac
+        exec /usr/bin/find "$@"'
+    for dry in true false; do
+        mole_run clean 'DRY_RUN='"$dry"'
+            clean_rule Sample "$HOME/.cache/sample" ""
+            clean_trash
+            echo "items=$TOTAL_ITEMS"'
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"items=0"* ]]
+        [ -f "$HOME/.cache/sample/entry/blob" ]
+        [ -f "$trash/files/entry/blob" ]
+    done
+}
+
 @test "failed batch sizing falls back to per-path sizing and logs the failure" {
     local root="$HOME/.bun/install/cache" expected
     export MOLE_TEST_DU
@@ -374,6 +397,20 @@ start_owner() {
     for d in deps remote gen npm; do [ ! -e "$HOME/.cache/deno/$d/entry" ]; done
     [ -f "$HOME/.cache/deno/location_data/entry/blob" ]
     [ -f "$HOME/.cache/deno/dl/entry/blob" ]
+}
+
+@test "uv skips the whole prune for a whitelisted path inside its reported cache" {
+    make_cache "$HOME/custom/uv"
+    fake_command uv 'case "$1 $2" in "cache dir") echo "$HOME/custom/uv" ;; "cache prune") touch "$HOME/pruned" ;; esac'
+    fake_command pgrep 'exit 1'
+    mkdir -p "$HOME/.config/mole"
+    echo "$HOME/custom/uv/entry/*" > "$HOME/.config/mole/whitelist"
+    for dry in true false; do
+        mole_run clean 'mole_whitelist_load; DRY_RUN='"$dry"'; clean_rule "uv cache" "$HOME/.cache/uv" "uv,uvx" "tool:uv"'
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"whitelist"* ]]
+        [ ! -e "$HOME/pruned" ]
+    done
 }
 
 @test "uv: uv cache prune runs when uv exists, the folder is never rm'd, and without uv nothing happens" {
@@ -1121,6 +1158,26 @@ fake_snap_proc() {
     [ "$output" = "Package cache and journal need sudo" ]
 }
 
+@test "journal vacuum logs the action without claiming unmeasured savings" {
+    fake_command sudo '[[ "$*" == "journalctl --vacuum-time=2weeks" ]] && touch "$HOME/vacuumed"'
+    fake_command journalctl '
+        if [[ ! -e "$HOME/vacuumed" ]]; then
+            echo "Archived and active journals take up 2.0G in the file system."
+        elif [[ -n "$AFTER" ]]; then
+            echo "Archived and active journals take up $AFTER in the file system."
+        else
+            exit 1
+        fi'
+    local operation='clean_system_sudo_items false true false; echo "total=$TOTAL_KB items=$TOTAL_ITEMS"'
+    AFTER="" mole_run clean "$operation"
+    [ "$status" -eq 0 ]
+    [ "$output" = "total=0 items=0" ]
+    grep -Fq 'REMOVED /var/log/journal (journalctl --vacuum-time=2weeks)' "$HOME/.local/state/mole/operations.log"
+    rm -f "$HOME/vacuumed"
+    AFTER=1.0G mole_run clean "$operation"
+    [[ "$output" == *"total=1048576 items=1"* ]]
+}
+
 @test "apt: autoclean's own preview gives the count and size, the real run is apt-get autoclean under sudo, never apt-get clean" {
     mkdir -p "$TEST_ROOT/archives"
     fake_command pgrep 'exit 1'
@@ -1137,6 +1194,18 @@ fake_snap_proc() {
     grep -qx -- "apt-get autoclean" "$TEST_ROOT/sudo.log"
     [ -z "$(grep -E -- '(^| )clean( |$)' "$TEST_ROOT/apt.log")" ]
     grep -q "REMOVED $TEST_ROOT/archives (apt-get autoclean, 3 files)" "$HOME/.local/state/mole/operations.log"
+}
+
+@test "apt: a failed simulation cannot authorize autoclean or add partial totals" {
+    fake_command pgrep 'exit 1'
+    fake_command apt-get 'echo "Del partial 1 [300 kB]"; exit 100'
+    fake_command sudo 'echo called >> "$HOME/sudo.log"'
+    for dry in true false; do
+        mole_run clean 'DRY_RUN='"$dry"'; clean_apt_cache; echo "total=$TOTAL_KB items=$TOTAL_ITEMS"'
+        [ "$status" -eq 0 ]
+        [ "$output" = "total=0 items=0" ]
+        [ ! -e "$HOME/sudo.log" ]
+    done
 }
 
 @test "apt: the package cache waits while apt or dpkg runs, or when Mole cannot tell" {
@@ -1654,6 +1723,31 @@ yay build cache"
     [[ "$output" == *"toroot=ok"* ]]
     [[ "$output" == *"errors=0"* ]]
     [[ "$output" == *"foreign=refused"* ]]
+}
+
+@test "Trash keeps a whitelisted entry and its restore metadata out of both passes" {
+    local trash="$HOME/.local/share/Trash"
+    mkdir -p "$trash/info" "$HOME/.config/mole"
+    for name in kept meta other; do
+        make_cache "$trash/files/$name"
+        echo 'Trash Info' > "$trash/info/$name.trashinfo"
+    done
+    printf '%s\n' "$trash/files/kept/entry/blob" "$trash/info/meta.trashinfo" > "$HOME/.config/mole/whitelist"
+    for dry in true false; do
+        mole_run clean 'mole_whitelist_load; DRY_RUN='"$dry"'; clean_trash; echo "count=$TOTAL_ITEMS"'
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"count=1"* ]]
+        for name in kept meta; do
+            [ -f "$trash/files/$name/entry/blob" ]
+            [ -f "$trash/info/$name.trashinfo" ]
+        done
+        if [[ "$dry" == true ]]; then
+            [ -f "$trash/files/other/entry/blob" ]
+        else
+            [ ! -e "$trash/files/other" ]
+            [ ! -e "$trash/info/other.trashinfo" ]
+        fi
+    done
 }
 
 @test "clean_trash short-circuits dry-run without mole_remove_cache and counts hardlinks once" {
