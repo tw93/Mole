@@ -798,6 +798,23 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     grep -q "system df" "$TEST_ROOT/docker.log"
 }
 
+@test "old versions stay when the timestamp listing fails after emitting names" {
+    local root="$HOME/versions"
+    for name in 1.0 2.0 3.0; do make_cache "$root/$name"; done
+    ln -s "$root/3.0" "$HOME/current"
+    fake_command find '
+        if [[ "$1" == "$HOME/versions" ]]; then
+            printf "2\t2.0\0%s\t1.0\0" 1
+            exit 1
+        fi
+        exec /usr/bin/find "$@"'
+    mole_run clean 'mole_running_exes() { return 0; }
+        clean_rule "Old versions" "$HOME/versions" "" "versions:$HOME/current"'
+    [ "$status" -eq 0 ]
+    [ -f "$root/1.0/entry/blob" ]
+    [ -f "$root/2.0/entry/blob" ]
+}
+
 @test "old agent versions: the active one and the newest other stay" {
     v="$HOME/.local/share/claude/versions"
     mkdir -p "$v" "$HOME/.local/bin"
@@ -912,6 +929,23 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     for n in 1.0.0 1.1.0 1.2.0; do head -c 65536 /dev/zero > "$v/$n"; done
     mole_run clean 'clean_user_rules'
     [ -f "$v/1.0.0" ] && [ -f "$v/1.1.0" ] && [ -f "$v/1.2.0" ]
+}
+
+@test "obsolete extensions require a complete object and a top-level boolean" {
+    local root="$HOME/.vscode/extensions"
+    for name in nested number string stale; do make_cache "$root/$name"; done
+    local rule='clean_rule "Obsolete extensions" "$HOME/.vscode/extensions" "" obsolete'
+    for data in '{"stale":true,' '{"stale":true,"stale":false}' '{"stale":true,"bad":NaN}'; do
+        printf '%s' "$data" > "$root/.obsolete"
+        mole_run clean "$rule"
+        [ "$status" -eq 0 ]
+        [ -f "$root/stale/entry/blob" ]
+    done
+    printf '{"other":{"nested":true},"number":1,"string":"true","stale":true}' > "$root/.obsolete"
+    mole_run clean "$rule"
+    [ "$status" -eq 0 ]
+    for name in nested number string; do [ -f "$root/$name/entry/blob" ]; done
+    [ ! -e "$root/stale" ]
 }
 
 @test "editor extensions go only when .obsolete lists them" {
@@ -1459,6 +1493,22 @@ app_cache_assert_removed() {
     [ ! -e "$a/deno/deps/entry" ]
     [ ! -e "$a/pypoetry/cache/entry" ]
     [ ! -e "$a/fontconfig" ]
+}
+
+@test "a failed app cache leaf listing keeps the whole rule" {
+    local root="$HOME/.var/app/org.test.App/cache"
+    make_cache "$root/deno/deps"
+    make_cache "$root/ordinary"
+    fake_command find '
+        if [[ "$1" == "$HOME/.var/app/org.test.App/cache/deno/deps" ]]; then
+            printf "%s\0" "$1/entry"
+            exit 1
+        fi
+        exec /usr/bin/find "$@"'
+    mole_run clean 'clean_rule "App cache" "$HOME/.var/app/org.test.App/cache" ""'
+    [ "$status" -eq 0 ]
+    [ -f "$root/deno/deps/entry/blob" ]
+    [ -f "$root/ordinary/entry/blob" ]
 }
 
 @test "a Flatpak app cache keeps JetBrains LocalHistory, Lutris tokens and what native rules narrow" {
