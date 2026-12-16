@@ -541,6 +541,52 @@ EOF
     [[ "$(grep -c "/bin/mv $stage/item $victim" "$trace" 2> /dev/null || true)" -eq 0 ]]
 }
 
+@test "sudo Trash falls back to staging directory chown when payload chown returns EPERM (#2505)" {
+    local victim="$SANDBOX/QianwenIME.app"
+    local fake_home="$SANDBOX/home"
+    local stage="$SANDBOX/stage-ime-eperm"
+    local trace="$SANDBOX/ime-eperm-sudo.log"
+
+    mkdir -p "$fake_home" "$victim/Contents"
+    printf 'ime' > "$victim/Contents/Info.plist"
+    # shellcheck disable=SC2016 # The executable resolves only sandbox paths at runtime.
+    mole_test_fake_command sudo '
+[[ "${1:-}" == -n ]] && shift
+command_name="$1"
+shift
+for arg in "$@"; do
+    case "$arg" in /*) [[ "$arg" == "$SANDBOX/"* ]] || exit 97 ;; esac
+done
+printf "%s %s\n" "$command_name" "$*" >> "$SANDBOX/ime-eperm-sudo.log"
+if [[ "$command_name" == "/usr/sbin/chown" && "${1:-}" == "-Rhx" ]]; then
+    echo "chown: Operation not permitted" >&2
+    exit 1
+fi
+"$command_name" "$@"'
+
+    run /bin/bash --noprofile --norc <<EOF
+$(prelude)
+unset MOLE_TEST_TRASH_DIR
+unset MOLE_TEST_NO_AUTH
+export MOLE_DELETE_MODE=trash
+export HOME="$fake_home"
+_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_mole_create_privileged_trash_stage() {
+    mkdir -p "$stage"
+    printf '%s\n' "$stage"
+}
+mole_delete "$victim" true
+EOF
+
+    [ "$status" -eq 0 ]
+    [[ ! -e "$victim" ]] || return 1
+    [[ -f "$fake_home/.Trash/QianwenIME.app/Contents/Info.plist" ]] || return 1
+    [[ ! -d "$stage" ]] || return 1
+    [[ "$(grep -c '^/usr/sbin/chown -Rhx ' "$trace" 2> /dev/null || true)" -eq 1 ]] || return 1
+    [[ "$(grep -c "^/usr/sbin/chown [0-9]*:[0-9]* $stage\$" "$trace" 2> /dev/null || true)" -eq 1 ]] || return 1
+    [[ "$(grep -c "^/bin/rmdir $stage\$" "$trace" 2> /dev/null || true)" -eq 1 ]] || return 1
+}
+
 @test "privileged Trash staging never uses world-writable Library Caches" {
     run grep -nF '/Library/Caches/.mole-trash' "$PROJECT_ROOT/lib/core/file_ops.sh"
     [ "$status" -ne 0 ]

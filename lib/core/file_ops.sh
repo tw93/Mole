@@ -3536,9 +3536,21 @@ _mole_move_path_to_user_trash() {
         run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
             sudo -n /bin/chmod 700 "$stage_dir" 2> /dev/null || handoff_rc=$?
         if [[ $handoff_rc -eq 0 ]]; then
+            local payload_chown_rc=0
             run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
                 sudo -n /usr/sbin/chown -Rhx "$owner_uid:$owner_gid" \
-                "$stage_path" 2> /dev/null || handoff_rc=$?
+                "$stage_path" 2> /dev/null || payload_chown_rc=$?
+            if [[ $payload_chown_rc -ne 0 ]]; then
+                if mole_rc_timeout_or_signal "$payload_chown_rc"; then
+                    handoff_rc=$payload_chown_rc
+                else
+                    # macOS 26/27 input method bundles under /Library/Input Methods can
+                    # return EPERM on recursive payload chown (#2505). Moving stage_path
+                    # into ~/.Trash only requires ownership of stage_dir itself, so fall
+                    # back to handing over stage_dir instead of stranding the bundle.
+                    debug_log "Recursive payload chown failed (rc=$payload_chown_rc); falling back to stage directory handoff: $stage_path"
+                fi
+            fi
         fi
         if [[ $handoff_rc -eq 0 ]]; then
             run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
