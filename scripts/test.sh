@@ -115,6 +115,21 @@ echo ""
 
 FAILED=0
 
+# CI's Validation job splits Bats across two machines. With
+# MOLE_TEST_BATS_ONLY=1 a run does only step 2, so the lint, Go and install
+# steps run once, on the shard that has time to spare, instead of on both.
+BATS_ONLY="${MOLE_TEST_BATS_ONLY:-0}"
+
+finish_test_run() {
+    echo "==============================="
+    if [[ $FAILED -eq 0 ]]; then
+        printf '%b' "${GREEN}${ICON_SUCCESS} All tests passed!${NC}\n"
+        exit 0
+    fi
+    printf '%b' "${RED}${ICON_ERROR} $FAILED tests failed!${NC}\n"
+    exit 1
+}
+
 enforce_timeout_dependency_in_ci() {
     if [[ "${CI:-}" != "true" && "${GITHUB_ACTIONS:-}" != "true" ]]; then
         return 0
@@ -184,15 +199,50 @@ prepare_go_test_helpers() {
     fi
 }
 
+# ShellCheck checks each file on its own and uses one core, so one call over
+# every test file took about 55s on a 3-vCPU runner. Deal the files, largest
+# first, into one group per core, lint the groups at once, and print each
+# group's report in order so a failure reads the same as a single call.
+lint_test_files() {
+    local groups
+    groups="$(sysctl -n hw.logicalcpu 2> /dev/null || nproc 2> /dev/null || echo 1)"
+    [[ "$groups" =~ ^[0-9]+$ && $groups -ge 1 ]] || groups=1
+    ((groups > $#)) && groups=$#
+
+    local lint_dir="$TEST_SYSTEM_STUB_DIR/shellcheck"
+    mkdir -p "$lint_dir"
+    local i=0 file
+    while IFS= read -r file; do
+        printf '%s\0' "$file" >> "$lint_dir/files.$((i % groups))"
+        i=$((i + 1))
+    done < <(for file in "$@"; do
+        printf '%s\t%s\n' "$(wc -c < "$file" | tr -d ' ')" "$file"
+    done | sort -t $'\t' -k1,1nr -k2,2 | cut -f2-)
+
+    local pids=() g
+    for ((g = 0; g < groups; g++)); do
+        xargs -0 shellcheck --rcfile "$PROJECT_ROOT/.shellcheckrc" < "$lint_dir/files.$g" > "$lint_dir/report.$g" 2>&1 &
+        pids+=("$!")
+    done
+    local rc=0
+    for ((g = 0; g < groups; g++)); do
+        wait "${pids[$g]}" || rc=1
+        cat "$lint_dir/report.$g"
+    done
+    return "$rc"
+}
+
 echo "1. Linting test scripts..."
-if command -v shellcheck > /dev/null 2>&1; then
+if [[ "$BATS_ONLY" == "1" ]]; then
+    printf '%b' "${YELLOW}${ICON_WARNING} Skipped, MOLE_TEST_BATS_ONLY=1${NC}\n"
+elif command -v shellcheck > /dev/null 2>&1; then
     # Concurrent Bats runs own tests/tmp-* fixtures, not lint inputs.
     TEST_FILES=()
     while IFS= read -r file; do
         TEST_FILES+=("$file")
     done < <(find tests -type d -path 'tests/tmp-*' -prune -o -type f \( -name '*.bats' -o -name '*.bash' -o -name '*.sh' \) -print | sort)
     if [[ ${#TEST_FILES[@]} -gt 0 ]]; then
-        if shellcheck --rcfile "$PROJECT_ROOT/.shellcheckrc" "${TEST_FILES[@]}"; then
+        if lint_test_files "${TEST_FILES[@]}"; then
             printf '%b' "${GREEN}${ICON_SUCCESS} Test script lint passed${NC}\n"
         else
             printf '%b' "${RED}${ICON_ERROR} Test script lint failed${NC}\n"
@@ -412,6 +462,11 @@ else
 fi
 echo ""
 
+if [[ "$BATS_ONLY" == "1" ]]; then
+    echo "Steps 3-6 skipped, MOLE_TEST_BATS_ONLY=1"
+    finish_test_run
+fi
+
 echo "3. Running Go tests..."
 if command -v go > /dev/null 2>&1; then
     mkdir -p "$GO_TEST_CACHE"
@@ -499,10 +554,4 @@ else
 fi
 echo ""
 
-echo "==============================="
-if [[ $FAILED -eq 0 ]]; then
-    printf '%b' "${GREEN}${ICON_SUCCESS} All tests passed!${NC}\n"
-    exit 0
-fi
-printf '%b' "${RED}${ICON_ERROR} $FAILED tests failed!${NC}\n"
-exit 1
+finish_test_run

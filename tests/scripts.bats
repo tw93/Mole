@@ -490,6 +490,105 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "Validation serial shard's extra files exist and are not sequential files" {
+    command -v python3 > /dev/null 2>&1 || skip "python3 not available"
+    run python3 - "$PROJECT_ROOT" <<'EOF'
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+workflow = (root / ".github/workflows/test.yml").read_text()
+serial = re.findall(r"^\s+SERIAL: (.+)$", workflow, re.M)
+also = re.findall(r"^\s+SERIAL_SHARD_ALSO: (.+)$", workflow, re.M)
+if len(serial) != 1 or len(also) != 1:
+    sys.exit(f"expected one SERIAL and one SERIAL_SHARD_ALSO line, got {serial!r} {also!r}")
+names = also[0].split()
+missing = sorted(n for n in names if not (root / "tests" / f"{n}.bats").is_file())
+if missing:
+    sys.exit(f"SERIAL_SHARD_ALSO names missing test files: {missing}")
+both = sorted(set(names) & set(serial[0].split()))
+if both:
+    sys.exit(f"SERIAL_SHARD_ALSO repeats sequential files: {both}")
+if '" $SERIAL $SERIAL_SHARD_ALSO "' not in workflow:
+    sys.exit("the shard split no longer routes SERIAL_SHARD_ALSO to the serial shard")
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "test runner lints test files in parallel and reports every failure in order" {
+    command -v shellcheck > /dev/null 2>&1 || skip "shellcheck not available"
+    local lint_script="$HOME/lint-test-files.sh"
+    python3 - "$PROJECT_ROOT/scripts/test.sh" "$lint_script" <<'PYTHON'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+start = '\nlint_test_files() {'
+end = '\necho "1. Linting test scripts..."'
+assert source.count(start) == source.count(end) == 1
+Path(sys.argv[2]).write_text(start + source.split(start, 1)[1].split(end, 1)[0])
+PYTHON
+    local dir="$HOME/lint-fixtures"
+    mkdir -p "$dir"
+    local i
+    for i in 1 2 3 4 5 6; do
+        printf '#!/bin/bash\necho "clean %s"\n' "$i" > "$dir/clean_$i.sh"
+    done
+    # shellcheck disable=SC2016  # literal fixture bodies with the lint findings
+    printf '#!/bin/bash\necho $1\n' > "$dir/broken_a.sh"
+    # shellcheck disable=SC2016  # literal fixture bodies with the lint findings
+    printf '#!/bin/bash\nls $2\n' > "$dir/broken_b.sh"
+
+    run env LINT_SCRIPT="$lint_script" DIR="$dir" PROJECT_ROOT="$PROJECT_ROOT" STUB="$HOME" \
+        /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+TEST_SYSTEM_STUB_DIR="$STUB/lint-run-clean"
+source "$LINT_SCRIPT"
+lint_test_files "$DIR"/clean_*.sh || exit 1
+echo "clean passed"
+TEST_SYSTEM_STUB_DIR="$STUB/lint-run-broken"
+rc=0
+lint_test_files "$DIR"/*.sh || rc=$?
+echo "broken rc=$rc"
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"clean passed"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"broken rc=1"* ]] || { echo "$output"; return 1; }
+    # shellcheck disable=SC2016  # the literal source lines shellcheck quotes back
+    [[ "$output" == *"broken_a.sh line 2"*'echo $1'* ]] || { echo "$output"; return 1; }
+    # shellcheck disable=SC2016  # the literal source lines shellcheck quotes back
+    [[ "$output" == *"broken_b.sh line 2"*'ls $2'* ]] || { echo "$output"; return 1; }
+}
+
+@test "MOLE_TEST_BATS_ONLY runs the Bats step alone and still fails a red Bats run" {
+    local stub="$HOME/bats-only-stubs"
+    local calls="$HOME/bats-only-calls.log"
+    mkdir -p "$stub"
+    local tool
+    for tool in shellcheck go; do
+        printf '#!/bin/bash\necho "%s $*" >> "%s"\nexit 0\n' "$tool" "$calls" > "$stub/$tool"
+    done
+    # shellcheck disable=SC2016  # the stub body expands when the stub runs
+    printf '#!/bin/bash\nif [[ "$1" == --help ]]; then echo "--formatter"; exit 0; fi\necho "bats $*" >> "%s"\nexit "${STUB_BATS_RC:-0}"\n' "$calls" > "$stub/bats"
+    chmod +x "$stub"/*
+
+    local rc
+    for rc in 0 1; do
+        : > "$calls"
+        run env PATH="$stub:$PATH" STUB_BATS_RC="$rc" MOLE_TEST_BATS_ONLY=1 TERM=dumb CI= GITHUB_ACTIONS= \
+            /bin/bash "$PROJECT_ROOT/scripts/test.sh" tests/core_common.bats
+        [ "$status" -eq "$rc" ] || { echo "rc=$rc: $output"; cat "$calls"; return 1; }
+        [[ "$output" == *"Skipped, MOLE_TEST_BATS_ONLY=1"* ]] || { echo "$output"; return 1; }
+        [[ "$output" == *"Steps 3-6 skipped"* ]] || { echo "$output"; return 1; }
+        [[ "$output" != *"Testing installation"* ]] || { echo "$output"; return 1; }
+        grep -q '^bats .*tests/core_common.bats' "$calls" || { cat "$calls"; return 1; }
+        if grep -q '^shellcheck \|^go ' "$calls"; then
+            cat "$calls"
+            return 1
+        fi
+    done
+}
+
 @test "release workflow keeps Homebrew distribution on official core only" {
     run grep -q 'update-homebrew-core:' "$PROJECT_ROOT/.github/workflows/release.yml"
     [ "$status" -eq 0 ]
