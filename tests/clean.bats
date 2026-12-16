@@ -640,6 +640,42 @@ start_owner() {
     [ -f "$HOME/.local/share/Trash/files/old" ]
 }
 
+@test "glob ancestors keep nested rule roots in preview and cleanup" {
+    local cache="$HOME/.cache/tools"
+    make_cache "$cache/Editor 2026/log"
+    make_cache "$cache/Editor 2025/log"
+    mkdir -p "$HOME/.config/mole"
+    echo '~/.cache/tools/E* 2026/' > "$HOME/.config/mole/whitelist"
+    local rules='mole_whitelist_load
+        clean_rule "Current logs" "$HOME/.cache/tools/Editor 2026/log" "moletestowner"
+        clean_rule "Older logs" "$HOME/.cache/tools/Editor 2025/log" "moletestowner"'
+    mole_run clean "DRY_RUN=true; $rules"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Current logs · would skip (whitelist)"* ]]
+    [[ "$output" == *"Older logs · "*"KB dry"* ]]
+    [ -f "$cache/Editor 2025/log/entry/blob" ]
+
+    mole_run clean "$rules"
+    [ "$status" -eq 0 ]
+    [ -f "$cache/Editor 2026/log/entry/blob" ]
+    [ ! -e "$cache/Editor 2025/log/entry" ]
+}
+
+@test "glob ancestors protect children only at a directory boundary" {
+    mkdir -p "$HOME/.config/mole"
+    echo '~/.cache/profile-?/data' > "$HOME/.config/mole/whitelist"
+    mole_run clean '
+        mole_whitelist_load
+        for path in profile-a/data/log/entry profile-a/database/log profile-ab/data/log; do
+            if mole_whitelist_keeps_child "$HOME/.cache/$path"; then
+                echo "$path"
+            fi
+        done
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = profile-a/data/log/entry ]
+}
+
 @test "a whitelisted path keeps single children: a folder under a rule, a Mac-style glob, a path inside" {
     make_cache "$HOME/.cache/thumbnails/large"
     make_cache "$HOME/.cache/thumbnails/normal"
