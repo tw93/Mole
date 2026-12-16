@@ -1643,6 +1643,31 @@ yay build cache"
     [[ "$output" == *"foreign=refused"* ]]
 }
 
+@test "Trash keeps a whitelisted entry and its restore metadata out of both passes" {
+    local trash="$HOME/.local/share/Trash"
+    mkdir -p "$trash/info" "$HOME/.config/mole"
+    for name in kept meta other; do
+        make_cache "$trash/files/$name"
+        echo 'Trash Info' > "$trash/info/$name.trashinfo"
+    done
+    printf '%s\n' "$trash/files/kept/entry/blob" "$trash/info/meta.trashinfo" > "$HOME/.config/mole/whitelist"
+    for dry in true false; do
+        mole_run clean 'mole_whitelist_load; DRY_RUN='"$dry"'; clean_trash; echo "count=$TOTAL_ITEMS"'
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"count=1"* ]]
+        for name in kept meta; do
+            [ -f "$trash/files/$name/entry/blob" ]
+            [ -f "$trash/info/$name.trashinfo" ]
+        done
+        if [[ "$dry" == true ]]; then
+            [ -f "$trash/files/other/entry/blob" ]
+        else
+            [ ! -e "$trash/files/other" ]
+            [ ! -e "$trash/info/other.trashinfo" ]
+        fi
+    done
+}
+
 @test "clean_trash short-circuits dry-run without mole_remove_cache and counts hardlinks once" {
     mkdir -p "$HOME/.local/share/Trash/files" "$HOME/.local/share/Trash/info"
     dd if=/dev/zero of="$HOME/.local/share/Trash/files/a.bin" bs=1024 count=64 2>/dev/null
