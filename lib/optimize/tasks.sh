@@ -222,8 +222,18 @@ opt_unit_programs() {
         awk '
             /^[ \t]*ExecStart(Pre|Post)?[ \t]*=/ {
                 v = $0; sub(/^[^=]*=[ \t]*/, "", v); sub(/^[-@:+!]+/, "", v)
-                split(v, w, /[ \t]+/)
-                if (w[1] != "" && w[1] !~ /[%$]/) printf "%s\t%s\n", FILENAME, w[1]
+                q = substr(v, 1, 1)
+                if (q == "\"" || q == "\047") {
+                    v = substr(v, 2)
+                    endq = index(v, q)
+                    if (!endq || substr(v, endq + 1, 1) !~ /^[ \t]?$/) next
+                    prog = substr(v, 1, endq - 1)
+                } else {
+                    split(v, w, /[ \t]+/)
+                    prog = w[1]
+                }
+                # Escape sequences and specifiers need systemd expansion.
+                if (prog != "" && prog !~ /[%$\\\t]/) printf "%s\t%s\n", FILENAME, prog
             }' "$f" 2> /dev/null || true
     done
 }
