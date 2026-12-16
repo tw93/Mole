@@ -534,13 +534,21 @@ opt_sqlite_inspect() {
     fi
 }
 
+# VACUUM opens the path again after quick_check. A profile sync may
+# replace the database during that check, even with one of the same size.
+opt_browser_db_snapshot() {
+    local db="$1" profile="${1%/*}"
+    [[ -f "$db" && ! -L "$db" && ! -L "$profile" && ! -L "${profile%/*}" ]] || return 1
+    stat -c '%d:%i:%z:%s' -- "$db" 2> /dev/null
+}
+
 task_browser_dbs() {
     if ! command -v sqlite3 > /dev/null 2>&1; then
         opt_gray "Browser databases skipped, sqlite3 is not installed"
         opt_outcome unavailable
         return
     fi
-    local label owners root names db size reclaim verdict rc after info
+    local label owners root names db snapshot current size reclaim verdict rc after info
     local found=0 compact=0 done_count=0 failed=0 unreadable=0 skipped_any=false
     local -a open=() unsure=() names_list=()
     while IFS='|' read -r label owners root names; do
@@ -564,10 +572,11 @@ task_browser_dbs() {
                 break
             fi
             found=$((found + 1))
-            size=$(stat -c %s -- "$db" 2> /dev/null) || {
+            snapshot=$(opt_browser_db_snapshot "$db") || {
                 unreadable=$((unreadable + 1))
                 continue
             }
+            size="${snapshot##*:}"
             if ((size > MOLE_OPT_SQLITE_MAX_BYTES)); then
                 compact=$((compact + 1))
                 continue
@@ -590,6 +599,10 @@ task_browser_dbs() {
             if [[ "${DRY_RUN:-false}" == "true" ]]; then
                 done_count=$((done_count + 1))
                 OPT_RECLAIMED_BYTES=$((OPT_RECLAIMED_BYTES + reclaim))
+                continue
+            fi
+            if ! current=$(opt_browser_db_snapshot "$db") || [[ "$current" != "$snapshot" ]]; then
+                unreadable=$((unreadable + 1))
                 continue
             fi
             if mole_c sqlite3 -batch -cmd '.timeout 2000' "$db" 'VACUUM;' > /dev/null 2>&1; then

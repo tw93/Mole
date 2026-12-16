@@ -216,6 +216,39 @@ systemd_up() { mkdir -p "$TEST_ROOT/run-systemd"; export OPT_SYSTEMD_RUN_DIR="$T
     [ "$(stat -c %s "$ch")" -lt "$ch_before" ]
 }
 
+@test "browser identity changes after inspection leave replacements alone" {
+    export CALLS="$TEST_ROOT/vacuum"
+    fake_command pgrep 'exit 1'
+    fake_command sqlite3 '
+        if [[ "$*" == *quick_check* ]]; then
+            case "$CHANGE" in
+                replace) mv "$PROFILE/History" "$PROFILE/old"; touch "$PROFILE/History" ;;
+                link) mv "$PROFILE/History" "$PROFILE/old"; ln -s old "$PROFILE/History" ;;
+                profile) mv "$PROFILE" "$PROFILE.old"; ln -s "$PROFILE.old" "$PROFILE" ;;
+                grow) echo more >> "$PROFILE/History" ;;
+            esac
+            printf "4096\n512\nok\n"
+        else
+            echo "$*" >> "$CALLS"
+        fi'
+    local change
+    for change in replace link grow profile stable; do
+        export CHANGE="$change"
+        export PROFILE="$HOME/.config/chromium/$change"
+        mkdir -p "$PROFILE"
+        touch "$PROFILE/History"
+        mole_run optimize 'task_browser_dbs'
+        [ "$status" -eq 0 ]
+        if [[ "$change" == stable ]]; then
+            [ "$(wc -l < "$CALLS")" -eq 1 ]
+            grep -F "$PROFILE/History" "$CALLS"
+        else
+            [ ! -e "$CALLS" ]
+        fi
+        mv "$HOME/.config/chromium" "$TEST_ROOT/done-$change"
+    done
+}
+
 @test "a database over 100MB, or in a symlinked profile, is never vacuumed" {
     command -v sqlite3 > /dev/null || skip "sqlite3 not installed"
     local db="$HOME/.config/chromium/Default/History"
