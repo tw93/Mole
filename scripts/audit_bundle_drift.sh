@@ -24,12 +24,19 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 
 list_bundle_ids() {
     local dir="$1"
-    [[ -d "$dir" ]] || return 0
-    find "$dir" -maxdepth 2 -name '*.app' -print 2> /dev/null | while IFS= read -r app; do
-        local info="$app/Contents/Info.plist"
-        [[ -f "$info" ]] || continue
-        plutil -extract CFBundleIdentifier raw "$info" 2> /dev/null || true
-    done
+    [[ -d "$dir" ]] || return 1
+    find "$dir" -maxdepth 2 -name '*.app' -print0 | (
+        local app info bundle incomplete=0
+        while IFS= read -r -d '' app; do
+            info="$app/Contents/Info.plist"
+            if [[ -f "$info" ]] && bundle=$(plutil -extract CFBundleIdentifier raw "$info" 2> /dev/null) && [[ -n "$bundle" ]]; then
+                printf '%s\n' "$bundle"
+            else
+                incomplete=1
+            fi
+        done
+        exit "$incomplete"
+    )
 }
 
 is_covered() {
@@ -50,12 +57,16 @@ echo
 declare -a system_uncovered=()
 declare -a apps_uncovered=()
 
+# Process substitution hides producer failures. Keep the IDs that were read,
+# but only claim coverage when both enumeration and extraction completed.
+system_incomplete=0
+system_ids=$(list_bundle_ids /System/Applications | sort -u) || system_incomplete=1
 while IFS= read -r bundle; do
     [[ -n "$bundle" ]] || continue
     if ! is_covered "$bundle"; then
         system_uncovered+=("$bundle")
     fi
-done < <(list_bundle_ids /System/Applications | sort -u)
+done <<< "$system_ids"
 
 while IFS= read -r bundle; do
     [[ -n "$bundle" ]] || continue
@@ -70,8 +81,12 @@ if [[ ${#system_uncovered[@]} -gt 0 ]]; then
     echo
     echo "ACTION: Add legitimately-system bundle IDs above to SYSTEM_CRITICAL_BUNDLES"
     echo "        in lib/core/app_protection_data.sh after review."
-else
+elif [[ "$system_incomplete" -eq 0 ]]; then
     echo "  (none -- all system apps covered)"
+fi
+if [[ "$system_incomplete" -ne 0 ]]; then
+    echo "System app inventory incomplete. Check directory access and bundle identifiers, then rerun the audit."
+    exit 1
 fi
 echo
 
