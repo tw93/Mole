@@ -184,7 +184,7 @@ function Get-MoleChildSnapshot {
         $info = [Mole.SafePathIdentity]::Read($fullPath)
         $entries = $ParentSnapshot.Entries.Clone()
         $entries[$fullPath] = $info.Identity
-        return @{ Path = $fullPath; Entries = $entries; AllowLeafLink = $true }
+        return @{ Path = $fullPath; Entries = $entries; AllowLeafLink = $true; IsLink = $info.Link }
     }
     catch {
         Write-Debug "Could not bind child path: $Path - $_"
@@ -202,7 +202,6 @@ function Get-TreeItemsNoFollow {
         [switch]$SkipUnreadable
     )
 
-    $errorAction = if ($SkipUnreadable) { "SilentlyContinue" } else { "Stop" }
     $walkTimer = [Diagnostics.Stopwatch]::StartNew()
     $pending = New-Object System.Collections.Generic.Stack[string]
     $rootSnapshot = Get-MolePathSnapshot -Path $Path
@@ -213,14 +212,25 @@ function Get-TreeItemsNoFollow {
         if ($walkTimer.Elapsed.TotalSeconds -ge 15) { throw 'Cleanup walk timed out' }
         $directory = $pending.Pop()
         if (-not (Test-MolePathSnapshot $snapshots[$directory])) { throw "Directory changed: $directory" }
-        foreach ($item in @(Get-ChildItem -LiteralPath $directory -Force -ErrorAction $errorAction)) {
+        try {
+            $children = @(([System.IO.DirectoryInfo]::new($directory)).EnumerateFileSystemInfos())
+        }
+        catch {
+            if (-not $SkipUnreadable) { throw }
+            continue
+        }
+        foreach ($item in $children) {
             if ($walkTimer.Elapsed.TotalSeconds -ge 15) { throw 'Cleanup walk timed out' }
             $snapshot = Get-MoleChildSnapshot -ParentSnapshot $snapshots[$directory] -Path $item.FullName
             if (-not $snapshot) { $snapshot = Get-MolePathSnapshot -Path $item.FullName -AllowLeafLink }
             if (-not $snapshot) { throw "Unverified child: $($item.FullName)" }
+            $isDir = $item -is [System.IO.DirectoryInfo]
+            $item.PSObject.Properties.Add([psnoteproperty]::new('PSIsContainer', $isDir))
             $item.PSObject.Properties.Add([psnoteproperty]::new('MolePathSnapshot', $snapshot))
             $item
-            if ($item.PSIsContainer -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+            $isLink = ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -or
+                      ($snapshot.ContainsKey('IsLink') -and $snapshot.IsLink)
+            if ($isDir -and -not $isLink) {
                 $snapshots[$item.FullName] = $snapshot
                 $pending.Push($item.FullName)
             }
