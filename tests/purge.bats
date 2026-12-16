@@ -686,3 +686,25 @@ EOF
     [[ "$output" != *"Cannot read"* ]]
     [[ "$output" != *"No build output to remove"* ]]
 }
+
+@test "config IO: an unresolved purge file never enables default discovery" {
+    mkdir -p "$HOME/.config/mole" "$HOME/Projects"
+    ln -s "$HOME/missing" "$HOME/.config/mole/purge_paths"
+    purge_run 'rc=0; mole_purge_load_roots || rc=$?; echo "$rc:${#MOLE_PURGE_ROOTS[@]}"'
+    [ "$output" = "2:0" ]
+    printf '~/Projects' > "$HOME/missing"
+    purge_run 'mole_purge_load_roots; echo "$MOLE_PURGE_ROOTS_FROM_CONFIG:${MOLE_PURGE_ROOTS[0]}"'
+    [ "$output" = "true:$HOME/Projects" ]
+}
+
+@test "config IO: a failed purge file read never scans a partial list" {
+    mkdir -p "$HOME/.config/mole" "$HOME/Projects"
+    echo '~/Projects' > "$HOME/.config/mole/purge_paths"
+    purge_run '
+        cat() { echo "$HOME/Projects"; return 1; }
+        rc=0
+        mole_purge_load_roots || rc=$?
+        echo "$rc:${#MOLE_PURGE_ROOTS[@]}"
+    '
+    [ "$output" = "2:0" ]
+}
