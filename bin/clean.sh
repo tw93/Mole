@@ -93,6 +93,7 @@ CLEAN_FLATPAK_PS_STATE=""
 CLEAN_FLATPAK_PS=""
 rule_owner_state() {
     local owners="$1" token probe rc=1
+    MOLE_MATCHED_PROCESS=""
     [[ -n "$owners" ]] || return 1
     if [[ "$owners" == flatpak:* ]]; then
         # A dry run removes nothing, so one flatpak ps answers for all its
@@ -136,9 +137,11 @@ rule_owner_state() {
     return "$rc"
 }
 
-# The name shown for a rule's owners: the first one, without its prefix.
+# Selectors without an exact process match keep their usual label.
 rule_owner_name() {
-    local first="${1%%,*}"
+    local first="${MOLE_MATCHED_PROCESS:-${1%%,*}}"
+    [[ "$first" == "$MOLE_SYSTEM_ELECTRON" ]] && first=electron
+    first="${first//\[.\]/.}"
     first="${first#flatpak:}"
     first="${first#snap:}"
     printf '%s' "${first#cmd:}"
@@ -243,9 +246,9 @@ clean_rule_collect() {
         ((n > 2)) && group_note "$label · skipped (process state unknown)"
         return 0
     fi
-    while IFS= read -r -d '' child; do
-        children+=("$child")
-    done < <(mole_rule_children "$root" "$selector")
+    # Reading to EOF does not mean the producer completed successfully.
+    mapfile -d '' -t children < <(mole_rule_children "$root" "$selector") || return 0
+    wait "$!" || return 0
     [[ ${#children[@]} -gt 0 ]] || return 0
 
     if mole_whitelisted "$label" "$root"; then
@@ -323,7 +326,8 @@ clean_uv_cache() {
     command -v uv > /dev/null 2>&1 || return 0
     dir=$(mole_c timeout 10 uv cache dir 2> /dev/null) || return 0
     [[ "$dir" == /* && "$dir" != *$'\n'* && -d "$dir" ]] || return 0
-    if mole_whitelisted "$label" "$dir" || mole_whitelisted "$label" "$root"; then
+    # uv prunes the entire cache and cannot exclude individual entries.
+    if mole_whitelisted "$label" "$dir" || mole_whitelisted "$label" "$root" || mole_whitelist_keeps_child "$dir"; then
         group_note "$(whitelist_note "$label")"
         return 0
     fi
@@ -473,8 +477,8 @@ clean_trash() {
     fi
     local -a entries=() eligible=()
     local e
-    while IFS= read -r -d '' e; do entries+=("$e"); done < <(find "$files" -mindepth 1 -maxdepth 1 -print0 2> /dev/null)
-    if [[ ${#entries[@]} -eq 0 ]]; then
+    mapfile -d '' -t entries < <(find "$files" -mindepth 1 -maxdepth 1 -print0 2> /dev/null)
+    if ! wait "$!" || [[ ${#entries[@]} -eq 0 ]]; then
         end_section
         return 0
     fi
@@ -489,6 +493,9 @@ clean_trash() {
     mole_mount_snapshot "$files" || true
     local kb=0 removed=0 left=0 meta
     for e in "${entries[@]}"; do
+        # Keep the payload and its restore record together.
+        mole_whitelist_keeps_child "$e" && continue
+        mole_whitelist_keeps_child "$info/${e##*/}.trashinfo" && continue
         mole_cache_child_ok "$e" "$files" || continue
         eligible+=("$e")
     done
@@ -571,7 +578,8 @@ human_to_kb() {
 journal_usage_kb() {
     local usage
     usage=$(mole_c journalctl --disk-usage 2> /dev/null | grep -oE 'take up [0-9.]+[KMGT]?' | awk '{print $3}') || usage=""
-    human_to_kb "${usage:-0}"
+    [[ -n "$usage" ]] || return 1
+    human_to_kb "$usage"
 }
 
 PACMAN_CACHE_DIR=/var/cache/pacman/pkg
@@ -841,11 +849,15 @@ clean_system_sudo_items() {
         if mole_whitelisted "Journal logs" /var/log/journal; then
             skip_line "$(whitelist_note "Journal logs")"
         else
-            before=$(journal_usage_kb)
+            before=$(journal_usage_kb) || before=""
             if [[ "$DRY_RUN" == "true" ]]; then
                 ((before > 0)) && skip_line "Journal logs older than 2 weeks · journal uses $(bytes_to_human_kb "$before") now"
             elif mole_c sudo journalctl --vacuum-time=2weeks > /dev/null 2>&1; then
-                after=$(journal_usage_kb)
+                after=$(journal_usage_kb) || after=""
+                if [[ -z "$before" || -z "$after" ]]; then
+                    log_operation clean REMOVED /var/log/journal "journalctl --vacuum-time=2weeks"
+                    return 0
+                fi
                 # The vacuum ran as root; it is logged even when the size could
                 # not be read before and after.
                 log_operation clean REMOVED /var/log/journal "journalctl --vacuum-time=2weeks, $(bytes_to_human_kb "$before") before, $(bytes_to_human_kb "$after") after"
@@ -889,8 +901,10 @@ clean_apt_cache() {
         skip_line "Package cache · skipped while apt or dpkg is running"
         return 0
     fi
-    local count kb
-    read -r count kb < <(apt_autoclean_preview) || { count=0; kb=0; }
+    # awk can emit a subtotal even if apt-get exits with an error.
+    local count kb preview
+    preview=$(apt_autoclean_preview) || return 0
+    read -r count kb <<< "$preview" || return 0
     ((count > 0)) || return 0
     local note=" ${GRAY}(no longer downloadable)${NC}" freed_kb="$kb" state=0
     mole_snapshot_state "$APT_ARCHIVES_DIR" || state=$?
