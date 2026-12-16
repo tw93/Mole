@@ -329,7 +329,7 @@ Developer tools|npm cache|$HOME/.npm/_cacache|npm,node
 Developer tools|Yarn cache|$c/yarn|yarn,node
 Developer tools|pnpm metadata cache|$c/pnpm|pnpm,node
 Developer tools|Corepack cache|$corepack|corepack,node,pnpm,yarn
-Developer tools|Bun install cache|$HOME/.bun/install/cache|bun,bunx
+Developer tools|Bun install cache|$HOME/.bun/install/cache|bun,bunx,bun[.]exe
 RULES
     # DENO_DIR also holds location_data (localStorage, KV) and downloaded
     # runtimes, so only its remote-import, npm and compiled-output caches go
@@ -356,7 +356,7 @@ Developer tools|Parcel cache|$HOME/.parcel-cache|parcel,node
 Developer tools|TypeScript cache|$c/typescript|tsserver,node,code,code-oss,code-insiders,codium,vscodium,cursor,windsurf,zed,zed-editor,$MOLE_SYSTEM_ELECTRON,cmd:tsserver,cmd:vtsls,cmd:typescript-language-server
 Developer tools|Prisma engines cache|$c/prisma|prisma,node
 Developer tools|sccache|$c/sccache|sccache
-Developer tools|pip cache|$c/pip|pip,pip3,python,python3
+Developer tools|pip cache|$c/pip|pip,pip3,pip-python
 Developer tools|uv cache|$c/uv|uv,uvx|tool:uv
 Developer tools|Poetry cache|$c/pypoetry/cache|poetry
 Developer tools|Poetry artifacts|$c/pypoetry/artifacts|poetry
@@ -592,12 +592,31 @@ mole_select_old_versions() {
 
 # Extension folders an editor's .obsolete file marks (keys set to true).
 mole_select_obsolete_extensions() {
-    local root="$1" key
+    local root="$1" key keys
     [[ -f "$root/.obsolete" && ! -L "$root/.obsolete" ]] || return 0
+    # A partial document or a nested true is not an editor removal decision.
+    # Validate decoded names before crossing the line-delimited boundary.
+    keys=$(timeout 5 python3 -IS -c '
+import json, re, sys
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate key")
+    return result
+
+def invalid(value):
+    raise ValueError(value)
+
+data = json.load(sys.stdin, object_pairs_hook=unique, parse_constant=invalid)
+if isinstance(data, dict):
+    for name, value in data.items():
+        if value is True and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", name):
+            print(name)
+' 2> /dev/null < "$root/.obsolete") || return 0
     while IFS= read -r key; do
-        [[ "$key" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || continue
-        [[ -d "$root/$key" && ! -L "$root/$key" ]] || continue
+        [[ -n "$key" && -d "$root/$key" && ! -L "$root/$key" ]] || continue
         printf '%s\0' "$root/$key"
-    done < <(grep -oE '"[^"\\]+"[[:space:]]*:[[:space:]]*true' "$root/.obsolete" 2> /dev/null | sed -E 's/^"([^"]+)".*/\1/')
+    done <<< "$keys"
     return 0
 }

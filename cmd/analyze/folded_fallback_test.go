@@ -16,6 +16,10 @@ func TestFoldedDirectoryFallbackCountsOnlyScannedContent(t *testing.T) {
 	folded := filepath.Join(root, "node_modules")
 	file := filepath.Join(folded, "pkg", "cache", "data")
 	writeFileWithSize(t, file, 8192)
+	// A logical-size fallback would count the hole once even with hardlink deduplication.
+	if err := os.Truncate(file, 1<<20); err != nil {
+		t.Fatal(err)
+	}
 	writeFileWithSize(t, filepath.Join(folded, ".snapshots", "nested", "excluded"), 65536)
 	if err := os.Link(file, filepath.Join(folded, "hardlink")); err != nil {
 		t.Fatal(err)

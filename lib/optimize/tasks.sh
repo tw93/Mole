@@ -484,6 +484,7 @@ SPECS
 
 # Database files of one browser: Chromium keeps them in Default and Profile N,
 # Firefox, Zen and Thunderbird in one folder per profile.
+# Use NUL records so profile and database names stay intact through VACUUM.
 opt_browser_dbs() {
     local root="$1" names="$2" profile name f
     local -a files=()
@@ -494,12 +495,12 @@ opt_browser_dbs() {
         if [[ "$names" == "*.sqlite" ]]; then
             for f in "$profile"/*.sqlite; do
                 [[ "${f##*/}" == cookies.sqlite ]] && continue
-                [[ -f "$f" && ! -L "$f" ]] && printf '%s\n' "$f"
+                [[ -f "$f" && ! -L "$f" ]] && printf '%s\0' "$f"
             done
             continue
         fi
         for name in "${files[@]}"; do
-            [[ -f "$profile/$name" && ! -L "$profile/$name" ]] && printf '%s\n' "$profile/$name"
+            [[ -f "$profile/$name" && ! -L "$profile/$name" ]] && printf '%s\0' "$profile/$name"
         done
     done
     return 0
@@ -546,7 +547,7 @@ task_browser_dbs() {
     while IFS='|' read -r label owners root names; do
         [[ -d "$root" && ! -L "$root" ]] || continue
         local -a dbs=()
-        mapfile -t dbs < <(opt_browser_dbs "$root" "$names")
+        mapfile -d "" -t dbs < <(opt_browser_dbs "$root" "$names")
         [[ ${#dbs[@]} -gt 0 && -n "${dbs[0]}" ]] || continue
         IFS=',' read -ra names_list <<< "$owners"
         for db in "${dbs[@]}"; do

@@ -88,6 +88,28 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" == *"patched=no lockfile record, or changed after install"* ]]
 }
 
+@test "purge git pathspec settings cannot hide tracked files or select a sibling" {
+    local repo="$HOME/www/app"
+    mkdir -p "$repo/pkg[1]/target" "$repo/pkg1/target"
+    git -C "$repo" init -q
+    touch "$repo/pkg[1]/target/source" "$repo/pkg1/target/cache"
+    git -C "$repo" add -f -- ':(literal)pkg[1]/target/source'
+    local mode
+    for mode in GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS; do
+        export "$mode=1"
+        purge_run '
+            for dir in "pkg[1]" pkg1; do
+                rc=0
+                mole_purge_has_authored "$HOME/www/app/$dir/target" || rc=$?
+                echo "$dir=$rc"
+            done
+        '
+        unset "$mode"
+        [ "$status" -eq 0 ]
+        [ "$output" = $'pkg[1]=0\npkg1=1' ] || { echo "$mode: $output"; return 1; }
+    done
+}
+
 @test "node_modules ignores Finder metadata timestamps and protects tracked files (#2157)" {
     make_node_project "$HOME/www/app"
     touch "$HOME/www/app/node_modules/left-pad/.DS_Store"
@@ -258,6 +280,22 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" != *".hidden"* ]]
 }
 
+@test "purge path records never split a project across lines" {
+    mkdir -p "$HOME/www/"$'first\nsecond'"/target" "$HOME/www/normal app/target"
+    purge_run 'mole_purge_walk "$HOME/www"'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$HOME/www/normal app/target" ]
+}
+
+@test "purge path records never redirect a resolved root to a shorter sibling" {
+    mkdir -p "$HOME/.config/mole" "$HOME/code" "$HOME/code"$'\n' "$HOME/other"
+    ln -s "$HOME/code"$'\n' "$HOME/alias"
+    printf '%s\n' "$HOME/alias" "$HOME/other" > "$HOME/.config/mole/purge_paths"
+    purge_run 'mole_purge_load_roots; printf "%s\n" "${MOLE_PURGE_ROOTS[@]}"'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$HOME/other" ]
+}
+
 @test "walk: stops at matched folders and skips dot folders that are not targets" {
     make_node_project "$HOME/www/app"
     mkdir -p "$HOME/www/app/node_modules/pkg/node_modules" "$HOME/www/app/.github/build" "$HOME/www/app/.next"
@@ -384,7 +422,10 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
 
 @test "mo purge --yes: a folder that changed after the scan is kept" {
     make_node_project "$HOME/www/app"
-    purge_run 'DRY_RUN=false; ASSUME_YES=true; scan; P_STATE[0]=old
+    # A busy or incomplete process snapshot would short-circuit the age recheck.
+    purge_run 'mole_purge_other_pids() { echo "$MOLE_PURGE_PIDS_DONE"; }
+        DRY_RUN=false; ASSUME_YES=true; scan
+        [[ "${P_STATE[0]}" == old ]] || exit 1
         touch "$HOME/www/app/node_modules/.package-lock.json" "$HOME/www/app/node_modules/left-pad/index.js"
         mole_purge_proc_snapshot; r=$(recheck 0) || echo "kept=$r"'
     [[ "$output" == *"kept=changed since the scan"* ]]
@@ -588,6 +629,30 @@ rc=2 ok=false"* ]]
     '
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"all_ok"* ]]
+}
+
+@test "purge scan discards failed walks but keeps complete sibling roots" {
+    purge_run '
+        mole_purge_load_roots() { MOLE_PURGE_ROOTS=(slow good failed); }
+        mole_purge_proc_snapshot() { return 1; }
+        mole_snapshot_state() { return 1; }
+        mole_purge_walk() {
+            echo "$1/project/target"
+            case "$1" in
+                slow) return 124 ;;
+                failed) return 127 ;;
+            esac
+        }
+        mole_purge_refusal() { echo ok; }
+        mole_purge_identity() { echo identity; }
+        mole_purge_size_kb() { echo 42; }
+        scan
+        echo "paths=${P_PATH[*]} roots=${P_ROOT[*]}"
+        echo "slow=${SCAN_INCOMPLETE[*]} failed=${SCAN_WALK_FAILED[*]}"
+    '
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"paths=good/project/target roots=good"* ]]
+    [[ "$output" == *"slow=slow failed=failed"* ]]
 }
 
 @test "mole_purge_walk propagates signals and tool failures instead of returning 0" {
