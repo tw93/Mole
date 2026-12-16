@@ -80,6 +80,29 @@ add_total() {
     TOTAL_ITEMS=$((TOTAL_ITEMS + $2))
 }
 
+# Python services need not hold the pip cache. Check interpreter arguments
+# as separate tokens, including virtualenv launchers and python -m pip.
+pip_python_running() {
+    local pids pid arg rc=1
+    local -a args=()
+    pids=$(pgrep -x -u "$(id -u)" -- 'python([0-9]+([.][0-9]+)?)?|pip[0-9]+[.][0-9]+' 2>/dev/null) || {
+        [[ $? -eq 1 ]] && return 1
+        return 2
+    }
+    while IFS= read -r pid; do
+        [[ "$pid" =~ ^[0-9]+$ ]] || return 2
+        if ! mapfile -d '' -t args 2>/dev/null < "$_MOLE_PROC_ROOT/$pid/cmdline" || ((${#args[@]} == 0)); then
+            rc=2
+            continue
+        fi
+        for arg in "${args[@]}"; do
+            [[ "${arg##*/}" =~ ^pip([0-9]+([.][0-9]+)?)?$ || "$arg" == -mpip ]] && return 0
+            [[ "$arg" == -c ]] && rc=2
+        done
+    done <<< "$pids"
+    return "$rc"
+}
+
 whitelist_note() {
     if [[ "$DRY_RUN" == "true" ]]; then
         printf '%s · would skip (whitelist)' "$1"
@@ -117,7 +140,12 @@ rule_owner_state() {
     IFS=',' read -ra tokens <<< "$owners"
     for token in "${tokens[@]}"; do
         [[ -n "$token" ]] || continue
-        if [[ "$token" == cmd:* ]]; then
+        if [[ "$token" == pip-python ]]; then
+            probe=0
+            pip_python_running || probe=$?
+            [[ $probe -eq 0 ]] && return 0
+            [[ $probe -eq 1 ]] || rc=2
+        elif [[ "$token" == cmd:* ]]; then
             command -v pgrep > /dev/null 2>&1 || return 2
             probe=0
             pgrep -f -u "$(id -u)" -- "${token#cmd:}" > /dev/null 2>&1 || probe=$?

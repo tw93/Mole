@@ -1176,6 +1176,26 @@ fake_snap_proc() {
     [[ "$output" == *"rc=2"* ]]
 }
 
+@test "pip cache distinguishes Python services from package installers" {
+    export PROC="$TEST_ROOT/proc"
+    fake_command pgrep 'case "${!#}" in python*) echo 101 ;; *) exit 1 ;; esac'
+    fake_proc "$PROC" 101 "$UID" python3 /usr/bin/python3 python3 server.py
+    local probe='_MOLE_PROC_ROOT=$PROC
+        row=$(mole_developer_rules | grep "|pip cache|") || exit 3
+        rule_owner_state "${row##*|}"'
+    mole_run clean "$probe"
+    [ "$status" -eq 1 ]
+    printf '%s\0' /env/bin/python3 -I -m pip install example > "$PROC/101/cmdline"
+    mole_run clean "$probe"
+    [ "$status" -eq 0 ]
+    printf '%s\0' python3 /env/bin/pip3.12 install example > "$PROC/101/cmdline"
+    mole_run clean "$probe"
+    [ "$status" -eq 0 ]
+    : > "$PROC/101/cmdline"
+    mole_run clean "$probe"
+    [ "$status" -eq 2 ]
+}
+
 @test "mo clean refuses a shell that may not write, and removes nothing" {
     mkdir -p "$HOME/.cache/pip" "$HOME/.local/share"
     : > "$HOME/.cache/pip/keep"
