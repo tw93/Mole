@@ -248,7 +248,11 @@ mole_purge_load_roots() {
     home_real=$(readlink -e -- "$HOME" 2> /dev/null) || home_real="$HOME"
     local -A seen=()
     for path in "${roots[@]+"${roots[@]}"}"; do
-        real=$(readlink -e -- "$path" 2> /dev/null) || continue
+        # A command substitution strips trailing newlines and can turn a
+        # symlink target into a different existing directory. Keep the exact
+        # name until we know it fits the walk's line-oriented records.
+        IFS= read -r -d '' real < <(readlink -ez -- "$path" 2> /dev/null) || continue
+        [[ "$real" != *$'\n'* ]] || continue
         [[ -d "$real" ]] || continue
         # The whole filesystem or the whole home is not a project folder: the
         # walk would reach editor extensions and tool caches that ship
@@ -284,6 +288,7 @@ mole_purge_walk() {
     done < <(mole_purge_target_table)
     local rc=0
     mole_c timeout "$MOLE_PURGE_WALK_TIMEOUT" find "$root" -xdev -mindepth 1 -maxdepth "$MOLE_PURGE_MAX_DEPTH" \
+        \( -name $'*\n*' -prune \) -o \
         \( -type d \( "${names[@]}" \) -print -prune \) -o \
         \( -name '.*' -prune \) 2> /dev/null || rc=$?
     if [[ $rc -eq 0 || $rc -eq 1 ]]; then

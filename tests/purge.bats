@@ -258,6 +258,22 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" != *".hidden"* ]]
 }
 
+@test "purge path records never split a project across lines" {
+    mkdir -p "$HOME/www/"$'first\nsecond'"/target" "$HOME/www/normal app/target"
+    purge_run 'mole_purge_walk "$HOME/www"'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$HOME/www/normal app/target" ]
+}
+
+@test "purge path records never redirect a resolved root to a shorter sibling" {
+    mkdir -p "$HOME/.config/mole" "$HOME/code" "$HOME/code"$'\n' "$HOME/other"
+    ln -s "$HOME/code"$'\n' "$HOME/alias"
+    printf '%s\n' "$HOME/alias" "$HOME/other" > "$HOME/.config/mole/purge_paths"
+    purge_run 'mole_purge_load_roots; printf "%s\n" "${MOLE_PURGE_ROOTS[@]}"'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$HOME/other" ]
+}
+
 @test "walk: stops at matched folders and skips dot folders that are not targets" {
     make_node_project "$HOME/www/app"
     mkdir -p "$HOME/www/app/node_modules/pkg/node_modules" "$HOME/www/app/.github/build" "$HOME/www/app/.next"
