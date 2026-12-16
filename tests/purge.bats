@@ -631,6 +631,30 @@ rc=2 ok=false"* ]]
     [[ "$output" == *"all_ok"* ]]
 }
 
+@test "purge scan discards failed walks but keeps complete sibling roots" {
+    purge_run '
+        mole_purge_load_roots() { MOLE_PURGE_ROOTS=(slow good failed); }
+        mole_purge_proc_snapshot() { return 1; }
+        mole_snapshot_state() { return 1; }
+        mole_purge_walk() {
+            echo "$1/project/target"
+            case "$1" in
+                slow) return 124 ;;
+                failed) return 127 ;;
+            esac
+        }
+        mole_purge_refusal() { echo ok; }
+        mole_purge_identity() { echo identity; }
+        mole_purge_size_kb() { echo 42; }
+        scan
+        echo "paths=${P_PATH[*]} roots=${P_ROOT[*]}"
+        echo "slow=${SCAN_INCOMPLETE[*]} failed=${SCAN_WALK_FAILED[*]}"
+    '
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"paths=good/project/target roots=good"* ]]
+    [[ "$output" == *"slow=slow failed=failed"* ]]
+}
+
 @test "mole_purge_walk propagates signals and tool failures instead of returning 0" {
     mkdir -p "$HOME/www"
     purge_run '
