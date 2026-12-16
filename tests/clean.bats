@@ -386,6 +386,20 @@ start_owner() {
     [ -f "$HOME/.cache/deno/dl/entry/blob" ]
 }
 
+@test "uv skips the whole prune for a whitelisted path inside its reported cache" {
+    make_cache "$HOME/custom/uv"
+    fake_command uv 'case "$1 $2" in "cache dir") echo "$HOME/custom/uv" ;; "cache prune") touch "$HOME/pruned" ;; esac'
+    fake_command pgrep 'exit 1'
+    mkdir -p "$HOME/.config/mole"
+    echo "$HOME/custom/uv/entry/*" > "$HOME/.config/mole/whitelist"
+    for dry in true false; do
+        mole_run clean 'mole_whitelist_load; DRY_RUN='"$dry"'; clean_rule "uv cache" "$HOME/.cache/uv" "uv,uvx" "tool:uv"'
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"whitelist"* ]]
+        [ ! -e "$HOME/pruned" ]
+    done
+}
+
 @test "uv: uv cache prune runs when uv exists, the folder is never rm'd, and without uv nothing happens" {
     make_cache "$HOME/.cache/uv"
     # The host's own uv would prune this fake cache.

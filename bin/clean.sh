@@ -323,7 +323,8 @@ clean_uv_cache() {
     command -v uv > /dev/null 2>&1 || return 0
     dir=$(mole_c timeout 10 uv cache dir 2> /dev/null) || return 0
     [[ "$dir" == /* && "$dir" != *$'\n'* && -d "$dir" ]] || return 0
-    if mole_whitelisted "$label" "$dir" || mole_whitelisted "$label" "$root"; then
+    # uv prunes the entire cache and cannot exclude individual entries.
+    if mole_whitelisted "$label" "$dir" || mole_whitelisted "$label" "$root" || mole_whitelist_keeps_child "$dir"; then
         group_note "$(whitelist_note "$label")"
         return 0
     fi
