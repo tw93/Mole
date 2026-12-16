@@ -384,7 +384,10 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
 
 @test "mo purge --yes: a folder that changed after the scan is kept" {
     make_node_project "$HOME/www/app"
-    purge_run 'DRY_RUN=false; ASSUME_YES=true; scan; P_STATE[0]=old
+    # A busy or incomplete process snapshot would short-circuit the age recheck.
+    purge_run 'mole_purge_other_pids() { echo "$MOLE_PURGE_PIDS_DONE"; }
+        DRY_RUN=false; ASSUME_YES=true; scan
+        [[ "${P_STATE[0]}" == old ]] || exit 1
         touch "$HOME/www/app/node_modules/.package-lock.json" "$HOME/www/app/node_modules/left-pad/index.js"
         mole_purge_proc_snapshot; r=$(recheck 0) || echo "kept=$r"'
     [[ "$output" == *"kept=changed since the scan"* ]]
