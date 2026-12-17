@@ -2904,7 +2904,8 @@ SCRIPT
 	rm -f "$script_file"
 
 	[ "$status" -eq 0 ] || return 1
-	[[ "$output" == *"RESULT=124 OUTCOME=cancelled"* ]] || return 1
+	[[ "$output" == *"RESULT=0 OUTCOME=incomplete"* ]] || return 1
+	[[ "$output" == *"uncertain-project/node_modules (activity check timed out"* ]] || return 1
 	[[ "$output" != *"UNEXPECTED_REMOVE:"* ]]
 }
 
