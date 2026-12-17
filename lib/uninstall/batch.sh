@@ -1528,6 +1528,62 @@ _uninstall_volume_is_unmounted_unreadable_folder() {
     [[ "$entry_device" =~ ^[0-9]+$ && "$entry_device" == "$root_device" ]]
 }
 
+# Read APFS volume roles once when an unreadable mounted volume is seen.
+# Uses /usr/sbin/diskutil directly so DiskArbitration metadata stays readable
+# without Full Disk Access; errors leave the output empty (fail-closed) while
+# preserving signal exit codes.
+_uninstall_apfs_volume_list() {
+    local deadline_seconds="$1"
+    local probe_timeout="" probe_rc=0
+    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return $?
+    local output=""
+    output=$(run_with_timeout "$probe_timeout" /usr/sbin/diskutil apfs list < /dev/null 2> /dev/null) || probe_rc=$?
+    [[ $probe_rc -ge 128 ]] && return "$probe_rc"
+    [[ $probe_rc -eq 0 ]] || return 1
+    printf '%s\n' "$output"
+}
+
+# An unreadable mounted APFS volume with role Backup is a Time Machine
+# destination (#2527): TCC blocks directory listings without Full Disk Access,
+# and Backup-role volumes hold snapshots rather than live installed apps.
+# Only an exact Mount Point match under a (Backup) volume block is skipped;
+# any other role, Snapshot Mount Point, or unknown output stays in scope.
+_uninstall_volume_is_apfs_backup() {
+    local entry="$1"
+    local apfs_list="$2"
+    [[ -n "$entry" && -n "$apfs_list" ]] || return 1
+    [[ -d "$entry" && ! -L "$entry" ]] || return 1
+    [[ ! -r "$entry" || ! -x "$entry" ]] || return 1
+    local target="$entry"
+    while [[ "$target" != "/" && "$target" == */ ]]; do
+        target="${target%/}"
+    done
+    MOLE_APFS_TARGET_MP="$target" /usr/bin/awk '
+        BEGIN { target = ENVIRON["MOLE_APFS_TARGET_MP"] }
+        /APFS Volume Disk \(Role\):/ {
+            is_backup = ($0 ~ /\(Backup\)[[:space:]]*$/)
+            next
+        }
+        /^\+-- Container / {
+            is_backup = 0
+            next
+        }
+        /Snapshot Mount Point:/ {
+            next
+        }
+        /Mount Point:[[:space:]]+/ {
+            mp = $0
+            sub(/^.*Mount Point:[[:space:]]+/, "", mp)
+            sub(/[[:space:]]+$/, "", mp)
+            if (is_backup && mp == target) {
+                found = 1
+                exit 0
+            }
+        }
+        END { exit (found ? 0 : 1) }
+    ' <<< "$apfs_list"
+}
+
 # Return 0 for one or more other live installs, 1 only for a complete
 # proof of absence, 2 for incomplete/unknown state, and preserve signals.
 # A deadline timeout degrades to MOLE_UNINSTALL_SCAN_PARTIAL: out of budget
@@ -1630,6 +1686,8 @@ uninstall_live_bundle_has_other_install() {
         # entries ever being visited.
         local -a volume_starts=()
         local volume_entry restore_glob_options="" share_rc=0
+        local apfs_list_loaded=false
+        local apfs_list=""
         if [[ ! -r "$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT" || ! -x "$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT" ]]; then
             # An empty glob here would read as "no volumes" and prove absence.
             debug_log "Sibling volumes root cannot be listed: $(mole_terminal_safe_text "$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT")"
@@ -1662,6 +1720,23 @@ uninstall_live_bundle_has_other_install() {
                     eval "$restore_glob_options"
                     rm -f -- "$volume_roots_file" "$scan_file" "$pkg_paths_file" 2> /dev/null || true # SAFE: exact tracked temp files created above
                     return "$share_rc"
+                fi
+                if [[ -d "$volume_entry" && ! -L "$volume_entry" && (! -r "$volume_entry" || ! -x "$volume_entry") ]]; then
+                    if [[ "$apfs_list_loaded" == false ]]; then
+                        apfs_list_loaded=true
+                        local apfs_rc=0
+                        apfs_list=$(_uninstall_apfs_volume_list "$deadline_seconds") || apfs_rc=$?
+                        if [[ $apfs_rc -ge 128 ]]; then
+                            eval "$restore_glob_options"
+                            rm -f -- "$volume_roots_file" "$scan_file" "$pkg_paths_file" 2> /dev/null || true # SAFE: exact tracked temp files created above
+                            return "$apfs_rc"
+                        fi
+                        [[ $apfs_rc -eq 0 ]] || apfs_list=""
+                    fi
+                    if _uninstall_volume_is_apfs_backup "$volume_entry" "$apfs_list"; then
+                        debug_log "Skipping unreadable APFS Backup volume: $(mole_terminal_safe_text "$volume_entry")"
+                        continue
+                    fi
                 fi
                 volume_starts+=("$volume_entry")
             done

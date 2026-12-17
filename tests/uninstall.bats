@@ -1743,6 +1743,122 @@ EOF
     assert_time_machine_volume_scan interrupted 130
 }
 
+@test "APFS Backup volume predicate skips only unreadable Backup-role mount points (#2527)" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+tm="$HOME/vols-2527/Time Machine [USB]"
+tm_prefix="$HOME/vols-2527/Time Machine [USB]-2"
+tm_readable="$HOME/vols-2527/Time Machine Readable"
+data_vol="$HOME/vols-2527/External Data"
+snap_vol="$HOME/vols-2527/Snap Target"
+tm_link="$HOME/vols-2527/Time Machine Link"
+mkdir -p "$tm" "$tm_prefix" "$tm_readable" "$data_vol" "$snap_vol"
+ln -s "$tm" "$tm_link"
+chmod 000 "$tm" "$tm_prefix" "$data_vol" "$snap_vol"
+cleanup() { chmod 755 "$tm" "$tm_prefix" "$data_vol" "$snap_vol" 2>/dev/null || true; }
+trap cleanup EXIT
+
+apfs_list="+-- Container disk5
+|   +-> Volume disk5s1
+|   |   APFS Volume Disk (Role):   disk5s1 (Backup)
+|   |   Name:                      Time Machine [USB] (Case-sensitive)
+|   |   Mount Point:               $tm
+|   |
+|   +-> Volume disk5s2
+|   |   APFS Volume Disk (Role):   disk5s2 (Backup)
+|   |   Name:                      Time Machine Readable (Case-sensitive)
+|   |   Mount Point:               $tm_readable
+|   |
+|   +-> Volume disk5s3
+|   |   APFS Volume Disk (Role):   disk5s3 (Backup)
+|   |   Name:                      SnapOnly (Case-sensitive)
+|   |   Mount Point:               Not Mounted
+|   |   Snapshot Mount Point:      $snap_vol
+|   |
+|   +-> Volume disk5s4
+|   |   APFS Volume Disk (Role):   disk5s4 (Data)
+|   |   Name:                      External Data (Case-insensitive)
+|   |   Mount Point:               $data_vol"
+
+_uninstall_volume_is_apfs_backup "$tm" "$apfs_list" || { echo "MISSED_BACKUP"; exit 1; }
+! _uninstall_volume_is_apfs_backup "$tm_prefix" "$apfs_list" || { echo "PREFIX_MATCHED"; exit 1; }
+! _uninstall_volume_is_apfs_backup "$tm_readable" "$apfs_list" || { echo "READABLE_SKIPPED"; exit 1; }
+! _uninstall_volume_is_apfs_backup "$data_vol" "$apfs_list" || { echo "DATA_VOL_SKIPPED"; exit 1; }
+! _uninstall_volume_is_apfs_backup "$snap_vol" "$apfs_list" || { echo "SNAP_MP_SKIPPED"; exit 1; }
+! _uninstall_volume_is_apfs_backup "$tm_link" "$apfs_list" || { echo "SYMLINK_SKIPPED"; exit 1; }
+! _uninstall_volume_is_apfs_backup "$tm" "" || { echo "EMPTY_LIST_SKIPPED"; exit 1; }
+echo OK
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = OK ]
+}
+
+@test "same-bundle scan skips unreadable APFS Backup volume while keeping non-Backup volumes fail-closed (#2527)" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -uo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+
+vols="$HOME/vols-2527-e2e"
+apps="$HOME/apps-2527-e2e"
+selected="$apps/Target.app"
+tm="$vols/TimeMachine"
+other="$vols/LockedDisk"
+rm -rf "$vols" "$apps"
+mkdir -p "$selected/Contents" "$tm" "$other"
+cat > "$selected/Contents/Info.plist" << 'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.tm2527</string>
+<key>CFBundleName</key><string>Target</string>
+</dict></plist>
+PLIST
+chmod 000 "$tm" "$other"
+cleanup() { chmod 755 "$tm" "$other" 2>/dev/null || true; }
+trap cleanup EXIT
+
+_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$apps")
+_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$vols"
+# Stub pkgutil receipts and unmounted-folder check so both unreadable dirs
+# behave like mounted volumes (different device from /Volumes).
+_uninstall_materialize_complete_pkg_apps() { : > "$1"; return 0; }
+_uninstall_volume_is_unmounted_unreadable_folder() { return 1; }
+
+# Case 1: only TimeMachine (Backup role) is present -> scan completes with absence (rc=1).
+rmdir "$other" 2>/dev/null || { chmod 755 "$other"; rm -rf "$other"; }
+_uninstall_apfs_volume_list() {
+    cat << APFS
++-- Container disk5
+|   +-> Volume disk5s3
+|   |   APFS Volume Disk (Role):   disk5s3 (Backup)
+|   |   Mount Point:               $tm
+APFS
+}
+rc=0
+uninstall_live_bundle_has_other_install "com.example.tm2527" "$selected" || rc=$?
+echo "BACKUP_ONLY_RC=$rc"
+
+# Case 2: diskutil probe fails -> fail closed (partial rc=3).
+_uninstall_apfs_volume_list() { return 1; }
+rc=0
+uninstall_live_bundle_has_other_install "com.example.tm2527" "$selected" || rc=$?
+echo "FAIL_CLOSED_RC=$rc UNREADABLE=$_MOLE_UNINSTALL_SCAN_UNREADABLE"
+
+# Case 3: signal during APFS probe cancels sibling discovery (rc=130).
+_uninstall_apfs_volume_list() { return 130; }
+rc=0
+uninstall_live_bundle_has_other_install "com.example.tm2527" "$selected" || rc=$?
+echo "SIGNAL_RC=$rc"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"BACKUP_ONLY_RC=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"FAIL_CLOSED_RC=3 UNREADABLE=$HOME/vols-2527-e2e/TimeMachine"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"SIGNAL_RC=130"* ]] || { echo "$output"; return 1; }
+}
+
 @test "live same-bundle scan covers exact package receipt apps" {
     local app_root="$HOME/pkg-root"
     mkdir -p "$app_root/one/two/three/four/Deep.app/Contents" "$HOME/Selected.app"
