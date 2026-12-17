@@ -314,7 +314,8 @@ function Ensure-TuiBinary {
         [string]$DestinationPath,
         [string]$SourcePath,
         [string]$Version,
-        [switch]$Refresh
+        [switch]$Refresh,
+        [ref]$ChecksumFailure
     )
 
     $existingBin = Resolve-TuiBinaryPath -WindowsDir $WindowsDir -Name $Name
@@ -345,7 +346,8 @@ function Ensure-TuiBinary {
     # A checksum mismatch means the published file is not the one released;
     # stop here instead of quietly building something else.
     if ($restoreResult -eq "mismatch") {
-        Write-TuiBinaryStatus $mismatchMessage -Color Red
+        if ($null -ne $ChecksumFailure) { $ChecksumFailure.Value = $mismatchMessage }
+        else { Write-TuiBinaryStatus $mismatchMessage -Color Red }
         return $null
     }
 
@@ -381,7 +383,8 @@ function Ensure-TuiBinary {
                     return $DestinationPath
                 }
                 if ($fallbackResult -eq "mismatch") {
-                    Write-TuiBinaryStatus $mismatchMessage -Color Red
+                    if ($null -ne $ChecksumFailure) { $ChecksumFailure.Value = $mismatchMessage }
+                    else { Write-TuiBinaryStatus $mismatchMessage -Color Red }
                     return $null
                 }
             }

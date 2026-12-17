@@ -21,6 +21,27 @@ Describe 'Source native tool refresh' {
         Mock Restore-PrebuiltTuiBinary { throw 'A source refresh must not silently use the older tagged binary' }
         Mock Get-TuiFallbackReleaseVersions { @() }
     }
+    It 'Aborts a fresh install on a checksum mismatch (fallback: <Fallback>)' -ForEach @(
+        @{ Fallback = $false }
+        @{ Fallback = $true }
+    ) {
+        Remove-Item -LiteralPath (Join-Path $script:Root 'bin\analyze.exe'), (Join-Path $script:Root 'bin\status.exe')
+        Mock Test-TuiSourceMatchesRelease { -not $Fallback }
+        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'go' }
+        Mock Get-TuiFallbackReleaseVersions { @('1.34.0', '1.33.0') }
+        Mock Restore-PrebuiltTuiBinary { 'mismatch' }
+        { Ensure-OptionalTuiTools -RootDir $script:Root 6>$null } | Should -Throw '*analyze tool did not match its published checksum*'
+        Should -Invoke Restore-PrebuiltTuiBinary -Times 1 -Exactly
+        Should -Invoke Build-TuiBinary -Times 0
+    }
+    It 'Keeps missing tools optional when downloads are unavailable' {
+        Remove-Item -LiteralPath (Join-Path $script:Root 'bin\analyze.exe'), (Join-Path $script:Root 'bin\status.exe')
+        Mock Test-TuiSourceMatchesRelease { $true }
+        Mock Get-Command { $null } -ParameterFilter { $Name -eq 'go' }
+        Mock Restore-PrebuiltTuiBinary { 'unavailable' }
+        { Ensure-OptionalTuiTools -RootDir $script:Root 6>$null } | Should -Not -Throw
+        Should -Invoke Restore-PrebuiltTuiBinary -Times 2 -Exactly
+    }
     # After the first fallback, every mo update without Go failed with "Install Go
     # and rerun" until a release matched the source again.
     It 'Refreshes both tools from the release build without Go when the source is ahead of it' {
