@@ -20,12 +20,15 @@ pre-flight runs this before tagging and again after publishing.
     docs/incidents.md cites. Only a person can say whether a defect reached a
     user, so this list never fails the run.
 
+(c) Reports only: a changed skill version needs a manual distribution check.
+
 Exit 1 when (a) finds anything, 2 on a usage or git error, 0 otherwise.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -152,6 +155,19 @@ def uncited_fixes(repo: Repo, text: str, base: str | None) -> tuple[str | None, 
     return base, found
 
 
+def skill_version(repo: Repo, ref: str) -> str | None:
+    """Older tags may predate the skill package. Read committed files only."""
+    result = repo.git("show", f"{ref}:plugins/mole/package.json", check=False)
+    if result.returncode:
+        return None
+    try:
+        package = json.loads(result.stdout)
+    except ValueError:
+        return None
+    version = package.get("version") if isinstance(package, dict) else None
+    return version if isinstance(version, str) else None
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", type=Path, default=PROJECT_ROOT)
@@ -180,6 +196,11 @@ def main(argv: list[str]) -> int:
         print(f"fix commits since {base} that no docs/incidents.md row cites (report only, add a row when the defect shipped):")
         for row in fixes:
             print(f"  {row}")
+    if base:
+        version = skill_version(repo, "HEAD")
+        if version and version != skill_version(repo, base):
+            print(f"Skill changed since {base} (report only). Verify dsh-mole@{version} on npm, "
+                  f"the mole.fit copy and SkillHub version {version}.")
     if stale:
         return 1
     print(f"release-ledger-ok uncited_fixes={len(fixes)}")
