@@ -1547,6 +1547,48 @@ EOF
     [ -d "$HOME/.cache/mole/tmp" ]
 }
 
+@test "read-only preview directory still requires a working cleanup ledger" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+mkdir "$HOME/locked"
+chmod 500 "$HOME/locked"
+CLEAN_PREVIEW_FINAL_FILE="$HOME/locked/clean-list.txt"
+prepare_clean_preview_file
+write_clean_preview_header
+[[ -f "$CLEAN_PREVIEW_LEDGER_FILE" && ! -e "$CLEAN_PREVIEW_FINAL_FILE" ]] || exit 1
+if publish_clean_preview_file; then exit 1; fi
+create_temp_file() { return 1; }
+if prepare_clean_preview_file; then exit 1; fi
+echo "ledger required"
+EOF
+    [ "$status" -eq 0 ]
+    [[ "$output" == "ledger required" ]] || return 1
+}
+
+@test "mo clean --dry-run keeps the terminal preview when the detailed list is read-only" {
+    local preview="$HOME/.config/mole/clean-list.txt"
+    local cache="$HOME/Library/Caches/TestApp/cache.tmp"
+    mkdir -p "${cache%/*}"
+    echo "cache data" > "$cache"
+    echo "previous preview" > "$preview"
+    chmod 400 "$preview"
+
+    set_mock_sudo_uncached "$HOME"
+    set_mock_host_toolchains "$HOME"
+    run env HOME="$HOME" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=1 \
+        PATH="$TEST_MOCK_BIN:$MOCK_TOOLCHAIN_BIN:$PATH" \
+        "$PROJECT_ROOT/mole" clean --dry-run
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Potential space:"* ]] || return 1
+    [[ "$output" == *"Cleanup preview file could not be written safely"* ]] || return 1
+    [[ "$output" != *"Detailed file list:"* ]] || return 1
+    [[ "$(cat "$preview")" == "previous preview" ]] || return 1
+    [[ "$(cat "$cache")" == "cache data" ]] || return 1
+    grep -Fq "clean-dry-run" "$HOME/Library/Logs/mole/operations.log"
+}
+
 @test "mo clean --dry-run reports user cache without deleting it" {
     mkdir -p "$HOME/Library/Caches/TestApp"
     echo "cache data" > "$HOME/Library/Caches/TestApp/cache.tmp"
