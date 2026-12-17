@@ -52,6 +52,54 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" == *"bin=not build output"* ]]
 }
 
+@test "unresolved Git markers cannot fall through to a parent repository" {
+    local repo="$HOME/www/outer"
+    mkdir -p "$repo"/{broken,normal}/target
+    git -C "$repo" init -q
+    touch "$repo"/{broken,normal}/Cargo.toml
+    ln -s "$HOME/missing" "$repo/broken/.git"
+    purge_run '
+        for project in broken normal; do
+            echo "$project=$(mole_purge_refusal "$HOME/www/outer/$project/target")"
+        done
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = $'broken=could not be checked in time\nnormal=ok' ]
+}
+
+@test "purge repository probes discard partial roots and keep scanning other projects" {
+    local project stage
+    for project in slow other; do
+        mkdir -p "$HOME/www/$project/target"
+        touch "$HOME/www/$project/Cargo.toml"
+        git -C "$HOME/www/$project" init -q
+    done
+    export REAL_TIMEOUT
+    REAL_TIMEOUT=$(command -v timeout)
+    fake_command timeout '
+        if [[ "$1" == 7 ]]; then
+            case "$STAGE:$2:$3:$4:$5" in
+                "git:git:-C:$HOME/www/slow:rev-parse" | "path:readlink:-e:--:$HOME/www/slow")
+                    # The prefix alone is a valid repository, but the probe timed out.
+                    echo "$HOME/www/slow"
+                    exit 124
+                    ;;
+            esac
+        fi
+        exec "$REAL_TIMEOUT" "$@"'
+    for stage in git path; do
+        export STAGE="$stage"
+        purge_run '
+            MOLE_PURGE_PROBE_TIMEOUT=7
+            for project in slow other; do
+                echo "$project=$(mole_purge_refusal "$HOME/www/$project/target")"
+            done
+        '
+        [ "$status" -eq 0 ]
+        [ "$output" = $'slow=could not be checked in time\nother=ok' ] || { echo "$stage: $output"; return 1; }
+    done
+}
+
 @test "authored content keeps a folder: a repository, keypairs, files git tracks" {
     for n in a b c; do mkdir -p "$HOME/www/$n/target/x"; echo x > "$HOME/www/$n/Cargo.toml"; done
     mkdir -p "$HOME/www/a/target/x/.git"
@@ -86,6 +134,28 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" == *"ok=ok"* ]]
     [[ "$output" == *"nolock=no lockfile record, or changed after install"* ]]
     [[ "$output" == *"patched=no lockfile record, or changed after install"* ]]
+}
+
+@test "purge git pathspec settings cannot hide tracked files or select a sibling" {
+    local repo="$HOME/www/app"
+    mkdir -p "$repo/pkg[1]/target" "$repo/pkg1/target"
+    git -C "$repo" init -q
+    touch "$repo/pkg[1]/target/source" "$repo/pkg1/target/cache"
+    git -C "$repo" add -f -- ':(literal)pkg[1]/target/source'
+    local mode
+    for mode in GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS; do
+        export "$mode=1"
+        purge_run '
+            for dir in "pkg[1]" pkg1; do
+                rc=0
+                mole_purge_has_authored "$HOME/www/app/$dir/target" || rc=$?
+                echo "$dir=$rc"
+            done
+        '
+        unset "$mode"
+        [ "$status" -eq 0 ]
+        [ "$output" = $'pkg[1]=0\npkg1=1' ] || { echo "$mode: $output"; return 1; }
+    done
 }
 
 @test "node_modules ignores Finder metadata timestamps and protects tracked files (#2157)" {
@@ -256,6 +326,22 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" != *"root=$HOME/go"* ]]
     [[ "$output" != *"root=$HOME/Music"* ]]
     [[ "$output" != *".hidden"* ]]
+}
+
+@test "purge path records never split a project across lines" {
+    mkdir -p "$HOME/www/"$'first\nsecond'"/target" "$HOME/www/normal app/target"
+    purge_run 'mole_purge_walk "$HOME/www"'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$HOME/www/normal app/target" ]
+}
+
+@test "purge path records never redirect a resolved root to a shorter sibling" {
+    mkdir -p "$HOME/.config/mole" "$HOME/code" "$HOME/code"$'\n' "$HOME/other"
+    ln -s "$HOME/code"$'\n' "$HOME/alias"
+    printf '%s\n' "$HOME/alias" "$HOME/other" > "$HOME/.config/mole/purge_paths"
+    purge_run 'mole_purge_load_roots; printf "%s\n" "${MOLE_PURGE_ROOTS[@]}"'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$HOME/other" ]
 }
 
 @test "walk: stops at matched folders and skips dot folders that are not targets" {
@@ -617,6 +703,30 @@ rc=2 ok=false"* ]]
     [[ "$output" == *"all_ok"* ]]
 }
 
+@test "purge scan discards failed walks but keeps complete sibling roots" {
+    purge_run '
+        mole_purge_load_roots() { MOLE_PURGE_ROOTS=(slow good failed); }
+        mole_purge_proc_snapshot() { return 1; }
+        mole_snapshot_state() { return 1; }
+        mole_purge_walk() {
+            echo "$1/project/target"
+            case "$1" in
+                slow) return 124 ;;
+                failed) return 127 ;;
+            esac
+        }
+        mole_purge_refusal() { echo ok; }
+        mole_purge_identity() { echo identity; }
+        mole_purge_size_kb() { echo 42; }
+        scan
+        echo "paths=${P_PATH[*]} roots=${P_ROOT[*]}"
+        echo "slow=${SCAN_INCOMPLETE[*]} failed=${SCAN_WALK_FAILED[*]}"
+    '
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"paths=good/project/target roots=good"* ]]
+    [[ "$output" == *"slow=slow failed=failed"* ]]
+}
+
 @test "mole_purge_walk propagates signals and tool failures instead of returning 0" {
     mkdir -p "$HOME/www"
     purge_run '
@@ -647,4 +757,26 @@ EOF
     [ "$status" -eq 137 ]
     [[ "$output" != *"Cannot read"* ]]
     [[ "$output" != *"No build output to remove"* ]]
+}
+
+@test "config IO: an unresolved purge file never enables default discovery" {
+    mkdir -p "$HOME/.config/mole" "$HOME/Projects"
+    ln -s "$HOME/missing" "$HOME/.config/mole/purge_paths"
+    purge_run 'rc=0; mole_purge_load_roots || rc=$?; echo "$rc:${#MOLE_PURGE_ROOTS[@]}"'
+    [ "$output" = "2:0" ]
+    printf '~/Projects' > "$HOME/missing"
+    purge_run 'mole_purge_load_roots; echo "$MOLE_PURGE_ROOTS_FROM_CONFIG:${MOLE_PURGE_ROOTS[0]}"'
+    [ "$output" = "true:$HOME/Projects" ]
+}
+
+@test "config IO: a failed purge file read never scans a partial list" {
+    mkdir -p "$HOME/.config/mole" "$HOME/Projects"
+    echo '~/Projects' > "$HOME/.config/mole/purge_paths"
+    purge_run '
+        cat() { echo "$HOME/Projects"; return 1; }
+        rc=0
+        mole_purge_load_roots || rc=$?
+        echo "$rc:${#MOLE_PURGE_ROOTS[@]}"
+    '
+    [ "$output" = "2:0" ]
 }

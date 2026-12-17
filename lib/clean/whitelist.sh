@@ -21,10 +21,8 @@ MOLE_WHITELIST_PATTERNS=()
 mole_whitelist_load() {
     MOLE_WHITELIST=()
     MOLE_WHITELIST_PATTERNS=()
-    # A link whose target is gone is a whitelist that cannot be read, not none.
-    [[ -e "$MOLE_WHITELIST_FILE" || -L "$MOLE_WHITELIST_FILE" ]] || return 0
-    [[ -f "$MOLE_WHITELIST_FILE" && -r "$MOLE_WHITELIST_FILE" ]] || return 1
-    local line pattern
+    local line pattern contents
+    contents=$(mole_read_optional_config "$MOLE_WHITELIST_FILE") || return 1
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%$'\r'}"
         line="${line#"${line%%[![:space:]]*}"}"
@@ -39,8 +37,17 @@ mole_whitelist_load() {
                 [[ -n "$pattern" ]] && MOLE_WHITELIST_PATTERNS+=("$pattern")
                 ;;
         esac
-    done < "$MOLE_WHITELIST_FILE"
+    done <<< "$contents"
     return 0
+}
+
+# A glob that matches a directory protects its descendants just like a
+# literal path. Require a slash before the suffix so data never covers
+# database. Keep literal comparisons for names containing glob characters.
+mole_whitelist_matches_path() {
+    local path="$1" pattern="$2"
+    # shellcheck disable=SC2053  # Both unquoted expansions are intentional globs.
+    [[ "$path" == "$pattern" || "$path" == "$pattern/"* || "$path" == $pattern || "$path" == $pattern/* ]]
 }
 
 # 0 when the rule (label, folder) is whitelisted.
@@ -55,10 +62,7 @@ mole_whitelisted() {
     done
     [[ -n "$root" ]] || return 1
     for pattern in ${MOLE_WHITELIST_PATTERNS[@]+"${MOLE_WHITELIST_PATTERNS[@]}"}; do
-        # shellcheck disable=SC2053  # The pattern is a glob on purpose.
-        if [[ "$root" == "$pattern" || "$root" == "$pattern/"* || "$root" == $pattern ]]; then
-            return 0
-        fi
+        mole_whitelist_matches_path "$root" "$pattern" && return 0
     done
     return 1
 }
@@ -74,10 +78,7 @@ mole_whitelist_keeps_child() {
     slashes="${child//[!\/]/}"
     cn=${#slashes}
     for pattern in "${MOLE_WHITELIST_PATTERNS[@]}"; do
-        # shellcheck disable=SC2053  # The pattern is a glob on purpose.
-        if [[ "$child" == "$pattern" || "$child" == "$pattern/"* || "$child" == $pattern ]]; then
-            return 0
-        fi
+        mole_whitelist_matches_path "$child" "$pattern" && return 0
         [[ "$pattern" == "$child/"* ]] && return 0
         slashes="${pattern//[!\/]/}"
         pn=${#slashes}
@@ -106,19 +107,18 @@ mole_whitelist_labels() {
 }
 
 mole_whitelist_save() {
-    local dir tmp entry
+    local dir tmp
     dir=$(dirname -- "$MOLE_WHITELIST_FILE")
     mkdir -p -- "$dir" || return 1
     tmp=$(mktemp "$dir/.whitelist.XXXXXX") || return 1
-    {
-        echo "# Mole whitelist: rules listed here are never cleaned."
-        echo "# One rule label per line, or a path or glob starting with / or ~."
-        for entry in "$@"; do printf '%s\n' "$entry"; done
-    } > "$tmp" || {
+    printf '%s\n' \
+        "# Mole whitelist: rules listed here are never cleaned." \
+        "# One rule label per line, or a path or glob starting with / or ~." \
+        "$@" > "$tmp" || {
         rm -f -- "$tmp"
         return 1
     }
-    mv -f -- "$tmp" "$MOLE_WHITELIST_FILE" || {
+    mv -fT -- "$tmp" "$MOLE_WHITELIST_FILE" || {
         rm -f -- "$tmp"
         return 1
     }

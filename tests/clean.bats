@@ -640,6 +640,42 @@ start_owner() {
     [ -f "$HOME/.local/share/Trash/files/old" ]
 }
 
+@test "glob ancestors keep nested rule roots in preview and cleanup" {
+    local cache="$HOME/.cache/tools"
+    make_cache "$cache/Editor 2026/log"
+    make_cache "$cache/Editor 2025/log"
+    mkdir -p "$HOME/.config/mole"
+    echo '~/.cache/tools/E* 2026/' > "$HOME/.config/mole/whitelist"
+    local rules='mole_whitelist_load
+        clean_rule "Current logs" "$HOME/.cache/tools/Editor 2026/log" "moletestowner"
+        clean_rule "Older logs" "$HOME/.cache/tools/Editor 2025/log" "moletestowner"'
+    mole_run clean "DRY_RUN=true; $rules"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Current logs · would skip (whitelist)"* ]]
+    [[ "$output" == *"Older logs · "*"KB dry"* ]]
+    [ -f "$cache/Editor 2025/log/entry/blob" ]
+
+    mole_run clean "$rules"
+    [ "$status" -eq 0 ]
+    [ -f "$cache/Editor 2026/log/entry/blob" ]
+    [ ! -e "$cache/Editor 2025/log/entry" ]
+}
+
+@test "glob ancestors protect children only at a directory boundary" {
+    mkdir -p "$HOME/.config/mole"
+    echo '~/.cache/profile-?/data' > "$HOME/.config/mole/whitelist"
+    mole_run clean '
+        mole_whitelist_load
+        for path in profile-a/data/log/entry profile-a/database/log profile-ab/data/log; do
+            if mole_whitelist_keeps_child "$HOME/.cache/$path"; then
+                echo "$path"
+            fi
+        done
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = profile-a/data/log/entry ]
+}
+
 @test "a whitelisted path keeps single children: a folder under a rule, a Mac-style glob, a path inside" {
     make_cache "$HOME/.cache/thumbnails/large"
     make_cache "$HOME/.cache/thumbnails/normal"
@@ -686,6 +722,38 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     body="${output#*---}"
     # $( ... ) or backticks would fork; $(( )) is arithmetic.
     [ -z "$(grep -E '\$\([^(]|`' <<< "$body")" ]
+}
+
+@test "config IO: a hidden whitelist is not an absent whitelist" {
+    mkdir -p "$HOME/.config/mole"
+    echo Trash > "$HOME/.config/mole/whitelist"
+    chmod 000 "$HOME/.config"
+    mole_run clean 'mole_whitelist_load && echo loaded || echo refused'
+    chmod 700 "$HOME/.config"
+    [ "$output" = refused ]
+    mole_run clean 'mole_whitelist_load; mole_whitelisted Trash'
+    [ "$status" -eq 0 ]
+}
+
+@test "config IO: a failed whitelist read discards even valid lines" {
+    mkdir -p "$HOME/.config/mole"
+    printf 'Trash\nThumbnails' > "$HOME/.config/mole/whitelist"
+    mole_run clean '
+        cat() { echo Trash; return 1; }
+        rc=0
+        mole_whitelist_load || rc=$?
+        echo "$rc:${#MOLE_WHITELIST[@]}"
+    '
+    [ "$output" = "1:0" ]
+    mole_run clean 'mole_whitelist_load; mole_whitelisted Thumbnails'
+    [ "$status" -eq 0 ]
+}
+
+@test "config IO: saving cannot move a whitelist into a replacement directory" {
+    mkdir -p "$HOME/.config/mole/whitelist"
+    mole_run clean 'mole_whitelist_save Trash'
+    [ "$status" -ne 0 ]
+    [ -z "$(find "$HOME/.config/mole" -name '.whitelist.*')" ]
 }
 
 @test "an unreadable whitelist stops clean before anything is removed" {
@@ -766,6 +834,23 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     grep -q "system df" "$TEST_ROOT/docker.log"
 }
 
+@test "old versions stay when the timestamp listing fails after emitting names" {
+    local root="$HOME/versions"
+    for name in 1.0 2.0 3.0; do make_cache "$root/$name"; done
+    ln -s "$root/3.0" "$HOME/current"
+    fake_command find '
+        if [[ "$1" == "$HOME/versions" ]]; then
+            printf "2\t2.0\0%s\t1.0\0" 1
+            exit 1
+        fi
+        exec /usr/bin/find "$@"'
+    mole_run clean 'mole_running_exes() { return 0; }
+        clean_rule "Old versions" "$HOME/versions" "" "versions:$HOME/current"'
+    [ "$status" -eq 0 ]
+    [ -f "$root/1.0/entry/blob" ]
+    [ -f "$root/2.0/entry/blob" ]
+}
+
 @test "old agent versions: the active one and the newest other stay" {
     v="$HOME/.local/share/claude/versions"
     mkdir -p "$v" "$HOME/.local/bin"
@@ -781,6 +866,36 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     [ -f "$v/1.2.0" ]
     [ ! -e "$v/1.1.0" ]
     [ ! -e "$v/1.0.0" ]
+}
+
+@test "version path records keep active and running names with newlines" {
+    local v="$HOME/versions"
+    mkdir -p "$v"
+    touch "$v/1" "$v/2" "$v/3" "$v/1"$'\n' "$v/2"$'\nrun'
+    touch -d tomorrow "$v/3"
+    ln -s "$v/1"$'\n' "$HOME/current"
+    fake_proc "$HOME/proc" 123 "$(id -u)" agent "$v/2"$'\nrun'
+    mole_run clean '
+        _MOLE_PROC_ROOT="$HOME/proc"
+        mole_select_old_versions "$HOME/versions" "$HOME/current" | tr "\0" "\n"
+    '
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "version path records skip ambiguous entries without losing ordinary candidates" {
+    local v="$HOME/versions"
+    mkdir -p "$v"
+    touch "$v/1" "$v/4" "$v/3" "$v/2"$'\nrun'
+    touch -d tomorrow "$v/3"
+    ln -s "$v/1" "$HOME/current"
+    fake_proc "$HOME/proc" 123 "$(id -u)" agent "$v/2"$'\nrun'
+    mole_run clean '
+        _MOLE_PROC_ROOT="$HOME/proc"
+        mole_select_old_versions "$HOME/versions" "$HOME/current" | tr "\0" "\n"
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = "$HOME/versions/4" ]
 }
 
 @test "old agent versions: unreadable /proc selects nothing, a non-dumpable runner keeps its version" {
@@ -880,6 +995,23 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     for n in 1.0.0 1.1.0 1.2.0; do head -c 65536 /dev/zero > "$v/$n"; done
     mole_run clean 'clean_user_rules'
     [ -f "$v/1.0.0" ] && [ -f "$v/1.1.0" ] && [ -f "$v/1.2.0" ]
+}
+
+@test "obsolete extensions require a complete object and a top-level boolean" {
+    local root="$HOME/.vscode/extensions"
+    for name in nested number string stale; do make_cache "$root/$name"; done
+    local rule='clean_rule "Obsolete extensions" "$HOME/.vscode/extensions" "" obsolete'
+    for data in '{"stale":true,' '{"stale":true,"stale":false}' '{"stale":true,"bad":NaN}'; do
+        printf '%s' "$data" > "$root/.obsolete"
+        mole_run clean "$rule"
+        [ "$status" -eq 0 ]
+        [ -f "$root/stale/entry/blob" ]
+    done
+    printf '{"other":{"nested":true},"number":1,"string":"true","stale":true}' > "$root/.obsolete"
+    mole_run clean "$rule"
+    [ "$status" -eq 0 ]
+    for name in nested number string; do [ -f "$root/$name/entry/blob" ]; done
+    [ ! -e "$root/stale" ]
 }
 
 @test "editor extensions go only when .obsolete lists them" {
@@ -1427,6 +1559,22 @@ app_cache_assert_removed() {
     [ ! -e "$a/deno/deps/entry" ]
     [ ! -e "$a/pypoetry/cache/entry" ]
     [ ! -e "$a/fontconfig" ]
+}
+
+@test "a failed app cache leaf listing keeps the whole rule" {
+    local root="$HOME/.var/app/org.test.App/cache"
+    make_cache "$root/deno/deps"
+    make_cache "$root/ordinary"
+    fake_command find '
+        if [[ "$1" == "$HOME/.var/app/org.test.App/cache/deno/deps" ]]; then
+            printf "%s\0" "$1/entry"
+            exit 1
+        fi
+        exec /usr/bin/find "$@"'
+    mole_run clean 'clean_rule "App cache" "$HOME/.var/app/org.test.App/cache" ""'
+    [ "$status" -eq 0 ]
+    [ -f "$root/deno/deps/entry/blob" ]
+    [ -f "$root/ordinary/entry/blob" ]
 }
 
 @test "a Flatpak app cache keeps JetBrains LocalHistory, Lutris tokens and what native rules narrow" {

@@ -780,3 +780,21 @@ truncate_by_display_width() {
     printf '%s...\n' "$truncated"
 }
 
+
+# A missing optional file means defaults only if its nearest existing
+# parent is searchable. Callers capture stdout and discard it on failure
+# so a read error after a valid prefix cannot pass for EOF.
+mole_read_optional_config() {
+    local path="$1" parent
+    [[ "$path" == /* ]] || return 1
+    if [[ -e "$path" || -L "$path" ]]; then
+        [[ -f "$path" && -r "$path" ]] || return 1
+        cat -- "$path" 2> /dev/null
+        return $?
+    fi
+    parent="${path%/*}"
+    while [[ -n "$parent" && ! -e "$parent" && ! -L "$parent" ]]; do
+        parent="${parent%/*}"
+    done
+    [[ -d "${parent:-/}" && -x "${parent:-/}" ]]
+}
