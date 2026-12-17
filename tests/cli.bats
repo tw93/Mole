@@ -1592,3 +1592,29 @@ PY
 	run env MOLE_TEST_NO_AUTH=1 PYTHONDONTWRITEBYTECODE=1 python3 "$PROJECT_ROOT/tests/e2e_harness_test.py"
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "mole --version recognizes only a same-prefix Homebrew opt alias" {
+	local prefix="$BATS_TEST_TMPDIR/brew prefix" keg root
+	mkdir -p "$prefix/opt" "$prefix/other/opt"
+	for keg in 9.9.9 HEAD-1a2b3c4; do
+		root="$prefix/Cellar/mole/$keg"
+		mkdir -p "$root/bin" "$root/libexec"
+		cp "$PROJECT_ROOT/mole" "$root/libexec/mole"
+		ln -s "$PROJECT_ROOT/lib" "$root/libexec/lib"
+		ln -s "$PROJECT_ROOT/bin" "$root/libexec/bin"
+		ln -s ../libexec/mole "$root/bin/mole"
+		ln -sfn "../Cellar/mole/$keg" "$prefix/opt/mole"
+		run "$prefix/opt/mole/bin/mole" --version
+		[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+		if [[ "$keg" == HEAD-* ]]; then
+			[[ "$output" == *"Install: Homebrew (HEAD 1a2b3c4)"* ]] || return 1
+		else
+			[[ "$output" == *"Install: Homebrew"$'\n'* ]] || return 1
+		fi
+	done
+
+	ln -s "$root" "$prefix/other/opt/mole"
+	run "$prefix/other/opt/mole/bin/mole" --version
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"Install: Manual"* ]] || return 1
+}
