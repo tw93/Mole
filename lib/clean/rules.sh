@@ -563,7 +563,9 @@ mole_versions_probe() {
 mole_select_old_versions() {
     local root="$1" link="$2" root_real active entry name
     [[ -L "$link" ]] || return 0
-    active=$(readlink -e -- "$link" 2> /dev/null) || return 0
+    # A trailing newline must not turn the active path into a sibling.
+    IFS= read -r -d '' active < <(readlink -ez -- "$link" 2> /dev/null) || return 0
+    [[ "$active" != *$'\n'* ]] || return 0
     root_real=$(readlink -e -- "$root" 2> /dev/null) || return 0
     [[ "$active" == "$root_real/"* ]] || return 0
     active="${active#"$root_real/"}"
@@ -576,6 +578,8 @@ mole_select_old_versions() {
     wait "$!" || return 0
     for entry in "${entries[@]}"; do
         name="${entry#*$'\t'}"
+        # The running-executable list has one path per line.
+        [[ "$name" != *$'\n'* ]] || continue
         [[ "$name" == [0-9]* && "$name" != "$active" ]] || continue
         others+=("$name")
     done
