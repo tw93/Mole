@@ -2714,7 +2714,7 @@ EOF
 }
 
 @test "clean_project_artifacts: removal cancellation stops the next eligible artifact" {
-	for cancellation_status in 124 130; do
+	for cancellation_status in 130 143; do
 		run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" CANCELLATION_STATUS="$cancellation_status" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
@@ -2749,7 +2749,7 @@ EOF
 }
 
 @test "clean_project_artifacts: final activity cancellation stops before any removal" {
-	for cancellation_status in 124 130; do
+	for cancellation_status in 130 143; do
 		run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" CANCELLATION_STATUS="$cancellation_status" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
@@ -2781,6 +2781,87 @@ EOF
 		[[ "$output" != *"REMOVE:"* ]] || return 1
 		[[ "$output" == *"OUTCOME=cancelled"* ]] || return 1
 		[[ "$output" != *"UNEXPECTED_SECOND_REMOVAL"* ]] || return 1
+	done
+}
+
+@test "mo purge removes the remaining artifacts when one removal times out" {
+	local mock_bin="$HOME/slow-rm-bin" project
+	mkdir -p "$mock_bin"
+	cat > "$mock_bin/rm" <<'MOCK'
+#!/bin/bash
+# Delete part of the tree, then stall, like a large node_modules on a slow disk.
+if [[ "$*" == *"/www/slow/node_modules"* ]]; then
+    /bin/rm -f "$HOME/www/slow/node_modules/gone"
+    exec sleep 10
+fi
+exec /bin/rm "$@"
+MOCK
+	chmod +x "$mock_bin/rm"
+	for project in slow quick; do
+		mkdir -p "$HOME/www/$project/node_modules"
+		printf 'payload\n' > "$HOME/www/$project/node_modules/gone"
+		printf 'payload\n' > "$HOME/www/$project/node_modules/kept"
+		touch "$HOME/www/$project/package.json"
+	done
+	# The menu lists the largest project first, so the slow one is removed first.
+	dd if=/dev/zero of="$HOME/www/slow/node_modules/kept" bs=1024 count=256 2> /dev/null
+	touch -t 202001010101 "$HOME"/www/*/node_modules/* "$HOME"/www/*/node_modules
+	/bin/rm -f "$HOME/Library/Logs/mole/operations.log"
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$mock_bin:$PATH" MOLE_SKIP_MAIN=1 \
+		MOLE_TIMEOUT_DISK_VERIFY_SEC=2 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/purge.sh"
+purge_node_modules_is_protected() { return 1; }
+PURGE_SEARCH_PATHS=("$HOME/www")
+start_purge
+perform_purge </dev/null
+EOF
+
+	[ "$status" -eq 1 ] || { echo "status=$status $output"; return 1; }
+	[[ ! -e "$HOME/www/slow/node_modules/gone" && -e "$HOME/www/slow/node_modules/kept" ]] || return 1
+	[[ ! -e "$HOME/www/quick/node_modules" ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"Could not finish removing ~/www/slow/node_modules (stopped after 2s, may be partly removed; delete the rest by hand)"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"Purge incomplete"* && "$output" == *"Items: 1 "* ]] || { echo "$output"; return 1; }
+	local oplog
+	oplog=$(< "$HOME/Library/Logs/mole/operations.log")
+	[[ "$oplog" == *"FAILED $HOME/www/slow/node_modules (removal timed out)"* ]] || { echo "$oplog"; return 1; }
+	[[ "$oplog" == *"session ended at "*", 1 items, "* ]] || { echo "$oplog"; return 1; }
+}
+
+@test "clean_project_artifacts: an activity check that times out keeps only that artifact" {
+	local phase reason
+	for phase in recheck sink; do
+		reason="activity check timed out"
+		[[ "$phase" == recheck ]] || reason="final removal check failed"
+		run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PHASE="$phase" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+purge_node_modules_is_protected() { return 1; }
+for project in first second; do
+    artifact="$HOME/www/$project/node_modules"
+    mkdir -p "$artifact"
+    printf 'payload\n' > "$artifact/file"
+    touch "$HOME/www/$project/package.json"
+    touch -t 202001010101 "$artifact/file" "$artifact"
+done
+PURGE_SEARCH_PATHS=("$HOME/www")
+checks=0
+purge_target_activity_still_safe() {
+    [[ "$1" == */first/node_modules ]] || return 0
+    checks=$((checks + 1))
+    # The delete loop asks first; the final guard inside safe_remove asks again.
+    [[ "$PHASE" == sink && $checks -eq 1 ]] || return 124
+}
+result=0
+clean_project_artifacts </dev/null || result=$?
+printf 'RESULT=%s OUTCOME=%s CHECKS=%s\n' "$result" "$PURGE_RUN_OUTCOME" "$checks"
+EOF
+		[ "$status" -eq 0 ] || { echo "$phase: $output"; return 1; }
+		[[ "$output" == *"RESULT=0 OUTCOME=incomplete CHECKS=$([[ "$phase" == sink ]] && echo 2 || echo 1)"* ]] || { echo "$phase: $output"; return 1; }
+		[[ "$output" == *"Skipped ~/www/first/node_modules ($reason; re-run mo purge to review it again)"* ]] || { echo "$phase: $output"; return 1; }
+		[[ -f "$HOME/www/first/node_modules/file" ]] || return 1
+		[[ ! -e "$HOME/www/second/node_modules" ]] || { echo "$phase: $output"; return 1; }
 	done
 }
 

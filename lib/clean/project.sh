@@ -3035,7 +3035,8 @@ confirm_purge_cleanup() {
 
 # Main cleanup function - scans and prompts user to select artifacts to clean.
 # Normal outcomes return zero; the command renders the outcome and maps incomplete
-# work to failure. Signals and deletion-phase timeouts stop the run immediately.
+# work to failure. A signal stops the run immediately; a timeout in the delete
+# loop ends only the artifact it hit.
 # PURGE_RUN_OUTCOME: completed, incomplete, no_candidates, cancelled, scan_failed.
 clean_project_artifacts() {
     if [[ ! -t 0 && "${MOLE_DRY_RUN:-0}" != "1" && "${MOLE_PURGE_YES:-0}" != "1" ]]; then
@@ -4280,10 +4281,15 @@ clean_project_artifacts() {
         fi
         local activity_status=0
         purge_target_activity_still_safe "$item_path" "${item_activity_states[idx]:-uncertain}" || activity_status=$?
-        if mole_rc_timeout_or_signal "$activity_status"; then
+        if [[ $activity_status -ge 128 ]]; then
             PURGE_RUN_OUTCOME="cancelled"
             echo "$cleaned_count" > "$stats_dir/purge_count"
             return "$activity_status"
+        fi
+        # A timeout is not an interrupt: keep this artifact, go on with the rest.
+        if mole_rc_timeout "$activity_status"; then
+            echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (activity check timed out; re-run mo purge to review it again)"
+            continue
         fi
         if [[ $activity_status -ne 0 ]]; then
             echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (activity changed after review)"
@@ -4307,6 +4313,7 @@ clean_project_artifacts() {
             local _MOLE_PURGE_FINAL_EXPECTED_PARENT_ID="$expected_parent_id"
             local _MOLE_PURGE_FINAL_EXPECTED_TARGET_ID="$expected_target_id"
             local _MOLE_SAFE_REMOVE_FINAL_GUARD="_mole_purge_final_remove_guard"
+            local removal_timeouts_before="${MOLE_CLEAN_REMOVAL_TIMEOUTS:-0}"
             if safe_remove "$item_path" true "$size_kb" "" \
                 "$expected_parent" "$expected_parent_id" "$expected_target_id"; then
                 if [[ "$dry_run_mode" == "1" || ! -e "$item_path" ]]; then
@@ -4321,15 +4328,19 @@ clean_project_artifacts() {
                 fi
             else
                 local removal_status=$?
-                if mole_rc_timeout_or_signal "$removal_status"; then
+                if [[ -t 1 ]]; then
+                    stop_inline_spinner
+                fi
+                if [[ $removal_status -ge 128 ]]; then
                     PURGE_RUN_OUTCOME="cancelled"
                     echo "$cleaned_count" > "$stats_dir/purge_count"
-                    if [[ -t 1 ]]; then
-                        stop_inline_spinner
-                    fi
                     return "$removal_status"
                 fi
-                if [[ "${PURGE_PROTECTION_REASON:-}" == "in_use" ]]; then
+                # Only an rm that ran out of time raises this counter; a final
+                # check that timed out removed nothing and is reported below.
+                if [[ ${MOLE_CLEAN_REMOVAL_TIMEOUTS:-0} -gt $removal_timeouts_before ]]; then
+                    echo -e "${YELLOW}${ICON_WARNING}${NC} Could not finish removing $display_item_path (stopped after ${MOLE_TIMEOUT_DISK_VERIFY_SEC}s, may be partly removed; delete the rest by hand)"
+                elif [[ "${PURGE_PROTECTION_REASON:-}" == "in_use" ]]; then
                     echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (in use; stop what has it open, then run mo purge again)"
                 elif [[ "${PURGE_PROTECTION_REASON:-}" == "launch_agent" ]]; then
                     echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (referenced by a LaunchAgent; unload or update the plist, then run mo purge again)"
