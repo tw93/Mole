@@ -3,8 +3,12 @@
 package main
 
 import (
+	"context"
+	"io"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -90,5 +94,42 @@ func TestModifiedKeyTextDoesNotTriggerPlainShortcut(t *testing.T) {
 	}
 	if _, ok := cmd().(tea.QuitMsg); !ok {
 		t.Fatal("Ctrl+C did not return QuitMsg")
+	}
+}
+
+func TestKittyKeyboardShortcutsThroughBubbleTea(t *testing.T) {
+	// Kitty CSI u: Alt+j with associated text, j release, j press, Ctrl+C.
+	// Only the unmodified press should move the cursor.
+	const input = "\x1b[106;3:1;106u\x1b[106;1:3u\x1b[106;1:1;106u\x1b[99;5u"
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var modified, released bool
+	p := tea.NewProgram(treeFixture(),
+		tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithoutRenderer(),
+		tea.WithInput(strings.NewReader(input)), tea.WithOutput(io.Discard),
+		tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
+			// Keep the fixture listing instead of starting a filesystem scan.
+			switch key := msg.(type) {
+			case initializeMsg:
+				return nil
+			case tea.KeyPressMsg:
+				if key.Mod == tea.ModAlt && key.Text == "j" {
+					modified = true
+				}
+			case tea.KeyReleaseMsg:
+				released = key.Code == 'j'
+			}
+			return msg
+		}),
+	)
+	final, err := p.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !modified || !released {
+		t.Fatalf("missing Kitty events: Alt+j with text=%v, j release=%v", modified, released)
+	}
+	if got := final.(model).selected; got != 1 {
+		t.Fatalf("selected row %d, want 1 after j and Ctrl+C", got)
 	}
 }
