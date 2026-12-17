@@ -48,7 +48,8 @@ mole_desktop_exec_words() {
             have=true
         fi
     done
-    [[ "$have" == true ]] && printf '%s\n' "$word"
+    # An unfinished quoted token cannot identify an executable.
+    [[ "$quoted" == false && "$have" == true ]] && printf '%s\n' "$word"
     return 0
 }
 
@@ -56,16 +57,21 @@ mole_desktop_exec_words() {
 # `env` itself and not one of env's options (-u NAME and -C DIR take a value).
 mole_desktop_exec_path() {
     local -a words=()
-    local w i=0 in_env=false
+    local w i=0 in_env=false options=true
     mapfile -t words < <(mole_desktop_exec_words "$(mole_desktop_field "$1" Exec)")
     while ((i < ${#words[@]})); do
         w="${words[i]}"
         if [[ "$w" == env && "$in_env" == false ]]; then
             in_env=true
-        elif [[ "$in_env" == true && ("$w" == -u || "$w" == --unset || "$w" == -C || "$w" == --chdir) ]]; then
-            i=$((i + 1))
-        elif [[ "$in_env" == true && "$w" == -* ]]; then
-            :
+        elif [[ "$in_env" == true && "$options" == true && "$w" == -* ]]; then
+            # Only skip options whose arity is known. Split strings and
+            # unknown options can turn an operand into a false app target.
+            case "$w" in
+                --) options=false ;;
+                -u | --unset | -C | --chdir | -a | --argv0) i=$((i + 1)) ;;
+                -i | --ignore-environment | -v | --debug | --unset=* | --chdir=* | --argv0=*) ;;
+                *) return 0 ;;
+            esac
         elif [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
             :
         else
