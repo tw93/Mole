@@ -84,7 +84,8 @@ _mole_ensure_private_file() {
 # Do not eagerly create operations.log before the first write: leaving it
 # absent after rotation prevents a concurrent startup from recreating a 0-byte
 # file that another rotating process would move over the .old archive.
-ensure_user_file "$LOG_FILE"
+# The diagnostic log is best-effort. Audit writes report their own failures.
+ensure_user_file "$LOG_FILE" 2> /dev/null
 
 # ============================================================================
 # Log Rotation
