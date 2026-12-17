@@ -333,6 +333,23 @@ systemd_up() { mkdir -p "$TEST_ROOT/run-systemd"; export OPT_SYSTEMD_RUN_DIR="$T
     [[ "$output" == *"outcome=attention"* ]]
 }
 
+@test "unit program records preserve quoted paths and ignore unresolved commands" {
+    local u="$HOME/.config/systemd/user"
+    mkdir -p "$u" "$HOME/My Tools"
+    touch "$HOME/My Tools/runner"
+    chmod +x "$HOME/My Tools/runner"
+    printf '[Service]\nExecStart=-"%s" --run\n' "$HOME/My Tools/runner" > "$u/fine.service"
+    printf "[Service]\nExecStartPre='/opt/missing tool' --check\n" > "$u/gone.service"
+    printf '[Service]\nExecStartPost="%%h/my tool"\nExecStart="unfinished path\n' > "$u/unknown.service"
+    mole_run optimize 'opt_unit_programs'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$u/fine.service"$'\t'"$HOME/My Tools/runner"$'\n'"$u/gone.service"$'\t'"/opt/missing tool" ]
+    mole_run optimize 'task_autostart'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"gone.service"*"/opt/missing tool"* ]]
+    [[ "$output" != *fine.service* && "$output" != *unknown.service* ]]
+}
+
 @test "a user service whose program is gone, or a link to a gone unit, needs attention" {
     local u="$HOME/.config/systemd/user"
     mkdir -p "$u/default.target.wants"
