@@ -133,8 +133,8 @@ launch_with_app() {
                 osascript <<APPLESCRIPT
 set targetCommand to "\${MO_BIN_ESCAPED} \${MO_SUBCOMMAND}"
 tell application "Terminal"
-    activate
     do script targetCommand
+    activate
 end tell
 APPLESCRIPT
                 return 0
