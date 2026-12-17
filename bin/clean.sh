@@ -95,7 +95,11 @@ prepare_clean_preview_file() {
         MOLE_TEMP_FILES+=("$CLEAN_PREVIEW_STAGING_FILE")
         EXPORT_LIST_FILE="$CLEAN_PREVIEW_STAGING_FILE"
     else
-        ensure_user_file "$EXPORT_LIST_FILE"
+        ensure_user_file "$EXPORT_LIST_FILE" 2> /dev/null
+        # Only the exported copy is optional. Keep the accounting ledger mandatory.
+        if [[ ! -f "$EXPORT_LIST_FILE" || ! -w "$EXPORT_LIST_FILE" ]]; then
+            EXPORT_LIST_FILE=/dev/null
+        fi
     fi
 
     CLEAN_PREVIEW_LEDGER_FILE=$(create_temp_file) || return 1
@@ -108,6 +112,7 @@ run_clean_preview_as_invoking_user() {
 }
 
 publish_clean_preview_file() {
+    [[ "$EXPORT_LIST_FILE" != /dev/null ]] || return 1
     [[ -n "$CLEAN_PREVIEW_STAGING_FILE" ]] || return 0
     [[ -f "$CLEAN_PREVIEW_STAGING_FILE" && ! -L "$CLEAN_PREVIEW_STAGING_FILE" && -O "$CLEAN_PREVIEW_STAGING_FILE" ]] || return 1
     [[ -n "${SUDO_USER:-}" && "${SUDO_USER:-}" != "root" ]] || return 1
@@ -2291,7 +2296,7 @@ perform_cleanup() {
     fi
 
     if [[ "$DRY_RUN" == "true" &&
-        ($total_size_cleaned -gt 0 || "$DRY_RUN_TOTAL_PARTIAL" == "true" || $files_cleaned -gt 0) ]]; then
+        ($total_size_cleaned -gt 0 || "$DRY_RUN_TOTAL_PARTIAL" == "true" || $files_cleaned -gt 0 || "$EXPORT_LIST_FILE" == /dev/null) ]]; then
         if publish_clean_preview_file; then
             summary_details+=("Detailed file list: ${GRAY}$CLEAN_PREVIEW_FINAL_FILE${NC}")
         else

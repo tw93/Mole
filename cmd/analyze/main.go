@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -327,6 +328,21 @@ func safeOpen(path string, reveal bool) error {
 		args = []string{"-R", path}
 	}
 	return exec.CommandContext(ctx, "open", args...).Run()
+}
+
+// An absolute path, so a same-named tool on PATH never receives the paths.
+const clipboardBinary = "/usr/bin/pbcopy"
+
+// A variable, so tests can replace it and leave the real clipboard alone.
+var copyToClipboard = func(text string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), openCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, clipboardBinary)
+	cmd.Stdin = strings.NewReader(text)
+	// pbcopy reads its input in the locale encoding. In a C or unset locale
+	// it turns non-ASCII file names into mojibake.
+	cmd.Env = append(os.Environ(), "LC_ALL=en_US.UTF-8")
+	return cmd.Run()
 }
 
 // safePreview opens the file with the default macOS application.

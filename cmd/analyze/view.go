@@ -676,6 +676,20 @@ func fitFooterHints(maxWidth int, hints []footerHint) string {
 	return join(active)
 }
 
+// The confirmation outlasts every optional hint, because the directory view
+// has no other place that confirms a copy. It is not priority 0: a footer
+// that has no room must drop it and not wrap.
+const copyNoticePriority = 100
+
+// Lowest priority, so the footer at 80 columns stays as it was before the
+// copy key.
+func (m model) copyHint() footerHint {
+	if m.copyNotice != "" {
+		return footerHint{m.copyNotice, copyNoticePriority}
+	}
+	return footerHint{"C Copy", 1}
+}
+
 func (m model) footerLine() string {
 	if m.inOverviewMode() {
 		if len(m.history) > 0 {
@@ -685,6 +699,7 @@ func (m model) footerLine() string {
 				{"R Refresh", 4},
 				{"O Open", 3},
 				{"P Preview", 2},
+				m.copyHint(),
 				{"F File", 1},
 				{"Esc Back", 0},
 				{"Q/Ctrl+C Quit", 0},
@@ -696,6 +711,7 @@ func (m model) footerLine() string {
 			{"R Refresh", 4},
 			{"O Open", 3},
 			{"P Preview", 2},
+			m.copyHint(),
 			{"F File", 1},
 			{"Esc/Q Quit", 0},
 		})
@@ -717,6 +733,7 @@ func (m model) footerLine() string {
 				{"Esc Clear filter", 0},
 				{"O Open", 3},
 				{"P Preview", 2},
+				m.copyHint(),
 				{"F File", 1},
 				{"⌫ Del", 0},
 				{"Q Quit", 0},
@@ -735,6 +752,7 @@ func (m model) footerLine() string {
 			{"R Refresh", 4},
 			{"O Open", 3},
 			{"P Preview", 2},
+			m.copyHint(),
 			{"F File", 1},
 			{delLabel, 0},
 			{escLabel, 0},
@@ -758,6 +776,7 @@ func (m model) footerLine() string {
 			{"Esc Clear filter", 0},
 			{"O Open", 3},
 			{"P Preview", 2},
+			m.copyHint(),
 			{"F File", 1},
 			{"⌫ Del", 0},
 			{"Q Quit", 0},
@@ -777,6 +796,7 @@ func (m model) footerLine() string {
 		{"R Refresh", 4},
 		{"O Open", 3},
 		{"P Preview", 2},
+		m.copyHint(),
 		{"F File", 1},
 		{delLabel, 0},
 	}
