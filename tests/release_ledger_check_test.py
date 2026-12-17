@@ -81,6 +81,29 @@ class LedgerFixture(unittest.TestCase):
             status = ledger.main(["--repo", str(self.repo), "--sync", str(sync_path), "--incidents", str(incidents_path)])
         return status, out.getvalue()
 
+    def test_skill_distribution_reminder_tracks_committed_version_only(self) -> None:
+        self.addCleanup(self.git, "checkout", "-q", "main")
+        self.git("checkout", "-q", "--detach")
+        manifest = self.repo / "plugins/mole/package.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"version":"0.1.10"}', "utf-8")
+        self.git("add", "plugins/mole/package.json")
+        before = self.commit("feat: add skill package")
+        self.git("tag", "V1.1.0", before)
+        self.addCleanup(self.git, "tag", "-d", "V1.1.0")
+
+        manifest.write_text('{"version":"0.1.11"}', "utf-8")
+        status, out = self.run_check("")
+        self.assertEqual(status, 0, out)
+        self.assertNotIn("dsh-mole", out)
+        self.git("add", "plugins/mole/package.json")
+        self.commit("chore: bump skill version")
+        status, out = self.run_check("")
+        self.assertEqual(status, 0, out)
+        self.assertIn("dsh-mole@0.1.11", out)
+        self.assertIn("mole.fit", out)
+        self.assertIn("SkillHub", out)
+
     def test_not_released_row_for_a_tagged_commit_fails(self) -> None:
         status, out = self.run_check(f"| Row | Implemented in Mole CLI (macOS) source (`{self.shipped}`), not released; Not checked (Mole Mac) | x |\n")
         self.assertEqual(status, 1, out)
