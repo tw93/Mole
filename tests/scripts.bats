@@ -392,11 +392,11 @@ EOF
 
     run env HOME="$HOME" TERM="dumb" PATH="$fake_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
         "$PROJECT_ROOT/scripts/setup-quick-launchers.sh"
-    [ "$status" -eq 0 ]
 }
 
 @test "setup-quick-launchers.sh generates Raycast scripts with discoverable metadata" {
     generate_raycast_scripts
+    [ "$status" -eq 0 ]
     [[ "$output" == *"Raycast: Mole Clean | Alfred keyword: clean"* ]] || return 1
     [[ "$output" == *"Raycast: Mole Status | Alfred keyword: status"* ]] || return 1
 
@@ -440,6 +440,7 @@ EOF
 
 @test "Raycast runs the command before activating Terminal on cold start (#2543)" {
     generate_raycast_scripts
+    [ "$status" -eq 0 ]
     local fake_bin="$HOME/fake-bin"
     cat > "$fake_bin/osascript" <<'EOF'
 #!/bin/bash
