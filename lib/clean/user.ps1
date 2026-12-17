@@ -137,6 +137,42 @@ function Clear-SquirrelTemp {
 }
 
 # ============================================================================
+# Electron Updater Cache Cleanup
+# ============================================================================
+
+# %LOCALAPPDATA%\<app>-updater, as on macOS: removed whole unless a
+# pending\temp-* download is open. Needs installer.exe or pending.
+function Test-MoleElectronUpdaterDownloading {
+    param([string]$Root)
+    $pending = Join-Path $Root 'pending'
+    try {
+        if (-not [IO.Directory]::Exists($pending) -or ([IO.File]::GetAttributes($pending) -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        $partial = @([IO.Directory]::EnumerateFiles($pending) | Where-Object {
+            $name = [IO.Path]::GetFileName($_)
+            ($name -like 'temp-*' -or $name -match '^\d+-temp-') -and -not ([IO.File]::GetAttributes($_) -band [IO.FileAttributes]::ReparsePoint)
+        })
+    }
+    catch { return $true }
+    if ($partial.Count -eq 0) { return $false }
+    return (Test-MoleFilesInUse -Paths $partial) -ne $false
+}
+
+function Clear-ElectronUpdaterCaches {
+    if (-not $env:LOCALAPPDATA) { return }
+    try { $roots = @([IO.Directory]::EnumerateDirectories($env:LOCALAPPDATA, '*-updater')) }
+    catch { return }
+    foreach ($root in $roots) {
+        $updater = $root
+        try { $isLink = [bool]([IO.File]::GetAttributes($updater) -band [IO.FileAttributes]::ReparsePoint) }
+        catch { continue }
+        if ($isLink -or [IO.Path]::GetFileName($updater) -eq '-updater') { continue }
+        if (-not [IO.File]::Exists((Join-Path $updater 'installer.exe')) -and -not [IO.Directory]::Exists((Join-Path $updater 'pending'))) { continue }
+        if (Test-MoleElectronUpdaterDownloading -Root $updater) { continue }
+        Remove-SafeItems -Paths @($updater) -Description 'Electron updater cache' -CanRemove { -not (Test-MoleElectronUpdaterDownloading -Root $updater) }
+    }
+}
+
+# ============================================================================
 # Log Files Cleanup
 # ============================================================================
 
@@ -186,6 +222,7 @@ function Invoke-UserCleanup {
     Clear-UserTempFiles -DaysOld $TempDaysOld
     $script:MoleUserTempCleanedDays = $TempDaysOld
     Clear-SquirrelTemp -DaysOld $TempDaysOld
+    Clear-ElectronUpdaterCaches
     Clear-ErrorReports -DaysOld 7
     Clear-UserLogs -DaysOld $LogDaysOld
     

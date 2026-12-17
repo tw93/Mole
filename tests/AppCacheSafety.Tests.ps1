@@ -1183,3 +1183,61 @@ Describe 'Squirrel installer temp' {
         Test-Path -LiteralPath $file | Should -BeTrue
     }
 }
+
+Describe 'Electron updater caches' {
+    BeforeEach {
+        $env:USERPROFILE = Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0,8))
+        $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'Local'
+        $env:APPDATA = Join-Path $env:USERPROFILE 'Roaming'
+        $env:MO_NO_OPLOG = '1'
+        $script:Config.WhitelistFile = Join-Path $env:USERPROFILE 'whitelist.txt'
+        $script:UpdaterRoot = Join-Path $env:LOCALAPPDATA 'app-updater'
+        $script:MoleCleanPathGuard = $true
+        Set-DryRunMode -Enabled $false
+        Reset-CleanupStats
+        $script:OpenFiles = @()
+        Mock Test-MoleFilesInUse { [bool]@($Paths | Where-Object { $script:OpenFiles -contains $_ }).Count }
+        Mock Start-Section {}
+        Mock Stop-Section {}
+    }
+
+    It 'Removes electron-updater caches whole and keeps one with an open pending temp download' {
+        $null = New-CacheFile "$script:UpdaterRoot\installer.exe"
+        $null = New-CacheFile "$script:UpdaterRoot\pending\setup.exe"
+        $null = New-CacheFile "$script:UpdaterRoot\pending\update-info.json"
+        $busy = New-CacheFile "$env:LOCALAPPDATA\busy-updater\pending\temp-setup.exe"
+        $other = New-CacheFile "$env:LOCALAPPDATA\other-updater\settings.json"
+        $script:OpenFiles = @($busy)
+
+        Mock Clear-UserTempFiles {}
+        Mock Clear-SquirrelTemp {}
+        Mock Clear-ErrorReports {}
+        Mock Clear-UserLogs {}
+        Invoke-UserCleanup
+
+        Test-Path -LiteralPath $script:UpdaterRoot | Should -BeFalse
+        foreach ($kept in @($busy, $other)) { Test-Path -LiteralPath $kept | Should -BeTrue }
+    }
+
+    It 'Keeps the cache only while a temp download is open or that cannot be told: <File>' -ForEach @(
+        @{ File = 'temp-setup.exe'; Answer = $true; Kept = $true },
+        @{ File = '1-temp-setup.exe'; Answer = $true; Kept = $true },
+        @{ File = 'temp-setup.exe'; Answer = $null; Kept = $true },
+        @{ File = 'temp-setup.exe'; Answer = $false; Kept = $false },
+        @{ File = 'setup.exe'; Answer = $true; Kept = $false }
+    ) {
+        $file = New-CacheFile "$script:UpdaterRoot\pending\$File"
+        $script:Answer = $Answer
+        Mock Test-MoleFilesInUse { $script:Answer }
+        Clear-ElectronUpdaterCaches
+        Test-Path -LiteralPath $file | Should -Be $Kept
+    }
+
+    It 'Keeps the cache when a temp download starts during sizing' {
+        $file = New-CacheFile "$script:UpdaterRoot\installer.exe"
+        $script:Partial = "$script:UpdaterRoot\pending\temp-setup.exe"
+        Mock Get-ValidatedTreeSize { if (-not (Test-Path -LiteralPath $script:Partial)) { $null = New-CacheFile $script:Partial; $script:OpenFiles = @($script:Partial) }; return 13 }
+        Clear-ElectronUpdaterCaches
+        Test-Path -LiteralPath $file | Should -BeTrue
+    }
+}
