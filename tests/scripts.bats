@@ -381,7 +381,7 @@ EOF
     [ "$status" -eq 0 ]
 }
 
-@test "setup-quick-launchers.sh generates Raycast scripts with discoverable metadata" {
+generate_raycast_scripts() {
     local fake_bin="$HOME/fake-bin"
     mkdir -p "$fake_bin"
     cat > "$fake_bin/mo" <<'EOF'
@@ -392,6 +392,10 @@ EOF
 
     run env HOME="$HOME" TERM="dumb" PATH="$fake_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
         "$PROJECT_ROOT/scripts/setup-quick-launchers.sh"
+}
+
+@test "setup-quick-launchers.sh generates Raycast scripts with discoverable metadata" {
+    generate_raycast_scripts
     [ "$status" -eq 0 ]
     [[ "$output" == *"Raycast: Mole Clean | Alfred keyword: clean"* ]] || return 1
     [[ "$output" == *"Raycast: Mole Status | Alfred keyword: status"* ]] || return 1
@@ -432,6 +436,28 @@ EOF
     [ "$status" -eq 0 ]
     run grep -q '^# @raycast.description Live system status dashboard$' "$status_script"
     [ "$status" -eq 0 ]
+}
+
+@test "Raycast runs the command before activating Terminal on cold start (#2543)" {
+    generate_raycast_scripts
+    [ "$status" -eq 0 ]
+    local fake_bin="$HOME/fake-bin"
+    cat > "$fake_bin/osascript" <<'EOF'
+#!/bin/bash
+cat >> "$HOME/terminal.applescript"
+EOF
+    chmod +x "$fake_bin/osascript"
+
+    run env TERM=dumb MO_LAUNCHER_APP=Terminal PATH="$fake_bin:/usr/bin:/bin" \
+        "$HOME/Library/Application Support/Raycast/script-commands/mole-status.sh"
+    [ "$status" -eq 0 ]
+    run cat "$HOME/terminal.applescript"
+    [ "$status" -eq 0 ]
+    [ "$output" = "set targetCommand to \"$fake_bin/mo status\"
+tell application \"Terminal\"
+    do script targetCommand
+    activate
+end tell" ]
 }
 
 @test "install.sh supports dev branch installs" {
