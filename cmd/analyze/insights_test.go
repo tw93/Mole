@@ -5,11 +5,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestCreateInsightEntries(t *testing.T) {
@@ -177,5 +183,197 @@ func TestMeasureInsightSizeFallsBackToOverview(t *testing.T) {
 	}
 	if size == 0 {
 		t.Error("expected non-zero size")
+	}
+}
+
+func TestOldDownloadsCountsCrossDirectoryHardlinksOnce(t *testing.T) {
+	dir := t.TempDir()
+	dirA := filepath.Join(dir, "dir-a")
+	dirB := filepath.Join(dir, "dir-b")
+	for _, sub := range []string{dirA, dirB} {
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const unit = 1 << 20
+	first := filepath.Join(dirA, "shared.bin")
+	second := filepath.Join(dirB, "shared-link.bin")
+	if err := os.WriteFile(first, bytes.Repeat([]byte{0x5A}, unit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(first, second); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().AddDate(0, 0, -100)
+	for _, p := range []string{first, second, dirA, dirB} {
+		if err := os.Chtimes(p, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	size, err := measureOldDownloads(context.Background(), dir, 90)
+	if err != nil {
+		t.Fatalf("measureOldDownloads: %v", err)
+	}
+	// Each aged directory has a hardlink to the same 1 MiB inode; du -c across
+	// both operands counts the inode once rather than once per directory.
+	if size < unit || size >= int64(2*unit) {
+		t.Fatalf("old downloads size = %d, want ~%d (cross-directory hardlink counted once)", size, unit)
+	}
+}
+
+func TestOldDownloadsCountsLooseAPFSClonesOnce(t *testing.T) {
+	dir := t.TempDir()
+	const unit = 1 << 20
+	orig := filepath.Join(dir, "orig.bin")
+	clone := filepath.Join(dir, "clone.bin")
+
+	data := make([]byte, unit)
+	if _, err := rand.Read(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(orig, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Clonefile(orig, clone, 0); err != nil {
+		if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EXDEV) {
+			t.Skipf("volume does not support APFS clones: %v", err)
+		}
+		t.Fatalf("clonefile: %v", err)
+	}
+	oldTime := time.Now().AddDate(0, 0, -100)
+	for _, p := range []string{orig, clone} {
+		if err := os.Chtimes(p, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	size, err := measureOldDownloads(context.Background(), dir, 90)
+	if err != nil {
+		t.Fatalf("measureOldDownloads: %v", err)
+	}
+	if size != unit {
+		t.Fatalf("old downloads size = %d, want %d (shared APFS clone counted once)", size, unit)
+	}
+}
+
+func TestOldDownloadsBatchesDirectoryDuIntoSingleInvocation(t *testing.T) {
+	dir := t.TempDir()
+	oldTime := time.Now().AddDate(0, 0, -100)
+	for i := range 20 {
+		sub := filepath.Join(dir, fmt.Sprintf("folder-%02d", i))
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f := filepath.Join(sub, "payload.bin")
+		if err := os.WriteFile(f, make([]byte, 4096), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(f, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(sub, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	countFile := filepath.Join(t.TempDir(), "du-calls")
+	stub := filepath.Join(t.TempDir(), "du")
+	script := fmt.Sprintf("#!/bin/sh\necho x >> %q\nexec /usr/bin/du \"$@\"\n", countFile)
+	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	useDuStub(t, stub)
+
+	size, err := measureOldDownloads(context.Background(), dir, 90)
+	if err != nil {
+		t.Fatalf("measureOldDownloads: %v", err)
+	}
+	if size < 20*4096 {
+		t.Fatalf("old downloads size = %d, want at least %d", size, 20*4096)
+	}
+	raw, err := os.ReadFile(countFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := len(strings.Fields(string(raw)))
+	if calls != 1 {
+		t.Fatalf("du invocation count = %d, want 1 batched invocation for 20 aged folders", calls)
+	}
+}
+
+func TestOldDownloadsPreservesTransientErrorOverPermissionError(t *testing.T) {
+	dir := t.TempDir()
+	oldTime := time.Now().AddDate(0, 0, -100)
+
+	denied := filepath.Join(dir, "00-denied")
+	if err := os.MkdirAll(denied, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(denied, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(denied, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(denied, 0o755) })
+	if _, err := os.ReadDir(denied); !errors.Is(err, os.ErrPermission) {
+		t.Skip("filesystem or user permits reading mode-000 directory")
+	}
+
+	slow := filepath.Join(dir, "01-slow")
+	if err := os.MkdirAll(slow, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(slow, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	stub := filepath.Join(t.TempDir(), "du")
+	script := "#!/bin/sh\necho 'du: 00-denied: Permission denied' >&2\nsleep 2\n"
+	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	useDuStub(t, stub)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	_, err := measureOldDownloads(ctx, dir, 90)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("measureOldDownloads error = %v, want context.DeadlineExceeded (not masked by permission error)", err)
+	}
+}
+
+func BenchmarkMeasureOldDownloadsManyDirectories(b *testing.B) {
+	dir := b.TempDir()
+	oldTime := time.Now().AddDate(0, 0, -100)
+	payload := make([]byte, 4096)
+	for i := range 50 {
+		sub := filepath.Join(dir, fmt.Sprintf("folder-%02d", i))
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			b.Fatal(err)
+		}
+		for j := range 5 {
+			f := filepath.Join(sub, fmt.Sprintf("file-%d.bin", j))
+			if err := os.WriteFile(f, payload, 0o644); err != nil {
+				b.Fatal(err)
+			}
+			if err := os.Chtimes(f, oldTime, oldTime); err != nil {
+				b.Fatal(err)
+			}
+		}
+		if err := os.Chtimes(sub, oldTime, oldTime); err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	b.ResetTimer()
+	for b.Loop() {
+		size, err := measureOldDownloads(context.Background(), dir, 90)
+		if err != nil || size == 0 {
+			b.Fatalf("measureOldDownloads = (%d, %v)", size, err)
+		}
 	}
 }
