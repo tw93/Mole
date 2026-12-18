@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/disk"
@@ -225,6 +226,8 @@ var (
 	trashSizeNowFunc         = time.Now
 	trashSizeStatModTimeFunc = trashDirModTime
 	scanTrashSizeFunc        = scanTrashSize
+	trashFileDeviceFunc      = defaultTrashFileDevice
+	trashCloneIdentityFunc   = func(string) (uint64, bool, bool) { return 0, false, false }
 )
 
 type trashSizeFlight struct {
@@ -795,6 +798,69 @@ func trashDirModTime() (time.Time, bool) {
 	return info.ModTime(), true
 }
 
+type trashInodeKey struct {
+	dev uint64
+	ino uint64
+}
+
+type trashCloneKey struct {
+	dev uint64
+	id  uint64
+}
+
+func defaultTrashFileDevice(_ string, info fs.FileInfo) (uint64, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return uint64(st.Dev), true
+}
+
+func trashActualFileSize(info fs.FileInfo) uint64 {
+	logical := info.Size()
+	if logical <= 0 {
+		return 0
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return uint64(logical)
+	}
+	if st.Blocks <= 0 {
+		return 0
+	}
+	allocated := st.Blocks * 512
+	if allocated < logical {
+		return uint64(allocated)
+	}
+	return uint64(logical)
+}
+
+func countableTrashFileSize(path string, info fs.FileInfo, seenInodes map[trashInodeKey]struct{}, seenClones map[trashCloneKey]struct{}) uint64 {
+	size := trashActualFileSize(info)
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return size
+	}
+	if st.Nlink > 1 {
+		key := trashInodeKey{dev: uint64(st.Dev), ino: uint64(st.Ino)}
+		if _, exists := seenInodes[key]; exists {
+			return 0
+		}
+		seenInodes[key] = struct{}{}
+	}
+	if size == 0 {
+		return 0
+	}
+	if cloneID, sharesAll, known := trashCloneIdentityFunc(path); known && sharesAll {
+		key := trashCloneKey{dev: uint64(st.Dev), id: cloneID}
+		if _, exists := seenClones[key]; exists {
+			return 0
+		}
+		seenClones[key] = struct{}{}
+	}
+	return size
+}
+
 func scanTrashSize() (uint64, bool) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -805,6 +871,15 @@ func scanTrashSize() (uint64, bool) {
 	var total uint64
 	var incomplete bool
 	trashPath := filepath.Join(home, ".Trash")
+	var rootDev uint64
+	var hasRootDev bool
+	if rootInfo, err := os.Lstat(trashPath); err == nil {
+		rootDev, hasRootDev = trashFileDeviceFunc(trashPath, rootInfo)
+	} else if errors.Is(err, fs.ErrNotExist) {
+		return 0, false
+	}
+	seenInodes := make(map[trashInodeKey]struct{})
+	seenClones := make(map[trashCloneKey]struct{})
 	_ = filepath.WalkDir(trashPath, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return fs.SkipAll
@@ -820,13 +895,27 @@ func scanTrashSize() (uint64, bool) {
 		if d.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
-		if !d.IsDir() {
-			if info, err := d.Info(); err == nil {
-				total += uint64(info.Size())
-			} else {
-				incomplete = true
+		if d.IsDir() {
+			if path != trashPath && hasRootDev {
+				if info, err := d.Info(); err == nil {
+					if dev, ok := trashFileDeviceFunc(path, info); ok && dev != rootDev {
+						return filepath.SkipDir
+					}
+				}
+			}
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			incomplete = true
+			return nil
+		}
+		if hasRootDev {
+			if dev, ok := trashFileDeviceFunc(path, info); ok && dev != rootDev {
+				return nil
 			}
 		}
+		total += countableTrashFileSize(path, info, seenInodes, seenClones)
 		return nil
 	})
 	return total, incomplete || ctx.Err() != nil

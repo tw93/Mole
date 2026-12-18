@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -987,6 +989,121 @@ func TestScanTrashSizeReportsIncompleteRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0, true)
+}
+
+func TestScanTrashSizeCountsAllocatedBytesOfSparseFiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	trash := filepath.Join(home, ".Trash")
+	if err := os.MkdirAll(trash, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	sparse := filepath.Join(trash, "disk.raw")
+	f, err := os.Create(sparse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(bytes.Repeat([]byte{0xA5}, 64<<10)); err != nil {
+		t.Fatal(err)
+	}
+	const logical = int64(1) << 30
+	if err := f.Truncate(logical); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var st syscall.Stat_t
+	if err := syscall.Stat(sparse, &st); err != nil {
+		t.Fatal(err)
+	}
+	allocated := uint64(st.Blocks) * 512
+	if allocated == 0 || allocated >= uint64(logical) {
+		t.Skipf("filesystem did not keep sparse file: %d of %d bytes allocated", allocated, logical)
+	}
+
+	size, approx := scanTrashSize()
+	if approx {
+		t.Fatalf("scanTrashSize() approx = true, want false")
+	}
+	if size != allocated {
+		t.Fatalf("scanTrashSize() = %d, want %d allocated bytes (not %d logical)", size, allocated, logical)
+	}
+}
+
+func TestScanTrashSizeCountsHardlinksOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	trash := filepath.Join(home, ".Trash")
+	dirA := filepath.Join(trash, "a")
+	dirB := filepath.Join(trash, "b")
+	for _, dir := range []string{dirA, dirB} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const unit = 1 << 20
+	first := filepath.Join(dirA, "shared.bin")
+	second := filepath.Join(dirB, "shared-link.bin")
+	other := filepath.Join(dirB, "other.bin")
+	if err := os.WriteFile(first, bytes.Repeat([]byte{0x5A}, unit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(first, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, bytes.Repeat([]byte{0x3C}, unit/2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	size, approx := scanTrashSize()
+	if approx {
+		t.Fatalf("scanTrashSize() approx = true, want false")
+	}
+	const want = uint64(unit + unit/2)
+	if size != want {
+		t.Fatalf("scanTrashSize() = %d, want %d (hardlinked inode counted once)", size, want)
+	}
+}
+
+func TestScanTrashSizeSkipsCrossDeviceMountPoints(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	trash := filepath.Join(home, ".Trash")
+	localDir := filepath.Join(trash, "local")
+	mountDir := filepath.Join(trash, "mnt")
+	for _, dir := range []string{localDir, mountDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const localSize = 64 << 10
+	if err := os.WriteFile(filepath.Join(localDir, "data.bin"), bytes.Repeat([]byte{0x11}, localSize), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mountDir, "remote.bin"), bytes.Repeat([]byte{0x22}, 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	orig := trashFileDeviceFunc
+	trashFileDeviceFunc = func(path string, info fs.FileInfo) (uint64, bool) {
+		if path == mountDir || strings.HasPrefix(path, mountDir+string(filepath.Separator)) {
+			return 999999, true
+		}
+		return orig(path, info)
+	}
+	t.Cleanup(func() { trashFileDeviceFunc = orig })
+
+	size, approx := scanTrashSize()
+	if approx {
+		t.Fatalf("scanTrashSize() approx = true, want false")
+	}
+	if size != localSize {
+		t.Fatalf("scanTrashSize() = %d, want %d (mounted directory skipped)", size, localSize)
+	}
 }
 
 func resetTrashSizeCacheForTest(t *testing.T) {
