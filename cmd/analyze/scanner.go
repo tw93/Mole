@@ -1030,6 +1030,86 @@ func duDiagnosticReason(stderr []byte) string {
 	return ""
 }
 
+func runDuTargets(ctx context.Context, labelPath string, targets []string, ignoreNames []string, timeout time.Duration) (int64, error) {
+	if len(targets) == 0 {
+		return 0, nil
+	}
+	if len(targets) == 1 {
+		if _, err := os.Lstat(targets[0]); err != nil {
+			return 0, err
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	args := []string{"-skPx"}
+	if len(targets) > 1 {
+		args = append(args, "-c")
+	}
+	for _, ignoreName := range ignoreNames {
+		args = append(args, "-I", ignoreName)
+	}
+	args = append(args, targets...)
+	cmd := exec.CommandContext(ctx, duBinary, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	activeDu.Add(1)
+	runErr := cmd.Run()
+	activeDu.Add(-1)
+	output := stdout.String()
+	if len(targets) > 1 {
+		// The final -c total shares du's hardlink set across operands.
+		// Parse only that line: file names can contain tabs and newlines.
+		output = strings.TrimSuffix(output, "\n")
+		output = output[strings.LastIndexByte(output, '\n')+1:]
+	}
+	fields := strings.Fields(output)
+	if ctx.Err() != nil {
+		runErr = ctx.Err()
+	} else if runErr != nil && duReportedOnlyPermissionDenials(stderr.Bytes()) {
+		// du exits 1 for any unreadable descendant; its stderr is the
+		// only place that says whether every failure was a denial.
+		runErr = fmt.Errorf("%w: %w", runErr, fs.ErrPermission)
+	}
+	if runErr != nil && ctx.Err() == nil {
+		runErr = &duError{cause: runErr, reason: duDiagnosticReason(stderr.Bytes())}
+	}
+	if len(fields) == 0 {
+		if runErr != nil {
+			return 0, fmt.Errorf("du failed for %s: %w", labelPath, runErr)
+		}
+		return 0, fmt.Errorf("du output empty for %s", labelPath)
+	}
+	kb, parseErr := strconv.ParseInt(fields[0], 10, 64)
+	if parseErr != nil {
+		return 0, fmt.Errorf("failed to parse du output: %v", parseErr)
+	}
+	if kb < 0 {
+		return 0, fmt.Errorf("du size invalid: %d", kb)
+	}
+	// Nonzero exits may still carry useful bytes for readable descendants.
+	// Keep both the bytes and the failure; do not trigger another full walk.
+	if runErr != nil {
+		return kb * 1024, fmt.Errorf("du incomplete for %s: %w", labelPath, runErr)
+	}
+	return kb * 1024, nil
+}
+
+func getDirectoriesSizeFromDu(ctx context.Context, labelPath string, targets []string, timeout time.Duration) (int64, error) {
+	if err := validatePath(labelPath); err != nil {
+		return 0, err
+	}
+	for _, target := range targets {
+		if err := validatePath(target); err != nil {
+			return 0, err
+		}
+	}
+	return runDuTargets(ctx, labelPath, targets, nil, timeout)
+}
+
 func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path string, excludePath string, ignoreNames []string, timeout time.Duration) (int64, error) {
 	// Validate paths.
 	if err := validatePath(path); err != nil {
@@ -1047,71 +1127,7 @@ func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path strin
 	}
 
 	runDuSize := func(targets ...string) (int64, error) {
-		if len(targets) == 0 {
-			return 0, nil
-		}
-		if len(targets) == 1 {
-			if _, err := os.Lstat(targets[0]); err != nil {
-				return 0, err
-			}
-		}
-
-		ctx, cancel := context.WithTimeout(ctx, timeout)
-		defer cancel()
-
-		args := []string{"-skPx"}
-		if len(targets) > 1 {
-			args = append(args, "-c")
-		}
-		for _, ignoreName := range ignoreNames {
-			args = append(args, "-I", ignoreName)
-		}
-		args = append(args, targets...)
-		cmd := exec.CommandContext(ctx, duBinary, args...)
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
-
-		activeDu.Add(1)
-		runErr := cmd.Run()
-		activeDu.Add(-1)
-		output := stdout.String()
-		if len(targets) > 1 {
-			// The final -c total shares du's hardlink set across operands.
-			// Parse only that line: file names can contain tabs and newlines.
-			output = strings.TrimSuffix(output, "\n")
-			output = output[strings.LastIndexByte(output, '\n')+1:]
-		}
-		fields := strings.Fields(output)
-		if ctx.Err() != nil {
-			runErr = ctx.Err()
-		} else if runErr != nil && duReportedOnlyPermissionDenials(stderr.Bytes()) {
-			// du exits 1 for any unreadable descendant; its stderr is the
-			// only place that says whether every failure was a denial.
-			runErr = fmt.Errorf("%w: %w", runErr, fs.ErrPermission)
-		}
-		if runErr != nil && ctx.Err() == nil {
-			runErr = &duError{cause: runErr, reason: duDiagnosticReason(stderr.Bytes())}
-		}
-		if len(fields) == 0 {
-			if runErr != nil {
-				return 0, fmt.Errorf("du failed for %s: %w", path, runErr)
-			}
-			return 0, fmt.Errorf("du output empty for %s", path)
-		}
-		kb, parseErr := strconv.ParseInt(fields[0], 10, 64)
-		if parseErr != nil {
-			return 0, fmt.Errorf("failed to parse du output: %v", parseErr)
-		}
-		if kb < 0 {
-			return 0, fmt.Errorf("du size invalid: %d", kb)
-		}
-		// Nonzero exits may still carry useful bytes for readable descendants.
-		// Keep both the bytes and the failure; do not trigger another full walk.
-		if runErr != nil {
-			return kb * 1024, fmt.Errorf("du incomplete for %s: %w", path, runErr)
-		}
-		return kb * 1024, nil
+		return runDuTargets(ctx, path, targets, ignoreNames, timeout)
 	}
 
 	// When excluding a path (e.g., ~/Library), subtract only that exact directory instead of ignoring every "Library"
