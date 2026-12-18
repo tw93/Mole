@@ -22,6 +22,8 @@ NC=""
 eval "$(
     sed -n -e '/^uninstall_run_with_user_locale()[[:space:]]*{/,/^}$/p' \
         -e '/^uninstall_warn_ambiguous_name()[[:space:]]*{/,/^}$/p' \
+        -e '/^uninstall_query_is_path()[[:space:]]*{/,/^}$/p' \
+        -e '/^uninstall_app_index_for_path()[[:space:]]*{/,/^}$/p' \
         -e '/^match_apps_by_name()[[:space:]]*{/,/^}$/p' "${_uninstall_script}"
 )"
 

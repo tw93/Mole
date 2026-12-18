@@ -641,6 +641,109 @@ EOF
     [[ "$output" != *"Postman Agent.app"* ]]
 }
 
+@test "match_apps_by_name takes the one app a path names among same-named apps" {
+    run /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+selected_apps=()
+apps_data=(
+	"1000|/Applications/Pages Creator Studio.app|Pages|com.apple.Pages|600 MB|1000000|614400"
+	"1001|/Applications/Pages.app|Pages|com.apple.iWork.Pages|460 MB|1000001|471040"
+)
+mole_terminal_safe_text() { printf '%s' "$1"; }
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+match_apps_by_name "Pages"
+echo "by_name=${#selected_apps[@]}"
+match_apps_by_name "/Applications/Pages.app"
+echo "by_path=${#selected_apps[@]}|${selected_apps[0]-}"
+match_apps_by_name "/Applications/Pages.app/"
+echo "trailing_slash=${#selected_apps[@]}|${selected_apps[0]-}"
+match_apps_by_name "/Applications/Pages.app" "/Applications/Pages.app"
+echo "repeated=${#selected_apps[@]}"
+EOF
+
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"by_name=0"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"or pass one of these paths"* ]] || return 1
+    [[ "$output" == *"by_path=1|1001|/Applications/Pages.app|"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"trailing_slash=1|1001|/Applications/Pages.app|"* ]] || return 1
+    [[ "$output" == *"repeated=1"* ]]
+}
+
+@test "match_apps_by_name never takes a path query as a name or substring" {
+    run /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+selected_apps=()
+apps_data=(
+	"1000|/Applications/Pages.app|Pages|com.apple.iWork.Pages|460 MB|1000000|471040"
+	"1001|/Applications/AC-DC Live.app|AC/DC Live|com.example.acdc|10 MB|1000001|10240"
+)
+mole_terminal_safe_text() { printf '%s' "$1"; }
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+match_apps_by_name "/Applications/Page"
+echo "prefix=${#selected_apps[@]}"
+match_apps_by_name "/Pages"
+echo "slash_name=${#selected_apps[@]}"
+match_apps_by_name "AC/DC"
+echo "name_with_slash=${#selected_apps[@]}|${selected_apps[0]-}"
+EOF
+
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"prefix=0"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"No installed application at '/Applications/Page'"* ]] || return 1
+    [[ "$output" == *"slash_name=0"* ]] || return 1
+    [[ "$output" == *"name_with_slash=1|1001|"* ]]
+}
+
+@test "match_apps_by_name resolves relative, home and symlinked paths to the listed bundle" {
+    local apps_dir
+    mkdir -p "$HOME/Apps/Real Tool.app/Contents"
+    ln -s "$HOME/Apps/Real Tool.app" "$HOME/Linked Tool.app"
+    apps_dir=$(cd -P "$HOME/Apps" && pwd -P)
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APPS_DIR="$apps_dir" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+selected_apps=()
+apps_data=(
+	"1000|$APPS_DIR/Real Tool.app|Real Tool|com.example.real|1 MB|1000000|1024"
+	"1001|/Applications/Real Tool Pro.app|Real Tool Pro|com.example.realpro|1 MB|1000001|1024"
+)
+mole_terminal_safe_text() { printf '%s' "$1"; }
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+cd "$HOME/Apps"
+match_apps_by_name "./Real Tool.app"
+echo "relative=${#selected_apps[@]}|${selected_apps[0]-}"
+cd /
+match_apps_by_name "~/Linked Tool.app"
+echo "home_symlink=${#selected_apps[@]}|${selected_apps[0]-}"
+match_apps_by_name "$HOME/Missing Tool.app"
+echo "missing=${#selected_apps[@]}"
+EOF
+
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"relative=1|1000|$apps_dir/Real Tool.app|"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"home_symlink=1|1000|$apps_dir/Real Tool.app|"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"missing=0"* ]]
+}
+
+@test "match_apps_by_name takes an unquoted path with spaces as one path" {
+    run /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+selected_apps=()
+apps_data=(
+	"1000|/Applications/Pages.app|Pages|com.apple.iWork.Pages|460 MB|1000000|471040"
+	"1001|/Applications/Pages Creator Studio.app|Pages|com.apple.Pages|600 MB|1000001|614400"
+	"1002|/Applications/Creator Tools.app|Creator Tools|com.example.creator|5 MB|1000002|5120"
+)
+mole_terminal_safe_text() { printf '%s' "$1"; }
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+match_apps_by_name "/Applications/Pages" "Creator" "Studio.app"
+echo "count=${#selected_apps[@]}|${selected_apps[0]-}"
+EOF
+
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"count=1|1001|/Applications/Pages Creator Studio.app|"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" != *"Creator Tools"* ]]
+}
+
 @test "match_apps_by_name selects none of several apps a joined multi-word name fits" {
     run /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
