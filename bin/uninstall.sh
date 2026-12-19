@@ -2771,6 +2771,9 @@ main() {
             "--dry-run" | "-n")
                 export VOID_DRY_RUN=1
                 ;;
+            "--yes")
+                export VOID_UNINSTALL_YES=1
+                ;;
             "--permanent")
                 export VOID_DELETE_MODE="permanent"
                 ;;

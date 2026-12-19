@@ -2772,7 +2772,8 @@ _batch_preview_and_confirm() {
         # which the case below treats as Enter: a script or agent could confirm
         # an uninstall nobody reviewed. Only a real terminal may answer; tests
         # opt in through the test flags and drive the prompt explicitly.
-        if [[ ! -t 0 && "${VOID_TEST_MODE:-0}" != "1" ]]; then
+        local key="" key_rc=0
+        if [[ ! -t 0 && "${VOID_TEST_MODE:-0}" != "1" && "${VOID_UNINSTALL_YES:-0}" != "1" ]]; then
             echo ""
             # A dry run has nothing to confirm: the list above is the whole
             # answer, so a script or agent reading it gets a clean exit.
@@ -2785,25 +2786,29 @@ _batch_preview_and_confirm() {
             return 3
         fi
 
-        echo -ne "${PURPLE}${ICON_ARROW}${NC} ${removal_note}  ${GREEN}Enter${NC} confirm, ${GRAY}ESC${NC} cancel: "
+        if [[ "${VOID_UNINSTALL_YES:-0}" == "1" ]]; then
+            # The caller (Void.app) already showed this preview and asked.
+            echo ""
+        else
+            echo -ne "${PURPLE}${ICON_ARROW}${NC} ${removal_note}  ${GREEN}Enter${NC} confirm, ${GRAY}ESC${NC} cancel: "
 
-        drain_pending_input # Clean up any pending input before confirmation
-        local key="" key_rc=0
-        IFS= read -r -s -n1 key || key_rc=$?
-        if [[ $key_rc -ne 0 ]]; then
-            # Test fixtures drive the prompt through a pipe and may have
-            # already consumed it; production only reaches here on a real
-            # terminal, where EOF is not consent.
-            if [[ "${VOID_TEST_MODE:-0}" == "1" ]]; then
-                key=""
-            else
-                echo ""
-                log_error "Could not read the uninstall confirmation; no apps were removed."
-                log_info "Run vo uninstall from an interactive terminal; nothing was changed"
-                return 3
+            drain_pending_input # Clean up any pending input before confirmation
+            IFS= read -r -s -n1 key || key_rc=$?
+            if [[ $key_rc -ne 0 ]]; then
+                # Test fixtures drive the prompt through a pipe and may have
+                # already consumed it; production only reaches here on a real
+                # terminal, where EOF is not consent.
+                if [[ "${VOID_TEST_MODE:-0}" == "1" ]]; then
+                    key=""
+                else
+                    echo ""
+                    log_error "Could not read the uninstall confirmation; no apps were removed."
+                    log_info "Run vo uninstall from an interactive terminal; nothing was changed"
+                    return 3
+                fi
             fi
+            drain_pending_input # Clean up any escape sequence remnants
         fi
-        drain_pending_input # Clean up any escape sequence remnants
         case "$key" in
             $'\e' | q | Q)
                 echo ""

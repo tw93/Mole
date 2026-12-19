@@ -83,17 +83,11 @@ struct RootView: View {
         }
         .background(VoidBackdrop())
         .task { model.startup() }
-        .alert("Send these items to Void?", isPresented: $model.confirmLiveClean) {
-            Button("Cancel", role: .cancel) { }
-            Button("Clean Now", role: .destructive) { model.startLiveClean() }
-        } message: {
-            Text("Void will clean the caches, logs and leftovers the engine picks for your user. A dry run shows the list first. If an admin-level cache needs access, Void asks with a native password dialog.")
+        .sheet(item: $model.pendingRun) { pending in
+            RunConfirmSheet(model: model, pending: pending)
         }
-        .alert("Send to Void?", isPresented: $model.confirmVoidBatch) {
-            Button("Cancel", role: .cancel) { }
-            Button("Send Now", role: .destructive) { model.startSelectedVoidBatch() }
-        } message: {
-            Text(model.batchSummaryText)
+        .sheet(isPresented: $model.uninstallPickerOpen) {
+            UninstallPickerSheet(model: model)
         }
     }
 }

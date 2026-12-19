@@ -4,12 +4,16 @@ import AppKit
 /*
   The Void: the live-clean stage.
 
-  A dark hole with a warm orange ring and an indigo accent sits where the scan
-  total used to be. Each chip is one real item the engine reported as removed
-  over the progress stream; it drifts in from the edge, spirals toward the ring,
-  stretches, and vanishes. The counter under the ring sums the sizes the engine
-  reported. Nothing here invents progress: if the engine waits (slow folder,
-  admin prompt), the ring only drifts slowly and no chip is born.
+  A black hole sits where the scan total used to be: a dark event horizon, a
+  thin white-hot photon ring with a warm bloom, and a tilted accretion disk of
+  orange, gold and indigo gas that turns around it. Arcs of disk light bend
+  over and under the shadow like lensed light, and a few hot spots orbit
+  through the gas. Each chip is one real item the engine reported as removed
+  over the progress stream; it drifts in from the edge, spirals toward the
+  photon ring, stretches, and vanishes. The counter under the hole sums the
+  sizes the engine reported. Nothing here invents progress: if the engine
+  waits (slow folder, admin prompt), the disk and ring only drift slowly and
+  no chip is born.
 
   The simulation runs in VoidClock, which is driven by TimelineView's dates so
   visual time stops when the window is hidden or the screen sleeps. The delete
@@ -228,74 +232,260 @@ struct VoidStageView: View {
 
     // MARK: Drawing
 
+    private struct VoidStar {
+        let x: Double
+        let y: Double
+        let radius: Double
+        let phase: Double
+        let speed: Double
+        let warm: Bool
+    }
+
+    private static let stars: [VoidStar] = {
+        var result: [VoidStar] = []
+        var seed: UInt64 = 0xB1AC_401E
+        func next() -> Double {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Double((seed >> 33) % 10000) / 10000.0
+        }
+        for index in 0..<90 {
+            result.append(VoidStar(
+                x: next(),
+                y: next(),
+                radius: 0.45 + next() * 1.15,
+                phase: next() * Double.pi * 2,
+                speed: 0.35 + next() * 0.9,
+                warm: index % 5 == 0
+            ))
+        }
+        return result
+    }()
+
     private func draw(context: inout GraphicsContext, size: CGSize, now: Double, pulse: CGFloat) {
         let center = CGPoint(x: size.width / 2, y: size.height * 0.40)
         let ringRadius = min(size.width, size.height) * 0.205
 
-        // Soft glow around the ring: warm orange fading through an indigo tint.
-        let glowRadius = ringRadius * (2.4 + pulse * 0.7)
+        // Distant stars, dim and steady behind the disk.
+        drawStars(context: &context, size: size, now: now)
+
+        // Wide warm-to-indigo glow of the disk and ring.
+        let glowRadius = ringRadius * (3.1 + pulse * 0.8)
         let glow = Gradient(stops: [
-            .init(color: Color.voidWarm.opacity(0.30 + pulse * 0.25), location: 0.0),
-            .init(color: Color.voidIndigo.opacity(0.16 + pulse * 0.10), location: 0.55),
+            .init(color: Color.voidWarm.opacity(0.32 + pulse * 0.22), location: 0.0),
+            .init(color: Color.voidGold.opacity(0.14), location: 0.30),
+            .init(color: Color.voidIndigo.opacity(0.20 + pulse * 0.08), location: 0.60),
             .init(color: Color.clear, location: 1.0)
         ])
         let glowRect = CGRect(x: center.x - glowRadius, y: center.y - glowRadius, width: glowRadius * 2, height: glowRadius * 2)
         context.fill(
             Path(ellipseIn: glowRect),
-            with: .radialGradient(glow, center: center, startRadius: ringRadius * 0.55, endRadius: glowRadius)
+            with: .radialGradient(glow, center: center, startRadius: ringRadius * 0.45, endRadius: glowRadius)
         )
 
-        // Chips spiral from the edges toward the ring, behind the hole.
+        // The far half of the accretion disk, behind the hole.
+        drawDisk(context: &context, center: center, ringRadius: ringRadius, now: now, pulse: pulse, front: false)
+
+        // Chips spiral from the edges toward the photon ring, behind the shadow.
         drawChips(context: &context, size: size, center: center, ringRadius: ringRadius, now: now)
 
-        // The hole: a dark centre with a faint rim highlight.
-        let holeRadius = ringRadius * 0.985 * (1 + pulse * 0.06)
+        // Event horizon: a true black shadow with a faint indigo lip.
+        let holeRadius = ringRadius * 0.985 * (1 + pulse * 0.05)
         let holeRect = CGRect(x: center.x - holeRadius, y: center.y - holeRadius, width: holeRadius * 2, height: holeRadius * 2)
         context.fill(
             Path(ellipseIn: holeRect),
             with: .radialGradient(
-                Gradient(colors: [Color.black, Color(red: 0.055, green: 0.04, blue: 0.14), Color.black]),
+                Gradient(stops: [
+                    .init(color: Color.black, location: 0.0),
+                    .init(color: Color.black, location: 0.78),
+                    .init(color: Color(red: 0.045, green: 0.032, blue: 0.115), location: 1.0)
+                ]),
                 center: center,
-                startRadius: holeRadius * 0.05,
+                startRadius: 0,
                 endRadius: holeRadius
             )
         )
-        let rimRect = holeRect.insetBy(dx: ringRadius * 0.08, dy: ringRadius * 0.08)
+
+        // Lensed light: thin arcs of disk wrapped over and under the shadow.
+        drawLensedHalo(context: &context, center: center, ringRadius: ringRadius, pulse: pulse)
+
+        // The near half of the disk sweeps across the lower part of the shadow.
+        drawDisk(context: &context, center: center, ringRadius: ringRadius, now: now, pulse: pulse, front: true)
+
+        // Photon ring: a thin white-hot edge with a soft bloom that pulses at the end.
+        drawPhotonRing(context: &context, center: center, ringRadius: ringRadius, now: now, pulse: pulse)
+    }
+
+    private func drawStars(context: inout GraphicsContext, size: CGSize, now: Double) {
+        for star in Self.stars {
+            let twinkle = 0.18 + 0.30 * (0.5 + 0.5 * sin(now * star.speed + star.phase))
+            let x = CGFloat(star.x) * size.width
+            let y = CGFloat(star.y) * size.height
+            let r = CGFloat(star.radius)
+            let rect = CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)
+            let color = star.warm ? Color.voidGold : Color.white
+            context.fill(Path(ellipseIn: rect), with: .color(color.opacity(twinkle)))
+        }
+    }
+
+    /// A tilted, squashed disk of orbiting gas. `front` draws the near half that
+    /// crosses in front of the shadow; the other call draws the far half behind it.
+    private func drawDisk(context: inout GraphicsContext, center: CGPoint, ringRadius: CGFloat, now: Double, pulse: CGFloat, front: Bool) {
+        let squash: CGFloat = 0.34
+        let outer = ringRadius * 2.65
+
+        var disk = context
+        disk.translateBy(x: center.x, y: center.y)
+        disk.rotate(by: .radians(-0.22))
+        disk.scaleBy(x: 1, y: squash)
+        let clipRect = CGRect(x: -outer, y: front ? 0 : -outer, width: outer * 2, height: outer)
+        disk.clip(to: Path(clipRect))
+
+        let bands = 8
+        for index in 0..<bands {
+            let t = Double(index) / Double(bands - 1)
+            let radius = ringRadius * CGFloat(1.26 + 1.20 * t)
+            let width = ringRadius * CGFloat(0.16 - 0.105 * t)
+            let angle = now * (1.05 - 0.40 * t) + Double(index) * 0.37
+            let alpha = (front ? 0.95 : 0.62) * (1.0 - 0.55 * t)
+            let colors: [Color] = [
+                Color.voidWarm.opacity(0.0),
+                Color.voidWarm.opacity(alpha),
+                Color.voidGold.opacity(alpha),
+                Color(red: 1.0, green: 0.88, blue: 0.66).opacity(alpha * 0.95),
+                Color.voidWarm.opacity(alpha * 0.85),
+                Color.voidIndigo.opacity(alpha * 0.55),
+                Color.voidWarm.opacity(0.0)
+            ]
+            let rect = CGRect(x: -radius, y: -radius, width: radius * 2, height: radius * 2)
+            disk.stroke(
+                Path(ellipseIn: rect),
+                with: .conicGradient(Gradient(colors: colors), center: .zero, angle: .radians(angle)),
+                lineWidth: width
+            )
+        }
+
+        // Hot spots: bright fragments of gas that orbit through the disk.
+        for spot in 0..<5 {
+            let radius = ringRadius * CGFloat(1.38 + 0.22 * Double(spot))
+            let start = now * (1.15 + 0.16 * Double(spot)) + Double(spot) * 1.7
+            let length = 0.42 + 0.10 * Double(spot)
+            let arc = Path { path in
+                path.addArc(center: .zero, radius: radius, startAngle: .radians(start), endAngle: .radians(start + length), clockwise: false)
+            }
+            var glow = disk
+            glow.addFilter(.blur(radius: ringRadius * 0.10))
+            glow.stroke(
+                arc,
+                with: .color(Color.voidWarm.opacity(0.55 + 0.25 * pulse)),
+                style: StrokeStyle(lineWidth: ringRadius * 0.075, lineCap: .round)
+            )
+            disk.stroke(
+                arc,
+                with: .color(Color(red: 1.0, green: 0.86, blue: 0.62).opacity(0.85)),
+                style: StrokeStyle(lineWidth: ringRadius * 0.032, lineCap: .round)
+            )
+        }
+    }
+
+    /// Light from the far side of the disk, bent around the shadow into thin
+    /// arcs above and below the hole.
+    private func drawLensedHalo(context: inout GraphicsContext, center: CGPoint, ringRadius: CGFloat, pulse: CGFloat) {
+        let haloRadius = ringRadius * 1.10
+        let upper = Path { path in
+            path.addArc(center: center, radius: haloRadius, startAngle: .degrees(196), endAngle: .degrees(344), clockwise: false)
+        }
+        let lower = Path { path in
+            path.addArc(center: center, radius: haloRadius * 1.04, startAngle: .degrees(20), endAngle: .degrees(160), clockwise: false)
+        }
+        var glow = context
+        glow.addFilter(.blur(radius: ringRadius * 0.10))
+        glow.stroke(upper, with: .color(Color.voidGold.opacity(0.50 + 0.25 * pulse)), style: StrokeStyle(lineWidth: ringRadius * 0.07, lineCap: .round))
+        glow.stroke(lower, with: .color(Color.voidWarm.opacity(0.42 + 0.20 * pulse)), style: StrokeStyle(lineWidth: ringRadius * 0.075, lineCap: .round))
+
+        let left = CGPoint(x: center.x - ringRadius * 1.2, y: center.y)
+        let right = CGPoint(x: center.x + ringRadius * 1.2, y: center.y)
         context.stroke(
-            Path(ellipseIn: rimRect),
+            upper,
             with: .linearGradient(
-                Gradient(colors: [Color.white.opacity(0.16), Color.clear]),
-                startPoint: CGPoint(x: center.x - ringRadius, y: center.y - ringRadius),
-                endPoint: CGPoint(x: center.x + ringRadius, y: center.y + ringRadius)
+                Gradient(colors: [
+                    Color.voidGold.opacity(0.22),
+                    Color(red: 1.0, green: 0.90, blue: 0.70).opacity(0.82),
+                    Color.voidGold.opacity(0.20)
+                ]),
+                startPoint: left,
+                endPoint: right
             ),
-            lineWidth: max(1, ringRadius * 0.035)
+            style: StrokeStyle(lineWidth: ringRadius * 0.032, lineCap: .round)
+        )
+        context.stroke(
+            lower,
+            with: .linearGradient(
+                Gradient(colors: [
+                    Color.voidWarm.opacity(0.18),
+                    Color.voidGold.opacity(0.72),
+                    Color.voidWarm.opacity(0.18)
+                ]),
+                startPoint: left,
+                endPoint: right
+            ),
+            style: StrokeStyle(lineWidth: ringRadius * 0.035, lineCap: .round)
+        )
+    }
+
+    /// The thin bright ring at the edge of the shadow. It turns slowly and
+    /// brightens with the finishing pulse.
+    private func drawPhotonRing(context: inout GraphicsContext, center: CGPoint, ringRadius: CGFloat, now: Double, pulse: CGFloat) {
+        let radius = ringRadius * (1.015 + pulse * 0.06)
+        let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        let angle = now * 0.55
+        let colors: [Color] = [
+            Color.voidGold,
+            Color.voidWarm,
+            Color(red: 1.0, green: 0.90, blue: 0.72),
+            Color.voidGold,
+            Color.voidIndigo.opacity(0.80),
+            Color.voidWarm,
+            Color.voidGold
+        ]
+        let ring = Path(ellipseIn: rect)
+
+        var bloom = context
+        bloom.addFilter(.blur(radius: ringRadius * (0.14 + 0.10 * pulse)))
+        bloom.stroke(
+            ring,
+            with: .conicGradient(Gradient(colors: colors.map { $0.opacity(0.70) }), center: center, angle: .radians(angle)),
+            lineWidth: ringRadius * (0.105 + 0.05 * pulse)
         )
 
-        // The ring: warm orange to gold, with an indigo accent, slowly turning.
-        let ringR = ringRadius * (1 + pulse * 0.10)
-        let ringRect = CGRect(x: center.x - ringR, y: center.y - ringR, width: ringR * 2, height: ringR * 2)
-        let ringGradient = Gradient(colors: [
-            Color.voidWarm,
-            Color.voidGold,
-            Color(red: 1.0, green: 0.72, blue: 0.42),
-            Color.voidIndigo.opacity(0.85),
-            Color.voidWarm
-        ])
         context.stroke(
-            Path(ellipseIn: ringRect),
-            with: .conicGradient(ringGradient, center: center, angle: .radians(clock.ringAngle)),
-            lineWidth: max(2, ringRadius * 0.075) * (1 + pulse * 0.35)
+            ring,
+            with: .conicGradient(Gradient(colors: colors), center: center, angle: .radians(angle)),
+            lineWidth: ringRadius * (0.052 + 0.018 * pulse)
         )
+
+        // White-hot rim on the approaching side.
+        let hot = Path(ellipseIn: rect.insetBy(dx: radius * 0.012, dy: radius * 0.012))
         context.stroke(
-            Path(ellipseIn: ringRect),
-            with: .color(Color.white.opacity(0.32 + pulse * 0.40)),
-            lineWidth: max(0.8, ringRadius * 0.022)
+            hot,
+            with: .conicGradient(
+                Gradient(colors: [
+                    Color.white.opacity(0.82 + 0.18 * pulse),
+                    Color.white.opacity(0.25),
+                    Color.white.opacity(0.08),
+                    Color.white.opacity(0.02),
+                    Color.white.opacity(0.35),
+                    Color.white.opacity(0.82 + 0.18 * pulse)
+                ]),
+                center: center,
+                angle: .radians(angle * 0.35)
+            ),
+            lineWidth: max(0.8, ringRadius * 0.016)
         )
     }
 
     private func drawChips(context: inout GraphicsContext, size: CGSize, center: CGPoint, ringRadius: CGFloat, now: Double) {
         let diagonal = hypot(size.width, size.height)
-        let target = ringRadius * 1.02
+        let target = ringRadius * 1.04
         for chip in chips {
             let age = now - chip.born
             guard age >= 0, age < chip.life else { continue }

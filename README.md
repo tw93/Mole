@@ -135,22 +135,37 @@ The other tools stay in the sidebar.
 - **Dry run** switch for tools that remove files.
 - **Run** runs the tool in the console and streams its output live.
   Read-only tools use their JSON or snapshot mode, so the output is plain text.
-- **Clean** with **Dry run** off runs in the app: confirm once, then watch the
-  Void while the engine deletes on its own.
-- When **Dry run** is off on any other tool that removes files, **Run** opens
-  the tool in **Terminal** instead. That way the engine can ask before
-  anything is removed.
-- **Terminal** opens the interactive version of the current tool at any time.
+- Every tool can run without opening Terminal. With **Dry run** off, **Run**
+  opens a confirmation sheet in the app first:
+  - **Clean** runs behind the Void stage, as before.
+  - **Uninstall** opens an app picker with search, then previews or uninstalls
+    the selected apps in the console. The picker reads `void uninstall --list`.
+  - **Optimize**, **Purge**, **Installer** and **Slim** run in the console and
+    stream their output in this window.
+- The confirmation sheet has an optional **Admin access** password field.
+  A password starts a `sudo` session so admin-only steps (system caches,
+  maintenance tasks, system app removal) run without another prompt. Leave it
+  blank to run without admin steps. The password goes only to `sudo`, is never
+  stored, and the sheet stays open with a message if it is not accepted.
+- The engine side of this is small: `purge --yes` already existed, and
+  `slim --yes`, `installer --yes` and `uninstall --yes` select all eligible
+  items (or skip the uninstall prompt) after the app has asked. The safety
+  checks stay the same; every item is checked again at run time.
+- **Terminal** remains as an optional fallback for the interactive terminal
+  pickers. No run needs it.
 - Clear the output with **Clear** or `⌘K`.
 
 ### The Void
 
 A Send to Void batch gets its own stage instead of a console:
 
-- a dark hole with a thin warm orange ring, a gold highlight and a soft indigo
-  glow, sitting where the preview total was;
+- a black hole sitting where the preview total was: a dark event horizon, a
+  thin white-hot photon ring with a warm orange and gold bloom, and a tilted
+  accretion disk of orange, gold and indigo gas that turns around it;
+- lensed light arcs over and under the shadow, a few hot spots orbit through
+  the disk, and a dim star field twinkles behind it;
 - one chip per item the engine reports as removed. Chips carry real file names,
-  drift in from the edges, spiral toward the ring, stretch and vanish;
+  drift in from the edges, spiral toward the photon ring, stretch and vanish;
 - a counter under the ring: **3.2 GB sent to Void · 142 items**, summing the
   sizes the engine reports;
 - pacing from real work. The chips and ring move quickly while items are being
@@ -202,8 +217,11 @@ void optimize              # refresh caches and services
 void analyze               # interactive disk explorer
 void status                # live system dashboard
 void purge                 # project build artifacts
+void purge --yes           # remove eligible build artifacts without a prompt
 void installer             # old installers and archives
+void installer --yes       # remove every eligible installer without the picker
 void slim                  # remove Intel code from universal apps
+void slim --yes            # slim every eligible app without the picker
 void history               # past operations
 void touchid               # Touch ID for sudo
 void completion            # shell tab completion

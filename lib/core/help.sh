@@ -20,6 +20,7 @@ show_installer_help() {
     echo ""
     echo "Options:"
     echo "  --dry-run         Preview installer cleanup without making changes"
+    echo "  --yes             Remove every eligible installer without the picker or prompt"
     echo "  --debug           Show detailed operation logs"
     echo "  -h, --help        Show this help message"
 }
@@ -72,6 +73,7 @@ show_uninstall_help() {
     echo "Options:"
     echo "  --list            List installed apps with the exact name vo uninstall accepts"
     echo "  --dry-run         Preview app uninstallation without making changes"
+    echo "  --yes             Confirm without a terminal prompt (the Void app asks first)"
     echo "  --permanent       Bypass macOS Trash and rm -rf immediately"
     echo "  --with-data       Start with all personal data selected; press D to keep any"
     echo "  --keep-data       Start with no personal data selected; press D to choose"

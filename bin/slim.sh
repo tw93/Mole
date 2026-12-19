@@ -110,6 +110,7 @@ show_slim_help() {
     echo ""
     echo "Options:"
     echo "  --dry-run, -n     List apps and reclaimable space without changes"
+    echo "  --yes             Slim every eligible app without the picker or prompt"
     echo "  --debug           Show why apps were skipped"
     echo "  -h, --help        Show this help message"
 }
@@ -995,6 +996,7 @@ main() {
                 ;;
             "--debug") export VO_DEBUG=1 ;;
             "--dry-run" | "-n") export VOID_DRY_RUN=1 ;;
+            "--yes") export VOID_SLIM_YES=1 ;;
             *)
                 echo "Unknown option: $arg" >&2
                 echo "Use 'vo slim --help' for supported options." >&2
@@ -1022,8 +1024,9 @@ main() {
         return 0
     fi
 
-    # Without a terminal there is nobody to choose: list and stop.
-    if [[ "${VOID_DRY_RUN:-0}" == "1" || ! -t 0 || ! -t 1 ]]; then
+    # Without a terminal there is nobody to choose: list and stop. --yes
+    # means the caller already confirmed every eligible app.
+    if [[ "${VOID_DRY_RUN:-0}" == "1" || ( "${VOID_SLIM_YES:-0}" != "1" && ( ! -t 0 || ! -t 1 ) ) ]]; then
         print_slim_list
         if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
             printf 'Run vo slim in a terminal to choose apps.\n'
@@ -1031,17 +1034,25 @@ main() {
         return 0
     fi
 
-    hide_cursor
-    if ! select_slim_apps; then
-        show_cursor
-        printf '\n'
-        return 0
-    fi
-    show_cursor
-
     local -a indices=()
-    IFS=',' read -ra indices <<< "$VOID_SELECTION_RESULT"
-    confirm_slim_selection "${indices[@]}" || return 0
+    if [[ "${VOID_SLIM_YES:-0}" == "1" ]]; then
+        print_slim_list
+        local all_idx
+        for ((all_idx = 0; all_idx < ${#SLIM_APP_PATHS[@]}; all_idx++)); do
+            indices+=("$all_idx")
+        done
+    else
+        hide_cursor
+        if ! select_slim_apps; then
+            show_cursor
+            printf '\n'
+            return 0
+        fi
+        show_cursor
+
+        IFS=',' read -ra indices <<< "$VOID_SELECTION_RESULT"
+        confirm_slim_selection "${indices[@]}" || return 0
+    fi
 
     slim_start_operation_session
     local idx slim_rc=0 current=0 before failed_before name prefix=""

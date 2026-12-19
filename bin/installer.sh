@@ -943,22 +943,27 @@ delete_selected_installers() {
     echo ""
     echo -ne "${PURPLE}${ICON_ARROW}${NC} Delete ${#INSTALLER_DELETE_PATHS[@]} installers, ${confirm_human}  ${GREEN}Enter${NC} confirm, ${GRAY}ESC${NC} cancel: "
 
-    if ! IFS= read -r -s -n1 confirm; then
+    local confirm=""
+    if [[ "${VOID_INSTALLER_YES:-0}" == "1" ]]; then
         printf '\n'
-        return 1
+    else
+        if ! IFS= read -r -s -n1 confirm; then
+            printf '\n'
+            return 1
+        fi
+        case "$confirm" in
+            $'\e' | q | Q)
+                return 1
+                ;;
+            "" | $'\n' | $'\r')
+                printf "\r\033[K" # Clear prompt line
+                echo ""           # Single line break
+                ;;
+            *)
+                return 1
+                ;;
+        esac
     fi
-    case "$confirm" in
-        $'\e' | q | Q)
-            return 1
-            ;;
-        "" | $'\n' | $'\r')
-            printf "\r\033[K" # Clear prompt line
-            echo ""           # Single line break
-            ;;
-        *)
-            return 1
-            ;;
-    esac
 
     # Delete each selected installer with spinner
     if [[ -t 1 ]]; then
@@ -1013,7 +1018,8 @@ perform_installers() {
     fi
 
     # Without a terminal there is nobody to choose: list and stop, as slim does.
-    if [[ "${VOID_TEST_MODE:-0}" != "1" ]] && [[ ! -t 0 || ! -t 1 ]]; then
+    # --yes means the caller already confirmed every eligible installer.
+    if [[ "${VOID_TEST_MODE:-0}" != "1" ]] && [[ "${VOID_INSTALLER_YES:-0}" != "1" ]] && [[ ! -t 0 || ! -t 1 ]]; then
         if [[ -t 1 ]]; then
             leave_alt_screen
             IN_ALT_SCREEN=0
@@ -1029,8 +1035,15 @@ perform_installers() {
         return 2
     fi
 
-    # Show menu
-    if ! show_installer_menu; then
+    # Show menu (or select every eligible file when --yes was passed)
+    if [[ "${VOID_INSTALLER_YES:-0}" == "1" ]]; then
+        VOID_SELECTION_RESULT=""
+        local select_idx
+        for ((select_idx = 0; select_idx < ${#DISPLAY_NAMES[@]}; select_idx++)); do
+            [[ -n "$VOID_SELECTION_RESULT" ]] && VOID_SELECTION_RESULT+=","
+            VOID_SELECTION_RESULT+="$select_idx"
+        done
+    elif ! show_installer_menu; then
         if [[ -t 1 ]]; then
             leave_alt_screen
             IN_ALT_SCREEN=0
@@ -1122,6 +1135,9 @@ main() {
                 ;;
             "--dry-run" | "-n")
                 export VOID_DRY_RUN=1
+                ;;
+            "--yes")
+                export VOID_INSTALLER_YES=1
                 ;;
             *)
                 echo "Unknown option: $arg" >&2

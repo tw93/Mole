@@ -247,9 +247,12 @@ struct SoftButtonStyle: ButtonStyle {
 
         return configuration.label
             .font(.callout.weight(.semibold))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(Color.voidInk)
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.vertical, 7)
+            .frame(minHeight: 34)
             .background(fill, in: Capsule())
             .overlay(
                 Capsule().strokeBorder(

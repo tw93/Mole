@@ -45,6 +45,8 @@ struct ConsoleView: View {
             Spacer(minLength: 12)
 
             controls
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
         }
         .padding(16)
         .voidGlass(cornerRadius: 22, tint: 0.10)
@@ -57,13 +59,15 @@ struct ConsoleView: View {
                     Text("Dry run")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.voidInk)
+                        .lineLimit(1)
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(model.running)
                 .help(model.selected == .clean
                       ? "Preview only. Turn it off to send a real clean to Void."
-                      : "Preview only. Turn off to run for real in Terminal.")
+                      : "Preview only. Turn it off to run for real in this window.")
             }
 
             Button {
@@ -72,6 +76,7 @@ struct ConsoleView: View {
                 Label(model.actionTitle, systemImage: actionIcon)
             }
             .buttonStyle(SoftButtonStyle(prominent: true, tint: actionTint))
+            .frame(minWidth: 116)
             .disabled(model.engineURL == nil)
             .help(actionHelp)
 
@@ -89,21 +94,22 @@ struct ConsoleView: View {
     private var actionIcon: String {
         if model.running { return "stop.fill" }
         if model.selected == .clean && !model.dryRun { return "sparkles" }
-        return model.runOpensTerminal ? "terminal.fill" : "play.fill"
+        return "play.fill"
     }
 
     private var actionTint: Color {
         if model.selected == .clean && !model.dryRun { return .voidWarm }
-        return model.runOpensTerminal ? .voidIndigo : .voidViolet
+        return .voidViolet
     }
 
     private var actionHelp: String {
         if model.selected == .clean && !model.dryRun {
             return "Send this clean to Void (⌘R)"
         }
-        return model.runOpensTerminal
-            ? "Open this tool in Terminal for a real run (⌘R)"
-            : "Run this tool in the console (⌘R)"
+        if model.selected.isDestructive && !model.dryRun {
+            return "Review and run this tool here (⌘R)"
+        }
+        return "Run this tool in the console (⌘R)"
     }
 
     // MARK: - Output card
@@ -209,7 +215,8 @@ struct ConsoleView: View {
     private var headline: String {
         if model.engineURL == nil { return "Engine not found" }
         if model.selected == .clean && !model.dryRun { return "Ready to send to Void" }
-        if model.runOpensTerminal { return "Ready to run in Terminal" }
+        if model.selected == .uninstall { return "Choose apps to uninstall" }
+        if model.selected.isDestructive && !model.dryRun { return "Ready to run" }
         return "Ready when you are"
     }
 
@@ -218,12 +225,15 @@ struct ConsoleView: View {
             return "The Void engine is missing. Run ./build.sh to build Void.app, or set VOID_ENGINE to the void script."
         }
         if model.selected == .clean && !model.dryRun {
-            return "Press Send to Void to clean for real. The engine runs in the background and each item it removes drifts into the ring. Turn Dry run on to preview the list here first. If an admin-level cache needs access, Void asks with a native password dialog and the ring idles until you answer."
+            return "Press Send to Void to clean for real. The engine runs in the background and each item it removes drifts into the black hole. A sheet asks for confirmation and an optional Mac password for admin-only caches. Turn Dry run on to preview the list here first."
         }
-        if model.selected.supportsDryRun && !model.dryRun {
-            return "\(model.selected.title) changes files, so a live run opens in Terminal where Void can ask before it removes anything. Turn Dry run on to preview it here."
+        if model.selected == .uninstall {
+            return "Press Run to pick apps from your installed applications. Void shows a confirmation sheet, then runs the uninstall here and streams the result in this window. Turn Dry run on to preview without removing anything."
         }
-        if model.selected.supportsDryRun {
+        if model.selected.isDestructive && !model.dryRun {
+            return "\(model.selected.title) changes files. Press Run to review it and start it here; Void asks for confirmation and an optional Mac password for admin steps, then streams the result in this window."
+        }
+        if model.selected.isDestructive {
             return "Press Run to preview \(model.selected.title.lowercased()) here. A dry run removes nothing."
         }
         return "Press Run to show \(model.selected.title.lowercased()) output here, or open it in Terminal for the full interactive view."

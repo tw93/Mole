@@ -5,8 +5,8 @@ import SwiftUI
 /*
   The tools the app can drive. Each case maps to a subcommand of the Void
   engine (the shell + Go code in lib/ and cmd/). Destructive tools run with
-  --dry-run in the console; a real run opens Terminal so the engine can ask
-  its questions directly.
+  --dry-run in the console; a real run starts here in the app after a
+  confirmation sheet, with an optional Mac password for admin steps.
 */
 enum VoidTool: String, CaseIterable, Identifiable {
     case clean
@@ -67,8 +67,8 @@ enum VoidTool: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Tools that change files or settings. They need a real terminal for a
-    /// non-preview run so the engine can ask before it removes anything.
+    /// Tools that change files or settings. They run in-app with a
+    /// confirmation sheet when dry run is off.
     var isDestructive: Bool {
         switch self {
         case .clean, .uninstall, .optimize, .purge, .installer, .slim:
@@ -159,6 +159,96 @@ struct VoidLiveResult: Equatable {
     let failed: Bool
 }
 
+/// A live run that is waiting for the user on the confirmation sheet.
+struct VoidPendingRun: Identifiable {
+    enum Kind {
+        case batch([VoidTool])
+        case console(tool: VoidTool, arguments: [String])
+        case uninstall(names: [String], dryRun: Bool)
+    }
+
+    let id = UUID()
+    let kind: Kind
+    let title: String
+    let summary: String
+
+    var isBatch: Bool {
+        if case .batch = kind { return true }
+        return false
+    }
+
+    var isPreview: Bool {
+        if case .uninstall(_, let dryRun) = kind { return dryRun }
+        return false
+    }
+
+    var actionTitle: String {
+        switch kind {
+        case .batch: return "Send to Void"
+        case .uninstall(_, let dryRun): return dryRun ? "Preview" : "Uninstall"
+        case .console: return "Run"
+        }
+    }
+}
+
+/// One app from `vo uninstall --list` (JSON when stdout is piped).
+struct VoidUninstallApp: Identifiable, Decodable, Hashable {
+    let name: String
+    let bundleID: String
+    let source: String
+    let uninstallName: String
+    let path: String
+    let size: String
+
+    var id: String { path + "|" + uninstallName }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case bundleID = "bundle_id"
+        case source
+        case uninstallName = "uninstall_name"
+        case path
+        case size
+    }
+}
+
+struct VoidEngineError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+/// Hands the Mac password to sudo to start an admin session. The password is
+/// written to sudo's stdin and never stored, logged or shown.
+enum VoidSudo {
+    nonisolated static func establish(password: String) -> String? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        proc.arguments = ["-S", "-p", "", "-v"]
+        let input = Pipe()
+        let errors = Pipe()
+        proc.standardInput = input
+        proc.standardOutput = Pipe()
+        proc.standardError = errors
+        do {
+            try proc.run()
+        } catch {
+            return "Could not start sudo."
+        }
+        if let data = (password + "\n").data(using: .utf8) {
+            input.fileHandleForWriting.write(data)
+        }
+        try? input.fileHandleForWriting.close()
+        let errorData = errors.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        if proc.terminationStatus == 0 { return nil }
+        let reason = String(decoding: errorData, as: UTF8.self)
+        if reason.localizedCaseInsensitiveContains("incorrect") || reason.localizedCaseInsensitiveContains("sorry") {
+            return "That password was not accepted. Try again, or leave it blank to skip admin steps."
+        }
+        return "Admin access was not granted. Leave the password blank to run without admin steps."
+    }
+}
+
 @MainActor
 final class VoidModel: ObservableObject {
     // MARK: Selection and options
@@ -185,8 +275,8 @@ final class VoidModel: ObservableObject {
     @Published var finalBytes: Int64 = 0
     @Published var finalItems: Int = 0
     @Published var showVoidResult = false
-    @Published var confirmLiveClean = false
-    @Published var confirmVoidBatch = false
+    @Published var pendingRun: VoidPendingRun?
+    @Published var uninstallPickerOpen = false
     @Published var liveResult: VoidLiveResult?
 
     // MARK: Scan
@@ -224,17 +314,10 @@ final class VoidModel: ObservableObject {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
     }
 
-    /// True when Run should hand off to Terminal instead of running in the app.
-    /// Clean is the exception: a live clean runs in the app behind the Void
-    /// stage, because the engine works non-interactively when stdin is closed.
-    var runOpensTerminal: Bool {
-        selected.isDestructive && selected != .clean && !dryRun
-    }
-
     var actionTitle: String {
         if running { return "Stop" }
         if selected == .clean && !dryRun { return "Send to Void" }
-        return runOpensTerminal ? "Run in Terminal" : "Run"
+        return "Run"
     }
 
     // MARK: - Engine location
@@ -314,37 +397,163 @@ final class VoidModel: ObservableObject {
 
     // MARK: - Run in the console
 
-    /// Start or stop the current tool. A live clean asks for confirmation and
-    /// then runs behind the Void stage in this app. Other destructive tools
-    /// with dry run turned off are sent to Terminal so the engine can prompt.
+    /// Start or stop the current tool. Every tool runs in this app. A live
+    /// destructive run asks on the confirmation sheet first: Uninstall opens
+    /// the app picker, Clean runs behind the Void stage, and the other tools
+    /// stream their output in the console.
     func run() {
         if running {
             stop()
             return
         }
-        if selected == .clean {
-            if dryRun {
-                startConsoleRun()
-            } else {
-                confirmLiveClean = true
-            }
+        if selected == .uninstall {
+            uninstallPickerOpen = true
             return
         }
-        if runOpensTerminal {
-            openInTerminal()
+        if selected.isDestructive && !dryRun {
+            requestLiveRun(selected)
             return
         }
         startConsoleRun()
     }
 
-    private func startConsoleRun() {
+    /// Build the confirmation for a live run of one tool.
+    func requestLiveRun(_ tool: VoidTool) {
+        guard !running else { return }
+        guard engineURL != nil else {
+            startup()
+            return
+        }
+        let title: String
+        let summary: String
+        let kind: VoidPendingRun.Kind
+        switch tool {
+        case .clean:
+            title = "Send these items to Void?"
+            summary = "Void will clean the caches, logs and leftovers the engine picks for your user. It checks every item again at run time."
+            kind = .batch([.clean])
+        case .optimize:
+            title = "Run Optimize?"
+            summary = "Void will refresh caches and services and repair safe maintenance settings. It checks every task again at run time."
+            kind = .console(tool: .optimize, arguments: ["optimize"])
+        case .purge:
+            title = "Run Purge?"
+            summary = "Void will remove old project build artifacts such as node_modules and build folders. It checks every path again at run time."
+            kind = .console(tool: .purge, arguments: ["purge", "--yes"])
+        case .installer:
+            title = "Run Installer cleanup?"
+            summary = "Void will remove the old installers, disk images and archives it finds in your Downloads and other common folders. It checks every file again at run time."
+            kind = .console(tool: .installer, arguments: ["installer", "--yes"])
+        case .slim:
+            title = "Run Slim?"
+            summary = "Void will remove Intel code from every eligible universal app. Each original app moves to the Trash after its slimmed copy passes signing checks."
+            kind = .console(tool: .slim, arguments: ["slim", "--yes"])
+        default:
+            return
+        }
+        pendingRun = VoidPendingRun(kind: kind, title: title, summary: summary)
+    }
+
+    /// Confirm a pending run. An empty password skips admin steps; a non-empty
+    /// one starts a sudo session first and keeps the sheet open on failure.
+    func confirmPendingRun(password: String) async -> String? {
+        guard let pending = pendingRun, !running else { return nil }
+        if !password.isEmpty {
+            let failure = await Task.detached(priority: .userInitiated) {
+                VoidSudo.establish(password: password)
+            }.value
+            if let failure { return failure }
+        }
+        pendingRun = nil
+        switch pending.kind {
+        case .batch(let tools):
+            showScan = false
+            startVoidBatch(tools)
+        case .console(let tool, let arguments):
+            showScan = false
+            resetVoidRun()
+            selected = tool
+            dryRun = false
+            startConsoleRun(arguments: arguments)
+        case .uninstall(let names, let isDryRun):
+            showScan = false
+            resetVoidRun()
+            selected = .uninstall
+            dryRun = isDryRun
+            var args = ["uninstall", "--yes"]
+            if isDryRun { args.append("--dry-run") }
+            args.append("--")
+            args.append(contentsOf: names)
+            startConsoleRun(arguments: args)
+        }
+        return nil
+    }
+
+    /// Ask to uninstall the apps chosen in the picker. With dry run on, this
+    /// only previews them in the console.
+    func requestUninstall(_ apps: [VoidUninstallApp]) {
+        guard !apps.isEmpty, !running else { return }
+        let names = apps.map(\.uninstallName)
+        let shown = apps.prefix(6).map(\.name).joined(separator: ", ")
+        let extra = apps.count > 6 ? " and \(apps.count - 6) more" : ""
+        let summary: String
+        if dryRun {
+            summary = "Preview uninstalling \(apps.count) \(apps.count == 1 ? "app" : "apps"): \(shown)\(extra). Nothing will be removed."
+        } else {
+            summary = "Uninstall \(apps.count) \(apps.count == 1 ? "app" : "apps"): \(shown)\(extra). The apps and their leftovers go to the Trash so they can be recovered."
+        }
+        pendingRun = VoidPendingRun(
+            kind: .uninstall(names: names, dryRun: dryRun),
+            title: dryRun ? "Preview uninstall?" : "Uninstall these apps?",
+            summary: summary
+        )
+    }
+
+    /// Read the installed apps from the engine's read-only JSON listing.
+    nonisolated static func fetchUninstallApps(engine: URL) throws -> [VoidUninstallApp] {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+        proc.arguments = [engine.path, "uninstall", "--list"]
+        proc.currentDirectoryURL = engine.deletingLastPathComponent()
+        var env = ProcessInfo.processInfo.environment
+        env["NO_COLOR"] = "1"
+        env["TERM"] = "dumb"
+        let path = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(path)"
+        proc.environment = env
+        let out = Pipe()
+        let err = Pipe()
+        proc.standardOutput = out
+        proc.standardError = err
+        proc.standardInput = FileHandle.nullDevice
+        do {
+            try proc.run()
+        } catch {
+            throw VoidEngineError(message: "Could not start the Void engine: \(error.localizedDescription)")
+        }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        let errData = err.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else {
+            let text = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw VoidEngineError(message: text.isEmpty ? "The engine could not list installed apps." : text)
+        }
+        do {
+            let apps = try JSONDecoder().decode([VoidUninstallApp].self, from: data)
+            return apps.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        } catch {
+            throw VoidEngineError(message: "Could not read the app list from the engine.")
+        }
+    }
+
+    private func startConsoleRun(arguments: [String]? = nil) {
         guard let engine = engineURL else {
             startup()
             return
         }
 
         startup()
-        let args = selected.arguments(dryRun: dryRun)
+        let args = arguments ?? selected.arguments(dryRun: dryRun)
 
         output = ""
         exitCode = nil
@@ -511,7 +720,11 @@ final class VoidModel: ObservableObject {
 
     func requestVoidBatch() {
         guard !running, hasVoidSelection else { return }
-        confirmVoidBatch = true
+        pendingRun = VoidPendingRun(
+            kind: .batch(selectedBatchTools()),
+            title: "Send these items to Void?",
+            summary: batchSummaryText
+        )
     }
 
     func startSelectedVoidBatch() {
@@ -908,11 +1121,11 @@ final class VoidModel: ObservableObject {
         return value
     }
 
-    // MARK: - Run in Terminal
+    // MARK: - Run in Terminal (optional fallback)
 
-    /// Open Terminal with the tool's interactive command. This is how a real
-    /// clean, uninstall or analyze run starts, because those commands ask
-    /// questions on the terminal and draw their own interfaces.
+    /// Open Terminal with the tool's interactive command, for pickers that
+    /// only exist in a real terminal. The app itself never needs this to run
+    /// a tool.
     func openInTerminal() {
         if running { stop() }
         guard let engine = engineURL else {
