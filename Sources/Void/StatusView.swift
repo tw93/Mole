@@ -4,11 +4,12 @@ import SwiftUI
 /*
   Status as a native resource viewer.
 
-  The engine streams one JSON snapshot per line from
+  The engine streams one JSON snapshot at a time from
   `vo status --watch --interval 2s`. This view decodes each snapshot and draws
-  real values from it: CPU load per core, memory use, disk use and I/O, network
-  rates with a small history graph, battery and thermals, and the top processes
-  in a sortable list. It is read-only; nothing here changes the system.
+  real values from it: one calm summary strip with CPU, memory, disk and
+  network, then four small detail cards (CPU cores, memory, storage, network),
+  an optional battery and thermal card, and the top processes in a clean table.
+  It is read-only; nothing here changes the system.
 */
 
 // MARK: - Snapshot models
@@ -151,7 +152,7 @@ struct StatusView: View {
     enum ProcessSort: String, CaseIterable, Identifiable {
         case cpu = "CPU"
         case memory = "Memory"
-        case name = "Name"
+        case name = "Process"
         var id: String { rawValue }
     }
 
@@ -189,7 +190,7 @@ struct StatusView: View {
                 Text("Status")
                     .font(.title2.weight(.bold))
                     .foregroundStyle(Color.voidInk)
-                Text("A live view of CPU, memory, disk, network, power and the busiest processes.")
+                Text("A live view of CPU, memory, disk, network and the busiest processes.")
                     .font(.callout)
                     .foregroundStyle(Color.voidMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -198,6 +199,21 @@ struct StatusView: View {
             Spacer(minLength: 12)
 
             HStack(spacing: 10) {
+                if model.statusLive {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Color.voidGood)
+                            .frame(width: 6, height: 6)
+                        Text("Live")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.voidGood)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+                }
+
                 Button {
                     model.run()
                 } label: {
@@ -231,18 +247,9 @@ struct StatusView: View {
         if let snapshot = model.statusSnapshot {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    topRow(snapshot)
-                    HStack(alignment: .top, spacing: 14) {
-                        cpuCard(snapshot)
-                        memoryCard(snapshot)
-                    }
-                    HStack(alignment: .top, spacing: 14) {
-                        diskCard(snapshot)
-                        networkCard(snapshot)
-                    }
-                    if let battery = snapshot.batteries?.first {
-                        powerCard(snapshot, battery: battery)
-                    }
+                    metaBar(snapshot)
+                    overviewCard(snapshot)
+                    detailGrid(snapshot)
                     processesCard(snapshot)
                 }
                 .padding(.bottom, 4)
@@ -254,154 +261,277 @@ struct StatusView: View {
         }
     }
 
-    private func topRow(_ snapshot: VoidStatusSnapshot) -> some View {
+    // MARK: Meta line
+
+    private func metaBar(_ snapshot: VoidStatusSnapshot) -> some View {
         HStack(spacing: 8) {
-            if let name = snapshot.hardware?.model ?? snapshot.host, !name.isEmpty {
-                Chip(name, icon: "laptopcomputer", tint: .voidInk)
+            Text(machineLine(snapshot))
+                .font(.caption)
+                .foregroundStyle(Color.voidMuted)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(machineLine(snapshot))
+
+            if let error = model.statusError, !error.isEmpty {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(Color.voidWarn)
+                    .help(error)
             }
-            if let os = snapshot.hardware?.osVersion, !os.isEmpty {
-                Chip(os, icon: "apple.logo", tint: .voidMuted)
-            }
-            if let uptime = snapshot.uptime, !uptime.isEmpty {
-                Chip("up \(uptime)", icon: "clock", tint: .voidMuted)
-            }
-            if let procs = snapshot.procs, procs > 0 {
-                Chip("\(procs) processes", icon: "square.stack.3d.up", tint: .voidMuted)
-            }
+
             Spacer(minLength: 8)
+
             if let score = snapshot.healthScore, score > 0 {
-                Chip("health \(score)", icon: "heart.fill", tint: score >= 80 ? .voidGood : (score >= 60 ? .voidWarn : .voidDanger))
-            }
-            if model.statusLive {
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(Color.voidGood)
+                        .fill(healthTint(score))
                         .frame(width: 6, height: 6)
-                    Text("Live")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.voidGood)
+                    Text("Health \(score)")
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(healthTint(score))
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
+                .help(snapshot.healthScoreMsg ?? "System health score")
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func machineLine(_ snapshot: VoidStatusSnapshot) -> String {
+        var parts: [String] = []
+        if let model = snapshot.hardware?.model, !model.isEmpty {
+            parts.append(model)
+        } else if let host = snapshot.host, !host.isEmpty {
+            parts.append(host)
+        }
+        if let os = snapshot.hardware?.osVersion, !os.isEmpty {
+            parts.append(os)
+        }
+        if let uptime = snapshot.uptime, !uptime.isEmpty {
+            parts.append("Up \(uptime)")
+        }
+        if let procs = snapshot.procs, procs > 0 {
+            parts.append("\(procs) processes")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func healthTint(_ score: Int) -> Color {
+        if score >= 80 { return .voidGood }
+        if score >= 60 { return .voidWarn }
+        return .voidDanger
+    }
+
+    // MARK: Overview strip
+
+    private func overviewCard(_ snapshot: VoidStatusSnapshot) -> some View {
+        let cpu = min(100, max(0, snapshot.cpu?.usage ?? 0))
+        let coreCount = snapshot.cpu?.logicalCpu ?? snapshot.cpu?.coreCount ?? 0
+
+        let mem = snapshot.memory
+        let memTotal = mem?.total ?? 0
+        let memUsed = mem?.used ?? 0
+        let memPercent = min(100, max(0, mem?.usedPercent ?? (memTotal > 0 ? Double(memUsed) / Double(memTotal) * 100 : 0)))
+
+        let disks = snapshot.disks ?? []
+        let disk = disks.first(where: { ($0.mount ?? "") == "/" }) ?? disks.first
+        let diskTotal = disk?.total ?? 0
+        let diskUsed = disk?.used ?? 0
+        let diskPercent = min(100, max(0, disk?.usedPercent ?? (diskTotal > 0 ? Double(diskUsed) / Double(diskTotal) * 100 : 0)))
+
+        let interfaces = snapshot.network ?? []
+        let rx = interfaces.reduce(0.0) { $0 + ($1.rxRateMbs ?? 0) }
+        let tx = interfaces.reduce(0.0) { $0 + ($1.txRateMbs ?? 0) }
+
+        return HStack(alignment: .top, spacing: 0) {
+            statColumn(
+                title: "CPU",
+                value: String(format: "%.0f", cpu),
+                unit: "%",
+                fraction: cpu / 100,
+                tint: heat(cpu),
+                caption: coreCount > 0 ? "\(coreCount) logical cores" : "Overall load"
+            )
+            statDivider
+            statColumn(
+                title: "Memory",
+                value: String(format: "%.0f", memPercent),
+                unit: "%",
+                fraction: memPercent / 100,
+                tint: memPercent >= 90 ? .voidDanger : .voidCyan,
+                caption: memTotal > 0 ? "\(VoidFormat.bytes(memUsed)) of \(VoidFormat.bytes(memTotal))" : "Used memory"
+            )
+            statDivider
+            statColumn(
+                title: "Storage",
+                value: diskTotal > 0 ? String(format: "%.0f", diskPercent) : "—",
+                unit: diskTotal > 0 ? "%" : "",
+                fraction: diskPercent / 100,
+                tint: diskPercent >= 92 ? .voidDanger : (diskPercent >= 80 ? .voidWarn : .voidViolet),
+                caption: diskTotal > 0
+                    ? "\(VoidFormat.bytes(max(0, diskTotal - diskUsed))) free of \(VoidFormat.bytes(diskTotal))"
+                    : "No mounted volume"
+            )
+            statDivider
+            statColumn(
+                title: "Network",
+                value: String(format: "↓ %.1f", rx),
+                unit: "MB/s",
+                fraction: nil,
+                tint: .voidCyan,
+                caption: String(format: "↑ %.1f MB/s up", tx)
+            )
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .voidGlass(cornerRadius: 20, tint: 0.05)
+    }
+
+    private var statDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.08))
+            .frame(width: 1, height: 62)
+    }
+
+    private func statColumn(title: String, value: String, unit: String, fraction: Double?, tint: Color, caption: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            PanelTitle(title)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value)
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.voidInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if !unit.isEmpty {
+                    Text(unit)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(Color.voidMuted)
+                        .lineLimit(1)
+                }
+            }
+            if let fraction {
+                MetricBar(fraction: fraction, tint: tint, height: 5)
+            }
+            Text(caption)
+                .font(.caption2)
+                .monospacedDigit()
+                .foregroundStyle(Color.voidFaint)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(caption)
+        }
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func heat(_ percent: Double) -> Color {
+        if percent >= 80 { return .voidDanger }
+        if percent >= 55 { return .voidWarm }
+        return .voidViolet
+    }
+
+    // MARK: Detail cards
+
+    private func detailGrid(_ snapshot: VoidStatusSnapshot) -> some View {
+        LazyVGrid(
+            columns: [
+                GridItem(.flexible(), spacing: 14, alignment: .top),
+                GridItem(.flexible(), spacing: 14, alignment: .top)
+            ],
+            alignment: .leading,
+            spacing: 14
+        ) {
+            coreCard(snapshot)
+            memoryCard(snapshot)
+            diskCard(snapshot)
+            networkCard(snapshot)
+            if let battery = snapshot.batteries?.first {
+                powerCard(snapshot, battery: battery)
             }
         }
     }
 
-    // MARK: CPU
-
-    private func cpuCard(_ snapshot: VoidStatusSnapshot) -> some View {
-        let cpu = snapshot.cpu
-        let cores = cpu?.perCore ?? []
-        let usage = min(100, max(0, cpu?.usage ?? 0))
-        return VStack(alignment: .leading, spacing: 10) {
+    private func card<Content: View>(_ title: String, trailing: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                PanelTitle("CPU")
+                PanelTitle(title)
                 Spacer(minLength: 8)
-                if let count = cpu?.logicalCpu ?? cpu?.coreCount, count > 0 {
-                    Text("\(count) cores")
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(Color.voidMuted)
-                }
-            }
-
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(String(format: "%.0f", usage))
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.voidInk)
-                Text("%")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(Color.voidMuted)
-                Spacer(minLength: 8)
-                if let load = cpu?.load1 {
-                    Text(String(format: "load %.2f  %.2f  %.2f", load, cpu?.load5 ?? 0, cpu?.load15 ?? 0))
+                if let trailing, !trailing.isEmpty {
+                    Text(trailing)
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(Color.voidMuted)
                         .lineLimit(1)
                 }
             }
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .voidGlass(cornerRadius: 18, tint: 0.04)
+    }
 
+    private func coreCard(_ snapshot: VoidStatusSnapshot) -> some View {
+        let cpu = snapshot.cpu
+        let cores = cpu?.perCore ?? []
+        let count = cpu?.logicalCpu ?? cpu?.coreCount ?? cores.count
+        return card("CPU cores", trailing: count > 0 ? "\(count) logical" : nil) {
             if cores.isEmpty {
-                MetricBar(fraction: usage / 100, tint: heat(usage))
+                MetricBar(fraction: min(1, max(0, (cpu?.usage ?? 0) / 100)), tint: .voidViolet, height: 6)
+                Text("Per-core load is not available in this snapshot.")
+                    .font(.caption)
+                    .foregroundStyle(Color.voidMuted)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 9), spacing: 3)], spacing: 3) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 10), spacing: 3)], spacing: 3) {
                     ForEach(Array(cores.enumerated()), id: \.offset) { _, value in
                         Capsule()
                             .fill(heat(value))
                             .frame(height: 18)
                     }
                 }
-                Text("Load per logical core, newest sample.")
-                    .font(.caption2)
-                    .foregroundStyle(Color.voidFaint)
+                .padding(.vertical, 2)
             }
-
+            if let load = cpu?.load1 {
+                InfoRow("Load average", String(format: "%.2f  ·  %.2f  ·  %.2f", load, cpu?.load5 ?? 0, cpu?.load15 ?? 0))
+            }
             if let gpu = snapshot.gpu?.first, let name = gpu.name, !name.isEmpty {
-                InfoRow("GPU", name + (gpu.note.map { $0.isEmpty ? "" : " · " + $0 } ?? ""))
+                InfoRow("GPU", name)
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .voidGlass(cornerRadius: 18, tint: 0.04)
     }
-
-    private func heat(_ percent: Double) -> Color {
-        if percent >= 75 { return .voidDanger }
-        if percent >= 40 { return .voidWarm }
-        if percent >= 15 { return .voidViolet }
-        return .voidCyan.opacity(0.75)
-    }
-
-    // MARK: Memory
 
     private func memoryCard(_ snapshot: VoidStatusSnapshot) -> some View {
         let mem = snapshot.memory
         let used = mem?.used ?? 0
         let total = mem?.total ?? 0
-        let percent = mem?.usedPercent ?? (total > 0 ? Double(used) / Double(total) * 100 : 0)
-        let clamped = min(100, max(0, percent))
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                PanelTitle("Memory")
-                Spacer(minLength: 8)
-                if let pressure = mem?.pressure, !pressure.isEmpty {
-                    Chip(pressure, icon: "gauge", tint: pressureTint(pressure))
+        let pressure = mem?.pressure ?? ""
+        return card("Memory", trailing: mem?.pressure.flatMap { $0.isEmpty ? nil : $0 }) {
+            VStack(spacing: 8) {
+                InfoRow("Used", total > 0 ? "\(VoidFormat.bytes(used)) of \(VoidFormat.bytes(total))" : "—")
+                if let cached = mem?.cached, cached > 0 {
+                    InfoRow("Cached files", VoidFormat.bytes(cached))
                 }
-            }
-
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(String(format: "%.0f", clamped))
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.voidInk)
-                Text("% used")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(Color.voidMuted)
-                Spacer(minLength: 8)
                 if let available = mem?.available, available > 0 {
-                    Text("\(VoidFormat.bytes(available)) free")
-                        .font(.caption.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.voidMuted)
+                    InfoRow("Available", VoidFormat.bytes(available))
                 }
-            }
-
-            MetricBar(fraction: clamped / 100, tint: clamped >= 90 ? .voidDanger : (clamped >= 75 ? .voidWarn : .voidCyan))
-
-            InfoRow("Used", "\(VoidFormat.bytes(used)) of \(VoidFormat.bytes(total))")
-            if let cached = mem?.cached, cached > 0 {
-                InfoRow("Cached files", VoidFormat.bytes(cached))
-            }
-            if let swapUsed = mem?.swapUsed, let swapTotal = mem?.swapTotal, swapTotal > 0 {
-                InfoRow("Swap", "\(VoidFormat.bytes(swapUsed)) of \(VoidFormat.bytes(swapTotal))")
+                if let swapUsed = mem?.swapUsed, let swapTotal = mem?.swapTotal, swapTotal > 0 {
+                    InfoRow("Swap", "\(VoidFormat.bytes(swapUsed)) of \(VoidFormat.bytes(swapTotal))")
+                }
+                if !pressure.isEmpty {
+                    HStack {
+                        Text("Pressure")
+                            .font(.caption)
+                            .foregroundStyle(Color.voidMuted)
+                        Spacer(minLength: 8)
+                        Text(pressure)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(pressureTint(pressure))
+                    }
+                }
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .voidGlass(cornerRadius: 18, tint: 0.04)
     }
 
     private func pressureTint(_ pressure: String) -> Color {
@@ -413,43 +543,31 @@ struct StatusView: View {
         }
     }
 
-    // MARK: Disk
-
     private func diskCard(_ snapshot: VoidStatusSnapshot) -> some View {
         let disks = snapshot.disks ?? []
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                PanelTitle("Disk")
-                Spacer(minLength: 8)
-                if let io = snapshot.diskIo {
-                    Text(String(format: "R %.0f · W %.0f MB/s", io.readRate ?? 0, io.writeRate ?? 0))
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(Color.voidMuted)
-                        .lineLimit(1)
-                }
-            }
-
+        let io = snapshot.diskIo
+        let trailing: String? = io == nil
+            ? nil
+            : String(format: "R %.0f · W %.0f MB/s", io?.readRate ?? 0, io?.writeRate ?? 0)
+        return card("Storage", trailing: trailing) {
             if disks.isEmpty {
                 Text("The engine reported no mounted volumes.")
                     .font(.callout)
                     .foregroundStyle(Color.voidMuted)
             } else {
-                ForEach(Array(disks.prefix(4).enumerated()), id: \.offset) { _, disk in
-                    diskRow(disk)
+                VStack(spacing: 9) {
+                    ForEach(Array(disks.prefix(3).enumerated()), id: \.offset) { _, disk in
+                        diskRow(disk)
+                    }
                 }
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .voidGlass(cornerRadius: 18, tint: 0.04)
     }
 
     private func diskRow(_ disk: VoidStatusDisk) -> some View {
         let total = disk.total ?? 0
         let used = disk.used ?? 0
-        let percent = disk.usedPercent ?? (total > 0 ? Double(used) / Double(total) * 100 : 0)
-        let clamped = min(100, max(0, percent))
+        let percent = min(100, max(0, disk.usedPercent ?? (total > 0 ? Double(used) / Double(total) * 100 : 0)))
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text(disk.mount ?? disk.device ?? "Volume")
@@ -458,152 +576,114 @@ struct StatusView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if disk.external == true {
-                    Text("external")
+                    Text("External")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Color.voidCyan)
                 }
                 Spacer(minLength: 8)
-                Text("\(VoidFormat.bytes(used)) of \(VoidFormat.bytes(total))")
+                Text("\(VoidFormat.bytes(used)) / \(VoidFormat.bytes(total))")
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(Color.voidMuted)
                     .lineLimit(1)
             }
-            MetricBar(fraction: clamped / 100, tint: clamped >= 92 ? .voidDanger : (clamped >= 80 ? .voidWarn : .voidViolet), height: 6)
+            MetricBar(fraction: percent / 100, tint: percent >= 92 ? .voidDanger : (percent >= 80 ? .voidWarn : .voidViolet), height: 5)
         }
-        .padding(.vertical, 2)
     }
-
-    // MARK: Network
 
     private func networkCard(_ snapshot: VoidStatusSnapshot) -> some View {
         let interfaces = snapshot.network ?? []
         let rx = snapshot.networkHistory?.rxHistory ?? []
         let tx = snapshot.networkHistory?.txHistory ?? []
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                PanelTitle("Network")
-                Spacer(minLength: 8)
-                if !rx.isEmpty || !tx.isEmpty {
-                    HStack(spacing: 8) {
-                        Text("↓").foregroundStyle(Color.voidCyan)
-                        Text("↑").foregroundStyle(Color.voidWarm)
-                    }
-                    .font(.caption.weight(.bold))
-                }
-            }
-
+        return card("Network") {
             if interfaces.isEmpty {
                 Text("No active network interfaces.")
                     .font(.callout)
                     .foregroundStyle(Color.voidMuted)
             } else {
-                ForEach(Array(interfaces.prefix(4).enumerated()), id: \.offset) { _, item in
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.name ?? "Interface")
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(Color.voidInk)
-                                .lineLimit(1)
-                            if let ip = item.ip, !ip.isEmpty {
-                                Text(ip)
-                                    .font(.caption2)
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.voidFaint)
+                VStack(spacing: 9) {
+                    ForEach(Array(interfaces.prefix(3).enumerated()), id: \.offset) { _, item in
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.name ?? "Interface")
+                                    .font(.callout.weight(.medium))
+                                    .foregroundStyle(Color.voidInk)
                                     .lineLimit(1)
+                                if let ip = item.ip, !ip.isEmpty {
+                                    Text(ip)
+                                        .font(.caption2)
+                                        .monospacedDigit()
+                                        .foregroundStyle(Color.voidFaint)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text(String(format: "↓ %.1f MB/s", item.rxRateMbs ?? 0))
+                                    .font(.caption.weight(.medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.voidCyan)
+                                Text(String(format: "↑ %.1f MB/s", item.txRateMbs ?? 0))
+                                    .font(.caption.weight(.medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.voidWarm)
                             }
                         }
-                        Spacer(minLength: 8)
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(String(format: "↓ %.1f MB/s", item.rxRateMbs ?? 0))
-                                .font(.caption.weight(.medium))
-                                .monospacedDigit()
-                                .foregroundStyle(Color.voidCyan)
-                            Text(String(format: "↑ %.1f MB/s", item.txRateMbs ?? 0))
-                                .font(.caption.weight(.medium))
-                                .monospacedDigit()
-                                .foregroundStyle(Color.voidWarm)
-                        }
                     }
-                    .padding(.vertical, 2)
                 }
             }
-
             if rx.count > 1 || tx.count > 1 {
                 ZStack {
                     Sparkline(values: rx, tint: .voidCyan)
                     Sparkline(values: tx, tint: .voidWarm)
                 }
-                .frame(height: 38)
+                .frame(height: 34)
                 .padding(.top, 2)
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .voidGlass(cornerRadius: 18, tint: 0.04)
     }
-
-    // MARK: Power and thermals
 
     private func powerCard(_ snapshot: VoidStatusSnapshot, battery: VoidStatusBattery) -> some View {
         let thermal = snapshot.thermal
         let percent = min(100, max(0, battery.percent ?? 0))
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                PanelTitle("Power & thermals")
-                Spacer(minLength: 8)
-                if let status = battery.status, !status.isEmpty {
-                    Chip(status, icon: "bolt.fill", tint: percent <= 20 ? .voidWarn : .voidGood)
-                }
-            }
-
-            HStack(alignment: .top, spacing: 20) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(String(format: "%.0f", percent))
-                            .font(.system(size: 30, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.voidInk)
-                        Text("% battery")
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(Color.voidMuted)
-                        if let left = battery.timeLeft, !left.isEmpty {
-                            Text("· \(left)")
-                                .font(.caption)
-                                .foregroundStyle(Color.voidMuted)
-                        }
-                    }
-                    MetricBar(fraction: percent / 100, tint: percent <= 20 ? .voidWarn : .voidGood, height: 6)
-                    if let cycles = battery.cycleCount, cycles > 0 {
-                        InfoRow("Cycle count", "\(cycles)")
-                    }
+        let trailingParts = [battery.status, battery.timeLeft]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+        return card("Battery & thermals", trailing: trailingParts.joined(separator: " · ")) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(String(format: "%.0f", percent))
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.voidInk)
+                    Text("%")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(Color.voidMuted)
+                    Spacer(minLength: 8)
                     if let health = battery.health, !health.isEmpty {
-                        InfoRow("Health", health)
+                        Text(health)
+                            .font(.caption)
+                            .foregroundStyle(Color.voidMuted)
                     }
                 }
-
-                Spacer(minLength: 8)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    if let temp = thermal?.cpuTemp, temp > 0 {
-                        InfoRow("CPU temp", String(format: "%.0f °C", temp))
-                    }
-                    if let temp = thermal?.gpuTemp, temp > 0 {
-                        InfoRow("GPU temp", String(format: "%.0f °C", temp))
-                    }
-                    if let speed = thermal?.fanSpeed, speed > 0 {
-                        InfoRow("Fan", "\(speed) rpm")
-                    }
-                    if let watts = thermal?.systemPower, watts > 0 {
-                        InfoRow("System power", String(format: "%.1f W", watts))
-                    }
+                MetricBar(fraction: percent / 100, tint: percent <= 20 ? .voidWarn : .voidGood, height: 5)
+                if let cycles = battery.cycleCount, cycles > 0 {
+                    InfoRow("Cycle count", "\(cycles)")
                 }
-                .frame(maxWidth: 230)
+                if let temp = thermal?.cpuTemp, temp > 0 {
+                    InfoRow("CPU temp", String(format: "%.0f °C", temp))
+                }
+                if let temp = thermal?.gpuTemp, temp > 0 {
+                    InfoRow("GPU temp", String(format: "%.0f °C", temp))
+                }
+                if let speed = thermal?.fanSpeed, speed > 0 {
+                    InfoRow("Fan", "\(speed) rpm")
+                }
+                if let watts = thermal?.systemPower, watts > 0 {
+                    InfoRow("System power", String(format: "%.1f W", watts))
+                }
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .voidGlass(cornerRadius: 18, tint: 0.04)
     }
 
     // MARK: Processes
@@ -625,33 +705,39 @@ struct StatusView: View {
         let totalMemory = snapshot.memory?.total ?? 0
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                PanelTitle("Top processes")
+                PanelTitle("Processes")
                 Text("\(rows.count)")
                     .font(.caption)
                     .monospacedDigit()
-                    .foregroundStyle(Color.voidMuted)
+                    .foregroundStyle(Color.voidFaint)
                 Spacer(minLength: 8)
-                TextField("Filter processes", text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-                    .frame(width: 180)
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption2)
+                        .foregroundStyle(Color.voidFaint)
+                    TextField("Filter", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.caption)
+                        .foregroundStyle(Color.voidInk)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .frame(width: 170)
+                .background(Color.white.opacity(0.06), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
             }
 
-            VStack(spacing: 2) {
+            VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     sortButton("Process", .name, align: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("PID")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.voidMuted)
-                        .frame(width: 62, alignment: .trailing)
                     sortButton("CPU", .cpu, align: .trailing)
-                        .frame(width: 70, alignment: .trailing)
+                        .frame(width: 72, alignment: .trailing)
                     sortButton("Memory", .memory, align: .trailing)
-                        .frame(width: 92, alignment: .trailing)
+                        .frame(width: 84, alignment: .trailing)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 5)
+                .padding(.vertical, 6)
 
                 Divider().overlay(Color.white.opacity(0.08))
 
@@ -660,18 +746,13 @@ struct StatusView: View {
                         .font(.callout)
                         .foregroundStyle(Color.voidMuted)
                         .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 18)
+                        .padding(.vertical, 22)
                 } else {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, proc in
-                        processRow(proc, totalMemory: totalMemory, striped: index % 2 == 0)
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { _, proc in
+                        processRow(proc, totalMemory: totalMemory)
                     }
                 }
             }
-            .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-            )
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -687,7 +768,7 @@ struct StatusView: View {
                     .font(.caption2.weight(.semibold))
                 Image(systemName: sort == option ? "arrow.down" : "arrow.up.arrow.down")
                     .font(.system(size: 8, weight: .bold))
-                    .opacity(sort == option ? 1 : 0.35)
+                    .opacity(sort == option ? 0.9 : 0.25)
             }
             .foregroundStyle(sort == option ? Color.voidCyan : Color.voidMuted)
             .contentShape(Rectangle())
@@ -696,39 +777,40 @@ struct StatusView: View {
         .help("Sort by \(title)")
     }
 
-    private func processRow(_ proc: VoidStatusProcess, totalMemory: UInt64, striped: Bool) -> some View {
+    private func processRow(_ proc: VoidStatusProcess, totalMemory: UInt64) -> some View {
         let cpu = max(0, proc.cpu ?? 0)
         let bytes = processMemoryBytes(proc, totalMemory: totalMemory)
-        let memPercent = totalMemory > 0 ? Double(bytes) / Double(totalMemory) * 100 : max(0, proc.memory ?? 0)
         let cpuTint: Color = cpu >= 50 ? .voidWarm : (cpu >= 10 ? .voidGold : .voidMuted)
         return HStack(spacing: 8) {
-            Text(proc.name ?? "—")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(Color.voidInk)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(proc.command ?? proc.name ?? "")
-            Text("\(proc.pid)")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(Color.voidFaint)
-                .frame(width: 62, alignment: .trailing)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(proc.name ?? "—")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(Color.voidInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("\(proc.pid)")
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.voidFaint)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(proc.command ?? proc.name ?? "")
+
             Text(String(format: "%.1f%%", cpu))
                 .font(.caption.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(cpuTint)
-                .frame(width: 70, alignment: .trailing)
-            Text("\(VoidFormat.bytes(bytes)) · \(String(format: "%.1f%%", memPercent))")
+                .frame(width: 72, alignment: .trailing)
+
+            Text(bytes > 0 ? VoidFormat.bytes(bytes) : "—")
                 .font(.caption)
                 .monospacedDigit()
                 .foregroundStyle(Color.voidMuted)
                 .lineLimit(1)
-                .frame(width: 92, alignment: .trailing)
+                .frame(width: 84, alignment: .trailing)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(Color.white.opacity(striped ? 0.035 : 0.0))
+        .padding(.vertical, 6)
     }
 
     private func processMemoryBytes(_ proc: VoidStatusProcess, totalMemory: UInt64) -> UInt64 {
@@ -753,18 +835,18 @@ struct StatusView: View {
 
     private var loadingCard: some View {
         VStack(spacing: 14) {
-            VoidOrb(size: 92, glow: true)
+            VoidOrb(size: 88, glow: true)
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
                 Text("Reading system stats…")
                     .font(.headline)
                     .foregroundStyle(Color.voidInk)
             }
-            Text("The engine takes its first sample now. Gauges appear as soon as it arrives.")
+            Text("The first sample takes a moment. Gauges appear as soon as it arrives.")
                 .font(.callout)
                 .foregroundStyle(Color.voidMuted)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
+                .frame(maxWidth: 400)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(28)
@@ -774,7 +856,7 @@ struct StatusView: View {
 
     private var idleCard: some View {
         VStack(spacing: 14) {
-            VoidOrb(size: 96, glow: false)
+            VoidOrb(size: 92, glow: false)
             Text("System monitor is stopped")
                 .font(.headline)
                 .foregroundStyle(Color.voidInk)
@@ -790,7 +872,7 @@ struct StatusView: View {
                     .font(.callout)
                     .foregroundStyle(Color.voidMuted)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 440)
+                    .frame(maxWidth: 420)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button {
