@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mole - Installer for manual installs.
+# Void - Installer for manual installs.
 # Fetches source/binaries and installs to prefix.
 # Supports update and edge installs.
 
@@ -14,7 +14,7 @@ set +C
 refuse_root_invocation() {
     local uid="${1:-0}"
     [[ "$uid" -eq 0 ]] || return 0
-    printf '%s\n' 'Run Mole without sudo; it requests administrator access when needed.' >&2
+    printf '%s\n' 'Run Void without sudo; it requests administrator access when needed.' >&2
     return 1
 }
 refuse_root_invocation "${EUID:-0}" || exit 1
@@ -38,7 +38,7 @@ _SPINNER_PID=""
 start_line_spinner() {
     local msg="$1"
     # A progress line only means something while it is being watched. When the
-    # output is captured, as `mo update` does, every one of these lands in the
+    # output is captured, as `vo update` does, every one of these lands in the
     # final block as a stale "Downloading..." / "Verifying..." line that the
     # very next line contradicts. Say nothing there and let the result lines
     # speak; a tty still gets the animation.
@@ -88,7 +88,7 @@ curl_download_with_retry() {
     # ultimately fails: a transient TLS reset that the retry recovers from is
     # not news, and printing it made successful installs look broken.
     local curl_err=""
-    curl_err="$(mktemp "${TMPDIR:-/tmp}/mole-curl-err.XXXXXX")" || curl_err=""
+    curl_err="$(mktemp "${TMPDIR:-/tmp}/void-curl-err.XXXXXX")" || curl_err=""
 
     while true; do
         if curl -fsSL --connect-timeout 10 --max-time 60 "$url" -o "$output_file" \
@@ -160,7 +160,7 @@ safe_rm() {
 
 # Install defaults
 INSTALL_DIR="/usr/local/bin"
-CONFIG_DIR="$HOME/.config/mole"
+CONFIG_DIR="$HOME/.config/void"
 SOURCE_DIR=""
 SOURCE_COMMIT_HASH=""
 INSTALL_LOCK_PATH=""
@@ -201,12 +201,12 @@ needs_sudo() {
 }
 
 ensure_sudo_ready() {
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
         log_error "Admin access required, blocked in test mode"
         return 1
     fi
 
-    if [[ "${MOLE_ASSUME_SUDO_AUTH:-0}" == "1" ]]; then
+    if [[ "${VOID_ASSUME_SUDO_AUTH:-0}" == "1" ]]; then
         sudo -n -v
         return
     fi
@@ -216,11 +216,11 @@ ensure_sudo_ready() {
 
 maybe_sudo() {
     if needs_sudo; then
-        if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+        if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
             log_error "Admin access required, blocked in test mode"
             return 1
         fi
-        if [[ "${MOLE_ASSUME_SUDO_AUTH:-0}" == "1" ]]; then
+        if [[ "${VOID_ASSUME_SUDO_AUTH:-0}" == "1" ]]; then
             sudo -n "$@"
         else
             sudo "$@"
@@ -361,10 +361,10 @@ install_lock_command() {
         "$@"
         return
     fi
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
         return 1
     fi
-    if [[ "${MOLE_ASSUME_SUDO_AUTH:-0}" == "1" ]]; then
+    if [[ "${VOID_ASSUME_SUDO_AUTH:-0}" == "1" ]]; then
         sudo -n "$@"
     else
         sudo "$@"
@@ -375,7 +375,7 @@ install_lock_command() {
 # terminal so it works even when the installer's stdio is captured by a caller.
 # Returns non-zero without prompting when there is no terminal to ask on.
 install_lock_reauthenticate() {
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
         return 1
     fi
     [[ -r /dev/tty && -w /dev/tty ]] || return 1
@@ -386,7 +386,7 @@ install_lock_reauthenticate() {
 install_lock_current_shell_pid() {
     local variable_name="$1"
     local pid_file current_pid=""
-    pid_file=$(/usr/bin/mktemp /tmp/mole-install-pid.XXXXXX) || return 1
+    pid_file=$(/usr/bin/mktemp /tmp/void-install-pid.XXXXXX) || return 1
     if ! /bin/sh -c 'printf "%s\n" "$PPID" > "$1"' sh "$pid_file"; then
         safe_rm "$pid_file"
         return 1
@@ -399,7 +399,7 @@ install_lock_current_shell_pid() {
 
 install_lock_prepare_dir() {
     local use_sudo="$1"
-    local lock_dir="$INSTALL_DIR/.mole-update.lock"
+    local lock_dir="$INSTALL_DIR/.void-update.lock"
     local expected_uid owner_uid mode acl_listing
     expected_uid=$(id -u 2> /dev/null || true)
     [[ "$expected_uid" =~ ^[0-9]+$ ]] || return 1
@@ -436,7 +436,7 @@ install_lock_read_owner() {
 install_lock_remove_control() {
     local control_path="$1"
     local use_sudo="$2"
-    local control_prefix="$INSTALL_DIR/.mole-update.lock/control."
+    local control_prefix="$INSTALL_DIR/.void-update.lock/control."
     local control_suffix
     [[ -n "$control_path" ]] || return 0
     [[ "$control_path" == "$control_prefix"* ]] || return 1
@@ -448,7 +448,7 @@ install_lock_remove_control() {
 }
 
 acquire_install_lock() {
-    local lock_path="$INSTALL_DIR/.mole-update.lock/kernel.lock"
+    local lock_path="$INSTALL_DIR/.void-update.lock/kernel.lock"
     local control_path holder_pid owner_pid owner_start token owner_value="" attempt=0
     local use_sudo=false
     if [[ ${EUID:-0} -ne 0 && ! -w "$INSTALL_DIR" ]]; then
@@ -464,7 +464,7 @@ acquire_install_lock() {
     # and gets reported as a busy lock.
     if [[ "$use_sudo" == "true" ]] &&
         ! install_lock_command "$use_sudo" /usr/bin/true 2> /dev/null; then
-        # A caller that set MOLE_ASSUME_SUDO_AUTH did authenticate, but the
+        # A caller that set VOID_ASSUME_SUDO_AUTH did authenticate, but the
         # session can lapse before this point on a slow download or when the
         # keepalive dies. Recover once through the controlling terminal instead
         # of failing an install that only needs the password again. Without a
@@ -499,12 +499,12 @@ acquire_install_lock() {
             INSTALL_LOCK_FAILURE="no_mutex"
             return 1
         fi
-        mutex_dir="$INSTALL_DIR/.mole-update.lock/holder"
+        mutex_dir="$INSTALL_DIR/.void-update.lock/holder"
     fi
     install_lock_current_shell_pid owner_pid || return 1
     owner_start=$(install_lock_process_start "$owner_pid")
     [[ -n "$owner_start" ]] || return 1
-    control_path=$(install_lock_command "$use_sudo" /usr/bin/mktemp "$INSTALL_DIR/.mole-update.lock/control.XXXXXX") || return 1
+    control_path=$(install_lock_command "$use_sudo" /usr/bin/mktemp "$INSTALL_DIR/.void-update.lock/control.XXXXXX") || return 1
     token="$owner_pid|$owner_start|${control_path##*.}"
 
     # shellcheck disable=SC2016 # The lock-holder shell expands these values.
@@ -593,7 +593,7 @@ report_install_lock_failure() {
     case "$INSTALL_LOCK_FAILURE" in
         no_admin)
             log_error "Admin access to $INSTALL_DIR is required but not available"
-            log_error "Cache credentials first, then retry: sudo -v && mo update"
+            log_error "Cache credentials first, then retry: sudo -v && vo update"
             ;;
         unsafe_ancestor)
             install_lock_dir="${INSTALL_LOCK_UNSAFE_ANCESTOR:-<dir>}"
@@ -629,12 +629,12 @@ report_install_lock_failure() {
             esac
             ;;
         lock_dir)
-            log_error "$INSTALL_DIR/.mole-update.lock is not a usable lock directory"
-            log_error "Inspect it, then retry: sudo ls -lde $INSTALL_DIR/.mole-update.lock"
+            log_error "$INSTALL_DIR/.void-update.lock is not a usable lock directory"
+            log_error "Inspect it, then retry: sudo ls -lde $INSTALL_DIR/.void-update.lock"
             ;;
         lock_path)
-            log_error "$INSTALL_DIR/.mole-update.lock/kernel.lock is not a regular file"
-            log_error "Remove it, then retry: sudo rm -f $INSTALL_DIR/.mole-update.lock/kernel.lock"
+            log_error "$INSTALL_DIR/.void-update.lock/kernel.lock is not a regular file"
+            log_error "Remove it, then retry: sudo rm -f $INSTALL_DIR/.void-update.lock/kernel.lock"
             ;;
         no_mutex)
             log_error "Neither /usr/bin/lockf nor /bin/mkdir is usable, so concurrent installs cannot be kept apart"
@@ -681,7 +681,7 @@ get_remote_main_commit_hash() {
     local response=""
     local commit_hash=""
     response=$(curl -fsSL --connect-timeout 3 --max-time 5 \
-        "https://api.github.com/repos/tw93/mole/commits/main" 2> /dev/null || true)
+        "https://api.github.com/repos/PandaUprising/void/commits/main" 2> /dev/null || true)
     commit_hash=$(printf '%s\n' "$response" |
         sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([a-f0-9]\{40\}\)".*/\1/p' | head -1)
     [[ "$commit_hash" =~ ^[0-9a-f]{40}$ ]] || return 1
@@ -693,29 +693,29 @@ source_archive_url() {
     local source_commit="${2:-}"
 
     if [[ "$branch" == "main" && "$source_commit" =~ ^[0-9a-f]{40}$ ]]; then
-        printf 'https://github.com/tw93/mole/archive/%s.tar.gz\n' "$source_commit"
+        printf 'https://github.com/PandaUprising/void/archive/%s.tar.gz\n' "$source_commit"
     elif [[ "$branch" == "main" || "$branch" == "dev" ]]; then
-        printf 'https://github.com/tw93/mole/archive/refs/heads/%s.tar.gz\n' "$branch"
+        printf 'https://github.com/PandaUprising/void/archive/refs/heads/%s.tar.gz\n' "$branch"
     else
-        printf 'https://github.com/tw93/mole/archive/refs/tags/%s.tar.gz\n' "$branch"
+        printf 'https://github.com/PandaUprising/void/archive/refs/tags/%s.tar.gz\n' "$branch"
     fi
 }
 
 resolve_source_dir() {
-    if [[ -n "$SOURCE_DIR" && -d "$SOURCE_DIR" && -f "$SOURCE_DIR/mole" ]]; then
+    if [[ -n "$SOURCE_DIR" && -d "$SOURCE_DIR" && -f "$SOURCE_DIR/void" ]]; then
         return 0
     fi
 
     if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
         local script_dir
         script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-        if [[ -f "$script_dir/mole" ]]; then
+        if [[ -f "$script_dir/void" ]]; then
             SOURCE_DIR="$script_dir"
             return 0
         fi
     fi
 
-    if [[ -n "${CLEAN_SOURCE_DIR:-}" && -d "$CLEAN_SOURCE_DIR" && -f "$CLEAN_SOURCE_DIR/mole" ]]; then
+    if [[ -n "${CLEAN_SOURCE_DIR:-}" && -d "$CLEAN_SOURCE_DIR" && -f "$CLEAN_SOURCE_DIR/void" ]]; then
         SOURCE_DIR="$CLEAN_SOURCE_DIR"
         return 0
     fi
@@ -726,10 +726,10 @@ resolve_source_dir() {
     # per-user temp dir, so with TMPDIR unset the two disagreed and cleanup
     # refused to remove what the installer had just created (#1343). Homebrew
     # strips TMPDIR from the environment, which made that deterministic there.
-    tmp="$(mktemp -d "${TMPDIR:-/tmp}/mole.XXXXXX")"
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/void.XXXXXX")"
     INSTALL_SOURCE_TMP="$tmp"
 
-    local branch="${MOLE_VERSION:-}"
+    local branch="${VOID_VERSION:-}"
     if [[ -z "$branch" ]]; then
         branch="$(get_latest_release_tag || true)"
     fi
@@ -748,7 +748,7 @@ resolve_source_dir() {
     fi
     local source_commit=""
     if [[ "$branch" == "main" ]]; then
-        source_commit="${MOLE_INSTALL_COMMIT:-}"
+        source_commit="${VOID_INSTALL_COMMIT:-}"
         if [[ -n "$source_commit" && ! "$source_commit" =~ ^[0-9a-f]{40}$ ]]; then
             log_error "Invalid pinned source commit"
             exit 1
@@ -763,16 +763,16 @@ resolve_source_dir() {
     local url
     url=$(source_archive_url "$branch" "$source_commit")
 
-    start_line_spinner "Fetching Mole source, ${branch}..."
+    start_line_spinner "Fetching Void source, ${branch}..."
     if command -v curl > /dev/null 2>&1; then
-        if curl_download_with_retry "$url" "$tmp/mole.tar.gz" 2> /dev/null; then
-            if tar -xzf "$tmp/mole.tar.gz" -C "$tmp" 2> /dev/null; then
+        if curl_download_with_retry "$url" "$tmp/void.tar.gz" 2> /dev/null; then
+            if tar -xzf "$tmp/void.tar.gz" -C "$tmp" 2> /dev/null; then
                 stop_line_spinner
 
                 local extracted_dir
                 extracted_dir=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -n 1)
 
-                if [[ -n "$extracted_dir" && -f "$extracted_dir/mole" ]]; then
+                if [[ -n "$extracted_dir" && -f "$extracted_dir/void" ]]; then
                     SOURCE_DIR="$extracted_dir"
                     return 0
                 fi
@@ -781,7 +781,7 @@ resolve_source_dir() {
             stop_line_spinner
             # Only exit early for version tags (not for main/dev branches)
             if [[ "$branch" != "main" && "$branch" != "dev" ]]; then
-                log_error "Could not download Mole ${branch} from GitHub. Check that github.com is reachable from this network"
+                log_error "Could not download Void ${branch} from GitHub. Check that github.com is reachable from this network"
                 log_error "Retry when it is, or confirm the tag exists on the releases page if the network is fine"
                 exit 1
             fi
@@ -789,14 +789,14 @@ resolve_source_dir() {
     fi
     stop_line_spinner
 
-    start_line_spinner "Cloning Mole source..."
+    start_line_spinner "Cloning Void source..."
     if installer_git_runs_quietly; then
         local clone_succeeded=false
         if [[ -n "$source_commit" ]]; then
-            if git init -q "$tmp/mole" > /dev/null 2>&1 &&
-                git -C "$tmp/mole" remote add origin https://github.com/tw93/mole.git > /dev/null 2>&1 &&
-                git -C "$tmp/mole" fetch -q --depth=1 origin "$source_commit" > /dev/null 2>&1 &&
-                git -C "$tmp/mole" checkout -q --detach FETCH_HEAD > /dev/null 2>&1; then
+            if git init -q "$tmp/void" > /dev/null 2>&1 &&
+                git -C "$tmp/void" remote add origin https://github.com/PandaUprising/void.git > /dev/null 2>&1 &&
+                git -C "$tmp/void" fetch -q --depth=1 origin "$source_commit" > /dev/null 2>&1 &&
+                git -C "$tmp/void" checkout -q --detach FETCH_HEAD > /dev/null 2>&1; then
                 clone_succeeded=true
             fi
         else
@@ -804,14 +804,14 @@ resolve_source_dir() {
             if [[ "$branch" != "main" ]]; then
                 git_args+=("--branch" "$branch")
             fi
-            if git clone "${git_args[@]}" https://github.com/tw93/mole.git "$tmp/mole" > /dev/null 2>&1; then
+            if git clone "${git_args[@]}" https://github.com/PandaUprising/void.git "$tmp/void" > /dev/null 2>&1; then
                 clone_succeeded=true
             fi
         fi
 
         if [[ "$clone_succeeded" == "true" ]]; then
             stop_line_spinner
-            SOURCE_DIR="$tmp/mole"
+            SOURCE_DIR="$tmp/void"
             SOURCE_COMMIT_HASH=$(git -C "$SOURCE_DIR" rev-parse HEAD 2> /dev/null || true)
             return 0
         fi
@@ -824,9 +824,9 @@ resolve_source_dir() {
 
 # Version helpers
 get_source_version() {
-    local source_mole="$SOURCE_DIR/mole"
-    if [[ -f "$source_mole" ]]; then
-        sed -n 's/^VERSION="\(.*\)"$/\1/p' "$source_mole" | head -n1
+    local source_void="$SOURCE_DIR/void"
+    if [[ -f "$source_void" ]]; then
+        sed -n 's/^VERSION="\(.*\)"$/\1/p' "$source_void" | head -n1
     fi
 }
 
@@ -848,7 +848,7 @@ get_latest_release_tag() {
         return 1
     fi
     tag=$(curl -fsSL --connect-timeout 2 --max-time 3 \
-        "https://api.github.com/repos/tw93/mole/releases/latest" 2> /dev/null |
+        "https://api.github.com/repos/PandaUprising/void/releases/latest" 2> /dev/null |
         sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)
     if [[ -z "$tag" || ! "$tag" =~ ^V[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         return 1
@@ -879,7 +879,7 @@ get_latest_release_tag_from_git() {
     # install.sh has no timeout helper, so a stalled transfer is cut off by
     # git's own low-speed limit instead.
     git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 \
-        ls-remote --tags --refs https://github.com/tw93/mole.git 2> /dev/null |
+        ls-remote --tags --refs https://github.com/PandaUprising/void.git 2> /dev/null |
         awk -F/ '{print $NF}' |
         grep -E '^V[0-9]+\.[0-9]+\.[0-9]+$' |
         sort -V |
@@ -899,7 +899,7 @@ normalize_release_tag() {
 
 release_checksums_url() {
     local tag="$1"
-    printf 'https://github.com/tw93/mole/releases/download/%s/SHA256SUMS\n' "$tag"
+    printf 'https://github.com/PandaUprising/void/releases/download/%s/SHA256SUMS\n' "$tag"
 }
 
 download_release_checksums() {
@@ -932,11 +932,11 @@ verify_release_attestation() {
     fi
 
     # Bind provenance to this exact repository rather than accepting an
-    # attestation from any repository owned by tw93. --deny-self-hosted-runners
+    # attestation from any repository owned by PandaUprising. --deny-self-hosted-runners
     # also blocks attestations produced by self-hosted runners, which a repo
     # compromise could otherwise introduce as a sidechannel.
     if gh attestation verify "$file" \
-        --repo tw93/Mole \
+        --repo PandaUprising/Void \
         --deny-self-hosted-runners \
         > /dev/null 2>&1; then
         return 0
@@ -991,7 +991,7 @@ verify_release_asset_checksum() {
         INSTALL_CHECKSUMS_TAG=""
         INSTALL_CHECKSUMS_FILE=""
         local checksums_file
-        checksums_file="$(mktemp "${TMPDIR:-/tmp}/mole-checksums.XXXXXX")" || {
+        checksums_file="$(mktemp "${TMPDIR:-/tmp}/void-checksums.XXXXXX")" || {
             stop_line_spinner
             return 1
         }
@@ -1020,9 +1020,9 @@ verify_release_asset_checksum() {
             return 1
         fi
 
-        if [[ "$attestation_status" -eq 2 && "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+        if [[ "$attestation_status" -eq 2 && "${VOID_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
             stop_line_spinner
-            log_error "MOLE_REQUIRE_ATTESTATION=1 set but gh CLI unavailable or unauthenticated"
+            log_error "VOID_REQUIRE_ATTESTATION=1 set but gh CLI unavailable or unauthenticated"
             return 1
         fi
 
@@ -1042,11 +1042,11 @@ verify_release_asset_checksum() {
 }
 
 get_installed_version() {
-    local binary="$INSTALL_DIR/mole"
+    local binary="$INSTALL_DIR/void"
     if [[ -x "$binary" ]]; then
         local version
         version=$(run_install_probe_with_timeout 5 "$binary" --version 2> /dev/null |
-            awk '/Mole version/ {print $NF; exit}' || true)
+            awk '/Void version/ {print $NF; exit}' || true)
         if [[ -n "$version" ]]; then
             echo "$version"
         else
@@ -1056,7 +1056,7 @@ get_installed_version() {
 }
 
 resolve_install_channel() {
-    case "${MOLE_VERSION:-}" in
+    case "${VOID_VERSION:-}" in
         main | latest)
             printf 'nightly\n'
             return 0
@@ -1067,7 +1067,7 @@ resolve_install_channel() {
             ;;
     esac
 
-    if [[ "${MOLE_EDGE_INSTALL:-}" == "true" ]]; then
+    if [[ "${VOID_EDGE_INSTALL:-}" == "true" ]]; then
         printf 'nightly\n'
         return 0
     fi
@@ -1137,19 +1137,19 @@ parse_args() {
         fi
         case "$token" in
             latest | main)
-                export MOLE_VERSION="main"
-                export MOLE_EDGE_INSTALL="true"
+                export VOID_VERSION="main"
+                export VOID_EDGE_INSTALL="true"
                 version_token="$token"
                 unset 'args[$i]'
                 ;;
             dev)
-                export MOLE_VERSION="dev"
-                export MOLE_EDGE_INSTALL="true"
+                export VOID_VERSION="dev"
+                export VOID_EDGE_INSTALL="true"
                 version_token="$token"
                 unset 'args[$i]'
                 ;;
             [0-9]* | V[0-9]* | v[0-9]*)
-                export MOLE_VERSION="$token"
+                export VOID_VERSION="$token"
                 version_token="$token"
                 unset 'args[$i]'
                 ;;
@@ -1234,18 +1234,18 @@ check_requirements() {
     local macos_major="${macos_version%%.*}"
     macos_major=$((10#$macos_major))
     if [[ $macos_major -lt $minimum_macos_major ]]; then
-        log_error "Mole requires macOS $minimum_macos_major or newer; found $macos_version"
+        log_error "Void requires macOS $minimum_macos_major or newer; found $macos_version"
         log_error "Upgrade macOS before installing this release"
         exit 1
     fi
 
-    if homebrew_owns_mole; then
-        local mole_path
-        mole_path=$(command -v mole 2> /dev/null || true)
+    if homebrew_owns_void; then
+        local void_path
+        void_path=$(command -v void 2> /dev/null || true)
         local is_homebrew_binary=false
 
-        if [[ -n "$mole_path" && -L "$mole_path" ]]; then
-            if grep -q "Cellar/mole" < <(readlink "$mole_path"); then
+        if [[ -n "$void_path" && -L "$void_path" ]]; then
+            if grep -q "Cellar/void" < <(readlink "$void_path"); then
                 is_homebrew_binary=true
             fi
         fi
@@ -1258,25 +1258,25 @@ check_requirements() {
                 return 0
             fi
 
-            echo -e "${YELLOW}Mole is installed via Homebrew${NC}"
+            echo -e "${YELLOW}Void is installed via Homebrew${NC}"
             echo ""
             echo "Choose one:"
-            echo -e "  1. Update via Homebrew: ${GREEN}brew upgrade mole${NC}"
-            echo -e "  2. Switch to manual: ${GREEN}brew uninstall --force mole${NC} then re-run this"
+            echo -e "  1. Update via Homebrew: ${GREEN}brew upgrade void${NC}"
+            echo -e "  2. Switch to manual: ${GREEN}brew uninstall --force void${NC} then re-run this"
             echo ""
             exit 1
         else
-            # The Cellar holds a Homebrew Mole, but the launcher this shell
+            # The Cellar holds a Homebrew Void, but the launcher this shell
             # resolves is not its symlink: another copy comes first in PATH, or
             # brew's link is missing. Uninstalling the keg here would delete an
             # install the user never asked this run to touch, and `brew` resets
             # sudo's cached ticket, which breaks the pre-authenticated
-            # `mo update` window. Report the conflict with the exact command and
+            # `vo update` window. Report the conflict with the exact command and
             # keep installing; a manual copy can coexist with the keg.
-            local active_launcher="${mole_path:-no mole command on PATH}"
-            log_warning "A Homebrew Mole is also installed, but the active launcher is ${active_launcher}"
+            local active_launcher="${void_path:-no void command on PATH}"
+            log_warning "A Homebrew Void is also installed, but the active launcher is ${active_launcher}"
             log_warning "Leaving the Homebrew install untouched; this run installs the manual copy beside it"
-            log_warning "To remove the Homebrew copy instead: brew uninstall --force mole"
+            log_warning "To remove the Homebrew copy instead: brew uninstall --force void"
         fi
     fi
 
@@ -1382,7 +1382,7 @@ download_binary() {
         return 0
     fi
 
-    if [[ "${MOLE_EDGE_INSTALL:-}" == "true" ]]; then
+    if [[ "${VOID_EDGE_INSTALL:-}" == "true" ]]; then
         if build_binary_from_source "$binary_name" "$staged_path" &&
             install_staged_binary "$staged_path" "$target_path"; then
             return 0
@@ -1404,7 +1404,7 @@ download_binary() {
     local release_tag
     release_tag="$(normalize_release_tag "$version")"
     local asset_name="${binary_name}-darwin-${arch_suffix}"
-    local url="https://github.com/tw93/mole/releases/download/${release_tag}/${asset_name}"
+    local url="https://github.com/PandaUprising/void/releases/download/${release_tag}/${asset_name}"
 
     # Skip preflight network checks to avoid false negatives.
 
@@ -1427,9 +1427,9 @@ download_binary() {
         # tampered checksums file must not be able to reroute the install
         # onto an unverified source build (classic verification-stripping
         # downgrade). Explicit source builds remain available via
-        # MOLE_VERSION=main / MOLE_EDGE_INSTALL=true.
+        # VOID_VERSION=main / VOID_EDGE_INSTALL=true.
         log_error "Verification failed for ${binary_name}; aborting instead of falling back to an unverified build"
-        log_error "Retry later, or opt into a source build explicitly: MOLE_VERSION=main ./install.sh (piping from curl: | bash -s -- main)"
+        log_error "Retry later, or opt into a source build explicitly: VOID_VERSION=main ./install.sh (piping from curl: | bash -s -- main)"
         return 1
     fi
     rm -f "$staged_path"
@@ -1441,7 +1441,7 @@ download_binary() {
         fallback_tag=$(get_latest_release_tag_from_git 2> /dev/null || true)
     fi
     if [[ -n "$fallback_tag" && "$fallback_tag" != "$release_tag" ]]; then
-        local fallback_url="https://github.com/tw93/mole/releases/download/${fallback_tag}/${asset_name}"
+        local fallback_url="https://github.com/PandaUprising/void/releases/download/${fallback_tag}/${asset_name}"
         start_line_spinner "Retrying ${binary_name} from ${fallback_tag}..."
         if curl_download_with_retry "$fallback_url" "$staged_path" 2> /dev/null; then
             if [[ -t 1 ]]; then stop_line_spinner; fi
@@ -1457,7 +1457,7 @@ download_binary() {
             # or a corrupted checksums file, not of unavailability. Only a
             # plain download failure may continue into the source build.
             log_error "Verification failed for ${binary_name} from ${fallback_tag}; aborting instead of falling back to an unverified build"
-            log_error "Retry later, or opt into a source build explicitly: MOLE_VERSION=main ./install.sh (piping from curl: | bash -s -- main)"
+            log_error "Retry later, or opt into a source build explicitly: VOID_VERSION=main ./install.sh (piping from curl: | bash -s -- main)"
             return 1
         fi
         rm -f "$staged_path"
@@ -1471,13 +1471,13 @@ download_binary() {
     fi
     rm -f "$staged_path"
     log_error "Failed to install ${binary_name} binary"
-    log_error "Its release download from github.com did not complete, so ${binary_name} stays unavailable; run mo update again once github.com is reachable"
+    log_error "Its release download from github.com did not complete, so ${binary_name} stays unavailable; run vo update again once github.com is reachable"
     return 1
 }
 
 # File installation (bin/lib/scripts + go helpers).
 # A module directory refused the copy, usually because an earlier sudo install
-# left it root-owned. The default config root belongs to Mole alone, so a
+# left it root-owned. The default config root belongs to Void alone, so a
 # recursive chown there is safe; a custom --config root such as ~/.local is
 # shared with other software, so only list what the user cannot replace.
 report_config_copy_failure() {
@@ -1490,11 +1490,11 @@ report_config_copy_failure() {
         export LC_ALL=C
         printf '%q' "$dir"
     )
-    log_error "Could not replace Mole files in $dir, an earlier sudo install may own them"
-    if [[ "$CONFIG_DIR" == "$HOME/.config/mole" ]]; then
-        log_error "Take ownership, then retry: sudo chown -R $user $quoted && mo update"
+    log_error "Could not replace Void files in $dir, an earlier sudo install may own them"
+    if [[ "$CONFIG_DIR" == "$HOME/.config/void" ]]; then
+        log_error "Take ownership, then retry: sudo chown -R $user $quoted && vo update"
     else
-        log_error "Fix the owner of the files this lists, then run mo update: find $quoted ! -user $user"
+        log_error "Fix the owner of the files this lists, then run vo update: find $quoted ! -user $user"
     fi
 }
 
@@ -1509,8 +1509,8 @@ install_files() {
     install_dir_abs="$(cd "$INSTALL_DIR" && pwd)"
     config_dir_abs="$(cd "$CONFIG_DIR" && pwd)"
 
-    if [[ ! -f "$SOURCE_DIR/mole" ]]; then
-        log_error "mole executable not found in ${SOURCE_DIR:-unknown}"
+    if [[ ! -f "$SOURCE_DIR/void" ]]; then
+        log_error "void executable not found in ${SOURCE_DIR:-unknown}"
         exit 1
     fi
 
@@ -1519,7 +1519,7 @@ install_files() {
     # install whole instead of an old launcher over new modules.
     if [[ "$source_dir_abs" != "$install_dir_abs" ]] && needs_sudo; then
         log_admin "Admin access required for /usr/local/bin"
-        if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+        if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
             log_error "Admin access required, blocked in test mode"
             return 1
         fi
@@ -1531,7 +1531,7 @@ install_files() {
         # "Updated to latest version" incident).
         if ! ensure_sudo_ready; then
             log_error "Admin access to $INSTALL_DIR is required but not available"
-            log_error "Cache credentials first, then retry: sudo -v && mo update"
+            log_error "Cache credentials first, then retry: sudo -v && vo update"
             return 1
         fi
     fi
@@ -1539,11 +1539,11 @@ install_files() {
     # Refuse symlinked destinations before copying anything so cp/chmod cannot
     # follow a symlink out of $CONFIG_DIR or leave a half-updated install.
     if [[ -L "$CONFIG_DIR/bin" ]]; then
-        log_error "Refusing to install Mole scripts into symlinked directory: $CONFIG_DIR/bin"
+        log_error "Refusing to install Void scripts into symlinked directory: $CONFIG_DIR/bin"
         return 1
     fi
     if [[ -L "$CONFIG_DIR/lib" ]]; then
-        log_error "Refusing to install Mole libraries into symlinked directory: $CONFIG_DIR/lib"
+        log_error "Refusing to install Void libraries into symlinked directory: $CONFIG_DIR/lib"
         return 1
     fi
     if [[ "$config_dir_abs" != "$source_dir_abs" ]]; then
@@ -1564,9 +1564,9 @@ install_files() {
 
     # Copy the modules before the launcher is replaced. A refused copy then
     # returns while the old launcher is still in place and pinned to this
-    # config directory, so `mo` keeps working and the retry can run. Copying
+    # config directory, so `vo` keeps working and the retry can run. Copying
     # after the launcher swap left a new launcher whose SCRIPT_DIR was never
-    # pinned, and every `mo` call failed to source lib/core/common.sh.
+    # pinned, and every `vo` call failed to source lib/core/common.sh.
     if [[ -d "$SOURCE_DIR/bin" ]]; then
         local source_bin_abs="$(cd "$SOURCE_DIR/bin" && pwd)"
         local config_bin_abs="$(cd "$CONFIG_DIR/bin" && pwd)"
@@ -1581,7 +1581,7 @@ install_files() {
                     report_config_copy_failure "$CONFIG_DIR/bin"
                     return 1
                 fi
-                # Scope +x to Mole's copied files only: a custom --config root
+                # Scope +x to Void's copied files only: a custom --config root
                 # such as ~/.local shares bin/ with other tools and symlinks.
                 local bin_src bin_target
                 for bin_src in "${bin_files[@]}"; do
@@ -1610,20 +1610,20 @@ install_files() {
 
     if [[ "$source_dir_abs" != "$install_dir_abs" ]]; then
         # Atomic update: copy to temporary name first, then move
-        if ! maybe_sudo cp "$SOURCE_DIR/mole" "$INSTALL_DIR/mole.new" ||
-            ! maybe_sudo chmod +x "$INSTALL_DIR/mole.new" ||
-            ! maybe_sudo mv -f "$INSTALL_DIR/mole.new" "$INSTALL_DIR/mole"; then
-            log_error "Failed to install mole to $INSTALL_DIR (admin access missing or denied)"
-            log_error "Cache credentials first, then retry: sudo -v && mo update"
+        if ! maybe_sudo cp "$SOURCE_DIR/void" "$INSTALL_DIR/void.new" ||
+            ! maybe_sudo chmod +x "$INSTALL_DIR/void.new" ||
+            ! maybe_sudo mv -f "$INSTALL_DIR/void.new" "$INSTALL_DIR/void"; then
+            log_error "Failed to install void to $INSTALL_DIR (admin access missing or denied)"
+            log_error "Cache credentials first, then retry: sudo -v && vo update"
             return 1
         fi
     fi
 
-    if [[ -f "$SOURCE_DIR/mo" && "$source_dir_abs" != "$install_dir_abs" ]]; then
-        if ! maybe_sudo cp "$SOURCE_DIR/mo" "$INSTALL_DIR/mo.new" ||
-            ! maybe_sudo chmod +x "$INSTALL_DIR/mo.new" ||
-            ! maybe_sudo mv -f "$INSTALL_DIR/mo.new" "$INSTALL_DIR/mo"; then
-            log_error "Failed to install mo alias to $INSTALL_DIR (admin access missing or denied)"
+    if [[ -f "$SOURCE_DIR/vo" && "$source_dir_abs" != "$install_dir_abs" ]]; then
+        if ! maybe_sudo cp "$SOURCE_DIR/vo" "$INSTALL_DIR/vo.new" ||
+            ! maybe_sudo chmod +x "$INSTALL_DIR/vo.new" ||
+            ! maybe_sudo mv -f "$INSTALL_DIR/vo.new" "$INSTALL_DIR/vo"; then
+            log_error "Failed to install vo alias to $INSTALL_DIR (admin access missing or denied)"
             return 1
         fi
     fi
@@ -1668,13 +1668,13 @@ install_files() {
         config_replacement=${config_word//\\/\\\\}
         config_replacement=${config_replacement//&/\\&}
         config_replacement=${config_replacement//|/\\|}
-        if ! maybe_sudo /usr/bin/sed -i '' "s|^SCRIPT_DIR=.*|SCRIPT_DIR=$config_replacement|" "$INSTALL_DIR/mole"; then
-            log_error "Failed to point $INSTALL_DIR/mole at $CONFIG_DIR"
+        if ! maybe_sudo /usr/bin/sed -i '' "s|^SCRIPT_DIR=.*|SCRIPT_DIR=$config_replacement|" "$INSTALL_DIR/void"; then
+            log_error "Failed to point $INSTALL_DIR/void at $CONFIG_DIR"
             return 1
         fi
     fi
 
-    # One line for the whole file install. Reporting the entry script, the mo
+    # One line for the whole file install. Reporting the entry script, the vo
     # alias, the modules and the libraries separately described the layout
     # rather than the outcome, and every one of them is a hard failure that
     # returns above if it goes wrong.
@@ -1694,7 +1694,7 @@ install_files() {
 # Verification and PATH hint
 verify_installation() {
 
-    if [[ -x "$INSTALL_DIR/mole" ]] && [[ -f "$CONFIG_DIR/lib/core/common.sh" ]]; then
+    if [[ -x "$INSTALL_DIR/void" ]] && [[ -f "$CONFIG_DIR/lib/core/common.sh" ]]; then
         # A runnable old entry script also passes --help, so cross-check the
         # installed version against the source that was just installed. A
         # mismatch means the entry script was not actually replaced (for
@@ -1704,15 +1704,15 @@ verify_installation() {
         expected_version="$(get_source_version 2> /dev/null || true)"
         installed_version="$(get_installed_version 2> /dev/null || true)"
         if [[ -n "$expected_version" && -n "$installed_version" && "$expected_version" != "$installed_version" ]]; then
-            log_error "Installed mole reports $installed_version but $expected_version was expected"
-            log_error "The entry script at $INSTALL_DIR/mole was not replaced; retry with: sudo -v && mo update"
+            log_error "Installed void reports $installed_version but $expected_version was expected"
+            log_error "The entry script at $INSTALL_DIR/void was not replaced; retry with: sudo -v && vo update"
             exit 1
         fi
 
-        if run_install_probe_with_timeout 5 "$INSTALL_DIR/mole" --help > /dev/null 2>&1; then
+        if run_install_probe_with_timeout 5 "$INSTALL_DIR/void" --help > /dev/null 2>&1; then
             return 0
         else
-            log_error "Installed Mole did not answer the bounded help probe"
+            log_error "Installed Void did not answer the bounded help probe"
             return 1
         fi
     else
@@ -1729,7 +1729,7 @@ setup_path() {
     if [[ "$INSTALL_DIR" != "/usr/local/bin" ]]; then
         log_warning "$INSTALL_DIR is not in your PATH"
         echo ""
-        echo "To use mole from anywhere, add this line to your shell profile:"
+        echo "To use void from anywhere, add this line to your shell profile:"
         echo "export PATH=\"$INSTALL_DIR:\$PATH\""
         echo ""
         echo "For example, add it to ~/.zshrc or ~/.bash_profile"
@@ -1746,7 +1746,7 @@ print_usage_summary() {
     fi
 
     # A usage cheat sheet is for someone watching a fresh install scroll by.
-    # `mo update` runs this same installer with its output captured, so on a
+    # `vo update` runs this same installer with its output captured, so on a
     # tty-less run the block arrives after the fact and tells an existing user
     # the nine commands they already use, followed by a second success line
     # contradicting nothing. The caller prints its own result there.
@@ -1754,7 +1754,7 @@ print_usage_summary() {
 
     echo ""
 
-    local message="Mole ${action} successfully"
+    local message="Void ${action} successfully"
 
     if [[ "$action" == "updated" && -n "$previous_version" && -n "$new_version" && "$previous_version" != "$new_version" ]]; then
         message+=", ${previous_version} -> ${new_version}"
@@ -1767,38 +1767,38 @@ print_usage_summary() {
     echo ""
     echo "Usage:"
     if [[ ":$PATH:" == *":$INSTALL_DIR:"* ]]; then
-        echo "  mo                           # Interactive menu"
-        echo "  mo clean                     # Deep cleanup"
-        echo "  mo uninstall                 # Remove apps + leftovers"
-        echo "  mo optimize                  # Check and maintain system"
-        echo "  mo analyze                   # Explore disk usage"
-        echo "  mo status                    # Monitor system health"
-        echo "  mo touchid                   # Configure Touch ID for sudo"
-        echo "  mo update                    # Update to latest version"
-        echo "  mo --help                    # Show all commands"
+        echo "  vo                           # Interactive menu"
+        echo "  vo clean                     # Deep cleanup"
+        echo "  vo uninstall                 # Remove apps + leftovers"
+        echo "  vo optimize                  # Check and maintain system"
+        echo "  vo analyze                   # Explore disk usage"
+        echo "  vo status                    # Monitor system health"
+        echo "  vo touchid                   # Configure Touch ID for sudo"
+        echo "  vo update                    # Update to latest version"
+        echo "  vo --help                    # Show all commands"
     else
-        echo "  $INSTALL_DIR/mo                           # Interactive menu"
-        echo "  $INSTALL_DIR/mo clean                     # Deep cleanup"
-        echo "  $INSTALL_DIR/mo uninstall                 # Remove apps + leftovers"
-        echo "  $INSTALL_DIR/mo optimize                  # Check and maintain system"
-        echo "  $INSTALL_DIR/mo analyze                   # Explore disk usage"
-        echo "  $INSTALL_DIR/mo status                    # Monitor system health"
-        echo "  $INSTALL_DIR/mo touchid                   # Configure Touch ID for sudo"
-        echo "  $INSTALL_DIR/mo update                    # Update to latest version"
-        echo "  $INSTALL_DIR/mo --help                    # Show all commands"
+        echo "  $INSTALL_DIR/vo                           # Interactive menu"
+        echo "  $INSTALL_DIR/vo clean                     # Deep cleanup"
+        echo "  $INSTALL_DIR/vo uninstall                 # Remove apps + leftovers"
+        echo "  $INSTALL_DIR/vo optimize                  # Check and maintain system"
+        echo "  $INSTALL_DIR/vo analyze                   # Explore disk usage"
+        echo "  $INSTALL_DIR/vo status                    # Monitor system health"
+        echo "  $INSTALL_DIR/vo touchid                   # Configure Touch ID for sudo"
+        echo "  $INSTALL_DIR/vo update                    # Update to latest version"
+        echo "  $INSTALL_DIR/vo --help                    # Show all commands"
     fi
     echo ""
 }
 
-# Whether Homebrew owns a mole install, decided from the Cellar on disk and
+# Whether Homebrew owns a void install, decided from the Cellar on disk and
 # never by running `brew`: the brew entry point resets the user's sudo
 # timestamp as a security measure, and invoking it after the update flow's
 # pre-authentication is exactly what killed the handed-over ticket within
 # five seconds and forced a second password prompt on every update, with
 # the ticket dying between installer start and the first privileged step.
-homebrew_owns_mole() {
+homebrew_owns_void() {
     local -a brew_prefixes=("${HOMEBREW_PREFIX:-}" /opt/homebrew /usr/local)
-    # A custom prefix need not export HOMEBREW_PREFIX, and `brew list mole`
+    # A custom prefix need not export HOMEBREW_PREFIX, and `brew list void`
     # used to find those installs. Derive the prefix from brew's own location
     # instead: reading the path is not running the binary.
     local brew_bin=""
@@ -1808,31 +1808,31 @@ homebrew_owns_mole() {
     fi
     local brew_prefix
     for brew_prefix in "${brew_prefixes[@]}"; do
-        [[ -n "$brew_prefix" && -d "$brew_prefix/Cellar/mole" ]] && return 0
+        [[ -n "$brew_prefix" && -d "$brew_prefix/Cellar/void" ]] && return 0
     done
     return 1
 }
 
-# Whether INSTALL_DIR holds the genuine Mole launcher this run would write:
+# Whether INSTALL_DIR holds the genuine Void launcher this run would write:
 # install_files pins its `SCRIPT_DIR=` line to CONFIG_DIR, serialized as below,
-# and `mo update` passes the running copy's directory and config as --prefix
-# and --config. Require Mole's launcher markers alongside the exact pin so an
-# unrelated `mole` script with a matching `SCRIPT_DIR=` line is refused, reject
+# and `vo update` passes the running copy's directory and config as --prefix
+# and --config. Require Void's launcher markers alongside the exact pin so an
+# unrelated `void` script with a matching `SCRIPT_DIR=` line is refused, reject
 # any target or config whose physical path sits inside a Homebrew keg, and leave
 # symlinked launchers alone because install_files would replace the link itself.
 # The file is read byte-wise under LC_ALL=C, never run.
 install_dir_holds_this_launcher() {
-    local launcher="$INSTALL_DIR/mole" install_dir_phys config_dir_abs config_dir_phys config_word
+    local launcher="$INSTALL_DIR/void" install_dir_phys config_dir_abs config_dir_phys config_word
     [[ -f "$launcher" && ! -L "$launcher" ]] || return 1
     install_dir_phys=$(cd -P "$INSTALL_DIR" 2> /dev/null && pwd) || return 1
     config_dir_abs=$(cd "$CONFIG_DIR" 2> /dev/null && pwd) || return 1
     config_dir_phys=$(cd -P "$CONFIG_DIR" 2> /dev/null && pwd) || return 1
 
     case "$install_dir_phys" in
-        */Cellar/mole | */Cellar/mole/*) return 1 ;;
+        */Cellar/void | */Cellar/void/*) return 1 ;;
     esac
     case "$config_dir_phys" in
-        */Cellar/mole | */Cellar/mole/*) return 1 ;;
+        */Cellar/void | */Cellar/void/*) return 1 ;;
     esac
 
     local -a brew_prefixes=("${HOMEBREW_PREFIX:-}" /opt/homebrew /usr/local)
@@ -1843,8 +1843,8 @@ install_dir_holds_this_launcher() {
     fi
     local brew_prefix keg_phys
     for brew_prefix in "${brew_prefixes[@]}"; do
-        [[ -n "$brew_prefix" && -d "$brew_prefix/Cellar/mole" ]] || continue
-        keg_phys=$(cd -P "$brew_prefix/Cellar/mole" 2> /dev/null && pwd) || continue
+        [[ -n "$brew_prefix" && -d "$brew_prefix/Cellar/void" ]] || continue
+        keg_phys=$(cd -P "$brew_prefix/Cellar/void" 2> /dev/null && pwd) || continue
         if [[ "$install_dir_phys" == "$keg_phys" || "$install_dir_phys" == "$keg_phys"/* ||
             "$config_dir_phys" == "$keg_phys" || "$config_dir_phys" == "$keg_phys"/* ]]; then
             return 1
@@ -1863,13 +1863,13 @@ install_dir_holds_this_launcher() {
         *'"'* | *\\* | *'$'* | *'`'*) ;;
         *) expected_quoted="SCRIPT_DIR=\"$config_dir_abs\"" ;;
     esac
-    MOLE_EXPECTED_SCRIPT_DIR="SCRIPT_DIR=$config_word" \
-        MOLE_EXPECTED_SCRIPT_DIR_QUOTED="$expected_quoted" \
+    VOID_EXPECTED_SCRIPT_DIR="SCRIPT_DIR=$config_word" \
+        VOID_EXPECTED_SCRIPT_DIR_QUOTED="$expected_quoted" \
         LC_ALL=C /usr/bin/awk '
         NR == 1 { bash = ($0 == "#!/bin/bash") }
-        $0 == "# Mole - Main CLI entrypoint." || $0 == "# Mole - Main Entry Point" { main = 1 }
-        $0 == ENVIRON["MOLE_EXPECTED_SCRIPT_DIR"] ||
-            (ENVIRON["MOLE_EXPECTED_SCRIPT_DIR_QUOTED"] != "" && $0 == ENVIRON["MOLE_EXPECTED_SCRIPT_DIR_QUOTED"]) { pinned = 1 }
+        $0 == "# Void - Main CLI entrypoint." || $0 == "# Void - Main Entry Point" { main = 1 }
+        $0 == ENVIRON["VOID_EXPECTED_SCRIPT_DIR"] ||
+            (ENVIRON["VOID_EXPECTED_SCRIPT_DIR_QUOTED"] != "" && $0 == ENVIRON["VOID_EXPECTED_SCRIPT_DIR_QUOTED"]) { pinned = 1 }
         /^VERSION=/ { version = 1 }
         $0 == "source \"$SCRIPT_DIR/lib/core/common.sh\"" || $0 == "source \"$SCRIPT_DIR/lib/common.sh\"" { library = 1 }
         NR >= 256 { exit }
@@ -1905,17 +1905,17 @@ perform_install() {
     if [[ "$install_channel" == "nightly" ]]; then
         commit_hash=$(get_source_commit_hash || true)
     fi
-    if ! write_install_channel_metadata "$install_channel" "$commit_hash" "${MOLE_INSTALL_RECEIPT:-}"; then
+    if ! write_install_channel_metadata "$install_channel" "$commit_hash" "${VOID_INSTALL_RECEIPT:-}"; then
         log_warning "Could not write install channel metadata"
     fi
 
     # Edge installs get a suffix to make the version explicit.
-    if [[ "${MOLE_EDGE_INSTALL:-}" == "true" ]]; then
+    if [[ "${VOID_EDGE_INSTALL:-}" == "true" ]]; then
         installed_version="${installed_version}-edge"
         echo ""
-        local branch_name="${MOLE_VERSION:-main}"
+        local branch_name="${VOID_VERSION:-main}"
         log_warning "Edge version installed on ${branch_name} branch"
-        log_info "This is a testing version; use 'mo update' to switch to stable"
+        log_info "This is a testing version; use 'vo update' to switch to stable"
     fi
 
     print_usage_summary "installed" "$installed_version"
@@ -1926,7 +1926,7 @@ perform_update() {
 
     # A keg beside the manual copy being updated is not this run's install:
     # update the manual copy and leave brew out of it.
-    if homebrew_owns_mole && ! install_dir_holds_this_launcher; then
+    if homebrew_owns_void && ! install_dir_holds_this_launcher; then
         if [[ "$EUID" -eq 0 ]]; then
             log_error "Run the Homebrew update without sudo."
             return 1
@@ -1939,10 +1939,10 @@ perform_update() {
             source "$SOURCE_DIR/lib/core/common.sh"
             update_via_homebrew "$current_version"
         else
-            log_error "Cannot update Homebrew-managed Mole without full installation"
+            log_error "Cannot update Homebrew-managed Void without full installation"
             echo ""
             echo "Please update via Homebrew:"
-            echo -e "  ${GREEN}brew upgrade mole${NC}"
+            echo -e "  ${GREEN}brew upgrade void${NC}"
             exit 1
         fi
         exit 0
@@ -1952,7 +1952,7 @@ perform_update() {
     installed_version="$(get_installed_version || true)"
 
     if [[ -z "$installed_version" ]]; then
-        log_warning "Mole is not currently installed in $INSTALL_DIR. Running fresh installation."
+        log_warning "Void is not currently installed in $INSTALL_DIR. Running fresh installation."
         perform_install
         return
     fi
@@ -1962,7 +1962,7 @@ perform_update() {
     target_version="$(get_source_version || true)"
 
     if [[ -z "$target_version" ]]; then
-        log_error "Unable to determine the latest Mole version."
+        log_error "Unable to determine the latest Void version."
         exit 1
     fi
 
@@ -2008,7 +2008,7 @@ perform_update() {
     if [[ "$install_channel" == "nightly" ]]; then
         commit_hash=$(get_source_commit_hash || true)
     fi
-    if ! write_install_channel_metadata "$install_channel" "$commit_hash" "${MOLE_INSTALL_RECEIPT:-}"; then
+    if ! write_install_channel_metadata "$install_channel" "$commit_hash" "${VOID_INSTALL_RECEIPT:-}"; then
         log_warning "Could not write install channel metadata"
     fi
 

@@ -77,7 +77,7 @@ var overviewDuIgnoreNames = map[string]bool{
 	"Mobile Documents": true,
 	// File Provider domains (Dropbox, Google Drive, OneDrive, Proton Drive)
 	// hold cloud-only folders too, and walking them asks the provider to
-	// materialize each listing. Mole Mac turns materialization off for the
+	// materialize each listing. Void Mac turns materialization off for the
 	// same walk (17143ac4c); the overview skips them like Mobile Documents.
 	"CloudStorage": true,
 }

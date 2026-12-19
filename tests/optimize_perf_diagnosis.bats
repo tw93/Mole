@@ -6,7 +6,7 @@ load helpers/common
 # All three are read-only and must stay silent on a healthy machine.
 
 setup_file() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
 }
 
 # ---------- memory pressure ----------
@@ -17,7 +17,7 @@ _mem_line() {
     run /bin/bash -c '
         source "$1/lib/core/common.sh"
         source "$1/lib/optimize/diagnostics.sh"
-        MOLE_OPTIMIZE_PRESSURE_LEVEL="$2" MOLE_OPTIMIZE_MEM_FREE_SAMPLE="$3" MOLE_OPTIMIZE_RSS_SAMPLE="$4" \
+        VOID_OPTIMIZE_PRESSURE_LEVEL="$2" VOID_OPTIMIZE_MEM_FREE_SAMPLE="$3" VOID_OPTIMIZE_RSS_SAMPLE="$4" \
             COLUMNS="${5:-120}" opt_diag_memory_pressure | sed "s/\x1b\[[0-9;]*m//g"
     ' _ "$PROJECT_ROOT" "$@"
 }
@@ -63,7 +63,7 @@ _mem_line() {
         source '$PROJECT_ROOT/lib/optimize/diagnostics.sh'
         ps() { printf '%s\n' '   RSS COMMAND' '8600000 /System/Library/Frameworks/Virtualization.framework/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine'; }
         docker() { :; }
-        mole_docker_endpoint_is_local() { return 0; }
+        void_docker_endpoint_is_local() { return 0; }
         run_with_timeout() { shift; printf ''; }
         opt_diag_idle_vm
     "
@@ -79,7 +79,7 @@ _mem_line() {
         source '$PROJECT_ROOT/lib/optimize/diagnostics.sh'
         ps() { printf '%s\n' '   RSS COMMAND' '8600000 Virtualization.framework/x/com.apple.Virtualization.VirtualMachine'; }
         docker() { :; }
-        mole_docker_endpoint_is_local() { return 0; }
+        void_docker_endpoint_is_local() { return 0; }
         run_with_timeout() { shift; printf '%s\n' abc123 def456; }
         opt_diag_idle_vm
     "
@@ -94,7 +94,7 @@ _mem_line() {
         source '$PROJECT_ROOT/lib/optimize/diagnostics.sh'
         ps() { printf '%s\n' '   RSS COMMAND' '8600000 Virtualization.framework/x/com.apple.Virtualization.VirtualMachine'; }
         docker() { :; }
-        mole_docker_endpoint_is_local() { return 0; }
+        void_docker_endpoint_is_local() { return 0; }
         run_with_timeout() { return 124; }
         opt_diag_idle_vm
     "
@@ -111,7 +111,7 @@ _mem_line() {
         source '$PROJECT_ROOT/lib/optimize/diagnostics.sh'
         ps() { printf '%s\n' '   RSS COMMAND' '8600000 Virtualization.framework/x/com.apple.Virtualization.VirtualMachine'; }
         docker() { :; }
-        mole_docker_endpoint_is_local() { return 0; }
+        void_docker_endpoint_is_local() { return 0; }
         run_with_timeout() { printf '%s\n' partial-id; return 1; }
         opt_diag_idle_vm
     "
@@ -213,15 +213,15 @@ _mem_line() {
     # skip comment lines, and prove the matcher fires on a known positive.
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
-names='MOLE_SKIP_TRASH_CLEANUP|MOLE_SUPPORT_CACHE_AGE_DAYS|MOLE_CLAUDE_VM_ORPHAN_AGE_DAYS|MOLE_MENU_SORT_DEFAULT'
-names+='|MOLE_OPTIMIZE_(SWAP_PCT|FREE_PCT|IDLE_VM_GB|RUNAWAY_PCT|RUNAWAY_MIN_HOURS|DIAG_CPU_THRESHOLD|DIAG_SAMPLE_DELAY)'
+names='VOID_SKIP_TRASH_CLEANUP|VOID_SUPPORT_CACHE_AGE_DAYS|VOID_CLAUDE_VM_ORPHAN_AGE_DAYS|VOID_MENU_SORT_DEFAULT'
+names+='|VOID_OPTIMIZE_(SWAP_PCT|FREE_PCT|IDLE_VM_GB|RUNAWAY_PCT|RUNAWAY_MIN_HOURS|DIAG_CPU_THRESHOLD|DIAG_SAMPLE_DELAY)'
 # Weekly audit 2026-10-22: seven more overrides nothing documented or tested.
-names+='|MOLE_APP_SUPPORT_ITEM_SIZE_TIMEOUT_SEC|MOLE_EXTERNAL_VOLUME_SCAN_TIMEOUT|MOLE_LARGE_CANDIDATE_SIZE_TIMEOUT'
-names+='|MOLE_HOMEBREW_UPDATE_TIMEOUT|MOLE_HOMEBREW_UPGRADE_TIMEOUT|MOLE_PKG_RECEIPT_CACHE_TTL|MOLE_OPERATIONS_LOG'
+names+='|VOID_APP_SUPPORT_ITEM_SIZE_TIMEOUT_SEC|VOID_EXTERNAL_VOLUME_SCAN_TIMEOUT|VOID_LARGE_CANDIDATE_SIZE_TIMEOUT'
+names+='|VOID_HOMEBREW_UPDATE_TIMEOUT|VOID_HOMEBREW_UPGRADE_TIMEOUT|VOID_PKG_RECEIPT_CACHE_TTL|VOID_OPERATIONS_LOG'
 pattern="[$][{]?($names)([^A-Za-z0-9_]|$)"
-probe='    local x="${MOLE_SUPPORT_CACHE_AGE_DAYS:-30}"'
+probe='    local x="${VOID_SUPPORT_CACHE_AGE_DAYS:-30}"'
 printf '%s\n' "$probe" | grep -qE "$pattern" || { echo "matcher missed a known positive"; exit 1; }
-matched=$(grep -rnE "$pattern" "$PROJECT_ROOT/lib" "$PROJECT_ROOT/bin" "$PROJECT_ROOT/mole" |
+matched=$(grep -rnE "$pattern" "$PROJECT_ROOT/lib" "$PROJECT_ROOT/bin" "$PROJECT_ROOT/void" |
     grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)
 if [[ -n "$matched" ]]; then
     echo "a removed tuning variable is read again: $matched"

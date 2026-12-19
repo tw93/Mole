@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home postman-cache
+    void_test_setup_home postman-cache
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -35,13 +35,13 @@ setup() {
 }
 
 @test "Postman cleanup removes only two cache leaves in each partition in one row through the real sink" {
-    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
-MOLE_CURRENT_COMMAND=clean
+VOID_DRY_RUN=0
+VOID_CURRENT_COMMAND=clean
 root="$HOME/Library/Application Support/Postman"
 clean_dev_api_tools
 for partition in alpha beta; do
@@ -58,19 +58,19 @@ for kept in "$root/collections/Cache/keep" "$root/Cache/keep" "$root/history/kee
     [[ -f "$kept" ]] || exit 1
 done
 [[ "$files_cleaned" == 8 ]] || exit 1
-grep -q 'REMOVED.*Partitions/' "$HOME/Library/Logs/mole/operations.log" || exit 1
+grep -q 'REMOVED.*Partitions/' "$HOME/Library/Logs/void/operations.log" || exit 1
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [ "$(printf '%s\n' "$output" | grep -c 'Postman partition')" -eq 1 ] || { echo "$output"; return 1; }
 }
 
 @test "Postman preview leaves every cache unchanged" {
-    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=true
-MOLE_DRY_RUN=1
+VOID_DRY_RUN=1
 clean_postman_partition_caches
 for partition in alpha beta; do
     for leaf in Cache 'Code Cache'; do
@@ -85,12 +85,12 @@ EOF
 
 @test "Postman cleanup keeps caches when its owner is busy or unknown" {
     for process_rc in 0 2; do
-        run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" PROCESS_RC="$process_rc" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+        run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" PROCESS_RC="$process_rc" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return "$PROCESS_RC"; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_postman_partition_caches
 [[ -f "$HOME/Library/Application Support/Postman/Partitions/alpha/Cache/data" && "$files_cleaned" == 0 ]] || exit 1
 EOF
@@ -99,7 +99,7 @@ EOF
 }
 
 @test "Postman cleanup is dispatched by the API tool cleaner" {
-    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 safe_clean() { :; }
@@ -111,7 +111,7 @@ EOF
 }
 
 @test "Postman process probe covers main and helper processes without unrelated matches" {
-    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() {
@@ -141,7 +141,7 @@ EOF
 
 @test "Postman cleanup honors app partition leaf and child whitelist entries" {
     for scope in app partition leaf child; do
-        run env HOME="$POSTMAN_TEST_HOME/$scope" PROJECT_ROOT="$PROJECT_ROOT" SCOPE="$scope" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+        run env HOME="$POSTMAN_TEST_HOME/$scope" PROJECT_ROOT="$PROJECT_ROOT" SCOPE="$scope" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 app="$HOME/Library/Application Support/Postman"
 root="$app/Partitions/alpha/Cache"
@@ -157,7 +157,7 @@ case "$SCOPE" in
     child) WHITELIST_PATTERNS=("$root/keep") ;;
 esac
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_postman_partition_caches
 [[ -f "$root/keep/data" ]] || exit 1
 if [[ "$SCOPE" == child ]]; then [[ ! -e "$root/remove" ]] || exit 1; else [[ -f "$root/remove/data" && "$files_cleaned" == 0 ]] || exit 1; fi
@@ -168,7 +168,7 @@ EOF
 
 @test "Postman cleanup refuses links at every path component and keeps linked entries" {
     for component in library support app partitions partition cache child; do
-        run env HOME="$POSTMAN_TEST_HOME/$component" PROJECT_ROOT="$PROJECT_ROOT" COMPONENT="$component" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+        run env HOME="$POSTMAN_TEST_HOME/$component" PROJECT_ROOT="$PROJECT_ROOT" COMPONENT="$component" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 app="$HOME/Library/Application Support/Postman"
 root="$app/Partitions/alpha/Cache"
@@ -188,7 +188,7 @@ if [[ -n "$link" ]]; then mv "$link" "$HOME/original"; ln -s "$HOME/original" "$
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_postman_partition_caches
 [[ "$(cat "$HOME/elsewhere/keep")" == personal ]] || exit 1
 if [[ "$COMPONENT" == child ]]; then
@@ -204,7 +204,7 @@ EOF
 @test "Postman cleanup retains directory replacements during probes sizing and final removal" {
     # Source bin/clean.sh once and run each (seam, component) tuple in its own
     # subshell and HOME instead of sourcing bin/clean.sh 12 times.
-    run env POSTMAN_TEST_HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env POSTMAN_TEST_HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 for seam in probe sizing final; do
@@ -232,9 +232,9 @@ for seam in probe sizing final; do
             }
             pgrep() { if [[ "$SEAM" == probe ]]; then postman_test_swap; fi; return 1; }
             if [[ "$SEAM" == sizing ]]; then get_cleanup_path_size_kb() { postman_test_swap; echo 1; }; fi
-            if [[ "$SEAM" == final ]]; then _MOLE_SAFE_REMOVE_FINAL_GUARD=postman_test_swap; fi
+            if [[ "$SEAM" == final ]]; then _VOID_SAFE_REMOVE_FINAL_GUARD=postman_test_swap; fi
             DRY_RUN=false
-            MOLE_DRY_RUN=0
+            VOID_DRY_RUN=0
             clean_postman_partition_caches
             [[ -f "$HOME/swapped" && "$(cat "$root/data")" == replacement && "$files_cleaned" == 0 ]] || {
                 printf 'FAIL %s/%s\n' "$SEAM" "$COMPONENT" >&2
@@ -249,7 +249,7 @@ EOF
 
 @test "Postman cleanup notices an owner starting after sizing in preview and real mode" {
     for dry_run in true false; do
-        run env HOME="$POSTMAN_TEST_HOME/$dry_run" PROJECT_ROOT="$PROJECT_ROOT" TEST_DRY_RUN="$dry_run" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+        run env HOME="$POSTMAN_TEST_HOME/$dry_run" PROJECT_ROOT="$PROJECT_ROOT" TEST_DRY_RUN="$dry_run" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 root="$HOME/Library/Application Support/Postman/Partitions/alpha/Cache"
 mkdir -p "$root"
@@ -258,7 +258,7 @@ source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { [[ -f "$HOME/started" ]]; }
 get_cleanup_path_size_kb() { touch "$HOME/started"; echo 1; }
 DRY_RUN="$TEST_DRY_RUN"
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_postman_partition_caches
 [[ -f "$HOME/started" && -f "$root/data" && "$files_cleaned" == 0 ]] || exit 1
 EOF
@@ -267,14 +267,14 @@ EOF
 }
 
 @test "Postman cleanup repeats the owner check after an outer final guard" {
-    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { [[ -f "$HOME/started" ]]; }
 postman_test_final_guard() { touch "$HOME/started"; return 0; }
-_MOLE_SAFE_REMOVE_FINAL_GUARD=postman_test_final_guard
+_VOID_SAFE_REMOVE_FINAL_GUARD=postman_test_final_guard
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_postman_partition_caches
 [[ -f "$HOME/started" && -f "$HOME/Library/Application Support/Postman/Partitions/alpha/Cache/data" && "$files_cleaned" == 0 ]] || exit 1
 EOF
@@ -283,13 +283,13 @@ EOF
 
 @test "Postman cleanup refuses foreign ownership and unknown identity" {
     for failure in owner identity; do
-        run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" FAILURE="$failure" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+        run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" FAILURE="$failure" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
-if [[ "$FAILURE" == owner ]]; then get_invoking_uid() { echo 999999; }; else _mole_snapshot_path_identity() { return 1; }; fi
+if [[ "$FAILURE" == owner ]]; then get_invoking_uid() { echo 999999; }; else _void_snapshot_path_identity() { return 1; }; fi
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_postman_partition_caches
 [[ -f "$HOME/Library/Application Support/Postman/Partitions/alpha/Cache/data" && "$files_cleaned" == 0 ]] || exit 1
 EOF
@@ -298,7 +298,7 @@ EOF
 }
 
 @test "Postman cleanup counts only successful removals" {
-    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
@@ -306,7 +306,7 @@ root="$HOME/Library/Application Support/Postman/Partitions/alpha/Cache"
 eval "$(declare -f safe_remove | sed '1s/safe_remove/postman_test_safe_remove/')"
 safe_remove() { [[ "$1" != "$root/data" ]] || return 1; postman_test_safe_remove "$@"; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_postman_partition_caches
 [[ -f "$root/data" && ! -e "$root/.hidden" && "$files_cleaned" == 7 ]] || exit 1
 EOF
@@ -314,7 +314,7 @@ EOF
 }
 
 @test "Postman cleanup skips absent and empty partitions without an owner probe" {
-    run env HOME="$POSTMAN_TEST_HOME/empty" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$POSTMAN_TEST_HOME/empty" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -328,13 +328,13 @@ EOF
 }
 
 @test "Postman cleanup propagates a sink cancellation before later caches" {
-    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$POSTMAN_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 safe_remove() { touch "$HOME/sink-reached"; return 130; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 rc=0
 clean_postman_partition_caches || rc=$?
 [[ -f "$HOME/sink-reached" && "$rc" == 130 && -f "$HOME/Library/Application Support/Postman/Partitions/beta/Cache/data" && "$files_cleaned" == 0 ]] || exit 1
@@ -344,7 +344,7 @@ EOF
 
 @test "Postman cleanup retains a cache entry replaced after sizing or at the final sink" {
     for seam in sizing final; do
-        run env HOME="$POSTMAN_TEST_HOME/$seam" PROJECT_ROOT="$PROJECT_ROOT" SEAM="$seam" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+        run env HOME="$POSTMAN_TEST_HOME/$seam" PROJECT_ROOT="$PROJECT_ROOT" SEAM="$seam" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 root="$HOME/Library/Application Support/Postman/Partitions/alpha/Cache"
 mkdir -p "$root"
@@ -360,10 +360,10 @@ postman_test_replace_entry() {
 if [[ "$SEAM" == sizing ]]; then
     get_cleanup_path_size_kb() { postman_test_replace_entry; echo 1; }
 else
-    _MOLE_SAFE_REMOVE_FINAL_GUARD=postman_test_replace_entry
+    _VOID_SAFE_REMOVE_FINAL_GUARD=postman_test_replace_entry
 fi
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_postman_partition_caches
 [[ -f "$HOME/swapped" && "$(cat "$root/data")" == replacement && "$files_cleaned" == 0 ]] || exit 1
 EOF

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Ctrl-C in a terminal stops a Homebrew `mo update` at once (#2121).
+"""Ctrl-C in a terminal stops a Homebrew `vo update` at once (#2121).
 
 gtimeout and /usr/bin/timeout run brew in a process group of their own, so a
-terminal Ctrl-C reached neither and Mole waited out the 120 s budget. In a
+terminal Ctrl-C reached neither and Void waited out the 120 s budget. In a
 terminal the fix hands brew the terminal: brew gets the SIGINT and the shell
 sees only its 130, so this drives a real pty rather than a signal to a group.
 """
@@ -35,13 +35,13 @@ exit($? >> 8);
 
 script = r'''
 source "$TEST_ROOT/lib/core/common.sh"
-MO_TIMEOUT_BIN="$FAKEBIN/fake-timeout"
+VO_TIMEOUT_BIN="$FAKEBIN/fake-timeout"
 rc=0
 update_via_homebrew "1.0.0" || rc=$?
 printf 'RESULT:%s\n' "$rc"
 '''
 
-with tempfile.TemporaryDirectory(prefix='mole-update-ctrlc-') as tmp:
+with tempfile.TemporaryDirectory(prefix='void-update-ctrlc-') as tmp:
     home = Path(tmp, 'home')
     fakebin = Path(tmp, 'bin')
     home.mkdir()

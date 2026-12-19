@@ -3,12 +3,12 @@
 load helpers/common
 
 setup_file() {
-    export MOLE_PURGE_YES=1
-    mole_test_setup_home purge-config
+    export VOID_PURGE_YES=1
+    void_test_setup_home purge-config
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -18,7 +18,7 @@ setup() {
         return 1
     fi
     rm -rf "$HOME/.config"
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
 }
 
 @test "load_purge_config loads default paths when config file is missing" {
@@ -32,7 +32,7 @@ setup() {
 }
 
 @test "load_purge_config loads custom paths from config file" {
-    local config_file="$HOME/.config/mole/purge_paths"
+    local config_file="$HOME/.config/void/purge_paths"
     
     cat > "$config_file" << EOF
 $HOME/custom/projects
@@ -49,7 +49,7 @@ EOF
 }
 
 @test "load_purge_config can exclude default cloud storage roots" {
-    local config_file="$HOME/.config/mole/purge_paths"
+    local config_file="$HOME/.config/void/purge_paths"
 
     cat > "$config_file" << EOF
 $HOME/custom/projects
@@ -64,13 +64,13 @@ EOF
 }
 
 @test "purge paths preserves a single custom path without a final newline" {
-    local config_file="$HOME/.config/mole/purge_paths"
+    local config_file="$HOME/.config/void/purge_paths"
     local expected_file="$BATS_TEST_TMPDIR/expected-purge-paths"
     mkdir -p "$HOME/Projects" "$HOME/custom projects"
     printf '%s' "$HOME/custom projects" > "$config_file"
     cp "$config_file" "$expected_file"
 
-    run env HOME="$HOME" EDITOR=/usr/bin/true MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" purge --paths
+    run env HOME="$HOME" EDITOR=/usr/bin/true VOID_TEST_NO_AUTH=1 "$PROJECT_ROOT/void" purge --paths
 
     [ "$status" -eq 0 ] || return 1
     [[ "$output" == *"Using custom config with 1 paths"* ]] || return 1
@@ -78,7 +78,7 @@ EOF
 }
 
 @test "load_purge_config includes the final custom path without a newline" {
-    local config_file="$HOME/.config/mole/purge_paths"
+    local config_file="$HOME/.config/void/purge_paths"
     printf '%s\n%s' "$HOME/first" "$HOME/second project" > "$config_file"
 
     run env HOME="$HOME" /bin/bash -c "source '$PROJECT_ROOT/lib/clean/project.sh'; printf '%s\\n' \"\${PURGE_SEARCH_PATHS[@]}\""
@@ -91,9 +91,9 @@ EOF
     local option
     for option in --paths --dry-run; do
         local fixture_home="$BATS_TEST_TMPDIR/home-$option"
-        local config_file="$fixture_home/.config/mole/purge_paths"
+        local config_file="$fixture_home/.config/void/purge_paths"
         local expected_file="$BATS_TEST_TMPDIR/expected-$option"
-        mkdir -p "$fixture_home/.config/mole" "$fixture_home/custom projects" "$fixture_home/Projects/demo"
+        mkdir -p "$fixture_home/.config/void" "$fixture_home/custom projects" "$fixture_home/Projects/demo"
         touch "$fixture_home/Projects/demo/package.json"
         printf '%s\n' "$fixture_home/custom projects" > "$config_file"
         cp "$config_file" "$expected_file"
@@ -103,7 +103,7 @@ EOF
             skip "requires a user that cannot read mode-000 files"
         fi
 
-        run env HOME="$fixture_home" EDITOR=/usr/bin/true MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" purge "$option"
+        run env HOME="$fixture_home" EDITOR=/usr/bin/true VOID_TEST_NO_AUTH=1 "$PROJECT_ROOT/void" purge "$option"
 
         chmod 600 "$config_file"
         cmp "$expected_file" "$config_file" || return 1
@@ -117,9 +117,9 @@ EOF
 
 @test "purge paths preserves custom paths when the editor makes the configuration unreadable" {
     local fixture_home="$BATS_TEST_TMPDIR/editor-home"
-    local config_file="$fixture_home/.config/mole/purge_paths"
+    local config_file="$fixture_home/.config/void/purge_paths"
     local expected_file="$BATS_TEST_TMPDIR/expected-editor-paths"
-    mkdir -p "$fixture_home/.config/mole" "$fixture_home/custom projects" "$fixture_home/Projects/demo"
+    mkdir -p "$fixture_home/.config/void" "$fixture_home/custom projects" "$fixture_home/Projects/demo"
     touch "$fixture_home/Projects/demo/package.json"
     printf '%s\n' "$fixture_home/custom projects" > "$config_file"
     cp "$config_file" "$expected_file"
@@ -130,7 +130,7 @@ EOF
     fi
     chmod 600 "$config_file"
 
-    run env HOME="$fixture_home" EDITOR="/bin/chmod 000" MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" purge --paths
+    run env HOME="$fixture_home" EDITOR="/bin/chmod 000" VOID_TEST_NO_AUTH=1 "$PROJECT_ROOT/void" purge --paths
 
     chmod 600 "$config_file"
     cmp "$expected_file" "$config_file" || return 1
@@ -145,8 +145,8 @@ EOF
     local kind
     for kind in broken-link link-loop directory unsearchable-parent; do
         local fixture_home="$BATS_TEST_TMPDIR/home-$kind"
-        local config_file="$fixture_home/.config/mole/purge_paths"
-        mkdir -p "$fixture_home/.config/mole" "$fixture_home/Projects/demo"
+        local config_file="$fixture_home/.config/void/purge_paths"
+        mkdir -p "$fixture_home/.config/void" "$fixture_home/Projects/demo"
         touch "$fixture_home/Projects/demo/package.json"
         case "$kind" in
             broken-link) ln -s "$fixture_home/unmounted/purge_paths" "$config_file" ;;
@@ -154,17 +154,17 @@ EOF
             directory) mkdir "$config_file" ;;
             unsearchable-parent)
                 printf '%s\n' "$fixture_home/custom" > "$config_file"
-                chmod 000 "$fixture_home/.config/mole"
-                if [[ -x "$fixture_home/.config/mole" ]]; then
-                    chmod 700 "$fixture_home/.config/mole"
+                chmod 000 "$fixture_home/.config/void"
+                if [[ -x "$fixture_home/.config/void" ]]; then
+                    chmod 700 "$fixture_home/.config/void"
                     skip "requires a user that cannot search mode-000 directories"
                 fi
                 ;;
         esac
 
-        run env HOME="$fixture_home" MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" purge --dry-run
+        run env HOME="$fixture_home" VOID_TEST_NO_AUTH=1 "$PROJECT_ROOT/void" purge --dry-run
 
-        [[ "$kind" != "unsearchable-parent" ]] || chmod 700 "$fixture_home/.config/mole"
+        [[ "$kind" != "unsearchable-parent" ]] || chmod 700 "$fixture_home/.config/void"
         [ "$status" -ne 0 ] || return 1
         case "$kind" in
             broken-link | directory)
@@ -197,9 +197,9 @@ EOF
     run env HOME="$HOME" /bin/bash --noprofile --norc -c "
         source '$PROJECT_ROOT/lib/clean/project.sh'
         printf '%s\\n' '$HOME/custom' > \"\$PURGE_CONFIG_FILE\"
-        mole_purge_read_paths_config() { return 130; }
+        void_purge_read_paths_config() { return 130; }
         load_purge_config && echo 'signal=0' || echo \"signal=\$?\"
-        mole_purge_read_paths_config() { return 1; }
+        void_purge_read_paths_config() { return 1; }
         load_purge_config && echo 'failure=0' || echo \"failure=\$?\"
         cat \"\$PURGE_CONFIG_FILE\"
     "
@@ -211,9 +211,9 @@ EOF
     [[ "$output" == *"$HOME/custom"* ]] || return 1
 }
 
-@test "mo clean readers of an unreadable purge config print no shell error" {
-    local config_file="$HOME/.config/mole/purge_paths"
-    mkdir -p "$HOME/.config/mole"
+@test "vo clean readers of an unreadable purge config print no shell error" {
+    local config_file="$HOME/.config/void/purge_paths"
+    mkdir -p "$HOME/.config/void"
     printf '%s\n' "$HOME/custom" > "$config_file"
     chmod 000 "$config_file"
     if [[ -r "$config_file" ]]; then
@@ -221,7 +221,7 @@ EOF
         skip "requires a user that cannot read mode-000 files"
     fi
 
-    run env HOME="$HOME" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
+    run env HOME="$HOME" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
         source '$PROJECT_ROOT/bin/clean.sh'
         discover_project_cache_roots > /dev/null
         probe_project_artifact_hints > /dev/null
@@ -236,7 +236,7 @@ EOF
 }
 
 @test "load_purge_config expands tilde in paths" {
-    local config_file="$HOME/.config/mole/purge_paths"
+    local config_file="$HOME/.config/void/purge_paths"
     
     cat > "$config_file" << EOF
 ~/tilde/expanded
@@ -253,7 +253,7 @@ EOF
 }
 
 @test "load_purge_config ignores comments and empty lines" {
-    local config_file="$HOME/.config/mole/purge_paths"
+    local config_file="$HOME/.config/void/purge_paths"
     
     cat > "$config_file" << EOF
 $HOME/valid/path
@@ -276,7 +276,7 @@ EOF
 }
 
 @test "load_purge_config falls back to defaults if config file is empty" {
-    local config_file="$HOME/.config/mole/purge_paths"
+    local config_file="$HOME/.config/void/purge_paths"
     touch "$config_file"
 
     run env HOME="$HOME" /bin/bash -c "source '$PROJECT_ROOT/lib/clean/project.sh'; echo \"\${PURGE_SEARCH_PATHS[*]}\""
@@ -287,7 +287,7 @@ EOF
 }
 
 @test "load_purge_config falls back to defaults if config file has only comments" {
-    local config_file="$HOME/.config/mole/purge_paths"
+    local config_file="$HOME/.config/void/purge_paths"
     echo "# Just a comment" > "$config_file"
 
     run env HOME="$HOME" /bin/bash -c "source '$PROJECT_ROOT/lib/clean/project.sh'; echo \"\${PURGE_SEARCH_PATHS[*]}\""
@@ -298,7 +298,7 @@ EOF
 }
 
 @test "a config with no active paths uses defaults without discovering or rewriting (#1953)" {
-    local config_file="$HOME/.config/mole/purge_paths" content
+    local config_file="$HOME/.config/void/purge_paths" content
     mkdir -p "$HOME/demo-1953"
     touch "$HOME/demo-1953/package.json"
 
@@ -316,10 +316,10 @@ EOF
 }
 
 @test "load_purge_config deduplicates case variants on case-insensitive FS" {
-    # Create a real directory so mole_purge_resolve_path_case can cd into it
+    # Create a real directory so void_purge_resolve_path_case can cd into it
     mkdir -p "$HOME/code"
 
-    local config_file="$HOME/.config/mole/purge_paths"
+    local config_file="$HOME/.config/void/purge_paths"
     cat > "$config_file" << EOF
 $HOME/code
 $HOME/Code
@@ -366,10 +366,10 @@ EOF
 @test "discover_project_dirs shows a Workspace default once when the on-disk dir is workspace (#1416)" {
     # The default search paths include ~/Workspace (capital W). When the
     # real on-disk directory is ~/workspace (lowercase) on a
-    # case-insensitive APFS volume, mole_purge_resolve_path_case used to
+    # case-insensitive APFS volume, void_purge_resolve_path_case used to
     # return ~/Workspace (bash's `pwd -P` reuses the cd argument's casing
     # instead of querying the filesystem), so the string dedup failed and
-    # the project appeared twice in `mo purge` output.
+    # the project appeared twice in `vo purge` output.
     mkdir -p "$HOME/workspace/myproject"
     touch "$HOME/workspace/myproject/package.json"
 
@@ -390,7 +390,7 @@ EOF
     fi
 }
 
-@test "mole_resolve_path_case_only takes only letter case from the disk" {
+@test "void_resolve_path_case_only takes only letter case from the disk" {
     local fixture_home
     # Upper case in the name, so the HOME-spelling check below always tests something.
     fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/Case-Only"
@@ -407,14 +407,14 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/purge_shared.sh"
 # Letter case comes from the disk.
-[[ "$(mole_resolve_path_case_only "$HOME/Code")" == "$HOME/code" ]] || exit 11
+[[ "$(void_resolve_path_case_only "$HOME/Code")" == "$HOME/code" ]] || exit 11
 # A link keeps the spelling it was reached by, not its target.
-[[ "$(mole_resolve_path_case_only "$HOME/dev")" == "$HOME/dev" ]] || exit 12
+[[ "$(void_resolve_path_case_only "$HOME/dev")" == "$HOME/dev" ]] || exit 12
 # A path that does not exist comes back unchanged.
-[[ "$(mole_resolve_path_case_only "$HOME/Missing")" == "$HOME/Missing" ]] || exit 13
+[[ "$(void_resolve_path_case_only "$HOME/Missing")" == "$HOME/Missing" ]] || exit 13
 # The caller's spelling of HOME is kept, only the part below it is fixed.
 HOME="$FOLDED_HOME"
-[[ "$(mole_resolve_path_case_only "$HOME/Code")" == "$HOME/code" ]] || exit 14
+[[ "$(void_resolve_path_case_only "$HOME/Code")" == "$HOME/code" ]] || exit 14
 EOF
     [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
 }
@@ -443,13 +443,13 @@ EOF
 }
 
 @test "discover_project_cache_roots fails closed on unreadable or broken purge_paths instead of scanning HOME" {
-    mkdir -p "$HOME/Projects/app" "$HOME/.config/mole"
+    mkdir -p "$HOME/Projects/app" "$HOME/.config/void"
     touch "$HOME/Projects/app/package.json"
-    local config_file="$HOME/.config/mole/purge_paths"
+    local config_file="$HOME/.config/void/purge_paths"
 
     # Case 1: broken symlink at purge_paths must return 0 roots, not HOME/Projects
     ln -s "$HOME/does-not-exist" "$config_file"
-    run env HOME="$HOME" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
+    run env HOME="$HOME" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
         source '$PROJECT_ROOT/lib/core/common.sh'
         source '$PROJECT_ROOT/lib/clean/caches.sh'
         discover_project_cache_roots
@@ -465,7 +465,7 @@ EOF
         chmod 600 "$config_file"
         skip "requires a user that cannot read mode-000 files"
     fi
-    run env HOME="$HOME" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
+    run env HOME="$HOME" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
         source '$PROJECT_ROOT/lib/core/common.sh'
         source '$PROJECT_ROOT/lib/clean/caches.sh'
         discover_project_cache_roots
@@ -484,7 +484,7 @@ EOF
     done
     ln -s "$home/Dropbox" "$home/linked"
 
-    run env HOME="$home" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
+    run env HOME="$home" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
         source '$PROJECT_ROOT/lib/core/common.sh'
         source '$PROJECT_ROOT/lib/clean/caches.sh'
         discover_project_cache_roots
@@ -509,7 +509,7 @@ EOF
     ln -s "$home/Library/CloudStorage/GoogleDrive-user/My Drive" "$home/drive-shortcut"
     ln -s "$home/Library/Mobile Documents/com~apple~CloudDocs" "$home/icloud-shortcut"
 
-    run env HOME="$home" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
+    run env HOME="$home" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
         source '$PROJECT_ROOT/lib/core/common.sh'
         source '$PROJECT_ROOT/lib/clean/project.sh'
         discover_project_dirs
@@ -521,7 +521,7 @@ EOF
     [[ "$output" != *"drive-shortcut"* ]] || { echo "CloudStorage symlink admitted in purge discovery: $output"; return 1; }
     [[ "$output" != *"icloud-shortcut"* ]] || { echo "iCloud symlink admitted in purge discovery: $output"; return 1; }
 
-    run env HOME="$home" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
+    run env HOME="$home" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c "
         source '$PROJECT_ROOT/lib/core/common.sh'
         source '$PROJECT_ROOT/lib/clean/caches.sh'
         discover_project_cache_roots

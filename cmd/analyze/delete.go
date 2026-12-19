@@ -328,7 +328,7 @@ func isProtectedAnalyzeDeletePath(path string) bool {
 
 	// EDR / Darwin-cache protection is based on the absolute path and does not
 	// depend on HOME, so check it first: an unset HOME must not let a Falcon
-	// cache slip through (e.g. `env -u HOME mo analyze`).
+	// cache slip through (e.g. `env -u HOME vo analyze`).
 	if isEndpointSecurityCachePath(cleanPath) {
 		return true
 	}
@@ -491,7 +491,7 @@ func isCriticalAnalyzeDeletePath(path string) bool {
 // socket, a hand-started ssh-agent's folder and X11's. Moved to the Trash,
 // ssh-agent and tmux stay unreachable until the next login, and the folder
 // holds nothing to reclaim. The rest of the temp directory stays the user's
-// pick. Mole Mac refuses the launchd, tmux and X11 folders the same way.
+// pick. Void Mac refuses the launchd, tmux and X11 folders the same way.
 // The parent is /private/tmp or the user's $TMPDIR (where ssh-agent puts its
 // folder when TMPDIR is set), matched by name and by identity, so /tmp, a
 // different letter case and a link to either are caught too.
@@ -536,7 +536,7 @@ const tempSocketEntryLimit = 4096
 // type is read with lstat, so a link to a socket is not one, and the listing
 // opens the folder without following a link, stops at the first socket or
 // after tempSocketEntryLimit entries, and an unreadable folder answers false,
-// leaving the name rule of isSessionSocketFolderPath. Mole Mac I-308.
+// leaving the name rule of isSessionSocketFolderPath. Void Mac I-308.
 func isTempSocketPath(path string) bool {
 	tempRoots, tempInfos := sessionTempRoots()
 	cleanPath := filepath.Clean(path)
@@ -662,7 +662,7 @@ func isAllAlnum(s string) bool {
 // analyzeHeadHomeFolders are the folders macOS creates in a home and relies
 // on. Moving one whole breaks every app that keeps state there, so analyze
 // refuses the folder itself and keeps what is inside it deletable, the same
-// head-of-the-tree rule as Mole Mac's canTrashFromAnalyze.
+// head-of-the-tree rule as Void Mac's canTrashFromAnalyze.
 var analyzeHeadHomeFolders = []string{"Library", "Documents", "Desktop", "Downloads", "Pictures", "Movies", "Music"}
 
 func isAnalyzeHeadHomeFolder(path, homeRoot string) bool {
@@ -690,7 +690,7 @@ func isLibraryHeadFolder(path, library string) bool {
 // each app container in it (com~apple~CloudDocs is iCloud Drive itself) and a
 // container's Documents folder. Trashing one of them removes that whole store
 // from every device signed in to the account. Files and folders inside them
-// stay the user's to remove, as Mole Mac's Analyze allows inside an app's
+// stay the user's to remove, as Void Mac's Analyze allows inside an app's
 // Documents.
 func isICloudStructuralPath(path, homeRoot string) bool {
 	mobileDocuments := filepath.Join(homeRoot, "Library", "Mobile Documents")

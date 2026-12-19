@@ -6,9 +6,9 @@ _uninstall_disposable_leftover() {
     # deleted app bundle are app leftovers, not personal data.
     if [[ -f "$1" && ! -L "$1" && "${1##*/}" == *.[aA][pP][pP] ]]; then
         local sys_apps_dir
-        sys_apps_dir=$(mole_test_path_override MOLE_UNINSTALL_SYSTEM_APPS_DIR /Applications)
-        if _mole_path_is_immediate_child_of "$1" "$sys_apps_dir" ||
-            _mole_path_is_immediate_child_of "$1" "$HOME/Applications"; then
+        sys_apps_dir=$(void_test_path_override VOID_UNINSTALL_SYSTEM_APPS_DIR /Applications)
+        if _void_path_is_immediate_child_of "$1" "$sys_apps_dir" ||
+            _void_path_is_immediate_child_of "$1" "$HOME/Applications"; then
             return 0
         fi
     fi
@@ -38,8 +38,8 @@ _uninstall_disposable_leftover() {
 # kept its whole home, models, presets and chats, in ~/.cache/lm-studio.
 _uninstall_data_preselect_holdback() {
     local path home
-    mole_ascii_lowercase path "$1"
-    mole_ascii_lowercase home "$HOME"
+    void_ascii_lowercase path "$1"
+    void_ascii_lowercase home "$HOME"
     case "$path" in
         "$home/library/group containers/"*) return 0 ;;
         "$home/library/containers/com.isaacmarovitz.whisky" | \
@@ -50,7 +50,7 @@ _uninstall_data_preselect_holdback() {
             return 0
             ;;
     esac
-    # Browser profile roots keyed by the browser's own bundle id (Mole Mac's
+    # Browser profile roots keyed by the browser's own bundle id (Void Mac's
     # `BrowserDataPolicy`): passwords, history and extensions live there, and
     # the own-identifier default would otherwise start with them selected.
     local browser root
@@ -100,7 +100,7 @@ _uninstall_data_preselect_holdback() {
 # `.savedState`) directly under the per-app roots of ~/Library and the user's
 # Darwin cache and temp folders, where <id> is the app's bundle id or the id of
 # an extension or XPC service embedded in it that starts with `<bundle id>.`
-# (Mole Mac's rule): a service several apps of a vendor embed, such as
+# (Void Mac's rule): a service several apps of a vendor embed, such as
 # Office's shared ones, is not this app's alone. An uninstall that left these
 # behind had every other cleaner report the app's leftovers (2026-11-27, a
 # Gemini uninstall kept nine such paths). Name-matched folders
@@ -131,12 +131,12 @@ _uninstall_own_identifier_data() {
         *) return 1 ;;
     esac
     local own
-    mole_ascii_lowercase key "$key"
-    mole_ascii_lowercase own "$id"
+    void_ascii_lowercase key "$key"
+    void_ascii_lowercase own "$id"
     [[ "$key" == "$own" ]] && return 0
     while IFS= read -r candidate; do
         [[ -n "$candidate" ]] || continue
-        mole_ascii_lowercase lowered "$candidate"
+        void_ascii_lowercase lowered "$candidate"
         [[ "$lowered" == "$own."* && "$key" == "$lowered" ]] && return 0
     done <<< "$embedded"
     return 1
@@ -151,15 +151,15 @@ _uninstall_prepare_data_review() {
         embedded=""
         embedded_loaded=false
         own_lower=""
-        if [[ "${MOLE_UNINSTALL_WITH_DATA:-0}" == "own" && "$id" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9_-]+)+$ ]]; then
-            mole_ascii_lowercase own_lower "$id"
+        if [[ "${VOID_UNINSTALL_WITH_DATA:-0}" == "own" && "$id" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9_-]+)+$ ]]; then
+            void_ascii_lowercase own_lower "$id"
         fi
         files=$(decode_file_list "$encoded" "$name")
         local -a paths=()
         while IFS= read -r path; do
             [[ -z "$path" ]] || paths+=("$path")
         done <<< "$files"
-        files=$(mole_filter_nested_paths "${paths[@]+"${paths[@]}"}") || return $?
+        files=$(void_filter_nested_paths "${paths[@]+"${paths[@]}"}") || return $?
         automatic="" personal=""
         while IFS= read -r path; do
             [[ -n "$path" ]] || continue
@@ -167,14 +167,14 @@ _uninstall_prepare_data_review() {
                 automatic=$(append_line "$automatic" "$path")
             else
                 personal=$(append_line "$personal" "$path")
-                if ! mole_identity_in_list "$path" "${_review_personal_paths[@]+"${_review_personal_paths[@]}"}"; then
+                if ! void_identity_in_list "$path" "${_review_personal_paths[@]+"${_review_personal_paths[@]}"}"; then
                     _review_personal_paths+=("$path")
                 fi
                 # The starting selection: the app's own identifier data
                 # by default, every path with --with-data, none with
                 # --keep-data. D can still change any of them before Enter.
                 preselect=0
-                case "${MOLE_UNINSTALL_WITH_DATA:-0}" in
+                case "${VOID_UNINSTALL_WITH_DATA:-0}" in
                     1) preselect=1 ;;
                     own)
                         if [[ -n "$own_lower" ]]; then
@@ -182,12 +182,12 @@ _uninstall_prepare_data_review() {
                                 preselect=1
                             elif [[ "$embedded_loaded" == false && -d "$app" ]]; then
                                 leaf_lower="${path##*/}"
-                                mole_ascii_lowercase leaf_lower "$leaf_lower"
+                                void_ascii_lowercase leaf_lower "$leaf_lower"
                                 if [[ "$leaf_lower" == "$own_lower."?* ]]; then
                                     embedded_loaded=true
                                     embedded_rc=0
-                                    embedded=$(_mole_uninstall_embedded_bundle_ids "$app" "$id" 2> /dev/null) || embedded_rc=$?
-                                    if mole_rc_signal "$embedded_rc"; then
+                                    embedded=$(_void_uninstall_embedded_bundle_ids "$app" "$id" 2> /dev/null) || embedded_rc=$?
+                                    if void_rc_signal "$embedded_rc"; then
                                         return "$embedded_rc"
                                     fi
                                     if [[ $embedded_rc -ne 0 ]]; then
@@ -200,7 +200,7 @@ _uninstall_prepare_data_review() {
                         ;;
                 esac
                 if [[ "$preselect" == "1" ]] && ! _uninstall_data_preselect_holdback "$path" &&
-                    ! mole_identity_in_list "$path" "${_review_selected_paths[@]+"${_review_selected_paths[@]}"}"; then
+                    ! void_identity_in_list "$path" "${_review_selected_paths[@]+"${_review_selected_paths[@]}"}"; then
                     _review_selected_paths+=("$path")
                 fi
             fi
@@ -224,13 +224,13 @@ _uninstall_apply_data_selection() {
         files="${_review_auto_files[i]}"
         while IFS= read -r path; do
             [[ -n "$path" ]] || continue
-            if mole_identity_in_list "$path" "${_review_selected_paths[@]+"${_review_selected_paths[@]}"}"; then
+            if void_identity_in_list "$path" "${_review_selected_paths[@]+"${_review_selected_paths[@]}"}"; then
                 files=$(append_line "$files" "$path")
             fi
         done <<< "${_review_personal_files[i]}"
         rc=0
         size=$(calculate_total_size "$files") || rc=$?
-        mole_rc_signal "$rc" && return "$rc"
+        void_rc_signal "$rc" && return "$rc"
         [[ $rc -eq 0 && "$size" =~ ^[0-9]+$ ]] || size=0
         size=$((size + _review_app_sizes[i]))
         encoded=$(printf '%s' "$files" | base64 | tr -d '\n') || return 1
@@ -249,33 +249,33 @@ _uninstall_choose_personal_data() {
         display="$path"
         # shellcheck disable=SC2088  # Display HOME as a literal tilde, never expand it.
         [[ "$path" != "$HOME/"* ]] || display="~/${path#"$HOME/"}"
-        labels+=("$(mole_terminal_safe_text "$display")")
-        if mole_identity_in_list "$path" "${_review_selected_paths[@]+"${_review_selected_paths[@]}"}"; then
+        labels+=("$(void_terminal_safe_text "$display")")
+        if void_identity_in_list "$path" "${_review_selected_paths[@]+"${_review_selected_paths[@]}"}"; then
             indices+=("$idx")
         fi
         idx=$((idx + 1))
     done
-    local MOLE_PRESELECTED_INDICES=""
+    local VOID_PRESELECTED_INDICES=""
     # The app selector's metadata does not describe these path rows.
-    local MOLE_MENU_META_EPOCHS="" MOLE_MENU_META_SIZEKB="" MOLE_MENU_FILTER_NAMES=""
-    local MOLE_MENU_SORT_MODE=name MOLE_MENU_SORT_REVERSE=false
-    local MOLE_MENU_IGNORE_INITIAL_ENTER=false
+    local VOID_MENU_META_EPOCHS="" VOID_MENU_META_SIZEKB="" VOID_MENU_FILTER_NAMES=""
+    local VOID_MENU_SORT_MODE=name VOID_MENU_SORT_REVERSE=false
+    local VOID_MENU_IGNORE_INITIAL_ENTER=false
     if [[ ${#indices[@]} -gt 0 ]]; then
-        MOLE_PRESELECTED_INDICES=$(
+        VOID_PRESELECTED_INDICES=$(
             IFS=,
             printf '%s' "${indices[*]}"
         )
     fi
     # Unlike app selection, Enter on an empty data selection must keep everything.
-    local _MOLE_MENU_KEEP_EMPTY=true
-    local _MOLE_MENU_SELECT_ALL=true
+    local _VOID_MENU_KEEP_EMPTY=true
+    local _VOID_MENU_SELECT_ALL=true
     paginated_multi_select "Personal data to remove" "${labels[@]}" || rc=$?
-    mole_rc_timeout_or_signal "$rc" && return "$rc"
+    void_rc_timeout_or_signal "$rc" && return "$rc"
     if [[ $rc -ne 0 ]]; then
-        [[ "${_MOLE_MENU_USER_QUIT:-0}" == 1 ]] && return 0
+        [[ "${_VOID_MENU_USER_QUIT:-0}" == 1 ]] && return 0
         return "$rc"
     fi
-    selection="${MOLE_SELECTION_RESULT:-}"
+    selection="${VOID_SELECTION_RESULT:-}"
     indices=()
     IFS=, read -ra indices <<< "$selection"
     for idx in "${indices[@]+"${indices[@]}"}"; do

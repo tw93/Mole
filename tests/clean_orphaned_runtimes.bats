@@ -6,7 +6,7 @@ load helpers/common
 # stay silent on in-use runtimes, and never delete anything.
 
 setup_file() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
 }
 
 # $1 = `simctl runtime list -j` output, $2 = `simctl list devices -j` output
@@ -16,8 +16,8 @@ run_check() {
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_SIMCTL_RESOLUTION_STATUS=ready
-_MOLE_SIMCTL_DEVELOPER_DIR="/fake Xcode"
+_VOID_SIMCTL_RESOLUTION_STATUS=ready
+_VOID_SIMCTL_DEVELOPER_DIR="/fake Xcode"
 note_activity() { :; }
 run_with_timeout() {
     shift
@@ -90,9 +90,9 @@ DEVICES='{
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_SIMCTL_RESOLUTION_STATUS=ready
-_MOLE_SIMCTL_DEVELOPER_DIR="/fake Xcode"
-_MOLE_SIMCTL_NEEDS_DEVELOPER_DIR=true
+_VOID_SIMCTL_RESOLUTION_STATUS=ready
+_VOID_SIMCTL_DEVELOPER_DIR="/fake Xcode"
+_VOID_SIMCTL_NEEDS_DEVELOPER_DIR=true
 note_activity() { :; }
 run_with_timeout() {
     shift
@@ -254,8 +254,8 @@ run_check_with_probe_status() {
 set -uo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_SIMCTL_RESOLUTION_STATUS=ready
-_MOLE_SIMCTL_DEVELOPER_DIR=/fake
+_VOID_SIMCTL_RESOLUTION_STATUS=ready
+_VOID_SIMCTL_DEVELOPER_DIR=/fake
 note_activity() { :; }
 debug_log() { echo "DEBUG:$*"; }
 run_with_timeout() { return "$PROBE_STATUS"; }
@@ -265,7 +265,7 @@ EOF
 
 @test "a probe timeout skips the review instead of cancelling the run" {
     # The review only prints a hint. A cold CoreSimulatorService that
-    # outlives the probe budget must not end `mo clean` with exit 124 and
+    # outlives the probe budget must not end `vo clean` with exit 124 and
     # skip every later section.
     run_check_with_probe_status 124
     [ "$status" -eq 0 ] || { echo "status=$status $output"; return 1; }
@@ -284,7 +284,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_SIMCTL_RESOLUTION_STATUS=unresolved
+_VOID_SIMCTL_RESOLUTION_STATUS=unresolved
 note_activity() { :; }
 run_with_timeout() { echo "UNEXPECTED_PROBE"; }
 check_orphaned_simulator_runtimes
@@ -299,8 +299,8 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_SIMCTL_RESOLUTION_STATUS=ready
-_MOLE_SIMCTL_DEVELOPER_DIR=/fake
+_VOID_SIMCTL_RESOLUTION_STATUS=ready
+_VOID_SIMCTL_DEVELOPER_DIR=/fake
 note_activity() { :; }
 run_with_timeout() {
     shift
@@ -310,7 +310,7 @@ run_with_timeout() {
     esac
 }
 safe_clean() { echo "UNEXPECTED_DELETE $*"; }
-mole_delete() { echo "UNEXPECTED_DELETE $*"; }
+void_delete() { echo "UNEXPECTED_DELETE $*"; }
 safe_remove() { echo "UNEXPECTED_DELETE $*"; }
 check_orphaned_simulator_runtimes
 EOF
@@ -329,8 +329,8 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_SIMCTL_RESOLUTION_STATUS=ready
-_MOLE_SIMCTL_DEVELOPER_DIR="/fake Xcode"
+_VOID_SIMCTL_RESOLUTION_STATUS=ready
+_VOID_SIMCTL_DEVELOPER_DIR="/fake Xcode"
 note_activity() { :; }
 run_with_timeout() {
     shift
@@ -357,8 +357,8 @@ EOF
 set -uo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_SIMCTL_RESOLUTION_STATUS=ready
-_MOLE_SIMCTL_DEVELOPER_DIR=/fake
+_VOID_SIMCTL_RESOLUTION_STATUS=ready
+_VOID_SIMCTL_DEVELOPER_DIR=/fake
 note_activity() { :; }
 debug_log() { echo "DEBUG:$*"; }
 run_with_timeout() {
@@ -380,8 +380,8 @@ EOF
 set -uo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_SIMCTL_RESOLUTION_STATUS=ready
-_MOLE_SIMCTL_DEVELOPER_DIR=/fake
+_VOID_SIMCTL_RESOLUTION_STATUS=ready
+_VOID_SIMCTL_DEVELOPER_DIR=/fake
 note_activity() { :; }
 debug_log() { :; }
 run_with_timeout() {
@@ -409,8 +409,8 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_SIMCTL_RESOLUTION_STATUS=ready
-_MOLE_SIMCTL_DEVELOPER_DIR="/fake Xcode"
+_VOID_SIMCTL_RESOLUTION_STATUS=ready
+_VOID_SIMCTL_DEVELOPER_DIR="/fake Xcode"
 note_activity() { :; }
 run_with_timeout() {
     shift

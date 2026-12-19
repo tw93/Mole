@@ -9,22 +9,22 @@ set -euo pipefail
 # $3 and last-used text $4, in a terminal $5 columns wide with an optional
 # precomputed name column width $6. The in-place helpers keep this free of
 # subshells: the selector formats every installed app before the menu opens.
-_mole_format_app_display_into() {
+_void_format_app_display_into() {
     local _fad_dest="$1" _fad_name="$2" _fad_size="$3" _fad_last_used="$4"
 
     # Display names come from app bundles and can carry terminal control bytes.
     # This row is a rendering site only: apps_data keeps the stored name, and
     # matching, sizes and removal plans are untouched.
-    mole_terminal_safe_text_into _fad_name "$_fad_name"
+    void_terminal_safe_text_into _fad_name "$_fad_name"
 
     local _fad_last="" _fad_width=0
-    _mole_format_last_used_summary_into _fad_last "$_fad_last_used"
+    _void_format_last_used_summary_into _fad_last "$_fad_last_used"
     if [[ -z "$_fad_last" || "$_fad_last" == "Never" ]]; then
         _fad_last="Unknown"
     fi
-    _mole_get_display_width_into _fad_width "$_fad_last"
+    _void_get_display_width_into _fad_width "$_fad_last"
     if [[ $_fad_width -gt 9 ]]; then
-        _mole_truncate_by_display_width_into _fad_last "$_fad_last" 9
+        _void_truncate_by_display_width_into _fad_last "$_fad_last" 9
     fi
 
     # Format size. The selector column is %9s; list/json keep the long
@@ -72,11 +72,11 @@ _mole_format_app_display_into() {
 
     # Truncate long names if needed (based on display width, not char count)
     local _fad_truncated=""
-    _mole_truncate_by_display_width_into _fad_truncated "$_fad_name" "$available_width"
+    _void_truncate_by_display_width_into _fad_truncated "$_fad_name" "$available_width"
 
     # Get actual display width after truncation
     local _fad_name_width=0
-    _mole_get_display_width_into _fad_name_width "$_fad_truncated"
+    _void_get_display_width_into _fad_name_width "$_fad_truncated"
 
     # Calculate padding needed
     # printf counts bytes (in LC_ALL=C), not display width or char count.
@@ -100,12 +100,12 @@ _mole_format_app_display_into() {
 # Format app info for display
 format_app_display() {
     local _fad_row=""
-    _mole_format_app_display_into _fad_row "$@"
+    _void_format_app_display_into _fad_row "$@"
     printf '%s' "$_fad_row"
 }
 
 # Global variable to store selection result (bash 3.2 compatible)
-MOLE_SELECTION_RESULT=""
+VOID_SELECTION_RESULT=""
 
 # Main app selection function
 # shellcheck disable=SC2154  # apps_data is set by caller
@@ -121,7 +121,7 @@ select_apps_for_uninstall() {
     local terminal_width=$(tput cols 2> /dev/null || echo 80)
     # The uninstall scan already left a "Preparing app list..." line on its
     # alternate screen.
-    if [[ $app_count -gt 100 && "${MOLE_ALT_SCREEN_ACTIVE:-}" != "1" ]]; then
+    if [[ $app_count -gt 100 && "${VOID_ALT_SCREEN_ACTIVE:-}" != "1" ]]; then
         if [[ -t 2 ]]; then
             printf "\rPreparing %d applications...    " "$app_count" >&2
         fi
@@ -131,9 +131,9 @@ select_apps_for_uninstall() {
     local max_name_width=0
     for app_data in "${apps_data[@]}"; do
         IFS='|' read -r _ _ display_name _ _ _ _ <<< "$app_data"
-        mole_strip_invisible_marks display_name "$display_name"
+        void_strip_invisible_marks display_name "$display_name"
         local name_width=0
-        _mole_get_display_width_into name_width "$display_name"
+        _void_get_display_width_into name_width "$display_name"
         [[ $name_width -gt $max_name_width ]] && max_name_width=$name_width
     done
     # Constrain based on terminal width: fixed=28 (prefix 4-6 + space 1 + size 9 + sep 3 + max_last 9)
@@ -175,7 +175,7 @@ select_apps_for_uninstall() {
             size_display=$(uninstall_normalize_size_display "$size" "$app_path")
         fi
         local menu_row=""
-        _mole_format_app_display_into menu_row "$display_name" "$size_display" "$last_used" "$terminal_width" "$max_name_width"
+        _void_format_app_display_into menu_row "$display_name" "$size_display" "$last_used" "$terminal_width" "$max_name_width"
         menu_options+=("$menu_row")
         [[ "${epoch:-0}" =~ ^[0-9]+$ && "${epoch:-0}" -gt 0 ]] && has_epoch_metadata=true
         [[ "${size_kb:-0}" =~ ^[0-9]+$ && "${size_kb:-0}" -gt 0 ]] && has_size_metadata=true
@@ -195,7 +195,7 @@ select_apps_for_uninstall() {
 
     # Clear loading message. On the uninstall alternate screen the menu header
     # clears this line itself, so erasing it here would only blank the screen.
-    if [[ $app_count -gt 100 && "${MOLE_ALT_SCREEN_ACTIVE:-}" != "1" ]]; then
+    if [[ $app_count -gt 100 && "${VOID_ALT_SCREEN_ACTIVE:-}" != "1" ]]; then
         if [[ -t 2 ]]; then
             printf "\r\033[K" >&2
         fi
@@ -204,21 +204,21 @@ select_apps_for_uninstall() {
     drain_pending_input
 
     # Expose metadata for the paginated menu (optional inputs)
-    # - MOLE_MENU_META_EPOCHS: numeric last_used_epoch per item
-    # - MOLE_MENU_META_SIZEKB: numeric size in KB per item
+    # - VOID_MENU_META_EPOCHS: numeric last_used_epoch per item
+    # - VOID_MENU_META_SIZEKB: numeric size in KB per item
     # The menu will gracefully fallback if these are unset or malformed.
     if [[ $has_epoch_metadata == true ]]; then
-        export MOLE_MENU_META_EPOCHS="$epochs_csv"
+        export VOID_MENU_META_EPOCHS="$epochs_csv"
     else
-        unset MOLE_MENU_META_EPOCHS
+        unset VOID_MENU_META_EPOCHS
     fi
     if [[ $has_size_metadata == true ]]; then
-        export MOLE_MENU_META_SIZEKB="$sizekb_csv"
+        export VOID_MENU_META_SIZEKB="$sizekb_csv"
     else
-        unset MOLE_MENU_META_SIZEKB
+        unset VOID_MENU_META_SIZEKB
     fi
-    export MOLE_MENU_FILTER_NAMES="$names_newline"
-    export MOLE_MENU_IGNORE_INITIAL_ENTER=1
+    export VOID_MENU_FILTER_NAMES="$names_newline"
+    export VOID_MENU_IGNORE_INITIAL_ENTER=1
 
     # The uninstall scan hands its "Preparing app list..." line to an inline
     # spinner; stop it just before the menu draws over that line.
@@ -226,20 +226,20 @@ select_apps_for_uninstall() {
         stop_inline_spinner
     fi
 
-    # Use paginated menu - result will be stored in MOLE_SELECTION_RESULT
+    # Use paginated menu - result will be stored in VOID_SELECTION_RESULT
     # Note: paginated_multi_select enters alternate screen and handles clearing
-    MOLE_SELECTION_RESULT=""
+    VOID_SELECTION_RESULT=""
     paginated_multi_select "Select Apps to Remove" "${menu_options[@]}"
     local exit_code=$?
 
     # Clean env leakage for safety
-    unset MOLE_MENU_META_EPOCHS MOLE_MENU_META_SIZEKB MOLE_MENU_FILTER_NAMES MOLE_MENU_IGNORE_INITIAL_ENTER
+    unset VOID_MENU_META_EPOCHS VOID_MENU_META_SIZEKB VOID_MENU_FILTER_NAMES VOID_MENU_IGNORE_INITIAL_ENTER
 
     if [[ $exit_code -ne 0 ]]; then
         return 1
     fi
 
-    if [[ -z "$MOLE_SELECTION_RESULT" ]]; then
+    if [[ -z "$VOID_SELECTION_RESULT" ]]; then
         echo "No apps selected"
         return 1
     fi
@@ -248,7 +248,7 @@ select_apps_for_uninstall() {
     selected_apps=()
 
     # Parse indices and build selected apps array
-    IFS=',' read -r -a indices_array <<< "$MOLE_SELECTION_RESULT"
+    IFS=',' read -r -a indices_array <<< "$VOID_SELECTION_RESULT"
 
     for idx in "${indices_array[@]}"; do
         if [[ "$idx" =~ ^[0-9]+$ ]] && [[ $idx -ge 0 ]] && [[ $idx -lt ${#apps_data[@]} ]]; then

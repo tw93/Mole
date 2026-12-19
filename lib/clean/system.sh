@@ -2,13 +2,13 @@
 # System-Level Cleanup Module (requires sudo).
 set -euo pipefail
 
-_mole_src="${BASH_SOURCE[0]}"
-_mole_dir="${_mole_src%/*}"
-[[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
-_mole_system_module_dir="$(cd "$_mole_dir" && pwd)"
-unset _mole_src _mole_dir
+_void_src="${BASH_SOURCE[0]}"
+_void_dir="${_void_src%/*}"
+[[ "$_void_dir" == "$_void_src" ]] && _void_dir="."
+_void_system_module_dir="$(cd "$_void_dir" && pwd)"
+unset _void_src _void_dir
 # shellcheck disable=SC1090
-source "$_mole_system_module_dir/snapshots.sh"
+source "$_void_system_module_dir/snapshots.sh"
 
 is_rebuildable_gpu_cache_dir() {
     local cache_dir="$1"
@@ -33,7 +33,7 @@ is_rebuildable_gpu_cache_dir() {
 
 gpu_cache_dir_is_stale() {
     local cache_dir="$1"
-    local age_days="${2:-${MOLE_GPU_CACHE_AGE_DAYS:-1}}"
+    local age_days="${2:-${VOID_GPU_CACHE_AGE_DAYS:-1}}"
 
     [[ "$age_days" =~ ^[0-9]+$ ]] || age_days=1
     [[ -d "$cache_dir" ]] || return 1
@@ -45,7 +45,7 @@ gpu_cache_dir_is_stale() {
     # files do not lose their active shader/GPU cache on every cleanup run.
     local recent_file=""
     local probe_rc=0
-    recent_file=$(run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
+    recent_file=$(run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" \
         /usr/bin/find "$cache_dir" -type f -mtime "-$age_days" -print -quit 2> /dev/null) || probe_rc=$?
     if [[ $probe_rc -ge 128 ]]; then
         return "$probe_rc"
@@ -64,9 +64,9 @@ software_update_pending_or_unknown() {
     local deadline_seconds="${2:-}"
     [[ -f "$plist" ]] || return 0
     local recommended=""
-    local probe_timeout="$MOLE_TIMEOUT_QUICK_DETECT_SEC"
+    local probe_timeout="$VOID_TIMEOUT_QUICK_DETECT_SEC"
     if [[ -n "$deadline_seconds" ]]; then
-        probe_timeout=$(_mole_timeout_with_deadline "$probe_timeout" \
+        probe_timeout=$(_void_timeout_with_deadline "$probe_timeout" \
             "$deadline_seconds") || return 0
     fi
     local probe_rc=0
@@ -94,8 +94,8 @@ show_large_active_powerlog_notice() {
     local size_bytes=""
 
     local probe_rc=0
-    size_bytes=$(_mole_bounded_sudo "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
-        -n "$STAT_BSD" -f%z "$MOLE_ACTIVE_POWERLOG_DB_PATH" < /dev/null 2> /dev/null) || probe_rc=$?
+    size_bytes=$(_void_bounded_sudo "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
+        -n "$STAT_BSD" -f%z "$VOID_ACTIVE_POWERLOG_DB_PATH" < /dev/null 2> /dev/null) || probe_rc=$?
     if [[ $probe_rc -ge 128 ]]; then
         return "$probe_rc"
     fi
@@ -105,14 +105,14 @@ show_large_active_powerlog_notice() {
 
     local size_human
     size_human=$(bytes_to_human "$size_bytes")
-    echo -e "  ${YELLOW}${ICON_WARNING}${NC} Power telemetry database · ${GREEN}${size_human}${NC} · ${GRAY}active, kept · $(format_path_link "$MOLE_ACTIVE_POWERLOG_DB_PATH")${NC}"
+    echo -e "  ${YELLOW}${ICON_WARNING}${NC} Power telemetry database · ${GREEN}${size_human}${NC} · ${GRAY}active, kept · $(format_path_link "$VOID_ACTIVE_POWERLOG_DB_PATH")${NC}"
 }
 
 report_system_cleanup_incomplete() {
     local label="$1"
     local status="${2:-1}"
 
-    if mole_rc_timeout "$status"; then
+    if void_rc_timeout "$status"; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} ${label} · ${GRAY}timed out, cleanup may be partial${NC}"
         if declare -F note_activity > /dev/null 2>&1; then
             note_activity
@@ -155,7 +155,7 @@ macos_installer_candidate_identity() {
     local path="$1"
     local deadline_seconds="$2"
     local identity_timeout=""
-    identity_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    identity_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         "$deadline_seconds") || return $?
     run_with_timeout "$identity_timeout" "$STAT_BSD" \
         -f%d:%i:%m "$path" < /dev/null 2> /dev/null
@@ -165,7 +165,7 @@ macos_installer_process_is_idle() {
     local path="$1"
     local deadline_seconds="$2"
     local process_timeout=""
-    process_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    process_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         "$deadline_seconds") || return $?
     local process_rc=0
     run_with_timeout "$process_timeout" pgrep -f "$path" \
@@ -187,12 +187,12 @@ macos_installer_is_apple_signed() {
     local info_plist="$path/Contents/Info.plist"
     [[ -f "$info_plist" && ! -L "$info_plist" ]] || return 1
     local probe_timeout="" probe_rc=0
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         "$deadline_seconds") || return $?
     local bundle_id=""
     bundle_id=$(run_with_timeout "$probe_timeout" /usr/bin/plutil -extract CFBundleIdentifier raw \
         -o - "$info_plist" < /dev/null 2> /dev/null) || probe_rc=$?
-    if mole_rc_timeout_or_signal "$probe_rc"; then
+    if void_rc_timeout_or_signal "$probe_rc"; then
         return "$probe_rc"
     fi
     [[ $probe_rc -eq 0 ]] || return 1
@@ -202,12 +202,12 @@ macos_installer_is_apple_signed() {
         *) return 1 ;;
     esac
     [[ -x /usr/bin/codesign ]] || return 1
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" \
         "$deadline_seconds") || return $?
     probe_rc=0
     run_with_timeout "$probe_timeout" /usr/bin/codesign --verify --ignore-resources \
         -R='anchor apple' "$path" < /dev/null > /dev/null 2>&1 || probe_rc=$?
-    if mole_rc_timeout_or_signal "$probe_rc"; then
+    if void_rc_timeout_or_signal "$probe_rc"; then
         return "$probe_rc"
     fi
     [[ $probe_rc -eq 0 ]]
@@ -243,7 +243,7 @@ macos_installer_candidate_still_eligible() {
         local installer_plist="$path/Contents/Info.plist"
         [[ -f "$installer_plist" ]] || return 1
         local version_timeout=""
-        version_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        version_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
             "$deadline_seconds") || return $?
         local installer_version=""
         installer_version=$(run_with_timeout "$version_timeout" /usr/libexec/PlistBuddy \
@@ -273,7 +273,7 @@ macos_installer_candidate_still_eligible() {
 _materialize_idleassetsd_temp_dirs() {
     local output="$1" timeout="$2" root="${3:-/private/var/folders}"
     # Once the walk reaches the third level, only a T subtree may continue.
-    _mole_materialize_bounded_sudo_find "$output" "$timeout" "$root" -maxdepth 5 \
+    _void_materialize_bounded_sudo_find "$output" "$timeout" "$root" -maxdepth 5 \
         \( -path "$root/*/*/*" ! -path "$root/*/*/T" ! -path "$root/*/*/T/*" \) -prune -o \
         -type d -name "com.apple.idleassetsd" -path "$root/*/*/T/*" -print0 -prune
 }
@@ -289,37 +289,37 @@ clean_deep_system() {
     local cache_status=0
     start_section_spinner "Cleaning system caches..."
     local -a cache_extra_patterns=("*.tmp")
-    if [[ "$MOLE_LOG_AGE_DAYS" -eq "$MOLE_TEMP_FILE_AGE_DAYS" ]]; then
+    if [[ "$VOID_LOG_AGE_DAYS" -eq "$VOID_TEMP_FILE_AGE_DAYS" ]]; then
         cache_extra_patterns+=("*.log")
     fi
     local cache_rc=0
-    safe_sudo_find_delete "/Library/Caches" "*.cache" "$MOLE_TEMP_FILE_AGE_DAYS" "f" "5" \
+    safe_sudo_find_delete "/Library/Caches" "*.cache" "$VOID_TEMP_FILE_AGE_DAYS" "f" "5" \
         "$system_cleanup_deadline" "${cache_extra_patterns[@]}" || cache_rc=$?
     if [[ $cache_rc -ge 128 ]]; then
         stop_section_spinner
         return "$cache_rc"
     fi
-    if [[ $cache_rc -eq 0 && ${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
+    if [[ $cache_rc -eq 0 && ${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
         cache_cleaned=1
-        cache_removed=$((cache_removed + MOLE_SAFE_SUDO_FIND_DELETE_COUNT))
-        cache_removed_kb=$((cache_removed_kb + ${MOLE_SAFE_SUDO_FIND_DELETE_KB:-0}))
+        cache_removed=$((cache_removed + VOID_SAFE_SUDO_FIND_DELETE_COUNT))
+        cache_removed_kb=$((cache_removed_kb + ${VOID_SAFE_SUDO_FIND_DELETE_KB:-0}))
     elif [[ $cache_rc -ne 0 ]]; then
         cache_status=$cache_rc
     fi
     # Preserve independent retention semantics if these constants ever diverge;
     # with today's equal values the common directory is traversed only once.
-    if [[ "$MOLE_LOG_AGE_DAYS" -ne "$MOLE_TEMP_FILE_AGE_DAYS" && $cache_rc -eq 0 ]] &&
+    if [[ "$VOID_LOG_AGE_DAYS" -ne "$VOID_TEMP_FILE_AGE_DAYS" && $cache_rc -eq 0 ]] &&
         ! system_cleanup_budget_reached "$system_cleanup_deadline"; then
         cache_rc=0
-        safe_sudo_find_delete "/Library/Caches" "*.log" "$MOLE_LOG_AGE_DAYS" "f" "5" \
+        safe_sudo_find_delete "/Library/Caches" "*.log" "$VOID_LOG_AGE_DAYS" "f" "5" \
             "$system_cleanup_deadline" || cache_rc=$?
         if [[ $cache_rc -ge 128 ]]; then
             stop_section_spinner
             return "$cache_rc"
-        elif [[ $cache_rc -eq 0 && ${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
+        elif [[ $cache_rc -eq 0 && ${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
             cache_cleaned=1
-            cache_removed=$((cache_removed + MOLE_SAFE_SUDO_FIND_DELETE_COUNT))
-            cache_removed_kb=$((cache_removed_kb + ${MOLE_SAFE_SUDO_FIND_DELETE_KB:-0}))
+            cache_removed=$((cache_removed + VOID_SAFE_SUDO_FIND_DELETE_COUNT))
+            cache_removed_kb=$((cache_removed_kb + ${VOID_SAFE_SUDO_FIND_DELETE_KB:-0}))
         elif [[ $cache_rc -ne 0 && $cache_status -eq 0 ]]; then
             cache_status=$cache_rc
         fi
@@ -330,7 +330,7 @@ clean_deep_system() {
     fi
     if [[ $cache_cleaned -eq 1 ]]; then
         log_success "System caches"
-        mole_add_cleaned_row "$cache_removed" "$cache_removed_kb"
+        void_add_cleaned_row "$cache_removed" "$cache_removed_kb"
     fi
     if system_cleanup_budget_reached "$system_cleanup_deadline"; then
         report_system_cleanup_budget_reached
@@ -342,20 +342,20 @@ clean_deep_system() {
     start_section_spinner "Cleaning system crash reports..."
     local crash_rc=0
     safe_sudo_find_delete "/Library/Logs/DiagnosticReports" "*" \
-        "$MOLE_CRASH_REPORT_AGE_DAYS" "f" "1" "$system_cleanup_deadline" || crash_rc=$?
+        "$VOID_CRASH_REPORT_AGE_DAYS" "f" "1" "$system_cleanup_deadline" || crash_rc=$?
     if [[ $crash_rc -ge 128 ]]; then
         stop_section_spinner
         return "$crash_rc"
     fi
-    local crash_cleaned=${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-0}
-    local crash_cleaned_kb=${MOLE_SAFE_SUDO_FIND_DELETE_KB:-0}
+    local crash_cleaned=${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-0}
+    local crash_cleaned_kb=${VOID_SAFE_SUDO_FIND_DELETE_KB:-0}
     stop_section_spinner
     if [[ $crash_rc -ne 0 ]]; then
         report_system_cleanup_incomplete "System crash reports" "$crash_rc"
     fi
     if [[ $crash_rc -eq 0 && $crash_cleaned -gt 0 ]]; then
         log_success "System crash reports"
-        mole_add_cleaned_row "$crash_cleaned" "$crash_cleaned_kb"
+        void_add_cleaned_row "$crash_cleaned" "$crash_cleaned_kb"
     fi
     if system_cleanup_budget_reached "$system_cleanup_deadline"; then
         report_system_cleanup_budget_reached
@@ -366,16 +366,16 @@ clean_deep_system() {
     local system_logs_removed=0 system_logs_removed_kb=0
     local system_logs_status=0
     local system_log_rc=0
-    safe_sudo_find_delete "/private/var/log" "*.log" "$MOLE_LOG_AGE_DAYS" \
+    safe_sudo_find_delete "/private/var/log" "*.log" "$VOID_LOG_AGE_DAYS" \
         "f" "3" "$system_cleanup_deadline" "*.gz" "*.asl" || system_log_rc=$?
     if [[ $system_log_rc -ge 128 ]]; then
         stop_section_spinner
         return "$system_log_rc"
     fi
-    if [[ $system_log_rc -eq 0 && ${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
+    if [[ $system_log_rc -eq 0 && ${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
         system_logs_cleaned=1
-        system_logs_removed=$MOLE_SAFE_SUDO_FIND_DELETE_COUNT
-        system_logs_removed_kb=${MOLE_SAFE_SUDO_FIND_DELETE_KB:-0}
+        system_logs_removed=$VOID_SAFE_SUDO_FIND_DELETE_COUNT
+        system_logs_removed_kb=${VOID_SAFE_SUDO_FIND_DELETE_KB:-0}
     elif [[ $system_log_rc -ne 0 ]]; then
         system_logs_status=$system_log_rc
     fi
@@ -385,7 +385,7 @@ clean_deep_system() {
     fi
     if [[ $system_logs_cleaned -eq 1 ]]; then
         log_success "System logs"
-        mole_add_cleaned_row "$system_logs_removed" "$system_logs_removed_kb"
+        void_add_cleaned_row "$system_logs_removed" "$system_logs_removed_kb"
     fi
     if system_cleanup_budget_reached "$system_cleanup_deadline"; then
         report_system_cleanup_budget_reached
@@ -406,37 +406,37 @@ clean_deep_system() {
             break
         fi
         local third_party_rc=0
-        safe_sudo_find_delete "$third_party_log_dir" "*" "$MOLE_LOG_AGE_DAYS" "f" "5" \
+        safe_sudo_find_delete "$third_party_log_dir" "*" "$VOID_LOG_AGE_DAYS" "f" "5" \
             "$system_cleanup_deadline" || third_party_rc=$?
         if [[ $third_party_rc -ge 128 ]]; then
             stop_section_spinner
             return "$third_party_rc"
         fi
-        if [[ $third_party_rc -eq 0 && ${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
+        if [[ $third_party_rc -eq 0 && ${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
             third_party_logs_cleaned=1
-            third_party_logs_removed=$((third_party_logs_removed + MOLE_SAFE_SUDO_FIND_DELETE_COUNT))
-            third_party_logs_removed_kb=$((third_party_logs_removed_kb + ${MOLE_SAFE_SUDO_FIND_DELETE_KB:-0}))
+            third_party_logs_removed=$((third_party_logs_removed + VOID_SAFE_SUDO_FIND_DELETE_COUNT))
+            third_party_logs_removed_kb=$((third_party_logs_removed_kb + ${VOID_SAFE_SUDO_FIND_DELETE_KB:-0}))
         elif [[ $third_party_rc -ne 0 && $third_party_logs_status -eq 0 ]]; then
             third_party_logs_status=$third_party_rc
         fi
-        mole_rc_timeout "$third_party_rc" && break
+        void_rc_timeout "$third_party_rc" && break
     done
-    if mole_rc_timeout "$third_party_logs_status" || system_cleanup_budget_reached "$system_cleanup_deadline"; then
+    if void_rc_timeout "$third_party_logs_status" || system_cleanup_budget_reached "$system_cleanup_deadline"; then
         if [[ $third_party_logs_status -eq 0 ]]; then
             third_party_logs_status=124
         fi
     else
         local adobegc_rc=0
-        safe_sudo_find_delete "/Library/Logs" "adobegc.log" "$MOLE_LOG_AGE_DAYS" "f" "1" \
+        safe_sudo_find_delete "/Library/Logs" "adobegc.log" "$VOID_LOG_AGE_DAYS" "f" "1" \
             "$system_cleanup_deadline" || adobegc_rc=$?
         if [[ $adobegc_rc -ge 128 ]]; then
             stop_section_spinner
             return "$adobegc_rc"
         fi
-        if [[ $adobegc_rc -eq 0 && ${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
+        if [[ $adobegc_rc -eq 0 && ${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
             third_party_logs_cleaned=1
-            third_party_logs_removed=$((third_party_logs_removed + MOLE_SAFE_SUDO_FIND_DELETE_COUNT))
-            third_party_logs_removed_kb=$((third_party_logs_removed_kb + ${MOLE_SAFE_SUDO_FIND_DELETE_KB:-0}))
+            third_party_logs_removed=$((third_party_logs_removed + VOID_SAFE_SUDO_FIND_DELETE_COUNT))
+            third_party_logs_removed_kb=$((third_party_logs_removed_kb + ${VOID_SAFE_SUDO_FIND_DELETE_KB:-0}))
         elif [[ $adobegc_rc -ne 0 && $third_party_logs_status -eq 0 ]]; then
             third_party_logs_status=$adobegc_rc
         fi
@@ -447,7 +447,7 @@ clean_deep_system() {
     fi
     if [[ $third_party_logs_cleaned -eq 1 ]]; then
         log_success "Third-party system logs"
-        mole_add_cleaned_row "$third_party_logs_removed" "$third_party_logs_removed_kb"
+        void_add_cleaned_row "$third_party_logs_removed" "$third_party_logs_removed_kb"
     fi
     if system_cleanup_budget_reached "$system_cleanup_deadline"; then
         report_system_cleanup_budget_reached
@@ -473,7 +473,7 @@ clean_deep_system() {
     local current_macos_version_output=""
     local current_macos_version_rc=0
     local current_macos_version_timeout=""
-    current_macos_version_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    current_macos_version_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         "$system_cleanup_deadline") || current_macos_version_rc=$?
     if [[ $current_macos_version_rc -eq 0 ]]; then
         current_macos_version_output=$(run_with_timeout "$current_macos_version_timeout" \
@@ -502,7 +502,7 @@ clean_deep_system() {
         local installer_identity_rc=0
         installer_identity=$(macos_installer_candidate_identity "$installer_app" \
             "$system_cleanup_deadline") || installer_identity_rc=$?
-        if mole_rc_timeout "$installer_identity_rc"; then
+        if void_rc_timeout "$installer_identity_rc"; then
             installer_status=124
             break
         elif [[ $installer_identity_rc -ge 128 ]]; then
@@ -514,7 +514,7 @@ clean_deep_system() {
         local installer_eligibility_rc=0
         macos_installer_candidate_still_eligible "$installer_app" "$installer_identity" \
             "$current_macos_version" "$system_cleanup_deadline" || installer_eligibility_rc=$?
-        if mole_rc_timeout "$installer_eligibility_rc"; then
+        if void_rc_timeout "$installer_eligibility_rc"; then
             installer_status=124
             break
         elif [[ $installer_eligibility_rc -ge 128 ]]; then
@@ -528,7 +528,7 @@ clean_deep_system() {
         local age_days=$((($(get_epoch_seconds) - installer_mtime) / 86400))
         local size_kb
         local installer_size_timeout=""
-        if ! installer_size_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
+        if ! installer_size_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" \
             "$system_cleanup_deadline"); then
             installer_status=124
             break
@@ -536,7 +536,7 @@ clean_deep_system() {
         local installer_size_rc=0
         size_kb=$(get_path_size_kb "$installer_app" \
             "$installer_size_timeout") || installer_size_rc=$?
-        if mole_rc_timeout "$installer_size_rc"; then
+        if void_rc_timeout "$installer_size_rc"; then
             installer_status=124
             break
         elif [[ $installer_size_rc -ge 128 ]]; then
@@ -549,7 +549,7 @@ clean_deep_system() {
             installer_eligibility_rc=0
             macos_installer_candidate_still_eligible "$installer_app" "$installer_identity" \
                 "$current_macos_version" "$system_cleanup_deadline" || installer_eligibility_rc=$?
-            if mole_rc_timeout "$installer_eligibility_rc"; then
+            if void_rc_timeout "$installer_eligibility_rc"; then
                 installer_status=124
                 break
             elif [[ $installer_eligibility_rc -ge 128 ]]; then
@@ -565,7 +565,7 @@ clean_deep_system() {
             local installer_remove_rc=0
             safe_sudo_remove "$installer_app" "$size_kb" \
                 "$system_cleanup_deadline" || installer_remove_rc=$?
-            if mole_rc_timeout "$installer_remove_rc"; then
+            if void_rc_timeout "$installer_remove_rc"; then
                 installer_status=124
                 break
             fi
@@ -576,7 +576,7 @@ clean_deep_system() {
             if [[ $installer_remove_rc -eq 0 ]]; then
                 log_success "$app_name, $size_human"
                 installer_cleaned=$((installer_cleaned + 1))
-                mole_add_cleaned_row 1 "$size_kb"
+                void_add_cleaned_row 1 "$size_kb"
             fi
         fi
     done
@@ -623,13 +623,13 @@ clean_deep_system() {
         fi
         local rebuildable_exists_rc=0
         local rebuildable_probe_timeout=""
-        rebuildable_probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        rebuildable_probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
             "$system_cleanup_deadline") || rebuildable_exists_rc=$?
         if [[ $rebuildable_exists_rc -eq 0 ]]; then
-            _mole_bounded_sudo "$rebuildable_probe_timeout" \
+            _void_bounded_sudo "$rebuildable_probe_timeout" \
                 -n test -e "$rebuildable_cache_dir" < /dev/null 2> /dev/null || rebuildable_exists_rc=$?
         fi
-        if mole_rc_timeout "$rebuildable_exists_rc"; then
+        if void_rc_timeout "$rebuildable_exists_rc"; then
             rebuildable_cache_status=124
             break
         fi
@@ -640,7 +640,7 @@ clean_deep_system() {
         [[ $rebuildable_exists_rc -eq 0 ]] || continue
         local rebuildable_remove_rc=0
         safe_sudo_remove "$rebuildable_cache_dir" "" "$system_cleanup_deadline" || rebuildable_remove_rc=$?
-        if mole_rc_timeout "$rebuildable_remove_rc"; then
+        if void_rc_timeout "$rebuildable_remove_rc"; then
             rebuildable_cache_status=124
             break
         fi
@@ -675,7 +675,7 @@ clean_deep_system() {
     local gpu_scan_rc=0
     if gpu_scan_file=$(create_temp_file 2> /dev/null); then
         local gpu_scan_timeout=""
-        gpu_scan_timeout=$(_mole_timeout_with_deadline 8 "$system_cleanup_deadline") || gpu_scan_rc=$?
+        gpu_scan_timeout=$(_void_timeout_with_deadline 8 "$system_cleanup_deadline") || gpu_scan_rc=$?
         if [[ $gpu_scan_rc -eq 0 ]]; then
             # -path "*/C/*" is a test, not a prune: without the container-level
             # prune find walks the entire T/ temp tree to depth 8 even though
@@ -703,8 +703,8 @@ clean_deep_system() {
                     continue
                 fi
                 local gpu_stale_rc=0
-                gpu_cache_dir_is_stale "$gpu_cache_dir" "$MOLE_GPU_CACHE_AGE_DAYS" || gpu_stale_rc=$?
-                if mole_rc_timeout "$gpu_stale_rc"; then
+                gpu_cache_dir_is_stale "$gpu_cache_dir" "$VOID_GPU_CACHE_AGE_DAYS" || gpu_stale_rc=$?
+                if void_rc_timeout "$gpu_stale_rc"; then
                     gpu_scan_rc=124
                     break
                 elif [[ $gpu_stale_rc -ge 128 ]]; then
@@ -714,7 +714,7 @@ clean_deep_system() {
                 [[ $gpu_stale_rc -eq 0 ]] || continue
                 local gpu_remove_rc=0
                 safe_sudo_remove "$gpu_cache_dir" "" "$system_cleanup_deadline" || gpu_remove_rc=$?
-                if mole_rc_timeout_or_signal "$gpu_remove_rc"; then
+                if void_rc_timeout_or_signal "$gpu_remove_rc"; then
                     gpu_scan_rc=$gpu_remove_rc
                     break
                 fi
@@ -767,7 +767,7 @@ clean_deep_system() {
     local idle_scan_file=""
     if idle_scan_file=$(create_temp_file 2> /dev/null); then
         local idle_scan_timeout=""
-        idle_scan_timeout=$(_mole_timeout_with_deadline 8 "$system_cleanup_deadline") || idle_tmp_status=$?
+        idle_scan_timeout=$(_void_timeout_with_deadline 8 "$system_cleanup_deadline") || idle_tmp_status=$?
         if [[ $idle_tmp_status -eq 0 ]]; then
             _materialize_idleassetsd_temp_dirs "$idle_scan_file" "$idle_scan_timeout" || idle_tmp_status=$?
         fi
@@ -784,10 +784,10 @@ clean_deep_system() {
                     idle_tmp_status=$idle_tmp_rc
                     break
                 fi
-                if [[ $idle_tmp_rc -eq 0 && ${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
+                if [[ $idle_tmp_rc -eq 0 && ${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
                     idle_tmp_cleaned=$((idle_tmp_cleaned + 1))
-                    idle_tmp_removed=$((idle_tmp_removed + MOLE_SAFE_SUDO_FIND_DELETE_COUNT))
-                    idle_tmp_removed_kb=$((idle_tmp_removed_kb + ${MOLE_SAFE_SUDO_FIND_DELETE_KB:-0}))
+                    idle_tmp_removed=$((idle_tmp_removed + VOID_SAFE_SUDO_FIND_DELETE_COUNT))
+                    idle_tmp_removed_kb=$((idle_tmp_removed_kb + ${VOID_SAFE_SUDO_FIND_DELETE_KB:-0}))
                 elif [[ $idle_tmp_rc -ne 0 && $idle_tmp_status -eq 0 ]]; then
                     idle_tmp_status=$idle_tmp_rc
                 fi
@@ -806,7 +806,7 @@ clean_deep_system() {
     fi
     if [[ $idle_tmp_cleaned -gt 0 ]]; then
         log_success "Stale wallpaper downloads"
-        mole_add_cleaned_row "$idle_tmp_removed" "$idle_tmp_removed_kb"
+        void_add_cleaned_row "$idle_tmp_removed" "$idle_tmp_removed_kb"
     fi
     if system_cleanup_budget_reached "$system_cleanup_deadline"; then
         report_system_cleanup_budget_reached
@@ -819,16 +819,16 @@ clean_deep_system() {
     local diag_removed=0 diag_removed_kb=0
     local diag_status=0
     local diag_rc=0
-    safe_sudo_find_delete "$diag_base" "*" "$MOLE_LOG_AGE_DAYS" "f" "5" \
+    safe_sudo_find_delete "$diag_base" "*" "$VOID_LOG_AGE_DAYS" "f" "5" \
         "$system_cleanup_deadline" || diag_rc=$?
     if [[ $diag_rc -ge 128 ]]; then
         stop_section_spinner
         return "$diag_rc"
     fi
-    if [[ $diag_rc -eq 0 && ${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
+    if [[ $diag_rc -eq 0 && ${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
         diag_cleaned=1
-        diag_removed=$((diag_removed + MOLE_SAFE_SUDO_FIND_DELETE_COUNT))
-        diag_removed_kb=$((diag_removed_kb + ${MOLE_SAFE_SUDO_FIND_DELETE_KB:-0}))
+        diag_removed=$((diag_removed + VOID_SAFE_SUDO_FIND_DELETE_COUNT))
+        diag_removed_kb=$((diag_removed_kb + ${VOID_SAFE_SUDO_FIND_DELETE_KB:-0}))
     elif [[ $diag_rc -ne 0 ]]; then
         diag_status=$diag_rc
     fi
@@ -839,15 +839,15 @@ clean_deep_system() {
     else
         diag_rc=0
         safe_sudo_find_delete "/private/var/db/DiagnosticPipeline" "*" \
-            "$MOLE_LOG_AGE_DAYS" "f" "5" "$system_cleanup_deadline" || diag_rc=$?
+            "$VOID_LOG_AGE_DAYS" "f" "5" "$system_cleanup_deadline" || diag_rc=$?
         if [[ $diag_rc -ge 128 ]]; then
             stop_section_spinner
             return "$diag_rc"
         fi
-        if [[ $diag_rc -eq 0 && ${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
+        if [[ $diag_rc -eq 0 && ${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-0} -gt 0 ]]; then
             diag_cleaned=1
-            diag_removed=$((diag_removed + MOLE_SAFE_SUDO_FIND_DELETE_COUNT))
-            diag_removed_kb=$((diag_removed_kb + ${MOLE_SAFE_SUDO_FIND_DELETE_KB:-0}))
+            diag_removed=$((diag_removed + VOID_SAFE_SUDO_FIND_DELETE_COUNT))
+            diag_removed_kb=$((diag_removed_kb + ${VOID_SAFE_SUDO_FIND_DELETE_KB:-0}))
         elif [[ $diag_rc -ne 0 && $diag_status -eq 0 ]]; then
             diag_status=$diag_rc
         fi
@@ -858,7 +858,7 @@ clean_deep_system() {
     fi
     if [[ $diag_cleaned -eq 1 ]]; then
         log_success "System diagnostic logs"
-        mole_add_cleaned_row "$diag_removed" "$diag_removed_kb"
+        void_add_cleaned_row "$diag_removed" "$diag_removed_kb"
     fi
     if system_cleanup_budget_reached "$system_cleanup_deadline"; then
         report_system_cleanup_budget_reached
@@ -867,21 +867,21 @@ clean_deep_system() {
 
     start_section_spinner "Cleaning power logs..."
     local power_rc=0
-    safe_sudo_find_delete "/private/var/db/powerlog" "*" "$MOLE_LOG_AGE_DAYS" "f" "5" \
+    safe_sudo_find_delete "/private/var/db/powerlog" "*" "$VOID_LOG_AGE_DAYS" "f" "5" \
         "$system_cleanup_deadline" || power_rc=$?
     if [[ $power_rc -ge 128 ]]; then
         stop_section_spinner
         return "$power_rc"
     fi
-    local power_cleaned=${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-0}
-    local power_cleaned_kb=${MOLE_SAFE_SUDO_FIND_DELETE_KB:-0}
+    local power_cleaned=${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-0}
+    local power_cleaned_kb=${VOID_SAFE_SUDO_FIND_DELETE_KB:-0}
     stop_section_spinner
     if [[ $power_rc -ne 0 ]]; then
         report_system_cleanup_incomplete "Power logs" "$power_rc"
     fi
     if [[ $power_rc -eq 0 && $power_cleaned -gt 0 ]]; then
         log_success "Power logs"
-        mole_add_cleaned_row "$power_cleaned" "$power_cleaned_kb"
+        void_add_cleaned_row "$power_cleaned" "$power_cleaned_kb"
     fi
     if system_cleanup_budget_reached "$system_cleanup_deadline"; then
         report_system_cleanup_budget_reached
@@ -907,10 +907,10 @@ clean_deep_system() {
         stats_rc=124
     else
         local stats_timeout=""
-        stats_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
+        stats_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" \
             "$system_cleanup_deadline") || stats_rc=$?
         if [[ $stats_rc -eq 0 ]]; then
-            stats_out=$(_mole_bounded_sudo_find "$stats_timeout" \
+            stats_out=$(_void_bounded_sudo_find "$stats_timeout" \
                 "$mem_reports_dir" -maxdepth 5 -type f -mtime +30 -exec "$STAT_BSD" -f "%z" {} + 2> /dev/null |
                 awk '{c++; s+=$1} END {print c+0, s+0}') || stats_rc=$?
         fi
@@ -935,8 +935,8 @@ clean_deep_system() {
         stop_section_spinner
         return "$mem_rc"
     fi
-    local mem_removed_count=${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-0}
-    local mem_removed_kb=${MOLE_SAFE_SUDO_FIND_DELETE_KB:-0}
+    local mem_removed_count=${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-0}
+    local mem_removed_kb=${VOID_SAFE_SUDO_FIND_DELETE_KB:-0}
     if [[ $mem_rc -eq 0 && $mem_removed_count -gt 0 ]]; then
         if [[ "${DRY_RUN:-}" != "true" ]]; then
             mem_cleaned=1
@@ -955,13 +955,13 @@ clean_deep_system() {
         fi
     elif [[ $mem_rc -ne 0 ]]; then
         report_system_cleanup_incomplete "Memory exception reports" "$mem_rc"
-    elif mole_rc_timeout "$stats_rc"; then
+    elif void_rc_timeout "$stats_rc"; then
         report_system_cleanup_incomplete "Memory exception report sizing" "$stats_rc"
     fi
     stop_section_spinner
     if [[ $mem_cleaned -eq 1 ]]; then
         log_success "Memory exception reports"
-        mole_add_cleaned_row "$mem_removed_count" "$mem_removed_kb"
+        void_add_cleaned_row "$mem_removed_count" "$mem_removed_kb"
     fi
     return 0
 }
@@ -970,13 +970,13 @@ time_machine_candidate_identity() {
     local path="$1"
     local deadline_seconds="$2"
     local identity_timeout=""
-    identity_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    identity_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         "$deadline_seconds") || return $?
     run_with_timeout "$identity_timeout" "$STAT_BSD" -f%d:%i:%m "$path" < /dev/null 2> /dev/null
 }
 
 # Recheck every destructive predicate immediately before tmutil sees the path.
-# tmutil remains the owner of backup deletion, but Mole must not hand it a path
+# tmutil remains the owner of backup deletion, but Void must not hand it a path
 # that changed identity/age or became active after the completed scan.
 time_machine_candidate_still_eligible() {
     local path="$1"
@@ -1025,12 +1025,12 @@ time_machine_candidate_still_eligible() {
 # df takes -T as a list of types to select, and its type column needs -Y,
 # which macOS 12 and 13 do not have, so the mount table is the source every
 # supported release has. The options are the last parenthesized group, as in
-# mole_network_volume_mounted, so a volume name that looks like options cannot
+# void_network_volume_mounted, so a volume name that looks like options cannot
 # answer for another volume. Timeouts and signals return their status.
 time_machine_volume_fs_type() {
     local volume="$1" table="" rc=0 line="" options="" fs_type="unknown"
-    table=$(_mole_mount_table) || rc=$?
-    if mole_rc_timeout_or_signal "$rc"; then
+    table=$(_void_mount_table) || rc=$?
+    if void_rc_timeout_or_signal "$rc"; then
         return "$rc"
     fi
     if [[ $rc -eq 0 ]]; then
@@ -1060,12 +1060,12 @@ clean_time_machine_failed_backups() {
     local spinner_active=true
     local tm_info=""
     local tm_info_rc=0
-    tm_info=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" tmutil destinationinfo 2>&1) || tm_info_rc=$?
+    tm_info=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" tmutil destinationinfo 2>&1) || tm_info_rc=$?
     if [[ $tm_info_rc -ge 128 ]]; then
         stop_section_spinner
         return "$tm_info_rc"
     fi
-    if mole_rc_timeout "$tm_info_rc"; then
+    if void_rc_timeout "$tm_info_rc"; then
         stop_section_spinner
         echo -e "  ${YELLOW}!${NC} Time Machine cleanup · skipped (configuration check timed out)"
         note_activity
@@ -1096,11 +1096,11 @@ clean_time_machine_failed_backups() {
         stop_section_spinner
         return "$rc_tm_running"
     fi
-    if [[ $rc_tm_running -eq 0 || $rc_tm_running -eq 2 ]] || mole_rc_timeout "$rc_tm_running"; then
+    if [[ $rc_tm_running -eq 0 || $rc_tm_running -eq 2 ]] || void_rc_timeout "$rc_tm_running"; then
         if [[ "$spinner_active" == "true" ]]; then
             stop_section_spinner
         fi
-        if [[ $rc_tm_running -eq 2 ]] || mole_rc_timeout "$rc_tm_running"; then
+        if [[ $rc_tm_running -eq 2 ]] || void_rc_timeout "$rc_tm_running"; then
             echo -e "  ${YELLOW}!${NC} Time Machine cleanup · skipped (status unknown)"
             note_activity
         else
@@ -1154,7 +1154,7 @@ clean_time_machine_failed_backups() {
         if [[ $fs_probe_rc -ge 128 ]]; then
             tm_interrupt_rc=$fs_probe_rc
             break
-        elif mole_rc_timeout "$fs_probe_rc"; then
+        elif void_rc_timeout "$fs_probe_rc"; then
             tm_scan_incomplete=true
             tm_scan_timed_out=true
             break
@@ -1166,7 +1166,7 @@ clean_time_machine_failed_backups() {
         if [[ -d "$backupdb_dir" ]]; then
             local backupdb_scan_rc=0
             local backupdb_scan_timeout=""
-            backupdb_scan_timeout=$(_mole_timeout_with_deadline 15 "$tm_scan_deadline") || backupdb_scan_rc=$?
+            backupdb_scan_timeout=$(_void_timeout_with_deadline 15 "$tm_scan_deadline") || backupdb_scan_rc=$?
             if [[ $backupdb_scan_rc -eq 0 ]]; then
                 materialize_completed_system_scan "$tm_scan_file" "$backupdb_scan_timeout" find "$backupdb_dir" \
                     -maxdepth 3 -type d \( -name "*.inProgress" -o -name "*.inprogress" \) \
@@ -1179,7 +1179,7 @@ clean_time_machine_failed_backups() {
             if [[ $backupdb_scan_rc -ne 0 ]]; then
                 debug_log "Skipping incomplete backups in $backupdb_dir: scan status $backupdb_scan_rc"
                 tm_scan_incomplete=true
-                mole_rc_timeout "$backupdb_scan_rc" && tm_scan_timed_out=true
+                void_rc_timeout "$backupdb_scan_rc" && tm_scan_timed_out=true
                 continue
             fi
             while IFS= read -r -d '' inprogress_file; do
@@ -1193,7 +1193,7 @@ clean_time_machine_failed_backups() {
                 if [[ $candidate_identity_rc -ge 128 ]]; then
                     tm_interrupt_rc=$candidate_identity_rc
                     break
-                elif mole_rc_timeout "$candidate_identity_rc"; then
+                elif void_rc_timeout "$candidate_identity_rc"; then
                     tm_scan_timed_out=true
                     break
                 elif [[ $candidate_identity_rc -ne 0 ]]; then
@@ -1207,19 +1207,19 @@ clean_time_machine_failed_backups() {
                 local current_time
                 current_time=$(get_epoch_seconds)
                 local hours_old=$(((current_time - file_mtime) / 3600))
-                if [[ $hours_old -lt $MOLE_TM_BACKUP_SAFE_HOURS ]]; then
+                if [[ $hours_old -lt $VOID_TM_BACKUP_SAFE_HOURS ]]; then
                     continue
                 fi
                 local size_kb
                 local size_timeout=""
-                size_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
+                size_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" \
                     "$tm_scan_deadline") || {
                     tm_scan_timed_out=true
                     break
                 }
                 local size_rc=0
                 size_kb=$(get_path_size_kb "$inprogress_file" "$size_timeout") || size_rc=$?
-                if mole_rc_timeout "$size_rc"; then
+                if void_rc_timeout "$size_rc"; then
                     tm_scan_timed_out=true
                     break
                 elif [[ $size_rc -ge 128 ]]; then
@@ -1253,11 +1253,11 @@ clean_time_machine_failed_backups() {
                 fi
                 local eligibility_rc=0
                 time_machine_candidate_still_eligible "$inprogress_file" "$candidate_identity" \
-                    "$MOLE_TM_BACKUP_SAFE_HOURS" "$tm_scan_deadline" || eligibility_rc=$?
+                    "$VOID_TM_BACKUP_SAFE_HOURS" "$tm_scan_deadline" || eligibility_rc=$?
                 if [[ $eligibility_rc -ge 128 ]]; then
                     tm_interrupt_rc=$eligibility_rc
                     break
-                elif mole_rc_timeout "$eligibility_rc"; then
+                elif void_rc_timeout "$eligibility_rc"; then
                     tm_scan_timed_out=true
                     break
                 elif [[ $eligibility_rc -ne 0 ]]; then
@@ -1266,7 +1266,7 @@ clean_time_machine_failed_backups() {
                 fi
                 local tm_delete_timeout=""
                 local tm_delete_rc=0
-                tm_delete_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
+                tm_delete_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" \
                     "$tm_scan_deadline") || tm_delete_rc=$?
                 if [[ $tm_delete_rc -eq 0 ]]; then
                     run_with_timeout "$tm_delete_timeout" tmutil delete "$inprogress_file" 2> /dev/null || tm_delete_rc=$?
@@ -1276,7 +1276,7 @@ clean_time_machine_failed_backups() {
                     line_color=$(cleanup_result_color_kb "$size_kb")
                     echo -e "  ${line_color}${ICON_SUCCESS}${NC} Incomplete backup: $backup_name${NC} · $(colorize_human_size "${size_human}")"
                     tm_cleaned=$((tm_cleaned + 1))
-                    mole_add_cleaned_row 1 "$size_kb"
+                    void_add_cleaned_row 1 "$size_kb"
                     note_activity
                 else
                     echo -e "  ${YELLOW}!${NC} Could not delete: $backup_name · try manually with sudo"
@@ -1286,7 +1286,7 @@ clean_time_machine_failed_backups() {
                     if [[ $tm_delete_rc -ge 128 ]]; then
                         tm_interrupt_rc=$tm_delete_rc
                         break
-                    elif mole_rc_timeout "$tm_delete_rc"; then
+                    elif void_rc_timeout "$tm_delete_rc"; then
                         tm_scan_timed_out=true
                         break
                     fi
@@ -1309,11 +1309,11 @@ clean_time_machine_failed_backups() {
             local mounted_path=""
             local hdiutil_info=""
             local hdiutil_rc=0
-            hdiutil_info=$(run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" hdiutil info 2> /dev/null) || hdiutil_rc=$?
+            hdiutil_info=$(run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" hdiutil info 2> /dev/null) || hdiutil_rc=$?
             if [[ $hdiutil_rc -ge 128 ]]; then
                 tm_interrupt_rc=$hdiutil_rc
                 break
-            elif mole_rc_timeout "$hdiutil_rc"; then
+            elif void_rc_timeout "$hdiutil_rc"; then
                 tm_scan_incomplete=true
                 tm_scan_timed_out=true
                 break
@@ -1323,7 +1323,7 @@ clean_time_machine_failed_backups() {
             if [[ -n "$mounted_path" && -d "$mounted_path" ]]; then
                 local mounted_scan_rc=0
                 local mounted_scan_timeout=""
-                mounted_scan_timeout=$(_mole_timeout_with_deadline 15 "$tm_scan_deadline") || mounted_scan_rc=$?
+                mounted_scan_timeout=$(_void_timeout_with_deadline 15 "$tm_scan_deadline") || mounted_scan_rc=$?
                 if [[ $mounted_scan_rc -eq 0 ]]; then
                     materialize_completed_system_scan "$tm_scan_file" "$mounted_scan_timeout" find "$mounted_path" \
                         -maxdepth 3 -type d \( -name "*.inProgress" -o -name "*.inprogress" \) \
@@ -1336,7 +1336,7 @@ clean_time_machine_failed_backups() {
                 if [[ $mounted_scan_rc -ne 0 ]]; then
                     debug_log "Skipping incomplete backups in $mounted_path: scan status $mounted_scan_rc"
                     tm_scan_incomplete=true
-                    mole_rc_timeout "$mounted_scan_rc" && tm_scan_timed_out=true
+                    void_rc_timeout "$mounted_scan_rc" && tm_scan_timed_out=true
                     continue
                 fi
                 while IFS= read -r -d '' inprogress_file; do
@@ -1349,7 +1349,7 @@ clean_time_machine_failed_backups() {
                     if [[ $candidate_identity_rc -ge 128 ]]; then
                         tm_interrupt_rc=$candidate_identity_rc
                         break
-                    elif mole_rc_timeout "$candidate_identity_rc"; then
+                    elif void_rc_timeout "$candidate_identity_rc"; then
                         tm_scan_timed_out=true
                         break
                     elif [[ $candidate_identity_rc -ne 0 ]]; then
@@ -1361,19 +1361,19 @@ clean_time_machine_failed_backups() {
                     local current_time
                     current_time=$(get_epoch_seconds)
                     local hours_old=$(((current_time - file_mtime) / 3600))
-                    if [[ $hours_old -lt $MOLE_TM_BACKUP_SAFE_HOURS ]]; then
+                    if [[ $hours_old -lt $VOID_TM_BACKUP_SAFE_HOURS ]]; then
                         continue
                     fi
                     local size_kb
                     local size_timeout=""
-                    size_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
+                    size_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" \
                         "$tm_scan_deadline") || {
                         tm_scan_timed_out=true
                         break
                     }
                     local size_rc=0
                     size_kb=$(get_path_size_kb "$inprogress_file" "$size_timeout") || size_rc=$?
-                    if mole_rc_timeout "$size_rc"; then
+                    if void_rc_timeout "$size_rc"; then
                         tm_scan_timed_out=true
                         break
                     elif [[ $size_rc -ge 128 ]]; then
@@ -1405,11 +1405,11 @@ clean_time_machine_failed_backups() {
                     fi
                     local eligibility_rc=0
                     time_machine_candidate_still_eligible "$inprogress_file" "$candidate_identity" \
-                        "$MOLE_TM_BACKUP_SAFE_HOURS" "$tm_scan_deadline" || eligibility_rc=$?
+                        "$VOID_TM_BACKUP_SAFE_HOURS" "$tm_scan_deadline" || eligibility_rc=$?
                     if [[ $eligibility_rc -ge 128 ]]; then
                         tm_interrupt_rc=$eligibility_rc
                         break
-                    elif mole_rc_timeout "$eligibility_rc"; then
+                    elif void_rc_timeout "$eligibility_rc"; then
                         tm_scan_timed_out=true
                         break
                     elif [[ $eligibility_rc -ne 0 ]]; then
@@ -1418,7 +1418,7 @@ clean_time_machine_failed_backups() {
                     fi
                     local tm_delete_timeout=""
                     local tm_delete_rc=0
-                    tm_delete_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
+                    tm_delete_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" \
                         "$tm_scan_deadline") || tm_delete_rc=$?
                     if [[ $tm_delete_rc -eq 0 ]]; then
                         run_with_timeout "$tm_delete_timeout" tmutil delete "$inprogress_file" 2> /dev/null || tm_delete_rc=$?
@@ -1428,7 +1428,7 @@ clean_time_machine_failed_backups() {
                         line_color=$(cleanup_result_color_kb "$size_kb")
                         echo -e "  ${line_color}${ICON_SUCCESS}${NC} Incomplete APFS backup in $bundle_name: $backup_name${NC} · $(colorize_human_size "${size_human}")"
                         tm_cleaned=$((tm_cleaned + 1))
-                        mole_add_cleaned_row 1 "$size_kb"
+                        void_add_cleaned_row 1 "$size_kb"
                         note_activity
                     else
                         echo -e "  ${YELLOW}!${NC} Could not delete from bundle: $backup_name"
@@ -1437,7 +1437,7 @@ clean_time_machine_failed_backups() {
                         if [[ $tm_delete_rc -ge 128 ]]; then
                             tm_interrupt_rc=$tm_delete_rc
                             break
-                        elif mole_rc_timeout "$tm_delete_rc"; then
+                        elif void_rc_timeout "$tm_delete_rc"; then
                             tm_scan_timed_out=true
                             break
                         fi
@@ -1475,7 +1475,7 @@ tm_is_running() {
     local status_rc=0
     local deadline_seconds="${1:-}"
     local status_timeout=""
-    status_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    status_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         "$deadline_seconds") || status_rc=$?
     if [[ $status_rc -eq 0 ]]; then
         st="$(run_with_timeout "$status_timeout" tmutil status 2> /dev/null)" || status_rc=$?
@@ -1499,10 +1499,10 @@ clean_local_snapshots() {
     if ! command -v tmutil > /dev/null 2>&1; then
         return 0
     fi
-    # No tmutil while a network share is mounted (see mole_network_volume_mounted).
+    # No tmutil while a network share is mounted (see void_network_volume_mounted).
     local network_mount_rc=0
-    mole_network_volume_mounted || network_mount_rc=$?
-    mole_rc_signal "$network_mount_rc" && return "$network_mount_rc"
+    void_network_volume_mounted || network_mount_rc=$?
+    void_rc_signal "$network_mount_rc" && return "$network_mount_rc"
     [[ $network_mount_rc -eq 1 ]] || return 0
     # The Time Machine row needs Time Machine configured and idle; snapshots
     # from other backup apps are listed either way (#1916).
@@ -1531,7 +1531,7 @@ clean_local_snapshots() {
     start_section_spinner "Checking local snapshots..."
     local snapshot_list=""
     local snapshot_rc=0
-    snapshot_list=$(run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" \
+    snapshot_list=$(run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" \
         tmutil listlocalsnapshots / 2> /dev/null) || snapshot_rc=$?
     stop_section_spinner
     [[ $snapshot_rc -ge 128 ]] && return "$snapshot_rc"
@@ -1539,7 +1539,7 @@ clean_local_snapshots() {
     [[ -z "$snapshot_list" ]] && return 0
 
     local snapshot_rows
-    snapshot_rows=$(mole_local_snapshot_rows "$include_tm" <<< "$snapshot_list")
+    snapshot_rows=$(void_local_snapshot_rows "$include_tm" <<< "$snapshot_list")
     if [[ -n "$snapshot_rows" ]]; then
         printf '%s\n' "$snapshot_rows"
         note_activity

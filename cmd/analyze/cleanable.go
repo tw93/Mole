@@ -13,17 +13,17 @@ const (
 	cacheDirTagFileName  = "CACHEDIR.TAG"
 	cacheDirTagSignature = "Signature: 8a477f597d28d172789f06886806bc55"
 	// A writer names itself in the comment under the signature, well within
-	// this bounded read, as in mo purge.
+	// this bounded read, as in vo purge.
 	cacheDirTagReadLimit = 1024
 )
 
-// isCleanableDir marks paths safe to delete manually (not handled by mo clean).
+// isCleanableDir marks paths safe to delete manually (not handled by vo clean).
 func isCleanableDir(path string) bool {
 	if path == "" {
 		return false
 	}
 
-	// Exclude paths mo clean already handles.
+	// Exclude paths vo clean already handles.
 	if isHandledByMoClean(path) {
 		return false
 	}
@@ -38,7 +38,7 @@ func isCleanableDir(path string) bool {
 
 	// A CACHEDIR.TAG says "leave this out of backups", not "this can be
 	// rebuilt": restic, borg and Kopia users tag a Downloads or VM folder with
-	// it. Only the tag a build tool wrote counts, as in mo purge.
+	// it. Only the tag a build tool wrote counts, as in vo purge.
 	if hasBuildToolCacheDirTag(path) {
 		return true
 	}
@@ -48,7 +48,7 @@ func isCleanableDir(path string) bool {
 
 // hasBuildToolCacheDirTag reports a regular CACHEDIR.TAG that starts with the
 // signature and names Cargo or Swift Package Manager as its writer, the rule
-// mole_cachedir_tag_proves_build_output applies in lib/clean/purge_shared.sh.
+// void_cachedir_tag_proves_build_output applies in lib/clean/purge_shared.sh.
 func hasBuildToolCacheDirTag(path string) bool {
 	tagPath := filepath.Join(path, cacheDirTagFileName)
 	info, err := os.Lstat(tagPath)
@@ -76,7 +76,7 @@ func hasBuildToolCacheDirTag(path string) bool {
 	return strings.Contains(tag, "created by cargo") || strings.Contains(tag, "Swift Package Manager")
 }
 
-// isHandledByMoClean checks if a path is cleaned by mo clean.
+// isHandledByMoClean checks if a path is cleaned by vo clean.
 func isHandledByMoClean(path string) bool {
 	for _, fragment := range moCleanHandledPathFragments {
 		if strings.Contains(path, fragment) {

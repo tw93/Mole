@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home dart-cache
+    void_test_setup_home dart-cache
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -26,13 +26,13 @@ setup() {
 }
 
 @test "Dart cleanup removes only analysis-driver contents through the real sink" {
-    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
-MOLE_CURRENT_COMMAND=clean
+VOID_DRY_RUN=0
+VOID_CURRENT_COMMAND=clean
 clean_dart_analysis_cache
 root="$HOME/.dartServer"
 [[ -d "$root/.analysis-driver" && ! -e "$root/.analysis-driver/ab" && ! -e "$root/.analysis-driver/.hidden" ]] || exit 1
@@ -41,18 +41,18 @@ for kept in "$root/plugins/state" "$root/.analysis-cache/state" "$HOME/.pub-cach
     [[ -f "$kept" ]] || { echo "LOST:$kept"; exit 1; }
 done
 [[ "$files_cleaned" == 2 ]] || exit 1
-grep -q 'REMOVED.*\.analysis-driver/' "$HOME/Library/Logs/mole/operations.log" || exit 1
+grep -q 'REMOVED.*\.analysis-driver/' "$HOME/Library/Logs/void/operations.log" || exit 1
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "Dart cleanup preview reports cache contents and changes nothing" {
-    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=true
-MOLE_DRY_RUN=1
+VOID_DRY_RUN=1
 clean_dart_analysis_cache
 [[ -f "$HOME/.dartServer/.analysis-driver/ab/data" && -f "$HOME/.dartServer/.analysis-driver/.hidden/data" ]] || exit 1
 EOF
@@ -62,7 +62,7 @@ EOF
 
 @test "Dart cleanup respects root and child whitelist entries" {
     for scope in root child; do
-        run env HOME="$DART_TEST_HOME/$scope" PROJECT_ROOT="$PROJECT_ROOT" SCOPE="$scope" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+        run env HOME="$DART_TEST_HOME/$scope" PROJECT_ROOT="$PROJECT_ROOT" SCOPE="$scope" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 root="$HOME/.dartServer/.analysis-driver"
 mkdir -p "$root/keep" "$root/remove"
@@ -71,7 +71,7 @@ printf data > "$root/remove/data"
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 if [[ "$SCOPE" == root ]]; then WHITELIST_PATTERNS=("$root/*"); else WHITELIST_PATTERNS=("$root/keep"); fi
 clean_dart_analysis_cache
 [[ -f "$root/keep/data" ]] || exit 1
@@ -83,12 +83,12 @@ EOF
 
 @test "Dart cleanup retains caches while process state is busy or unknown" {
     for process_rc in 0 2; do
-        run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" PROCESS_RC="$process_rc" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+        run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" PROCESS_RC="$process_rc" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return "$PROCESS_RC"; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_dart_analysis_cache
 [[ -f "$HOME/.dartServer/.analysis-driver/ab/data" && "$files_cleaned" == 0 ]] || exit 1
 EOF
@@ -97,7 +97,7 @@ EOF
 }
 
 @test "Dart process probe covers runtimes and snapshot launches without unrelated matches" {
-    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() {
@@ -127,7 +127,7 @@ EOF
 
 @test "Dart cleanup refuses symlinked state root cache root and cache children" {
     for component in container root child; do
-        run env HOME="$DART_TEST_HOME/$component" PROJECT_ROOT="$PROJECT_ROOT" COMPONENT="$component" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+        run env HOME="$DART_TEST_HOME/$component" PROJECT_ROOT="$PROJECT_ROOT" COMPONENT="$component" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 root="$HOME/.dartServer/.analysis-driver"
 mkdir -p "$root" "$HOME/elsewhere"
@@ -141,7 +141,7 @@ printf user > "$HOME/elsewhere/user-file"
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_dart_analysis_cache
 [[ -f "$HOME/elsewhere/user-file" ]] || exit 1
 if [[ "$COMPONENT" == child ]]; then
@@ -156,7 +156,7 @@ EOF
 
 @test "Dart cleanup rechecks activity after sizing in preview and real cleanup" {
     for dry_run in true false; do
-        run env HOME="$DART_TEST_HOME/$dry_run" PROJECT_ROOT="$PROJECT_ROOT" TEST_DRY_RUN="$dry_run" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+        run env HOME="$DART_TEST_HOME/$dry_run" PROJECT_ROOT="$PROJECT_ROOT" TEST_DRY_RUN="$dry_run" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 root="$HOME/.dartServer/.analysis-driver"
 mkdir -p "$root/ab"
@@ -165,7 +165,7 @@ source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { [[ -f "$HOME/owner-started" ]]; }
 get_cleanup_path_size_kb() { touch "$HOME/owner-started"; echo 1; }
 DRY_RUN="$TEST_DRY_RUN"
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_dart_analysis_cache
 [[ -f "$HOME/owner-started" && -f "$root/ab/data" && "$files_cleaned" == 0 ]] || exit 1
 EOF
@@ -175,7 +175,7 @@ EOF
 
 @test "Dart cleanup rejects container and root replacement after sizing" {
     for component in container root; do
-        run env HOME="$DART_TEST_HOME/$component" PROJECT_ROOT="$PROJECT_ROOT" COMPONENT="$component" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+        run env HOME="$DART_TEST_HOME/$component" PROJECT_ROOT="$PROJECT_ROOT" COMPONENT="$component" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 root="$HOME/.dartServer/.analysis-driver"
 mkdir -p "$root/ab"
@@ -192,7 +192,7 @@ get_cleanup_path_size_kb() {
     echo 1
 }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_dart_analysis_cache
 [[ -f "$HOME/swapped" && "$(cat "$root/ab/data")" == replacement && "$files_cleaned" == 0 ]] || exit 1
 EOF
@@ -201,14 +201,14 @@ EOF
 }
 
 @test "Dart cleanup rechecks processes at the final removal boundary" {
-    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { [[ -f "$HOME/final-boundary" ]]; }
-_MOLE_SAFE_REMOVE_FINAL_GUARD=dart_test_final_guard
+_VOID_SAFE_REMOVE_FINAL_GUARD=dart_test_final_guard
 dart_test_final_guard() { touch "$HOME/final-boundary"; return 0; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_dart_analysis_cache
 [[ -f "$HOME/final-boundary" && -f "$HOME/.dartServer/.analysis-driver/ab/data" && "$files_cleaned" == 0 ]] || exit 1
 EOF
@@ -216,7 +216,7 @@ EOF
 }
 
 @test "Dart cleanup does not count a failed removal as freed cache" {
-    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
@@ -226,7 +226,7 @@ safe_remove() {
     dart_test_safe_remove "$@"
 }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_dart_analysis_cache
 [[ -f "$HOME/.dartServer/.analysis-driver/.hidden/data" && ! -e "$HOME/.dartServer/.analysis-driver/ab" ]] || exit 1
 [[ "$files_cleaned" == 1 ]] || exit 1
@@ -235,7 +235,7 @@ EOF
 }
 
 @test "Dart cleanup skips absent and empty caches without probing processes" {
-    run env HOME="$DART_TEST_HOME/absent" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$DART_TEST_HOME/absent" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { echo UNEXPECTED_PROBE >> "$HOME/probes"; return 2; }
@@ -249,12 +249,12 @@ EOF
 }
 
 @test "Dart cleanup does not traverse custom analyzer state locations" {
-    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" ANALYZER_STATE_LOCATION_OVERRIDE="$DART_TEST_HOME/custom-state" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" ANALYZER_STATE_LOCATION_OVERRIDE="$DART_TEST_HOME/custom-state" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_dart_analysis_cache
 [[ -f "$ANALYZER_STATE_LOCATION_OVERRIDE/.analysis-driver/state" ]] || exit 1
 EOF
@@ -262,7 +262,7 @@ EOF
 }
 
 @test "Dart cleanup is dispatched by the language cleaner" {
-    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+    run env HOME="$DART_TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 safe_clean() { :; }

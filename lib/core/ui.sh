@@ -1,23 +1,23 @@
 #!/bin/bash
-# Mole - UI Components
+# Void - UI Components
 # Terminal UI utilities: cursor control, keyboard input, spinners, menus
 
 set -euo pipefail
 
-if [[ -n "${MOLE_UI_LOADED:-}" ]]; then
+if [[ -n "${VOID_UI_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_UI_LOADED=1
+readonly VOID_UI_LOADED=1
 
-if [[ -z "${MOLE_BASE_LOADED:-}" ]]; then
-    if [[ -z "${_MOLE_CORE_DIR:-}" ]]; then
-        _mole_src="${BASH_SOURCE[0]}"
-        _mole_dir="${_mole_src%/*}"
-        [[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
-        _MOLE_CORE_DIR="$(cd "$_mole_dir" && pwd)"
-        unset _mole_src _mole_dir
+if [[ -z "${VOID_BASE_LOADED:-}" ]]; then
+    if [[ -z "${_VOID_CORE_DIR:-}" ]]; then
+        _void_src="${BASH_SOURCE[0]}"
+        _void_dir="${_void_src%/*}"
+        [[ "$_void_dir" == "$_void_src" ]] && _void_dir="."
+        _VOID_CORE_DIR="$(cd "$_void_dir" && pwd)"
+        unset _void_src _void_dir
     fi
-    source "$_MOLE_CORE_DIR/base.sh"
+    source "$_VOID_CORE_DIR/base.sh"
 fi
 
 # Timeout for the second key of a multi-key sequence (e.g. gg -> jump to top).
@@ -26,9 +26,9 @@ fi
 # silently disabled the gg shortcut. Use a snappy sub-second wait where it is
 # supported and fall back to a 1s integer timeout on Bash 3.2.
 if [[ "${BASH_VERSINFO[0]:-0}" -ge 4 ]]; then
-    readonly MOLE_KEY_SEQ_TIMEOUT="0.3"
+    readonly VOID_KEY_SEQ_TIMEOUT="0.3"
 else
-    readonly MOLE_KEY_SEQ_TIMEOUT="1"
+    readonly VOID_KEY_SEQ_TIMEOUT="1"
 fi
 
 # Cursor control
@@ -38,10 +38,16 @@ show_cursor() { [[ -t 1 ]] && printf '\033[?25h' >&2 || true; }
 
 # OSC 7501 program status. Callers supply protocol constants only. A report
 # replaces the previous record, so include the program name on every write.
-mole_report_program_status() {
+void_report_program_status() {
+    # A front end can ask for a machine-readable stream on stderr even when it
+    # is a pipe rather than a terminal. One line per state change; Void.app and
+    # the other UIs pace their progress display from these real engine states.
+    if [[ -n "${VOID_PROGRESS_STREAM:-}" ]]; then
+        printf '@@VOID_STATUS\t%s\t%s\n' "${1:-}" "${2:-}" >&2 || true
+    fi
     [[ -t 2 ]] || return 0
     local kind="${2:-}"
-    printf '\033]7501;state=%s:app=mole%s\033\134' "$1" "${kind:+:kind=$kind}" >&2 || true
+    printf '\033]7501;state=%s:app=void%s\033\134' "$1" "${kind:+:kind=$kind}" >&2 || true
 }
 
 # Terminal columns a string takes, the width charmbracelet/x/ansi StringWidth
@@ -52,7 +58,7 @@ mole_report_program_status() {
 # can still differ. Bash 3.2's printf "'c" yields only the first byte, so
 # UTF-8 is decoded by hand in the C locale; no forks. Locked by
 # "get_display_width matches the Go width table" in core_common.bats.
-_mole_get_display_width_into() {
+_void_get_display_width_into() {
     local _gdw_dest="$1"
     local str="$2"
     local had_lc=${LC_ALL+x} old_lc="${LC_ALL:-}"
@@ -286,17 +292,17 @@ _mole_get_display_width_into() {
 
 get_display_width() {
     local _gdw_out=0
-    _mole_get_display_width_into _gdw_out "$1"
+    _void_get_display_width_into _gdw_out "$1"
     echo "$_gdw_out"
 }
 
 # Truncate string by display width (handles CJK)
-_mole_truncate_by_display_width_into() {
+_void_truncate_by_display_width_into() {
     local _tbw_dest="$1"
     local str="$2"
     local max_width="$3"
     local _tbw_current_width=0
-    _mole_get_display_width_into _tbw_current_width "$str"
+    _void_get_display_width_into _tbw_current_width "$str"
 
     if [[ $_tbw_current_width -le $max_width ]]; then
         printf -v "$_tbw_dest" '%s' "$str"
@@ -373,7 +379,7 @@ _mole_truncate_by_display_width_into() {
 
 truncate_by_display_width() {
     local _tbw_out=""
-    _mole_truncate_by_display_width_into _tbw_out "$1" "$2"
+    _void_truncate_by_display_width_into _tbw_out "$1" "$2"
     # printf, not echo: a string such as "-n" or "-e" is an echo option.
     printf '%s\n' "$_tbw_out"
 }
@@ -467,7 +473,7 @@ read_key() {
                     *) echo "OTHER" ;;
                 esac
             fi
-        elif [[ "${MOLE_READ_KEY_FORCE_CHAR:-}" == "1" ]]; then
+        elif [[ "${VOID_READ_KEY_FORCE_CHAR:-}" == "1" ]]; then
             echo "QUIT"
         else
             echo "OTHER"
@@ -475,7 +481,7 @@ read_key() {
         return 0
     fi
 
-    if [[ "${MOLE_READ_KEY_FORCE_CHAR:-}" == "1" ]]; then
+    if [[ "${VOID_READ_KEY_FORCE_CHAR:-}" == "1" ]]; then
         [[ -z "$key" ]] && {
             echo "ENTER"
             return 0
@@ -512,7 +518,7 @@ read_key() {
         'l' | 'L') echo "RIGHT" ;;
         'G') echo "BOTTOM" ;;
         'g')
-            if IFS= read -r -s -n 1 -t "$MOLE_KEY_SEQ_TIMEOUT" rest 2> /dev/null; then
+            if IFS= read -r -s -n 1 -t "$VOID_KEY_SEQ_TIMEOUT" rest 2> /dev/null; then
                 if [[ "$rest" == "g" ]]; then
                     echo "TOP"
                 else
@@ -532,7 +538,7 @@ read_key() {
 
 # Absolute path on purpose: a version-manager shim earlier on PATH can fail or
 # start slowly, and this runs after every menu key.
-_mole_drain_with_perl() {
+_void_drain_with_perl() {
     [[ -x /usr/bin/perl ]] || return 127
     /usr/bin/perl -MPOSIX=tcflush,TCIFLUSH -e '
         my $timeout = shift;
@@ -557,7 +563,7 @@ drain_pending_input() {
     # Bash 3.2 rejects fractional read timeouts, and read -t 0 never consumes
     # input. Use macOS's Perl for the short idle wait without changing TTY modes.
     if [[ "${BASH_VERSINFO[0]:-0}" -lt 4 ]]; then
-        if _mole_drain_with_perl "$idle_timeout"; then
+        if _void_drain_with_perl "$idle_timeout"; then
             return 0
         fi
         # An integer read would block a terminal for a full second per call,
@@ -596,13 +602,13 @@ INLINE_SPINNER_MSG_FILE=""
 INLINE_SPINNER_CONTROL_DIR=""
 
 create_inline_spinner_control_dir() {
-    ensure_mole_temp_root || return 1
-    local control_root="$MOLE_RESOLVED_TMPDIR"
+    ensure_void_temp_root || return 1
+    local control_root="$VOID_RESOLVED_TMPDIR"
 
     [[ -d "$control_root" && ! -L "$control_root" ]] || return 1
-    INLINE_SPINNER_CONTROL_DIR=$(umask 077 && mktemp -d "$control_root/.mole-spinner.XXXXXX") || return 1
+    INLINE_SPINNER_CONTROL_DIR=$(umask 077 && mktemp -d "$control_root/.void-spinner.XXXXXX") || return 1
     [[ -d "$INLINE_SPINNER_CONTROL_DIR" && ! -L "$INLINE_SPINNER_CONTROL_DIR" && -O "$INLINE_SPINNER_CONTROL_DIR" ]] || return 1
-    MOLE_TEMP_DIRS+=("$INLINE_SPINNER_CONTROL_DIR")
+    VOID_TEMP_DIRS+=("$INLINE_SPINNER_CONTROL_DIR")
 }
 
 _INLINE_SPINNER_LAST_MSG=""
@@ -635,9 +641,9 @@ format_spinner_message() {
     # the width a CJK name takes, and a byte slice splits a character.
     if [[ "$message" == *[![:ascii:]]* ]]; then
         local _fsm_width=0
-        _mole_get_display_width_into _fsm_width "$message"
+        _void_get_display_width_into _fsm_width "$message"
         if ((_fsm_width > available)); then
-            _mole_truncate_by_display_width_into message "$message" "$available"
+            _void_truncate_by_display_width_into message "$message" "$available"
         fi
     elif [[ ${#message} -gt $available ]]; then
         message="${message:0:$((available - 3))}..."
@@ -687,7 +693,7 @@ start_inline_spinner() {
 
             # Cooperative exit on stop_file, interrupted immediately via SIGTERM.
             while [[ ! -f "$stop_file" ]]; do
-                local c="${MO_SPINNER_FRAMES[$((i % ${#MO_SPINNER_FRAMES[@]}))]}"
+                local c="${VO_SPINNER_FRAMES[$((i % ${#VO_SPINNER_FRAMES[@]}))]}"
                 # Re-read the message each frame; erase the line only when the
                 # text changed (a shorter message would leave remnants), and
                 # keep erase + redraw in one write so no blank frame shows.
@@ -700,7 +706,7 @@ start_inline_spinner() {
                     fi
                 fi
                 # Output to stderr to avoid interfering with stdout
-                printf "${frame_lead}${MOLE_SPINNER_PREFIX:-}${BLUE}%s${NC} %s" "$c" "$current_message" >&2 || break
+                printf "${frame_lead}${VOID_SPINNER_PREFIX:-}${BLUE}%s${NC} %s" "$c" "$current_message" >&2 || break
                 i=$((i + 1))
                 /bin/sleep 0.08 &
                 _sleep_pid=$!
@@ -780,20 +786,20 @@ mo_spinner_chars() {
     printf "%s\n" "⠖" "⠲" "⠴" "⠦"
 }
 
-# Fill MO_SPINNER_FRAMES, one frame per element, for every spinner loop.
+# Fill VO_SPINNER_FRAMES, one frame per element, for every spinner loop.
 # LC_ALL=C makes ${var:i:1} slice bytes, so multibyte frames must never be
 # indexed out of a single string.
 mo_load_spinner_frames() {
-    MO_SPINNER_FRAMES=()
+    VO_SPINNER_FRAMES=()
     local frame=""
     while IFS= read -r frame; do
-        [[ -n "$frame" ]] && MO_SPINNER_FRAMES[${#MO_SPINNER_FRAMES[@]}]="$frame"
+        [[ -n "$frame" ]] && VO_SPINNER_FRAMES[${#VO_SPINNER_FRAMES[@]}]="$frame"
     done < <(mo_spinner_chars)
-    [[ ${#MO_SPINNER_FRAMES[@]} -gt 0 ]] || MO_SPINNER_FRAMES=("|" "/" "-" "\\")
+    [[ ${#VO_SPINNER_FRAMES[@]} -gt 0 ]] || VO_SPINNER_FRAMES=("|" "/" "-" "\\")
 }
 
 # Format relative time for compact display (e.g., 3d ago)
-_mole_format_last_used_summary_into() {
+_void_format_last_used_summary_into() {
     local _flus_dest="$1"
     local _flus_val="$2"
     local _flus_out=""
@@ -826,7 +832,7 @@ _mole_format_last_used_summary_into() {
 
 format_last_used_summary() {
     local _flus_res=""
-    _mole_format_last_used_summary_into _flus_res "$1"
+    _void_format_last_used_summary_into _flus_res "$1"
     echo "$_flus_res"
 }
 
@@ -834,10 +840,10 @@ format_last_used_summary() {
 # Returns 0 if FDA is granted, 1 if denied, 2 if unknown
 has_full_disk_access() {
     # Cache the result to avoid repeated checks
-    if [[ -n "${MOLE_HAS_FDA:-}" ]]; then
-        if [[ "$MOLE_HAS_FDA" == "1" ]]; then
+    if [[ -n "${VOID_HAS_FDA:-}" ]]; then
+        if [[ "$VOID_HAS_FDA" == "1" ]]; then
             return 0
-        elif [[ "$MOLE_HAS_FDA" == "unknown" ]]; then
+        elif [[ "$VOID_HAS_FDA" == "unknown" ]]; then
             return 2
         else
             return 1
@@ -878,15 +884,15 @@ has_full_disk_access() {
     # 3. tested_count > 0 && accessible_count = 0: No FDA → no
     if [[ $tested_count -eq 0 ]]; then
         # Can't determine - test paths don't exist, treat as unknown
-        export MOLE_HAS_FDA="unknown"
+        export VOID_HAS_FDA="unknown"
         return 2
     elif [[ $accessible_count -gt 0 ]]; then
         # At least one path is accessible → has FDA
-        export MOLE_HAS_FDA=1
+        export VOID_HAS_FDA=1
         return 0
     else
         # Tested paths exist but not accessible → no FDA
-        export MOLE_HAS_FDA=0
+        export VOID_HAS_FDA=0
         return 1
     fi
 }

@@ -75,9 +75,9 @@ paginated_multi_select() {
     # callers deciding between "user cancelled" and "selection broke" need to
     # tell them apart. Reset here so a stale value from a previous menu can
     # never masquerade as this run's answer.
-    _MOLE_MENU_USER_QUIT=0
+    _VOID_MENU_USER_QUIT=0
     local external_alt_screen=false
-    if [[ "${MOLE_MANAGED_ALT_SCREEN:-}" == "1" || "${MOLE_MANAGED_ALT_SCREEN:-}" == "true" ]]; then
+    if [[ "${VOID_MANAGED_ALT_SCREEN:-}" == "1" || "${VOID_MANAGED_ALT_SCREEN:-}" == "true" ]]; then
         external_alt_screen=true
     fi
 
@@ -91,14 +91,14 @@ paginated_multi_select() {
     local items_per_page=$(_pm_calculate_items_per_page)
     local cursor_pos=0
     local top_index=0
-    local sort_mode="${MOLE_MENU_SORT_MODE:-date}" # date|name|size
-    local sort_reverse="${MOLE_MENU_SORT_REVERSE:-false}"
+    local sort_mode="${VOID_MENU_SORT_MODE:-date}" # date|name|size
+    local sort_reverse="${VOID_MENU_SORT_REVERSE:-false}"
     local filter_text="" # Filter keyword
     local filter_text_lower=""
-    local ignore_initial_enter="${MOLE_MENU_IGNORE_INITIAL_ENTER:-false}"
+    local ignore_initial_enter="${VOID_MENU_IGNORE_INITIAL_ENTER:-false}"
     # Only callers that opt in get A; selecting every app to remove in one key
     # is not a shortcut the app selector should offer.
-    local select_all_enabled="${_MOLE_MENU_SELECT_ALL:-false}"
+    local select_all_enabled="${_VOID_MENU_SELECT_ALL:-false}"
 
     # Metadata (optional)
     # epochs[i]   -> last_used_epoch (numeric) for item i
@@ -111,23 +111,23 @@ paginated_multi_select() {
     local has_epoch_metadata="false"
     local has_size_metadata="false"
     local has_filter_names="false"
-    if [[ -n "${MOLE_MENU_META_EPOCHS:-}" ]]; then
+    if [[ -n "${VOID_MENU_META_EPOCHS:-}" ]]; then
         while IFS= read -r v; do
             epochs+=("${v:-0}")
             [[ "${v:-0}" =~ ^[0-9]+$ && "${v:-0}" -gt 0 ]] && has_epoch_metadata="true"
-        done < <(_pm_parse_csv_to_array "$MOLE_MENU_META_EPOCHS")
+        done < <(_pm_parse_csv_to_array "$VOID_MENU_META_EPOCHS")
     fi
-    if [[ -n "${MOLE_MENU_META_SIZEKB:-}" ]]; then
+    if [[ -n "${VOID_MENU_META_SIZEKB:-}" ]]; then
         while IFS= read -r v; do
             sizekb+=("${v:-0}")
             [[ "${v:-0}" =~ ^[0-9]+$ && "${v:-0}" -gt 0 ]] && has_size_metadata="true"
-        done < <(_pm_parse_csv_to_array "$MOLE_MENU_META_SIZEKB")
+        done < <(_pm_parse_csv_to_array "$VOID_MENU_META_SIZEKB")
     fi
     if [[ "$has_epoch_metadata" == "true" || "$has_size_metadata" == "true" ]]; then
         has_metadata="true"
     fi
-    if [[ -n "${MOLE_MENU_FILTER_NAMES:-}" ]]; then
-        while IFS= read -r v; do filter_names+=("$v"); done <<< "$MOLE_MENU_FILTER_NAMES"
+    if [[ -n "${VOID_MENU_FILTER_NAMES:-}" ]]; then
+        while IFS= read -r v; do filter_names+=("$v"); done <<< "$VOID_MENU_FILTER_NAMES"
         has_filter_names="true"
     fi
     local has_sort_controls=false
@@ -186,7 +186,7 @@ paginated_multi_select() {
     local -a view_indices=()
     local -a filter_targets_lower=()
     local has_ascii_lowercase=false
-    declare -f mole_ascii_lowercase > /dev/null 2>&1 && has_ascii_lowercase=true
+    declare -f void_ascii_lowercase > /dev/null 2>&1 && has_ascii_lowercase=true
     local i
     for ((i = 0; i < total_items; i++)); do
         orig_indices[i]=$i
@@ -201,7 +201,7 @@ paginated_multi_select() {
         # Runs once per item before the first draw; skip the per-item fork
         # when base.sh is loaded. Both produce the bytes LC_ALL=C tr does.
         if [[ $has_ascii_lowercase == true ]]; then
-            mole_ascii_lowercase filter_target_lower "$filter_target"
+            void_ascii_lowercase filter_target_lower "$filter_target"
         else
             filter_target_lower=$(printf "%s" "$filter_target" | LC_ALL=C tr '[:upper:]' '[:lower:]')
         fi
@@ -216,8 +216,8 @@ paginated_multi_select() {
         selected[i]=false
     done
 
-    if [[ -n "${MOLE_PRESELECTED_INDICES:-}" ]]; then
-        local cleaned_preselect="${MOLE_PRESELECTED_INDICES//[[:space:]]/}"
+    if [[ -n "${VOID_PRESELECTED_INDICES:-}" ]]; then
+        local cleaned_preselect="${VOID_PRESELECTED_INDICES//[[:space:]]/}"
         local -a initial_indices=()
         IFS=',' read -ra initial_indices <<< "$cleaned_preselect"
         for idx in "${initial_indices[@]}"; do
@@ -271,9 +271,9 @@ paginated_multi_select() {
     # Cleanup function
     _pm_cleanup() {
         _menu_restore_traps
-        unset MOLE_READ_KEY_FORCE_CHAR
-        export MOLE_MENU_SORT_MODE="${sort_mode:-name}"
-        export MOLE_MENU_SORT_REVERSE="${sort_reverse:-false}"
+        unset VOID_READ_KEY_FORCE_CHAR
+        export VOID_MENU_SORT_MODE="${sort_mode:-name}"
+        export VOID_MENU_SORT_REVERSE="${sort_reverse:-false}"
         restore_terminal
     }
 
@@ -388,7 +388,7 @@ paginated_multi_select() {
                         k="${filter_targets_lower[id]}"
                         k="${k//$'\t'/ }"
                         # A leading U+200E (WhatsApp) would sort after Z.
-                        mole_strip_invisible_marks k "$k"
+                        void_strip_invisible_marks k "$k"
                         ;;
                 esac
                 printf "%s\t%s\n" "$k" "$id" >> "$tmpfile"
@@ -507,7 +507,7 @@ paginated_multi_select() {
         printf "\033[1;1H" >&2
         if [[ -n "$filter_text" ]]; then
             local marker=""
-            [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]] && marker="_"
+            [[ -n "${VOID_READ_KEY_FORCE_CHAR:-}" ]] && marker="_"
             local counts="(${#view_indices[@]}/$total_items; $selected_count selected)"
             local cols="${COLUMNS:-$(tput cols 2> /dev/null || echo 80)}"
             [[ "$cols" =~ ^[0-9]+$ ]] || cols=80
@@ -524,7 +524,7 @@ paginated_multi_select() {
                 query_display="...$query_display"
             fi
             printf "\r\033[2K${YELLOW}/ Search: %s%s${NC}  ${GRAY}%s${NC}\n" "$query_display" "$marker" "$counts" >&2
-        elif [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
+        elif [[ -n "${VOID_READ_KEY_FORCE_CHAR:-}" ]]; then
             printf '%b' "\r\033[2K${YELLOW}/ Search: _ ${NC}${GRAY}(type to search)${NC}\n" >&2
         else
             printf "\r\033[2K${PURPLE_BOLD}%s${NC}  ${GRAY}%d/%d selected${NC}\n" "${title}" "$selected_count" "$total_items" >&2
@@ -535,7 +535,7 @@ paginated_multi_select() {
     # Returns 0 if character was handled, 1 if not in filter mode
     handle_filter_char() {
         local char="$1"
-        if [[ -z "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
+        if [[ -z "${VOID_READ_KEY_FORCE_CHAR:-}" ]]; then
             return 1
         fi
         if [[ "$char" =~ ^[[:print:]]$ ]]; then
@@ -587,7 +587,7 @@ paginated_multi_select() {
         [[ -z "$term_width" ]] && term_width=$(tput cols 2> /dev/null || echo 80)
         [[ "$term_width" =~ ^[0-9]+$ ]] || term_width=80
         local -a controls=() optional_controls=()
-        if [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
+        if [[ -n "${VOID_READ_KEY_FORCE_CHAR:-}" ]]; then
             local -a _segs_filter=("${GRAY}Enter Apply${NC}" "${GRAY}Backspace${NC}" "${GRAY}Ctrl+U Clear${NC}" "${GRAY}Esc Clear${NC}")
             controls=("${_segs_filter[@]}")
             optional_controls=("${GRAY}Ctrl+U Clear${NC}" "${GRAY}Backspace${NC}")
@@ -704,16 +704,16 @@ paginated_multi_select() {
 
         case "$key" in
             "QUIT")
-                if [[ -n "$filter_text" || -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
+                if [[ -n "$filter_text" || -n "${VOID_READ_KEY_FORCE_CHAR:-}" ]]; then
                     filter_text=""
                     filter_text_lower=""
-                    unset MOLE_READ_KEY_FORCE_CHAR
+                    unset VOID_READ_KEY_FORCE_CHAR
                     rebuild_view
                     cursor_pos=0
                     top_index=0
                     need_full_redraw=true
                 else
-                    _MOLE_MENU_USER_QUIT=1
+                    _VOID_MENU_USER_QUIT=1
                     _pm_cleanup
                     return 1
                 fi
@@ -726,7 +726,7 @@ paginated_multi_select() {
                     ((cursor_pos--))
                     local new_cursor=$cursor_pos
 
-                    if [[ -n "$filter_text" || -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
+                    if [[ -n "$filter_text" || -n "${VOID_READ_KEY_FORCE_CHAR:-}" ]]; then
                         draw_header
                     fi
 
@@ -744,7 +744,7 @@ paginated_multi_select() {
                 elif [[ $top_index -gt 0 ]]; then
                     ((top_index--))
 
-                    if [[ -n "$filter_text" || -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
+                    if [[ -n "$filter_text" || -n "${VOID_READ_KEY_FORCE_CHAR:-}" ]]; then
                         draw_header
                     fi
 
@@ -781,7 +781,7 @@ paginated_multi_select() {
                             cursor_pos=$((cursor_pos + 1))
                             local new_cursor=$cursor_pos
 
-                            if [[ -n "$filter_text" || -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
+                            if [[ -n "$filter_text" || -n "${VOID_READ_KEY_FORCE_CHAR:-}" ]]; then
                                 draw_header
                             fi
 
@@ -804,7 +804,7 @@ paginated_multi_select() {
                                 cursor_pos=$((visible_count - 1))
                             fi
 
-                            if [[ -n "$filter_text" || -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
+                            if [[ -n "$filter_text" || -n "${VOID_READ_KEY_FORCE_CHAR:-}" ]]; then
                                 draw_header
                             fi
 
@@ -983,15 +983,15 @@ paginated_multi_select() {
                 ;;
             "CHAR:?")
                 if ! handle_filter_char "?"; then
-                    export MOLE_READ_KEY_FORCE_CHAR=1
+                    export VOID_READ_KEY_FORCE_CHAR=1
                     need_full_redraw=true
                 fi
                 ;;
             "CHAR:/")
-                if [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
-                    unset MOLE_READ_KEY_FORCE_CHAR
+                if [[ -n "${VOID_READ_KEY_FORCE_CHAR:-}" ]]; then
+                    unset VOID_READ_KEY_FORCE_CHAR
                 else
-                    export MOLE_READ_KEY_FORCE_CHAR=1
+                    export VOID_READ_KEY_FORCE_CHAR=1
                 fi
                 need_full_redraw=true
                 ;;
@@ -1022,8 +1022,8 @@ paginated_multi_select() {
                 handle_filter_char "${key#CHAR:}" || true
                 ;;
             "ENTER")
-                if [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
-                    unset MOLE_READ_KEY_FORCE_CHAR
+                if [[ -n "${VOID_READ_KEY_FORCE_CHAR:-}" ]]; then
+                    unset VOID_READ_KEY_FORCE_CHAR
                     need_full_redraw=true
                     continue
                 fi
@@ -1063,7 +1063,7 @@ paginated_multi_select() {
                 done
 
                 # 2. If nothing selected, auto-select current item
-                if [[ $has_selection == false && "${_MOLE_MENU_KEEP_EMPTY:-false}" != true ]]; then
+                if [[ $has_selection == false && "${_VOID_MENU_KEEP_EMPTY:-false}" != true ]]; then
                     local idx=$((top_index + cursor_pos))
                     if [[ $idx -lt ${#view_indices[@]} ]]; then
                         local real="${view_indices[idx]}"
@@ -1087,10 +1087,10 @@ paginated_multi_select() {
                 fi
 
                 _menu_restore_traps
-                MOLE_SELECTION_RESULT="$final_result"
-                unset MOLE_READ_KEY_FORCE_CHAR
-                export MOLE_MENU_SORT_MODE="${sort_mode:-name}"
-                export MOLE_MENU_SORT_REVERSE="${sort_reverse:-false}"
+                VOID_SELECTION_RESULT="$final_result"
+                unset VOID_READ_KEY_FORCE_CHAR
+                export VOID_MENU_SORT_MODE="${sort_mode:-name}"
+                export VOID_MENU_SORT_REVERSE="${sort_reverse:-false}"
                 restore_terminal
                 return 0
                 ;;
@@ -1104,7 +1104,7 @@ paginated_multi_select() {
         # escape sequence (Shift+Arrow, F5) never lands in the search term.
         case "$key" in
             CHAR:* | SPACE | DELETE)
-                if [[ -z "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
+                if [[ -z "${VOID_READ_KEY_FORCE_CHAR:-}" ]]; then
                     drain_pending_input
                 fi
                 ;;

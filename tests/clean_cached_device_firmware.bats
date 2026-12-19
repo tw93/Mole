@@ -3,16 +3,16 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home device-firmware
+    void_test_setup_home device-firmware
 
-    MOLE_TEST_MODE=1
-    export MOLE_TEST_MODE
+    VOID_TEST_MODE=1
+    export VOID_TEST_MODE
 
     mkdir -p "$HOME"
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -32,7 +32,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 
 # Existing behavior cases use conclusively idle firmware; guard cases override it.
-_mole_paths_have_open_handle() { return 1; }
+_void_paths_have_open_handle() { return 1; }
 
 files_cleaned=0
 total_size_cleaned=0
@@ -54,7 +54,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 
 # Existing behavior cases use conclusively idle firmware; guard cases override it.
-_mole_paths_have_open_handle() { return 1; }
+_void_paths_have_open_handle() { return 1; }
 
 IPHONE_DIR="$HOME/Library/iTunes/iPhone Software Updates"
 IPAD_DIR="$HOME/Library/iTunes/iPad Software Updates"
@@ -95,7 +95,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 
 # Existing behavior cases use conclusively idle firmware; guard cases override it.
-_mole_paths_have_open_handle() { return 1; }
+_void_paths_have_open_handle() { return 1; }
 
 CONFIG_DIR="$HOME/Library/Group Containers/K36BKF7T3D.group.com.apple.configurator/Library/Caches/Firmware/iPhone"
 mkdir -p "$CONFIG_DIR"
@@ -127,7 +127,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 
 # Existing behavior cases use conclusively idle firmware; guard cases override it.
-_mole_paths_have_open_handle() { return 1; }
+_void_paths_have_open_handle() { return 1; }
 
 IPHONE_DIR="$HOME/Library/iTunes/iPhone Software Updates"
 mkdir -p "$IPHONE_DIR"
@@ -166,7 +166,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 
 # Existing behavior cases use conclusively idle firmware; guard cases override it.
-_mole_paths_have_open_handle() { return 1; }
+_void_paths_have_open_handle() { return 1; }
 
 IPHONE_DIR="$HOME/Library/iTunes/iPhone Software Updates"
 mkdir -p "$IPHONE_DIR"
@@ -206,7 +206,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 
 # Existing behavior cases use conclusively idle firmware; guard cases override it.
-_mole_paths_have_open_handle() { return 1; }
+_void_paths_have_open_handle() { return 1; }
 
 IPHONE_DIR="$HOME/Library/iTunes/iPhone Software Updates"
 mkdir -p "$IPHONE_DIR"
@@ -238,7 +238,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 
 # Existing behavior cases use conclusively idle firmware; guard cases override it.
-_mole_paths_have_open_handle() { return 1; }
+_void_paths_have_open_handle() { return 1; }
 
 IPHONE_DIR="$HOME/Library/iTunes/iPhone Software Updates"
 mkdir -p "$IPHONE_DIR"
@@ -279,7 +279,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 
 # Existing behavior cases use conclusively idle firmware; guard cases override it.
-_mole_paths_have_open_handle() { return 1; }
+_void_paths_have_open_handle() { return 1; }
 
 TV_DIR="$HOME/Library/iTunes/Apple TV Software Updates"
 mkdir -p "$TV_DIR"
@@ -319,14 +319,14 @@ source "$PROJECT_ROOT/lib/clean/user.sh"
 file="$HOME/Library/iTunes/Apple TV Software Updates/restore.ipsw"
 mkdir -p "${file%/*}"
 printf firmware > "$file"
-_mole_paths_have_open_handle() { printf 'probe\n' >> "$HOME/probes"; return "$PROBE_STATUS"; }
+_void_paths_have_open_handle() { printf 'probe\n' >> "$HOME/probes"; return "$PROBE_STATUS"; }
 get_path_size_kb() { echo 1; }
 safe_remove() { echo UNEXPECTED_DELETE; return 0; }
 files_cleaned=0 total_size_cleaned=0 total_items=0
-MOLE_CURRENT_COMMAND=clean
+VOID_CURRENT_COMMAND=clean
 clean_cached_device_firmware
 [[ -s "$HOME/probes" && -f "$file" ]] || exit 1
-[[ "$files_cleaned" == 0 && "${MOLE_CLEAN_CANCEL_STATUS:-0}" == 0 ]] || exit 1
+[[ "$files_cleaned" == 0 && "${VOID_CLEAN_CANCEL_STATUS:-0}" == 0 ]] || exit 1
 EOF
             [ "$status" -eq 0 ]
             [[ "$output" != *UNEXPECTED_DELETE* && "$output" != *"Cached device firmware"* ]] || return 1
@@ -344,7 +344,7 @@ file="$HOME/Library/iTunes/Apple TV Software Updates/racing.ipsw"
 mkdir -p "${file%/*}"
 printf firmware > "$file"
 rm -f "$HOME/firmware-open"
-_mole_paths_have_open_handle() { [[ -f "$HOME/firmware-open" ]]; }
+_void_paths_have_open_handle() { [[ -f "$HOME/firmware-open" ]]; }
 get_path_size_kb() { touch "$HOME/firmware-open"; echo 1; }
 files_cleaned=0 total_size_cleaned=0 total_items=0
 clean_cached_device_firmware
@@ -367,7 +367,7 @@ printf original > "$file"
 rm -f "$HOME/firmware-sized"
 replace_file() { mv "$file" "$file.original"; printf replacement > "$file"; }
 get_path_size_kb() { [[ "$PHASE" != size ]] || replace_file; touch "$HOME/firmware-sized"; echo 1; }
-_mole_paths_have_open_handle() {
+_void_paths_have_open_handle() {
     if [[ "$PHASE" == final && -f "$HOME/firmware-sized" ]]; then replace_file; fi
     return 1
 }
@@ -391,17 +391,17 @@ mkdir -p "${first%/*}" "${later%/*}"
 printf firmware > "$first"
 printf firmware > "$later"
 rm -f "$HOME/firmware-sized"
-_mole_paths_have_open_handle() {
+_void_paths_have_open_handle() {
     [[ "$1" == "$first" ]] || { echo UNEXPECTED_LATER_PROBE; return 1; }
     if [[ "$PHASE" == initial || -f "$HOME/firmware-sized" ]]; then return 130; fi
     return 1
 }
 get_path_size_kb() { touch "$HOME/firmware-sized"; echo 1; }
-MOLE_CURRENT_COMMAND=clean
+VOID_CURRENT_COMMAND=clean
 files_cleaned=0 total_size_cleaned=0 total_items=0
 rc=0
 clean_cached_device_firmware || rc=$?
-[[ "$rc" == 130 && "${MOLE_CLEAN_CANCEL_STATUS:-0}" == 130 ]] || exit 1
+[[ "$rc" == 130 && "${VOID_CLEAN_CANCEL_STATUS:-0}" == 130 ]] || exit 1
 [[ -f "$first" && -f "$later" && "$files_cleaned" == 0 ]] || exit 1
 EOF
         [ "$status" -eq 0 ]
@@ -418,7 +418,7 @@ root="$HOME/Library/iTunes"
 mkdir -p "$HOME/redirected" "$HOME/Library"
 printf firmware > "$HOME/redirected/keep.ipsw"
 ln -s "$HOME/redirected" "$root"
-_mole_paths_have_open_handle() { echo UNEXPECTED_PROBE; return 1; }
+_void_paths_have_open_handle() { echo UNEXPECTED_PROBE; return 1; }
 files_cleaned=0 total_size_cleaned=0 total_items=0
 # A linked iTunes ancestor must not expose this physical update directory.
 mkdir -p "$HOME/redirected/Apple TV Software Updates"
@@ -447,7 +447,7 @@ printf partial > "$root/downloading.ipsw.download"
 printf nested > "$root/nested/keep.ipsw"
 printf backup > "$HOME/Library/Application Support/MobileSync/Backup/keep.ipsw"
 ln -s "$root/nested/keep.ipsw" "$root/link.ipsw"
-_mole_paths_have_open_handle() { printf '%s\n' "$1" >> "$HOME/probes"; return 1; }
+_void_paths_have_open_handle() { printf '%s\n' "$1" >> "$HOME/probes"; return 1; }
 get_path_size_kb() { echo 1; }
 files_cleaned=0 total_size_cleaned=0 total_items=0
 clean_cached_device_firmware
@@ -465,7 +465,7 @@ EOF
     # Real lsof under a loaded parallel suite can outlive the 2 s probe budget,
     # and a timed-out probe keeps the file by design. This case is about what
     # lsof reports, not the budget, so give it room.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false MOLE_TIMEOUT_QUICK_DETECT_SEC=30 /bin/bash <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false VOID_TIMEOUT_QUICK_DETECT_SEC=30 /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -474,7 +474,7 @@ mkdir -p "${file%/*}"
 printf firmware > "$file"
 # This fixture owns every handle involved. Use real lsof without asking for sudo;
 # production still requires complete process visibility before allowing removal.
-_mole_complete_lsof_mode() { _MOLE_COMPLETE_LSOF_MODE=direct; return 0; }
+_void_complete_lsof_mode() { _VOID_COMPLETE_LSOF_MODE=direct; return 0; }
 get_path_size_kb() { echo 1; }
 files_cleaned=0 total_size_cleaned=0 total_items=0
 exec 9< "$file"
@@ -497,7 +497,7 @@ EOF
             printf firmware > "$case_home/Library/iTunes/Apple TV Software Updates/later.ipsw"
 
             run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" SIZE_RC="$size_rc" MODE="$mode" \
-                MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 MOLE_CLEAN_SIZING_TIMEOUTS=0 \
+                VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 VOID_CLEAN_SIZING_TIMEOUTS=0 \
                 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -509,7 +509,7 @@ else
 fi
 note_activity() { :; }
 is_path_whitelisted() { return 1; }
-_mole_paths_have_open_handle() { return 1; }
+_void_paths_have_open_handle() { return 1; }
 get_path_size_kb() {
     if [[ "$1" == *"first.ipsw" ]]; then
         return "$SIZE_RC"
@@ -524,7 +524,7 @@ total_size_cleaned=0
 total_items=0
 rc=0
 clean_cached_device_firmware || rc=$?
-printf 'RC=%s CANCEL=%s TIMEOUTS=%s CLEANED=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}" "${MOLE_CLEAN_SIZING_TIMEOUTS:-0}" "$files_cleaned"
+printf 'RC=%s CANCEL=%s TIMEOUTS=%s CLEANED=%s\n' "$rc" "${VOID_CLEAN_CANCEL_STATUS:-0}" "${VOID_CLEAN_SIZING_TIMEOUTS:-0}" "$files_cleaned"
 EOF
 
             [ "$status" -eq 0 ] || { echo "$size_rc/$mode: $output"; return 1; }

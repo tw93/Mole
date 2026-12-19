@@ -3,17 +3,17 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home system-clean
+    void_test_setup_home system-clean
 
     # Prevent AppleScript permission dialogs during tests
-    MOLE_TEST_MODE=1
-    export MOLE_TEST_MODE
+    VOID_TEST_MODE=1
+    export VOID_TEST_MODE
 
     mkdir -p "$HOME"
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 # clean_deep_system reaches its two /private/var/folders sweeps through
@@ -122,7 +122,7 @@ source "$PROJECT_ROOT/lib/clean/system.sh"
 calls=0
 safe_sudo_find_delete() {
     calls=$((calls + 1))
-    MOLE_SAFE_SUDO_FIND_DELETE_COUNT=0
+    VOID_SAFE_SUDO_FIND_DELETE_COUNT=0
     SECONDS=$((SECONDS + 121))
     return 0
 }
@@ -165,7 +165,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/system.sh"
 safe_sudo_find_delete() {
-    MOLE_SAFE_SUDO_FIND_DELETE_COUNT=0
+    VOID_SAFE_SUDO_FIND_DELETE_COUNT=0
     return 0
 }
 safe_sudo_remove() {
@@ -375,9 +375,9 @@ sudo() {
 safe_sudo_find_delete() {
     echo "safe_sudo_find_delete:$1:$2:$3" >> "$CALL_LOG"
     if [[ "$1" == "$IDLE_DIR" ]]; then
-        MOLE_SAFE_SUDO_FIND_DELETE_COUNT=1
+        VOID_SAFE_SUDO_FIND_DELETE_COUNT=1
     else
-        MOLE_SAFE_SUDO_FIND_DELETE_COUNT=0
+        VOID_SAFE_SUDO_FIND_DELETE_COUNT=0
     fi
     return 0
 }
@@ -418,20 +418,20 @@ sudo() {
     return 0
 }
 safe_sudo_find_delete() {
-    MOLE_SAFE_SUDO_FIND_DELETE_COUNT=0
-    MOLE_SAFE_SUDO_FIND_DELETE_KB=0
+    VOID_SAFE_SUDO_FIND_DELETE_COUNT=0
+    VOID_SAFE_SUDO_FIND_DELETE_KB=0
     case "$1|$2" in
-        "/Library/Caches|*.cache") MOLE_SAFE_SUDO_FIND_DELETE_COUNT=4 MOLE_SAFE_SUDO_FIND_DELETE_KB=40 ;;
-        "/Library/Logs/DiagnosticReports|"*) MOLE_SAFE_SUDO_FIND_DELETE_COUNT=5 MOLE_SAFE_SUDO_FIND_DELETE_KB=50 ;;
-        "/Library/Logs/Adobe|"*) MOLE_SAFE_SUDO_FIND_DELETE_COUNT=1 MOLE_SAFE_SUDO_FIND_DELETE_KB=10 ;;
-        "/Library/Logs/CreativeCloud|"*) MOLE_SAFE_SUDO_FIND_DELETE_COUNT=2 MOLE_SAFE_SUDO_FIND_DELETE_KB=20 ;;
-        "/Library/Logs|adobegc.log") MOLE_SAFE_SUDO_FIND_DELETE_COUNT=1 MOLE_SAFE_SUDO_FIND_DELETE_KB=1 ;;
-        "/private/var/db/powerlog|"*) MOLE_SAFE_SUDO_FIND_DELETE_COUNT=6 MOLE_SAFE_SUDO_FIND_DELETE_KB=600 ;;
-        "/private/var/log|"*) MOLE_SAFE_SUDO_FIND_DELETE_COUNT=3 MOLE_SAFE_SUDO_FIND_DELETE_KB=300 ;;
-        "$IDLE_DIR|"*) MOLE_SAFE_SUDO_FIND_DELETE_COUNT=2 MOLE_SAFE_SUDO_FIND_DELETE_KB=2097152 ;;
-        "/private/var/db/diagnostics|"*) MOLE_SAFE_SUDO_FIND_DELETE_COUNT=2 MOLE_SAFE_SUDO_FIND_DELETE_KB=2048 ;;
-        "/private/var/db/DiagnosticPipeline|"*) MOLE_SAFE_SUDO_FIND_DELETE_COUNT=1 MOLE_SAFE_SUDO_FIND_DELETE_KB=100 ;;
-        */MemoryLimitViolations"|"*) MOLE_SAFE_SUDO_FIND_DELETE_COUNT=1 MOLE_SAFE_SUDO_FIND_DELETE_KB=64 ;;
+        "/Library/Caches|*.cache") VOID_SAFE_SUDO_FIND_DELETE_COUNT=4 VOID_SAFE_SUDO_FIND_DELETE_KB=40 ;;
+        "/Library/Logs/DiagnosticReports|"*) VOID_SAFE_SUDO_FIND_DELETE_COUNT=5 VOID_SAFE_SUDO_FIND_DELETE_KB=50 ;;
+        "/Library/Logs/Adobe|"*) VOID_SAFE_SUDO_FIND_DELETE_COUNT=1 VOID_SAFE_SUDO_FIND_DELETE_KB=10 ;;
+        "/Library/Logs/CreativeCloud|"*) VOID_SAFE_SUDO_FIND_DELETE_COUNT=2 VOID_SAFE_SUDO_FIND_DELETE_KB=20 ;;
+        "/Library/Logs|adobegc.log") VOID_SAFE_SUDO_FIND_DELETE_COUNT=1 VOID_SAFE_SUDO_FIND_DELETE_KB=1 ;;
+        "/private/var/db/powerlog|"*) VOID_SAFE_SUDO_FIND_DELETE_COUNT=6 VOID_SAFE_SUDO_FIND_DELETE_KB=600 ;;
+        "/private/var/log|"*) VOID_SAFE_SUDO_FIND_DELETE_COUNT=3 VOID_SAFE_SUDO_FIND_DELETE_KB=300 ;;
+        "$IDLE_DIR|"*) VOID_SAFE_SUDO_FIND_DELETE_COUNT=2 VOID_SAFE_SUDO_FIND_DELETE_KB=2097152 ;;
+        "/private/var/db/diagnostics|"*) VOID_SAFE_SUDO_FIND_DELETE_COUNT=2 VOID_SAFE_SUDO_FIND_DELETE_KB=2048 ;;
+        "/private/var/db/DiagnosticPipeline|"*) VOID_SAFE_SUDO_FIND_DELETE_COUNT=1 VOID_SAFE_SUDO_FIND_DELETE_KB=100 ;;
+        */MemoryLimitViolations"|"*) VOID_SAFE_SUDO_FIND_DELETE_COUNT=1 VOID_SAFE_SUDO_FIND_DELETE_KB=64 ;;
     esac
     return 0
 }
@@ -635,7 +635,7 @@ EOF3
     # function mock, so the double has to be on PATH; a function here let the
     # host's tmutil answer, and a Mac with a Time Machine destination failed.
     local calls="$BATS_TEST_TMPDIR/tmutil.calls"
-    mole_test_fake_command tmutil "echo \"\$*\" >> '$calls'
+    void_test_fake_command tmutil "echo \"\$*\" >> '$calls'
 [[ \"\$1\" == destinationinfo ]] && echo 'No destinations configured'
 exit 0"
 
@@ -665,7 +665,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/system.sh"
-_mole_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
+_void_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
 
 defaults() { echo "1"; }
 
@@ -693,7 +693,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/system.sh"
-_mole_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
+_void_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
 
 defaults() { echo "1"; }
 
@@ -716,7 +716,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/system.sh"
-_mole_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
+_void_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
 
 defaults() { return 1; }
 run_with_timeout() {
@@ -749,7 +749,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/system.sh"
-_mole_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
+_void_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
 
 defaults() { echo "1"; }
 run_with_timeout() {
@@ -776,7 +776,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/system.sh"
-_mole_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
+_void_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
 
 defaults() { echo "1"; }
 run_with_timeout() {
@@ -805,7 +805,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/system.sh"
-_mole_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
+_void_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
 
 defaults() { echo "1"; }
 run_with_timeout() {
@@ -832,7 +832,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/system.sh"
-_mole_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
+_void_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
 
 defaults() { echo "1"; }
 run_with_timeout() { echo "UNEXPECTED_LISTING"; }
@@ -851,7 +851,7 @@ EOF
     [[ "$output" != *"UNEXPECTED_LISTING"* ]] || { echo "$output"; return 1; }
 }
 
-@test "mole_network_volume_mounted reads the local flag of every mount table entry" {
+@test "void_network_volume_mounted reads the local flag of every mount table entry" {
     run /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -865,12 +865,12 @@ map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)
 devices -- file:///Users/me/Library/Containers/x/Data/ on /Users/me/DeviceFS (devicefs, local, nodev, nosuid, noowners, fskit, mounted by me)'
 verdict() {
     local rc=0
-    mole_network_volume_mounted || rc=$?
+    void_network_volume_mounted || rc=$?
     echo "$1=$rc"
 }
 TABLE="$LOCAL_TABLE"
 TABLE_RC=0
-_mole_mount_table() { printf '%s\n' "$TABLE"; return "$TABLE_RC"; }
+_void_mount_table() { printf '%s\n' "$TABLE"; return "$TABLE_RC"; }
 verdict local
 TABLE="$LOCAL_TABLE"$'\n''//me@192.168.1.2/share on /Volumes/share (smbfs, nodev, nosuid, mounted by me)'
 verdict smb
@@ -913,7 +913,7 @@ TABLE='/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
 //me@nas/trap on /Volumes/trap (hfs, local) (smbfs, nodev, nosuid, mounted by me)
 nas:/export on /Volumes/export (nfs, asynchronous)'
 TABLE_RC=0
-_mole_mount_table() { printf '%s\n' "$TABLE"; return "$TABLE_RC"; }
+_void_mount_table() { printf '%s\n' "$TABLE"; return "$TABLE_RC"; }
 type_of() {
     local rc=0 fs_type=""
     fs_type=$(time_machine_volume_fs_type "$2") || rc=$?
@@ -947,7 +947,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/system.sh"
-_mole_mount_table() {
+_void_mount_table() {
     printf '%s\n' '/dev/disk3s1s1 on / (apfs, local, journaled)' \
         '//me@nas/share on /Volumes/share (smbfs, nodev, nosuid, mounted by me)'
 }
@@ -984,7 +984,7 @@ stop_section_spinner() { :; }
 note_activity() { :; }
 docker() { return 1; }
 defaults() { return 1; }
-_mole_mount_table() {
+_void_mount_table() {
     echo '/dev/disk3s1s1 on / (apfs, local, journaled)'
     if [[ "$MOUNTS" == share ]]; then
         echo '//me@nas/share on /Volumes/share (smbfs, nodev, nosuid, mounted by me)'
@@ -1018,8 +1018,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/brew.sh"
 
-mkdir -p "$HOME/.cache/mole"
-date +%s > "$HOME/.cache/mole/brew_last_cleanup"
+mkdir -p "$HOME/.cache/void"
+date +%s > "$HOME/.cache/void/brew_last_cleanup"
 
 brew() { return 0; }
 
@@ -1057,8 +1057,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/brew.sh"
 
-mkdir -p "$HOME/.cache/mole"
-rm -f "$HOME/.cache/mole/brew_last_cleanup"
+mkdir -p "$HOME/.cache/void"
+rm -f "$HOME/.cache/void/brew_last_cleanup"
 
     start_inline_spinner(){ :; }
     stop_inline_spinner(){ :; }
@@ -1105,8 +1105,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/brew.sh"
 
-mkdir -p "$HOME/.cache/mole" "$HOME/Library/Caches/Homebrew"
-rm -f "$HOME/.cache/mole/brew_last_cleanup"
+mkdir -p "$HOME/.cache/void" "$HOME/Library/Caches/Homebrew"
+rm -f "$HOME/.cache/void/brew_last_cleanup"
 
     start_inline_spinner(){ :; }
     stop_inline_spinner(){ :; }
@@ -1131,7 +1131,7 @@ rm -f "$HOME/.cache/mole/brew_last_cleanup"
     }
 
     clean_homebrew
-    [[ -s "$HOME/.cache/mole/brew_last_cleanup" ]] || { echo "no timestamp after success"; exit 1; }
+    [[ -s "$HOME/.cache/void/brew_last_cleanup" ]] || { echo "no timestamp after success"; exit 1; }
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -1146,8 +1146,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/brew.sh"
 
-mkdir -p "$HOME/.cache/mole"
-rm -f "$HOME/.cache/mole/brew_last_cleanup"
+mkdir -p "$HOME/.cache/void"
+rm -f "$HOME/.cache/void/brew_last_cleanup"
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -1189,8 +1189,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/brew.sh"
 
-mkdir -p "$HOME/.cache/mole"
-rm -f "$HOME/.cache/mole/brew_last_cleanup"
+mkdir -p "$HOME/.cache/void"
+rm -f "$HOME/.cache/void/brew_last_cleanup"
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -1228,8 +1228,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/brew.sh"
 
-mkdir -p "$HOME/.cache/mole"
-rm -f "$HOME/.cache/mole/brew_last_cleanup"
+mkdir -p "$HOME/.cache/void"
+rm -f "$HOME/.cache/void/brew_last_cleanup"
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -1294,8 +1294,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/brew.sh"
 
-mkdir -p "$HOME/.cache/mole"
-rm -f "$HOME/.cache/mole/brew_last_cleanup"
+mkdir -p "$HOME/.cache/void"
+rm -f "$HOME/.cache/void/brew_last_cleanup"
 
     start_inline_spinner(){ :; }
     stop_inline_spinner(){ :; }
@@ -1310,7 +1310,7 @@ rm -f "$HOME/.cache/mole/brew_last_cleanup"
     brew() { return 0; }
 
     clean_homebrew
-    [[ ! -e "$HOME/.cache/mole/brew_last_cleanup" ]] || { echo "a timed-out cleanup was stamped"; exit 1; }
+    [[ ! -e "$HOME/.cache/void/brew_last_cleanup" ]] || { echo "a timed-out cleanup was stamped"; exit 1; }
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -1322,7 +1322,7 @@ EOF
     # A signal stops the run once the active links are back; a plain failure
     # or a timeout leaves the stamp unset and carries on to the autoremove
     # preview.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_CURRENT_COMMAND=clean \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1331,7 +1331,7 @@ source "$PROJECT_ROOT/lib/clean/brew.sh"
 TEST_BREW_PREFIX="$HOME/homebrew-interrupt"
 TEST_BREW_CELLAR="$TEST_BREW_PREFIX/Cellar"
 TEST_TRACE="$HOME/homebrew-interrupt.trace"
-mkdir -p "$TEST_BREW_PREFIX/bin" "$TEST_BREW_CELLAR/node/26.4.0/bin" "$HOME/Library/Caches/Homebrew" "$HOME/.cache/mole"
+mkdir -p "$TEST_BREW_PREFIX/bin" "$TEST_BREW_CELLAR/node/26.4.0/bin" "$HOME/Library/Caches/Homebrew" "$HOME/.cache/void"
 printf '#!/bin/sh\n' > "$TEST_BREW_CELLAR/node/26.4.0/bin/node"
 
 start_inline_spinner() { :; }
@@ -1354,18 +1354,18 @@ brew() {
 }
 
 for BREW_CLEANUP_RC in 130 143 1 124; do
-    rm -f "$HOME/.cache/mole/brew_last_cleanup" "$TEST_TRACE" "$TEST_BREW_PREFIX/bin/node"
+    rm -f "$HOME/.cache/void/brew_last_cleanup" "$TEST_TRACE" "$TEST_BREW_PREFIX/bin/node"
     : > "$TEST_TRACE"
     ln -s ../Cellar/node/26.4.0/bin/node "$TEST_BREW_PREFIX/bin/node"
-    MOLE_CLEAN_CANCEL_STATUS=0
+    VOID_CLEAN_CANCEL_STATUS=0
     rc=0
     clean_homebrew > /dev/null || rc=$?
     restored=no
     [[ -L "$TEST_BREW_PREFIX/bin/node" ]] && restored=yes
     stamped=no
-    [[ -e "$HOME/.cache/mole/brew_last_cleanup" ]] && stamped=yes
+    [[ -e "$HOME/.cache/void/brew_last_cleanup" ]] && stamped=yes
     printf 'BREW=%s RC=%s CANCEL=%s RESTORED=%s STAMPED=%s AUTOREMOVE=%s\n' \
-        "$BREW_CLEANUP_RC" "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$restored" "$stamped" \
+        "$BREW_CLEANUP_RC" "$rc" "$VOID_CLEAN_CANCEL_STATUS" "$restored" "$stamped" \
         "$(grep -c '^autoremove$' "$TEST_TRACE" || true)"
 done
 EOF
@@ -1382,7 +1382,7 @@ EOF
     # 20s package budget stopped every run and none finished. A timeout binary
     # would also keep Ctrl-C from brew for that long (#2121), so both calls go
     # through the interruptible wrapper, and the preview's 130 cancels the run.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_CURRENT_COMMAND=clean \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1398,23 +1398,23 @@ run_with_timeout() {
     local duration="$1"
     shift
     if [[ "$1 $2" == "brew cleanup" ]]; then
-        printf 'budget=%s bin=%s args=%s\n' "$duration" "${MO_TIMEOUT_BIN-unset}" "$*" >> "$TRACE"
+        printf 'budget=%s bin=%s args=%s\n' "$duration" "${VO_TIMEOUT_BIN-unset}" "$*" >> "$TRACE"
         return "$BREW_RC"
     fi
     "$@"
 }
 brew() { return 0; }
 
-MO_TIMEOUT_BIN=/usr/bin/timeout
+VO_TIMEOUT_BIN=/usr/bin/timeout
 for DRY_RUN in true false; do
     for BREW_RC in 0 130; do
-        rm -f "$HOME/.cache/mole/brew_last_cleanup"
+        rm -f "$HOME/.cache/void/brew_last_cleanup"
         : > "$TRACE"
-        MOLE_CLEAN_CANCEL_STATUS=0
+        VOID_CLEAN_CANCEL_STATUS=0
         rc=0
         clean_homebrew > /dev/null 2>&1 || rc=$?
         printf 'DRY=%s BREW=%s RC=%s CANCEL=%s %s\n' "$DRY_RUN" "$BREW_RC" "$rc" \
-            "$MOLE_CLEAN_CANCEL_STATUS" "$(cat "$TRACE")"
+            "$VOID_CLEAN_CANCEL_STATUS" "$(cat "$TRACE")"
     done
 done
 EOF
@@ -1432,8 +1432,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/brew.sh"
 
-mkdir -p "$HOME/.cache/mole" "$HOME/Library/Caches/Homebrew"
-rm -f "$HOME/.cache/mole/brew_last_cleanup"
+mkdir -p "$HOME/.cache/void" "$HOME/Library/Caches/Homebrew"
+rm -f "$HOME/.cache/void/brew_last_cleanup"
 calls="$HOME/brew_calls.log"
 : > "$calls"
 
@@ -1502,7 +1502,7 @@ printf '#!/bin/sh\n' > "$npx_target"
 printf '#!/bin/sh\n' > "$replacement_npx_target"
 ln -s ../Cellar/node/26.4.0/bin/node "$TEST_BREW_PREFIX/bin/node"
 ln -s ../Cellar/node/26.4.0/bin/npx "$TEST_BREW_PREFIX/bin/npx"
-rm -f "$HOME/.cache/mole/brew_last_cleanup"
+rm -f "$HOME/.cache/void/brew_last_cleanup"
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -1555,7 +1555,7 @@ node_target="$TEST_BREW_CELLAR/node/26.4.0/bin/node"
 mkdir -p "$TEST_BREW_PREFIX/bin" "$TEST_BREW_CELLAR/node/26.4.0/bin" "$HOME/Library/Caches/Homebrew"
 printf '#!/bin/sh\n' > "$node_target"
 ln -s ../Cellar/node/26.4.0/bin/node "$TEST_BREW_PREFIX/bin/node"
-rm -f "$HOME/.cache/mole/brew_last_cleanup"
+rm -f "$HOME/.cache/void/brew_last_cleanup"
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -1601,7 +1601,7 @@ external_target="$HOME/custom-tools/node"
 mkdir -p "$TEST_BREW_PREFIX/bin" "$TEST_BREW_CELLAR" "$(dirname "$external_target")" "$HOME/Library/Caches/Homebrew"
 printf '#!/bin/sh\n' > "$external_target"
 ln -s "$external_target" "$TEST_BREW_PREFIX/bin/node"
-rm -f "$HOME/.cache/mole/brew_last_cleanup"
+rm -f "$HOME/.cache/void/brew_last_cleanup"
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -1732,7 +1732,7 @@ source "$PROJECT_ROOT/lib/clean/brew.sh"
 
 calls="$HOME/brew_dry_run_calls.log"
 : > "$calls"
-rm -f "$HOME/.cache/mole/brew_last_cleanup"
+rm -f "$HOME/.cache/void/brew_last_cleanup"
 
 DRY_RUN=true
 run_with_timeout() {
@@ -1795,8 +1795,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/brew.sh"
 
-mkdir -p "$HOME/.cache/mole"
-date +%s > "$HOME/.cache/mole/brew_last_cleanup"
+mkdir -p "$HOME/.cache/void"
+date +%s > "$HOME/.cache/void/brew_last_cleanup"
 
 DRY_RUN=true
 calls="$HOME/brew-calls.log"
@@ -1842,7 +1842,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/brew.sh"
 
-rm -f "$HOME/.cache/mole/brew_last_cleanup"
+rm -f "$HOME/.cache/void/brew_last_cleanup"
 DRY_RUN=true
 run_with_timeout() {
     local duration="$1"
@@ -1866,7 +1866,7 @@ EOF
     run /bin/bash --noprofile --norc -c '
         set -euo pipefail
         PATH="/usr/bin:/bin"
-        unset MO_TIMEOUT_INITIALIZED MO_TIMEOUT_BIN
+        unset VO_TIMEOUT_INITIALIZED VO_TIMEOUT_BIN
         source "'"$PROJECT_ROOT"'/lib/core/common.sh"
         run_with_timeout 1 sleep 0.1
     '
@@ -1877,7 +1877,7 @@ EOF
     run /bin/bash --noprofile --norc -c '
         set -euo pipefail
         PATH="/usr/bin:/bin"
-        unset MO_TIMEOUT_INITIALIZED MO_TIMEOUT_BIN
+        unset VO_TIMEOUT_INITIALIZED VO_TIMEOUT_BIN
         source "'"$PROJECT_ROOT"'/lib/core/common.sh"
         run_with_timeout 1 sleep 3
     '
@@ -1974,7 +1974,7 @@ EOF
 }
 
 @test "get_path_size_kb returns zero for missing directory" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MO_DEBUG=0 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VO_DEBUG=0 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 size=$(get_path_size_kb "/nonexistent/path")
@@ -1989,7 +1989,7 @@ EOF
     mkdir -p "$HOME/test_size"
     dd if=/dev/zero of="$HOME/test_size/file.dat" bs=1024 count=10 2> /dev/null
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MO_DEBUG=0 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VO_DEBUG=0 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 size=$(get_path_size_kb "$HOME/test_size")
@@ -2049,9 +2049,9 @@ sudo() {
 safe_sudo_find_delete() {
     echo "safe_sudo_find_delete:$1:$2" >> "$CALL_LOG"
     if [[ "$1" == "/private/var/db/reportmemoryexception/MemoryLimitViolations" ]]; then
-        MOLE_SAFE_SUDO_FIND_DELETE_COUNT=1
+        VOID_SAFE_SUDO_FIND_DELETE_COUNT=1
     else
-        MOLE_SAFE_SUDO_FIND_DELETE_COUNT=0
+        VOID_SAFE_SUDO_FIND_DELETE_COUNT=0
     fi
     return 0
 }
@@ -2071,8 +2071,8 @@ EOF
 }
 
 @test "clean_deep_system memory exception respects DRY_RUN flag" {
-    # bin/clean.sh --dry-run sets both; safe_remove honours only MOLE_DRY_RUN.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=true MOLE_DRY_RUN=1 /bin/bash --noprofile --norc << 'EOF'
+    # bin/clean.sh --dry-run sets both; safe_remove honours only VOID_DRY_RUN.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=true VOID_DRY_RUN=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 CALL_LOG="$HOME/memory_exception_dryrun_calls.log"
 > "$CALL_LOG"
@@ -2101,9 +2101,9 @@ sudo() {
 safe_sudo_find_delete() {
     echo "safe_sudo_find_delete:$1:$2" >> "$CALL_LOG"
     if [[ "$1" == "/private/var/db/reportmemoryexception/MemoryLimitViolations" ]]; then
-        MOLE_SAFE_SUDO_FIND_DELETE_COUNT=1
+        VOID_SAFE_SUDO_FIND_DELETE_COUNT=1
     else
-        MOLE_SAFE_SUDO_FIND_DELETE_COUNT=0
+        VOID_SAFE_SUDO_FIND_DELETE_COUNT=0
     fi
     return 0
 }
@@ -2219,7 +2219,7 @@ source "$PROJECT_ROOT/lib/clean/system.sh"
 
 sudo() {
     [[ "${1:-}" == "-n" ]] && shift
-    if [[ "${1:-}" == "$STAT_BSD" && "${2:-}" == "-f%z" && "${3:-}" == "$MOLE_ACTIVE_POWERLOG_DB_PATH" ]]; then
+    if [[ "${1:-}" == "$STAT_BSD" && "${2:-}" == "-f%z" && "${3:-}" == "$VOID_ACTIVE_POWERLOG_DB_PATH" ]]; then
         echo $((10 * 1024 * 1024 * 1024))
         return 0
     fi
@@ -2228,9 +2228,9 @@ sudo() {
 bytes_to_human() { echo "10.00GB"; }
 format_path_link() { printf '%s\n' "$1"; }
 
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 live_output=$(show_large_active_powerlog_notice)
-MOLE_DRY_RUN=1
+VOID_DRY_RUN=1
 dry_output=$(show_large_active_powerlog_notice)
 
 [[ "$live_output" == "$dry_output" ]] || exit 1
@@ -2254,7 +2254,7 @@ mock_size=""
 probe_succeeds=1
 sudo() {
     [[ "${1:-}" == "-n" ]] && shift
-    if [[ "$probe_succeeds" == "1" && "${1:-}" == "$STAT_BSD" && "${2:-}" == "-f%z" && "${3:-}" == "$MOLE_ACTIVE_POWERLOG_DB_PATH" ]]; then
+    if [[ "$probe_succeeds" == "1" && "${1:-}" == "$STAT_BSD" && "${2:-}" == "-f%z" && "${3:-}" == "$VOID_ACTIVE_POWERLOG_DB_PATH" ]]; then
         printf '%s\n' "$mock_size"
         return 0
     fi
@@ -2369,10 +2369,10 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/system.sh"
 
 safe_sudo_find_delete() {
-    MOLE_SAFE_SUDO_FIND_DELETE_COUNT=0
+    VOID_SAFE_SUDO_FIND_DELETE_COUNT=0
     return 0
 }
-_mole_bounded_sudo() { return 1; }
+_void_bounded_sudo() { return 1; }
 safe_sudo_remove() {
     echo "UNEXPECTED_REMOVE:$1" >> "$CALL_LOG"
     return 0
@@ -2544,7 +2544,7 @@ EOF
 }
 
 @test "opt_network_stack_optimize skips when network is healthy" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=0 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=0 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -2575,7 +2575,7 @@ EOF
 }
 
 @test "opt_network_stack_optimize skips when VPN is active" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -2602,7 +2602,7 @@ EOF
 }
 
 @test "opt_network_stack_optimize flushes when network has issues" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=0 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=0 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -2649,7 +2649,7 @@ export -f dscacheutil
 
 # Sudo is mocked above; explicitly opt out of the test-mode short-circuit
 # in optimize_sudo_available so this success-path test reaches the mock.
-unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+unset VOID_TEST_MODE VOID_TEST_NO_AUTH
 execute_optimization network_stack_optimize
 EOF
 
@@ -2708,7 +2708,7 @@ export -f start_inline_spinner stop_inline_spinner
 
 # Sudo is mocked above; explicitly opt out of the test-mode short-circuit
 # in optimize_sudo_available so this success-path test reaches the mock.
-unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+unset VOID_TEST_MODE VOID_TEST_NO_AUTH
 execute_optimization disk_permissions_repair
 EOF
 
@@ -3102,14 +3102,14 @@ set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 if [[ "$DRY_RUN_MODE" == "true" ]]; then
     DRY_RUN=true
-    export MOLE_DRY_RUN=1
+    export VOID_DRY_RUN=1
 else
     DRY_RUN=false
-    export MOLE_DRY_RUN=0
+    export VOID_DRY_RUN=0
 fi
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
-_MOLE_COMPLETE_LSOF_MODE=direct
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
+_VOID_COMPLETE_LSOF_MODE=direct
 EXPORT_LIST_FILE="$HOME/clean-list.txt"
 : > "$EXPORT_LIST_FILE"
 oplog_enabled() { return 1; }
@@ -3196,7 +3196,7 @@ EOF2
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-_MOLE_COMPLETE_LSOF_MODE=unknown
+_VOID_COMPLETE_LSOF_MODE=unknown
 note_activity() { :; }
 run_with_timeout() { shift; "$@"; }
 brew() { printf '%s\n' "$HOME/brew-prefix"; }
@@ -3226,9 +3226,9 @@ EOF2
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
-_MOLE_COMPLETE_LSOF_MODE=direct
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
+_VOID_COMPLETE_LSOF_MODE=direct
 WHITELIST_PATTERNS=("$HOME/brew-prefix/var/log/nginx")
 oplog_enabled() { return 1; }
 log_operation() { :; }
@@ -3309,19 +3309,19 @@ DRY_RUN=false
 _BREW_SERVICE_LOG_ROOT="$HOME/brew-prefix/var/log"
 _BREW_SERVICE_LOG_UID=$(id -u)
 r="$_BREW_SERVICE_LOG_ROOT"
-_mole_paths_have_open_handle() { return 1; }
+_void_paths_have_open_handle() { return 1; }
 # Swap nginx for a link between the eligibility check and the snapshot.
-eval "_orig$(declare -f _mole_snapshot_path_identity)"
-_mole_snapshot_path_identity() {
+eval "_orig$(declare -f _void_snapshot_path_identity)"
+_void_snapshot_path_identity() {
     if [[ ! -L "$r/nginx" ]]; then
         mv "$r/nginx" "$r/nginx.real"
         ln -s "$HOME/swap-target" "$r/nginx"
     fi
-    _orig_mole_snapshot_path_identity "$@"
+    _orig_void_snapshot_path_identity "$@"
 }
 rc=0
 _brew_service_log_delete_guard "$r/nginx/access.log" || rc=$?
-echo "rc=$rc bound=${_MOLE_SAFE_CLEAN_BOUND_PATH:-}"
+echo "rc=$rc bound=${_VOID_SAFE_CLEAN_BOUND_PATH:-}"
 EOF2
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == "rc=1 bound=" ]] || { echo "$output"; return 1; }

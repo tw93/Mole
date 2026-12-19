@@ -3,15 +3,15 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home brew-uninstall-home
+    void_test_setup_home brew-uninstall-home
 
     # Prevent AppleScript permission dialogs during tests
-    MOLE_TEST_MODE=1
-    export MOLE_TEST_MODE
+    VOID_TEST_MODE=1
+    export VOID_TEST_MODE
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -35,7 +35,7 @@ setup() {
     [[ -n "$timeout_bin" ]] || skip "GNU timeout required"
 
     # shellcheck disable=SC2016 # The external brew stub expands its own arguments and input.
-    mole_test_fake_command brew '
+    void_test_fake_command brew '
 set -euo pipefail
 [[ "$*" == "uninstall --cask tty-probe" ]] || exit 97
 printf "READY\n"
@@ -54,21 +54,21 @@ printf "READ:%s\n" "$value"
 }
 
 @test "brew uninstall preserves the non-tty timeout backend" {
-    export MOLE_TIMEOUT_CALLS="$BATS_TEST_TMPDIR/timeout-calls"
+    export VOID_TIMEOUT_CALLS="$BATS_TEST_TMPDIR/timeout-calls"
     # shellcheck disable=SC2016 # The timeout stub records and executes its own arguments.
-    mole_test_fake_command gtimeout '
-printf "%s\n" "$*" >> "$MOLE_TIMEOUT_CALLS"
+    void_test_fake_command gtimeout '
+printf "%s\n" "$*" >> "$VOID_TIMEOUT_CALLS"
 shift
 exec "$@"
 '
-    mole_test_fake_command brew
+    void_test_fake_command brew
 
     run /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/timeout.sh"
 source "$PROJECT_ROOT/lib/uninstall/brew.sh"
 # The full runner may export a backend detected before this test's PATH stub.
-MO_TIMEOUT_BIN="$(command -v gtimeout)"
+VO_TIMEOUT_BIN="$(command -v gtimeout)"
 debug_log() { :; }
 log_operation() { :; }
 is_brew_cask_installed() { return 1; }
@@ -76,7 +76,7 @@ brew_uninstall_cask tty-probe "" nozap < /dev/null
 EOF
 
     [ "$status" -eq 0 ] || return 1
-    [[ "$(cat "$MOLE_TIMEOUT_CALLS")" == *"brew uninstall --cask tty-probe"* ]]
+    [[ "$(cat "$VOID_TIMEOUT_CALLS")" == *"brew uninstall --cask tty-probe"* ]]
 }
 
 @test "get_brew_cask_name detects app in Caskroom (simulated)" {
@@ -327,7 +327,7 @@ symlink_token=$(_detect_cask_via_symlink_check "$HOME/Applications/Zed Preview.a
 
 # Translate only the fixture Caskroom root into /opt/homebrew/Caskroom when
 # calling the real _extract_cask_token_from_path, keeping all symlink resolution
-# (resolve_path, _mole_resolve_physical_link_target, mole_resolve_link_chain)
+# (resolve_path, _void_resolve_physical_link_target, void_resolve_link_chain)
 # 100% real and on disk without mutating /opt/homebrew/Caskroom. Run in a
 # subshell so none of these overrides leak into later stages.
 (
@@ -342,9 +342,9 @@ symlink_token=$(_detect_cask_via_symlink_check "$HOME/Applications/Zed Preview.a
         _orig__extract_cask_token_from_path "$p"
     }
     is_homebrew_available() { return 0; }
-    _mole_brew_caskroom_roots() { return 0; }
-    _mole_brew_detection_list() { printf '%s\n' "zed@preview" "stable"; }
-    _mole_brew_cask_info() { return 1; }
+    _void_brew_caskroom_roots() { return 0; }
+    _void_brew_detection_list() { printf '%s\n' "zed@preview" "stable"; }
+    _void_brew_cask_info() { return 1; }
 
     # On-disk two-hop escape (first hop enters Caskroom, second hop leaves Caskroom)
     # must be rejected by Stage 1, Stage 3, and get_brew_cask_name — both with
@@ -356,7 +356,7 @@ symlink_token=$(_detect_cask_via_symlink_check "$HOME/Applications/Zed Preview.a
     ! get_brew_cask_name "$HOME/Caskroom/zed@preview/1.0/App.app" || exit 1
 
     # On-disk dangling target under a symlinked parent inside Caskroom escaping outside
-    [[ "$(_mole_resolve_physical_link_target "$HOME/Applications/Missing.app")" == "$phys_outside/Missing.app" ]] || exit 1
+    [[ "$(_void_resolve_physical_link_target "$HOME/Applications/Missing.app")" == "$phys_outside/Missing.app" ]] || exit 1
     ! _detect_cask_via_symlink_check "$HOME/Applications/Missing.app" || exit 1
 
     # With realpath unavailable, both Stage 1 (resolve_path fallback) and Stage 3
@@ -381,12 +381,12 @@ resolved_token=$(_detect_cask_via_resolved_path "$HOME/Applications/Zed Preview.
 [[ "$resolved_token" == "zed@preview" ]] || exit 1
 
 # Stage 2 (Caskroom search)
-_mole_brew_caskroom_roots() { printf '%s\n' "$HOME/Caskroom"; }
+_void_brew_caskroom_roots() { printf '%s\n' "$HOME/Caskroom"; }
 find() {
     printf '%s\0' "/opt/homebrew/Caskroom/visual-studio-code@insiders/1.99.0/Visual Studio Code - Insiders.app"
 }
 run_with_timeout() { shift; "$@"; }
-_mole_brew_probe() {
+_void_brew_probe() {
     shift
     case "$*" in
         "list --cask") printf '%s\n' "visual-studio-code@insiders" ;;
@@ -399,20 +399,20 @@ _mole_brew_probe() {
 search_token=$(_detect_cask_via_caskroom_search "Visual Studio Code - Insiders.app" "$HOME/Applications/Visual Studio Code - Insiders.app")
 [[ "$search_token" == "visual-studio-code@insiders" ]] || exit 1
 
-# Batch prefetch (_mole_brew_prefetch_cask_info) with @-channel casks
-_MOLE_BREW_BATCH_INFO_DIR="$HOME/prefetch-at-info"
-mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR"
-_MOLE_BREW_BATCH_LIST_READY=1
-_MOLE_BREW_BATCH_LIST_RC=0
-_MOLE_BREW_BATCH_LIST=$(printf '%s\n' "zed@preview" "visual-studio-code@insiders")
-_MOLE_BREW_BATCH_ROOM_READY=1
-_MOLE_BREW_BATCH_ROOM_RC=0
-_MOLE_BREW_BATCH_ROOM_FILE="$HOME/prefetch-at-room"
+# Batch prefetch (_void_brew_prefetch_cask_info) with @-channel casks
+_VOID_BREW_BATCH_INFO_DIR="$HOME/prefetch-at-info"
+mkdir -p "$_VOID_BREW_BATCH_INFO_DIR"
+_VOID_BREW_BATCH_LIST_READY=1
+_VOID_BREW_BATCH_LIST_RC=0
+_VOID_BREW_BATCH_LIST=$(printf '%s\n' "zed@preview" "visual-studio-code@insiders")
+_VOID_BREW_BATCH_ROOM_READY=1
+_VOID_BREW_BATCH_ROOM_RC=0
+_VOID_BREW_BATCH_ROOM_FILE="$HOME/prefetch-at-room"
 printf '%s\0%s\0' \
     "/opt/homebrew/Caskroom/zed@preview/0.180.0/Zed Preview.app" \
     "/usr/local/Caskroom/visual-studio-code@insiders/1.99.0/Visual Studio Code - Insiders.app" \
-    > "$_MOLE_BREW_BATCH_ROOM_FILE"
-_mole_brew_probe() {
+    > "$_VOID_BREW_BATCH_ROOM_FILE"
+_void_brew_probe() {
     shift
     printf '%s\n' "$*" >> "$HOME/prefetch-at-calls"
     case "$*" in
@@ -422,12 +422,12 @@ _mole_brew_probe() {
         *) return 99 ;;
     esac
 }
-_mole_brew_prefetch_cask_info "/Applications/Zed Preview.app" "/Applications/Visual Studio Code - Insiders.app"
+_void_brew_prefetch_cask_info "/Applications/Zed Preview.app" "/Applications/Visual Studio Code - Insiders.app"
 grep -qxF "info --cask zed@preview visual-studio-code@insiders" "$HOME/prefetch-at-calls" || exit 1
-[[ -f "$_MOLE_BREW_BATCH_INFO_DIR/ok/zed@preview" ]] || exit 1
-[[ -f "$_MOLE_BREW_BATCH_INFO_DIR/ok/visual-studio-code@insiders" ]] || exit 1
-[[ "$(_mole_brew_cask_info "zed@preview")" == *"Zed Preview.app (App)"* ]] || exit 1
-[[ "$(_mole_brew_cask_info "visual-studio-code@insiders")" == *"Visual Studio Code - Insiders.app (App)"* ]]
+[[ -f "$_VOID_BREW_BATCH_INFO_DIR/ok/zed@preview" ]] || exit 1
+[[ -f "$_VOID_BREW_BATCH_INFO_DIR/ok/visual-studio-code@insiders" ]] || exit 1
+[[ "$(_void_brew_cask_info "zed@preview")" == *"Zed Preview.app (App)"* ]] || exit 1
+[[ "$(_void_brew_cask_info "visual-studio-code@insiders")" == *"Visual Studio Code - Insiders.app (App)"* ]]
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -448,7 +448,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 
 # Mock dependencies
 request_sudo_access() { return 0; }
@@ -485,7 +485,7 @@ total_items=0
 total_size_cleaned=0
 
 # Simulate 'Enter' for confirmation
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications
 
 grep -q "ENSURE_SUDO:Admin required for Homebrew casks: BrewApp" "$HOME/brew_calls.log"
 grep -q "uninstall --cask brew-app-cask" "$HOME/brew_calls.log" || exit 1
@@ -512,7 +512,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 
 request_sudo_access() { return 0; }
 start_inline_spinner() { :; }
@@ -551,7 +551,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > "$HOME/brew_shared_output.log" 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications > "$HOME/brew_shared_output.log" 2>&1
 
 grep -q "uninstall --cask brewshared-beta" "$HOME/brew_shared_calls.log" || {
     echo "WRONG: plain cask uninstall not invoked"
@@ -590,7 +590,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -623,7 +623,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications
 
 grep -q "ENSURE_SUDO:Admin required for Homebrew casks: BrewPreAuth" "$HOME/order.log"
 grep -q "BREW_CALL:uninstall --cask brew-preauth-cask" "$HOME/order.log"
@@ -648,7 +648,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 
 request_sudo_access() { return 0; }
 start_inline_spinner() { :; }
@@ -682,7 +682,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications
 
 sleep 0.2
 
@@ -711,7 +711,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -754,7 +754,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1 || true
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1 || true
 
 [[ -d "$HOME/Applications/BrewBroken.app" ]] || exit 1
 [[ ! -f "$HOME/remove.log" ]]
@@ -776,7 +776,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -819,7 +819,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
 
 [[ ! -d "$HOME/Applications/BrewCleanup.app" ]] || exit 1
 grep -q "SAFE_REMOVE:$HOME/Applications/BrewCleanup.app" "$HOME/remove.log"
@@ -842,7 +842,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -869,15 +869,15 @@ ensure_sudo_session() { return 0; }
 get_brew_cask_name() { echo "brew-manual-cask"; return 0; }
 brew_uninstall_cask() { return 1; }
 is_brew_cask_installed() { return 1; }
-_mole_privileged_path_has_mutable_ancestor() { return 0; }
-mole_delete() { return "$MOLE_ERR_MUTABLE_PARENT"; }
+_void_privileged_path_has_mutable_ancestor() { return 0; }
+void_delete() { return "$VOID_ERR_MUTABLE_PARENT"; }
 
 selected_apps=("0|$HOME/Applications/BrewManual.app|BrewManual|com.example.brewmanual|0|Never")
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications
 EOF
 
     [[ -s "$fixture_home/inventory.trace" ]] || { echo "$output"; return 1; }
@@ -889,7 +889,7 @@ EOF
     [[ -d "$app_bundle" ]] || return 1
     [[ -d "$leftover" ]] || return 1
     [[ ! -e "$fixture_home/brew-manual-side-effects.log" ]] || return 1
-    [[ "$output" == *"Mole cannot safely use elevated deletion below a user-writable parent"* ]] || return 1
+    [[ "$output" == *"Void cannot safely use elevated deletion below a user-writable parent"* ]] || return 1
     [[ "$output" == *"Move the app to Trash in Finder"* ]] || return 1
 }
 
@@ -901,7 +901,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 
 brew() {
     echo "BREW_CALL:$*" >> "$HOME/dry_run.log"
@@ -927,14 +927,14 @@ export -f run_with_timeout
 
 get_brew_cask_name() { echo "brew-dry-run-cask"; return 0; }
 
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 selected_apps=("0|$HOME/Applications/BrewDryRun.app|BrewDryRun|com.example.brewdryrun|0|Never")
 mkdir -p "$HOME/Applications/BrewDryRun.app"
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
 
 ! grep -q "UNEXPECTED_ENSURE_SUDO:" "$HOME/dry_run.log" 2> /dev/null
 EOF
@@ -986,13 +986,13 @@ run_with_timeout() { shift; "$@"; }
 is_brew_cask_installed() { return 1; }
 brew() { /bin/rm -rf "$HOME/Applications/Logged.app"; }
 export -f brew
-export MOLE_CURRENT_COMMAND=uninstall
+export VOID_CURRENT_COMMAND=uninstall
 brew_uninstall_cask "logged-cask" "$HOME/Applications/Logged.app" nozap
 EOF2
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     grep -Fq "] [uninstall] REMOVED $fixture_home/Applications/Logged.app (brew uninstall logged-cask)" \
-        "$fixture_home/Library/Logs/mole/operations.log" || return 1
+        "$fixture_home/Library/Logs/void/operations.log" || return 1
 }
 
 @test "uninstall logs every keg brew autoremove removed" {
@@ -1001,7 +1001,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 rm -f "$OPERATIONS_LOG_FILE"
-export MOLE_CURRENT_COMMAND=uninstall
+export VOID_CURRENT_COMMAND=uninstall
 _batch_log_brew_autoremove "==> Autoremoving 2 unneeded formulae:
 libfoo
 libbar
@@ -1032,12 +1032,12 @@ run_with_timeout() {
     shift
     "$@"
 }
-_mole_brew_probe() {
+_void_brew_probe() {
     echo "test-cask-app"
     return 0
 }
 
-_mole_brew_caskroom_roots() { printf '%s\n' "$HOME/Caskroom"; }
+_void_brew_caskroom_roots() { printf '%s\n' "$HOME/Caskroom"; }
 _detect_cask_via_caskroom_search TestCaskApp.app
 EOF
 
@@ -1061,13 +1061,13 @@ case "$SCENARIO" in
     unrelated) rm "$match"; ln -s "$FIXTURE/other/Rebased.app" "$match" ;;
     copied) rm "$match"; mkdir "$match" ;;
 esac
-_mole_brew_caskroom_roots() { printf '%s\n' "$FIXTURE/cask"; }
+_void_brew_caskroom_roots() { printf '%s\n' "$FIXTURE/cask"; }
 find() { printf '%s\0' "$FIXTURE/cask/Rebased.app"; }
 # Production token parsing has independent coverage; fixture paths must not
 # create or change the machine's actual Caskroom.
 _extract_cask_token_from_path() { printf '%s\n' rebased; }
 run_with_timeout() { shift; "$@"; }
-_mole_brew_probe() {
+_void_brew_probe() {
     shift
     case "$*" in
         'list --cask') printf '%s\n' rebased ;;
@@ -1134,7 +1134,7 @@ fixture=$(mktemp -d "$HOME/inventory.XXXXXX")
 mkdir -p "$fixture/Owned.app" "$fixture/Other.app"
 selected_apps=(one two)
 is_homebrew_available() { return 0; }
-_mole_brew_caskroom_roots() { printf '%s\n' "$fixture"; }
+_void_brew_caskroom_roots() { printf '%s\n' "$fixture"; }
 run_with_timeout() {
     shift
     if [[ "$1" == find ]]; then
@@ -1144,7 +1144,7 @@ run_with_timeout() {
         "$@"
     fi
 }
-_mole_brew_probe() {
+_void_brew_probe() {
     shift
     case "$*" in
         'list --cask') printf 'list\n' >> "$fixture/list-calls"; printf '%s\n' owned other ;;
@@ -1161,8 +1161,8 @@ _batch_scan_app_details_impl() {
 _batch_scan_app_details || exit 1
 [[ $(wc -l < "$fixture/list-calls") -eq 1 ]] || exit 1
 [[ $(wc -l < "$fixture/scan-calls") -eq 1 ]] || exit 1
-[[ -z "${_MOLE_BREW_BATCH_LIST_READY:-}" ]] || exit 1
-[[ -z "${_MOLE_BREW_BATCH_ROOM_FILE:-}" ]] || exit 1
+[[ -z "${_VOID_BREW_BATCH_LIST_READY:-}" ]] || exit 1
+[[ -z "${_VOID_BREW_BATCH_ROOM_FILE:-}" ]] || exit 1
 is_brew_cask_installed owned || exit 1
 [[ $(wc -l < "$fixture/list-calls") -eq 2 ]] || exit 1
 printf 'shared-inspection fresh-execution\n'
@@ -1182,8 +1182,8 @@ fixture=$(mktemp -d "$HOME/batch-info.XXXXXX")
 mkdir -p "$fixture/Alpha.app" "$fixture/Beta.app"
 selected_apps=("0|$fixture/Alpha.app|Alpha|com.example.alpha|0|Never" "0|$fixture/Beta.app|Beta|com.example.beta|0|Never")
 is_homebrew_available() { return 0; }
-_mole_brew_caskroom_roots() { return 0; }
-_mole_brew_probe() {
+_void_brew_caskroom_roots() { return 0; }
+_void_brew_probe() {
     shift
     printf '%s\n' "$*" >> "$fixture/calls"
     case "$*" in
@@ -1238,9 +1238,9 @@ fixture=$(mktemp -d "$HOME/partial-inventory.XXXXXX")
 mkdir -p "$fixture/Owned.app"
 selected_apps=(one two)
 is_homebrew_available() { return 0; }
-_mole_brew_caskroom_roots() { printf '%s\n' "$fixture"; }
+_void_brew_caskroom_roots() { printf '%s\n' "$fixture"; }
 run_with_timeout() { printf '%s\0' /opt/homebrew/Caskroom/owned/1/Owned.app; return 124; }
-_mole_brew_probe() {
+_void_brew_probe() {
     shift
     [[ "$*" == 'list --cask' ]] || { echo unexpected-info; return 97; }
     printf 'owned\n'
@@ -1270,7 +1270,7 @@ run_list_mode_brew_case() {
         /bin/bash --noprofile --norc <<'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
-_mole_brew_caskroom_roots() { return 0; }
+_void_brew_caskroom_roots() { return 0; }
 brew() {
     printf '%s\n' "$*" >> "$HOME/brew-calls"
     local block_alpha block_beta block_gamma
@@ -1360,19 +1360,19 @@ list_mode_info_calls() {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
-_MOLE_BREW_BATCH_INFO_DIR="$HOME/info"
-mkdir "$_MOLE_BREW_BATCH_INFO_DIR"
-_MOLE_BREW_BATCH_LIST_READY=1
-_MOLE_BREW_BATCH_LIST_RC=0
+_VOID_BREW_BATCH_INFO_DIR="$HOME/info"
+mkdir "$_VOID_BREW_BATCH_INFO_DIR"
+_VOID_BREW_BATCH_LIST_READY=1
+_VOID_BREW_BATCH_LIST_RC=0
 tokens=()
 paths=()
 for ((i = 1; i <= 24; i++)); do
     tokens+=("app$i")
     paths+=("/Applications/app$i.app")
 done
-_MOLE_BREW_BATCH_LIST=$(printf '%s\n' "${tokens[@]}")
+_VOID_BREW_BATCH_LIST=$(printf '%s\n' "${tokens[@]}")
 
-_mole_brew_probe() {
+_void_brew_probe() {
     local duration="$1"
     shift 3
     printf '%s %s %s\n' "$duration" "$#" "$1" >> "$HOME/calls"
@@ -1385,26 +1385,26 @@ _mole_brew_probe() {
 }
 # Advance the caller's clock after accepting the first subgroup. This avoids
 # sleeps and checks that later chunks cannot reset the optional retry budget.
-eval "_test_original_$(declare -f _mole_brew_store_info_chunk)"
-_mole_brew_store_info_chunk() {
+eval "_test_original_$(declare -f _void_brew_store_info_chunk)"
+_void_brew_store_info_chunk() {
     local rc=0
-    _test_original__mole_brew_store_info_chunk "$@" || rc=$?
+    _test_original__void_brew_store_info_chunk "$@" || rc=$?
     if [[ $rc -eq 0 && $2 == app1 ]]; then
         SECONDS=$split_deadline
     fi
     return "$rc"
 }
 
-_mole_brew_prefetch_cask_info "${paths[@]}"
+_void_brew_prefetch_cask_info "${paths[@]}"
 [[ $(wc -l < "$HOME/calls") -eq 3 ]] || { cat "$HOME/calls"; exit 1; }
-grep -qx "$MOLE_TIMEOUT_PKG_LIST_SEC 16 app1" "$HOME/calls" || exit 1
+grep -qx "$VOID_TIMEOUT_PKG_LIST_SEC 16 app1" "$HOME/calls" || exit 1
 grep -Eq "^[1-3] 8 app1$" "$HOME/calls" || exit 1
-grep -qx "$MOLE_TIMEOUT_PKG_LIST_SEC 8 app17" "$HOME/calls" || exit 1
+grep -qx "$VOID_TIMEOUT_PKG_LIST_SEC 8 app17" "$HOME/calls" || exit 1
 for token in "${tokens[@]:0:8}"; do
-    [[ -f "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token" ]] || exit 1
+    [[ -f "$_VOID_BREW_BATCH_INFO_DIR/ok/$token" ]] || exit 1
 done
-[[ ! -e "$_MOLE_BREW_BATCH_INFO_DIR/ok/app9" ]] || exit 1
-[[ $(_mole_brew_cask_info app24) == *'app24.app (App)'* ]] || exit 1
+[[ ! -e "$_VOID_BREW_BATCH_INFO_DIR/ok/app9" ]] || exit 1
+[[ $(_void_brew_cask_info app24) == *'app24.app (App)'* ]] || exit 1
 BASH
     [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
 }
@@ -1414,7 +1414,7 @@ BASH
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
-_mole_brew_caskroom_roots() { return 0; }
+_void_brew_caskroom_roots() { return 0; }
 brew() {
     printf '%s\n' "$*" >> "$HOME/brew-calls"
     local block_alpha block_beta
@@ -1458,10 +1458,10 @@ INNER
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'BASH'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
-_MOLE_BREW_BATCH_INFO_DIR="$HOME/info"
-mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR/ok" "$_MOLE_BREW_BATCH_INFO_DIR/timeout"
-_MOLE_BREW_BATCH_INFO_READY=1
-_mole_brew_probe() {
+_VOID_BREW_BATCH_INFO_DIR="$HOME/info"
+mkdir -p "$_VOID_BREW_BATCH_INFO_DIR/ok" "$_VOID_BREW_BATCH_INFO_DIR/timeout"
+_VOID_BREW_BATCH_INFO_READY=1
+_void_brew_probe() {
     shift 3
     printf '%s\n' "$1" >> "$HOME/calls"
     case "$1" in
@@ -1472,12 +1472,12 @@ _mole_brew_probe() {
 }
 for token in broken broken slow slow fine fine; do
     rc=0
-    _mole_brew_cask_info "$token" > /dev/null || rc=$?
+    _void_brew_cask_info "$token" > /dev/null || rc=$?
     printf '%s=%s\n' "$token" "$rc"
 done
 printf 'broken_calls=%s slow_calls=%s fine_calls=%s\n' \
     "$(grep -cx broken "$HOME/calls")" "$(grep -cx slow "$HOME/calls")" "$(grep -cx fine "$HOME/calls")"
-[[ ! -e "$_MOLE_BREW_BATCH_INFO_DIR/ok/broken" && ! -e "$_MOLE_BREW_BATCH_INFO_DIR/ok/slow" ]] && echo "no_failed_entries"
+[[ ! -e "$_VOID_BREW_BATCH_INFO_DIR/ok/broken" && ! -e "$_VOID_BREW_BATCH_INFO_DIR/ok/slow" ]] && echo "no_failed_entries"
 BASH
 
     [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
@@ -1499,7 +1499,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/brew.sh"
 is_homebrew_available() { return 0; }
-_mole_brew_caskroom_roots() { printf '%s\n' "$ROOM"; }
+_void_brew_caskroom_roots() { printf '%s\n' "$ROOM"; }
 echo "TWO=$(brew_cask_token_app_names two-apps | tr '\n' ',')"
 brew_cask_token_app_names no-receipt > "$HOME/no-receipt.out" || echo "NO_RECEIPT_RC=$?"
 echo "NO_RECEIPT_OUT=$(cat "$HOME/no-receipt.out")"

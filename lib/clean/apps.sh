@@ -2,10 +2,10 @@
 # Application Data Cleanup Module
 set -euo pipefail
 
-readonly ORPHAN_AGE_THRESHOLD=${MOLE_ORPHAN_AGE_DAYS:-30}
+readonly ORPHAN_AGE_THRESHOLD=${VOID_ORPHAN_AGE_DAYS:-30}
 readonly CLAUDE_VM_ORPHAN_AGE_THRESHOLD=7
 readonly ORPHAN_AGE_WALK_BUDGET_SEC=60
-readonly INSTALLED_APPS_CACHE_COMPLETE_MARKER="# mole-installed-apps-cache:v3:complete"
+readonly INSTALLED_APPS_CACHE_COMPLETE_MARKER="# void-installed-apps-cache:v3:complete"
 # Args: $1=target_dir, $2=label, optional $3=scan stderr file, $4...=find exclusions
 clean_ds_store_tree() {
     local target="$1"
@@ -21,7 +21,7 @@ clean_ds_store_tree() {
     local total_bytes=0
     local spinner_active="false"
     if [[ -t 1 ]]; then
-        MOLE_SPINNER_PREFIX="  "
+        VOID_SPINNER_PREFIX="  "
         start_inline_spinner "Cleaning Finder metadata..."
         spinner_active="true"
     fi
@@ -41,34 +41,34 @@ clean_ds_store_tree() {
     local scan_file=""
     scan_file=$(create_temp_file) || return 1
     local scan_rc=0
-    run_with_timeout "$MOLE_TIMEOUT_HINT_SCAN_SEC" "${find_cmd[@]}" \
+    run_with_timeout "$VOID_TIMEOUT_HINT_SCAN_SEC" "${find_cmd[@]}" \
         > "$scan_file" 2> "$scan_errors" || scan_rc=$?
     if [[ $scan_rc -ne 0 ]]; then
         rm -f -- "$scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
         [[ "$spinner_active" == "true" ]] && stop_section_spinner
-        mole_rc_timeout_or_signal "$scan_rc" && return "$scan_rc"
+        void_rc_timeout_or_signal "$scan_rc" && return "$scan_rc"
         return 1
     fi
 
     local delete_rc=0
     while IFS= read -r -d '' ds_file; do
-        if ! _mole_snapshot_path_identity "$ds_file"; then
+        if ! _void_snapshot_path_identity "$ds_file"; then
             continue
         fi
-        local ds_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-        local ds_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-        local ds_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+        local ds_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+        local ds_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+        local ds_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
         local size
         size=$(get_file_size "$ds_file")
         local size_kb=$(((size + 1023) / 1024))
         if [[ "$DRY_RUN" == "true" ]] && declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
-            if ! _mole_path_matches_identity \
+            if ! _void_path_matches_identity \
                 "$ds_file" "$ds_parent" "$ds_parent_id" "$ds_target_id"; then
                 continue
             fi
             local preview_rc=0
-            mole_record_user_sink_dry_run_target "$ds_file" "$size_kb" 1 true || preview_rc=$?
-            if mole_rc_timeout_or_signal "$preview_rc"; then
+            void_record_user_sink_dry_run_target "$ds_file" "$size_kb" 1 true || preview_rc=$?
+            if void_rc_timeout_or_signal "$preview_rc"; then
                 delete_rc=$preview_rc
                 break
             elif [[ $preview_rc -ne 0 ]]; then
@@ -80,7 +80,7 @@ clean_ds_store_tree() {
             safe_remove "$ds_file" true "$size_kb" "" \
                 "$ds_parent" "$ds_parent_id" "$ds_target_id" \
                 2> /dev/null || remove_rc=$?
-            if mole_rc_timeout_or_signal "$remove_rc"; then
+            if void_rc_timeout_or_signal "$remove_rc"; then
                 delete_rc=$remove_rc
                 break
             elif [[ $remove_rc -ne 0 ]]; then
@@ -89,7 +89,7 @@ clean_ds_store_tree() {
         fi
         total_bytes=$((total_bytes + size))
         file_count=$((file_count + 1))
-        if [[ $file_count -ge $MOLE_MAX_DS_STORE_FILES ]]; then
+        if [[ $file_count -ge $VOID_MAX_DS_STORE_FILES ]]; then
             break
         fi
     done < "$scan_file"
@@ -108,7 +108,7 @@ clean_ds_store_tree() {
             line_color=$(cleanup_result_color_kb "$size_kb")
             echo -e "  ${line_color}${ICON_SUCCESS}${NC} $label${NC} · ${line_color}$file_count files, $(colorize_human_size "${size_human}")"
         fi
-        mole_add_cleaned_row "$file_count" "$size_kb"
+        void_add_cleaned_row "$file_count" "$size_kb"
         note_activity
     fi
     if [[ $delete_rc -ne 0 ]]; then
@@ -148,7 +148,7 @@ publish_installed_apps_cache() {
 
 # A LaunchAgent plist's name claims that bundle id's data for the orphan scan
 # only while its job can still run. A dead agent kept its app's leftovers out
-# of `mo clean` forever, as the Mac app found with an agent that opened a
+# of `vo clean` forever, as the Mac app found with an agent that opened a
 # deleted helper through /usr/bin/open. Every doubt keeps the claim: a plist
 # that cannot be read or is not understood, a program named without an
 # absolute path (launchd resolves it through PATH), a path on /Volumes (an
@@ -156,14 +156,14 @@ publish_installed_apps_cache() {
 # lookup can raise a privacy prompt, or behind a folder that cannot be searched.
 
 # Prints the strings a plist key holds, one per line, in
-# _MOLE_LAUNCH_AGENT_STRINGS. Returns 1 when the key is absent, unreadable, or
+# _VOID_LAUNCH_AGENT_STRINGS. Returns 1 when the key is absent, unreadable, or
 # holds anything but plain one-line strings (a value with "&" is XML-escaped and
 # is not decoded here, so it counts as not understood).
-_mole_launch_agent_plist_strings() {
+_void_launch_agent_plist_strings() {
     local plist="$1" key="$2" expect="$3"
-    _MOLE_LAUNCH_AGENT_STRINGS=()
+    _VOID_LAUNCH_AGENT_STRINGS=()
     local xml="" rc=0
-    xml=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/plutil \
+    xml=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/plutil \
         -extract "$key" xml1 -expect "$expect" -o - "$plist" < /dev/null 2> /dev/null) || rc=$?
     [[ $rc -eq 0 && -n "$xml" ]] || return 1
     local line="" string_re='^[[:space:]]*<string>(.*)</string>$'
@@ -175,9 +175,9 @@ _mole_launch_agent_plist_strings() {
         esac
         if [[ "$line" =~ $string_re ]]; then
             [[ "${BASH_REMATCH[1]}" != *'&'* ]] || return 1
-            _MOLE_LAUNCH_AGENT_STRINGS+=("${BASH_REMATCH[1]}")
+            _VOID_LAUNCH_AGENT_STRINGS+=("${BASH_REMATCH[1]}")
         elif [[ "$line" =~ $empty_re ]]; then
-            _MOLE_LAUNCH_AGENT_STRINGS+=("")
+            _VOID_LAUNCH_AGENT_STRINGS+=("")
         else
             return 1
         fi
@@ -185,7 +185,7 @@ _mole_launch_agent_plist_strings() {
     return 0
 }
 
-_mole_launch_agent_is_interpreter() {
+_void_launch_agent_is_interpreter() {
     case "$1" in
         sh | bash | zsh | fish | env | node | npx | npm | bun | bunx | deno | \
             python | python3 | uv | uvx | ruby | perl | java | osascript) return 0 ;;
@@ -194,7 +194,7 @@ _mole_launch_agent_is_interpreter() {
 }
 
 # Interpreter options whose next argument is a value, never the script.
-_mole_launch_agent_takes_value() {
+_void_launch_agent_takes_value() {
     case "$1:$2" in
         sh:-o | sh:+o | sh:-O | sh:+O | sh:--rcfile | sh:--init-file) return 0 ;;
         bash:-o | bash:+o | bash:-O | bash:+O | bash:--rcfile | bash:--init-file) return 0 ;;
@@ -223,7 +223,7 @@ _mole_launch_agent_takes_value() {
 # never listed. Python's -s and -E are listed on purpose: there they mean
 # "no user site" and "ignore the environment" and take no value.
 # npm, npx, bun, bunx, deno, uv and uvx have no list, so any option keeps.
-_mole_launch_agent_flag_known() {
+_void_launch_agent_flag_known() {
     local runner="$1" arg="$2" letters="" long=""
     case "$runner" in
         sh | bash | zsh) letters="lxvuf" long="--login --noprofile --norc --posix --noediting" ;;
@@ -263,14 +263,14 @@ _mole_launch_agent_flag_known() {
     return 0
 }
 
-# Sets _MOLE_LAUNCH_AGENT_TARGET to the absolute path an `open` or interpreter
+# Sets _VOID_LAUNCH_AGENT_TARGET to the absolute path an `open` or interpreter
 # job runs. $1 is the executable, the rest its arguments after argv[0].
 # Returns 1 when there is none to judge: another executable, an option not
 # understood, inline code, a module, a relative path, a bundle id.
-_mole_launch_agent_target() {
-    _MOLE_LAUNCH_AGENT_TARGET=""
+_void_launch_agent_target() {
+    _VOID_LAUNCH_AGENT_TARGET=""
     local name="" arg=""
-    mole_ascii_lowercase name "${1##*/}"
+    void_ascii_lowercase name "${1##*/}"
     shift
     if [[ "$name" == "open" ]]; then
         local expects_app=false skips_value=false
@@ -282,20 +282,20 @@ _mole_launch_agent_target() {
             if [[ "$expects_app" != true && "$arg" == -* ]]; then
                 if [[ "$arg" == "-a" ]]; then
                     expects_app=true
-                elif _mole_launch_agent_takes_value open "$arg"; then
+                elif _void_launch_agent_takes_value open "$arg"; then
                     skips_value=true
                 else
-                    _mole_launch_agent_flag_known open "$arg" || return 1
+                    _void_launch_agent_flag_known open "$arg" || return 1
                 fi
                 continue
             fi
             [[ "$arg" == /* ]] || return 1
-            _MOLE_LAUNCH_AGENT_TARGET="$arg"
+            _VOID_LAUNCH_AGENT_TARGET="$arg"
             return 0
         done
         return 1
     fi
-    _mole_launch_agent_is_interpreter "$name" || return 1
+    _void_launch_agent_is_interpreter "$name" || return 1
     local runner="$name"
     if [[ "$name" == "env" ]]; then
         while [[ $# -gt 0 ]]; do
@@ -312,10 +312,10 @@ _mole_launch_agent_target() {
         [[ $# -gt 0 ]] || return 1
         local command="$1"
         shift
-        mole_ascii_lowercase runner "${command##*/}"
-        if ! _mole_launch_agent_is_interpreter "$runner"; then
+        void_ascii_lowercase runner "${command##*/}"
+        if ! _void_launch_agent_is_interpreter "$runner"; then
             [[ "$command" == /* ]] || return 1
-            _MOLE_LAUNCH_AGENT_TARGET="$command"
+            _VOID_LAUNCH_AGENT_TARGET="$command"
             return 0
         fi
     fi
@@ -326,16 +326,16 @@ _mole_launch_agent_target() {
             continue
         fi
         [[ "$arg" != "--" ]] || continue
-        if _mole_launch_agent_takes_value "$runner" "$arg"; then
+        if _void_launch_agent_takes_value "$runner" "$arg"; then
             skips_value=true
             continue
         fi
         if [[ "$arg" == -* ]]; then
-            _mole_launch_agent_flag_known "$runner" "$arg" || return 1
+            _void_launch_agent_flag_known "$runner" "$arg" || return 1
             continue
         fi
         [[ "$arg" == /* ]] || return 1
-        _MOLE_LAUNCH_AGENT_TARGET="$arg"
+        _VOID_LAUNCH_AGENT_TARGET="$arg"
         return 0
     done
     return 1
@@ -344,35 +344,35 @@ _mole_launch_agent_target() {
 # Sets the variable named $1 to path $2 as the data volume resolves it for a
 # comparison: lowercased (APFS is case-insensitive by default), trailing
 # slashes dropped, and the /System/Volumes/Data firmlink prefix removed.
-_mole_launch_agent_fold_path() {
-    local _mole_fold_value=""
-    mole_ascii_lowercase _mole_fold_value "$2"
-    while [[ "$_mole_fold_value" == */ && "$_mole_fold_value" != / ]]; do
-        _mole_fold_value="${_mole_fold_value%/}"
+_void_launch_agent_fold_path() {
+    local _void_fold_value=""
+    void_ascii_lowercase _void_fold_value "$2"
+    while [[ "$_void_fold_value" == */ && "$_void_fold_value" != / ]]; do
+        _void_fold_value="${_void_fold_value%/}"
     done
-    case "$_mole_fold_value" in
-        /system/volumes/data) _mole_fold_value=/ ;;
-        /system/volumes/data/*) _mole_fold_value="${_mole_fold_value#/system/volumes/data}" ;;
+    case "$_void_fold_value" in
+        /system/volumes/data) _void_fold_value=/ ;;
+        /system/volumes/data/*) _void_fold_value="${_void_fold_value#/system/volumes/data}" ;;
     esac
-    printf -v "$1" '%s' "$_mole_fold_value"
+    printf -v "$1" '%s' "$_void_fold_value"
 }
 
 # Prints "<format> <file>" for each file whose mount points keep a claim, since
 # a disk mounted there reads as gone while unplugged. Tests override it.
-_mole_launch_agent_mount_config_files() {
+_void_launch_agent_mount_config_files() {
     printf '%s\n' "fstab /etc/fstab" "master /etc/auto_master"
 }
 
-# Adds the folded mount points one file names to _MOLE_LAUNCH_AGENT_MOUNT_POINTS.
+# Adds the folded mount points one file names to _VOID_LAUNCH_AGENT_MOUNT_POINTS.
 # Formats: fstab (field 2), master (field 1, with a "/-" direct map read from
 # its file), direct (field 1). Returns 1 when a file exists but cannot be read.
-_mole_launch_agent_read_mount_file() {
+_void_launch_agent_read_mount_file() {
     local format="$1" file="$2"
     # Absent only on a proven ENOENT; a file this user is denied from seeing
     # may name mount points, so it keeps every claim.
     if [[ ! -e "$file" ]]; then
         local stat_error=""
-        stat_error=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_HINT_SCAN_SEC" /usr/bin/stat -f %N "$file" 2>&1 > /dev/null) && return 1
+        stat_error=$(LC_ALL=C run_with_timeout "$VOID_TIMEOUT_HINT_SCAN_SEC" /usr/bin/stat -f %N "$file" 2>&1 > /dev/null) && return 1
         [[ "$stat_error" == *": No such file or directory" ]] || return 1
         return 0
     fi
@@ -386,38 +386,38 @@ _mole_launch_agent_read_mount_file() {
             map="$second"
             case "$map" in "" | -*) continue ;; esac
             [[ "$map" == /* ]] || map="/etc/$map"
-            _mole_launch_agent_read_mount_file direct "$map" || rc=1
+            _void_launch_agent_read_mount_file direct "$map" || rc=1
             continue
         fi
         mount_point="${mount_point//\\040/ }"
         [[ "$mount_point" == /* ]] || continue
-        _mole_launch_agent_fold_path folded "$mount_point"
+        _void_launch_agent_fold_path folded "$mount_point"
         [[ -n "$folded" && "$folded" != / ]] || continue
-        _MOLE_LAUNCH_AGENT_MOUNT_POINTS+=("$folded")
+        _VOID_LAUNCH_AGENT_MOUNT_POINTS+=("$folded")
     done < "$file"
     return "$rc"
 }
 
 # Loads the configured mount points once per scan. Returns 1 when one of the
 # files could not be read, which keeps every claim.
-_mole_launch_agent_load_mount_points() {
-    if [[ "${_MOLE_LAUNCH_AGENT_MOUNTS_LOADED:-}" != true ]]; then
-        _MOLE_LAUNCH_AGENT_MOUNTS_LOADED=true
-        _MOLE_LAUNCH_AGENT_MOUNTS_RC=0
-        _MOLE_LAUNCH_AGENT_MOUNT_POINTS=()
+_void_launch_agent_load_mount_points() {
+    if [[ "${_VOID_LAUNCH_AGENT_MOUNTS_LOADED:-}" != true ]]; then
+        _VOID_LAUNCH_AGENT_MOUNTS_LOADED=true
+        _VOID_LAUNCH_AGENT_MOUNTS_RC=0
+        _VOID_LAUNCH_AGENT_MOUNT_POINTS=()
         local format="" file=""
         while read -r format file; do
             [[ -n "$file" ]] || continue
-            _mole_launch_agent_read_mount_file "$format" "$file" || _MOLE_LAUNCH_AGENT_MOUNTS_RC=1
-        done < <(_mole_launch_agent_mount_config_files)
+            _void_launch_agent_read_mount_file "$format" "$file" || _VOID_LAUNCH_AGENT_MOUNTS_RC=1
+        done < <(_void_launch_agent_mount_config_files)
     fi
-    return "$_MOLE_LAUNCH_AGENT_MOUNTS_RC"
+    return "$_VOID_LAUNCH_AGENT_MOUNTS_RC"
 }
 
 # Returns 0 only when the path is provably gone: absolute, plainly spelled,
 # reached through no link, outside /Volumes and the privacy-prompting folders,
 # absent, and its nearest existing ancestor is a folder this user can search.
-_mole_launch_agent_path_provably_missing() {
+_void_launch_agent_path_provably_missing() {
     local path="$1"
     [[ "$path" == /* ]] || return 1
     case "$path" in
@@ -427,22 +427,22 @@ _mole_launch_agent_path_provably_missing() {
         /.*) return 1 ;;
     esac
     local lower_path="" lower_home="" folder=""
-    _mole_launch_agent_fold_path lower_path "$path"
-    _mole_launch_agent_fold_path lower_home "$HOME"
+    _void_launch_agent_fold_path lower_path "$path"
+    _void_launch_agent_fold_path lower_home "$HOME"
     [[ "$lower_home" != / ]] || lower_home=""
     case "$lower_path" in
         /volumes | /volumes/*) return 1 ;;
     esac
     for folder in Desktop Documents Downloads "Library/Mobile Documents" \
         "Library/CloudStorage" "Library/Containers" "Library/Group Containers"; do
-        mole_ascii_lowercase folder "$folder"
+        void_ascii_lowercase folder "$folder"
         case "$lower_path" in
             "$lower_home/$folder" | "$lower_home/$folder"/*) return 1 ;;
         esac
     done
-    _mole_launch_agent_load_mount_points || return 1
+    _void_launch_agent_load_mount_points || return 1
     local mount_point=""
-    for mount_point in ${_MOLE_LAUNCH_AGENT_MOUNT_POINTS[@]+"${_MOLE_LAUNCH_AGENT_MOUNT_POINTS[@]}"}; do
+    for mount_point in ${_VOID_LAUNCH_AGENT_MOUNT_POINTS[@]+"${_VOID_LAUNCH_AGENT_MOUNT_POINTS[@]}"}; do
         case "$lower_path" in
             "$mount_point" | "$mount_point"/*) return 1 ;;
         esac
@@ -454,7 +454,7 @@ _mole_launch_agent_path_provably_missing() {
     # or autofs path from blocking the scan, and it runs before any builtin
     # test touches the path.
     local stat_error="" stat_rc=0
-    stat_error=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/env LC_ALL=C \
+    stat_error=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/env LC_ALL=C \
         /usr/bin/stat -f %N -- "$path" 2>&1 > /dev/null < /dev/null) || stat_rc=$?
     [[ $stat_rc -eq 1 && "$stat_error" == *": No such file or directory" ]] || return 1
     local prefix="" component="" rest="${path#/}"
@@ -476,7 +476,7 @@ _mole_launch_agent_path_provably_missing() {
             [[ -d "$parent" && -x "$parent" ]] || return 1
             # The nearest existing folder must really list, not only carry the
             # Unix search bit.
-            run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /bin/ls -f -- "$parent" \
+            run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" /bin/ls -f -- "$parent" \
                 > /dev/null 2>&1 < /dev/null
             return
         fi
@@ -486,36 +486,36 @@ _mole_launch_agent_path_provably_missing() {
 }
 
 # Returns 1 only when the agent's job provably cannot run; 0 keeps its claim.
-_mole_launch_agent_job_can_run() {
+_void_launch_agent_job_can_run() {
     local plist="$1" executable="" whole="" whole_rc=0
     # launchd runs Program whenever the key exists, so a Program that is there
     # but not understood keeps the claim rather than falling back to
     # ProgramArguments[0]; only a plist that reads whole and names no Program
     # key at all is judged by its arguments.
-    whole=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/plutil \
+    whole=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/plutil \
         -convert xml1 -o - "$plist" < /dev/null 2> /dev/null) || whole_rc=$?
     [[ $whole_rc -eq 0 && -n "$whole" ]] || return 0
     if [[ "$whole" == *"<key>Program</key>"* ]]; then
-        _mole_launch_agent_plist_strings "$plist" Program string || return 0
-        [[ ${#_MOLE_LAUNCH_AGENT_STRINGS[@]} -eq 1 && -n "${_MOLE_LAUNCH_AGENT_STRINGS[0]}" ]] || return 0
-        executable="${_MOLE_LAUNCH_AGENT_STRINGS[0]}"
+        _void_launch_agent_plist_strings "$plist" Program string || return 0
+        [[ ${#_VOID_LAUNCH_AGENT_STRINGS[@]} -eq 1 && -n "${_VOID_LAUNCH_AGENT_STRINGS[0]}" ]] || return 0
+        executable="${_VOID_LAUNCH_AGENT_STRINGS[0]}"
     fi
     local -a arguments=()
     local arguments_known=false
-    if _mole_launch_agent_plist_strings "$plist" ProgramArguments array; then
+    if _void_launch_agent_plist_strings "$plist" ProgramArguments array; then
         arguments_known=true
-        if [[ ${#_MOLE_LAUNCH_AGENT_STRINGS[@]} -gt 0 ]]; then
-            arguments=("${_MOLE_LAUNCH_AGENT_STRINGS[@]}")
+        if [[ ${#_VOID_LAUNCH_AGENT_STRINGS[@]} -gt 0 ]]; then
+            arguments=("${_VOID_LAUNCH_AGENT_STRINGS[@]}")
         fi
     fi
     if [[ -z "$executable" && "$arguments_known" == true && ${#arguments[@]} -gt 0 ]]; then
         executable="${arguments[0]}"
     fi
     [[ -n "$executable" ]] || return 0
-    ! _mole_launch_agent_path_provably_missing "$executable" || return 1
+    ! _void_launch_agent_path_provably_missing "$executable" || return 1
     [[ "$arguments_known" == true ]] || return 0
-    _mole_launch_agent_target "$executable" ${arguments[@]+"${arguments[@]:1}"} || return 0
-    ! _mole_launch_agent_path_provably_missing "$_MOLE_LAUNCH_AGENT_TARGET" || return 1
+    _void_launch_agent_target "$executable" ${arguments[@]+"${arguments[@]:1}"} || return 0
+    ! _void_launch_agent_path_provably_missing "$_VOID_LAUNCH_AGENT_TARGET" || return 1
     return 0
 }
 
@@ -524,10 +524,10 @@ _mole_launch_agent_job_can_run() {
 scan_installed_apps() {
     local installed_bundles="$1"
     # Reset the failure detail so a retry cannot report a stale bundle.
-    MOLE_APP_SCAN_FAILURE_DETAIL=""
+    VOID_APP_SCAN_FAILURE_DETAIL=""
     # Cache installed app scans briefly. Only a current-schema file with the
     # completeness footer can authorize orphan decisions.
-    local cache_file="$HOME/.cache/mole/installed_apps_cache"
+    local cache_file="$HOME/.cache/void/installed_apps_cache"
     local cache_age_seconds=300 # 5 minutes
     if [[ -f "$cache_file" ]]; then
         local cache_mtime=""
@@ -636,7 +636,7 @@ scan_installed_apps() {
                 # alias check names the installed bundle that owns its id.
                 if [[ ! -f "$plist_path" ]]; then
                     local playcover_bundle=""
-                    if playcover_bundle=$(mole_playcover_alias_target "$app_path" 2> /dev/null); then
+                    if playcover_bundle=$(void_playcover_alias_target "$app_path" 2> /dev/null); then
                         plist_path="$playcover_bundle/Info.plist"
                     fi
                 fi
@@ -645,7 +645,7 @@ scan_installed_apps() {
                 # leftovers section on Macs with NetBird UI installed.
                 if [[ ! -f "$plist_path" ]]; then
                     local flat_plist=""
-                    if flat_plist=$(mole_flat_bundle_info_plist "$app_path"); then
+                    if flat_plist=$(void_flat_bundle_info_plist "$app_path"); then
                         plist_path="$flat_plist"
                     fi
                 fi
@@ -661,10 +661,10 @@ scan_installed_apps() {
 
             local -a batch_ids=()
             local batch_active=false
-            if [[ ${#batch_plists[@]} -gt 0 ]] && declare -F _mole_plutil_batch_extract_cfbundle_ids > /dev/null 2>&1; then
+            if [[ ${#batch_plists[@]} -gt 0 ]] && declare -F _void_plutil_batch_extract_cfbundle_ids > /dev/null 2>&1; then
                 local batch_out_file="$scan_tmp_dir/apps_${dir_idx}.plutil"
                 local batch_rc=0
-                _mole_plutil_batch_extract_cfbundle_ids "$batch_out_file" "" "${batch_plists[@]}" || batch_rc=$?
+                _void_plutil_batch_extract_cfbundle_ids "$batch_out_file" "" "${batch_plists[@]}" || batch_rc=$?
                 if [[ $batch_rc -ge 128 ]]; then
                     rm -f "$batch_out_file" # SAFE: exact batch plutil scratch file created inside scan_tmp_dir
                     exit "$batch_rc"
@@ -736,14 +736,14 @@ scan_installed_apps() {
         : > "$scan_tmp_dir/running.txt"
         local running_probe_succeeded=0
         # Skip AppleScript during tests to avoid permission dialogs
-        if [[ "${MOLE_TEST_MODE:-0}" != "1" && "${MOLE_TEST_NO_AUTH:-0}" != "1" ]]; then
+        if [[ "${VOID_TEST_MODE:-0}" != "1" && "${VOID_TEST_NO_AUTH:-0}" != "1" ]]; then
             local running_apps=""
             # On a managed Mac the System Events automation permission is
             # often undetermined or denied, and this probe then burns its
             # whole timeout on every scan; the perf line is what proves it.
             local osascript_started_at=$SECONDS
             if command -v osascript > /dev/null 2>&1 &&
-                running_apps=$(run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" osascript -e 'tell application "System Events" to get bundle identifier of every application process' 2> /dev/null); then
+                running_apps=$(run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" osascript -e 'tell application "System Events" to get bundle identifier of every application process' 2> /dev/null); then
                 printf '%s\n' "$running_apps" | tr ',' '\n' |
                     sed -e 's/^ *//;s/ *$//' -e '/^$/d' -e '/^missing value$/d' > "$scan_tmp_dir/running.txt"
                 running_probe_succeeded=1
@@ -760,7 +760,7 @@ scan_installed_apps() {
         if command -v lsappinfo > /dev/null 2>&1; then
             local lsappinfo_output=""
             local lsappinfo_started_at=$SECONDS
-            if lsappinfo_output=$(run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" lsappinfo list 2> /dev/null); then
+            if lsappinfo_output=$(run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" lsappinfo list 2> /dev/null); then
                 printf '%s\n' "$lsappinfo_output" |
                     sed -n 's/.*"CFBundleIdentifier"="\([^"]*\)".*/\1/p' >> "$scan_tmp_dir/running.txt"
                 running_probe_succeeded=1
@@ -779,19 +779,19 @@ scan_installed_apps() {
         [[ ${#agent_dirs[@]} -gt 0 ]] || exit 0
 
         local agent_paths_file="$scan_tmp_dir/agent_paths.nul"
-        if ! run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" find "${agent_dirs[@]}" \
+        if ! run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" find "${agent_dirs[@]}" \
             -name "*.plist" -type f -print0 > "$agent_paths_file" 2> /dev/null; then
             exit 1
         fi
         # Judging reads at most a few plutil answers per plist (about 5ms
         # each); past the budget the remaining agents keep their claim.
         local agent_path="" agents_judged=0 agents_dead=0
-        local agents_started_at=$SECONDS judge_budget="${MOLE_TIMEOUT_MEDIUM_PROBE_SEC%%.*}"
+        local agents_started_at=$SECONDS judge_budget="${VOID_TIMEOUT_MEDIUM_PROBE_SEC%%.*}"
         [[ "$judge_budget" =~ ^[0-9]+$ ]] || judge_budget=5
         while IFS= read -r -d '' agent_path; do
             if ((SECONDS - agents_started_at < judge_budget)); then
                 agents_judged=$((agents_judged + 1))
-                if ! _mole_launch_agent_job_can_run "$agent_path"; then
+                if ! _void_launch_agent_job_can_run "$agent_path"; then
                     agents_dead=$((agents_dead + 1))
                     printf 'launch agent cannot run, claims nothing: %s\n' "$agent_path" \
                         >> "$scan_tmp_dir/perf.list"
@@ -833,15 +833,15 @@ scan_installed_apps() {
         # path is what makes it actionable: a Caskroom staging copy or a
         # bundle under another scan root cannot be found from its name alone,
         # and /Applications is where a bare basename sends the user.
-        MOLE_APP_SCAN_FAILURE_DETAIL=""
+        VOID_APP_SCAN_FAILURE_DETAIL=""
         if [[ -s "$scan_tmp_dir/scan_failures.list" ]]; then
             local raw_failure_detail=""
             raw_failure_detail=$(head -1 "$scan_tmp_dir/scan_failures.list")
-            MOLE_APP_SCAN_FAILURE_DETAIL=$(mole_terminal_safe_text "$(mole_tilde_path "$raw_failure_detail")")
+            VOID_APP_SCAN_FAILURE_DETAIL=$(void_terminal_safe_text "$(void_tilde_path "$raw_failure_detail")")
             local failed_bundle_path=""
             while IFS= read -r failed_bundle_path; do
                 [[ -n "$failed_bundle_path" ]] || continue
-                debug_log "Unreadable application bundle: $(mole_terminal_safe_text "$failed_bundle_path")"
+                debug_log "Unreadable application bundle: $(void_terminal_safe_text "$failed_bundle_path")"
             done < "$scan_tmp_dir/scan_failures.list"
         fi
         debug_log "Failed to scan one or more installed application directories"
@@ -879,16 +879,16 @@ readonly ORPHAN_NEVER_DELETE_PATTERNS=(
 
 # In-memory mdfind result cache (Bash 3.2 compatible, no associative arrays).
 # Newline-delimited strings checked via case glob, no subprocess per lookup.
-_MOLE_MDFIND_FOUND=""
-_MOLE_MDFIND_NOTFOUND=""
+_VOID_MDFIND_FOUND=""
+_VOID_MDFIND_NOTFOUND=""
 
 _mdfind_cache_check() {
     local bundle_id="$1"
     local _nl=$'\n'
-    case "${_nl}${_MOLE_MDFIND_FOUND}${_nl}" in
+    case "${_nl}${_VOID_MDFIND_FOUND}${_nl}" in
         *"${_nl}${bundle_id}${_nl}"*) return 0 ;;
     esac
-    case "${_nl}${_MOLE_MDFIND_NOTFOUND}${_nl}" in
+    case "${_nl}${_VOID_MDFIND_NOTFOUND}${_nl}" in
         *"${_nl}${bundle_id}${_nl}"*) return 1 ;;
     esac
     return 2
@@ -898,10 +898,10 @@ _mdfind_cache_store() {
     local bundle_id="$1"
     local found="$2"
     if [[ "$found" == "true" ]]; then
-        _MOLE_MDFIND_FOUND="${_MOLE_MDFIND_FOUND:+${_MOLE_MDFIND_FOUND}
+        _VOID_MDFIND_FOUND="${_VOID_MDFIND_FOUND:+${_VOID_MDFIND_FOUND}
 }${bundle_id}"
     else
-        _MOLE_MDFIND_NOTFOUND="${_MOLE_MDFIND_NOTFOUND:+${_MOLE_MDFIND_NOTFOUND}
+        _VOID_MDFIND_NOTFOUND="${_VOID_MDFIND_NOTFOUND:+${_VOID_MDFIND_NOTFOUND}
 }${bundle_id}"
     fi
 }
@@ -919,7 +919,7 @@ is_bundle_orphaned() {
 
     # 2. Fast path: check sensitive data patterns (in-memory, instant)
     local bundle_lower
-    mole_ascii_lowercase bundle_lower "$bundle_id"
+    void_ascii_lowercase bundle_lower "$bundle_id"
     for pattern in "${ORPHAN_NEVER_DELETE_PATTERNS[@]}"; do
         # shellcheck disable=SC2053
         if [[ "$bundle_lower" == $pattern ]]; then
@@ -946,7 +946,7 @@ is_bundle_orphaned() {
 
     # 6. Slow path: mdfind fallback with in-memory caching (Bash 3.2 compatible)
     # This catches apps installed in non-standard locations
-    if mole_is_reverse_dns_bundle_id "$bundle_id"; then
+    if void_is_reverse_dns_bundle_id "$bundle_id"; then
         local _cache_rc=0
         _mdfind_cache_check "$bundle_id" || _cache_rc=$?
         if [[ $_cache_rc -eq 0 ]]; then
@@ -957,9 +957,9 @@ is_bundle_orphaned() {
             # installed", so a transient Spotlight stall marked a live app as
             # an orphan and deleted its data. On timeout/error, keep the app
             # and do not poison the cache. Returning 124 here used to cancel
-            # the rest of `mo clean` (#1584). A signal still cancels.
+            # the rest of `vo clean` (#1584). A signal still cancels.
             local app_exists _mdfind_rc=0
-            app_exists=$(run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" mdfind "kMDItemCFBundleIdentifier == '$bundle_id'" 2> /dev/null) || _mdfind_rc=$?
+            app_exists=$(run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" mdfind "kMDItemCFBundleIdentifier == '$bundle_id'" 2> /dev/null) || _mdfind_rc=$?
             if [[ $_mdfind_rc -ge 128 ]]; then
                 return "$_mdfind_rc"
             elif [[ $_mdfind_rc -ne 0 ]]; then
@@ -990,7 +990,7 @@ _orphan_path_is_stale() {
     local age_days="$2"
     local recent_entry="" walk_rc=0 walk_timeout="" walk_started=$SECONDS
     local budget_left="${_ORPHAN_AGE_WALK_BUDGET_LEFT:-}"
-    if ! walk_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
+    if ! walk_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" \
         "${budget_left:+$((SECONDS + budget_left))}"); then
         debug_log "Keeping orphan candidate, age walk budget spent: $path"
         return 1
@@ -1019,7 +1019,7 @@ is_claude_vm_bundle_orphaned() {
     # Extra guard in case the running-app scan missed Claude Desktop. A probe
     # that cannot tell keeps the bundle here too, not only at the final sink.
     local claude_state=0
-    mole_pgrep_any -x "Claude" || claude_state=$?
+    void_pgrep_any -x "Claude" || claude_state=$?
     [[ $claude_state -eq 1 ]] || return 1
 
     if grep -Fxq "$claude_bundle_id" "$installed_bundles" 2> /dev/null; then
@@ -1037,7 +1037,7 @@ is_claude_vm_bundle_orphaned() {
     elif [[ $_cache_rc -eq 2 ]]; then
         # On mdfind timeout/error keep the app (see is_bundle_orphaned).
         local app_exists _mdfind_rc=0
-        app_exists=$(run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" mdfind "kMDItemCFBundleIdentifier == '$claude_bundle_id'" 2> /dev/null) || _mdfind_rc=$?
+        app_exists=$(run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" mdfind "kMDItemCFBundleIdentifier == '$claude_bundle_id'" 2> /dev/null) || _mdfind_rc=$?
         if [[ $_mdfind_rc -ge 128 ]]; then
             return "$_mdfind_rc"
         elif [[ $_mdfind_rc -ne 0 ]]; then
@@ -1054,7 +1054,7 @@ is_claude_vm_bundle_orphaned() {
 
 orphan_cleanup_candidate_identity() {
     local path="$1"
-    run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         "$STAT_BSD" -f%d:%i:%m "$path" < /dev/null 2> /dev/null
 }
 
@@ -1069,14 +1069,14 @@ orphan_cleanup_candidate_snapshot() {
     _ORPHAN_CANDIDATE_PARENT_ID=""
     _ORPHAN_CANDIDATE_TARGET_ID=""
 
-    _mole_snapshot_path_identity "$path" || return 1
-    local snapshot_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-    local snapshot_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-    local snapshot_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+    _void_snapshot_path_identity "$path" || return 1
+    local snapshot_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+    local snapshot_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+    local snapshot_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
     local identity=""
     local identity_rc=0
     identity=$(orphan_cleanup_candidate_identity "$path") || identity_rc=$?
-    mole_rc_timeout_or_signal "$identity_rc" && return "$identity_rc"
+    void_rc_timeout_or_signal "$identity_rc" && return "$identity_rc"
     [[ $identity_rc -eq 0 && "${identity%:*}" == "$snapshot_target_id" ]] || return 1
 
     _ORPHAN_CANDIDATE_IDENTITY="$identity"
@@ -1095,7 +1095,7 @@ orphan_cleanup_candidate_still_eligible() {
     if [[ "${_ORPHAN_CLEANUP_KIND:-bundle}" == "claude" ]]; then
         local process_rc=0
         pgrep -x "Claude" > /dev/null 2>&1 || process_rc=$?
-        mole_rc_timeout_or_signal "$process_rc" && return "$process_rc"
+        void_rc_timeout_or_signal "$process_rc" && return "$process_rc"
         [[ $process_rc -eq 1 ]] || return 1
         age_days="$CLAUDE_VM_ORPHAN_AGE_THRESHOLD"
     fi
@@ -1103,8 +1103,8 @@ orphan_cleanup_candidate_still_eligible() {
 
     local resolver_rc=0
     bundle_has_installed_app "${_ORPHAN_CLEANUP_BUNDLE_ID:-}" \
-        "$((SECONDS + MOLE_TIMEOUT_MEDIUM_PROBE_SEC))" || resolver_rc=$?
-    mole_rc_timeout_or_signal "$resolver_rc" && return "$resolver_rc"
+        "$((SECONDS + VOID_TIMEOUT_MEDIUM_PROBE_SEC))" || resolver_rc=$?
+    void_rc_timeout_or_signal "$resolver_rc" && return "$resolver_rc"
     # Resolver 0 means installed or unknown; only an exact 1 authorizes cleanup.
     [[ $resolver_rc -eq 1 ]] || return 1
 
@@ -1114,17 +1114,17 @@ orphan_cleanup_candidate_still_eligible() {
     local _ORPHAN_CANDIDATE_TARGET_ID=""
     local snapshot_rc=0
     orphan_cleanup_candidate_snapshot "$path" || snapshot_rc=$?
-    mole_rc_timeout_or_signal "$snapshot_rc" && return "$snapshot_rc"
+    void_rc_timeout_or_signal "$snapshot_rc" && return "$snapshot_rc"
     [[ $snapshot_rc -eq 0 ]] || return 1
     [[ "$_ORPHAN_CANDIDATE_IDENTITY" == "${_ORPHAN_CLEANUP_EXPECTED_IDENTITY:-}" ]] || return 1
     [[ "$_ORPHAN_CANDIDATE_PARENT" == "${_ORPHAN_CLEANUP_EXPECTED_PARENT:-}" ]] || return 1
     [[ "$_ORPHAN_CANDIDATE_PARENT_ID" == "${_ORPHAN_CLEANUP_EXPECTED_PARENT_ID:-}" ]] || return 1
     [[ "$_ORPHAN_CANDIDATE_TARGET_ID" == "${_ORPHAN_CLEANUP_EXPECTED_TARGET_ID:-}" ]] || return 1
 
-    _MOLE_SAFE_CLEAN_BOUND_PATH="$path"
-    _MOLE_SAFE_CLEAN_EXPECTED_PARENT="$_ORPHAN_CANDIDATE_PARENT"
-    _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID="$_ORPHAN_CANDIDATE_PARENT_ID"
-    _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID="$_ORPHAN_CANDIDATE_TARGET_ID"
+    _VOID_SAFE_CLEAN_BOUND_PATH="$path"
+    _VOID_SAFE_CLEAN_EXPECTED_PARENT="$_ORPHAN_CANDIDATE_PARENT"
+    _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID="$_ORPHAN_CANDIDATE_PARENT_ID"
+    _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID="$_ORPHAN_CANDIDATE_TARGET_ID"
     return 0
 }
 
@@ -1152,7 +1152,7 @@ clean_orphaned_app_data() {
     fi
     if [[ $scan_status -ne 0 || -z "$installed_bundles" ]]; then
         stop_section_spinner
-        local scan_detail="${MOLE_APP_SCAN_FAILURE_DETAIL:-}"
+        local scan_detail="${VOID_APP_SCAN_FAILURE_DETAIL:-}"
         if [[ -n "$scan_detail" ]]; then
             printf '  %b Skipped: Unable to scan installed applications (%s)\n' \
                 "${GRAY}${ICON_WARNING}${NC}" "$scan_detail"
@@ -1179,7 +1179,7 @@ clean_orphaned_app_data() {
             return 1
         }
         local claude_scan_rc=0
-        run_with_timeout "$MOLE_TIMEOUT_HINT_SCAN_SEC" find "$claude_vm_root" \
+        run_with_timeout "$VOID_TIMEOUT_HINT_SCAN_SEC" find "$claude_vm_root" \
             -mindepth 1 -maxdepth 1 -name "*.bundle" -type d -print0 \
             > "$claude_scan_file" 2> /dev/null || claude_scan_rc=$?
         if [[ $claude_scan_rc -ge 128 ]]; then
@@ -1236,7 +1236,7 @@ clean_orphaned_app_data() {
                         safe_clean_guarded orphan_cleanup_candidate_still_eligible \
                             "$claude_vm_bundle" \
                             "Orphaned Claude workspace VM" || claude_clean_rc=$?
-                        if mole_rc_timeout_or_signal "$claude_clean_rc"; then
+                        if void_rc_timeout_or_signal "$claude_clean_rc"; then
                             claude_result_rc=$claude_clean_rc
                             break
                         elif [[ $claude_clean_rc -eq 0 ]]; then
@@ -1294,7 +1294,7 @@ clean_orphaned_app_data() {
                 for match in "${matches[@]}"; do
                     [[ -e "$match" ]] || continue
                     iteration_count=$((iteration_count + 1))
-                    if [[ $iteration_count -gt $MOLE_MAX_ORPHAN_ITERATIONS ]]; then
+                    if [[ $iteration_count -gt $VOID_MAX_ORPHAN_ITERATIONS ]]; then
                         break
                     fi
                     local bundle_id="${match##*/}"
@@ -1347,7 +1347,7 @@ clean_orphaned_app_data() {
                         local clean_rc=0
                         safe_clean_guarded orphan_cleanup_candidate_still_eligible \
                             "$match" "Orphaned $label: $bundle_id" || clean_rc=$?
-                        if mole_rc_timeout_or_signal "$clean_rc"; then
+                        if void_rc_timeout_or_signal "$clean_rc"; then
                             rm -f -- "$installed_bundles" 2> /dev/null || true # SAFE: exact tracked temp file created above
                             return "$clean_rc"
                         elif [[ $clean_rc -eq 0 ]]; then
@@ -1366,9 +1366,9 @@ clean_orphaned_app_data() {
         local orphaned_human
         orphaned_human=$(bytes_to_human_kb "$total_orphaned_kb")
         if [[ "${DRY_RUN:-false}" == "true" ]]; then
-            echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Would clean $(mole_count_label "$orphaned_count" item), about ${orphaned_human}"
+            echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Would clean $(void_count_label "$orphaned_count" item), about ${orphaned_human}"
         else
-            echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Cleaned $(mole_count_label "$orphaned_count" item), about ${orphaned_human}"
+            echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Cleaned $(void_count_label "$orphaned_count" item), about ${orphaned_human}"
         fi
         note_activity
     fi
@@ -1391,15 +1391,15 @@ _privileged_helper_root_exists() {
 _privileged_helper_is_developer_id_signed() {
     local binary="$1"
     local deadline_seconds="${2:-}"
-    local verify_timeout="$MOLE_TIMEOUT_QUICK_DETECT_SEC"
+    local verify_timeout="$VOID_TIMEOUT_QUICK_DETECT_SEC"
     local verify_rc=0
-    verify_timeout=$(_mole_timeout_with_deadline "$verify_timeout" "$deadline_seconds") || verify_rc=$?
+    verify_timeout=$(_void_timeout_with_deadline "$verify_timeout" "$deadline_seconds") || verify_rc=$?
     [[ $verify_rc -eq 0 ]] || return "$verify_rc"
     [[ -x /usr/bin/codesign ]] || return 1
     run_with_timeout "$verify_timeout" /usr/bin/codesign --verify \
         -R='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' \
         "$binary" < /dev/null > /dev/null 2>&1 || verify_rc=$?
-    if mole_rc_timeout_or_signal "$verify_rc"; then
+    if void_rc_timeout_or_signal "$verify_rc"; then
         return "$verify_rc"
     fi
     [[ $verify_rc -eq 0 ]]
@@ -1415,10 +1415,10 @@ _privileged_helper_bundle_id_from_binary() {
             local helper_bundle_dir info_plist
             helper_bundle_dir="${binary%/Contents/MacOS/*}"
             info_plist="$helper_bundle_dir/Contents/Info.plist"
-            local plist_timeout="$MOLE_TIMEOUT_QUICK_DETECT_SEC"
+            local plist_timeout="$VOID_TIMEOUT_QUICK_DETECT_SEC"
             local plist_rc=0
             if [[ -n "$deadline_seconds" ]]; then
-                plist_timeout=$(_mole_timeout_with_deadline "$plist_timeout" \
+                plist_timeout=$(_void_timeout_with_deadline "$plist_timeout" \
                     "$deadline_seconds") || plist_rc=$?
             fi
             if [[ $plist_rc -eq 0 ]]; then
@@ -1430,7 +1430,7 @@ _privileged_helper_bundle_id_from_binary() {
                         -extract CFBundleIdentifier raw "$info_plist" 2> /dev/null) || plist_rc=$?
                 fi
             fi
-            mole_rc_timeout_or_signal "$plist_rc" && return "$plist_rc"
+            void_rc_timeout_or_signal "$plist_rc" && return "$plist_rc"
             [[ -n "$helper_bundle_id" ]] || helper_bundle_id=$(basename "$helper_bundle_dir" .bundle)
             ;;
         *)
@@ -1444,14 +1444,14 @@ _privileged_helper_bundle_id_from_binary() {
 
 # Device-management, endpoint-security and VPN services keep running when their
 # app looks gone (an MDM profile, a half-removed agent, a VPN daemon), and only
-# the vendor's own tool may remove them. Never an orphan, matching Mole Mac.
+# the vendor's own tool may remove them. Never an orphan, matching Void Mac.
 _orphan_service_vendor_protected() {
     local identity token
     for identity in "$@"; do
         [[ -n "$identity" ]] || continue
-        mole_ascii_lowercase identity "$identity"
+        void_ascii_lowercase identity "$identity"
         # The second and third rows are the vendors uninstall sends to their own
-        # uninstallers, as Mole Mac's startup markers list them (2026-11-27):
+        # uninstallers, as Void Mac's startup markers list them (2026-11-27):
         # Avast and AVG by their hub ids, since a bare "avast" would cover Avast
         # Secure Browser; Trend Micro and Cisco by product id, so Cleaner One
         # Pro and Webex are judged like any other app.
@@ -1474,19 +1474,19 @@ _orphan_service_vendor_protected() {
 clean_orphaned_system_services() {
     [[ "${SYSTEM_CLEAN:-true}" == "true" ]] || return 0
     # Requires sudo
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
         return 0
     fi
     local service_cleanup_deadline=$((SECONDS + 60))
     local service_auth_rc=0
     local service_auth_timeout=""
-    service_auth_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    service_auth_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         "$service_cleanup_deadline") || service_auth_rc=$?
     if [[ $service_auth_rc -eq 0 ]]; then
-        _mole_bounded_sudo "$service_auth_timeout" \
+        _void_bounded_sudo "$service_auth_timeout" \
             -n true < /dev/null 2> /dev/null || service_auth_rc=$?
     fi
-    if mole_rc_timeout "$service_auth_rc"; then
+    if void_rc_timeout "$service_auth_rc"; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Orphaned system services · ${GRAY}authorization check timed out, skipped cleanup${NC}"
         note_activity
         return 0
@@ -1590,7 +1590,7 @@ clean_orphaned_system_services() {
             esac
         done
 
-        if mole_is_reverse_dns_bundle_id "$bundle_id"; then
+        if void_is_reverse_dns_bundle_id "$bundle_id"; then
             local _cache_rc=0
             _mdfind_cache_check "$bundle_id" || _cache_rc=$?
             if [[ $_cache_rc -eq 0 ]]; then
@@ -1601,7 +1601,7 @@ clean_orphaned_system_services() {
                 # live app's service/container as an orphan; do not cache.
                 local app_found _mdfind_rc=0
                 local mdfind_timeout=""
-                mdfind_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
+                mdfind_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" \
                     "$service_cleanup_deadline") || _mdfind_rc=$?
                 if [[ $_mdfind_rc -eq 0 ]]; then
                     app_found=$(run_with_timeout "$mdfind_timeout" \
@@ -1634,14 +1634,14 @@ clean_orphaned_system_services() {
         local value=""
         local plist_probe_rc=0
         local plist_probe_timeout=""
-        plist_probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
+        plist_probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" \
             "$service_cleanup_deadline") || plist_probe_rc=$?
         if [[ $plist_probe_rc -eq 0 ]]; then
-            value=$(_mole_bounded_sudo "$plist_probe_timeout" \
+            value=$(_void_bounded_sudo "$plist_probe_timeout" \
                 -n /usr/libexec/PlistBuddy -c "Print :$key" "$plist" < /dev/null 2> /dev/null) || plist_probe_rc=$?
         fi
 
-        if mole_rc_timeout_or_signal "$plist_probe_rc"; then
+        if void_rc_timeout_or_signal "$plist_probe_rc"; then
             return "$plist_probe_rc"
         fi
         [[ $plist_probe_rc -eq 0 ]] || return 1
@@ -1661,14 +1661,14 @@ clean_orphaned_system_services() {
         local binary=""
         local binary_probe_rc=0
         binary=$(_plist_program_value "$plist" "Program") || binary_probe_rc=$?
-        if mole_rc_timeout_or_signal "$binary_probe_rc"; then
+        if void_rc_timeout_or_signal "$binary_probe_rc"; then
             return "$binary_probe_rc"
         fi
         [[ $binary_probe_rc -eq 2 ]] && return 2
         if [[ -z "$binary" ]]; then
             binary_probe_rc=0
             binary=$(_plist_program_value "$plist" "ProgramArguments:0") || binary_probe_rc=$?
-            if mole_rc_timeout_or_signal "$binary_probe_rc"; then
+            if void_rc_timeout_or_signal "$binary_probe_rc"; then
                 return "$binary_probe_rc"
             fi
         fi
@@ -1684,10 +1684,10 @@ clean_orphaned_system_services() {
         local plist="$1"
         local plist_probe_timeout=""
         local plist_probe_rc=0
-        plist_probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
+        plist_probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" \
             "$service_cleanup_deadline") || plist_probe_rc=$?
         if [[ $plist_probe_rc -eq 0 ]]; then
-            _mole_bounded_sudo "$plist_probe_timeout" \
+            _void_bounded_sudo "$plist_probe_timeout" \
                 -n /usr/libexec/PlistBuddy -c "Print" "$plist" < /dev/null > /dev/null 2>&1 || plist_probe_rc=$?
         fi
         return "$plist_probe_rc"
@@ -1759,7 +1759,7 @@ clean_orphaned_system_services() {
         [[ $resolver_rc -eq 1 ]] || return 1
         if [[ -z "${orphan_spotlight_answers:-}" ]]; then
             local spotlight_rc=0
-            mole_spotlight_answers_bundle_queries "$service_cleanup_deadline" || spotlight_rc=$?
+            void_spotlight_answers_bundle_queries "$service_cleanup_deadline" || spotlight_rc=$?
             [[ $spotlight_rc -ge 128 ]] && return "$spotlight_rc"
             orphan_spotlight_answers=$([[ $spotlight_rc -eq 0 ]] && echo yes || echo no)
         fi
@@ -1779,7 +1779,7 @@ clean_orphaned_system_services() {
         local binary=""
         local binary_path_rc=0
         binary=$(_plist_binary_path "$plist") || binary_path_rc=$?
-        if mole_rc_timeout_or_signal "$binary_path_rc"; then
+        if void_rc_timeout_or_signal "$binary_path_rc"; then
             return "$binary_path_rc"
         fi
         [[ $binary_path_rc -eq 0 ]] || return 1 # no Program key → skip
@@ -1829,10 +1829,10 @@ clean_orphaned_system_services() {
         else
             local binary_probe_rc=0
             local binary_probe_timeout=""
-            binary_probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+            binary_probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
                 "$service_cleanup_deadline") || binary_probe_rc=$?
             if [[ $binary_probe_rc -eq 0 ]]; then
-                _mole_bounded_sudo "$binary_probe_timeout" \
+                _void_bounded_sudo "$binary_probe_timeout" \
                     -n test -e "$binary" < /dev/null 2> /dev/null || binary_probe_rc=$?
             fi
             if [[ $binary_probe_rc -eq 0 ]]; then
@@ -1842,20 +1842,20 @@ clean_orphaned_system_services() {
                 # live follow-up credential proves the path predicate was false.
                 local binary_auth_rc=0
                 local binary_auth_timeout=""
-                binary_auth_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+                binary_auth_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
                     "$service_cleanup_deadline") || binary_auth_rc=$?
                 if [[ $binary_auth_rc -eq 0 ]]; then
-                    _mole_bounded_sudo "$binary_auth_timeout" \
+                    _void_bounded_sudo "$binary_auth_timeout" \
                         -n true < /dev/null 2> /dev/null || binary_auth_rc=$?
                 fi
-                if mole_rc_timeout_or_signal "$binary_auth_rc"; then
+                if void_rc_timeout_or_signal "$binary_auth_rc"; then
                     return "$binary_auth_rc"
                 elif [[ $binary_auth_rc -ne 0 ]]; then
                     return 1
                 fi
             else
                 # Timeout/exec failure is unknown, never evidence of absence.
-                if mole_rc_timeout_or_signal "$binary_probe_rc"; then
+                if void_rc_timeout_or_signal "$binary_probe_rc"; then
                     return "$binary_probe_rc"
                 fi
                 return 1
@@ -1871,7 +1871,7 @@ clean_orphaned_system_services() {
                 local helper_id_rc=0
                 helper_bundle_id=$(_privileged_helper_bundle_id_from_binary \
                     "$binary" "$service_cleanup_deadline") || helper_id_rc=$?
-                if mole_rc_timeout_or_signal "$helper_id_rc"; then
+                if void_rc_timeout_or_signal "$helper_id_rc"; then
                     return "$helper_id_rc"
                 fi
                 # Only a reverse-DNS helper id can be asked about its parent
@@ -1890,7 +1890,7 @@ clean_orphaned_system_services() {
                 local helper_signed_rc=0
                 _privileged_helper_is_developer_id_signed "$binary" \
                     "$service_cleanup_deadline" || helper_signed_rc=$?
-                if mole_rc_timeout_or_signal "$helper_signed_rc"; then
+                if void_rc_timeout_or_signal "$helper_signed_rc"; then
                     return "$helper_signed_rc"
                 fi
                 [[ $helper_signed_rc -eq 0 ]] || return 1
@@ -1901,13 +1901,13 @@ clean_orphaned_system_services() {
 
         # A program on /Volumes reads as missing while its disk is unplugged,
         # which proves nothing about the service; the LaunchAgent claim check
-        # (_mole_launch_agent_path_provably_missing) keeps it for that reason,
+        # (_void_launch_agent_path_provably_missing) keeps it for that reason,
         # along with spellings that hide where a path leads.
         case "$binary" in
             */./* | */../* | */. | */.. | *//* | /.*) return 1 ;;
         esac
         local folded_binary=""
-        _mole_launch_agent_fold_path folded_binary "$binary"
+        _void_launch_agent_fold_path folded_binary "$binary"
         case "$folded_binary" in
             /volumes | /volumes/*) return 1 ;;
         esac
@@ -1934,10 +1934,10 @@ clean_orphaned_system_services() {
         local identity_timeout=""
         local identity=""
         local identity_rc=0
-        identity_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        identity_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
             "$service_cleanup_deadline") || identity_rc=$?
         if [[ $identity_rc -eq 0 ]]; then
-            identity=$(_mole_bounded_sudo "$identity_timeout" \
+            identity=$(_void_bounded_sudo "$identity_timeout" \
                 -n "$STAT_BSD" -f%d:%i:%m "$candidate" < /dev/null 2> /dev/null) || identity_rc=$?
         fi
         if [[ $identity_rc -ne 0 ]]; then
@@ -1954,10 +1954,10 @@ clean_orphaned_system_services() {
         _ORPHAN_SERVICE_PARENT_ID=""
         _ORPHAN_SERVICE_TARGET_ID=""
 
-        _mole_snapshot_path_identity "$candidate" || return 1
-        local snapshot_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-        local snapshot_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-        local snapshot_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+        _void_snapshot_path_identity "$candidate" || return 1
+        local snapshot_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+        local snapshot_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+        local snapshot_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
         local identity=""
         identity=$(_orphan_service_identity "$candidate") || return $?
         [[ "${identity%:*}" == "$snapshot_target_id" ]] || return 1
@@ -2023,10 +2023,10 @@ clean_orphaned_system_services() {
 
             local scan_timeout=""
             local scan_rc=0
-            scan_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
+            scan_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" \
                 "$service_cleanup_deadline") || scan_rc=$?
             if [[ $scan_rc -eq 0 ]]; then
-                _mole_materialize_bounded_sudo_find "$reference_scan_file" \
+                _void_materialize_bounded_sudo_find "$reference_scan_file" \
                     "$scan_timeout" "$service_root" \
                     -maxdepth 1 -name "*.plist" -print0 || scan_rc=$?
             fi
@@ -2061,7 +2061,7 @@ clean_orphaned_system_services() {
                 else
                     referenced_binary=$(_plist_binary_path "$plist") || binary_rc=$?
                 fi
-                if mole_rc_timeout_or_signal "$binary_rc"; then
+                if void_rc_timeout_or_signal "$binary_rc"; then
                     reference_scan_rc=$binary_rc
                     break
                 fi
@@ -2070,7 +2070,7 @@ clean_orphaned_system_services() {
                     # the keys after proving the document can be read.
                     local readable_rc=0
                     _plist_document_is_readable "$plist" || readable_rc=$?
-                    if mole_rc_timeout_or_signal "$readable_rc"; then
+                    if void_rc_timeout_or_signal "$readable_rc"; then
                         reference_scan_rc=$readable_rc
                         break
                     elif [[ $readable_rc -ne 0 ]]; then
@@ -2080,7 +2080,7 @@ clean_orphaned_system_services() {
 
                     binary_rc=0
                     referenced_binary=$(_plist_binary_path "$plist") || binary_rc=$?
-                    if mole_rc_timeout_or_signal "$binary_rc"; then
+                    if void_rc_timeout_or_signal "$binary_rc"; then
                         reference_scan_rc=$binary_rc
                         break
                     elif [[ $binary_rc -ne 0 && $binary_rc -ne 1 ]]; then
@@ -2104,9 +2104,9 @@ clean_orphaned_system_services() {
                     # Share a confirmed inode within this scan. Retry a path
                     # fallback so a later alias can still match the helper.
                     if [[ "$helper_identity" != inode:* ]]; then
-                        helper_identity=$(mole_path_identity "$helper")
+                        helper_identity=$(void_path_identity "$helper")
                     fi
-                    [[ "$(mole_path_identity "$referenced_binary")" == "$helper_identity" ]] || continue
+                    [[ "$(void_path_identity "$referenced_binary")" == "$helper_identity" ]] || continue
                 fi
                 reference_scan_rc=1
                 break
@@ -2163,7 +2163,7 @@ clean_orphaned_system_services() {
                 local reference_rc=0
                 _orphan_service_helper_is_unreferenced "$candidate" \
                     "$service_cleanup_deadline" || reference_rc=$?
-                if mole_rc_timeout_or_signal "$reference_rc"; then
+                if void_rc_timeout_or_signal "$reference_rc"; then
                     return "$reference_rc"
                 elif [[ $reference_rc -ne 0 ]]; then
                     return 1
@@ -2192,10 +2192,10 @@ clean_orphaned_system_services() {
     if [[ -d /Library/LaunchDaemons ]]; then
         local launch_daemon_scan_rc=0
         local launch_daemon_scan_timeout=""
-        launch_daemon_scan_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
+        launch_daemon_scan_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" \
             "$service_cleanup_deadline") || launch_daemon_scan_rc=$?
         if [[ $launch_daemon_scan_rc -eq 0 ]]; then
-            _mole_materialize_bounded_sudo_find "$service_scan_file" \
+            _void_materialize_bounded_sudo_find "$service_scan_file" \
                 "$launch_daemon_scan_timeout" /Library/LaunchDaemons \
                 -maxdepth 1 -name "*.plist" -print0 || launch_daemon_scan_rc=$?
         fi
@@ -2219,11 +2219,11 @@ clean_orphaned_system_services() {
                 if [[ $daemon_orphan_rc -eq 0 ]]; then
                     local daemon_record_rc=0
                     _record_orphan_service_candidate "$plist" || daemon_record_rc=$?
-                    if mole_rc_timeout_or_signal "$daemon_record_rc"; then
+                    if void_rc_timeout_or_signal "$daemon_record_rc"; then
                         service_scan_status=$daemon_record_rc
                         break
                     fi
-                elif mole_rc_timeout_or_signal "$daemon_orphan_rc"; then
+                elif void_rc_timeout_or_signal "$daemon_orphan_rc"; then
                     service_scan_status=$daemon_orphan_rc
                     break
                 fi
@@ -2237,10 +2237,10 @@ clean_orphaned_system_services() {
     if [[ $service_scan_status -eq 0 && -d /Library/LaunchAgents ]]; then
         local launch_agent_scan_rc=0
         local launch_agent_scan_timeout=""
-        launch_agent_scan_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
+        launch_agent_scan_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" \
             "$service_cleanup_deadline") || launch_agent_scan_rc=$?
         if [[ $launch_agent_scan_rc -eq 0 ]]; then
-            _mole_materialize_bounded_sudo_find "$service_scan_file" \
+            _void_materialize_bounded_sudo_find "$service_scan_file" \
                 "$launch_agent_scan_timeout" /Library/LaunchAgents \
                 -maxdepth 1 -name "*.plist" -print0 || launch_agent_scan_rc=$?
         fi
@@ -2264,11 +2264,11 @@ clean_orphaned_system_services() {
                 if [[ $agent_orphan_rc -eq 0 ]]; then
                     local agent_record_rc=0
                     _record_orphan_service_candidate "$plist" || agent_record_rc=$?
-                    if mole_rc_timeout_or_signal "$agent_record_rc"; then
+                    if void_rc_timeout_or_signal "$agent_record_rc"; then
                         service_scan_status=$agent_record_rc
                         break
                     fi
-                elif mole_rc_timeout_or_signal "$agent_orphan_rc"; then
+                elif void_rc_timeout_or_signal "$agent_orphan_rc"; then
                     service_scan_status=$agent_orphan_rc
                     break
                 fi
@@ -2282,10 +2282,10 @@ clean_orphaned_system_services() {
     if [[ $service_scan_status -eq 0 ]] && _privileged_helper_root_exists; then
         local helper_scan_rc=0
         local helper_scan_timeout=""
-        helper_scan_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
+        helper_scan_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" \
             "$service_cleanup_deadline") || helper_scan_rc=$?
         if [[ $helper_scan_rc -eq 0 ]]; then
-            _mole_materialize_bounded_sudo_find "$service_scan_file" \
+            _void_materialize_bounded_sudo_find "$service_scan_file" \
                 "$helper_scan_timeout" /Library/PrivilegedHelperTools \
                 -maxdepth 1 -type f -print0 || helper_scan_rc=$?
         fi
@@ -2364,7 +2364,7 @@ clean_orphaned_system_services() {
                             local helper_signed_rc=0
                             _privileged_helper_is_developer_id_signed "$helper_binary" \
                                 "$service_cleanup_deadline" || helper_signed_rc=$?
-                            if mole_rc_timeout_or_signal "$helper_signed_rc"; then
+                            if void_rc_timeout_or_signal "$helper_signed_rc"; then
                                 service_scan_status=$helper_signed_rc
                                 break
                             fi
@@ -2372,7 +2372,7 @@ clean_orphaned_system_services() {
                         fi
                         local helper_record_rc=0
                         _record_orphan_service_candidate "$helper" || helper_record_rc=$?
-                        if mole_rc_timeout_or_signal "$helper_record_rc"; then
+                        if void_rc_timeout_or_signal "$helper_record_rc"; then
                             service_scan_status=$helper_record_rc
                             break
                         fi
@@ -2462,7 +2462,7 @@ clean_orphaned_system_services() {
             local expected_target_id="${orphaned_target_ids[$orphan_index]}"
             local eligibility_rc=0
             _orphan_service_candidate_still_eligible "$orphan_file" "$expected_identity" || eligibility_rc=$?
-            if mole_rc_timeout "$eligibility_rc"; then
+            if void_rc_timeout "$eligibility_rc"; then
                 stop_section_spinner
                 echo -e "  ${YELLOW}${ICON_WARNING}${NC} Orphaned system services · ${GRAY}time limit reached, stopped cleanup${NC}"
                 debug_log "Orphaned services stopped by deadline at stage: eligibility recheck"
@@ -2478,9 +2478,9 @@ clean_orphaned_system_services() {
             # Orphans were already verified to have no installed parent app, so
             # bypass the data-protection filename check (which would otherwise block
             # legitimately orphaned files like Docker helpers) for this single call.
-            # MOLE_UNINSTALL_MODE is scoped to the call and never leaks to later
+            # VOID_UNINSTALL_MODE is scoped to the call and never leaks to later
             # cleanup sections; SYSTEM_CRITICAL_BUNDLES stay protected. See #1082.
-            if MOLE_UNINSTALL_MODE=1 should_protect_path "$orphan_file"; then
+            if VOID_UNINSTALL_MODE=1 should_protect_path "$orphan_file"; then
                 debug_log "Skipping protected orphaned service: $orphan_file"
                 skipped_protected_count=$((skipped_protected_count + 1))
                 continue
@@ -2503,13 +2503,13 @@ clean_orphaned_system_services() {
                 local orphan_size_kb=0
                 local orphan_size_rc=0
                 local orphan_size_timeout=""
-                orphan_size_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
+                orphan_size_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" \
                     "$service_cleanup_deadline") || orphan_size_rc=$?
                 if [[ $orphan_size_rc -eq 0 ]]; then
-                    orphan_size_kb=$(_mole_bounded_sudo "$orphan_size_timeout" \
+                    orphan_size_kb=$(_void_bounded_sudo "$orphan_size_timeout" \
                         -n du -skP "$orphan_file" < /dev/null 2> /dev/null | awk '{print $1}') || orphan_size_rc=$?
                 fi
-                if mole_rc_timeout "$orphan_size_rc"; then
+                if void_rc_timeout "$orphan_size_rc"; then
                     stop_section_spinner
                     echo -e "  ${YELLOW}${ICON_WARNING}${NC} Orphaned system services · ${GRAY}time limit reached, stopped cleanup${NC}"
                     debug_log "Orphaned services stopped by deadline at stage: dry-run sizing"
@@ -2531,13 +2531,13 @@ clean_orphaned_system_services() {
                 local file_size_kb=0
                 local file_size_rc=0
                 local file_size_timeout=""
-                file_size_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
+                file_size_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" \
                     "$service_cleanup_deadline") || file_size_rc=$?
                 if [[ $file_size_rc -eq 0 ]]; then
-                    file_size_kb=$(_mole_bounded_sudo "$file_size_timeout" \
+                    file_size_kb=$(_void_bounded_sudo "$file_size_timeout" \
                         -n du -skP "$orphan_file" < /dev/null 2> /dev/null | awk '{print $1}') || file_size_rc=$?
                 fi
-                if mole_rc_timeout "$file_size_rc"; then
+                if void_rc_timeout "$file_size_rc"; then
                     stop_section_spinner
                     echo -e "  ${YELLOW}${ICON_WARNING}${NC} Orphaned system services · ${GRAY}time limit reached, stopped cleanup${NC}"
                     debug_log "Orphaned services stopped by deadline at stage: plist removal"
@@ -2559,7 +2559,7 @@ clean_orphaned_system_services() {
                 local final_eligibility_rc=0
                 _orphan_service_candidate_still_eligible "$orphan_file" \
                     "$expected_identity" || final_eligibility_rc=$?
-                if mole_rc_timeout "$final_eligibility_rc"; then
+                if void_rc_timeout "$final_eligibility_rc"; then
                     stop_section_spinner
                     echo -e "  ${YELLOW}${ICON_WARNING}${NC} Orphaned system services · ${GRAY}time limit reached, stopped cleanup${NC}"
                     debug_log "Orphaned services stopped by deadline at stage: helper binary removal"
@@ -2579,10 +2579,10 @@ clean_orphaned_system_services() {
                     debug_log "Removed orphaned service: $orphan_file"
                     removed_count=$((removed_count + 1))
                     removed_kb=$((removed_kb + file_size_kb))
-                elif [[ $remove_rc -eq $MOLE_ERR_PROTECTED_PATH ]]; then
+                elif [[ $remove_rc -eq $VOID_ERR_PROTECTED_PATH ]]; then
                     debug_log "Skipping protected orphaned service: $orphan_file"
                     skipped_protected_count=$((skipped_protected_count + 1))
-                elif mole_rc_timeout "$remove_rc"; then
+                elif void_rc_timeout "$remove_rc"; then
                     stop_section_spinner
                     echo -e "  ${YELLOW}${ICON_WARNING}${NC} Orphaned system services · ${GRAY}removal timed out, stopped cleanup${NC}"
                     note_activity
@@ -2605,7 +2605,7 @@ clean_orphaned_system_services() {
             local orphaned_kb_display
             orphaned_kb_display=$(bytes_to_human "$((removed_kb * 1024))")
             echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Orphaned services · cleaned ${removed_count}, ${orphaned_kb_display}"
-            mole_add_cleaned_row "$removed_count" "$removed_kb"
+            void_add_cleaned_row "$removed_count" "$removed_kb"
             note_activity
         fi
         # Surface protected/failed counts in BOTH dry-run and real-clean so the
@@ -2628,14 +2628,14 @@ clean_orphaned_system_services() {
 
 }
 
-# Policy: mo clean does NOT touch user LaunchAgents (~/Library/LaunchAgents),
+# Policy: vo clean does NOT touch user LaunchAgents (~/Library/LaunchAgents),
 # they are user-owned automation and not generic cleanup targets.
 
 # ============================================================================
 # Orphaned container stubs
 # ============================================================================
 
-# Whether a stub container's app is still installed anywhere Mole scans.
+# Whether a stub container's app is still installed anywhere Void scans.
 # Defined at file scope so callers and tests can pin it deterministically.
 _container_stub_app_exists() {
     local bundle_id="$1"
@@ -2653,7 +2653,7 @@ _container_stub_app_exists() {
             ;;
     esac
 
-    if mole_is_reverse_dns_bundle_id "$bundle_id"; then
+    if void_is_reverse_dns_bundle_id "$bundle_id"; then
         local _cache_rc=0
         _mdfind_cache_check "$bundle_id" || _cache_rc=$?
         if [[ $_cache_rc -eq 0 ]]; then
@@ -2663,7 +2663,7 @@ _container_stub_app_exists() {
             # installed here) so a transient Spotlight stall never flags a
             # live app's service/container as an orphan; do not cache.
             local app_found _mdfind_rc=0
-            app_found=$(run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" mdfind "kMDItemCFBundleIdentifier == '$bundle_id'" 2> /dev/null) || _mdfind_rc=$?
+            app_found=$(run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" mdfind "kMDItemCFBundleIdentifier == '$bundle_id'" 2> /dev/null) || _mdfind_rc=$?
             if [[ $_mdfind_rc -ge 128 ]]; then
                 return "$_mdfind_rc"
             elif [[ $_mdfind_rc -ne 0 ]]; then
@@ -2695,7 +2695,7 @@ _remove_verified_container_stub() {
     # A failed listing is unknown, not empty: keep the metadata plist.
     local sibling_entry="" sibling_rc=0
     sibling_entry=$(find "$container_dir" -mindepth 1 -maxdepth 1 ! -name ".com.apple.containermanagerd.metadata.plist" -print -quit 2> /dev/null) || sibling_rc=$?
-    mole_rc_signal "$sibling_rc" && return "$sibling_rc"
+    void_rc_signal "$sibling_rc" && return "$sibling_rc"
     if [[ $sibling_rc -ne 0 || -n "$sibling_entry" ]]; then
         return 1
     fi
@@ -2753,11 +2753,11 @@ clean_orphaned_container_stubs() {
             [[ -f "$metadata_plist" ]] || continue
             local sibling_entry=""
             local sibling_scan_rc=0
-            sibling_entry=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" find \
+            sibling_entry=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" find \
                 "$container_dir" -mindepth 1 -maxdepth 1 \
                 ! -name ".com.apple.containermanagerd.metadata.plist" \
                 -print -quit 2> /dev/null) || sibling_scan_rc=$?
-            if mole_rc_timeout_or_signal "$sibling_scan_rc"; then
+            if void_rc_timeout_or_signal "$sibling_scan_rc"; then
                 eval "$_ng_state"
                 stop_section_spinner
                 return "$sibling_scan_rc"
@@ -2773,7 +2773,7 @@ clean_orphaned_container_stubs() {
             _container_stub_app_exists "$bundle_id" "$app_path" || stub_app_rc=$?
             if [[ $stub_app_rc -eq 0 ]]; then
                 continue
-            elif mole_rc_timeout_or_signal "$stub_app_rc"; then
+            elif void_rc_timeout_or_signal "$stub_app_rc"; then
                 eval "$_ng_state"
                 stop_section_spinner
                 return "$stub_app_rc"
@@ -2791,24 +2791,24 @@ clean_orphaned_container_stubs() {
                 local stub_remove_rc=0
                 _remove_verified_container_stub \
                     "$container_dir" "$metadata_plist" > /dev/null 2>&1 || stub_remove_rc=$?
-                if mole_rc_timeout_or_signal "$stub_remove_rc"; then
+                if void_rc_timeout_or_signal "$stub_remove_rc"; then
                     eval "$_ng_state"
                     stop_section_spinner
                     return "$stub_remove_rc"
                 elif [[ $stub_remove_rc -eq 0 ]]; then
                     removed_count=$((removed_count + 1))
-                    log_operation "${MOLE_CURRENT_COMMAND:-clean}" "REMOVED" "$container_dir" "stub-container"
+                    log_operation "${VOID_CURRENT_COMMAND:-clean}" "REMOVED" "$container_dir" "stub-container"
                 else
                     debug_log "Failed to remove stub container: $container_dir"
                     failed_count=$((failed_count + 1))
-                    log_operation "${MOLE_CURRENT_COMMAND:-clean}" "FAILED" "$container_dir" "stub-container"
+                    log_operation "${VOID_CURRENT_COMMAND:-clean}" "FAILED" "$container_dir" "stub-container"
                 fi
             else
                 if declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
                     local stub_size_kb
                     local stub_size_rc=0
                     stub_size_kb=$(get_path_size_kb "$container_dir" 2> /dev/null) || stub_size_rc=$?
-                    mole_rc_timeout_or_signal "$stub_size_rc" && {
+                    void_rc_timeout_or_signal "$stub_size_rc" && {
                         eval "$_ng_state"
                         stop_section_spinner
                         return "$stub_size_rc"
@@ -2817,7 +2817,7 @@ clean_orphaned_container_stubs() {
                     local stub_record_rc=0
                     record_dry_run_cleanup_target \
                         "$container_dir" "$stub_size_kb" 1 true || stub_record_rc=$?
-                    if mole_rc_timeout_or_signal "$stub_record_rc"; then
+                    if void_rc_timeout_or_signal "$stub_record_rc"; then
                         eval "$_ng_state"
                         stop_section_spinner
                         return "$stub_record_rc"
@@ -2826,7 +2826,7 @@ clean_orphaned_container_stubs() {
                     fi
                 fi
                 removed_count=$((removed_count + 1))
-                log_operation "${MOLE_CURRENT_COMMAND:-clean}" "SKIPPED" "$container_dir" "dry-run stub-container"
+                log_operation "${VOID_CURRENT_COMMAND:-clean}" "SKIPPED" "$container_dir" "dry-run stub-container"
             fi
         done
     done
@@ -2842,7 +2842,7 @@ clean_orphaned_container_stubs() {
             echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Orphaned app container stubs, ${GREEN}${removed_count} removed${NC}"
             note_activity
         fi
-        mole_add_cleaned_row "$removed_count" 0
+        void_add_cleaned_row "$removed_count" 0
     fi
     if [[ $failed_count -gt 0 ]]; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} Orphaned container stubs: $failed_count could not be removed"

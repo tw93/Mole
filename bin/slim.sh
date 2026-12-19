@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mole - Slim command
+# Void - Slim command
 # Remove the Intel code from universal apps on Apple Silicon. Every app is
 # slimmed on a clone, verified, and only then swapped in; the original goes
 # to the Trash.
@@ -8,17 +8,17 @@ set -euo pipefail
 
 # User state and installed tools must never run with inherited root privileges.
 if [[ "$EUID" -eq 0 ]]; then
-    printf '%s\n' 'Run Mole without sudo; mo slim only changes apps you own.' >&2
+    printf '%s\n' 'Run Void without sudo; vo slim only changes apps you own.' >&2
     exit 1
 fi
 
 # shellcheck disable=SC2154
 # External variables set by menu_paginated.sh
-declare MOLE_SELECTION_RESULT
+declare VOID_SELECTION_RESULT
 
 export LC_ALL=C
 export LANG=C
-export MOLE_CURRENT_COMMAND="${MOLE_CURRENT_COMMAND:-slim}"
+export VOID_CURRENT_COMMAND="${VOID_CURRENT_COMMAND:-slim}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lib/core/common.sh"
@@ -37,8 +37,8 @@ slim_start_operation_session() {
     local _slim_session_signal=""
     trap '_slim_session_signal=INT' INT
     trap '_slim_session_signal=TERM' TERM
-    log_operation_session_start "$MOLE_CURRENT_COMMAND"
-    if [[ -n "${MOLE_CURRENT_COMMAND:-}" && "${_MOLE_OPLOG_RUN_COMMAND:-}" == "$MOLE_CURRENT_COMMAND" ]]; then
+    log_operation_session_start "$VOID_CURRENT_COMMAND"
+    if [[ -n "${VOID_CURRENT_COMMAND:-}" && "${_VOID_OPLOG_RUN_COMMAND:-}" == "$VOID_CURRENT_COMMAND" ]]; then
         SLIM_SESSION_OPENED=true
     fi
     slim_install_signal_traps
@@ -50,8 +50,8 @@ slim_end_operation_session() {
     # date(1) inherit SIG_IGN and cannot die mid-write on a process-group signal.
     trap '' INT TERM
     if [[ "$SLIM_SESSION_OPENED" == "true" ]]; then
-        if [[ -n "${MOLE_CURRENT_COMMAND:-}" && "${_MOLE_OPLOG_RUN_COMMAND:-}" == "$MOLE_CURRENT_COMMAND" ]]; then
-            log_operation_session_end "$MOLE_CURRENT_COMMAND" "${total_slimmed:-0}" "$((${total_freed_bytes:-0} / 1024))"
+        if [[ -n "${VOID_CURRENT_COMMAND:-}" && "${_VOID_OPLOG_RUN_COMMAND:-}" == "$VOID_CURRENT_COMMAND" ]]; then
+            log_operation_session_end "$VOID_CURRENT_COMMAND" "${total_slimmed:-0}" "$((${total_freed_bytes:-0} / 1024))"
         fi
         SLIM_SESSION_OPENED=false
     fi
@@ -69,8 +69,8 @@ cleanup() {
     # Close any open slim session opened by this invocation before an early
     # exit or signal trap. Normal runs already closed it via
     # slim_end_operation_session and cleared SLIM_SESSION_OPENED.
-    if [[ "$SLIM_SESSION_OPENED" == "true" && -n "${MOLE_CURRENT_COMMAND:-}" && "${_MOLE_OPLOG_RUN_COMMAND:-}" == "$MOLE_CURRENT_COMMAND" ]]; then
-        log_operation_session_end "$MOLE_CURRENT_COMMAND" "${total_slimmed:-0}" "$((${total_freed_bytes:-0} / 1024))"
+    if [[ "$SLIM_SESSION_OPENED" == "true" && -n "${VOID_CURRENT_COMMAND:-}" && "${_VOID_OPLOG_RUN_COMMAND:-}" == "$VOID_CURRENT_COMMAND" ]]; then
+        log_operation_session_end "$VOID_CURRENT_COMMAND" "${total_slimmed:-0}" "$((${total_freed_bytes:-0} / 1024))"
         SLIM_SESSION_OPENED=false
     fi
 }
@@ -100,13 +100,13 @@ SLIM_FAILED_NAMES=()
 SLIM_FAILED_REASONS=()
 
 show_slim_help() {
-    echo "Usage: mo slim [OPTIONS]"
+    echo "Usage: vo slim [OPTIONS]"
     echo ""
     echo "Remove the Intel code from universal apps on Apple Silicon."
     echo "Each app is slimmed on a copy that must pass code signing and Gatekeeper"
     echo "checks before it replaces the original, which moves to the Trash."
     echo "App updates bring the Intel code back."
-    echo "Apps protected by ~/.config/mole/whitelist are skipped."
+    echo "Apps protected by ~/.config/void/whitelist are skipped."
     echo ""
     echo "Options:"
     echo "  --dry-run, -n     List apps and reclaimable space without changes"
@@ -115,11 +115,11 @@ show_slim_help() {
 }
 
 slim_app_roots() {
-    if [[ -n "${MOLE_SLIM_TEST_APP_ROOTS:-}" ]] &&
-        [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+    if [[ -n "${VOID_SLIM_TEST_APP_ROOTS:-}" ]] &&
+        [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
         local IFS=':'
         local root
-        for root in $MOLE_SLIM_TEST_APP_ROOTS; do
+        for root in $VOID_SLIM_TEST_APP_ROOTS; do
             printf '%s\n' "$root"
         done
         return 0
@@ -128,8 +128,8 @@ slim_app_roots() {
 }
 
 slim_host_is_apple_silicon() {
-    if [[ -n "${MOLE_SLIM_TEST_HOST_ARM64:-}" && "${MOLE_TEST_MODE:-0}" == "1" ]]; then
-        [[ "$MOLE_SLIM_TEST_HOST_ARM64" == "1" ]]
+    if [[ -n "${VOID_SLIM_TEST_HOST_ARM64:-}" && "${VOID_TEST_MODE:-0}" == "1" ]]; then
+        [[ "$VOID_SLIM_TEST_HOST_ARM64" == "1" ]]
         return
     fi
     # uname -m reports x86_64 inside a Rosetta shell; the sysctl does not.
@@ -147,7 +147,7 @@ slim_plist_value() {
 # App Store, Apple, ad-hoc and unsigned bundles fail.
 slim_signing_team() {
     local app="$1" info
-    info=$(run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" codesign -dv --verbose=2 "$app" 2>&1 < /dev/null) || return 1
+    info=$(run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" codesign -dv --verbose=2 "$app" 2>&1 < /dev/null) || return 1
     grep -q '^Authority=Developer ID Application: ' <<< "$info" || return 1
     local team
     team=$(printf '%s\n' "$info" | awk -F= '$1 == "TeamIdentifier" { print $2; exit }')
@@ -562,14 +562,14 @@ collect_slim_candidates() {
             continue
         fi
         local identity
-        identity=$(mole_deletion_identity "$app") || continue
+        identity=$(void_deletion_identity "$app") || continue
         unsorted+=("$bytes"$'\t'"$app"$'\t'"$identity"$'\t'"$team"$'\t'"$plan_file")
         run_with_timeout "$SLIM_SCAN_GATEKEEPER_TIMEOUT_SEC" spctl --assess --type execute "$app" > /dev/null 2>&1 < /dev/null &
         active_gk_pids+=("$!")
         active_gk_indices+=("$((${#unsorted[@]} - 1))")
         if [[ ${#active_gk_pids[@]} -ge $max_gk_jobs ]]; then
             done_gk_pid=""
-            mole_wait_for_any_worker done_gk_pid "${active_gk_pids[@]}" || true
+            void_wait_for_any_worker done_gk_pid "${active_gk_pids[@]}" || true
             for done_slot in "${!active_gk_pids[@]}"; do
                 if [[ "${active_gk_pids[done_slot]}" == "$done_gk_pid" ]]; then
                     gk_rc=0
@@ -625,7 +625,7 @@ slim_name_column_width() {
     [[ "$columns" =~ ^[0-9]+$ && "$columns" -gt 0 ]] || columns=80
     local name width max_width=18 available=$((columns - 14))
     for name in "${SLIM_APP_NAMES[@]}"; do
-        width=$(get_display_width "$(mole_terminal_safe_text "$name")")
+        width=$(get_display_width "$(void_terminal_safe_text "$name")")
         [[ $width -le $max_width ]] || max_width=$width
     done
     # Match the app selector's bounded name column, with no date column.
@@ -639,7 +639,7 @@ slim_name_column_width() {
 slim_display_row() {
     local name width
     local name_width="$3"
-    name=$(truncate_by_display_width "$(mole_terminal_safe_text "$1")" "$name_width")
+    name=$(truncate_by_display_width "$(void_terminal_safe_text "$1")" "$name_width")
     width=$(get_display_width "$name")
     printf '%s%*s %9s' "$name" "$((name_width - width))" "" "$(bytes_to_human "$2")"
 }
@@ -660,7 +660,7 @@ record_slim_failure() {
     SLIM_FAILED_NAMES+=("${name%.app}")
     SLIM_FAILED_REASONS+=("$reason")
     total_failed=$((total_failed + 1))
-    log_operation "$MOLE_CURRENT_COMMAND" "SKIPPED" "$app" "$reason"
+    log_operation "$VOID_CURRENT_COMMAND" "SKIPPED" "$app" "$reason"
 }
 
 slim_thin_file() {
@@ -672,7 +672,7 @@ slim_thin_file() {
     mode=$("$STAT_BSD" -f %Lp "$file") || return 1
     # Bundle contents can already include any fixed suffix, including a link.
     # Create the output exclusively rather than opening a bundle-owned path.
-    out=$(mktemp "$file.mole-slim.XXXXXX") || return 1
+    out=$(mktemp "$file.void-slim.XXXXXX") || return 1
     # head stops reading once it has the slice, so when the slice is not the
     # last one tail dies of SIGPIPE; the size and Mach-O checks below are what
     # decide whether the copy is whole.
@@ -734,7 +734,7 @@ slim_one_app() {
     local bytes="${SLIM_APP_BYTES[index]}"
 
     local reason identity
-    if ! load_mole_whitelist "$HOME"; then
+    if ! load_void_whitelist "$HOME"; then
         record_slim_failure "$app" "whitelist unavailable"
         return 0
     fi
@@ -746,7 +746,7 @@ slim_one_app() {
         record_slim_failure "$app" "$reason"
         return 0
     fi
-    identity=$(mole_deletion_identity "$app") || identity=""
+    identity=$(void_deletion_identity "$app") || identity=""
     if [[ "$identity" != "$planned_identity" ]]; then
         record_slim_failure "$app" "changed since scan"
         return 0
@@ -803,7 +803,7 @@ slim_one_app() {
 
     # Protection may change during the copy or signature checks. A failed
     # reload is unknown, never permission to replace the original.
-    if ! load_mole_whitelist "$HOME"; then
+    if ! load_void_whitelist "$HOME"; then
         slim_discard_stage "$stage"
         record_slim_failure "$app" "whitelist unavailable"
         return 0
@@ -828,7 +828,7 @@ slim_one_app() {
     trap 'swap_signal=INT' INT
     trap 'swap_signal=TERM' TERM
     local delete_rc=0
-    MOLE_DELETE_MODE=trash mole_delete "$app" false "$planned_identity" || delete_rc=$?
+    VOID_DELETE_MODE=trash void_delete "$app" false "$planned_identity" || delete_rc=$?
     local swap_failed=""
     if [[ $delete_rc -ne 0 || -e "$app" ]]; then
         swap_failed="could not move the original to Trash"
@@ -841,7 +841,7 @@ slim_one_app() {
         record_slim_failure "$app" "$swap_failed"
         slim_install_signal_traps
         [[ -z "$swap_signal" ]] || kill -s "$swap_signal" $$
-        [[ "$swap_failed" == "could not move"* ]] && mole_rc_timeout_or_signal "$delete_rc" && return "$delete_rc"
+        [[ "$swap_failed" == "could not move"* ]] && void_rc_timeout_or_signal "$delete_rc" && return "$delete_rc"
         return 0
     fi
 
@@ -850,7 +850,7 @@ slim_one_app() {
     total_slimmed=$((total_slimmed + 1))
     SLIM_DONE_NAMES+=("${SLIM_APP_NAMES[index]}")
     total_freed_bytes=$((total_freed_bytes + bytes))
-    log_operation "$MOLE_CURRENT_COMMAND" "REBUILT" "$app" "removed Intel code, $(bytes_to_human "$bytes")"
+    log_operation "$VOID_CURRENT_COMMAND" "REBUILT" "$app" "removed Intel code, $(bytes_to_human "$bytes")"
     slim_install_signal_traps
     [[ -z "$swap_signal" ]] || kill -s "$swap_signal" $$
     return 0
@@ -863,23 +863,23 @@ select_slim_apps() {
     for ((i = 0; i < ${#SLIM_APP_PATHS[@]}; i++)); do
         rows+=("$(slim_display_row "${SLIM_APP_NAMES[i]}" "${SLIM_APP_BYTES[i]}" "$name_width")")
         sizes_kb+=("$((SLIM_APP_BYTES[i] / 1024))")
-        names+=("$(mole_terminal_safe_text "${SLIM_APP_NAMES[i]}")")
+        names+=("$(void_terminal_safe_text "${SLIM_APP_NAMES[i]}")")
     done
-    MOLE_MENU_META_SIZEKB=$(
+    VOID_MENU_META_SIZEKB=$(
         IFS=','
         printf '%s' "${sizes_kb[*]}"
     )
-    export MOLE_MENU_META_SIZEKB
-    MOLE_MENU_FILTER_NAMES=$(printf '%s\n' "${names[@]}")
-    export MOLE_MENU_FILTER_NAMES
-    export MOLE_MENU_SORT_MODE=size
-    export MOLE_MENU_SORT_REVERSE=false
+    export VOID_MENU_META_SIZEKB
+    VOID_MENU_FILTER_NAMES=$(printf '%s\n' "${names[@]}")
+    export VOID_MENU_FILTER_NAMES
+    export VOID_MENU_SORT_MODE=size
+    export VOID_MENU_SORT_REVERSE=false
 
-    MOLE_SELECTION_RESULT=""
+    VOID_SELECTION_RESULT=""
     local rc=0
     paginated_multi_select "Select apps to slim" "${rows[@]}" || rc=$?
-    unset MOLE_MENU_META_SIZEKB MOLE_MENU_FILTER_NAMES
-    [[ $rc -eq 0 && -n "$MOLE_SELECTION_RESULT" ]]
+    unset VOID_MENU_META_SIZEKB VOID_MENU_FILTER_NAMES
+    [[ $rc -eq 0 && -n "$VOID_SELECTION_RESULT" ]]
 }
 
 confirm_slim_selection() {
@@ -894,7 +894,7 @@ confirm_slim_selection() {
             tag=" ${YELLOW}[Running]${NC}"
             running=true
         fi
-        printf '%b%s%b\n' "${BLUE}${ICON_CONFIRM}${NC} " "$(mole_terminal_safe_text "${SLIM_APP_NAMES[idx]}")" \
+        printf '%b%s%b\n' "${BLUE}${ICON_CONFIRM}${NC} " "$(void_terminal_safe_text "${SLIM_APP_NAMES[idx]}")" \
             " ${GRAY}· $(bytes_to_human "${SLIM_APP_BYTES[idx]}")${NC}${tag}"
         total=$((total + SLIM_APP_BYTES[idx]))
     done
@@ -935,7 +935,7 @@ show_slim_summary() {
             elif ((i > 0)); then
                 line+=", "
             fi
-            name=$(mole_terminal_safe_text "${SLIM_DONE_NAMES[i]}")
+            name=$(void_terminal_safe_text "${SLIM_DONE_NAMES[i]}")
             line+="${GREEN}${name//\\/\\\\}${NC}"
         done
         details+=("$line")
@@ -956,14 +956,14 @@ show_slim_summary() {
             [[ -z "$names" ]] || names+=", "
             names+="${SLIM_FAILED_NAMES[i]}"
         done
-        names=$(mole_terminal_safe_text "$names")
-        label=$(mole_terminal_safe_text "$reason")
+        names=$(void_terminal_safe_text "$names")
+        label=$(void_terminal_safe_text "$reason")
         label="$(printf '%s' "${label:0:1}" | /usr/bin/tr '[:lower:]' '[:upper:]')${label:1}"
         details+=("${ICON_LIST} ${label//\\/\\\\}: ${YELLOW}${names//\\/\\\\}${NC}")
         if [[ "$reason" == "still running" ]]; then
             local them="them"
             [[ "$names" == *", "* ]] || them="it"
-            details+=("${GRAY}${ICON_REVIEW} Quit ${them}, then run mo slim again${NC}")
+            details+=("${GRAY}${ICON_REVIEW} Quit ${them}, then run vo slim again${NC}")
         fi
     done
 
@@ -977,10 +977,10 @@ show_slim_summary() {
 
 slim_preflight() {
     if ! slim_host_is_apple_silicon; then
-        printf 'mo slim needs an Apple Silicon Mac; on an Intel Mac the Intel code is the code that runs.\n' >&2
+        printf 'vo slim needs an Apple Silicon Mac; on an Intel Mac the Intel code is the code that runs.\n' >&2
         return "$SLIM_EXIT_UNSUPPORTED"
     fi
-    load_mole_whitelist "$HOME" || return 1
+    load_void_whitelist "$HOME" || return 1
     SLIM_WORK_DIR=$(create_temp_dir) || return 1
     return 0
 }
@@ -993,11 +993,11 @@ main() {
                 show_slim_help
                 exit 0
                 ;;
-            "--debug") export MO_DEBUG=1 ;;
-            "--dry-run" | "-n") export MOLE_DRY_RUN=1 ;;
+            "--debug") export VO_DEBUG=1 ;;
+            "--dry-run" | "-n") export VOID_DRY_RUN=1 ;;
             *)
                 echo "Unknown option: $arg" >&2
-                echo "Use 'mo slim --help' for supported options." >&2
+                echo "Use 'vo slim --help' for supported options." >&2
                 exit 1
                 ;;
         esac
@@ -1007,7 +1007,7 @@ main() {
     slim_preflight || rc=$?
     [[ $rc -eq 0 ]] || return 1
 
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         echo -e "${YELLOW}${ICON_DRY_RUN} DRY RUN MODE${NC}, No apps will be changed"
         printf '\n'
     fi
@@ -1023,10 +1023,10 @@ main() {
     fi
 
     # Without a terminal there is nobody to choose: list and stop.
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" || ! -t 0 || ! -t 1 ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" || ! -t 0 || ! -t 1 ]]; then
         print_slim_list
-        if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
-            printf 'Run mo slim in a terminal to choose apps.\n'
+        if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
+            printf 'Run vo slim in a terminal to choose apps.\n'
         fi
         return 0
     fi
@@ -1040,7 +1040,7 @@ main() {
     show_cursor
 
     local -a indices=()
-    IFS=',' read -ra indices <<< "$MOLE_SELECTION_RESULT"
+    IFS=',' read -ra indices <<< "$VOID_SELECTION_RESULT"
     confirm_slim_selection "${indices[@]}" || return 0
 
     slim_start_operation_session
@@ -1048,7 +1048,7 @@ main() {
     for idx in "${indices[@]}"; do
         [[ "$idx" =~ ^[0-9]+$ && $idx -lt ${#SLIM_APP_PATHS[@]} ]] || continue
         current=$((current + 1))
-        name=$(mole_terminal_safe_text "${SLIM_APP_NAMES[idx]}")
+        name=$(void_terminal_safe_text "${SLIM_APP_NAMES[idx]}")
         # Like uninstall, number each app only when several are selected.
         [[ ${#indices[@]} -le 1 ]] || prefix="[$current/${#indices[@]}] "
         before=$total_slimmed
@@ -1061,7 +1061,7 @@ main() {
                 printf '%b%s%b\n' "${GREEN}${ICON_SUCCESS}${NC} ${prefix}" "$name" " ${GRAY}· $(bytes_to_human "${SLIM_APP_BYTES[idx]}")${NC}"
             elif [[ ${#SLIM_FAILED_REASONS[@]} -gt $failed_before ]]; then
                 printf '%b%s%b%s%b\n' "${YELLOW}${ICON_WARNING}${NC} ${prefix}" "$name" "${GRAY}, " \
-                    "$(mole_terminal_safe_text "${SLIM_FAILED_REASONS[failed_before]}")" "$NC"
+                    "$(void_terminal_safe_text "${SLIM_FAILED_REASONS[failed_before]}")" "$NC"
             fi
         fi
         [[ $slim_rc -eq 0 ]] || break
@@ -1074,6 +1074,6 @@ main() {
     return 0
 }
 
-if [[ "${MOLE_TEST_MODE:-0}" != "1" ]]; then
+if [[ "${VOID_TEST_MODE:-0}" != "1" ]]; then
     main "$@"
 fi

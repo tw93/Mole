@@ -3,17 +3,17 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home browser-cleanup
+    void_test_setup_home browser-cleanup
 
     # Prevent AppleScript permission dialogs during tests
-    MOLE_TEST_MODE=1
-    export MOLE_TEST_MODE
+    VOID_TEST_MODE=1
+    export VOID_TEST_MODE
 
     mkdir -p "$HOME"
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 @test "clean_chrome_old_versions skips when Chrome is running" {
@@ -31,7 +31,7 @@ touch "$versions_dir/128.0.0.0/sentinel"
 # staged update under parallel test load.
 touch -t 202401010000 "$versions_dir/128.0.0.0"
 touch -t 202402010000 "$versions_dir/129.0.0.0"
-export MOLE_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
+export VOID_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
 
 # Mock pgrep to simulate Chrome running
 pgrep() { return 0; }
@@ -59,7 +59,7 @@ versions_dir="$HOME/Applications/Google Chrome.app/Contents/Frameworks/Google Ch
 old="$versions_dir/128.0.0.0"
 mkdir -p "$old" "$versions_dir/129.0.0.0"
 ln -s "129.0.0.0" "$versions_dir/Current"
-export MOLE_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
+export VOID_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
 should_protect_path() { [[ "$1" == "$old" ]]; }
 is_path_whitelisted() { return 1; }
 pgrep() { return 0; }
@@ -88,7 +88,7 @@ versions_dir="$HOME/Applications/Google Chrome.app/Contents/Frameworks/Google Ch
 touch "$versions_dir/128.0.0.0/sentinel"
 touch -t 202401010000 "$versions_dir/128.0.0.0"
 touch -t 202402010000 "$versions_dir/129.0.0.0"
-export MOLE_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
+export VOID_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
 
 pgrep() {
     case "$*" in
@@ -123,7 +123,7 @@ ln -s "129.0.0.0" "$versions_dir/Current"
 touch "$versions_dir/128.0.0.0/sentinel"
 touch -t 202401010000 "$versions_dir/128.0.0.0"
 touch -t 202402010000 "$versions_dir/129.0.0.0"
-export MOLE_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
+export VOID_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
 pgrep() { return 2; }
 safe_remove() { echo "UNEXPECTED_REMOVE:$1"; }
 
@@ -153,7 +153,7 @@ touch -t 202601010000 "$versions_dir/127.0.0.0"
 touch -t 202602010000 "$versions_dir/128.0.0.0"
 touch -t 202603010000 "$versions_dir/130.0.0.0"
 ln -s "130.0.0.0" "$versions_dir/Current"
-export MOLE_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
+export VOID_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
 
 pgrep() { return 1; }
 has_sudo_session() { return 1; }
@@ -202,7 +202,7 @@ export -f pgrep
 CHROME_APP="$HOME/Applications/Google Chrome.app"
 VERSIONS_DIR="$CHROME_APP/Contents/Frameworks/Google Chrome Framework.framework/Versions"
 mkdir -p "$VERSIONS_DIR"/{128.0.0.0,129.0.0.0,130.0.0.0}
-export MOLE_CHROME_APP_PATHS="$CHROME_APP"
+export VOID_CHROME_APP_PATHS="$CHROME_APP"
 
 # Create Current symlink pointing to 130.0.0.0
 ln -s "130.0.0.0" "$VERSIONS_DIR/Current"
@@ -245,7 +245,7 @@ export -f pgrep
 CHROME_APP="$HOME/Applications/Google Chrome.app"
 VERSIONS_DIR="$CHROME_APP/Contents/Frameworks/Google Chrome Framework.framework/Versions"
 mkdir -p "$VERSIONS_DIR"/{128.0.0.0,129.0.0.0,130.0.0.0}
-export MOLE_CHROME_APP_PATHS="$CHROME_APP"
+export VOID_CHROME_APP_PATHS="$CHROME_APP"
 
 # Create Current symlink pointing to 130.0.0.0
 ln -s "130.0.0.0" "$VERSIONS_DIR/Current"
@@ -289,7 +289,7 @@ export -f pgrep
 CHROME_APP="$HOME/Applications/Google Chrome.app"
 VERSIONS_DIR="$CHROME_APP/Contents/Frameworks/Google Chrome Framework.framework/Versions"
 mkdir -p "$VERSIONS_DIR"/{128.0.0.0,129.0.0.0,130.0.0.0}
-export MOLE_CHROME_APP_PATHS="$CHROME_APP"
+export VOID_CHROME_APP_PATHS="$CHROME_APP"
 touch -t 202601010000 "$VERSIONS_DIR/128.0.0.0"
 touch -t 202602010000 "$VERSIONS_DIR/129.0.0.0"
 touch -t 202603010000 "$VERSIONS_DIR/130.0.0.0"
@@ -327,7 +327,7 @@ export -f pgrep
 EDGE_APP="$HOME/Applications/Microsoft Edge.app"
 VERSIONS_DIR="$EDGE_APP/Contents/Frameworks/Microsoft Edge Framework.framework/Versions"
 mkdir -p "$VERSIONS_DIR"/{128.0.0.0,129.0.0.0,130.0.0.0}
-export MOLE_EDGE_APP_PATHS="$EDGE_APP"
+export VOID_EDGE_APP_PATHS="$EDGE_APP"
 touch -t 202601010000 "$VERSIONS_DIR/128.0.0.0"
 touch -t 202602010000 "$VERSIONS_DIR/129.0.0.0"
 touch -t 202603010000 "$VERSIONS_DIR/130.0.0.0"
@@ -375,7 +375,7 @@ export -f pgrep
 BRAVE_APP="$HOME/Applications/Brave Browser.app"
 VERSIONS_DIR="$BRAVE_APP/Contents/Frameworks/Brave Browser Framework.framework/Versions"
 mkdir -p "$VERSIONS_DIR"/{128.0.0.0,129.0.0.0,130.0.0.0}
-export MOLE_BRAVE_APP_PATHS="$BRAVE_APP"
+export VOID_BRAVE_APP_PATHS="$BRAVE_APP"
 touch -t 202601010000 "$VERSIONS_DIR/128.0.0.0"
 touch -t 202602010000 "$VERSIONS_DIR/129.0.0.0"
 touch -t 202603010000 "$VERSIONS_DIR/130.0.0.0"
@@ -450,7 +450,7 @@ source "$PROJECT_ROOT/lib/clean/user.sh"
 versions_dir="$HOME/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions"
 mkdir -p "$versions_dir/128.0.0.0" "$versions_dir/129.0.0.0"
 ln -s "129.0.0.0" "$versions_dir/Current"
-export MOLE_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
+export VOID_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
 pgrep() { [[ -e "$HOME/chrome-started" ]]; }
 get_path_size_kb() { touch "$HOME/chrome-started"; echo 10; }
 record_dry_run_cleanup_target() { echo "UNEXPECTED_RECORD:$1"; }
@@ -651,7 +651,7 @@ EOF
     CHROME_APP="$HOME/Applications/Google Chrome.app"
     VERSIONS_DIR="$CHROME_APP/Contents/Frameworks/Google Chrome Framework.framework/Versions"
     mkdir -p "$VERSIONS_DIR"/{128.0.0.0,130.0.0.0}
-    export MOLE_CHROME_APP_PATHS="$CHROME_APP"
+    export VOID_CHROME_APP_PATHS="$CHROME_APP"
 
     # Remove Current if it exists as a directory, then create symlink
     rm -rf "$VERSIONS_DIR/Current"
@@ -710,7 +710,7 @@ total_items=0
 CHROME_APP="$HOME/Applications/Google Chrome.app"
 VERSIONS_DIR="$CHROME_APP/Contents/Frameworks/Google Chrome Framework.framework/Versions"
 mkdir -p "$VERSIONS_DIR"/{128.0.0.0,129.0.0.0}
-export MOLE_CHROME_APP_PATHS="$CHROME_APP"
+export VOID_CHROME_APP_PATHS="$CHROME_APP"
 # No Current symlink created
 
 clean_chrome_old_versions
@@ -733,7 +733,7 @@ versions_dir="$HOME/Applications/Microsoft Edge.app/Contents/Frameworks/Microsof
 touch "$versions_dir/120.0.0.0/sentinel"
 touch -t 202401010000 "$versions_dir/120.0.0.0"
 touch -t 202402010000 "$versions_dir/121.0.0.0"
-export MOLE_EDGE_APP_PATHS="$HOME/Applications/Microsoft Edge.app"
+export VOID_EDGE_APP_PATHS="$HOME/Applications/Microsoft Edge.app"
 
 # Mock pgrep to simulate Edge running
 pgrep() { return 0; }
@@ -760,7 +760,7 @@ EOF
     ln -s "122.0.0.0" "$VERSIONS_DIR/Current"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=true \
-        MOLE_EDGE_APP_PATHS="$EDGE_APP" /bin/bash --noprofile --norc << 'EOF'
+        VOID_EDGE_APP_PATHS="$EDGE_APP" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -798,7 +798,7 @@ EOF
     ln -s "122.0.0.0" "$VERSIONS_DIR/Current"
 
     run env HOME="$TEST_HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_EDGE_APP_PATHS="$EDGE_APP" /bin/bash --noprofile --norc << 'EOF'
+        VOID_EDGE_APP_PATHS="$EDGE_APP" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -828,7 +828,7 @@ EOF
     mkdir -p "$isolated_home"
 
     run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_CURRENT_COMMAND=clean /bin/bash --noprofile --norc << 'EOF'
+        VOID_CURRENT_COMMAND=clean /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -836,7 +836,7 @@ safe_clean() { :; }
 clean_service_worker_cache() { :; }
 pgrep() { return 1; }
 clean_chrome_old_versions() {
-    _mole_record_clean_cancellation 124
+    _void_record_clean_cancellation 124
     return 124
 }
 clean_edge_old_versions() { echo "UNEXPECTED_EDGE_CLEAN"; }
@@ -844,8 +844,8 @@ set +e
 clean_browsers
 rc=$?
 set -e
-printf 'BROWSER_RC:%s CANCEL:%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS"
-[[ $rc -eq 124 && $MOLE_CLEAN_CANCEL_STATUS -eq 124 ]]
+printf 'BROWSER_RC:%s CANCEL:%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS"
+[[ $rc -eq 124 && $VOID_CLEAN_CANCEL_STATUS -eq 124 ]]
 EOF
 
     [ "$status" -eq 0 ]
@@ -861,7 +861,7 @@ EOF
             mkdir -p "$case_home"
 
             run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" TARGET="$target" SIZE_RC="$size_rc" \
-                DRY_RUN=true MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 MOLE_CLEAN_SIZING_TIMEOUTS=0 \
+                DRY_RUN=true VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 VOID_CLEAN_SIZING_TIMEOUTS=0 \
                 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -890,14 +890,14 @@ if [[ "$TARGET" == "chrome" ]]; then
     ln -s "119.0" "$versions_dir/Current"
     touch -t 202401010000 "$versions_dir/117.0" "$versions_dir/118.0"
     touch -t 202402010000 "$versions_dir/119.0"
-    export MOLE_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
+    export VOID_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
     clean_chrome_old_versions || rc=$?
 else
     updater_dir="$HOME/Library/Application Support/Microsoft/EdgeUpdater/apps/msedge-stable"
     mkdir -p "$updater_dir/117.0" "$updater_dir/118.0" "$updater_dir/119.0"
     clean_edge_updater_old_versions || rc=$?
 fi
-printf 'RC=%s CANCEL=%s TIMEOUTS=%s CLEANED=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}" "${MOLE_CLEAN_SIZING_TIMEOUTS:-0}" "$files_cleaned"
+printf 'RC=%s CANCEL=%s TIMEOUTS=%s CLEANED=%s\n' "$rc" "${VOID_CLEAN_CANCEL_STATUS:-0}" "${VOID_CLEAN_SIZING_TIMEOUTS:-0}" "$files_cleaned"
 EOF
 
             [ "$status" -eq 0 ] || { echo "$target/$size_rc: $output"; return 1; }

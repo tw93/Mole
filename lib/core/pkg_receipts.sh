@@ -1,13 +1,13 @@
 #!/bin/bash
-# Mole - pkgutil receipt helpers.
+# Void - pkgutil receipt helpers.
 # Finds package-installed app bundles outside the standard app locations.
 
 set -euo pipefail
 
-if [[ -n "${MOLE_PKG_RECEIPTS_LOADED:-}" ]]; then
+if [[ -n "${VOID_PKG_RECEIPTS_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_PKG_RECEIPTS_LOADED=1
+readonly VOID_PKG_RECEIPTS_LOADED=1
 
 pkg_receipt_nonstandard_app_paths() {
     if ! command -v pkgutil > /dev/null 2>&1; then
@@ -18,7 +18,7 @@ pkg_receipt_nonstandard_app_paths() {
     [[ "${1:-}" == "--require-complete" ]] && require_complete=1
     # v2: a build whose seen-set leaked across calls in one shell could write
     # a fingerprinted v1 list that omitted apps an earlier call had seen.
-    local cache_file="${MOLE_PKG_RECEIPT_CACHE_FILE:-$HOME/.cache/mole/pkg_receipt_apps_v2}"
+    local cache_file="${VOID_PKG_RECEIPT_CACHE_FILE:-$HOME/.cache/void/pkg_receipt_apps_v2}"
     local cache_ttl=3600
     local now_epoch=0
     if declare -f get_epoch_seconds > /dev/null 2>&1; then
@@ -34,14 +34,14 @@ pkg_receipt_nonstandard_app_paths() {
     local pkgs_output=""
     local pkgs_rc=0
     if declare -f run_with_timeout > /dev/null 2>&1; then
-        pkgs_output=$(run_with_timeout "${MOLE_PKG_RECEIPT_LIST_TIMEOUT:-3}" \
+        pkgs_output=$(run_with_timeout "${VOID_PKG_RECEIPT_LIST_TIMEOUT:-3}" \
             pkgutil --pkgs 2> /dev/null) || pkgs_rc=$?
     else
         pkgs_output=$(pkgutil --pkgs 2> /dev/null) || pkgs_rc=$?
     fi
     if [[ $pkgs_rc -ne 0 ]]; then
         if [[ "$require_complete" == "1" ]]; then
-            mole_rc_timeout_or_signal "$pkgs_rc" && return "$pkgs_rc"
+            void_rc_timeout_or_signal "$pkgs_rc" && return "$pkgs_rc"
             return 2
         fi
         return 0
@@ -52,7 +52,7 @@ pkg_receipt_nonstandard_app_paths() {
     # which can still add an app at a new path. The installer rewrites that
     # receipt's plist every time, so its mtime joins the key. Only a key that
     # covers both may outlive the short TTL.
-    local receipts_dir="${MOLE_PKG_RECEIPT_DB_DIR:-/var/db/receipts}"
+    local receipts_dir="${VOID_PKG_RECEIPT_DB_DIR:-/var/db/receipts}"
     local receipt_stamps=""
     receipt_stamps=$(LC_ALL=C "$STAT_BSD" -f '%m %N' "$receipts_dir"/*.plist 2> /dev/null) || receipt_stamps=""
     if [[ -n "$receipt_stamps" ]]; then
@@ -69,7 +69,7 @@ pkg_receipt_nonstandard_app_paths() {
     # missing from a cache that still looks fresh, and uninstall reads that
     # absence as "no other install owns these leftovers". The fingerprint closes
     # that window, so an unfingerprintable cache is unusable to those callers.
-    if [[ "${MOLE_PKG_RECEIPT_CACHE_DISABLE:-0}" != "1" && -r "$cache_file" ]] &&
+    if [[ "${VOID_PKG_RECEIPT_CACHE_DISABLE:-0}" != "1" && -r "$cache_file" ]] &&
         [[ -n "$receipts_fingerprint" || "$require_complete" != "1" ]]; then
         local cache_mtime=0
         if declare -f get_file_mtime > /dev/null 2>&1; then
@@ -103,7 +103,7 @@ pkg_receipt_nonstandard_app_paths() {
     # reads a cache hit as proof that no other package owns an app.
     local scan_complete=1
     local scan_start=$SECONDS
-    local scan_timeout="${MOLE_PKG_RECEIPT_SCAN_TIMEOUT:-8}"
+    local scan_timeout="${VOID_PKG_RECEIPT_SCAN_TIMEOUT:-8}"
     local scan_deadline=0
     if [[ "$scan_timeout" =~ ^[0-9]+$ && $scan_timeout -gt 0 ]]; then
         scan_deadline=$((scan_start + scan_timeout))
@@ -133,7 +133,7 @@ pkg_receipt_nonstandard_app_paths() {
                 pkg_files=$(pkgutil --files "$pkg_id" 2> /dev/null) || pkg_files_rc=$?
             fi
             if [[ $pkg_files_rc -ne 0 ]]; then
-                mole_rc_timeout_or_signal "$pkg_files_rc" && return "$pkg_files_rc"
+                void_rc_timeout_or_signal "$pkg_files_rc" && return "$pkg_files_rc"
                 return 2
             fi
         else
@@ -222,7 +222,7 @@ pkg_receipt_nonstandard_app_paths() {
 
     # No fingerprint means no verifiable cache entry, so skip the write rather
     # than leave a file that can never match on read.
-    if [[ "${MOLE_PKG_RECEIPT_CACHE_DISABLE:-0}" != "1" && -n "$cache_file" &&
+    if [[ "${VOID_PKG_RECEIPT_CACHE_DISABLE:-0}" != "1" && -n "$cache_file" &&
         -n "$receipts_fingerprint" && $scan_complete -eq 1 ]]; then
         local cache_dir="${cache_file%/*}"
         if [[ -n "$cache_dir" && "$cache_dir" != "$cache_file" ]]; then
@@ -233,7 +233,7 @@ pkg_receipt_nonstandard_app_paths() {
             fi
         fi
         local cache_tmp
-        cache_tmp=$(mktemp "${TMPDIR:-/tmp}/mole.pkg_receipts.XXXXXX" 2> /dev/null || true)
+        cache_tmp=$(mktemp "${TMPDIR:-/tmp}/void.pkg_receipts.XXXXXX" 2> /dev/null || true)
         if [[ -n "$cache_tmp" ]]; then
             printf '#receipts:%s\n' "$receipts_fingerprint" > "$cache_tmp"
             if [[ ${#seen_apps[@]} -gt 0 ]]; then

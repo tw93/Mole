@@ -18,7 +18,7 @@ import (
 // /bin/ps can read every process because it is setuid root, and it pays for
 // that on every run: it walks every thread of every process through Mach
 // ports, and it copies every process's arguments twice just to size the comm
-// column. Root is only needed for other users' processes. Mole reads its own
+// column. Root is only needed for other users' processes. Void reads its own
 // user's processes here, from the same kernel fields ps reads, and runs ps
 // only for the rest plus the few processes whose names are shown or watched.
 // The sample is the one ps -Aceo would print, at a fraction of the cost.
@@ -52,7 +52,7 @@ const (
 	procStatZomb = 5    // SZOMB
 )
 
-// The ps invocation for processes Mole cannot read itself. -p replaces -A:
+// The ps invocation for processes Void cannot read itself. -p replaces -A:
 // selection happens before ps reads a task, so ps only pays for these pids.
 var psProcessColumns = []string{"-co", "pid=,ppid=,state=,pcpu=,pmem=,rss=,comm="}
 
@@ -227,7 +227,7 @@ func (r *libprocReader) listPIDs() ([]int32, error) {
 
 // readOwn reads a process the way ps reads it, or reports that it cannot:
 // another user's process, a zombie, which has no task left, or one that just
-// exited. Those are left to ps. State stays empty: Mole reads it only to find
+// exited. Those are left to ps. State stays empty: Void reads it only to find
 // zombies, and a process readOwn can read is never one.
 func (r *libprocReader) readOwn(pid int32) (ProcessInfo, bool) {
 	info := r.info[:]
@@ -378,7 +378,7 @@ func runPSForPIDs(pids []int) ([]ProcessInfo, error) {
 }
 
 // psPercentCPU is the pcpu ps prints for a process whose threads' usage sums
-// to usage, read back the way Mole parses it, so both paths give equal floats.
+// to usage, read back the way Void parses it, so both paths give equal floats.
 func psPercentCPU(usage int64) float64 {
 	return psDecimal(float64(usage) * 100.0 / thUsageScale)
 }

@@ -1,14 +1,14 @@
 #!/bin/bash
-# Mole - Homebrew Cask Uninstallation Support
+# Void - Homebrew Cask Uninstallation Support
 # Detects Homebrew-managed casks via Caskroom linkage and uninstalls them via brew
 
 set -euo pipefail
 
 # Prevent multiple sourcing
-if [[ -n "${MOLE_BREW_UNINSTALL_LOADED:-}" ]]; then
+if [[ -n "${VOID_BREW_UNINSTALL_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_BREW_UNINSTALL_LOADED=1
+readonly VOID_BREW_UNINSTALL_LOADED=1
 
 # Resolve a path to its absolute real path (follows symlinks)
 # Args: $1 - path to resolve
@@ -24,7 +24,7 @@ resolve_path() {
 
     # Fallback when realpath is unavailable: follow symlink chains and resolve
     # ancestor directories physically so symlink escapes cannot keep their link path.
-    _mole_resolve_physical_link_target "$p"
+    _void_resolve_physical_link_target "$p"
 }
 
 # Check if Homebrew is installed and accessible
@@ -37,7 +37,7 @@ is_homebrew_available() {
 # exported test doubles working while production still resolves the real brew
 # executable from PATH. More importantly, timeout/signal statuses remain
 # distinguishable from a legitimate "not installed" result.
-_mole_brew_probe() {
+_void_brew_probe() {
     local duration="$1"
     shift
 
@@ -46,24 +46,24 @@ _mole_brew_probe() {
     fi
 
     HOMEBREW_NO_ENV_HINTS=1 run_with_timeout "$duration" \
-        /bin/bash --noprofile --norc -c 'brew "$@"' mole-brew-probe "$@"
+        /bin/bash --noprofile --norc -c 'brew "$@"' void-brew-probe "$@"
 }
 
 # First line Homebrew printed when `brew list --cask` itself failed, so an
 # aborted scan names the real cause (an unaccepted Xcode license fails every
 # brew command) instead of blaming one cask. Prints nothing when brew lists
 # cleanly, timed out, or is not installed.
-_mole_brew_failure_line() {
+_void_brew_failure_line() {
     is_homebrew_available || return 1
     local err="" rc=0
-    err=$(_mole_brew_probe "$MOLE_TIMEOUT_PKG_LIST_SEC" list --cask 2>&1 > /dev/null) || rc=$?
-    [[ $rc -ne 0 ]] && ! mole_rc_timeout_or_signal "$rc" || return 1
+    err=$(_void_brew_probe "$VOID_TIMEOUT_PKG_LIST_SEC" list --cask 2>&1 > /dev/null) || rc=$?
+    [[ $rc -ne 0 ]] && ! void_rc_timeout_or_signal "$rc" || return 1
     err=$(printf '%s\n' "$err" | sed -e 's/^Error: //' -e '/^[[:space:]]*$/d' | head -n 1)
     [[ -n "$err" ]] || return 1
     printf '%s\n' "$err"
 }
 
-_mole_brew_caskroom_roots() {
+_void_brew_caskroom_roots() {
     local room
     for room in /opt/homebrew/Caskroom /usr/local/Caskroom; do
         [[ ! -d "$room" ]] || printf '%s\n' "$room"
@@ -73,43 +73,43 @@ _mole_brew_caskroom_roots() {
 
 # Only the inspection phase owns these snapshots. Execution probes below use
 # fresh Homebrew state and exact path/link ownership checks remain authoritative.
-_mole_brew_prepare_batch_inventory() {
-    _MOLE_BREW_BATCH_LIST_READY=1
+_void_brew_prepare_batch_inventory() {
+    _VOID_BREW_BATCH_LIST_READY=1
     local duration=""
-    duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_PKG_LIST_SEC" "${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-}") || _MOLE_BREW_BATCH_LIST_RC=$?
-    if [[ $_MOLE_BREW_BATCH_LIST_RC -eq 0 ]]; then
-        _MOLE_BREW_BATCH_LIST=$(_mole_brew_probe "$duration" list --cask 2> /dev/null) || _MOLE_BREW_BATCH_LIST_RC=$?
+    duration=$(_void_timeout_with_deadline "$VOID_TIMEOUT_PKG_LIST_SEC" "${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-}") || _VOID_BREW_BATCH_LIST_RC=$?
+    if [[ $_VOID_BREW_BATCH_LIST_RC -eq 0 ]]; then
+        _VOID_BREW_BATCH_LIST=$(_void_brew_probe "$duration" list --cask 2> /dev/null) || _VOID_BREW_BATCH_LIST_RC=$?
     fi
-    [[ $_MOLE_BREW_BATCH_LIST_RC -lt 128 ]] || return "$_MOLE_BREW_BATCH_LIST_RC"
+    [[ $_VOID_BREW_BATCH_LIST_RC -lt 128 ]] || return "$_VOID_BREW_BATCH_LIST_RC"
     local -a rooms=()
     local room
     while IFS= read -r room; do
         [[ -z "$room" ]] || rooms+=("$room")
-    done < <(_mole_brew_caskroom_roots)
-    _MOLE_BREW_BATCH_ROOM_READY=1
-    : > "$_MOLE_BREW_BATCH_ROOM_FILE" || return 1
+    done < <(_void_brew_caskroom_roots)
+    _VOID_BREW_BATCH_ROOM_READY=1
+    : > "$_VOID_BREW_BATCH_ROOM_FILE" || return 1
     if [[ ${#rooms[@]} -gt 0 ]]; then
-        duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_PKG_LIST_SEC" "${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-}") || _MOLE_BREW_BATCH_ROOM_RC=$?
-        if [[ $_MOLE_BREW_BATCH_ROOM_RC -eq 0 ]]; then
+        duration=$(_void_timeout_with_deadline "$VOID_TIMEOUT_PKG_LIST_SEC" "${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-}") || _VOID_BREW_BATCH_ROOM_RC=$?
+        if [[ $_VOID_BREW_BATCH_ROOM_RC -eq 0 ]]; then
             run_with_timeout "$duration" find "${rooms[@]}" \
-                -maxdepth 3 -iname '*.app' -print0 < /dev/null > "$_MOLE_BREW_BATCH_ROOM_FILE" \
-                2> /dev/null || _MOLE_BREW_BATCH_ROOM_RC=$?
+                -maxdepth 3 -iname '*.app' -print0 < /dev/null > "$_VOID_BREW_BATCH_ROOM_FILE" \
+                2> /dev/null || _VOID_BREW_BATCH_ROOM_RC=$?
         fi
     fi
-    [[ $_MOLE_BREW_BATCH_ROOM_RC -lt 128 ]] || return "$_MOLE_BREW_BATCH_ROOM_RC"
+    [[ $_VOID_BREW_BATCH_ROOM_RC -lt 128 ]] || return "$_VOID_BREW_BATCH_ROOM_RC"
     return 0
 }
 
-_mole_brew_detection_list() {
-    if [[ "${_MOLE_BREW_BATCH_LIST_READY:-0}" == 1 ]]; then
-        [[ $_MOLE_BREW_BATCH_LIST_RC -eq 0 ]] || return "$_MOLE_BREW_BATCH_LIST_RC"
-        printf '%s\n' "$_MOLE_BREW_BATCH_LIST"
+_void_brew_detection_list() {
+    if [[ "${_VOID_BREW_BATCH_LIST_READY:-0}" == 1 ]]; then
+        [[ $_VOID_BREW_BATCH_LIST_RC -eq 0 ]] || return "$_VOID_BREW_BATCH_LIST_RC"
+        printf '%s\n' "$_VOID_BREW_BATCH_LIST"
         return 0
     fi
-    _mole_brew_probe "$MOLE_TIMEOUT_PKG_LIST_SEC" list --cask
+    _void_brew_probe "$VOID_TIMEOUT_PKG_LIST_SEC" list --cask
 }
 
-# `mo uninstall --list` asks `brew info --cask` about one chunk of candidate
+# `vo uninstall --list` asks `brew info --cask` about one chunk of candidate
 # tokens at a time instead of once per Homebrew app (0.1-1.4s each). Each
 # token's block is stored in its own file, so an ownership check for one cask
 # never reads another cask's output. A chunk whose output does not split into
@@ -122,14 +122,14 @@ _mole_brew_detection_list() {
 # casks leaves each token to its own bounded probe, as before the prefetch.
 # Candidates are the tokens the Caskroom-search and brew-list stages could
 # ask about, never a vendor or name guess beyond those stages.
-readonly MOLE_BREW_INFO_CHUNK_SIZE=16
+readonly VOID_BREW_INFO_CHUNK_SIZE=16
 
-_mole_brew_info_token_is_storable() {
+_void_brew_info_token_is_storable() {
     [[ "$1" =~ ^[a-z0-9][a-z0-9@._+-]*$ ]]
 }
 
 # Store only complete, request-ordered blocks.
-_mole_brew_store_info_chunk() {
+_void_brew_store_info_chunk() {
     local info_output="$1"
     shift
     local -a chunk=("$@")
@@ -154,21 +154,21 @@ _mole_brew_store_info_chunk() {
     [[ "$split_ok" == true && $((k + 1)) -eq $n ]] || return 2
     k=0
     while [[ $k -lt $n ]]; do
-        printf '%s' "${slices[$k]}" > "$_MOLE_BREW_BATCH_INFO_DIR/ok/${chunk[$k]}" || return 1
+        printf '%s' "${slices[$k]}" > "$_VOID_BREW_BATCH_INFO_DIR/ok/${chunk[$k]}" || return 1
         k=$((k + 1))
     done
 }
 
-_mole_brew_prefetch_cask_info() {
-    _MOLE_BREW_BATCH_INFO_READY=0
+_void_brew_prefetch_cask_info() {
+    _VOID_BREW_BATCH_INFO_READY=0
     local mark_timeouts=true
     if [[ "${1:-}" == "--timeout-to-probe" ]]; then
         mark_timeouts=false
         shift
     fi
-    [[ "${_MOLE_BREW_BATCH_LIST_READY:-0}" == 1 && "${_MOLE_BREW_BATCH_LIST_RC:-1}" -eq 0 ]] || return 0
-    [[ -n "${_MOLE_BREW_BATCH_INFO_DIR:-}" && -d "$_MOLE_BREW_BATCH_INFO_DIR" ]] || return 0
-    mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR/ok" "$_MOLE_BREW_BATCH_INFO_DIR/timeout" || return 0
+    [[ "${_VOID_BREW_BATCH_LIST_READY:-0}" == 1 && "${_VOID_BREW_BATCH_LIST_RC:-1}" -eq 0 ]] || return 0
+    [[ -n "${_VOID_BREW_BATCH_INFO_DIR:-}" && -d "$_VOID_BREW_BATCH_INFO_DIR" ]] || return 0
+    mkdir -p "$_VOID_BREW_BATCH_INFO_DIR/ok" "$_VOID_BREW_BATCH_INFO_DIR/timeout" || return 0
 
     local -a list_tokens=() list_lower=() bundle_names=() base_names=() lower_names=()
     local -a room_names=() room_tokens=() candidates=()
@@ -176,7 +176,7 @@ _mole_brew_prefetch_cask_info() {
 
     while IFS= read -r line; do
         [[ -n "$line" ]] && list_tokens+=("$line")
-    done <<< "$_MOLE_BREW_BATCH_LIST"
+    done <<< "$_VOID_BREW_BATCH_LIST"
     [[ ${#list_tokens[@]} -gt 0 && $# -gt 0 ]] || return 0
 
     for app_path in "$@"; do
@@ -193,18 +193,18 @@ _mole_brew_prefetch_cask_info() {
     done < <(printf '%s\n' "${list_tokens[@]}" | LC_ALL=C tr '[:upper:]' '[:lower:]')
     [[ ${#lower_names[@]} -eq ${#bundle_names[@]} && ${#list_lower[@]} -eq ${#list_tokens[@]} ]] || return 0
 
-    if [[ "${_MOLE_BREW_BATCH_ROOM_READY:-0}" == 1 && "${_MOLE_BREW_BATCH_ROOM_RC:-1}" -eq 0 &&
-        -f "${_MOLE_BREW_BATCH_ROOM_FILE:-}" ]]; then
+    if [[ "${_VOID_BREW_BATCH_ROOM_READY:-0}" == 1 && "${_VOID_BREW_BATCH_ROOM_RC:-1}" -eq 0 &&
+        -f "${_VOID_BREW_BATCH_ROOM_FILE:-}" ]]; then
         while IFS= read -r -d '' match; do
             token=$(_extract_cask_token_from_path "$match" 2> /dev/null) || continue
             room_names+=("${match##*/}")
             room_tokens+=("$token")
-        done < "$_MOLE_BREW_BATCH_ROOM_FILE"
+        done < "$_VOID_BREW_BATCH_ROOM_FILE"
     fi
 
-    _mole_brew_add_info_candidate() {
+    _void_brew_add_info_candidate() {
         local candidate="$1" existing listed=false
-        _mole_brew_info_token_is_storable "$candidate" || return 0
+        _void_brew_info_token_is_storable "$candidate" || return 0
         for existing in "${list_tokens[@]}"; do
             [[ "$existing" == "$candidate" ]] && listed=true && break
         done
@@ -220,47 +220,47 @@ _mole_brew_prefetch_cask_info() {
         bundle="${bundle_names[$i]}"
         j=0
         while [[ $j -lt ${#room_names[@]} ]]; do
-            [[ "${room_names[$j]}" == "$bundle" ]] && _mole_brew_add_info_candidate "${room_tokens[$j]}"
+            [[ "${room_names[$j]}" == "$bundle" ]] && _void_brew_add_info_candidate "${room_tokens[$j]}"
             j=$((j + 1))
         done
         j=0
         while [[ $j -lt ${#list_lower[@]} ]]; do
-            [[ "${list_lower[$j]}" == "${lower_names[$i]}" ]] && _mole_brew_add_info_candidate "${list_tokens[$j]}"
+            [[ "${list_lower[$j]}" == "${lower_names[$i]}" ]] && _void_brew_add_info_candidate "${list_tokens[$j]}"
             j=$((j + 1))
         done
         i=$((i + 1))
     done
-    unset -f _mole_brew_add_info_candidate
+    unset -f _void_brew_add_info_candidate
 
-    _MOLE_BREW_BATCH_INFO_READY=1
+    _VOID_BREW_BATCH_INFO_READY=1
     local start=0 total=${#candidates[@]} split_deadline=""
     while [[ $start -lt $total ]]; do
-        local -a chunk=("${candidates[@]:$start:$MOLE_BREW_INFO_CHUNK_SIZE}")
-        start=$((start + MOLE_BREW_INFO_CHUNK_SIZE))
+        local -a chunk=("${candidates[@]:$start:$VOID_BREW_INFO_CHUNK_SIZE}")
+        start=$((start + VOID_BREW_INFO_CHUNK_SIZE))
         local duration="" info_rc=0 info_output=""
-        duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_PKG_LIST_SEC" "${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-}") || info_rc=$?
+        duration=$(_void_timeout_with_deadline "$VOID_TIMEOUT_PKG_LIST_SEC" "${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-}") || info_rc=$?
         if [[ $info_rc -eq 0 ]]; then
-            info_output=$(_mole_brew_probe "$duration" info --cask "${chunk[@]}" 2> /dev/null) || info_rc=$?
+            info_output=$(_void_brew_probe "$duration" info --cask "${chunk[@]}" 2> /dev/null) || info_rc=$?
         fi
         [[ $info_rc -lt 128 ]] || return "$info_rc"
-        if mole_rc_timeout "$info_rc"; then
+        if void_rc_timeout "$info_rc"; then
             [[ "$mark_timeouts" == true ]] || continue
             for token in "${chunk[@]}"; do
-                : > "$_MOLE_BREW_BATCH_INFO_DIR/timeout/$token" || return 1
+                : > "$_VOID_BREW_BATCH_INFO_DIR/timeout/$token" || return 1
             done
             continue
         fi
         [[ $info_rc -eq 0 ]] || continue
 
         local store_rc=0
-        _mole_brew_store_info_chunk "$info_output" "${chunk[@]}" || store_rc=$?
+        _void_brew_store_info_chunk "$info_output" "${chunk[@]}" || store_rc=$?
         [[ $store_rc -ne 1 ]] || return 1
         [[ $store_rc -eq 2 && ${#chunk[@]} -ge 8 ]] || continue
         # The first optional retry starts one budget for the entire listing.
         if [[ -z "$split_deadline" ]]; then
-            split_deadline=$((SECONDS + MOLE_TIMEOUT_BREW_INFO_SPLIT_SEC))
-            if [[ -n "${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-}" && $_MOLE_UNINSTALL_DISCOVERY_DEADLINE -lt $split_deadline ]]; then
-                split_deadline=$_MOLE_UNINSTALL_DISCOVERY_DEADLINE
+            split_deadline=$((SECONDS + VOID_TIMEOUT_BREW_INFO_SPLIT_SEC))
+            if [[ -n "${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-}" && $_VOID_UNINSTALL_DISCOVERY_DEADLINE -lt $split_deadline ]]; then
+                split_deadline=$_VOID_UNINSTALL_DISCOVERY_DEADLINE
             fi
         fi
         local half=$((${#chunk[@]} / 2)) offset count
@@ -268,17 +268,17 @@ _mole_brew_prefetch_cask_info() {
             count=$half
             [[ $offset -eq 0 ]] || count=$((${#chunk[@]} - half))
             local -a part=("${chunk[@]:$offset:$count}")
-            duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_PKG_LIST_SEC" "$split_deadline") || break
+            duration=$(_void_timeout_with_deadline "$VOID_TIMEOUT_PKG_LIST_SEC" "$split_deadline") || break
             info_rc=0
-            info_output=$(_mole_brew_probe "$duration" info --cask "${part[@]}" 2> /dev/null) || info_rc=$?
+            info_output=$(_void_brew_probe "$duration" info --cask "${part[@]}" 2> /dev/null) || info_rc=$?
             [[ $info_rc -lt 128 ]] || return "$info_rc"
-            if mole_rc_timeout "$info_rc"; then
+            if void_rc_timeout "$info_rc"; then
                 split_deadline=$SECONDS
                 break
             fi
             [[ $info_rc -eq 0 ]] || continue
             store_rc=0
-            _mole_brew_store_info_chunk "$info_output" "${part[@]}" || store_rc=$?
+            _void_brew_store_info_chunk "$info_output" "${part[@]}" || store_rc=$?
             [[ $store_rc -ne 1 ]] || return 1
         done
     done
@@ -287,27 +287,27 @@ _mole_brew_prefetch_cask_info() {
 
 # `brew info --cask <token>` for the ownership checks: a prefetched slice
 # when list mode stored one, otherwise a fresh bounded probe.
-_mole_brew_cask_info() {
+_void_brew_cask_info() {
     local token="$1"
-    if [[ "${_MOLE_BREW_BATCH_INFO_READY:-0}" == 1 ]] && _mole_brew_info_token_is_storable "$token"; then
-        if [[ -e "$_MOLE_BREW_BATCH_INFO_DIR/timeout/$token" ]]; then
+    if [[ "${_VOID_BREW_BATCH_INFO_READY:-0}" == 1 ]] && _void_brew_info_token_is_storable "$token"; then
+        if [[ -e "$_VOID_BREW_BATCH_INFO_DIR/timeout/$token" ]]; then
             return 124
         fi
-        if [[ -f "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token" ]]; then
-            cat -- "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token"
+        if [[ -f "$_VOID_BREW_BATCH_INFO_DIR/ok/$token" ]]; then
+            cat -- "$_VOID_BREW_BATCH_INFO_DIR/ok/$token"
             return
         fi
         # A token the prefetch could not store is asked about by both
         # detection stages and by every app sharing its bundle name.
         local info_output="" info_rc=0
-        info_output=$(_mole_brew_probe "$MOLE_TIMEOUT_PKG_LIST_SEC" info --cask "$token") || info_rc=$?
-        if [[ $info_rc -eq 0 && -d "$_MOLE_BREW_BATCH_INFO_DIR/ok" ]]; then
-            printf '%s\n' "$info_output" > "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token" || true
+        info_output=$(_void_brew_probe "$VOID_TIMEOUT_PKG_LIST_SEC" info --cask "$token") || info_rc=$?
+        if [[ $info_rc -eq 0 && -d "$_VOID_BREW_BATCH_INFO_DIR/ok" ]]; then
+            printf '%s\n' "$info_output" > "$_VOID_BREW_BATCH_INFO_DIR/ok/$token" || true
         fi
         printf '%s\n' "$info_output"
         return "$info_rc"
     fi
-    _mole_brew_probe "$MOLE_TIMEOUT_PKG_LIST_SEC" info --cask "$token"
+    _void_brew_probe "$VOID_TIMEOUT_PKG_LIST_SEC" info --cask "$token"
 }
 
 # Check whether a cask is still recorded as installed in Homebrew.
@@ -322,9 +322,9 @@ is_brew_cask_installed() {
 
     local cask_list=""
     local list_rc=0
-    cask_list=$(_mole_brew_probe "$MOLE_TIMEOUT_PKG_LIST_SEC" \
+    cask_list=$(_void_brew_probe "$VOID_TIMEOUT_PKG_LIST_SEC" \
         list --cask 2> /dev/null) || list_rc=$?
-    mole_rc_timeout_or_signal "$list_rc" && return "$list_rc"
+    void_rc_timeout_or_signal "$list_rc" && return "$list_rc"
     [[ $list_rc -eq 0 ]] || return 2
     grep -qxF "$cask_name" <<< "$cask_list"
 }
@@ -356,7 +356,7 @@ _extract_cask_token_from_path() {
 
     # Validate token with the shared Homebrew cask token rules (allows
     # versioned/channel tokens such as visual-studio-code@insiders).
-    if [[ -n "$token" ]] && _mole_brew_info_token_is_storable "$token"; then
+    if [[ -n "$token" ]] && _void_brew_info_token_is_storable "$token"; then
         echo "$token"
         return 0
     fi
@@ -387,18 +387,18 @@ _detect_cask_via_caskroom_search() {
     local -a tokens=()
     local room match token
     local exact_app_link="" scan_file="" owns_scan=false
-    if [[ "${_MOLE_BREW_BATCH_ROOM_READY:-0}" == 1 ]]; then
-        [[ $_MOLE_BREW_BATCH_ROOM_RC -eq 0 ]] || return "$_MOLE_BREW_BATCH_ROOM_RC"
-        scan_file="$_MOLE_BREW_BATCH_ROOM_FILE"
+    if [[ "${_VOID_BREW_BATCH_ROOM_READY:-0}" == 1 ]]; then
+        [[ $_VOID_BREW_BATCH_ROOM_RC -eq 0 ]] || return "$_VOID_BREW_BATCH_ROOM_RC"
+        scan_file="$_VOID_BREW_BATCH_ROOM_FILE"
         [[ -f "$scan_file" ]] || return 2
     else
         scan_file=$(create_temp_file) || return 1
         owns_scan=true
-        local scan_deadline=$((SECONDS + MOLE_TIMEOUT_PKG_LIST_SEC))
+        local scan_deadline=$((SECONDS + VOID_TIMEOUT_PKG_LIST_SEC))
         while IFS= read -r room; do
             [[ -n "$room" ]] || continue
             local scan_timeout="" scan_rc=0
-            scan_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
+            scan_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" \
                 "$scan_deadline") || scan_rc=$?
             if [[ $scan_rc -eq 0 ]]; then
                 # App names are compared literally after a complete inventory.
@@ -410,7 +410,7 @@ _detect_cask_via_caskroom_search() {
                 rm -f -- "$scan_file" # SAFE: exact temporary Caskroom scan output allocated above
                 return "$scan_rc"
             fi
-        done < <(_mole_brew_caskroom_roots)
+        done < <(_void_brew_caskroom_roots)
     fi
     while IFS= read -r -d '' match; do
         [[ "${match##*/}" == "$app_bundle_name" ]] || continue
@@ -445,15 +445,15 @@ _detect_cask_via_caskroom_search() {
     if ((${#uniq[@]} == 1)) && [[ -n "${uniq[0]}" ]]; then
         local cask_list=""
         local list_rc=0
-        cask_list=$(_mole_brew_detection_list 2> /dev/null) || list_rc=$?
-        mole_rc_timeout_or_signal "$list_rc" && return "$list_rc"
+        cask_list=$(_void_brew_detection_list 2> /dev/null) || list_rc=$?
+        void_rc_timeout_or_signal "$list_rc" && return "$list_rc"
         [[ $list_rc -eq 0 ]] || return 2
         grep -qxF "${uniq[0]}" <<< "$cask_list" || return 1
 
         local info_output=""
         local info_rc=0
-        info_output=$(_mole_brew_cask_info "${uniq[0]}" 2> /dev/null) || info_rc=$?
-        mole_rc_timeout_or_signal "$info_rc" && return "$info_rc"
+        info_output=$(_void_brew_cask_info "${uniq[0]}" 2> /dev/null) || info_rc=$?
+        void_rc_timeout_or_signal "$info_rc" && return "$info_rc"
         if [[ $info_rc -ne 0 ]]; then
             # Third-party short-token lookup can fail even with an installed
             # cask. Require its actual app symlink, not just a matching name,
@@ -485,14 +485,14 @@ _detect_cask_via_caskroom_search() {
 # Follows symlink chains (including dangling leaves) and physically resolves
 # the deepest existing or symlinked ancestor directory so a symlinked parent
 # inside Caskroom pointing outside cannot keep a Caskroom prefix.
-_mole_resolve_physical_link_target() {
+_void_resolve_physical_link_target() {
     local target="$1"
     [[ -n "$target" ]] || return 1
     [[ "$target" == /* ]] || target="${PWD%/}/$target"
     local hops=0 probe suffix phys_dir resolved_link parent leaf
     while [[ $hops -lt 40 ]]; do
-        if declare -F mole_resolve_link_chain > /dev/null 2>&1; then
-            target=$(mole_resolve_link_chain "$target" 2> /dev/null) || return 1
+        if declare -F void_resolve_link_chain > /dev/null 2>&1; then
+            target=$(void_resolve_link_chain "$target" 2> /dev/null) || return 1
         elif [[ -L "$target" ]]; then
             target=$(readlink "$target" 2> /dev/null) || return 1
         fi
@@ -509,8 +509,8 @@ _mole_resolve_physical_link_target() {
 
         if [[ -L "$probe" ]]; then
             hops=$((hops + 1))
-            if declare -F mole_resolve_link_chain > /dev/null 2>&1; then
-                resolved_link=$(mole_resolve_link_chain "$probe" 2> /dev/null) || return 1
+            if declare -F void_resolve_link_chain > /dev/null 2>&1; then
+                resolved_link=$(void_resolve_link_chain "$probe" 2> /dev/null) || return 1
             else
                 return 1
             fi
@@ -545,7 +545,7 @@ _detect_cask_via_symlink_check() {
     [[ -L "$app_path" ]] || return 1
 
     local target=""
-    target=$(_mole_resolve_physical_link_target "$app_path") || return 1
+    target=$(_void_resolve_physical_link_target "$app_path") || return 1
     [[ "$(basename "$target")" == "$(basename "$app_path")" ]] || return 1
     _extract_cask_token_from_path "$target"
 }
@@ -561,8 +561,8 @@ _detect_cask_via_brew_list() {
 
     local cask_list=""
     local list_rc=0
-    cask_list=$(_mole_brew_detection_list 2> /dev/null) || list_rc=$?
-    mole_rc_timeout_or_signal "$list_rc" && return "$list_rc"
+    cask_list=$(_void_brew_detection_list 2> /dev/null) || list_rc=$?
+    void_rc_timeout_or_signal "$list_rc" && return "$list_rc"
     [[ $list_rc -eq 0 ]] || return 2
 
     local cask_name=""
@@ -571,8 +571,8 @@ _detect_cask_via_brew_list() {
     # Verify this cask actually owns this app path or app bundle.
     local info_output=""
     local info_rc=0
-    info_output=$(_mole_brew_cask_info "$cask_name" 2> /dev/null) || info_rc=$?
-    mole_rc_timeout_or_signal "$info_rc" && return "$info_rc"
+    info_output=$(_void_brew_cask_info "$cask_name" 2> /dev/null) || info_rc=$?
+    void_rc_timeout_or_signal "$info_rc" && return "$info_rc"
     [[ $info_rc -eq 0 ]] || return 2
     if grep -qF "$app_path" <<< "$info_output"; then
         echo "$cask_name"
@@ -608,7 +608,7 @@ brew_cask_token_app_names() {
             i=$((i + 1))
         done
         return 0
-    done < <(_mole_brew_caskroom_roots)
+    done < <(_void_brew_caskroom_roots)
     return 1
 }
 
@@ -672,7 +672,7 @@ brew_uninstall_cask() {
         uninstall_args+=(--zap)
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         debug_log "[DRY RUN] Would brew ${uninstall_args[*]} $cask_name"
         return 0
     fi
@@ -691,7 +691,7 @@ brew_uninstall_cask() {
         local size_kb=0
         local size_rc=0
         size_kb=$(get_path_size_kb "$app_path") || size_rc=$?
-        mole_rc_timeout_or_signal "$size_rc" && return "$size_rc"
+        void_rc_timeout_or_signal "$size_rc" && return "$size_rc"
         [[ $size_rc -eq 0 && "$size_kb" =~ ^[0-9]+$ ]] || size_kb=0
         local size_gb=$((size_kb / 1048576))
         if [[ $size_gb -gt 15 ]]; then
@@ -704,9 +704,9 @@ brew_uninstall_cask() {
 
     # Nested sudo needs the foreground tty. Use the existing tty-aware Perl
     # supervisor here, keeping process-group cleanup and other callers unchanged.
-    local MO_TIMEOUT_BIN="${MO_TIMEOUT_BIN:-}"
-    if [[ -t 0 && -x "${MO_TIMEOUT_PERL_BIN:-}" ]]; then
-        MO_TIMEOUT_BIN=""
+    local VO_TIMEOUT_BIN="${VO_TIMEOUT_BIN:-}"
+    if [[ -t 0 && -x "${VO_TIMEOUT_PERL_BIN:-}" ]]; then
+        VO_TIMEOUT_BIN=""
     fi
 
     # Run with timeout to prevent hangs from problematic cask scripts.
@@ -730,7 +730,7 @@ brew_uninstall_cask() {
         # Timeout and signal statuses are cancellation, not evidence that a
         # partially completed cask action can safely fall back to direct app
         # deletion. Preserve them before any verification.
-        if mole_rc_timeout "$brew_exit"; then
+        if void_rc_timeout "$brew_exit"; then
             debug_log "brew uninstall timed out after ${timeout}s, returning failure"
             return 124
         elif [[ $brew_exit -ge 128 ]]; then
@@ -753,8 +753,8 @@ brew_uninstall_cask() {
     # Success: uninstall worked and both are gone, or already uninstalled
     if $cask_gone && $app_gone; then
         debug_log "Successfully uninstalled cask '$cask_name'"
-        # Homebrew removed the bundle, so no Mole sink logged it.
-        log_operation "${MOLE_CURRENT_COMMAND:-uninstall}" "REMOVED" \
+        # Homebrew removed the bundle, so no Void sink logged it.
+        log_operation "${VOID_CURRENT_COMMAND:-uninstall}" "REMOVED" \
             "${app_path:-$cask_name}" "brew uninstall $cask_name"
         return 0
     fi

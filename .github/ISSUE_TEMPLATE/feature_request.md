@@ -1,33 +1,25 @@
 ---
-name: CLI Feature Request
-about: Suggest an improvement for the Mole command-line tool
+name: Feature request
+about: Suggest a new tool, a cleanup rule or an app improvement
 title: '[FEATURE] '
 labels: enhancement
 assignees: ''
 ---
 
-## Before submitting
+## What would you like Void to do?
 
-Run `mo update` to install the latest stable version, then check `mo --version`. Check whether the requested feature is already available.
+Describe the idea in one or two sentences.
 
-- [ ] I updated to the latest stable version and checked that this feature is still missing.
+## Why is it useful?
 
-## Description
+What problem does it solve for you?
 
-What feature would you like to see? English is preferred so more contributors can help discuss.
+## How should it work?
 
-## Problem or Use Case
+- App, CLI, or both?
+- Would it change files? If yes, it needs a `--dry-run` preview.
+- Any examples from other tools that do this well?
 
-What problem does this solve, or what workflow would it improve?
+## Anything else?
 
-## Proposed Solution
-
-How should this work in Mole? (Commands, flags, or expected behavior)
-
-## Alternatives Considered
-
-Any workarounds or other tools you currently use?
-
-## Additional Context
-
-Mockups, screenshots, or extra context (optional).
+Screenshots, mockups or extra details (optional).

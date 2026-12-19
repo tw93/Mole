@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// scanState describes measurement coverage within Mole's scan filters, not an
+// scanState describes measurement coverage within Void's scan filters, not an
 // atomic filesystem snapshot. The zero value represents a complete measurement.
 type scanState uint8
 

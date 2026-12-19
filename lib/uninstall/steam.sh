@@ -1,18 +1,18 @@
 #!/bin/bash
-# Mole - Steam launcher detection
+# Void - Steam launcher detection
 #
 # Steam's "create desktop shortcut" writes a tiny shell launcher that only
 # opens `steam://run/<appid>`. Its bundle size is the launcher's size, not
-# the installed game, so Mole labels these apps as Steam-managed instead of
+# the installed game, so Void labels these apps as Steam-managed instead of
 # presenting the shortcut size as the removable application size.
 
 set -euo pipefail
 
 # Prevent multiple sourcing
-if [[ -n "${MOLE_STEAM_UNINSTALL_LOADED:-}" ]]; then
+if [[ -n "${VOID_STEAM_UNINSTALL_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_STEAM_UNINSTALL_LOADED=1
+readonly VOID_STEAM_UNINSTALL_LOADED=1
 
 # Print the Steam app id referenced by a Steam-generated launcher bundle, or
 # return 1 when the bundle does not look like one.

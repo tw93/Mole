@@ -162,7 +162,7 @@ func TestIdleProcessSkipMatchesThreadWalk(t *testing.T) {
 // A reused row of another user's process must be the row ps would print now.
 // ps runs over every reused process anyway; where the coalition's CPU time is
 // still unchanged after ps returns, nothing ran in between, so ps must print
-// zero pcpu as the reused row says. MOLE_TEST_REUSE_SAMPLES runs it longer.
+// zero pcpu as the reused row says. VOID_TEST_REUSE_SAMPLES runs it longer.
 func TestIdleOtherReuseMatchesPS(t *testing.T) {
 	syms := libprocFuncs()
 	if syms.pidInfo == 0 || syms.coalitionUsage == 0 {
@@ -171,7 +171,7 @@ func TestIdleOtherReuseMatchesPS(t *testing.T) {
 	r := &libprocReader{listAllPIDs: syms.listAllPIDs, pidInfoFn: syms.pidInfo, coalitionUsageFn: syms.coalitionUsage}
 	r.memsize, _ = physicalMemoryBytes()
 	samples := 3
-	if n, err := strconv.Atoi(os.Getenv("MOLE_TEST_REUSE_SAMPLES")); err == nil && n > samples {
+	if n, err := strconv.Atoi(os.Getenv("VOID_TEST_REUSE_SAMPLES")); err == nil && n > samples {
 		samples = n
 	}
 	var reused, checked int

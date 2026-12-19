@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home corepack
+    void_test_setup_home corepack
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 # Regression: clean_corepack_cache must suppress corepack's interactive

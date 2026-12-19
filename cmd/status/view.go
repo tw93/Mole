@@ -9,7 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/tw93/mole/internal/units"
+	"github.com/PandaUprising/void/internal/units"
 )
 
 // Keep the fallback within both dimensions so the renderer cannot clip away
@@ -58,8 +58,8 @@ const (
 	placeholderValue = "--"
 )
 
-// Mole body frames (facing right).
-var moleBody = [][]string{
+// Void body frames (facing right).
+var voidBody = [][]string{
 	{
 		`     /\_/\`,
 		` ___/ o o \`,
@@ -86,8 +86,8 @@ var moleBody = [][]string{
 	},
 }
 
-// Mirror mole body frames (facing left).
-var moleBodyMirror = [][]string{
+// Mirror void body frames (facing left).
+var voidBodyMirror = [][]string{
 	{
 		`    /\_/\`,
 		`   / o o \___`,
@@ -114,10 +114,10 @@ var moleBodyMirror = [][]string{
 	},
 }
 
-// getMoleFrame renders the animated mole.
-func getMoleFrame(animFrame int, termWidth int) string {
-	moleWidth := 15
-	maxPos := max(termWidth-moleWidth, 0)
+// getVoidFrame renders the animated void.
+func getVoidFrame(animFrame int, termWidth int) string {
+	voidWidth := 15
+	maxPos := max(termWidth-voidWidth, 0)
 
 	cycleLength := maxPos * 2
 	if cycleLength == 0 {
@@ -132,9 +132,9 @@ func getMoleFrame(animFrame int, termWidth int) string {
 	// Use mirror frames when moving left
 	var frames [][]string
 	if movingLeft {
-		frames = moleBodyMirror
+		frames = voidBodyMirror
 	} else {
-		frames = moleBody
+		frames = voidBody
 	}
 
 	bodyIdx := animFrame % len(frames)
@@ -269,22 +269,22 @@ func renderHeader(m MetricsSnapshot, errMsg string, animFrame int, termWidth int
 		}
 	}
 
-	// Show cat unless hidden - render mole centered below header
-	var mole string
+	// Show cat unless hidden - render void centered below header
+	var void string
 	if !catHidden {
-		mole = getMoleFrame(animFrame, termWidth)
+		void = getVoidFrame(animFrame, termWidth)
 	}
 
 	if errMsg != "" {
-		if mole == "" {
+		if void == "" {
 			return lipgloss.JoinVertical(lipgloss.Left, headerLine, "", dangerStyle.Render("ERROR: "+errMsg)), ""
 		}
-		return lipgloss.JoinVertical(lipgloss.Left, headerLine, "", mole, dangerStyle.Render("ERROR: "+errMsg)), ""
+		return lipgloss.JoinVertical(lipgloss.Left, headerLine, "", void, dangerStyle.Render("ERROR: "+errMsg)), ""
 	}
-	if mole == "" {
+	if void == "" {
 		return headerLine, ""
 	}
-	return headerLine, mole
+	return headerLine, void
 }
 
 func getScoreStyle(score int) lipgloss.Style {

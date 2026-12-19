@@ -74,10 +74,10 @@ def run_terminal(command, env, keys):
 
 def check(name, states, *, keys=b'', args=(), outcome=0, code=0,
           terminal_stderr=True, output=b''):
-    with tempfile.TemporaryDirectory(prefix='mole-clean-status-') as home:
+    with tempfile.TemporaryDirectory(prefix='void-clean-status-') as home:
         env = dict(os.environ, PROJECT_ROOT=str(ROOT), HOME=home, TMPDIR=home,
-                   TERM='xterm-256color', MOLE_TEST_MODE='1', MOLE_TEST_NO_AUTH='1',
-                   MOLE_DRY_RUN='0', SUDO_USER='', CACHED='no' if keys else 'yes',
+                   TERM='xterm-256color', VOID_TEST_MODE='1', VOID_TEST_NO_AUTH='1',
+                   VOID_DRY_RUN='0', SUDO_USER='', CACHED='no' if keys else 'yes',
                    OUTCOME=str(outcome))
         command = ['/bin/bash', '--noprofile', '--norc', '-c', SCRIPT, 'clean', *args]
         if terminal_stderr:
@@ -102,7 +102,7 @@ def check(name, states, *, keys=b'', args=(), outcome=0, code=0,
     actual = []
     for report in reports:
         fields = dict(pair.split('=', 1) for pair in report.decode('ascii').split(':'))
-        assert fields.get('app') == 'mole', (name, fields)
+        assert fields.get('app') == 'void', (name, fields)
         state = fields['state']
         if 'kind' in fields:
             state += '/' + fields['kind']

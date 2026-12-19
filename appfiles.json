@@ -1,36 +1,36 @@
 {
   "spec": 0,
-  "name": "Mole",
+  "name": "Void",
   "macos": {
-    "id": "mole",
+    "id": "void",
     "paths": [
-      { "path": "~/.config/mole", "kind": "config", "shared_with": ["com.tw93.MoleApp"] },
-      { "path": "~/.cache/mole", "kind": "cache" },
-      { "path": "~/Library/Logs/mole", "kind": "log", "shared_with": ["com.tw93.MoleApp"] },
-      { "path": "/usr/local/bin/mole", "kind": "component" },
-      { "path": "/usr/local/bin/mo", "kind": "component" }
+      { "path": "~/.config/void", "kind": "config", "shared_with": ["com.pandauprising.VoidApp"] },
+      { "path": "~/.cache/void", "kind": "cache" },
+      { "path": "~/Library/Logs/void", "kind": "log", "shared_with": ["com.pandauprising.VoidApp"] },
+      { "path": "/usr/local/bin/void", "kind": "component" },
+      { "path": "/usr/local/bin/vo", "kind": "component" }
     ]
   },
   "windows": {
-    "id": "Mole CLI",
+    "id": "Void CLI",
     "paths": [
-      { "path": "%USERPROFILE%\\.config\\mole", "kind": "config" },
-      { "path": "%USERPROFILE%\\.config\\mole\\operations.log", "kind": "log" },
-      { "path": "%USERPROFILE%\\.config\\mole\\mole_debug_session.log", "kind": "log" },
-      { "path": "%USERPROFILE%\\.cache\\mole", "kind": "cache" }
+      { "path": "%USERPROFILE%\\.config\\void", "kind": "config" },
+      { "path": "%USERPROFILE%\\.config\\void\\operations.log", "kind": "log" },
+      { "path": "%USERPROFILE%\\.config\\void\\void_debug_session.log", "kind": "log" },
+      { "path": "%USERPROFILE%\\.cache\\void", "kind": "cache" }
     ],
     "registrations": [
-      { "type": "path-entry", "id": "%LOCALAPPDATA%\\Programs\\mole-cli" }
+      { "type": "path-entry", "id": "%LOCALAPPDATA%\\Programs\\void-cli" }
     ]
   },
   "linux": {
-    "id": "mole",
+    "id": "void",
     "paths": [
-      { "path": "$XDG_CONFIG_HOME/mole", "kind": "config" },
-      { "path": "$XDG_CACHE_HOME/mole", "kind": "cache" },
-      { "path": "$XDG_STATE_HOME/mole", "kind": "log" },
-      { "path": "~/.local/bin/mole", "kind": "component" },
-      { "path": "~/.local/bin/mo", "kind": "component" }
+      { "path": "$XDG_CONFIG_HOME/void", "kind": "config" },
+      { "path": "$XDG_CACHE_HOME/void", "kind": "cache" },
+      { "path": "$XDG_STATE_HOME/void", "kind": "log" },
+      { "path": "~/.local/bin/void", "kind": "component" },
+      { "path": "~/.local/bin/vo", "kind": "component" }
     ]
   }
 }

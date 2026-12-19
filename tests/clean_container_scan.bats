@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home container-scan
+    void_test_setup_home container-scan
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 run_container_scan_fixture() {
@@ -17,9 +17,9 @@ run_container_scan_fixture() {
     run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" \
         SCAN_SCOPE="$scope" SCAN_STATUS="$scan_status" DRY_RUN="$dry_run" \
         LC_ALL=en_US.UTF-8 \
-        MOLE_TEST_NO_AUTH=1 MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
-        MOLE_TIMEOUT_MEDIUM_PROBE_SEC=2 MOLE_TIMEOUT_HINT_SCAN_SEC=0 \
-        MOLE_CONTAINER_CACHE_SECTION_BUDGET_SEC=15 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
+        VOID_TIMEOUT_MEDIUM_PROBE_SEC=2 VOID_TIMEOUT_HINT_SCAN_SEC=0 \
+        VOID_CONTAINER_CACHE_SECTION_BUDGET_SEC=15 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -48,10 +48,10 @@ register_dry_run_cleanup_target() { return 0; }
 record_scan_action() {
     printf '%s\0' "$1" >> "$HOME/actions"
     if [[ "$SCAN_SCOPE" == budget && "$1" == "$app_a/payload" ]]; then
-        SECONDS="${_MOLE_CLEAN_SECTION_DEADLINE:-$SECONDS}"
+        SECONDS="${_VOID_CLEAN_SECTION_DEADLINE:-$SECONDS}"
     fi
     if [[ "$SCAN_SCOPE" == group-budget && "$1" == "$group_a/payload" ]]; then
-        SECONDS="${_MOLE_CLEAN_SECTION_DEADLINE:-$SECONDS}"
+        SECONDS="${_VOID_CLEAN_SECTION_DEADLINE:-$SECONDS}"
     fi
 }
 safe_remove() { record_scan_action "$1"; }
@@ -115,8 +115,8 @@ FIND
 chmod +x "$HOME/find-stub"
 FIND_BSD="$HOME/find-stub"
 case "$SCAN_SCOPE" in
-    stall-perl) MO_TIMEOUT_BIN="" ;;
-    stall-shell) MO_TIMEOUT_BIN=""; MO_TIMEOUT_PERL_BIN="" ;;
+    stall-perl) VO_TIMEOUT_BIN="" ;;
+    stall-shell) VO_TIMEOUT_BIN=""; VO_TIMEOUT_PERL_BIN="" ;;
 esac
 if [[ "$SCAN_SCOPE" == glob-on ]]; then
     shopt -s nullglob dotglob
@@ -126,7 +126,7 @@ fi
 
 rc=0
 clean_app_caches || rc=$?
-printf 'RC=%s CANCEL=%s SPINNER=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$spinner"
+printf 'RC=%s CANCEL=%s SPINNER=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS" "$spinner"
 printf 'ITEMS=%s SIZE=%s\n' "$files_cleaned" "$total_size_cleaned"
 printf 'GLOBS=%s%s\n' "$(shopt -q nullglob && echo N || echo n)" "$(shopt -q dotglob && echo D || echo d)"
 printf 'FINDS=%s\n' "$(tr -dc '\0' < "$HOME/find-trace" | wc -c | tr -d ' ')"
@@ -160,9 +160,9 @@ run_container_scan_batch() {
     run env BASE_HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         BATCH_MODE="$batch_mode" SPECS="$specs" \
         LC_ALL=en_US.UTF-8 \
-        MOLE_TEST_NO_AUTH=1 MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
-        MOLE_TIMEOUT_MEDIUM_PROBE_SEC=2 MOLE_TIMEOUT_HINT_SCAN_SEC=0 \
-        MOLE_CONTAINER_CACHE_SECTION_BUDGET_SEC=15 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
+        VOID_TIMEOUT_MEDIUM_PROBE_SEC=2 VOID_TIMEOUT_HINT_SCAN_SEC=0 \
+        VOID_CONTAINER_CACHE_SECTION_BUDGET_SEC=15 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -197,10 +197,10 @@ while IFS=: read -r SCAN_SCOPE SCAN_STATUS DRY_RUN; do
         record_scan_action() {
             printf '%s\0' "$1" >> "$HOME/actions"
             if [[ "$SCAN_SCOPE" == budget && "$1" == "$app_a/payload" ]]; then
-                SECONDS="${_MOLE_CLEAN_SECTION_DEADLINE:-$SECONDS}"
+                SECONDS="${_VOID_CLEAN_SECTION_DEADLINE:-$SECONDS}"
             fi
             if [[ "$SCAN_SCOPE" == group-budget && "$1" == "$group_a/payload" ]]; then
-                SECONDS="${_MOLE_CLEAN_SECTION_DEADLINE:-$SECONDS}"
+                SECONDS="${_VOID_CLEAN_SECTION_DEADLINE:-$SECONDS}"
             fi
         }
         safe_remove() { record_scan_action "$1"; }
@@ -261,7 +261,7 @@ FIND
         shopt -u nullglob dotglob
         rc=0
         clean_app_caches || rc=$?
-        printf 'RC=%s CANCEL=%s SPINNER=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$spinner"
+        printf 'RC=%s CANCEL=%s SPINNER=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS" "$spinner"
         printf 'ITEMS=%s SIZE=%s\n' "$files_cleaned" "$total_size_cleaned"
         while IFS= read -r -d '' file; do
             [[ ! -e "$file" ]] || { echo LISTING_NOT_REMOVED; exit 1; }
@@ -429,7 +429,7 @@ EOF
     local fixture_home
     fixture_home=$(mktemp -d "$HOME/sort-bytes.XXXXXX")
     run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" LC_ALL=en_US.UTF-8 \
-        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -455,11 +455,11 @@ run_with_timeout() {
         "$@"
     fi
 }
-_MOLE_CONTAINER_CACHE_ENTRIES=()
+_VOID_CONTAINER_CACHE_ENTRIES=()
 rc=0
 _container_cache_list_entries "$HOME/entries" || rc=$?
 cat "$HOME/result"
-printf 'RC=%s COUNT=%s\n' "$rc" "${#_MOLE_CONTAINER_CACHE_ENTRIES[@]}"
+printf 'RC=%s COUNT=%s\n' "$rc" "${#_VOID_CONTAINER_CACHE_ENTRIES[@]}"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }

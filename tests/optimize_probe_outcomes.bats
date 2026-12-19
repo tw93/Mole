@@ -3,7 +3,7 @@
 load helpers/common
 
 setup_file() {
-	mole_test_setup_project_root
+	void_test_setup_project_root
 
 	TEST_HOME="$(mktemp -d "${BATS_TEST_DIRNAME}/tmp-optimize-probes.XXXXXX")"
 	export TEST_HOME
@@ -55,7 +55,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-unset MOLE_TEST_NO_AUTH MOLE_TEST_MODE
+unset VOID_TEST_NO_AUTH VOID_TEST_MODE
 _login_items_snapshot() { return 7; }
 
 execute_optimization login_items_audit
@@ -203,7 +203,7 @@ EOF
 
 @test "login item resolver rejects a disappeared shared-inventory app" {
 	run env HOME="$TEST_HOME/login-stale-inventory" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+		VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -226,7 +226,7 @@ EOF
 
 @test "login item resolver keeps case-insensitive filesystem matching" {
 	run env HOME="$TEST_HOME/login-case-inventory" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+		VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -246,7 +246,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-unset MOLE_TEST_NO_AUTH MOLE_TEST_MODE
+unset VOID_TEST_NO_AUTH VOID_TEST_MODE
 mkdir -p "$HOME"
 : > "$HOME/audit.trace"
 # This outcome test needs a completed inventory, not the host's installed apps.
@@ -286,7 +286,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-unset MOLE_TEST_NO_AUTH MOLE_TEST_MODE
+unset VOID_TEST_NO_AUTH VOID_TEST_MODE
 mkdir -p "$HOME"
 : > "$HOME/audit.trace"
 # This outcome test needs a completed inventory, not the host's installed apps.
@@ -319,7 +319,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-unset MOLE_TEST_NO_AUTH MOLE_TEST_MODE
+unset VOID_TEST_NO_AUTH VOID_TEST_MODE
 
 _login_items_snapshot() {
     printf 'Missing One\t\nMissing Two\t\nMissing Three\t\n'
@@ -387,7 +387,7 @@ EOF
 }
 
 @test "sudo-dependent maintenance is skipped when admin access is denied" {
-	run env HOME="$TEST_HOME/admin" PROJECT_ROOT="$PROJECT_ROOT" MOLE_OPTIMIZE_SUDO_AVAILABLE=false /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$TEST_HOME/admin" PROJECT_ROOT="$PROJECT_ROOT" VOID_OPTIMIZE_SUDO_AVAILABLE=false /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -493,13 +493,13 @@ login_resolver_body=$(sed -n '/^_login_item_app_exists() {/,/^}/p' "$tasks_file"
 login_metadata_body=$(sed -n '/^_login_item_build_metadata_inventory() {/,/^}/p' "$tasks_file")
 login_inventory_body=$(sed -n '/^_login_item_build_app_inventory() {/,/^}/p' "$tasks_file")
 
-[[ "$spotlight_body" == *'run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" mdutil -s /'* ]] || exit 1
-[[ "$saved_body" == *'run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" find'* ]] || exit 1
-[[ "$network_body" == *'run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" route -n get default'* ]] || exit 1
-[[ "$network_body" == *'run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" dscacheutil -q host'* ]] || exit 1
-[[ "$vpn_body" == *'run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" scutil --nc list'* ]] || exit 1
-[[ "$vpn_body" == *'run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" route -n get default'* ]] || exit 1
-[[ "$shared_body" == *'run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" find'* ]] || exit 1
+[[ "$spotlight_body" == *'run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" mdutil -s /'* ]] || exit 1
+[[ "$saved_body" == *'run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" find'* ]] || exit 1
+[[ "$network_body" == *'run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" route -n get default'* ]] || exit 1
+[[ "$network_body" == *'run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" dscacheutil -q host'* ]] || exit 1
+[[ "$vpn_body" == *'run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" scutil --nc list'* ]] || exit 1
+[[ "$vpn_body" == *'run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" route -n get default'* ]] || exit 1
+[[ "$shared_body" == *'run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" find'* ]] || exit 1
 [[ "$login_snapshot_body" == *'run_with_timeout'*"osascript"* ]] || exit 1
 [[ "$login_resolver_body" == *'run_with_timeout'*"mdfind"* ]] || exit 1
 [[ "$login_resolver_body" == *'run_with_timeout'*"sfltool"* ]] || exit 1
@@ -512,7 +512,7 @@ EOF
 }
 
 @test "network probe timeout never authorizes maintenance" {
-	run env HOME="$TEST_HOME/network-timeout" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=0 MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$TEST_HOME/network-timeout" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=0 VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"

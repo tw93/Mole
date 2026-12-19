@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home whitelist-home
+    void_test_setup_home whitelist-home
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -18,7 +18,7 @@ setup() {
     fi
     rm -rf "$HOME/.config"
     mkdir -p "$HOME"
-    WHITELIST_PATH="$HOME/.config/mole/whitelist"
+    WHITELIST_PATH="$HOME/.config/void/whitelist"
 }
 
 @test "patterns_equivalent treats paths with tilde expansion as equal" {
@@ -42,18 +42,18 @@ setup() {
 }
 
 @test "shared whitelist keeps the last protection without a trailing newline" {
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     printf '%s' "$HOME/Applications/Protected.app" > "$WHITELIST_PATH"
     run /bin/bash -c '
         source "$1/lib/core/common.sh"
-        load_mole_whitelist "$HOME" || exit 1
+        load_void_whitelist "$HOME" || exit 1
         is_path_whitelisted "$HOME/Applications/Protected.app"
     ' bash "$PROJECT_ROOT"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "whitelist editor keeps the last protection without a trailing newline" {
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     printf '%s' "$HOME/Applications/Protected.app" > "$WHITELIST_PATH"
     run /bin/bash -c '
         source "$1/lib/manage/whitelist.sh"
@@ -82,7 +82,7 @@ setup() {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
-list="$HOME/.config/mole/whitelist"
+list="$HOME/.config/void/whitelist"
 save_whitelist_patterns "$HOME/.cache/kept-a" "$HOME/.cache/kept-b" "$HOME/.cache/kept-c"
 cp "$list" "$HOME/whitelist.before"
 # A write error part-way through the save, as on a full disk: any write that
@@ -108,10 +108,10 @@ SH
 }
 
 @test "save_whitelist_patterns writes through a dotfile link and keeps the mode" {
-    mkdir -p "$HOME/.config/mole" "$HOME/dotfiles"
-    printf '%s\n' '# old list' > "$HOME/dotfiles/mole-whitelist"
-    chmod 640 "$HOME/dotfiles/mole-whitelist"
-    ln -s ../../dotfiles/mole-whitelist "$WHITELIST_PATH"
+    mkdir -p "$HOME/.config/void" "$HOME/dotfiles"
+    printf '%s\n' '# old list' > "$HOME/dotfiles/void-whitelist"
+    chmod 640 "$HOME/dotfiles/void-whitelist"
+    ln -s ../../dotfiles/void-whitelist "$WHITELIST_PATH"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
@@ -119,13 +119,13 @@ save_whitelist_patterns "$HOME/.cache/linked"
 SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ -L "$WHITELIST_PATH" ]] || return 1
-    grep -qxF "$HOME/.cache/linked" "$HOME/dotfiles/mole-whitelist" || return 1
-    [ "$(/usr/bin/stat -f '%Lp' "$HOME/dotfiles/mole-whitelist")" = "640" ]
+    grep -qxF "$HOME/.cache/linked" "$HOME/dotfiles/void-whitelist" || return 1
+    [ "$(/usr/bin/stat -f '%Lp' "$HOME/dotfiles/void-whitelist")" = "640" ]
 }
 
 @test "load_whitelist falls back to defaults when config missing" {
     rm -f "$WHITELIST_PATH"
-    HOME="$HOME" /bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/manage/whitelist.sh'; rm -f \"\$HOME/.config/mole/whitelist\"; load_whitelist; printf '%s\n' \"\${CURRENT_WHITELIST_PATTERNS[@]}\"" > "$HOME/current_whitelist.txt"
+    HOME="$HOME" /bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/manage/whitelist.sh'; rm -f \"\$HOME/.config/void/whitelist\"; load_whitelist; printf '%s\n' \"\${CURRENT_WHITELIST_PATTERNS[@]}\"" > "$HOME/current_whitelist.txt"
     HOME="$HOME" /bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/manage/whitelist.sh'; printf '%s\n' \"\${DEFAULT_WHITELIST_PATTERNS[@]}\"" > "$HOME/default_whitelist.txt"
 
     current=()
@@ -182,7 +182,7 @@ SH
 }
 
 @test "optimize whitelist protects a path written with ~" {
-    local optimize_path="$HOME/.config/mole/whitelist_optimize"
+    local optimize_path="$HOME/.config/void/whitelist_optimize"
     mkdir -p "$(dirname "$optimize_path")"
     # shellcheck disable=SC2088 # The literal ~ is the case under test.
     printf '%s\n' '~/Library/Preferences/com.example.keep.plist' > "$optimize_path"
@@ -203,7 +203,7 @@ EOF
 }
 
 @test "optimize whitelist ignores and does not resave removed task ids" {
-    local optimize_path="$HOME/.config/mole/whitelist_optimize"
+    local optimize_path="$HOME/.config/void/whitelist_optimize"
     mkdir -p "$(dirname "$optimize_path")"
     printf 'dock_refresh\nmemory_pressure_relief\nlaunch_services_rebuild\ncache_refresh\n' > "$optimize_path"
 
@@ -273,7 +273,7 @@ EOF
 
 @test "missing whitelist file defaults both .DS_Store and Finder metadata on" {
     rm -f "$WHITELIST_PATH"
-    report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
+    report_finder_split_state 'lib/core/common.sh' load_void_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "shared: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=true"* ]] || { echo "shared: $output"; return 1; }
     report_finder_split_state 'lib/manage/whitelist.sh' load_whitelist
@@ -284,7 +284,7 @@ EOF
 @test "pre-split whitelist file keeps both .DS_Store and Finder metadata protections" {
     mkdir -p "$(dirname "$WHITELIST_PATH")"
     printf '%s\n' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
-    report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
+    report_finder_split_state 'lib/core/common.sh' load_void_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "shared: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "shared: $output"; return 1; }
     report_finder_split_state 'lib/manage/whitelist.sh' load_whitelist
@@ -294,8 +294,8 @@ EOF
 
 @test "post-split whitelist with both sentinels selected keeps both protections" {
     mkdir -p "$(dirname "$WHITELIST_PATH")"
-    printf '%s\n' '# mole_whitelist_format=2' 'FINDER_METADATA' 'DS_STORE' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
-    report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
+    printf '%s\n' '# void_whitelist_format=2' 'FINDER_METADATA' 'DS_STORE' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
+    report_finder_split_state 'lib/core/common.sh' load_void_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "shared: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "shared: $output"; return 1; }
     report_finder_split_state 'lib/manage/whitelist.sh' load_whitelist
@@ -305,8 +305,8 @@ EOF
 
 @test "post-split whitelist with DS_STORE unselected stays off while FINDER_METADATA stays on" {
     mkdir -p "$(dirname "$WHITELIST_PATH")"
-    printf '%s\n' '# mole_whitelist_format=2' 'FINDER_METADATA' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
-    report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
+    printf '%s\n' '# void_whitelist_format=2' 'FINDER_METADATA' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
+    report_finder_split_state 'lib/core/common.sh' load_void_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "shared: $output"; return 1; }
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=false"* && "$output" == *"custom=true"* ]] || { echo "shared: $output"; return 1; }
     report_finder_split_state 'lib/manage/whitelist.sh' load_whitelist
@@ -314,15 +314,15 @@ EOF
     [[ "$output" == *"metadata=true"* && "$output" == *"ds_store=false"* && "$output" == *"custom=true"* ]] || { echo "manage: $output"; return 1; }
 
     # A second load must not revive .DS_Store protection after it was saved off.
-    report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
+    report_finder_split_state 'lib/core/common.sh' load_void_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "reload: $output"; return 1; }
     [[ "$output" == *"ds_store=false"* ]] || { echo "reload: $output"; return 1; }
 }
 
 @test "post-split whitelist with FINDER_METADATA unselected stays off without reviving on reload" {
     mkdir -p "$(dirname "$WHITELIST_PATH")"
-    printf '%s\n' '# mole_whitelist_format=2' 'DS_STORE' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
-    report_finder_split_state 'lib/core/common.sh' load_mole_whitelist "$HOME"
+    printf '%s\n' '# void_whitelist_format=2' 'DS_STORE' "$HOME/.cache/custom-keep/*" > "$WHITELIST_PATH"
+    report_finder_split_state 'lib/core/common.sh' load_void_whitelist "$HOME"
     [ "$status" -eq 0 ] || { echo "shared: $output"; return 1; }
     [[ "$output" == *"metadata=false"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "shared: $output"; return 1; }
     report_finder_split_state 'lib/manage/whitelist.sh' load_whitelist
@@ -330,13 +330,13 @@ EOF
     [[ "$output" == *"metadata=false"* && "$output" == *"ds_store=true"* && "$output" == *"custom=true"* ]] || { echo "manage: $output"; return 1; }
 }
 
-@test "load_mole_whitelist accepts the DS_STORE sentinel without requiring an absolute path" {
+@test "load_void_whitelist accepts the DS_STORE sentinel without requiring an absolute path" {
     mkdir -p "$(dirname "$WHITELIST_PATH")"
-    printf '%s\n' '# mole_whitelist_format=2' 'DS_STORE' > "$WHITELIST_PATH"
+    printf '%s\n' '# void_whitelist_format=2' 'DS_STORE' > "$WHITELIST_PATH"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 has_ds=false
 for p in "${WHITELIST_PATTERNS[@]}"; do
     [[ "$p" == "$DS_STORE_SENTINEL" ]] && has_ds=true
@@ -370,7 +370,7 @@ source "$PROJECT_ROOT/lib/manage/whitelist.sh"
 save_whitelist_patterns "$HOME/.cache/foo"
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    grep -qxF '# mole_whitelist_format=2' "$WHITELIST_PATH" || { cat "$WHITELIST_PATH"; return 1; }
+    grep -qxF '# void_whitelist_format=2' "$WHITELIST_PATH" || { cat "$WHITELIST_PATH"; return 1; }
     grep -qxF "$HOME/.cache/foo" "$WHITELIST_PATH" || return 1
 }
 
@@ -413,8 +413,8 @@ EOF
 }
 
 @test "legacy optimize whitelist with only removed task ids migrates safely on Bash 3.2" {
-    local legacy_path="$HOME/.config/mole/whitelist_checks"
-    local optimize_path="$HOME/.config/mole/whitelist_optimize"
+    local legacy_path="$HOME/.config/void/whitelist_checks"
+    local optimize_path="$HOME/.config/void/whitelist_optimize"
     mkdir -p "$(dirname "$legacy_path")"
     printf 'dock_refresh\nmemory_pressure_relief\n' > "$legacy_path"
 
@@ -457,9 +457,9 @@ EOF
     [[ "$output" == *"Tart OCI/IPSW cache|\$HOME/.tart/cache|container_cache"* ]] || return 1
 }
 
-@test "whitelist inventory offers no protection for paths Mole never deletes" {
+@test "whitelist inventory offers no protection for paths Void never deletes" {
     # Every inventory row is a protection the user can switch on. Offering one
-    # for a path no cleanup path touches invites the reader to conclude Mole
+    # for a path no cleanup path touches invites the reader to conclude Void
     # would otherwise delete it. registry/src is kept by clean_dev_rust, so it
     # must not reappear here.
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
@@ -489,7 +489,7 @@ EOF
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
-mole_go_cache_root() {
+void_go_cache_root() {
     if [[ "$1" == "GOCACHE" ]]; then
         printf '%s\n' "$BUILD_ROOT"
     else
@@ -534,7 +534,7 @@ EOF
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
-mole_darwin_user_cache_root() { printf '%s\n' "$DARWIN_CACHE"; }
+void_darwin_user_cache_root() { printf '%s\n' "$DARWIN_CACHE"; }
 get_all_cache_items
 EOF
 
@@ -590,7 +590,7 @@ while IFS='|' read -r name pattern _; do
 done < <(get_all_cache_items)
 [[ "$github_cache_pattern" == "$XDG_CACHE_HOME/gh" ]] || exit 1
 save_whitelist_patterns "$github_cache_pattern"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
@@ -626,21 +626,21 @@ EOF
     [[ "$output" != *"Final Cut Pro proxy media"* ]] || return 1
 }
 
-@test "mo clean --whitelist persists selections" {
-    whitelist_file="$HOME/.config/mole/whitelist"
+@test "vo clean --whitelist persists selections" {
+    whitelist_file="$HOME/.config/void/whitelist"
     mkdir -p "$(dirname "$whitelist_file")"
 
-    run /bin/bash --noprofile --norc -c "cd '$PROJECT_ROOT'; printf \$'\\n' | HOME='$HOME' ./mo clean --whitelist"
+    run /bin/bash --noprofile --norc -c "cd '$PROJECT_ROOT'; printf \$'\\n' | HOME='$HOME' ./vo clean --whitelist"
     [ "$status" -eq 0 ]
     first_pattern=$(grep -v '^[[:space:]]*#' "$whitelist_file" | grep -v '^[[:space:]]*$' | head -n 1)
     [ -n "$first_pattern" ]
 
-    run /bin/bash --noprofile --norc -c "cd '$PROJECT_ROOT'; printf \$' \\n' | HOME='$HOME' ./mo clean --whitelist"
+    run /bin/bash --noprofile --norc -c "cd '$PROJECT_ROOT'; printf \$' \\n' | HOME='$HOME' ./vo clean --whitelist"
     [ "$status" -eq 0 ]
     run grep -Fxq "$first_pattern" "$whitelist_file"
     [ "$status" -eq 1 ]
 
-    run /bin/bash --noprofile --norc -c "cd '$PROJECT_ROOT'; printf \$'\\n' | HOME='$HOME' ./mo clean --whitelist"
+    run /bin/bash --noprofile --norc -c "cd '$PROJECT_ROOT'; printf \$'\\n' | HOME='$HOME' ./vo clean --whitelist"
     [ "$status" -eq 0 ]
     run grep -Fxq "$first_pattern" "$whitelist_file"
     [ "$status" -eq 1 ]
@@ -654,7 +654,7 @@ EOF
     local variant test_home whitelist_file
     for variant in tilde absolute; do
         test_home="$HOME/renv-menu-$variant"
-        whitelist_file="$test_home/.config/mole/whitelist"
+        whitelist_file="$test_home/.config/void/whitelist"
         mkdir -p "$(dirname "$whitelist_file")"
         if [[ "$variant" == "tilde" ]]; then
             # shellcheck disable=SC2088 # Exercise a saved literal tilde pattern.
@@ -664,7 +664,7 @@ EOF
         fi
         printf '%s\n' "$test_home/.cache/custom-keep/*" >> "$whitelist_file"
 
-        run /bin/bash --noprofile --norc -c "cd '$PROJECT_ROOT'; printf \$'\\n' | HOME='$test_home' ./mo clean --whitelist"
+        run /bin/bash --noprofile --norc -c "cd '$PROJECT_ROOT'; printf \$'\\n' | HOME='$test_home' ./vo clean --whitelist"
         [ "$status" -eq 0 ] || { echo "$variant: $output"; return 1; }
         grep -Fxq "$test_home/.cache/custom-keep/*" "$whitelist_file" || {
             echo "$variant: custom rule lost"
@@ -680,7 +680,7 @@ menu_items=$(get_all_cache_items)
 if grep -q "R renv" <<< "$menu_items"; then
     echo "MENU_ROW_PRESENT"
 fi
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 for probe in \
     "$HOME/Library/Caches/org.R-project.R" \
     "$HOME/Library/Caches/org.R-project.R/R/renv/cache/v5/pkg" \
@@ -698,16 +698,16 @@ EOF
     done
 }
 
-@test "mo clean --whitelist cancel preserves existing file (#807)" {
-    whitelist_file="$HOME/.config/mole/whitelist"
+@test "vo clean --whitelist cancel preserves existing file (#807)" {
+    whitelist_file="$HOME/.config/void/whitelist"
     mkdir -p "$(dirname "$whitelist_file")"
 
-    run /bin/bash --noprofile --norc -c "cd '$PROJECT_ROOT'; printf \$'\\n' | HOME='$HOME' ./mo clean --whitelist"
+    run /bin/bash --noprofile --norc -c "cd '$PROJECT_ROOT'; printf \$'\\n' | HOME='$HOME' ./vo clean --whitelist"
     [ "$status" -eq 0 ]
     [[ -f "$whitelist_file" ]] || return 1
     before_hash=$(shasum "$whitelist_file" | awk '{print $1}')
 
-    run /bin/bash --noprofile --norc -c "cd '$PROJECT_ROOT'; printf 'q' | HOME='$HOME' ./mo clean --whitelist"
+    run /bin/bash --noprofile --norc -c "cd '$PROJECT_ROOT'; printf 'q' | HOME='$HOME' ./vo clean --whitelist"
     [ "$status" -eq 0 ]
     [[ "$output" == *"Cancelled"* ]] || return 1
     after_hash=$(shasum "$whitelist_file" | awk '{print $1}')
@@ -752,7 +752,7 @@ EOF
     local status
     if HOME="$HOME" /bin/bash --noprofile --norc -c "
         source '$PROJECT_ROOT/lib/manage/whitelist.sh'
-        rm -f \"\$HOME/.config/mole/whitelist\"
+        rm -f \"\$HOME/.config/void/whitelist\"
         load_whitelist
         is_path_whitelisted \"\$HOME/Library/Caches/tealdeer\" &&
             is_path_whitelisted \"\$HOME/Library/Caches/tlrc\" &&
@@ -772,7 +772,7 @@ EOF
     mkdir -p "$test_home/Library/Caches/tlrc/pages.en" "$test_home/Library/Caches/disposable-cache"
     touch "$test_home/Library/Caches/tlrc/pages.en/git.md" "$test_home/Library/Caches/disposable-cache/item.tmp"
 
-    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
@@ -925,7 +925,7 @@ paginated_multi_select() {
     local -a keep=()
     local idx
     local -a pre=()
-    IFS=',' read -ra pre <<< "${MOLE_PRESELECTED_INDICES:-}"
+    IFS=',' read -ra pre <<< "${VOID_PRESELECTED_INDICES:-}"
     for idx in "${pre[@]}"; do
         if [[ "${opts[$idx]}" == "Gradle build cache"* ]]; then
             echo "GRADLE_PRESELECTED" >&2
@@ -934,12 +934,12 @@ paginated_multi_select() {
         keep+=("$idx")
     done
     local IFS=','
-    MOLE_SELECTION_RESULT="${keep[*]:-}"
+    VOID_SELECTION_RESULT="${keep[*]:-}"
     return 0
 }
 manage_whitelist clean > /dev/null
 echo "MENU_DONE"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 probe="$HOME/.gradle/caches/build-cache-1/0123456789abcdef0123456789abcdef"
 if is_path_whitelisted "$probe"; then
     printf 'PROTECTED=%s\n' "${probe#"$HOME"/}"
@@ -1032,7 +1032,7 @@ EOF
 
 @test "Xcode device support whitelist covers all platforms and migrates legacy iOS pattern" {
     local test_home="$HOME/rows-xcode-devicesupport"
-    local whitelist_file="$test_home/.config/mole/whitelist"
+    local whitelist_file="$test_home/.config/void/whitelist"
     rm -rf "$test_home"
     mkdir -p "$(dirname "$whitelist_file")"
 
@@ -1056,7 +1056,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
 load_whitelist clean
 save_whitelist_patterns clean "${CURRENT_WHITELIST_PATTERNS[@]}"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 
 platforms=("iOS" "macOS" "watchOS" "tvOS" "visionOS" "xrOS")
 for platform in "${platforms[@]}"; do
@@ -1147,9 +1147,9 @@ run_cleaners() {
 # Capture the inventory first: under pipefail an early awk exit would fail the
 # pipe with SIGPIPE. The Go, gh and Clang rows resolve through tools on the
 # host, which this test does not need.
-mole_go_cache_root() { return 1; }
-mole_github_cli_cache_root() { return 1; }
-mole_darwin_user_cache_root() { return 1; }
+void_go_cache_root() { return 1; }
+void_github_cli_cache_root() { return 1; }
+void_darwin_user_cache_root() { return 1; }
 inventory=$(get_all_cache_items)
 pattern_for_row() {
     awk -F'|' -v name="$1" '$1 == name { print $2 }' <<< "$inventory"
@@ -1184,7 +1184,7 @@ for entry in "${rows[@]}"; do
     # The menu saves the portable ~ spelling. save_whitelist_patterns reuses
     # the name "pattern" without declaring it local, so keep this one apart.
     save_whitelist_patterns clean "${row_pattern/#$HOME/~}"
-    load_mole_whitelist "$HOME"
+    load_void_whitelist "$HOME"
     protected=$(run_cleaners)
     if ! grep -q "^PROTECTED|$description|" <<< "$protected" ||
         grep -q "^EXPOSED|$description|" <<< "$protected"; then
@@ -1202,7 +1202,7 @@ EOF
 }
 
 # Rows whose path no cleanup consults must not come back: they invite the
-# reader to conclude Mole would otherwise delete that cache. JetBrains data and
+# reader to conclude Void would otherwise delete that cache. JetBrains data and
 # Next.js are not on this list because they still change a run (see the
 # Toolbox test below; Next.js is scanned when ~ is listed in purge_paths).
 @test "whitelist inventory has no row for a path no cleanup consults" {
@@ -1257,7 +1257,7 @@ safe_clean() {
         echo "EXPOSED|${1#"$HOME"/}"
     fi
 }
-MOLE_JETBRAINS_TOOLBOX_KEEP=1
+VOID_JETBRAINS_TOOLBOX_KEEP=1
 
 WHITELIST_PATTERNS=()
 control=$(clean_dev_jetbrains_toolbox)
@@ -1268,7 +1268,7 @@ pattern=$(awk -F'|' '$1 ~ /^JetBrains IDEs data/ { print $2 }' <<< "$inventory")
 [[ -n "$pattern" ]] || { echo "NO_ROW"; exit 1; }
 pattern="${pattern/\$HOME/$HOME}"
 save_whitelist_patterns clean "${pattern/#$HOME/~}"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 clean_dev_jetbrains_toolbox
 EOF
 
@@ -1283,7 +1283,7 @@ EOF
 # Ollama protection must keep applying with its row gone.
 @test "saved lines for dropped whitelist rows survive a menu save and keep protecting" {
     local test_home="$HOME/rows-saved-lines"
-    local whitelist_file="$test_home/.config/mole/whitelist"
+    local whitelist_file="$test_home/.config/void/whitelist"
     rm -rf "$test_home"
     mkdir -p "$(dirname "$whitelist_file")"
     # shellcheck disable=SC2088  # Saved whitelist files hold the literal ~/ spelling.
@@ -1299,12 +1299,12 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
 paginated_multi_select() {
-    MOLE_SELECTION_RESULT="${MOLE_PRESELECTED_INDICES:-}"
+    VOID_SELECTION_RESULT="${VOID_PRESELECTED_INDICES:-}"
     return 0
 }
 manage_whitelist clean > /dev/null
 echo "MENU_DONE"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 for probe in \
     "$HOME/.cache/pip/http/a" "$HOME/.cache/yarn/v6/a" "$HOME/.yarn/berry/cache/a.zip" "$HOME/.gem/cache/a.gem" \
     "$HOME/.ccache/0/a.o" "$HOME/.ollama/models/blobs/sha256-a"; do
@@ -1335,14 +1335,14 @@ EOF
 # listed, and dropped the optional defaults too.
 @test "an unreadable clean whitelist stops the shared loader instead of becoming an empty list" {
     [ "$(id -u)" -ne 0 ] || skip "root can read any file"
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     printf '%s\n' "$HOME/Library/Caches/keep-me" > "$WHITELIST_PATH"
     chmod 000 "$WHITELIST_PATH"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 source "$PROJECT_ROOT/lib/core/common.sh"
 rc=0
-load_mole_whitelist "$HOME" || rc=$?
+load_void_whitelist "$HOME" || rc=$?
 echo "RC=$rc"
 EOF
     chmod 644 "$WHITELIST_PATH"
@@ -1355,16 +1355,16 @@ EOF
 }
 
 @test "a readable or missing clean whitelist still loads as before" {
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     printf '%s\n' "$HOME/Library/Caches/keep-me" > "$WHITELIST_PATH"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 source "$PROJECT_ROOT/lib/core/common.sh"
-load_mole_whitelist "$HOME" || { echo "READABLE_FAILED"; exit 1; }
+load_void_whitelist "$HOME" || { echo "READABLE_FAILED"; exit 1; }
 printf 'COUNT=%s\n' "${#WHITELIST_PATTERNS[@]}"
 printf 'HAS=%s\n' "$(printf '%s\n' "${WHITELIST_PATTERNS[@]}" | grep -cFx "$HOME/Library/Caches/keep-me")"
-rm -f "$HOME/.config/mole/whitelist"
-load_mole_whitelist "$HOME" || { echo "MISSING_FAILED"; exit 1; }
+rm -f "$HOME/.config/void/whitelist"
+load_void_whitelist "$HOME" || { echo "MISSING_FAILED"; exit 1; }
 echo "MISSING_OK"
 EOF
 
@@ -1377,8 +1377,8 @@ EOF
     [ "$(id -u)" -ne 0 ] || skip "root can read any file"
     local mode file
     for mode in clean optimize; do
-        mkdir -p "$HOME/.config/mole"
-        if [[ "$mode" == "clean" ]]; then file="$HOME/.config/mole/whitelist"; else file="$HOME/.config/mole/whitelist_optimize"; fi
+        mkdir -p "$HOME/.config/void"
+        if [[ "$mode" == "clean" ]]; then file="$HOME/.config/void/whitelist"; else file="$HOME/.config/void/whitelist_optimize"; fi
         printf '%s\n' "$HOME/Library/Caches/keep-me" > "$file"
         chmod 000 "$file"
 
@@ -1399,54 +1399,54 @@ EOF
 
 @test "clean, purge and optimize refuse to start while the whitelist cannot be read" {
     [ "$(id -u)" -ne 0 ] || skip "root can read any file"
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     printf '%s\n' "$HOME/Library/Caches/keep-me" > "$WHITELIST_PATH"
-    printf '%s\n' "$HOME/Library/Caches/keep-me" > "$HOME/.config/mole/whitelist_optimize"
-    chmod 000 "$WHITELIST_PATH" "$HOME/.config/mole/whitelist_optimize"
+    printf '%s\n' "$HOME/Library/Caches/keep-me" > "$HOME/.config/void/whitelist_optimize"
+    chmod 000 "$WHITELIST_PATH" "$HOME/.config/void/whitelist_optimize"
 
     local cmd
     for cmd in clean purge optimize; do
-        run env HOME="$HOME" MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" "$cmd" --dry-run
-        [ "$status" -eq 1 ] || { chmod 644 "$WHITELIST_PATH" "$HOME/.config/mole/whitelist_optimize"; echo "$cmd status=$status: $output"; return 1; }
-        [[ "$output" == *"Cannot read your"* && "$output" == *"chmod u+r"* ]] || { chmod 644 "$WHITELIST_PATH" "$HOME/.config/mole/whitelist_optimize"; echo "$cmd: $output"; return 1; }
+        run env HOME="$HOME" VOID_TEST_NO_AUTH=1 "$PROJECT_ROOT/void" "$cmd" --dry-run
+        [ "$status" -eq 1 ] || { chmod 644 "$WHITELIST_PATH" "$HOME/.config/void/whitelist_optimize"; echo "$cmd status=$status: $output"; return 1; }
+        [[ "$output" == *"Cannot read your"* && "$output" == *"chmod u+r"* ]] || { chmod 644 "$WHITELIST_PATH" "$HOME/.config/void/whitelist_optimize"; echo "$cmd: $output"; return 1; }
     done
-    chmod 644 "$WHITELIST_PATH" "$HOME/.config/mole/whitelist_optimize"
+    chmod 644 "$WHITELIST_PATH" "$HOME/.config/void/whitelist_optimize"
 }
 
 @test "whitelist loaders refuse inaccessible ancestors before treating lists as absent" {
     [ "$(id -u)" -ne 0 ] || skip "root bypasses directory permissions"
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     printf '%s\n' "$HOME/Library/Caches/keep-me" > "$WHITELIST_PATH"
-    printf '%s\n' custom-task > "$HOME/.config/mole/whitelist_checks"
-    chmod 000 "$HOME/.config/mole"
+    printf '%s\n' custom-task > "$HOME/.config/void/whitelist_checks"
+    chmod 000 "$HOME/.config/void"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SH'
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
 for loader in shared clean optimize; do
     rc=0
-    if [[ "$loader" == shared ]]; then load_mole_whitelist "$HOME" || rc=$?; else load_whitelist "$loader" || rc=$?; fi
+    if [[ "$loader" == shared ]]; then load_void_whitelist "$HOME" || rc=$?; else load_whitelist "$loader" || rc=$?; fi
     printf '%s=%s\n' "$loader" "$rc"
 done
 SH
-    chmod 700 "$HOME/.config/mole"
+    chmod 700 "$HOME/.config/void"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"shared=1"* && "$output" == *"clean=1"* && "$output" == *"optimize=1"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"chmod u+rx"*"$HOME/.config/mole"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"chmod u+rx"*"$HOME/.config/void"* ]] || { echo "$output"; return 1; }
 }
 
 @test "whitelist entrypoints refuse inaccessible ancestors before scanning" {
     [ "$(id -u)" -ne 0 ] || skip "root bypasses directory permissions"
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     printf '%s\n' "$HOME/Library/Caches/keep-me" > "$WHITELIST_PATH"
-    chmod 000 "$HOME/.config/mole"
+    chmod 000 "$HOME/.config/void"
     local cmd failed=0
     for cmd in clean purge optimize; do
-        run env HOME="$HOME" MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" "$cmd" --dry-run
+        run env HOME="$HOME" VOID_TEST_NO_AUTH=1 "$PROJECT_ROOT/void" "$cmd" --dry-run
         if [[ "$status" -ne 1 || "$output" != *"Cannot access your"* || "$output" != *"chmod u+rx"* ]]; then
             printf '%s status=%s %s\n' "$cmd" "$status" "$output"
             failed=1
         fi
     done
-    chmod 700 "$HOME/.config/mole"
+    chmod 700 "$HOME/.config/void"
     [ "$failed" -eq 0 ]
 }
 
@@ -1457,7 +1457,7 @@ check_loaders() {
     local expected="$1" loader rc
     for loader in shared clean optimize; do
         rc=0
-        if [[ "$loader" == shared ]]; then load_mole_whitelist "$HOME" || rc=$?; else load_whitelist "$loader" || rc=$?; fi
+        if [[ "$loader" == shared ]]; then load_void_whitelist "$HOME" || rc=$?; else load_whitelist "$loader" || rc=$?; fi
         [[ "$rc" == "$expected" ]] || { echo "$loader: expected $expected got $rc"; exit 1; }
     done
 }
@@ -1465,20 +1465,20 @@ check_loaders 0
 mkdir -p "$HOME/config-target"
 ln -s "$HOME/config-target" "$HOME/.config"
 check_loaders 0
-mkdir -p "$HOME/.config/mole"
+mkdir -p "$HOME/.config/void"
 printf '%s\n' "$HOME/Library/Caches/keep-me" > "$HOME/readable-list"
-ln -s "$HOME/readable-list" "$HOME/.config/mole/whitelist"
-ln -s "$HOME/readable-list" "$HOME/.config/mole/whitelist_optimize"
+ln -s "$HOME/readable-list" "$HOME/.config/void/whitelist"
+ln -s "$HOME/readable-list" "$HOME/.config/void/whitelist_optimize"
 check_loaders 0
 is_path_whitelisted "$HOME/Library/Caches/keep-me" || exit 1
 rm "$HOME/readable-list"
 check_loaders 1
-rm "$HOME/.config/mole/whitelist" "$HOME/.config/mole/whitelist_optimize"
-printf '%s\n' custom-task > "$HOME/.config/mole/whitelist_checks"
-ln -s "$HOME/missing-current" "$HOME/.config/mole/whitelist_optimize"
+rm "$HOME/.config/void/whitelist" "$HOME/.config/void/whitelist_optimize"
+printf '%s\n' custom-task > "$HOME/.config/void/whitelist_checks"
+ln -s "$HOME/missing-current" "$HOME/.config/void/whitelist_optimize"
 rc=0; load_whitelist optimize || rc=$?
 [[ "$rc" == 1 ]] || { echo legacy-bypassed-broken-current; exit 1; }
-rm "$HOME/.config/mole/whitelist_optimize"
+rm "$HOME/.config/void/whitelist_optimize"
 load_whitelist optimize || exit 1
 [[ "${CURRENT_WHITELIST_PATTERNS[0]}" == custom-task ]] || exit 1
 SH
@@ -1487,16 +1487,16 @@ SH
 
 @test "optimize legacy whitelist must be readable before migration and current list takes precedence" {
     [ "$(id -u)" -ne 0 ] || skip "root bypasses file permissions"
-    mkdir -p "$HOME/.config/mole"
-    local legacy="$HOME/.config/mole/whitelist_checks"
+    mkdir -p "$HOME/.config/void"
+    local legacy="$HOME/.config/void/whitelist_checks"
     printf '%s\n' custom-legacy-task > "$legacy"
     chmod 000 "$legacy"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SH'
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
 rc=0; load_whitelist optimize || rc=$?
 [[ "$rc" == 1 ]] || exit 1
-[[ ! -e "$HOME/.config/mole/whitelist_optimize" ]] || exit 1
-printf '%s\n' current-task > "$HOME/.config/mole/whitelist_optimize"
+[[ ! -e "$HOME/.config/void/whitelist_optimize" ]] || exit 1
+printf '%s\n' current-task > "$HOME/.config/void/whitelist_optimize"
 load_whitelist optimize || exit 1
 [[ "${CURRENT_WHITELIST_PATTERNS[0]}" == current-task ]] || exit 1
 SH
@@ -1507,12 +1507,12 @@ SH
 
 @test "whitelist loaders refuse higher ancestors and inaccessible symlink targets" {
     [ "$(id -u)" -ne 0 ] || skip "root bypasses directory permissions"
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     printf '%s\n' "$HOME/Library/Caches/keep-me" > "$WHITELIST_PATH"
     chmod 000 "$HOME/.config"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SH'
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
-rc=0; load_mole_whitelist "$HOME" || rc=$?
+rc=0; load_void_whitelist "$HOME" || rc=$?
 [[ "$rc" == 1 ]] || exit 1
 rc=0; load_whitelist optimize || rc=$?
 [[ "$rc" == 1 ]] || exit 1
@@ -1522,12 +1522,12 @@ SH
     [[ "$output" == *"chmod u+rx"*"$HOME/.config"* ]] || { echo "$output"; return 1; }
 
     mkdir -p "$HOME/unsearchable-parent/list-root"
-    mv "$HOME/.config/mole" "$HOME/unsearchable-parent/list-root/mole"
-    ln -s "$HOME/unsearchable-parent/list-root/mole" "$HOME/.config/mole"
+    mv "$HOME/.config/void" "$HOME/unsearchable-parent/list-root/void"
+    ln -s "$HOME/unsearchable-parent/list-root/void" "$HOME/.config/void"
     chmod 000 "$HOME/unsearchable-parent"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SH'
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
-rc=0; load_mole_whitelist "$HOME" || rc=$?
+rc=0; load_void_whitelist "$HOME" || rc=$?
 [[ "$rc" == 1 ]] || exit 1
 rc=0; load_whitelist optimize || rc=$?
 [[ "$rc" == 1 ]] || exit 1
@@ -1540,20 +1540,20 @@ SH
 @test "whitelist probe errors never authorize defaults or legacy fallback" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SH'
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
-mkdir -p "$HOME/.config/mole"
-printf '%s\n' legacy-task > "$HOME/.config/mole/whitelist_checks"
+mkdir -p "$HOME/.config/void"
+printf '%s\n' legacy-task > "$HOME/.config/void/whitelist_checks"
 # An OS inspection failure or unavailable runtime must not look like ENOENT.
 function /usr/bin/perl { return 5; }
 for loader in shared clean optimize; do
     rc=0
-    if [[ "$loader" == shared ]]; then load_mole_whitelist "$HOME" || rc=$?; else load_whitelist "$loader" || rc=$?; fi
+    if [[ "$loader" == shared ]]; then load_void_whitelist "$HOME" || rc=$?; else load_whitelist "$loader" || rc=$?; fi
     [[ "$rc" == 1 ]] || exit 1
-    [[ ! -e "$HOME/.config/mole/whitelist_optimize" ]] || exit 1
+    [[ ! -e "$HOME/.config/void/whitelist_optimize" ]] || exit 1
 done
 unset -f /usr/bin/perl
 # A directory at the list path is also not an absent list.
-mkdir "$HOME/.config/mole/whitelist" "$HOME/.config/mole/whitelist_optimize"
-rc=0; load_mole_whitelist "$HOME" || rc=$?
+mkdir "$HOME/.config/void/whitelist" "$HOME/.config/void/whitelist_optimize"
+rc=0; load_void_whitelist "$HOME" || rc=$?
 [[ "$rc" == 1 ]] || exit 1
 rc=0; load_whitelist optimize || rc=$?
 [[ "$rc" == 1 ]] || exit 1
@@ -1563,16 +1563,16 @@ SH
     [[ "$output" == *"invalid path or broken link"* ]] || { echo "$output"; return 1; }
 }
 
-@test "mo clean reads legacy Playwright and DeviceSupport rows the way the editor shows them (#2199)" {
-    mkdir -p "$HOME/.config/mole"
+@test "vo clean reads legacy Playwright and DeviceSupport rows the way the editor shows them (#2199)" {
+    mkdir -p "$HOME/.config/void"
     # shellcheck disable=SC2088
-    printf '%s\n' '# mole_whitelist_format=2' '~/Library/Caches/ms-playwright*' \
+    printf '%s\n' '# void_whitelist_format=2' '~/Library/Caches/ms-playwright*' \
         '~/Library/Developer/Xcode/iOS DeviceSupport/*/Symbols/System/Library/Caches/*' > "$WHITELIST_PATH"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 check() { if is_path_whitelisted "$1"; then echo "kept:$2"; else echo "cleanable:$2"; fi; }
 check "$HOME/Library/Caches/ms-playwright-mcp/mcp-abc/Default/Cache" mcp
 check "$HOME/Library/Caches/ms-playwright/chromium-1200" browsers
@@ -1588,7 +1588,7 @@ SH
 }
 
 @test "load_whitelist migrates legacy ms-playwright wildcard entry to directory path" {
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     # shellcheck disable=SC2088
     printf '%s\n' '~/Library/Caches/ms-playwright*' > "$WHITELIST_PATH"
 
@@ -1605,7 +1605,7 @@ SH
 }
 
 @test "save_whitelist_patterns succeeds when noclobber is inherited" {
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     printf '%s\n' "$HOME/Library/Caches/existing-rule" > "$WHITELIST_PATH"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" SHELLOPTS=noclobber /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
@@ -1617,7 +1617,7 @@ SH
 }
 
 @test "save_whitelist_patterns leaves existing list untouched when staging write fails" {
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     printf '%s\n' "$HOME/Library/Caches/existing-rule" > "$WHITELIST_PATH"
     chmod 444 "$WHITELIST_PATH"
     cp "$WHITELIST_PATH" "$WHITELIST_PATH.before"
@@ -1911,23 +1911,23 @@ get_path_size_kb() { echo 1024; }
 note_activity() { :; }
 safe_clean() { :; }
 DRY_RUN=true
-MOLE_XCODE_DEVICE_SUPPORT_KEEP=2
+VOID_XCODE_DEVICE_SUPPORT_KEEP=2
 
 # Control: without whitelist, stale 16.0 version is offered for removal
 WHITELIST_PATTERNS=()
 control_out=$(clean_xcode_device_support "$HOME/Library/Developer/Xcode/iOS DeviceSupport" "iOS DeviceSupport")
 [[ "$control_out" == *"would remove 1 old versions"* ]] || { echo "CONTROL:$control_out"; exit 1; }
 
-# Save the real inventory row and reload through load_mole_whitelist
-mole_go_cache_root() { return 1; }
-mole_github_cli_cache_root() { return 1; }
-mole_darwin_user_cache_root() { return 1; }
+# Save the real inventory row and reload through load_void_whitelist
+void_go_cache_root() { return 1; }
+void_github_cli_cache_root() { return 1; }
+void_darwin_user_cache_root() { return 1; }
 inventory=$(get_all_cache_items)
 row_pattern=$(awk -F'|' '$1 == "Xcode device support symbols" { print $2 }' <<< "$inventory")
 [[ -n "$row_pattern" ]] || exit 2
 row_pattern="${row_pattern/\$HOME/$HOME}"
-save_whitelist_patterns clean "$(mole_tilde_path "$row_pattern")"
-load_mole_whitelist "$HOME"
+save_whitelist_patterns clean "$(void_tilde_path "$row_pattern")"
+load_void_whitelist "$HOME"
 
 protected_out=$(clean_xcode_device_support "$HOME/Library/Developer/Xcode/iOS DeviceSupport" "iOS DeviceSupport")
 [[ "$protected_out" != *"would remove"* ]] || { echo "PROTECTED:$protected_out"; exit 3; }

@@ -5,7 +5,7 @@ load helpers/common
 setup() {
     PROJECT_ROOT="$(cd "${BATS_TEST_DIRNAME}/.." && pwd)"
     export PROJECT_ROOT
-    export MO_DEBUG=0
+    export VO_DEBUG=0
 }
 
 @test "run_with_timeout: command completes before timeout" {
@@ -208,12 +208,12 @@ setup() {
     [[ "$result" == "hello world" ]]
 }
 
-@test "run_with_timeout: debug logging when MO_DEBUG=1" {
+@test "run_with_timeout: debug logging when VO_DEBUG=1" {
     # On a terminal the notice is still printed; captured output is covered by
     # "run_with_timeout keeps its debug notice out of captured command output".
     output=$(script -q /dev/null /bin/bash -c "
         set -euo pipefail
-        export MO_DEBUG=1
+        export VO_DEBUG=1
         source '$PROJECT_ROOT/lib/core/timeout.sh'
         run_with_timeout 5 echo 'test'
     " < /dev/null)
@@ -221,11 +221,11 @@ setup() {
     [[ "$output" =~ \[TIMEOUT\]\ (Running\ with\ 5s\ timeout|Perl\ fallback,\ 5s|Shell\ fallback,\ 5s):\ echo\ test ]] || return 1
 }
 
-@test "run_with_timeout: no debug logging when MO_DEBUG=0" {
+@test "run_with_timeout: no debug logging when VO_DEBUG=0" {
     output=$(/bin/bash -c "
         set -euo pipefail
-        export MO_DEBUG=0
-        unset MO_TIMEOUT_INITIALIZED
+        export VO_DEBUG=0
+        unset VO_TIMEOUT_INITIALIZED
         source '$PROJECT_ROOT/lib/core/timeout.sh'
         run_with_timeout 5 echo 'test'
     " 2>/dev/null)
@@ -242,11 +242,11 @@ setup() {
     [[ "$result" == "loaded" ]]
 }
 
-@test "timeout.sh: sets MOLE_TIMEOUT_LOADED flag" {
+@test "timeout.sh: sets VOID_TIMEOUT_LOADED flag" {
     result=$(/bin/bash -c "
         set -euo pipefail
         source '$PROJECT_ROOT/lib/core/timeout.sh'
-        echo \"\$MOLE_TIMEOUT_LOADED\"
+        echo \"\$VOID_TIMEOUT_LOADED\"
     ")
     [[ "$result" == "1" ]]
 }
@@ -259,8 +259,8 @@ setup() {
     /bin/bash -c "
         set +e
         source '$PROJECT_ROOT/lib/core/timeout.sh'
-        MO_TIMEOUT_BIN=''
-        MO_TIMEOUT_PERL_BIN=\"\$(command -v perl)\"
+        VO_TIMEOUT_BIN=''
+        VO_TIMEOUT_PERL_BIN=\"\$(command -v perl)\"
         run_with_timeout 5 sh -c 'exit 7'
         exit \$?
     "
@@ -278,8 +278,8 @@ setup() {
     /bin/bash -c "
         set +e
         source '$PROJECT_ROOT/lib/core/timeout.sh'
-        MO_TIMEOUT_BIN=''
-        MO_TIMEOUT_PERL_BIN=\"\$(command -v perl)\"
+        VO_TIMEOUT_BIN=''
+        VO_TIMEOUT_PERL_BIN=\"\$(command -v perl)\"
         run_with_timeout 2 sleep 8
     " > /dev/null 2>&1
     set -e
@@ -442,8 +442,8 @@ _tty_bg_field() {
     result=$(/bin/bash -c "
         set -euo pipefail
         source '$PROJECT_ROOT/lib/core/timeout.sh'
-        MO_TIMEOUT_BIN=''
-        MO_TIMEOUT_PERL_BIN=''
+        VO_TIMEOUT_BIN=''
+        VO_TIMEOUT_PERL_BIN=''
         trap 'echo caller-trap' INT
         run_with_timeout 2 true
         trap -p INT
@@ -455,8 +455,8 @@ _tty_bg_field() {
     /bin/bash -c "
         set -euo pipefail
         source '$PROJECT_ROOT/lib/core/timeout.sh'
-        MO_TIMEOUT_BIN=''
-        MO_TIMEOUT_PERL_BIN=''
+        VO_TIMEOUT_BIN=''
+        VO_TIMEOUT_PERL_BIN=''
         run_with_timeout 287 true
         sleep 0.1
         leaked=''
@@ -484,7 +484,7 @@ _tty_bg_field() {
         local first_line=$((line > 2 ? line - 2 : 1))
         local context=""
         context=$(sed -n "${first_line},${line}p" "$file")
-        if ! grep -Eq 'run_with_timeout|_mole_bounded_sudo' <<< "$context"; then
+        if ! grep -Eq 'run_with_timeout|_void_bounded_sudo' <<< "$context"; then
             unbounded+="${file}:${line}:${text}"$'\n'
         fi
     done < <(grep -rn -- 'du -s' "$PROJECT_ROOT/lib" "$PROJECT_ROOT/bin" || true)
@@ -502,8 +502,8 @@ _tty_bg_field() {
         for rc in 0 1 2 123 124 125 127 128 130 143 ""; do
             a=no
             b=no
-            mole_rc_timeout "$rc" && a=yes
-            mole_rc_timeout_or_signal "$rc" && b=yes
+            void_rc_timeout "$rc" && a=yes
+            void_rc_timeout_or_signal "$rc" && b=yes
             printf "%s:%s:%s " "${rc:-empty}" "$a" "$b"
         done
     ' _ "${BATS_TEST_DIRNAME}/.."
@@ -512,7 +512,7 @@ _tty_bg_field() {
     [[ "$output" == "0:no:no 1:no:no 2:no:no 123:no:no 124:yes:yes 125:no:no 127:no:no 128:no:yes 130:no:yes 143:no:yes empty:no:no " ]]
 }
 
-@test "mole_rc_signal accepts only statuses that name a real signal" {
+@test "void_rc_signal accepts only statuses that name a real signal" {
     # An owner command may exit with an errno-derived status above 127 (npm's
     # 243, for one). That is an ordinary failure, and a timeout is not a signal.
     run /bin/bash --noprofile --norc -c '
@@ -520,7 +520,7 @@ _tty_bg_field() {
         source "$1/lib/core/timeout.sh"
         for rc in 0 1 124 127 128 129 130 143 159 160 192 243 255 ""; do
             a=no
-            mole_rc_signal "$rc" && a=yes
+            void_rc_signal "$rc" && a=yes
             printf "%s:%s " "${rc:-empty}" "$a"
         done
     ' _ "${BATS_TEST_DIRNAME}/.."
@@ -540,15 +540,15 @@ shift 3
 exec "$@"
 SCRIPT
     chmod +x "$HOME/fake-timeout/timeout"
-    run env HOME="$HOME" PROJECT_ROOT="${BATS_TEST_DIRNAME}/.." MO_DEBUG=1 FAKE_TIMEOUT="$HOME/fake-timeout/timeout" \
+    run env HOME="$HOME" PROJECT_ROOT="${BATS_TEST_DIRNAME}/.." VO_DEBUG=1 FAKE_TIMEOUT="$HOME/fake-timeout/timeout" \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 for backend in binary perl shell; do
     case "$backend" in
-        binary) MO_TIMEOUT_BIN="$FAKE_TIMEOUT" MO_TIMEOUT_PERL_BIN="" ;;
-        perl) MO_TIMEOUT_BIN="" MO_TIMEOUT_PERL_BIN="$(command -v perl)" ;;
-        shell) MO_TIMEOUT_BIN="" MO_TIMEOUT_PERL_BIN="" ;;
+        binary) VO_TIMEOUT_BIN="$FAKE_TIMEOUT" VO_TIMEOUT_PERL_BIN="" ;;
+        perl) VO_TIMEOUT_BIN="" VO_TIMEOUT_PERL_BIN="$(command -v perl)" ;;
+        shell) VO_TIMEOUT_BIN="" VO_TIMEOUT_PERL_BIN="" ;;
     esac
     : > "$DEBUG_LOG_FILE"
     out=$(run_with_timeout 5 /bin/sh -c 'echo OUT; echo ERR >&2' 2>&1)
@@ -574,7 +574,7 @@ EOF
     # inside the grace period, which used to skip the KILL.
     cat > "$HOME/interrupt.sh" <<'EOF'
 source "$PROJECT_ROOT/lib/core/common.sh"
-MO_TIMEOUT_BIN="" MO_TIMEOUT_PERL_BIN=""
+VO_TIMEOUT_BIN="" VO_TIMEOUT_PERL_BIN=""
 rc_file="$1"
 caller_trap="$2"
 shift 2
@@ -638,7 +638,7 @@ EOF
     run env PROJECT_ROOT="${BATS_TEST_DIRNAME}/.." MARKER="$HOME/started-before-trap" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-MO_TIMEOUT_BIN="" MO_TIMEOUT_PERL_BIN=""
+VO_TIMEOUT_BIN="" VO_TIMEOUT_PERL_BIN=""
 rm -f "$MARKER" # SAFE: test-owned scratch file
 trap() {
     if [[ "${1:-}" != "-p" && "${1:-}" != "-" && "${*: -1}" == "INT" && -z "${TRAP_SEEN:-}" ]]; then
@@ -668,7 +668,7 @@ EOF
     run env PROJECT_ROOT="${BATS_TEST_DIRNAME}/.." MARKER="$HOME/started-after-interrupt" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-MO_TIMEOUT_BIN="" MO_TIMEOUT_PERL_BIN=""
+VO_TIMEOUT_BIN="" VO_TIMEOUT_PERL_BIN=""
 rm -f "$MARKER" # SAFE: test-owned scratch file
 builtin trap 'echo CALLER_TRAP' INT
 # An ignored TERM is inherited across fork and exec, so a command that was
@@ -699,7 +699,7 @@ EOF
 @test "run_with_timeout shell fallback leaves the caller's errexit as it was" {
     run env PROJECT_ROOT="${BATS_TEST_DIRNAME}/.." /bin/bash --noprofile --norc << 'EOF'
 source "$PROJECT_ROOT/lib/core/common.sh"
-MO_TIMEOUT_BIN="" MO_TIMEOUT_PERL_BIN=""
+VO_TIMEOUT_BIN="" VO_TIMEOUT_PERL_BIN=""
 set +e
 rc=0
 run_with_timeout 5 /bin/sh -c 'exit 3' || rc=$?
@@ -733,9 +733,9 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 for backend in binary perl shell; do
     case "$backend" in
-        binary) MO_TIMEOUT_BIN="$FAKE_TIMEOUT" MO_TIMEOUT_PERL_BIN="" ;;
-        perl) MO_TIMEOUT_BIN="" MO_TIMEOUT_PERL_BIN="$(command -v perl)" ;;
-        shell) MO_TIMEOUT_BIN="" MO_TIMEOUT_PERL_BIN="" ;;
+        binary) VO_TIMEOUT_BIN="$FAKE_TIMEOUT" VO_TIMEOUT_PERL_BIN="" ;;
+        perl) VO_TIMEOUT_BIN="" VO_TIMEOUT_PERL_BIN="$(command -v perl)" ;;
+        shell) VO_TIMEOUT_BIN="" VO_TIMEOUT_PERL_BIN="" ;;
     esac
     out=$(run_with_timeout 5 /usr/bin/awk '{ print "GOT:" $0 }' <<< "hello")
     [[ "$out" == "GOT:hello" ]] || { printf 'HERESTRING:%s:%s\n' "$backend" "$out"; exit 1; }
@@ -760,10 +760,10 @@ _probe_timeout_backend() {
     # shellcheck disable=SC2016 # The child shell expands its own positional parameters.
     run /bin/bash -c '
         set -euo pipefail
-        unset MO_TIMEOUT_INITIALIZED MO_TIMEOUT_BIN MO_TIMEOUT_PERL_BIN
+        unset VO_TIMEOUT_INITIALIZED VO_TIMEOUT_BIN VO_TIMEOUT_PERL_BIN
         export PATH="$2:/usr/bin:/bin"
         source "$1/lib/core/timeout.sh"
-        printf "bin=%s\n" "$MO_TIMEOUT_BIN"
+        printf "bin=%s\n" "$VO_TIMEOUT_BIN"
         run_with_timeout 1 /bin/echo COMMAND_RAN
         rc=0
         run_with_timeout 1 /bin/sleep 5 || rc=$?
@@ -785,10 +785,10 @@ SHIM
     # shellcheck disable=SC2016 # The child shell expands its own positional parameters.
     run /bin/bash -c '
         set -euo pipefail
-        unset MO_TIMEOUT_INITIALIZED MO_TIMEOUT_BIN MO_TIMEOUT_PERL_BIN
+        unset VO_TIMEOUT_INITIALIZED VO_TIMEOUT_BIN VO_TIMEOUT_PERL_BIN
         export PATH="$2:/usr/bin:/bin"
         source "$1/lib/core/timeout.sh"
-        printf "perl=%s\n" "$MO_TIMEOUT_PERL_BIN"
+        printf "perl=%s\n" "$VO_TIMEOUT_PERL_BIN"
         run_with_interruptible_timeout 5 /bin/echo COMMAND_RAN
     ' bash "${BATS_TEST_DIRNAME}/.." "$fake_dir" < /dev/null
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }

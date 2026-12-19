@@ -3,21 +3,21 @@
 load helpers/common
 
 # Tests for remove_file_list batching in lib/uninstall/batch.sh.
-# Exercises the batched Trash path (single _mole_move_to_trash_batch call for
+# Exercises the batched Trash path (single _void_move_to_trash_batch call for
 # eligible files) and the fallback when the batch helper fails.
 
 setup_file() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
 }
 
 setup() {
     SANDBOX="$(mktemp -d "${BATS_TEST_DIRNAME}/tmp-uninstall-batch.XXXXXX")"
     export SANDBOX
-    export MOLE_DELETE_LOG="$SANDBOX/deletions.log"
-    export MOLE_TEST_TRASH_DIR="$SANDBOX/Trash"
-    export MOLE_TEST_NO_AUTH=1
-    export MOLE_DELETE_MODE=trash
-    unset MOLE_DRY_RUN
+    export VOID_DELETE_LOG="$SANDBOX/deletions.log"
+    export VOID_TEST_TRASH_DIR="$SANDBOX/Trash"
+    export VOID_TEST_NO_AUTH=1
+    export VOID_DELETE_MODE=trash
+    unset VOID_DRY_RUN
     HOME="$SANDBOX/home"
     mkdir -p "$HOME"
     export HOME
@@ -30,15 +30,15 @@ teardown() {
 prelude() {
     cat <<EOF
 set -euo pipefail
-export MOLE_DELETE_LOG="$MOLE_DELETE_LOG"
-export MOLE_TEST_TRASH_DIR="$MOLE_TEST_TRASH_DIR"
-export MOLE_TEST_NO_AUTH=1
-export MOLE_DELETE_MODE=trash
+export VOID_DELETE_LOG="$VOID_DELETE_LOG"
+export VOID_TEST_TRASH_DIR="$VOID_TEST_TRASH_DIR"
+export VOID_TEST_NO_AUTH=1
+export VOID_DELETE_MODE=trash
 export HOME="$HOME"
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 EOF
 }
 
@@ -58,7 +58,7 @@ EOF
     [[ -f "$HOME/.Local/bin/unrelated-cli" ]] || return 1
     [[ -f "$HOME/.Config/unrelated-config" ]] || return 1
     [[ -f "$HOME/.Cache/unrelated-cache" ]] || return 1
-    [[ ! -d "$MOLE_TEST_TRASH_DIR" ]]
+    [[ ! -d "$VOID_TEST_TRASH_DIR" ]]
 }
 
 @test "remove_file_list moves a Finder alias file in Applications to the Trash" {
@@ -68,14 +68,14 @@ EOF
 
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
-export MOLE_UNINSTALL_MODE=1
+export VOID_UNINSTALL_MODE=1
 remove_file_list "$alias_file" "false"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ ! -e "$alias_file" ]] || { echo "alias left in place: $output"; return 1; }
-    local trashed=("$MOLE_TEST_TRASH_DIR"/HelperAlias.app*)
-    [[ ${#trashed[@]} -eq 1 && -f "${trashed[0]}" ]] || { ls -la "$MOLE_TEST_TRASH_DIR" 2>&1; echo "$output"; return 1; }
+    local trashed=("$VOID_TEST_TRASH_DIR"/HelperAlias.app*)
+    [[ ${#trashed[@]} -eq 1 && -f "${trashed[0]}" ]] || { ls -la "$VOID_TEST_TRASH_DIR" 2>&1; echo "$output"; return 1; }
 }
 
 @test "remove_file_list refuses the Steam library root and its contents" {
@@ -87,14 +87,14 @@ EOF
 
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
-export MOLE_UNINSTALL_MODE=1
+export VOID_UNINSTALL_MODE=1
 remove_file_list "$list" "false"
 EOF
 
     [ "$status" -eq 0 ] || return 1
     [[ -f "$steam/steamapps/common/Game/game.bin" ]] || return 1
     [[ -f "$steam/userdata/42/save.vdf" ]] || return 1
-    [[ ! -d "$MOLE_TEST_TRASH_DIR" ]]
+    [[ ! -d "$VOID_TEST_TRASH_DIR" ]]
 }
 
 @test "uninstall keeps a LaunchAgent whose program changed after preview" {
@@ -115,7 +115,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 app="$HOME/Applications/Target.app"
 agents="$HOME/Library/LaunchAgents"
 plan=$(find_app_files com.example.Target Target "$app")
@@ -155,7 +155,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 app="$HOME/Applications/Target.app"
 agent="$HOME/Library/LaunchAgents/com.example.Target.helper.plist"
 mv "$app" "$HOME/moved-Target.app"
@@ -191,7 +191,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 app="$HOME/Applications/Target.app"
 agent="$HOME/Library/LaunchAgents/com.example.Target.helper.plist"
 plan=$(find_app_files com.example.Target Target "$app")
@@ -226,7 +226,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 app="$HOME/Applications/Target.app"
 agent="$HOME/Library/LaunchAgents/com.example.Target.helper.plist"
 mv "$app" "$HOME/moved-Target.app"
@@ -261,11 +261,11 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 app="$HOME/Applications/Target.app"
 agent="$HOME/Library/LaunchAgents/com.example.Target.helper.plist"
 mv "$app" "$HOME/moved-Target.app"
-_mole_trash_target_still_safe() {
+_void_trash_target_still_safe() {
     mkdir -p "$app/Contents/MacOS"
     touch "$app/Contents/MacOS/Target"
     return 0
@@ -296,11 +296,11 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 app="$HOME/Applications/Target.app"
 agent="$HOME/Library/LaunchAgents/com.example.Target.helper.plist"
 mv "$app" "$HOME/moved-Target.app"
-_mole_trash_target_still_safe() {
+_void_trash_target_still_safe() {
     cat > "$agent" <<'PLIST'
 <?xml version="1.0"?><plist version="1.0"><dict><key>Program</key><string>/bin/true</string></dict></plist>
 PLIST
@@ -332,11 +332,11 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 app="$HOME/Applications/Target.app"
 agent="$HOME/Library/LaunchAgents/com.example.Target.helper.plist"
 mv "$app" "$HOME/moved-Target.app"
-mole_file_sha256() {
+void_file_sha256() {
     local digest calls=0
     digest=$(shasum -a 256 -- "$1") || return $?
     [[ -f "$HOME/hash-calls" ]] && read -r calls < "$HOME/hash-calls"
@@ -354,7 +354,7 @@ count=$(remove_file_list "$agent" false com.example.Target "$app")
 [[ "$(cat "$HOME/hash-calls")" -eq 3 ]] || exit 1
 [[ "$count" == 0 && -f "$agent" && -f "$HOME/old-agent.plist" ]] || exit 1
 grep -Fq '<string>/bin/true</string>' "$agent" || exit 1
-[[ ! -d "$MOLE_TEST_TRASH_DIR" || -z "$(ls -A "$MOLE_TEST_TRASH_DIR")" ]] || exit 1
+[[ ! -d "$VOID_TEST_TRASH_DIR" || -z "$(ls -A "$VOID_TEST_TRASH_DIR")" ]] || exit 1
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -377,12 +377,12 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 app="$HOME/Applications/Target.app"
 agent="$HOME/Library/LaunchAgents/com.example.Target.helper.plist"
 mv "$app" "$HOME/moved-Target.app"
-MOLE_DELETE_MODE=permanent
-_MOLE_SAFE_REMOVE_FINAL_GUARD=create_replacement_app
+VOID_DELETE_MODE=permanent
+_VOID_SAFE_REMOVE_FINAL_GUARD=create_replacement_app
 create_replacement_app() {
     mkdir -p "$app/Contents/MacOS"
     touch "$app/Contents/MacOS/Target"
@@ -413,14 +413,14 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 app="$HOME/Applications/Target.app"
 agent="$HOME/Library/LaunchAgents/com.example.Target.helper.plist"
 mv "$app" "$HOME/moved-Target.app"
-MOLE_DELETE_MODE=permanent
-_mole_timeout_with_deadline() {
+VOID_DELETE_MODE=permanent
+_void_timeout_with_deadline() {
     local calls=0
-    if [[ "$1" == "$MOLE_TIMEOUT_DISK_VERIFY_SEC" ]]; then
+    if [[ "$1" == "$VOID_TIMEOUT_DISK_VERIFY_SEC" ]]; then
         [[ -f "$HOME/timeout-calls" ]] && read -r calls < "$HOME/timeout-calls"
         calls=$((calls + 1))
         printf '%s\n' "$calls" > "$HOME/timeout-calls"
@@ -467,16 +467,16 @@ EOF
 
     # Stub the batch helper to (1) record how many times it was called and
     # how many paths each call covered, (2) emulate the real test-harness
-    # behavior by mv'ing each path into MOLE_TEST_TRASH_DIR. This lets the
+    # behavior by mv'ing each path into VOID_TEST_TRASH_DIR. This lets the
     # test assert both "called once" and "every file landed in trash".
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
-_mole_move_to_trash_batch() {
-    mkdir -p "\$MOLE_TEST_TRASH_DIR"
+_void_move_to_trash_batch() {
+    mkdir -p "\$VOID_TEST_TRASH_DIR"
     printf 'call %d\n' "\$#" >> "$count_file"
     local p dest
     for p in "\$@"; do
-        dest="\$MOLE_TEST_TRASH_DIR/\$(basename "\$p").stub.\$RANDOM"
+        dest="\$VOID_TEST_TRASH_DIR/\$(basename "\$p").stub.\$RANDOM"
         mv "\$p" "\$dest" 2>/dev/null || return 1
     done
     return 0
@@ -489,7 +489,7 @@ EOF
 
     # All five files moved to the stub trash dir.
     local in_trash
-    in_trash=$(find "$MOLE_TEST_TRASH_DIR" -type f | wc -l | tr -d ' ')
+    in_trash=$(find "$VOID_TEST_TRASH_DIR" -type f | wc -l | tr -d ' ')
     [ "$in_trash" -eq 5 ]
     for f in "$f1" "$f2" "$f3" "$f4" "$f5"; do
         [[ ! -e "$f" ]] || return 1
@@ -503,14 +503,14 @@ EOF
 
     # Audit log records one ok line per moved path.
     local ok_lines
-    ok_lines=$(awk -F'\t' '$4 == "ok" && $2 == "trash"' "$MOLE_DELETE_LOG" | wc -l | tr -d ' ')
+    ok_lines=$(awk -F'\t' '$4 == "ok" && $2 == "trash"' "$VOID_DELETE_LOG" | wc -l | tr -d ' ')
 	[ "$ok_lines" -eq 5 ]
 }
 
 @test "Trash batches refresh live-owner evidence before each move" {
 	local first_cache="$HOME/Library/Caches/com.example.One"
 	local second_cache="$HOME/Library/Caches/com.example.Two"
-	mkdir -p "$first_cache" "$second_cache" "$HOME/.cache/mole"
+	mkdir -p "$first_cache" "$second_cache" "$HOME/.cache/void"
 	printf 'one\n' > "$first_cache/data"
 	printf 'two\n' > "$second_cache/data"
 	local ps_count="$SANDBOX/ps-count"
@@ -533,7 +533,7 @@ ps() {
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 remove_file_list "$(printf '%s\n%s\n' \
 	"$HOME/Library/Caches/com.example.One" \
 	"$HOME/Library/Caches/com.example.Two")" false
@@ -562,9 +562,9 @@ EOF
     # to a second sink. The files stay in place for manual review.
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
-_mole_move_to_trash_batch() { return 1; }
-mole_delete() {
-    printf 'mole_delete %s\n' "\$1" >> "$trace"
+_void_move_to_trash_batch() { return 1; }
+void_delete() {
+    printf 'void_delete %s\n' "\$1" >> "$trace"
     return 99
 }
 remove_file_list "$list" "false"
@@ -587,17 +587,17 @@ EOF
 
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
-eval "\$(declare -f _mole_snapshot_path_identity | sed '1s/_mole_snapshot_path_identity/_real_mole_snapshot_path_identity/')"
+eval "\$(declare -f _void_snapshot_path_identity | sed '1s/_void_snapshot_path_identity/_real_void_snapshot_path_identity/')"
 snapshot_calls=0
-_mole_snapshot_path_identity() {
+_void_snapshot_path_identity() {
     snapshot_calls=\$((snapshot_calls + 1))
     if [[ \$snapshot_calls -eq 2 ]]; then
         mv "$base" "$original_parent"
         ln -s "$outside_parent" "$base"
     fi
-    _real_mole_snapshot_path_identity "\$1"
+    _real_void_snapshot_path_identity "\$1"
 }
-mole_delete() { echo "UNEXPECTED_FALLBACK:\$1"; return 99; }
+void_delete() { echo "UNEXPECTED_FALLBACK:\$1"; return 99; }
 remove_file_list "$list" "false"
 [[ -f "$outside_parent/cache/OUTSIDE_SENTINEL" ]] || exit 1
 [[ -f "$original_parent/cache/OWNED_SENTINEL" ]]
@@ -609,21 +609,21 @@ EOF
     }
     [[ "$output" == *"0"* ]] || return 1
     [[ "$output" != *"UNEXPECTED_FALLBACK"* ]] || return 1
-    [[ ! -e "$MOLE_TEST_TRASH_DIR/cache" ]]
+    [[ ! -e "$VOID_TEST_TRASH_DIR/cache" ]]
 }
 
-@test "_mole_move_to_trash_batch returns 1 when trash CLI is missing under MOLE_TEST_NO_AUTH" {
+@test "_void_move_to_trash_batch returns 1 when trash CLI is missing under VOID_TEST_NO_AUTH" {
     local f1="$SANDBOX/p.plist"
     : > "$f1"
 
-    # Drop MOLE_TEST_TRASH_DIR so we exercise the real helper path; the
-    # MOLE_TEST_NO_AUTH guard must fail closed before any AppleScript runs.
+    # Drop VOID_TEST_TRASH_DIR so we exercise the real helper path; the
+    # VOID_TEST_NO_AUTH guard must fail closed before any AppleScript runs.
     run /bin/bash --noprofile --norc <<EOF
 set -euo pipefail
-export MOLE_TEST_NO_AUTH=1
-unset MOLE_TEST_TRASH_DIR
+export VOID_TEST_NO_AUTH=1
+unset VOID_TEST_TRASH_DIR
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_move_to_trash_batch "$f1"
+_void_move_to_trash_batch "$f1"
 EOF
 
     [ "$status" -ne 0 ]
@@ -645,11 +645,11 @@ EOF
 
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
-_mole_move_to_trash_batch() {
+_void_move_to_trash_batch() {
     printf '1\n' >> "$batch_count"
     return 0
 }
-mole_delete() {
+void_delete() {
     printf '%s\n' "\$1" >> "$fallback_count"
     rm -f "\$1"
     return 0
@@ -677,9 +677,9 @@ EOF
 
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
-_mole_path_requires_direct_trash() { return 0; }
+_void_path_requires_direct_trash() { return 0; }
 delete_calls=0
-mole_delete() {
+void_delete() {
     delete_calls=\$((delete_calls + 1))
     printf 'DELETE_CALL:%s\n' "\$1"
     return 130
@@ -714,12 +714,12 @@ EOF
 
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
-export MOLE_UNINSTALL_MODE=1
-_mole_move_to_trash_batch() {
+export VOID_UNINSTALL_MODE=1
+_void_move_to_trash_batch() {
     printf '%s\n' "\$@" >> "$batch_trace"
     return 0
 }
-mole_delete() {
+void_delete() {
     printf '%s|%s\n' "\$1" "\${2:-false}" >> "$direct_trace"
     return 0
 }
@@ -751,20 +751,20 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
-export MOLE_UNINSTALL_MODE=1
+void_test_isolate_uninstall_inventory
+export VOID_UNINSTALL_MODE=1
 protected="$HOME/Library/Logs/com.openai.codex"
 active="$HOME/Library/Caches/com.example.Active"
 ordinary="$HOME/ordinary"
 mkdir -p "$protected" "$active" "$ordinary"
-_mole_should_refuse_live_user_cache_path() { [[ "$1" == "$active" ]]; }
+_void_should_refuse_live_user_cache_path() { [[ "$1" == "$active" ]]; }
 collect() {
-    local _MOLE_UNINSTALL_REFUSALS_ACTIVE=1
-    local -a _MOLE_UNINSTALL_REFUSAL_PATHS=() _MOLE_UNINSTALL_REFUSAL_REASONS=()
+    local _VOID_UNINSTALL_REFUSALS_ACTIVE=1
+    local -a _VOID_UNINSTALL_REFUSAL_PATHS=() _VOID_UNINSTALL_REFUSAL_REASONS=()
     remove_file_list "$(printf '%s\n' "$protected" "$active" "$ordinary")" false
-    [[ ${#_MOLE_UNINSTALL_REFUSAL_PATHS[@]} -eq 2 ]] || exit 1
-    [[ "${_MOLE_UNINSTALL_REFUSAL_PATHS[0]}" == "$protected" && "${_MOLE_UNINSTALL_REFUSAL_REASONS[0]}" == protected ]] || exit 1
-    [[ "${_MOLE_UNINSTALL_REFUSAL_PATHS[1]}" == "$active" && "${_MOLE_UNINSTALL_REFUSAL_REASONS[1]}" == live-cache ]] || exit 1
+    [[ ${#_VOID_UNINSTALL_REFUSAL_PATHS[@]} -eq 2 ]] || exit 1
+    [[ "${_VOID_UNINSTALL_REFUSAL_PATHS[0]}" == "$protected" && "${_VOID_UNINSTALL_REFUSAL_REASONS[0]}" == protected ]] || exit 1
+    [[ "${_VOID_UNINSTALL_REFUSAL_PATHS[1]}" == "$active" && "${_VOID_UNINSTALL_REFUSAL_REASONS[1]}" == live-cache ]] || exit 1
 }
 collect
 [[ -d "$protected" && -d "$active" && ! -e "$ordinary" ]] || exit 1
@@ -778,22 +778,22 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
-export MOLE_UNINSTALL_MODE=1
+void_test_isolate_uninstall_inventory
+export VOID_UNINSTALL_MODE=1
 active="$HOME/Library/Caches/com.example.Active"
 mkdir -p "$active"
 probes=0
-_mole_should_refuse_live_user_cache_path() {
+_void_should_refuse_live_user_cache_path() {
     probes=$((probes + 1))
     [[ $probes -gt 1 ]]
 }
 collect() {
-    local _MOLE_UNINSTALL_REFUSALS_ACTIVE=1
-    local -a _MOLE_UNINSTALL_REFUSAL_PATHS=() _MOLE_UNINSTALL_REFUSAL_REASONS=()
+    local _VOID_UNINSTALL_REFUSALS_ACTIVE=1
+    local -a _VOID_UNINSTALL_REFUSAL_PATHS=() _VOID_UNINSTALL_REFUSAL_REASONS=()
     remove_file_list "$active" false
     [[ $probes -eq 2 ]] || exit 1
-    [[ ${#_MOLE_UNINSTALL_REFUSAL_PATHS[@]} -eq 1 ]] || exit 1
-    [[ "${_MOLE_UNINSTALL_REFUSAL_PATHS[0]}" == "$active" && "${_MOLE_UNINSTALL_REFUSAL_REASONS[0]}" == live-cache ]] || exit 1
+    [[ ${#_VOID_UNINSTALL_REFUSAL_PATHS[@]} -eq 1 ]] || exit 1
+    [[ "${_VOID_UNINSTALL_REFUSAL_PATHS[0]}" == "$active" && "${_VOID_UNINSTALL_REFUSAL_REASONS[0]}" == live-cache ]] || exit 1
 }
 collect
 [[ -d "$active" ]] || exit 1
@@ -802,28 +802,28 @@ SCRIPT
 }
 
 @test "uninstall records access denial from the actual direct Trash mover" {
-    mole_test_fake_command mv 'printf "mv: Permission denied\n" >&2; exit 1'
+    void_test_fake_command mv 'printf "mv: Permission denied\n" >&2; exit 1'
     run /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
-unset MOLE_TEST_TRASH_DIR MOLE_TEST_NO_AUTH
-export MOLE_UNINSTALL_MODE=1
+void_test_isolate_uninstall_inventory
+unset VOID_TEST_TRASH_DIR VOID_TEST_NO_AUTH
+export VOID_UNINSTALL_MODE=1
 victim="$HOME/Library/Group Containers/com.example.Privacy"
 mkdir -p "$victim"
-_mole_should_refuse_live_user_cache_path() { return 1; }
+_void_should_refuse_live_user_cache_path() { return 1; }
 osascript() { echo unexpected-Finder >> "$HOME/unexpected"; return 99; }
 safe_remove() { echo unexpected-delete >> "$HOME/unexpected"; return 99; }
 collect() {
-    local _MOLE_UNINSTALL_REFUSALS_ACTIVE=1
-    local -a _MOLE_UNINSTALL_REFUSAL_PATHS=() _MOLE_UNINSTALL_REFUSAL_REASONS=()
+    local _VOID_UNINSTALL_REFUSALS_ACTIVE=1
+    local -a _VOID_UNINSTALL_REFUSAL_PATHS=() _VOID_UNINSTALL_REFUSAL_REASONS=()
     remove_file_list "$victim" false
-    [[ ${#_MOLE_UNINSTALL_REFUSAL_PATHS[@]} -gt 0 ]] || exit 1
+    [[ ${#_VOID_UNINSTALL_REFUSAL_PATHS[@]} -gt 0 ]] || exit 1
     local i
-    for ((i = 0; i < ${#_MOLE_UNINSTALL_REFUSAL_PATHS[@]}; i++)); do
-        [[ "${_MOLE_UNINSTALL_REFUSAL_PATHS[$i]}" == "$victim" && "${_MOLE_UNINSTALL_REFUSAL_REASONS[$i]}" == access-denied ]] || exit 1
+    for ((i = 0; i < ${#_VOID_UNINSTALL_REFUSAL_PATHS[@]}; i++)); do
+        [[ "${_VOID_UNINSTALL_REFUSAL_PATHS[$i]}" == "$victim" && "${_VOID_UNINSTALL_REFUSAL_REASONS[$i]}" == access-denied ]] || exit 1
     done
 }
 collect
@@ -841,8 +841,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
-export MOLE_CURRENT_COMMAND=uninstall
+void_test_isolate_uninstall_inventory
+export VOID_CURRENT_COMMAND=uninstall
 first="$HOME/first"
 second="$HOME/second"
 mkdir -p "$first" "$second"
@@ -851,7 +851,7 @@ validate_path_for_deletion() {
     [[ "$1" == "$first" ]] && return "$PROBE_RC"
     return 0
 }
-_mole_move_to_trash_batch() { printf '%s\n' "$@" > "$HOME/moved-$PROBE_RC"; }
+_void_move_to_trash_batch() { printf '%s\n' "$@" > "$HOME/moved-$PROBE_RC"; }
 rc=0
 remove_file_list "$first"$'\n'"$second" false || rc=$?
 grep -Fxq "$first" "$HOME/probed-$PROBE_RC" || exit 1
@@ -883,7 +883,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 app="$HOME/Applications/Target.app"
 data="$HOME/Library/Application Support/Target"
 mv "$app" "$HOME/moved-Target.app"
@@ -913,7 +913,7 @@ get_path_size_kb() {
 }
 remove_file_list "$container" false com.example.Gizmo
 [[ -d "$container" ]] || exit 1
-grep -F ownership-unverified "$MOLE_DELETE_LOG"
+grep -F ownership-unverified "$VOID_DELETE_LOG"
 '
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
@@ -930,7 +930,7 @@ get_path_size_kb() {
 }
 remove_file_list "$manifest" false com.example.Gizmo "$HOME/Applications/Gizmo.app"
 [[ -f "$manifest" ]] || exit 1
-grep -F ownership-unverified "$MOLE_DELETE_LOG"
+grep -F ownership-unverified "$VOID_DELETE_LOG"
 '
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
@@ -940,14 +940,14 @@ grep -F ownership-unverified "$MOLE_DELETE_LOG"
 container="$HOME/Library/Containers/ABCDEFAB-1234-1234-1234-123456789ABC"
 mkdir -p "$container"
 printf "%s\n" '\''{"MCMMetadataIdentifier":"com.example.Gizmo"}'\'' > "$container/.com.apple.containermanagerd.metadata.plist"
-eval "$(declare -f _mole_trash_target_still_safe | sed '\''1s/_mole_trash_target_still_safe/_original_trash_safe/'\'')"
-_mole_trash_target_still_safe() {
+eval "$(declare -f _void_trash_target_still_safe | sed '\''1s/_void_trash_target_still_safe/_original_trash_safe/'\'')"
+_void_trash_target_still_safe() {
     _original_trash_safe "$@" || return $?
     printf "%s\n" '\''{"MCMMetadataIdentifier":"com.other.Gizmo"}'\'' > "$container/.com.apple.containermanagerd.metadata.plist"
 }
 remove_file_list "$container" false com.example.Gizmo
 [[ -d "$container" ]] || exit 1
-grep -F ownership-unverified "$MOLE_DELETE_LOG"
+grep -F ownership-unverified "$VOID_DELETE_LOG"
 '
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
@@ -955,7 +955,7 @@ grep -F ownership-unverified "$MOLE_DELETE_LOG"
 @test "UUID exact owner uses normal Trash and permanent sinks" {
     run bash -c "$(prelude)"'
 for mode in trash permanent; do
-    export MOLE_DELETE_MODE="$mode"
+    export VOID_DELETE_MODE="$mode"
     container="$HOME/Library/Containers/ABCDEFAB-1234-1234-1234-123456789ABC"
     mkdir -p "$container"
     printf "%s\n" '\''{"MCMMetadataIdentifier":"com.example.Gizmo"}'\'' > "$container/.com.apple.containermanagerd.metadata.plist"
@@ -1024,8 +1024,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
-export MOLE_UNINSTALL_MODE=1 MOLE_HAS_FDA=1
+void_test_isolate_uninstall_inventory
+export VOID_UNINSTALL_MODE=1 VOID_HAS_FDA=1
 flagged="$HOME/Library/Containers/developer.apple.wwdc-Release"
 grouped="$HOME/Library/Group Containers/group.example.denied"
 plain="$HOME/Library/Containers/com.example.plain"
@@ -1038,12 +1038,12 @@ _uninstall_tree_holds_system_protected_entry() {
 logged="$HOME/logged"
 log_operation() { printf '%s|%s|%s\n' "$2" "$3" "$4" >> "$logged"; }
 collect() {
-    local _MOLE_UNINSTALL_REFUSALS_ACTIVE=1
-    local -a _MOLE_UNINSTALL_REFUSAL_PATHS=() _MOLE_UNINSTALL_REFUSAL_REASONS=()
+    local _VOID_UNINSTALL_REFUSALS_ACTIVE=1
+    local -a _VOID_UNINSTALL_REFUSAL_PATHS=() _VOID_UNINSTALL_REFUSAL_REASONS=()
     local removed
     removed=$(remove_file_list "$(printf '%s\n' "$flagged" "$grouped" "$plain" "$outside")" false | tail -1)
     [[ "$removed" == 2 ]] || { echo "removed=$removed"; exit 1; }
-    _MOLE_UNINSTALL_REFUSAL_PATHS=()
+    _VOID_UNINSTALL_REFUSAL_PATHS=()
 }
 collect
 [[ -d "$flagged" && -d "$grouped" ]] || exit 2
@@ -1060,18 +1060,18 @@ set -uo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
-export MOLE_UNINSTALL_MODE=1 MOLE_HAS_FDA=1
+void_test_isolate_uninstall_inventory
+export VOID_UNINSTALL_MODE=1 VOID_HAS_FDA=1
 kept="$HOME/Library/Containers/com.example.kept"
 later="$HOME/Library/Containers/com.example.later"
 mkdir -p "$kept" "$later"
-_MOLE_UNINSTALL_REFUSALS_ACTIVE=1
-_MOLE_UNINSTALL_REFUSAL_PATHS=()
-_MOLE_UNINSTALL_REFUSAL_REASONS=()
+_VOID_UNINSTALL_REFUSALS_ACTIVE=1
+_VOID_UNINSTALL_REFUSAL_PATHS=()
+_VOID_UNINSTALL_REFUSAL_REASONS=()
 _uninstall_tree_holds_system_protected_entry() { return 0; }
 remove_file_list "$kept" false > /dev/null || exit 1
-[[ "${_MOLE_UNINSTALL_REFUSAL_PATHS[0]}" == "$kept" ]] || exit 2
-[[ "${_MOLE_UNINSTALL_REFUSAL_REASONS[0]}" == access-denied ]] || exit 3
+[[ "${_VOID_UNINSTALL_REFUSAL_PATHS[0]}" == "$kept" ]] || exit 2
+[[ "${_VOID_UNINSTALL_REFUSAL_REASONS[0]}" == access-denied ]] || exit 3
 _uninstall_tree_holds_system_protected_entry() { return 143; }
 rc=0
 remove_file_list "$later" false > /dev/null || rc=$?
@@ -1087,8 +1087,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
-export MOLE_UNINSTALL_MODE=1 MOLE_HAS_FDA=1
+void_test_isolate_uninstall_inventory
+export VOID_UNINSTALL_MODE=1 VOID_HAS_FDA=1
 app="$HOME/Applications/Kept.app"
 kept="$HOME/Library/Containers/com.example.kept"
 mkdir -p "$app" "$kept/Data"
@@ -1097,7 +1097,7 @@ kept_kb=$(du -skP "$kept" | awk '{print $1}')
 stop_launch_services() { :; }
 unregister_app_bundle() { :; }
 _uninstall_tree_holds_system_protected_entry() { return 0; }
-mole_delete() { rmdir "$1"; }
+void_delete() { rmdir "$1"; }
 encoded=$(printf '%s\n' "$kept" | base64 | tr -d '\n')
 app_details=("Kept|$app|com.example.kept|500|$encoded||false|false|false|||||guard_login|$(_batch_selected_app_identity "$app")|unknown||missing")
 success_count=0
@@ -1129,11 +1129,11 @@ source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 container="$HOME/Library/Containers/com.example.plain"
 _uninstall_tree_holds_system_protected_entry() { printf 'walked\n' > "$HOME/walked"; return 0; }
 is_uninstall_dry_run() { return 1; }
-MOLE_HAS_FDA=0
+VOID_HAS_FDA=0
 if _uninstall_container_holds_system_protected_entry "$container"; then exit 1; fi
-MOLE_HAS_FDA=unknown
+VOID_HAS_FDA=unknown
 if _uninstall_container_holds_system_protected_entry "$container"; then exit 2; fi
-MOLE_HAS_FDA=1
+VOID_HAS_FDA=1
 is_uninstall_dry_run() { return 0; }
 if _uninstall_container_holds_system_protected_entry "$container"; then exit 3; fi
 is_uninstall_dry_run() { return 1; }

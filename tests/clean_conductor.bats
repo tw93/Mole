@@ -3,7 +3,7 @@
 load helpers/common
 
 setup() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
     SANDBOX=$(mktemp -d "${BATS_TEST_DIRNAME}/tmp-conductor.XXXXXX")
     export SANDBOX
     export HOME="$SANDBOX/home"
@@ -16,7 +16,7 @@ teardown() {
 }
 
 @test "Conductor workspace and archived context usage is queued and report-only (#1800)" {
-    run env MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'SCRIPT'
+    run env VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -46,7 +46,7 @@ SCRIPT
 @test "Conductor usage ignores linked roots and incomplete measurements (#1800)" {
     mv "$HOME/Conductor/workspaces" "$HOME/real-workspaces"
     ln -s "$HOME/real-workspaces" "$HOME/Conductor/workspaces"
-    run env MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'SCRIPT'
+    run env VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -77,7 +77,7 @@ SCRIPT
             "$fixture/Library/Application Support/com.conductor.app/bin" \
             "$fixture/Conductor/workspaces/repo/workspace" \
             "$fixture/Conductor/archived-contexts/repo/workspace" \
-            "$fixture/.conductor/projects/workspace" "$fixture/.config/mole"
+            "$fixture/.conductor/projects/workspace" "$fixture/.config/void"
         printf 'cache\n' > "$fixture/Library/Caches/com.conductor.app/data"
         printf 'diagnostic\n' > "$fixture/Library/Logs/com.conductor.app/app.log"
         local state
@@ -97,10 +97,10 @@ SCRIPT
         done
         if [[ "$mode" == whitelist ]]; then
             printf '%s\n' "$fixture/Library/Caches/com.conductor.app" \
-                "$fixture/Library/Logs/com.conductor.app" > "$fixture/.config/mole/whitelist"
+                "$fixture/Library/Logs/com.conductor.app" > "$fixture/.config/void/whitelist"
         fi
         run env -u DENO_DIR HOME="$fixture" CONDUCTOR_MODE="$mode" \
-            MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'SCRIPT'
+            VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 # Deterministic idle owner; retain the production cache policy and sink.

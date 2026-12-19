@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mole - Optimize command.
+# Void - Optimize command.
 # Runs system maintenance tasks.
 # Supports dry-run where applicable.
 
@@ -8,7 +8,7 @@ set -euo pipefail
 # User state and installed tools must never run with inherited root privileges.
 # Individual maintenance operations request administrator access themselves.
 if [[ "$EUID" -eq 0 ]]; then
-    printf '%s\n' 'Run Mole without sudo; it requests administrator access when needed.' >&2
+    printf '%s\n' 'Run Void without sudo; it requests administrator access when needed.' >&2
     exit 1
 fi
 
@@ -62,12 +62,12 @@ show_optimization_summary() {
     local summary_title
     local -a summary_details=()
     local applied unchanged skipped unavailable attention failed
-    applied=$(optimize_outcome_count "$MOLE_OPTIMIZE_OUTCOME_APPLIED")
-    unchanged=$(optimize_outcome_count "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED")
-    skipped=$(optimize_outcome_count "$MOLE_OPTIMIZE_OUTCOME_SKIPPED")
-    unavailable=$(optimize_outcome_count "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE")
-    attention=$(optimize_outcome_count "$MOLE_OPTIMIZE_OUTCOME_ATTENTION")
-    failed=$(optimize_outcome_count "$MOLE_OPTIMIZE_OUTCOME_FAILED")
+    applied=$(optimize_outcome_count "$VOID_OPTIMIZE_OUTCOME_APPLIED")
+    unchanged=$(optimize_outcome_count "$VOID_OPTIMIZE_OUTCOME_UNCHANGED")
+    skipped=$(optimize_outcome_count "$VOID_OPTIMIZE_OUTCOME_SKIPPED")
+    unavailable=$(optimize_outcome_count "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE")
+    attention=$(optimize_outcome_count "$VOID_OPTIMIZE_OUTCOME_ATTENTION")
+    failed=$(optimize_outcome_count "$VOID_OPTIMIZE_OUTCOME_FAILED")
 
     local -a outcome_parts=()
     [[ $unchanged -gt 0 ]] && outcome_parts+=("$unchanged unchanged")
@@ -85,7 +85,7 @@ show_optimization_summary() {
         done
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         summary_title="Dry Run Complete, No Changes Made"
         summary_details+=("Would apply ${YELLOW}${applied}${NC} optimizations")
         [[ -n "$outcome_line" ]] && summary_details+=("$outcome_line")
@@ -174,8 +174,8 @@ cleanup_all() {
     local applied=0
     local failed=0
     if declare -F optimize_outcome_count > /dev/null; then
-        applied=$(optimize_outcome_count "$MOLE_OPTIMIZE_OUTCOME_APPLIED")
-        failed=$(optimize_outcome_count "$MOLE_OPTIMIZE_OUTCOME_FAILED")
+        applied=$(optimize_outcome_count "$VOID_OPTIMIZE_OUTCOME_APPLIED")
+        failed=$(optimize_outcome_count "$VOID_OPTIMIZE_OUTCOME_FAILED")
         local failed_action
         while IFS= read -r failed_action; do
             [[ -n "$failed_action" ]] || continue
@@ -183,12 +183,12 @@ cleanup_all() {
         done < <(optimize_failed_actions)
         # Applied tasks changed system state (SQLite, defaults, Spotlight,
         # DNS); a preview applied nothing, so it records none.
-        if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+        if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
             local applied_action
             while IFS= read -r applied_action; do
                 [[ -n "$applied_action" ]] || continue
                 log_operation "optimize" "REBUILT" "$applied_action" "task outcome"
-            done < <(optimize_actions_with_outcome "$MOLE_OPTIMIZE_OUTCOME_APPLIED")
+            done < <(optimize_actions_with_outcome "$VOID_OPTIMIZE_OUTCOME_APPLIED")
         fi
     fi
     if [[ "$exit_status" -ne 0 && "$failed" -eq 0 ]]; then
@@ -207,7 +207,7 @@ handle_interrupt() {
 
 main() {
     # Set current command for operation logging
-    export MOLE_CURRENT_COMMAND="optimize"
+    export VOID_CURRENT_COMMAND="optimize"
 
     local health_json
     for arg in "$@"; do
@@ -217,10 +217,10 @@ main() {
                 exit 0
                 ;;
             "--debug")
-                export MO_DEBUG=1
+                export VO_DEBUG=1
                 ;;
             "--dry-run" | "-n")
-                export MOLE_DRY_RUN=1
+                export VOID_DRY_RUN=1
                 ;;
             "--whitelist")
                 manage_whitelist "optimize"
@@ -228,7 +228,7 @@ main() {
                 ;;
             *)
                 echo "Unknown optimize option: $arg" >&2
-                echo "Use 'mo optimize --help' for supported options." >&2
+                echo "Use 'vo optimize --help' for supported options." >&2
                 exit 1
                 ;;
         esac
@@ -245,7 +245,7 @@ main() {
     print_header
 
     # Dry-run indicator.
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         echo -e "${YELLOW}${ICON_DRY_RUN} DRY RUN MODE${NC}, No files will be modified\n"
     fi
 
@@ -305,11 +305,11 @@ main() {
     # access was denied. Without this, every sudo task re-prompts for the
     # password and half-runs after a refusal. Default true in dry-run so the
     # task list still expands fully for inspection.
-    export MOLE_OPTIMIZE_SUDO_AVAILABLE="false"
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
-        MOLE_OPTIMIZE_SUDO_AVAILABLE="true"
+    export VOID_OPTIMIZE_SUDO_AVAILABLE="false"
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
+        VOID_OPTIMIZE_SUDO_AVAILABLE="true"
     elif ensure_sudo_session "System optimization requires admin access"; then
-        MOLE_OPTIMIZE_SUDO_AVAILABLE="true"
+        VOID_OPTIMIZE_SUDO_AVAILABLE="true"
     else
         opt_msg "Skipping sudo-required optimizations: admin access not granted"
     fi
@@ -317,14 +317,14 @@ main() {
     export FIRST_ACTION=true
     optimize_outcomes_reset
     local index action health_name
-    for ((index = 0; index < ${#MOLE_OPTIMIZE_ACTIONS[@]}; index++)); do
-        action=${MOLE_OPTIMIZE_ACTIONS[$index]}
-        health_name=${MOLE_OPTIMIZE_HEALTH_NAMES[$index]}
+    for ((index = 0; index < ${#VOID_OPTIMIZE_ACTIONS[@]}; index++)); do
+        action=${VOID_OPTIMIZE_ACTIONS[$index]}
+        health_name=${VOID_OPTIMIZE_HEALTH_NAMES[$index]}
         announce_action "$health_name"
         execute_optimization "$action"
     done
 
-    if [[ "$(optimize_outcome_total)" -ne ${#MOLE_OPTIMIZE_ACTIONS[@]} ]]; then
+    if [[ "$(optimize_outcome_total)" -ne ${#VOID_OPTIMIZE_ACTIONS[@]} ]]; then
         log_error "Optimize task outcomes are incomplete"
         return 1
     fi

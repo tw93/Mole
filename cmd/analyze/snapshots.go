@@ -58,8 +58,8 @@ var (
 // Backup, Carbon Copy Cloner) leave on the data volume, which pin deleted
 // files the same way (#1916). The localized heading holds spaces or a colon,
 // so only bare reverse-DNS names count, and Apple's other com.apple.* names
-// (software update prep) stay out, the same name rule mole_local_snapshot_rows
-// in lib/clean/snapshots.sh uses; unlike `mo clean`, the count here does not
+// (software update prep) stay out, the same name rule void_local_snapshot_rows
+// in lib/clean/snapshots.sh uses; unlike `vo clean`, the count here does not
 // depend on Time Machine being configured or idle. Sizes are intentionally not inferred because tmutil
 // does not expose retained bytes.
 func parseLocalSnapshotCount(data []byte) int {

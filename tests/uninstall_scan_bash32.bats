@@ -20,7 +20,7 @@ load helpers/common
 # "app_data_tuples[@]: unbound variable".
 
 setup_file() {
-	mole_test_setup_project_root
+	void_test_setup_project_root
 }
 
 setup() {
@@ -149,12 +149,12 @@ uninstall_print_app_search_dirs() { printf '%s\n' "$HOME/Applications"; }
 pkg_receipt_nonstandard_app_paths() { return 0; }
 start_uninstall_metadata_refresh() { :; }
 get_optimal_parallel_jobs() { printf '2\n'; }
-mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR"
+mkdir -p "$VOID_UNINSTALL_META_CACHE_DIR"
 for name in 0-Slow 1-Fast 2-Next 3-Protected; do
     app="$HOME/Applications/$name.app"
     mkdir -p "$app/Contents"
     printf '%s|%s|4|1000000000|1000000000|com.example.old|%s|%s\n' \
-        "$app" "$(get_file_mtime "$app")" "$name" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" >> "$MOLE_UNINSTALL_META_CACHE_FILE"
+        "$app" "$(get_file_mtime "$app")" "$name" "$VOID_UNINSTALL_LANGUAGE_SIGNATURE" >> "$VOID_UNINSTALL_META_CACHE_FILE"
 done
 uninstall_print_app_paths_with_mtime() {
     for name in 0-Slow 1-Fast 2-Next 3-Protected; do
@@ -199,14 +199,14 @@ pkg_receipt_nonstandard_app_paths() { return 0; }
 start_uninstall_metadata_refresh() { cp "$1" "$HOME/refresh-captured"; }
 get_optimal_parallel_jobs() { printf '1\n'; }
 uninstall_resolve_eligible_bundle_id() { printf 'com.example.current\n'; }
-mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR"
+mkdir -p "$VOID_UNINSTALL_META_CACHE_DIR"
 app="$HOME/Applications/Clock.app"
 mkdir -p "$app/Contents"
 uninstall_print_app_paths_with_mtime() { printf '%s\t%s\n' "$(get_file_mtime "$app")" "$app"; }
 now=$(date +%s)
 for stamp in $((now - 3600)) $((now + 86400)); do
     printf '%s|%s|4|1000000000|%s|com.example.current|Clock|%s\n' \
-        "$app" "$(get_file_mtime "$app")" "$stamp" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" > "$MOLE_UNINSTALL_META_CACHE_FILE"
+        "$app" "$(get_file_mtime "$app")" "$stamp" "$VOID_UNINSTALL_LANGUAGE_SIGNATURE" > "$VOID_UNINSTALL_META_CACHE_FILE"
     rm -f "$HOME/refresh-captured"
     scan_applications > /dev/null
     if [[ $stamp -gt $now ]]; then
@@ -231,15 +231,15 @@ uninstall_print_app_search_dirs() { printf '%s\n' "$HOME/Applications"; }
 pkg_receipt_nonstandard_app_paths() { return 0; }
 start_uninstall_metadata_refresh() { :; }
 get_optimal_parallel_jobs() { printf '2\n'; }
-mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR"
+mkdir -p "$VOID_UNINSTALL_META_CACHE_DIR"
 for name in First Second Next; do
     app="$HOME/Applications/$name.app"
     mkdir -p "$app/Contents"
     printf '%s|%s|4|1000000000|1000000000|com.example.App|%s|%s\n' \
-        "$app" "$(get_file_mtime "$app")" "$name" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" >> "$MOLE_UNINSTALL_META_CACHE_FILE"
+        "$app" "$(get_file_mtime "$app")" "$name" "$VOID_UNINSTALL_LANGUAGE_SIGNATURE" >> "$VOID_UNINSTALL_META_CACHE_FILE"
 done
 uninstall_resolve_eligible_bundle_id() { sleep 0.2; printf 'com.example.App\n'; }
-mole_wait_for_any_worker() {
+void_wait_for_any_worker() {
     shift
     printf '%s\n' "$@" > "$HOME/warm-pids"
     [[ -d "$metadata_worker_output_dir" ]] || return 1
@@ -273,11 +273,11 @@ source "$PROJECT_ROOT/bin/uninstall.sh"
 uninstall_print_app_search_dirs() { printf '%s\n' "$HOME/Applications"; }
 pkg_receipt_nonstandard_app_paths() { return 0; }
 start_uninstall_metadata_refresh() { :; }
-mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR"
+mkdir -p "$VOID_UNINSTALL_META_CACHE_DIR"
 for relative in Allowed.app Protected.app Vendor/Nested.app Changed.app; do
     app="$HOME/Applications/$relative"
     printf '%s|%s|4|1000000000|1000000000|org.example.Cached|%s|%s\n' \
-        "$app" "$(get_file_mtime "$app")" "${relative##*/}" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" >> "$MOLE_UNINSTALL_META_CACHE_FILE"
+        "$app" "$(get_file_mtime "$app")" "${relative##*/}" "$VOID_UNINSTALL_LANGUAGE_SIGNATURE" >> "$VOID_UNINSTALL_META_CACHE_FILE"
 done
 result=$(scan_applications)
 rows=$(cat "$result")
@@ -306,7 +306,7 @@ uncached_rows_file="$HOME/uncached"
 app_data_tuples=() metadata_worker_outputs=() metadata_worker_pids=()
 printf 'original\n' > "$HOME/victim"
 ln -s "$HOME/victim" "${scan_raw_file}.warm.0"
-printf '%s|123|4|0|0|org.example.App|App|%s\n' "$HOME/App.app" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" > "$cache_source"
+printf '%s|123|4|0|0|org.example.App|App|%s\n' "$HOME/App.app" "$VOID_UNINSTALL_LANGUAGE_SIGNATURE" > "$cache_source"
 printf '%s|App|123\n' "$HOME/App.app" > "$discovered_file"
 : > "$scan_raw_file"
 : > "$cached_rows_file"
@@ -374,16 +374,16 @@ export TMPDIR="$HOME/refresh-tmp/"
 mkdir -p "$TMPDIR"
 source "$PROJECT_ROOT/bin/uninstall.sh"
 trap - EXIT INT TERM
-mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR" "$HOME/First.app" "$HOME/Second.app" "$HOME/Next.app"
-printf 'original-cache\n' > "$MOLE_UNINSTALL_META_CACHE_FILE"
+mkdir -p "$VOID_UNINSTALL_META_CACHE_DIR" "$HOME/First.app" "$HOME/Second.app" "$HOME/Next.app"
+printf 'original-cache\n' > "$VOID_UNINSTALL_META_CACHE_FILE"
 for name in First Second Next; do
-    printf '%s|1|org.example.App|%s|%s\n' "$HOME/$name.app" "$name" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" >> "$HOME/refresh"
+    printf '%s|1|org.example.App|%s|%s\n' "$HOME/$name.app" "$name" "$VOID_UNINSTALL_LANGUAGE_SIGNATURE" >> "$HOME/refresh"
 done
 get_optimal_parallel_jobs() { printf '2\n'; }
 run_with_timeout() { printf '(null)\n'; }
 get_path_size_kb() { printf '%s\n' "$1" >> "$HOME/sized"; printf '4\n'; }
 disown() { :; }
-mole_wait_for_any_worker() {
+void_wait_for_any_worker() {
     for _ in {1..100}; do
         [[ -s "${updates_file}.1" && -s "${updates_file}.2" ]] && break
         sleep 0.01
@@ -399,7 +399,7 @@ wait "$!" || rc=$?
 [[ $rc == 130 && -s "$HOME/updates-path" ]] || { printf 'refresh did not reach injected interruption, status %s\n' "$rc"; exit 1; }
 updates=$(cat "$HOME/updates-path")
 [[ ! -e "$updates" && ! -e "$updates.1" && ! -e "$updates.2" && ! -e "$HOME/refresh" ]] || { printf 'interrupted refresh scratch remains\n'; exit 1; }
-[[ $(cat "$MOLE_UNINSTALL_META_CACHE_FILE") == original-cache ]] || exit 1
+[[ $(cat "$VOID_UNINSTALL_META_CACHE_FILE") == original-cache ]] || exit 1
 [[ $(wc -l < "$HOME/sized" | tr -d ' ') == 2 ]] || exit 1
 while IFS= read -r pid; do
     ! kill -0 "$pid" 2>/dev/null || exit 1
@@ -417,16 +417,16 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
 trap - EXIT INT TERM
-export MO_DEBUG=1
-mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR" "$HOME/First.app"
-printf 'original-cache\n' > "$MOLE_UNINSTALL_META_CACHE_FILE"
-chmod 444 "$MOLE_UNINSTALL_META_CACHE_FILE"
-printf '%s|1|org.example.App|First|%s\n' "$HOME/First.app" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" > "$HOME/refresh"
+export VO_DEBUG=1
+mkdir -p "$VOID_UNINSTALL_META_CACHE_DIR" "$HOME/First.app"
+printf 'original-cache\n' > "$VOID_UNINSTALL_META_CACHE_FILE"
+chmod 444 "$VOID_UNINSTALL_META_CACHE_FILE"
+printf '%s|1|org.example.App|First|%s\n' "$HOME/First.app" "$VOID_UNINSTALL_LANGUAGE_SIGNATURE" > "$HOME/refresh"
 disown() { :; }
 start_uninstall_metadata_refresh "$HOME/refresh" || exit 1
 wait "$!" || true
-grep -q 'metadata-refresh\] Cache file not writable' "$HOME/Library/Logs/mole/mole_debug_session.log" || { printf 'refresh debug line missing from session log\n'; exit 1; }
-[[ ! -e "$HOME/.config/mole/mole_debug_session.log" ]] || { printf 'refresh debug line went to the config dir\n'; exit 1; }
+grep -q 'metadata-refresh\] Cache file not writable' "$HOME/Library/Logs/void/void_debug_session.log" || { printf 'refresh debug line missing from session log\n'; exit 1; }
+[[ ! -e "$HOME/.config/void/void_debug_session.log" ]] || { printf 'refresh debug line went to the config dir\n'; exit 1; }
 printf 'refresh-debug-in-session-log\n'
 EOF
     run /bin/bash "$HOME/refresh-debug.sh"
@@ -481,7 +481,7 @@ EOF
 	# the whole bats run.
 	(
 		env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-			MOLE_TEST_NO_AUTH=1 \
+			VOID_TEST_NO_AUTH=1 \
 			APPS_ROOT="$apps_root" APP_MTIME="$app_mtime" SRC_PATH="$src" \
 			/bin/bash --noprofile --norc <<'EOF' > "$HOME/scan.out" 2> "$HOME/scan.err"
 set -euo pipefail
@@ -491,10 +491,10 @@ source "$SRC_PATH"
 
 # Seed the production cache schema after sourcing so the language signature
 # exactly matches the preference snapshot used by this scan.
-mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR"
+mkdir -p "$VOID_UNINSTALL_META_CACHE_DIR"
 printf '%s|%s|4|0|0|com.test.TestApp|TestApp|%s\n' \
-	"$APPS_ROOT/TestApp.app" "$APP_MTIME" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" \
-	> "$MOLE_UNINSTALL_META_CACHE_FILE"
+	"$APPS_ROOT/TestApp.app" "$APP_MTIME" "$VOID_UNINSTALL_LANGUAGE_SIGNATURE" \
+	> "$VOID_UNINSTALL_META_CACHE_FILE"
 
 # Skip the real pkgutil receipt scan: it walks every package on the host and
 # can take longer than this test's watchdog on machines with large receipt
@@ -573,7 +573,7 @@ EOF
 	chmod +x "$bin_dir/defaults"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$bin_dir:$PATH" \
-		MOLE_TEST_NO_AUTH=1 MO_DEBUG=1 APPS_ROOT="$apps_root" APP_PATH="$app_path" \
+		VOID_TEST_NO_AUTH=1 VO_DEBUG=1 APPS_ROOT="$apps_root" APP_PATH="$app_path" \
 		APP_MTIME="$app_mtime" SRC_PATH="$src" \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -585,9 +585,9 @@ uninstall_quick_app_size_kb() { printf '0\n'; }
 uninstall_inline_du_size_kb() { printf '0\n'; }
 start_uninstall_metadata_refresh() { :; }
 
-mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR"
+mkdir -p "$VOID_UNINSTALL_META_CACHE_DIR"
 printf '%s|%s|4096|1700000000|1700000001|com.example.VideoFusion|剪映专业版|old-language-signature\n' \
-	"$APP_PATH" "$APP_MTIME" > "$MOLE_UNINSTALL_META_CACHE_FILE"
+	"$APP_PATH" "$APP_MTIME" > "$VOID_UNINSTALL_META_CACHE_FILE"
 
 apps_file=$(scan_applications)
 result=$(cat "$apps_file")
@@ -598,7 +598,7 @@ result=$(cat "$apps_file")
 [[ "$result" != *"剪映专业版"* ]] || exit 2
 
 IFS='|' read -r cached_path cached_mtime cached_size cached_epoch cached_updated \
-	cached_bundle cached_name cached_language < "$MOLE_UNINSTALL_META_CACHE_FILE"
+	cached_bundle cached_name cached_language < "$VOID_UNINSTALL_META_CACHE_FILE"
 [[ "$cached_path" == "$APP_PATH" ]] || exit 3
 [[ "$cached_mtime" == "$APP_MTIME" ]] || exit 4
 [[ "$cached_size" == "4096" ]] || exit 5
@@ -688,9 +688,9 @@ EOF
 	create_test_app_bundle "$app_path" "com.example.SizedApp" "SizedApp"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
-		MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
-		MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
+		VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+		VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 
@@ -725,7 +725,7 @@ EOF
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$SRC_PATH"
-[[ "$MOLE_UNINSTALL_META_CACHE_FILE" == */uninstall_app_metadata_v6 ]]
+[[ "$VOID_UNINSTALL_META_CACHE_FILE" == */uninstall_app_metadata_v6 ]]
 EOF
 
 	[ "$status" -eq 0 ]
@@ -740,10 +740,10 @@ EOF
 	create_test_app_bundle "$app_path" "com.example.DuApp" "DuApp"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
-		MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
-		MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
-		MOLE_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC=0 \
+		VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+		VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
+		VOID_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC=0 \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 
@@ -775,11 +775,11 @@ EOF
 	create_test_app_bundle "$app_path" "com.example.CapApp" "CapApp"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
-		MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
-		MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
-		MOLE_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC=0 \
-		MOLE_UNINSTALL_INLINE_DU_MAX_COLD_ROWS=0 \
+		VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+		VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
+		VOID_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC=0 \
+		VOID_UNINSTALL_INLINE_DU_MAX_COLD_ROWS=0 \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 
@@ -822,7 +822,7 @@ EOF
 PLIST
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 
@@ -854,7 +854,7 @@ EOF
 	create_test_app_bundle "$nested_helper" "com.example.Helper" "Helper" true
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 
@@ -887,7 +887,7 @@ EOF
 	create_test_app_bundle "$backup_app" "com.example.Dupe" "Dupe"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" BACKUP_ROOT="$backup_root" SRC_PATH="$src" \
+		VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" BACKUP_ROOT="$backup_root" SRC_PATH="$src" \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 
@@ -922,7 +922,7 @@ EOF
 	create_test_app_bundle "$lone_hidden" "com.example.Solo" "Solo"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 
@@ -955,7 +955,7 @@ EOF
 	create_test_app_bundle "$beta_app" "com.apple.dt.Xcode" "Xcode"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 
@@ -984,7 +984,7 @@ EOF
 	create_test_app_bundle "$backup_app" "com.example.OnlyThere" "OnlyThere"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 BACKUP_ROOT="$backup_root" SRC_PATH="$src" \
+		VOID_TEST_NO_AUTH=1 BACKUP_ROOT="$backup_root" SRC_PATH="$src" \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 
@@ -1056,7 +1056,7 @@ SH
 	chmod +x "$stub_dir/stat"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
 		PATH="$stub_dir:$PATH" \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -1098,12 +1098,12 @@ MOCK
 	# real file, and the readonly guard would silently keep the original
 	# function, turning this test into a no-op against the wrong code.
 	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
-		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		-e 's|VOID_PKG_RECEIPTS_LOADED|VOID_PKG_RECEIPTS_TEST_LOADED|g' \
 		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_test.sh"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
 		PATH="$mock_bin:/usr/bin:/bin" \
-		MOLE_PKG_RECEIPT_CACHE_DISABLE=1 /bin/bash --noprofile --norc << 'EOF'
+		VOID_PKG_RECEIPT_CACHE_DISABLE=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$HOME/pkg_receipts_test.sh"
@@ -1142,12 +1142,12 @@ MOCK
 	# Redirect the fixed production prefix into the isolated HOME while keeping
 	# the real mixed-case parser and complete-scan contract under test.
 	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
-		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_MIXED_TEST_LOADED|g' \
+		-e 's|VOID_PKG_RECEIPTS_LOADED|VOID_PKG_RECEIPTS_MIXED_TEST_LOADED|g' \
 		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_mixed_test.sh"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
 		PATH="$mock_bin:/usr/bin:/bin" \
-		MOLE_PKG_RECEIPT_CACHE_DISABLE=1 /bin/bash --noprofile --norc << 'EOF'
+		VOID_PKG_RECEIPT_CACHE_DISABLE=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$HOME/pkg_receipts_mixed_test.sh"
@@ -1190,12 +1190,12 @@ MOCK
 	printf 'com.example.first\n' > "$pkgs_file"
 
 	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
-		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		-e 's|VOID_PKG_RECEIPTS_LOADED|VOID_PKG_RECEIPTS_TEST_LOADED|g' \
 		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_cache_test.sh"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PKGS_FILE="$pkgs_file" \
 		PATH="$mock_bin:/usr/bin:/bin" \
-		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
+		VOID_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
 		/bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1206,8 +1206,8 @@ receipt_failure() {
     local rc=$?
     [[ $rc -eq 0 ]] && return 0
     printf 'RECEIPT stage=%s rc=%s seconds=%s timeout=%s perl=%s list_budget=%s scan_budget=%s\n' \
-        "$receipt_stage" "$rc" "$SECONDS" "${MO_TIMEOUT_BIN:-}" "${MO_TIMEOUT_PERL_BIN:-}" \
-        "${MOLE_PKG_RECEIPT_LIST_TIMEOUT:-3}" "${MOLE_PKG_RECEIPT_SCAN_TIMEOUT:-8}" >&2
+        "$receipt_stage" "$rc" "$SECONDS" "${VO_TIMEOUT_BIN:-}" "${VO_TIMEOUT_PERL_BIN:-}" \
+        "${VOID_PKG_RECEIPT_LIST_TIMEOUT:-3}" "${VOID_PKG_RECEIPT_SCAN_TIMEOUT:-8}" >&2
 }
 trap receipt_failure EXIT
 first=$(pkg_receipt_nonstandard_app_paths --require-complete)
@@ -1249,13 +1249,13 @@ MOCK
 	printf '%s\n' "${HOME#/}/usr-local/Old.app/Contents/Info.plist" > "$files_file"
 
 	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
-		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		-e 's|VOID_PKG_RECEIPTS_LOADED|VOID_PKG_RECEIPTS_TEST_LOADED|g' \
 		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_clock_test.sh"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" FILES_FILE="$files_file" \
 		PATH="$mock_bin:/usr/bin:/bin" \
-		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
-		MOLE_PKG_RECEIPT_DB_DIR="$HOME/no-receipt-db" \
+		VOID_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
+		VOID_PKG_RECEIPT_DB_DIR="$HOME/no-receipt-db" \
 		/bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1301,13 +1301,13 @@ MOCK
 	touch -t 202601010000 "$receipts_dir/com.example.tool.plist"
 
 	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
-		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		-e 's|VOID_PKG_RECEIPTS_LOADED|VOID_PKG_RECEIPTS_TEST_LOADED|g' \
 		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_reinstall_test.sh"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" FILES_FILE="$files_file" RECEIPTS_DIR="$receipts_dir" \
 		PATH="$mock_bin:/usr/bin:/bin" \
-		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
-		MOLE_PKG_RECEIPT_DB_DIR="$receipts_dir" \
+		VOID_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
+		VOID_PKG_RECEIPT_DB_DIR="$receipts_dir" \
 		/bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1348,12 +1348,12 @@ MOCK
 	touch "$fail_flag"
 
 	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
-		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		-e 's|VOID_PKG_RECEIPTS_LOADED|VOID_PKG_RECEIPTS_TEST_LOADED|g' \
 		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_partial_test.sh"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" FAIL_FLAG="$fail_flag" \
 		PATH="$mock_bin:/usr/bin:/bin" \
-		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
+		VOID_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
 		/bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1388,12 +1388,12 @@ MOCK
 	chmod +x "$mock_bin/pkgutil"
 
 	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
-		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		-e 's|VOID_PKG_RECEIPTS_LOADED|VOID_PKG_RECEIPTS_TEST_LOADED|g' \
 		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_missing_test.sh"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
 		PATH="$mock_bin:/usr/bin:/bin" \
-		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
+		VOID_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
 		/bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1436,19 +1436,19 @@ MOCK
 	chmod +x "$mock_bin/pkgutil"
 
 	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
-		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		-e 's|VOID_PKG_RECEIPTS_LOADED|VOID_PKG_RECEIPTS_TEST_LOADED|g' \
 		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_repeat_test.sh"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TIMEOUT_FLAG="$timeout_flag" \
 		PATH="$mock_bin:/usr/bin:/bin" \
-		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
+		VOID_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache" \
 		/bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$HOME/pkg_receipts_repeat_test.sh"
 # Same shell, no cache: both calls must list both apps.
-MOLE_PKG_RECEIPT_CACHE_DISABLE=1 pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/first.out"
-MOLE_PKG_RECEIPT_CACHE_DISABLE=1 pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/second.out"
+VOID_PKG_RECEIPT_CACHE_DISABLE=1 pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/first.out"
+VOID_PKG_RECEIPT_CACHE_DISABLE=1 pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/second.out"
 # A call that sees Shared.app and then times out, then a complete call that
 # writes the cache.
 touch "$TIMEOUT_FLAG"
@@ -1491,7 +1491,7 @@ MOCK
 	chmod +x "$mock_bin/pkgutil"
 
 	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
-		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		-e 's|VOID_PKG_RECEIPTS_LOADED|VOID_PKG_RECEIPTS_TEST_LOADED|g' \
 		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_poisoned_test.sh"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
@@ -1500,8 +1500,8 @@ MOCK
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$HOME/pkg_receipts_poisoned_test.sh"
-old="$HOME/.cache/mole/pkg_receipt_apps_v1"
-MOLE_PKG_RECEIPT_CACHE_FILE="$old" pkg_receipt_nonstandard_app_paths --require-complete > /dev/null
+old="$HOME/.cache/void/pkg_receipt_apps_v1"
+VOID_PKG_RECEIPT_CACHE_FILE="$old" pkg_receipt_nonstandard_app_paths --require-complete > /dev/null
 # Keep only the valid fingerprint header, as the leaking build wrote it.
 header=$(head -n 1 "$old")
 [[ "$header" == "#receipts:"* ]] || exit 1
@@ -1521,24 +1521,24 @@ EOF
 # container, plus a launcher alias whose entries all link back into it.
 create_playcover_fixture() {
 	local apps="$HOME/Library/Containers/io.playcover.PlayCover/Applications"
-	local bundle="$apps/fit.mole.probe.app"
-	mkdir -p "$bundle/en.lproj" "$HOME/Applications/PlayCover/Mole Probe.app"
+	local bundle="$apps/fit.void.probe.app"
+	mkdir -p "$bundle/en.lproj" "$HOME/Applications/PlayCover/Void Probe.app"
 	cat > "$bundle/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>fit.mole.probe</string>
+    <string>fit.void.probe</string>
     <key>CFBundleDisplayName</key>
-    <string>Mole Probe</string>
+    <string>Void Probe</string>
 </dict>
 </plist>
 PLIST
-	: > "$bundle/MoleProbe"
+	: > "$bundle/VoidProbe"
 	local entry
-	for entry in Info.plist MoleProbe en.lproj; do
-		ln -s "$bundle/$entry" "$HOME/Applications/PlayCover/Mole Probe.app/$entry"
+	for entry in Info.plist VoidProbe en.lproj; do
+		ln -s "$bundle/$entry" "$HOME/Applications/PlayCover/Void Probe.app/$entry"
 	done
 }
 
@@ -1552,11 +1552,11 @@ PLIST
 set -euo pipefail
 source "$SRC_PATH"
 apps="$HOME/Library/Containers/io.playcover.PlayCover/Applications"
-bundle="$apps/fit.mole.probe.app"
-alias_app="$HOME/Applications/PlayCover/Mole Probe.app"
+bundle="$apps/fit.void.probe.app"
+alias_app="$HOME/Applications/PlayCover/Void Probe.app"
 uninstall_print_app_search_dirs | grep -qxF "$apps" && echo "ROOT=yes"
 echo "ID=$(uninstall_resolve_bundle_id "$bundle")"
-echo "NAME=$(uninstall_resolve_display_name "$bundle" "fit.mole.probe")"
+echo "NAME=$(uninstall_resolve_display_name "$bundle" "fit.void.probe")"
 uninstall_should_skip_app_path "$alias_app" && echo "ALIAS=skipped"
 # An alias holding a real file is not PlayCover's and stays listed.
 : > "$alias_app/Notes.txt"
@@ -1570,8 +1570,8 @@ EOF
 
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 	[[ "$output" == *"ROOT=yes"* ]] || return 1
-	[[ "$output" == *"ID=fit.mole.probe"* ]] || return 1
-	[[ "$output" == *"NAME=Mole Probe"* ]] || return 1
+	[[ "$output" == *"ID=fit.void.probe"* ]] || return 1
+	[[ "$output" == *"NAME=Void Probe"* ]] || return 1
 	[[ "$output" == *"ALIAS=skipped"* ]] || return 1
 	[[ "$output" == *"FOREIGN=listed"* ]] || return 1
 	[[ "$output" == *"FLAT=unknown"* ]]
@@ -1603,12 +1603,12 @@ MOCK
 	chmod +x "$mock_bin/pkgutil"
 
 	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
-		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_AWK_TEST_LOADED|g' \
+		-e 's|VOID_PKG_RECEIPTS_LOADED|VOID_PKG_RECEIPTS_AWK_TEST_LOADED|g' \
 		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_awk_test.sh"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
 		PATH="$mock_bin:/usr/bin:/bin" \
-		MOLE_PKG_RECEIPT_CACHE_DISABLE=1 /bin/bash --noprofile --norc << 'EOF'
+		VOID_PKG_RECEIPT_CACHE_DISABLE=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$HOME/pkg_receipts_awk_test.sh"
@@ -1646,18 +1646,18 @@ exec /usr/bin/plutil "$@"
 SH
 	chmod +x "$HOME/bin/plutil"
 
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APPS="$apps" PATH="$HOME/bin:$PATH" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APPS="$apps" PATH="$HOME/bin:$PATH" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$APPS")
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/empty-volumes"
-mkdir -p "$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$APPS")
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/empty-volumes"
+mkdir -p "$_VOID_UNINSTALL_LIVE_VOLUMES_ROOT"
 pkg_receipt_nonstandard_app_paths() { return 0; }
 
 uninstall_live_bundle_has_other_install "com.example.target" "$APPS/Selected.app"
 printf 'VALID_CALLS=%s\n' "$(wc -l < "$HOME/plutil-batch.log" | tr -d ' ')"
-printf 'SIBLINGS=%s\n' "${_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[*]}"
+printf 'SIBLINGS=%s\n' "${_VOID_UNINSTALL_LIVE_SIBLING_PATHS[*]}"
 
 : > "$HOME/plutil-batch.log"
 mkdir -p "$APPS/NoId.app/Contents"
@@ -1693,7 +1693,7 @@ EOF
 PLIST
 	done
 
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APPS="$apps" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'INNER'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APPS="$apps" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/core/bundle_resolver.sh"
@@ -1711,7 +1711,7 @@ run_with_timeout() {
 }
 
 out=$(mktemp)
-_mole_plutil_batch_extract_cfbundle_ids "$out" "" \
+_void_plutil_batch_extract_cfbundle_ids "$out" "" \
     "$APPS/App1.app/Contents/Info.plist" \
     "$APPS/App2.app/Contents/Info.plist" \
     "$APPS/App3.app/Contents/Info.plist" \
@@ -1730,7 +1730,7 @@ INNER
 }
 
 @test "warm sibling scan reuses prefetched plist bundle ids" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'INNER'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/uninstall.sh"
@@ -1750,8 +1750,8 @@ export PATH="$HOME/bin:$PATH"
 
 plist="$HOME/Prefetch.app/Contents/Info.plist"
 got=$(
-    _MOLE_PREFETCHED_PLIST_BUNDLE_PATH="$plist" \
-        _MOLE_PREFETCHED_PLIST_BUNDLE_ID="com.example.prefetched" \
+    _VOID_PREFETCHED_PLIST_BUNDLE_PATH="$plist" \
+        _VOID_PREFETCHED_PLIST_BUNDLE_ID="com.example.prefetched" \
         uninstall_resolve_bundle_id "$HOME/Prefetch.app"
 )
 [[ "$got" == "com.example.prefetched" ]] || { echo "got=$got"; exit 1; }
@@ -1806,10 +1806,10 @@ EOF
 	create_test_app_bundle "$apps_root/AppThree.app" "com.example.AppThree" "AppThree"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
-		MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
-		MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
-		MOLE_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC=0 \
+		VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+		VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
+		VOID_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC=0 \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$SRC_PATH"
@@ -1870,9 +1870,9 @@ EOF
 
 	for mode in fail misalign; do
 		run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-			MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" MODE="$mode" \
-			MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
-			MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
+			VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" MODE="$mode" \
+			VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+			VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
 			/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$SRC_PATH"
@@ -1913,9 +1913,9 @@ EOF
 	create_test_app_bundle "$apps_root/SigB.app" "com.example.SigB" "SigB"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
-		MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
-		MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
+		VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+		VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$SRC_PATH"
@@ -1958,16 +1958,16 @@ EOF
 	create_test_app_bundle "$apps_root/Other.app" "com.example.Other" "Other"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
-		MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
+		VOID_TEST_NO_AUTH=1 APPS_ROOT="$apps_root" SRC_PATH="$src" \
+		VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$SRC_PATH"
 
 mdls() { printf '4096000\n'; }
 
-got_match=$(_MOLE_PREFETCHED_APP_SIZE_PATH="$APPS_ROOT/Match.app" _MOLE_PREFETCHED_APP_SIZE_KB="777" uninstall_quick_app_size_kb "$APPS_ROOT/Match.app")
-got_other=$(_MOLE_PREFETCHED_APP_SIZE_PATH="$APPS_ROOT/Match.app" _MOLE_PREFETCHED_APP_SIZE_KB="777" uninstall_quick_app_size_kb "$APPS_ROOT/Other.app")
+got_match=$(_VOID_PREFETCHED_APP_SIZE_PATH="$APPS_ROOT/Match.app" _VOID_PREFETCHED_APP_SIZE_KB="777" uninstall_quick_app_size_kb "$APPS_ROOT/Match.app")
+got_other=$(_VOID_PREFETCHED_APP_SIZE_PATH="$APPS_ROOT/Match.app" _VOID_PREFETCHED_APP_SIZE_KB="777" uninstall_quick_app_size_kb "$APPS_ROOT/Other.app")
 echo "MATCH=$got_match OTHER=$got_other"
 EOF
 
@@ -1992,7 +1992,7 @@ EOF
 STR
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APPS_ROOT="$apps_root" SRC_PATH="$src" \
-		MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+		VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 mkdir -p "$HOME/bin"
 : > "$HOME/plutil.log"
@@ -2032,9 +2032,9 @@ EOF
 	create_test_app_bundle "$apps_root/ColdC.app" "com.example.ColdC" "ColdC"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APPS_ROOT="$apps_root" SRC_PATH="$src" \
-		MOLE_TEST_NO_AUTH=1 \
-		MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
-		MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
+		VOID_TEST_NO_AUTH=1 \
+		VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+		VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 \
 		/bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 mkdir -p "$HOME/bin"

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mole - History command.
+# Void - History command.
 
 set -euo pipefail
 
@@ -9,12 +9,12 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$ROOT_DIR/lib/core/history.sh"
 
 HISTORY_JSON=false
-HISTORY_LIMIT="$MOLE_HISTORY_DEFAULT_LIMIT"
+HISTORY_LIMIT="$VOID_HISTORY_DEFAULT_LIMIT"
 
 show_history_help() {
-    echo "Usage: mo history [OPTIONS]"
+    echo "Usage: vo history [OPTIONS]"
     echo ""
-    echo "Review recent Mole operation and deletion activity."
+    echo "Review recent Void operation and deletion activity."
     echo ""
     echo "Options:"
     echo "  --json           Output history as JSON"
@@ -44,13 +44,13 @@ main() {
                 exit 0
                 ;;
             -*)
-                echo "Unknown option for mo history: $1" >&2
-                echo "Run 'mo history --help' for usage." >&2
+                echo "Unknown option for vo history: $1" >&2
+                echo "Run 'vo history --help' for usage." >&2
                 exit 1
                 ;;
             *)
-                echo "Unexpected argument for mo history: $1" >&2
-                echo "Run 'mo history --help' for usage." >&2
+                echo "Unexpected argument for vo history: $1" >&2
+                echo "Run 'vo history --help' for usage." >&2
                 exit 1
                 ;;
         esac

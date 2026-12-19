@@ -17,8 +17,8 @@ if [[ "${1:-}" != --tty ]]; then
     }
     drain_pending_input() { :; }
 fi
-export MOLE_MANAGED_ALT_SCREEN=1
-unset MOLE_MENU_SORT_MODE MOLE_MENU_SORT_REVERSE MOLE_READ_KEY_FORCE_CHAR
+export VOID_MANAGED_ALT_SCREEN=1
+unset VOID_MENU_SORT_MODE VOID_MENU_SORT_REVERSE VOID_READ_KEY_FORCE_CHAR
 
 apps_data=(
     '0|/fixture/Zebra.app|Zebra|test.zebra|0|Never|0'
@@ -54,7 +54,7 @@ else
 fi
 printf 'RC=%s\n' "$rc"
 [[ "${1:-}" == --tty ]] || printf 'KEYS=%s\n' "$(cat "$KEY_STATE")"
-printf 'SORT=%s REVERSE=%s\n' "${MOLE_MENU_SORT_MODE:-}" "${MOLE_MENU_SORT_REVERSE:-}"
+printf 'SORT=%s REVERSE=%s\n' "${VOID_MENU_SORT_MODE:-}" "${VOID_MENU_SORT_REVERSE:-}"
 for row in ${selected_apps[@]+"${selected_apps[@]}"}; do
     IFS='|' read -r _ path _ <<< "$row"
     printf 'SELECTED=%s\n' "$path"

@@ -3,29 +3,29 @@
 
 set -euo pipefail
 
-if [[ -n "${MOLE_OPTIMIZE_CATALOG_LOADED:-}" ]]; then
+if [[ -n "${VOID_OPTIMIZE_CATALOG_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_OPTIMIZE_CATALOG_LOADED=1
+readonly VOID_OPTIMIZE_CATALOG_LOADED=1
 
 # The catalog uses aligned arrays instead of serialized records. This keeps
 # field boundaries explicit on Bash 3.2 and lets each consumer read only the
 # projection it owns. Every registered task is safe for automatic execution.
-MOLE_OPTIMIZE_ACTIONS=()
-MOLE_OPTIMIZE_HANDLERS=()
-MOLE_OPTIMIZE_HEALTH_NAMES=()
-MOLE_OPTIMIZE_WHITELIST_NAMES=()
-MOLE_OPTIMIZE_DESCRIPTIONS=()
-MOLE_OPTIMIZE_SAFE_VALUES=()
+VOID_OPTIMIZE_ACTIONS=()
+VOID_OPTIMIZE_HANDLERS=()
+VOID_OPTIMIZE_HEALTH_NAMES=()
+VOID_OPTIMIZE_WHITELIST_NAMES=()
+VOID_OPTIMIZE_DESCRIPTIONS=()
+VOID_OPTIMIZE_SAFE_VALUES=()
 
 _optimize_catalog_register() {
-    local index=${#MOLE_OPTIMIZE_ACTIONS[@]}
-    MOLE_OPTIMIZE_ACTIONS[index]="$1"
-    MOLE_OPTIMIZE_HANDLERS[index]="$2"
-    MOLE_OPTIMIZE_HEALTH_NAMES[index]="$3"
-    MOLE_OPTIMIZE_WHITELIST_NAMES[index]="$4"
-    MOLE_OPTIMIZE_DESCRIPTIONS[index]="$5"
-    MOLE_OPTIMIZE_SAFE_VALUES[index]="$6"
+    local index=${#VOID_OPTIMIZE_ACTIONS[@]}
+    VOID_OPTIMIZE_ACTIONS[index]="$1"
+    VOID_OPTIMIZE_HANDLERS[index]="$2"
+    VOID_OPTIMIZE_HEALTH_NAMES[index]="$3"
+    VOID_OPTIMIZE_WHITELIST_NAMES[index]="$4"
+    VOID_OPTIMIZE_DESCRIPTIONS[index]="$5"
+    VOID_OPTIMIZE_SAFE_VALUES[index]="$6"
 }
 
 _optimize_catalog_register cache_refresh opt_cache_refresh \
@@ -89,8 +89,8 @@ _optimize_catalog_register coreduet_cleanup opt_coreduet_cleanup \
 optimize_catalog_index_for() {
     local requested_action="$1"
     local index
-    for ((index = 0; index < ${#MOLE_OPTIMIZE_ACTIONS[@]}; index++)); do
-        if [[ "${MOLE_OPTIMIZE_ACTIONS[$index]}" == "$requested_action" ]]; then
+    for ((index = 0; index < ${#VOID_OPTIMIZE_ACTIONS[@]}; index++)); do
+        if [[ "${VOID_OPTIMIZE_ACTIONS[$index]}" == "$requested_action" ]]; then
             printf '%s\n' "$index"
             return 0
         fi
@@ -101,26 +101,26 @@ optimize_catalog_index_for() {
 optimize_catalog_handler_for() {
     local index
     index=$(optimize_catalog_index_for "$1") || return 1
-    printf '%s\n' "${MOLE_OPTIMIZE_HANDLERS[$index]}"
+    printf '%s\n' "${VOID_OPTIMIZE_HANDLERS[$index]}"
 }
 
 optimize_catalog_health_name_for() {
     local index
     index=$(optimize_catalog_index_for "$1") || return 1
-    printf '%s\n' "${MOLE_OPTIMIZE_HEALTH_NAMES[$index]}"
+    printf '%s\n' "${VOID_OPTIMIZE_HEALTH_NAMES[$index]}"
 }
 
 optimize_catalog_validate() {
-    local count=${#MOLE_OPTIMIZE_ACTIONS[@]}
+    local count=${#VOID_OPTIMIZE_ACTIONS[@]}
     if [[ $count -eq 0 ]]; then
         echo "Optimize task catalog is empty" >&2
         return 1
     fi
-    if [[ ${#MOLE_OPTIMIZE_HANDLERS[@]} -ne $count ||
-        ${#MOLE_OPTIMIZE_HEALTH_NAMES[@]} -ne $count ||
-        ${#MOLE_OPTIMIZE_WHITELIST_NAMES[@]} -ne $count ||
-        ${#MOLE_OPTIMIZE_DESCRIPTIONS[@]} -ne $count ||
-        ${#MOLE_OPTIMIZE_SAFE_VALUES[@]} -ne $count ]]; then
+    if [[ ${#VOID_OPTIMIZE_HANDLERS[@]} -ne $count ||
+        ${#VOID_OPTIMIZE_HEALTH_NAMES[@]} -ne $count ||
+        ${#VOID_OPTIMIZE_WHITELIST_NAMES[@]} -ne $count ||
+        ${#VOID_OPTIMIZE_DESCRIPTIONS[@]} -ne $count ||
+        ${#VOID_OPTIMIZE_SAFE_VALUES[@]} -ne $count ]]; then
         echo "Optimize task catalog fields are misaligned" >&2
         return 1
     fi
@@ -129,19 +129,19 @@ optimize_catalog_validate() {
     local seen_handlers="|"
     local index action handler
     for ((index = 0; index < count; index++)); do
-        action=${MOLE_OPTIMIZE_ACTIONS[$index]}
-        handler=${MOLE_OPTIMIZE_HANDLERS[$index]}
+        action=${VOID_OPTIMIZE_ACTIONS[$index]}
+        handler=${VOID_OPTIMIZE_HANDLERS[$index]}
         if [[ ! "$action" =~ ^[a-z0-9_]+$ || ! "$handler" =~ ^opt_[a-z0-9_]+$ ]]; then
             echo "Invalid optimize task identity: $action|$handler" >&2
             return 1
         fi
-        if [[ -z "${MOLE_OPTIMIZE_HEALTH_NAMES[$index]}" ||
-            -z "${MOLE_OPTIMIZE_WHITELIST_NAMES[$index]}" ||
-            -z "${MOLE_OPTIMIZE_DESCRIPTIONS[$index]}" ]]; then
+        if [[ -z "${VOID_OPTIMIZE_HEALTH_NAMES[$index]}" ||
+            -z "${VOID_OPTIMIZE_WHITELIST_NAMES[$index]}" ||
+            -z "${VOID_OPTIMIZE_DESCRIPTIONS[$index]}" ]]; then
             echo "Optimize task metadata is incomplete: $action" >&2
             return 1
         fi
-        if [[ "${MOLE_OPTIMIZE_SAFE_VALUES[$index]}" != "true" ]]; then
+        if [[ "${VOID_OPTIMIZE_SAFE_VALUES[$index]}" != "true" ]]; then
             echo "Optimize task is not safe for automatic execution: $action" >&2
             return 1
         fi
@@ -159,10 +159,10 @@ optimize_catalog_validate() {
 }
 
 optimize_catalog_validate
-readonly -a MOLE_OPTIMIZE_ACTIONS
-readonly -a MOLE_OPTIMIZE_HANDLERS
-readonly -a MOLE_OPTIMIZE_HEALTH_NAMES
-readonly -a MOLE_OPTIMIZE_WHITELIST_NAMES
-readonly -a MOLE_OPTIMIZE_DESCRIPTIONS
-readonly -a MOLE_OPTIMIZE_SAFE_VALUES
+readonly -a VOID_OPTIMIZE_ACTIONS
+readonly -a VOID_OPTIMIZE_HANDLERS
+readonly -a VOID_OPTIMIZE_HEALTH_NAMES
+readonly -a VOID_OPTIMIZE_WHITELIST_NAMES
+readonly -a VOID_OPTIMIZE_DESCRIPTIONS
+readonly -a VOID_OPTIMIZE_SAFE_VALUES
 unset -f _optimize_catalog_register

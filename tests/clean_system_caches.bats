@@ -3,14 +3,14 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home clean-caches
-    mkdir -p "$HOME/.cache/mole"
+    void_test_setup_home clean-caches
+    mkdir -p "$HOME/.cache/void"
     mkdir -p "$HOME/Library/Caches"
     mkdir -p "$HOME/Library/Logs"
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -30,13 +30,13 @@ setup() {
     }
     export -f run_with_timeout
 
-    rm -f "$HOME/.cache/mole/permissions_granted"
+    rm -f "$HOME/.cache/void/permissions_granted"
 }
 
 @test "check_tcc_permissions skips in non-interactive mode" {
     run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; source '$PROJECT_ROOT/lib/clean/caches.sh'; check_tcc_permissions" < /dev/null
     [ "$status" -eq 0 ]
-    [[ ! -f "$HOME/.cache/mole/permissions_granted" ]]
+    [[ ! -f "$HOME/.cache/void/permissions_granted" ]]
 }
 
 @test "check_tcc_permissions reports blocked only while awaiting first-run permissions" {
@@ -49,7 +49,7 @@ setup() {
     TRACE="$trace" /usr/bin/script -q /dev/null /bin/bash --noprofile --norc -c '
         source "$PROJECT_ROOT/lib/core/common.sh"
         source "$PROJECT_ROOT/lib/clean/caches.sh"
-        mole_report_program_status() { echo "$*" >> "$TRACE"; }
+        void_report_program_status() { echo "$*" >> "$TRACE"; }
         ls() { return 1; }
         read() { echo read >> "$TRACE"; }
         start_inline_spinner() { echo requesting >> "$TRACE"; }
@@ -59,7 +59,7 @@ setup() {
         echo interactive >> "$TRACE"
         check_tcc_permissions
         check_tcc_permissions  # The successful preflight left its flag.
-        rm -f "$HOME/.cache/mole/permissions_granted"
+        rm -f "$HOME/.cache/void/permissions_granted"
         ls() { return 0; }
         check_tcc_permissions  # All directories were already accessible.
         echo finished >> "$TRACE"
@@ -191,7 +191,7 @@ DRY_RUN=true
 PROTECTED_SW_DOMAINS=(mail.google.com)
 app_support_path_held_by_singleton() { return 1; }
 record_dry_run_cleanup_target() { :; }
-mole_record_user_sink_dry_run_target() { echo "RECORD:${1#"$CACHE"/}"; }
+void_record_user_sink_dry_run_target() { echo "RECORD:${1#"$CACHE"/}"; }
 clean_service_worker_cache "TestBrowser" "$CACHE"
 EOF
 
@@ -563,10 +563,10 @@ EOF
 }
 
 @test "clean_project_caches skips an unwalkable CloudStorage root before scanning it" {
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     mkdir -p "$HOME/Library/CloudStorage/Drive/project/.next/cache"
     mkdir -p "$HOME/Projects/app/.next/cache"
-    printf '%s\n' "$HOME/Library/CloudStorage" "$HOME/Projects" > "$HOME/.config/mole/purge_paths"
+    printf '%s\n' "$HOME/Library/CloudStorage" "$HOME/Projects" > "$HOME/.config/void/purge_paths"
     touch "$HOME/Library/CloudStorage/Drive/project/package.json" \
         "$HOME/Library/CloudStorage/Drive/project/.next/cache/cloud.cache" \
         "$HOME/Projects/app/package.json" "$HOME/Projects/app/.next/cache/local.cache"
@@ -604,7 +604,7 @@ EOF
     # Coverage loss is still reported once as a skipped root.
     [[ "$output" == *"skipped 1 slow/incomplete root scan"* ]] || { printf '%s\n' "$output"; return 1; }
 
-    rm -rf "$HOME/.config/mole" "$HOME/Library/CloudStorage" "$HOME/Projects" "$HOME/find-calls" "$HOME/find-stub.sh"
+    rm -rf "$HOME/.config/void" "$HOME/Library/CloudStorage" "$HOME/Projects" "$HOME/find-calls" "$HOME/find-stub.sh"
 }
 
 @test "clean_project_caches groups pycache directories by project root" {
@@ -701,13 +701,13 @@ discover_project_cache_roots() {
 }
 : > "$HOME/discover.trace"
 start_project_cache_prefetch
-prefetch_pid="$_MOLE_PROJECT_CACHE_PREFETCH_PID"
+prefetch_pid="$_VOID_PROJECT_CACHE_PREFETCH_PID"
 [[ -n "$prefetch_pid" ]] || exit 1
 while kill -0 "$prefetch_pid" 2> /dev/null; do sleep 0.05; done
 clean_project_caches
 discoveries=$(grep -c DISCOVER "$HOME/discover.trace")
 [[ "$discoveries" == 1 ]] || { echo "DISCOVERIES:$discoveries"; exit 1; }
-[[ -z "$_MOLE_PROJECT_CACHE_PREFETCH_PID" ]] || exit 1
+[[ -z "$_VOID_PROJECT_CACHE_PREFETCH_PID" ]] || exit 1
 echo COLLECTED
 EOF
     rm -rf "$HOME/Projects" "$HOME/discover.trace"
@@ -729,8 +729,8 @@ scan_project_cache_root() {
 }
 rm -f "$HOME/worker.pid"
 start_project_cache_prefetch
-prefetch_pid="$_MOLE_PROJECT_CACHE_PREFETCH_PID"
-scan_manifest="$_MOLE_PROJECT_CACHE_PREFETCH_MANIFEST"
+prefetch_pid="$_VOID_PROJECT_CACHE_PREFETCH_PID"
+scan_manifest="$_VOID_PROJECT_CACHE_PREFETCH_MANIFEST"
 for _ in $(seq 100); do
     [[ -s "$HOME/worker.pid" ]] && break
     sleep 0.05
@@ -742,7 +742,7 @@ sleep 0.3
 if kill -0 "$prefetch_pid" 2> /dev/null; then echo "PREFETCH_ALIVE"; exit 1; fi
 if kill -0 "$worker_pid" 2> /dev/null; then echo "WORKER_ALIVE"; kill "$worker_pid"; exit 1; fi
 [[ ! -e "$scan_manifest" ]] || { echo "MANIFEST_LEFT"; exit 1; }
-[[ -z "$_MOLE_PROJECT_CACHE_PREFETCH_PID" ]] || exit 1
+[[ -z "$_VOID_PROJECT_CACHE_PREFETCH_PID" ]] || exit 1
 echo STOPPED
 EOF
     rm -f "$HOME/worker.pid"
@@ -819,7 +819,7 @@ for _ in $(seq 100); do
     sleep 0.05
 done
 [[ -s "$HOME/worker.pid" ]] || exit 1
-kill -TERM "$_MOLE_PROJECT_CACHE_PREFETCH_PID"
+kill -TERM "$_VOID_PROJECT_CACHE_PREFETCH_PID"
 rc=0
 clean_project_caches || rc=$?
 [[ "$rc" == 143 ]] || { echo "RC:$rc"; exit 1; }
@@ -838,7 +838,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/caches.sh"
 discover_project_cache_roots() { :; }
 start_project_cache_prefetch
-prefetch_pid="$_MOLE_PROJECT_CACHE_PREFETCH_PID"
+prefetch_pid="$_VOID_PROJECT_CACHE_PREFETCH_PID"
 [[ -n "$prefetch_pid" ]] || exit 1
 for _ in $(seq 100); do
     kill -0 "$prefetch_pid" 2> /dev/null || break
@@ -867,7 +867,7 @@ discover_project_cache_roots() {
 }
 rm -f "$HOME/discovering"
 start_project_cache_prefetch
-prefetch_pid="$_MOLE_PROJECT_CACHE_PREFETCH_PID"
+prefetch_pid="$_VOID_PROJECT_CACHE_PREFETCH_PID"
 for _ in $(seq 100); do
     [[ -e "$HOME/discovering" ]] && break
     sleep 0.05
@@ -910,7 +910,7 @@ EOF
     [[ "$output" == *INTERRUPTED* ]] || return 1
 }
 
-@test "mo clean starts the project cache scan before its first section and stops it on exit" {
+@test "vo clean starts the project cache scan before its first section and stops it on exit" {
     local clean_source="$PROJECT_ROOT/bin/clean.sh"
     local code
     code=$(grep -vE '^[[:space:]]*#' "$clean_source")
@@ -1058,7 +1058,7 @@ mkdir -p "$HOME/Projects/app/.dart_tool" "$HOME/Projects/py/pkg/__pycache__"
 touch "$HOME/Projects/app/pubspec.yaml" "$HOME/Projects/py/pyproject.toml"
 touch "$HOME/Projects/py/pkg/__pycache__/module.pyc"
 git init -q "$HOME/Projects"
-mole_git_ls_files() { return 124; }
+void_git_ls_files() { return 124; }
 log_operation() { printf 'LOG:%s|%s\n' "$3" "$4" >> "$HOME/oplog"; }
 DRY_RUN=false
 clean_project_caches
@@ -1090,13 +1090,13 @@ fi
 DRY_RUN=false
 [[ "$ROUTE" != preview ]] || DRY_RUN=true
 _project_cache_git_index=$'\nC'"$HOME/repo/cache"$'\n'
-eval "original_$(declare -f mole_git_ls_files)"
-mole_git_ls_files() {
+eval "original_$(declare -f void_git_ls_files)"
+void_git_ls_files() {
     if [[ -f "$HOME/sized" ]]; then
         [[ "$CHANGE" != unknown ]] || return 124
         [[ "$CHANGE" != signal ]] || return 130
     fi
-    original_mole_git_ls_files "$@"
+    original_void_git_ls_files "$@"
 }
 get_path_size_kb() {
     touch "$HOME/sized"
@@ -1200,8 +1200,8 @@ done
 touch "$repo/svc/pyproject.toml"
 git init -q "$repo"
 git -C "$repo" add -f svc/c/__pycache__/m.pyc
-eval "real_$(declare -f mole_git_ls_files)"
-mole_git_ls_files() { printf '%s\n' "$3|${*: -1}" >> "$HOME/ls-files.calls"; real_mole_git_ls_files "$@"; }
+eval "real_$(declare -f void_git_ls_files)"
+void_git_ls_files() { printf '%s\n' "$3|${*: -1}" >> "$HOME/ls-files.calls"; real_void_git_ls_files "$@"; }
 DRY_RUN=false
 clean_project_caches
 [[ "$(grep -Fxc "$repo|." "$HOME/ls-files.calls")" == 1 ]] || { cat "$HOME/ls-files.calls"; exit 11; }
@@ -1251,7 +1251,7 @@ source "$PROJECT_ROOT/lib/clean/caches.sh"
 mkdir -p "$HOME/Projects/py/pkg/__pycache__"
 touch "$HOME/Projects/py/pyproject.toml" "$HOME/Projects/py/pkg/__pycache__/m.pyc"
 git init -q "$HOME/Projects/py"
-mole_git_ls_files() { return 130; }
+void_git_ls_files() { return 130; }
 DRY_RUN=false
 rc=0
 clean_project_caches || rc=$?
@@ -1423,8 +1423,8 @@ record_dry_run_cleanup_target() { printf '%s\n' "$1" >> "$HOME/preview"; }
 # repository walk. One 15 s budget for the whole step is spent after a few
 # deletions, and every later candidate was then kept.
 if [[ "$COST" == git ]]; then
-    eval "real_$(declare -f _mole_snapshot_path_identity)"
-    _mole_snapshot_path_identity() { SECONDS=$((SECONDS + 1)); real__mole_snapshot_path_identity "$@"; }
+    eval "real_$(declare -f _void_snapshot_path_identity)"
+    _void_snapshot_path_identity() { SECONDS=$((SECONDS + 1)); real__void_snapshot_path_identity "$@"; }
 else
     eval "real_$(declare -f _project_cache_holds_nested_repo)"
     _project_cache_holds_nested_repo() { SECONDS=$((SECONDS + 2)); real__project_cache_holds_nested_repo "$@"; }
@@ -1488,20 +1488,20 @@ mkdir -p "$fixture_next/cache" "$fixture_python"
 touch "$fixture_next/cache/bundle" "$fixture_python/main.pyc"
 git init -q "$fixture_repo"
 printf '%s\t%s\n' "$fixture_repo" "$fixture_next" "$fixture_repo" "$fixture_python" > "$HOME/matches"
-_MOLE_FIND_KNOWS_DATALESS=yes
+_VOID_FIND_KNOWS_DATALESS=yes
 run_with_timeout() {
     shift
     local arg
     for arg in "$@"; do
         if [[ "$arg" == "$fixture_next/cache" ]]; then
             # Advance the clock instead of making the test wait out the budget.
-            SECONDS=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC + 2))
+            SECONDS=$((SECONDS + VOID_TIMEOUT_HINT_SCAN_SEC + 2))
             return 124
         fi
     done
     "$@"
 }
-project_cache_build_git_index "$HOME/matches" "$HOME/index" "$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))"
+project_cache_build_git_index "$HOME/matches" "$HOME/index" "$((SECONDS + VOID_TIMEOUT_HINT_SCAN_SEC))"
 grep -Fxq "C$fixture_python" "$HOME/index" || { cat "$HOME/index"; exit 1; }
 EOF
     [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
@@ -1519,20 +1519,20 @@ mkdir -p "$first_next/cache" "$second_next/cache"
 touch "$first_next/cache/bundle" "$second_next/cache/bundle"
 git init -q "$fixture_repo"
 printf '%s\t%s\n' "$fixture_repo" "$first_next" "$fixture_repo" "$second_next" > "$HOME/matches"
-_MOLE_FIND_KNOWS_DATALESS=yes
+_VOID_FIND_KNOWS_DATALESS=yes
 run_with_timeout() {
     shift
     local arg
     for arg in "$@"; do
         if [[ "$arg" == "$first_next/cache" ]]; then
-            SECONDS=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC + 2))
+            SECONDS=$((SECONDS + VOID_TIMEOUT_HINT_SCAN_SEC + 2))
             return 124
         fi
         [[ "$arg" != "$second_next/cache" ]] || printf '%s\n' "$arg" >> "$HOME/second-listed"
     done
     "$@"
 }
-project_cache_build_git_index "$HOME/matches" "$HOME/index" "$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))"
+project_cache_build_git_index "$HOME/matches" "$HOME/index" "$((SECONDS + VOID_TIMEOUT_HINT_SCAN_SEC))"
 [[ ! -e "$HOME/second-listed" ]] || exit 11
 ! grep -Fq "$second_next" "$HOME/index" || exit 12
 EOF
@@ -1647,12 +1647,12 @@ rc=0
 _project_cache_final_guard "$cache" || rc=$?
 [[ "$rc" -ne 0 ]] || exit 12
 rc=0
-mole_path_has_git_tracked_files "$cache" || rc=$?
+void_path_has_git_tracked_files "$cache" || rc=$?
 [[ "$rc" -eq 0 ]] || exit 13
 # An inherited literal-pathspec switch would turn the case-blind spec into plain
 # text that matches nothing, so the query must not honor it.
 rc=0
-GIT_LITERAL_PATHSPECS=1 mole_path_has_git_tracked_files "$cache" || rc=$?
+GIT_LITERAL_PATHSPECS=1 void_path_has_git_tracked_files "$cache" || rc=$?
 [[ "$rc" -eq 0 ]] || exit 16
 rc=0
 GIT_LITERAL_PATHSPECS=1 _project_cache_final_guard "$cache" || rc=$?
@@ -1676,20 +1676,20 @@ EOF
     local fixture_home
     fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/cased-root"
     mkdir -p "$fixture_home/Dev/app/.dart_tool" "$fixture_home/Dev/app/build/outputs" \
-        "$fixture_home/.config/mole"
+        "$fixture_home/.config/void"
     if [[ ! -d "$fixture_home/dev" ]]; then
         skip "volume is case-sensitive"
     fi
     touch "$fixture_home/Dev/app/pubspec.yaml" "$fixture_home/Dev/app/.dart_tool/package_config.json"
     echo "keep me" > "$fixture_home/Dev/app/build/outputs/app.apk"
-    printf '%s\n' "$fixture_home/Dev/app/build" > "$fixture_home/.config/mole/whitelist"
+    printf '%s\n' "$fixture_home/Dev/app/build" > "$fixture_home/.config/void/whitelist"
 
-    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_DRY_RUN=0
-MOLE_CURRENT_COMMAND=clean
+VOID_DRY_RUN=0
+VOID_CURRENT_COMMAND=clean
 clean_project_caches
 # The scan reached the project: its .dart_tool went.
 [[ ! -e "$HOME/Dev/app/.dart_tool" ]] || { echo "SCAN_MISSED"; exit 1; }
@@ -1699,13 +1699,13 @@ EOF
 }
 
 @test "clean_project_caches keeps a cache whitelisted by a bracket entry spelled with another root case" {
-    # A bracket entry written with Mole's spelling of a default root
+    # A bracket entry written with Void's spelling of a default root
     # (~/Code/[a]pp/build, ~/C*/app/[b]uild) must keep the cache now that the
     # scan reports the root with its on-disk case (~/code).
     local fixture_home
     fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/bracket-root"
     mkdir -p "$fixture_home/code/app/.dart_tool" "$fixture_home/code/app/build/outputs" \
-        "$fixture_home/.config/mole"
+        "$fixture_home/.config/void"
     if [[ ! -d "$fixture_home/Code" ]]; then
         skip "volume is case-sensitive"
     fi
@@ -1715,14 +1715,14 @@ EOF
     touch "$fixture_home/code/tool/pubspec.yaml" "$fixture_home/code/tool/.dart_tool/package_config.json"
     echo "keep me" > "$fixture_home/code/tool/build/outputs/tool.apk"
     printf '%s\n' "$fixture_home/Code/[a]pp/build" "$fixture_home/C*/tool/[b]uild" \
-        > "$fixture_home/.config/mole/whitelist"
+        > "$fixture_home/.config/void/whitelist"
 
-    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_DRY_RUN=0
-MOLE_CURRENT_COMMAND=clean
+VOID_DRY_RUN=0
+VOID_CURRENT_COMMAND=clean
 clean_project_caches
 # The scan reached the projects: their .dart_tool went.
 [[ ! -e "$HOME/code/app/.dart_tool" ]] || { echo "SCAN_MISSED"; exit 1; }
@@ -1740,7 +1740,7 @@ EOF
     local fixture_home
     fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/rows"
     local code="$fixture_home/Code" package
-    mkdir -p "$fixture_home/.config/mole"
+    mkdir -p "$fixture_home/.config/void"
     for package in shop shop/packages/app shop/packages/ui shop-admin notes; do
         mkdir -p "$code/$package/.dart_tool" "$code/$package/build"
         touch "$code/$package/pubspec.yaml"
@@ -1756,7 +1756,7 @@ EOF
     git init -q "$code/shop"
     git init -q "$code/shop-admin"
 
-    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 NO_COLOR=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 NO_COLOR=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=true
@@ -1779,7 +1779,7 @@ EOF
 @test "clean_project_caches ignores a dotfiles repository when HOME ends with a slash" {
     local fixture_home
     fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/slash-home"
-    mkdir -p "$fixture_home/.config/mole" "$fixture_home/Code/notes/.dart_tool" "$fixture_home/Code/weather/.dart_tool"
+    mkdir -p "$fixture_home/.config/void" "$fixture_home/Code/notes/.dart_tool" "$fixture_home/Code/weather/.dart_tool"
     touch "$fixture_home/Code/notes/pubspec.yaml" "$fixture_home/Code/weather/pubspec.yaml"
     git init -q "$fixture_home"
 
@@ -1800,7 +1800,7 @@ EOF
     local fixture_home
     fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/row-refusals"
     local shop="$fixture_home/Code/shop" package
-    mkdir -p "$fixture_home/.config/mole"
+    mkdir -p "$fixture_home/.config/void"
     for package in a-listed b-tracked c-nested d-clean; do
         mkdir -p "$shop/$package/.dart_tool" "$shop/$package/build"
         touch "$shop/$package/pubspec.yaml"
@@ -1810,14 +1810,14 @@ EOF
     git init -q "$shop"
     git -C "$shop" add -f b-tracked/build/out.bin
     git init -q "$shop/c-nested/build/plugin"
-    printf '%s\n' "$shop/a-listed/build" > "$fixture_home/.config/mole/whitelist"
+    printf '%s\n' "$shop/a-listed/build" > "$fixture_home/.config/void/whitelist"
 
-    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_DRY_RUN=0
-MOLE_CURRENT_COMMAND=clean
+VOID_DRY_RUN=0
+VOID_CURRENT_COMMAND=clean
 clean_project_caches
 shop="$HOME/Code/shop"
 [[ -f "$shop/a-listed/build/out.bin" ]] || exit 11
@@ -1839,9 +1839,9 @@ EOF
     local root="$fixture_home/Library/CustomProjects"
     local cache_file="$root/app/.next/cache/test.cache"
     local find_log="$fixture_home/find.log"
-    mkdir -p "$fixture_home/.config/mole" "$root/app/.next/cache"
+    mkdir -p "$fixture_home/.config/void" "$root/app/.next/cache"
     touch "$root/app/package.json" "$cache_file"
-    printf '%s\n' "$root" > "$fixture_home/.config/mole/purge_paths"
+    printf '%s\n' "$root" > "$fixture_home/.config/void/purge_paths"
 
     cat > "$fixture_home/log-find" <<'SCRIPT'
 #!/bin/bash
@@ -1986,9 +1986,9 @@ EOF
 @test "discover_project_cache_roots dedupes aliased roots by filesystem identity" {
     mkdir -p "$HOME/code/demo/.dart_tool"
     touch "$HOME/code/demo/pubspec.yaml"
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     ln -s "$HOME/code" "$HOME/Code"
-    printf '%s\n' "$HOME/Code" > "$HOME/.config/mole/purge_paths"
+    printf '%s\n' "$HOME/Code" > "$HOME/.config/void/purge_paths"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -2009,7 +2009,7 @@ EOF
     # operations log used to read ~/Code/... for a folder the disk names ~/code.
     local fixture_home
     fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/root-case"
-    mkdir -p "$fixture_home/code/app/.dart_tool" "$fixture_home/.config/mole"
+    mkdir -p "$fixture_home/code/app/.dart_tool" "$fixture_home/.config/void"
     touch "$fixture_home/code/app/pubspec.yaml"
     if [[ ! -d "$fixture_home/Code" ]]; then
         skip "volume is case-sensitive"
@@ -2031,7 +2031,7 @@ EOF
     # keeps the spelling it was reached by instead of becoming the link target.
     local fixture_home
     fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/root-link"
-    mkdir -p "$fixture_home/work/projects/app/.dart_tool" "$fixture_home/.config/mole"
+    mkdir -p "$fixture_home/work/projects/app/.dart_tool" "$fixture_home/.config/void"
     touch "$fixture_home/work/projects/app/pubspec.yaml"
     ln -s "$fixture_home/work/projects" "$fixture_home/Dev"
     if [[ ! -d "$fixture_home/dev" ]]; then
@@ -2050,9 +2050,9 @@ EOF
 }
 
 @test "clean_project_caches skips stalled root scans" {
-    mkdir -p "$HOME/.config/mole"
+    mkdir -p "$HOME/.config/void"
     mkdir -p "$HOME/SlowProjects/app"
-    printf '%s\n' "$HOME/SlowProjects" > "$HOME/.config/mole/purge_paths"
+    printf '%s\n' "$HOME/SlowProjects" > "$HOME/.config/void/purge_paths"
 
     local fake_bin
     fake_bin="$(mktemp -d "$HOME/find-timeout.XXXXXX")"
@@ -2082,10 +2082,10 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/caches.sh"
 FIND_BSD=find  # route the scan through the stub
-MO_TIMEOUT_BIN=""
-MO_TIMEOUT_PERL_BIN="${MO_TIMEOUT_PERL_BIN:-$(command -v perl)}"
-export MOLE_PROJECT_CACHE_DISCOVERY_TIMEOUT=0.5
-export MOLE_PROJECT_CACHE_SCAN_TIMEOUT=0.5
+VO_TIMEOUT_BIN=""
+VO_TIMEOUT_PERL_BIN="${VO_TIMEOUT_PERL_BIN:-$(command -v perl)}"
+export VOID_PROJECT_CACHE_DISCOVERY_TIMEOUT=0.5
+export VOID_PROJECT_CACHE_SCAN_TIMEOUT=0.5
 SECONDS=0
 clean_project_caches
 echo "ELAPSED=$SECONDS"
@@ -2097,7 +2097,7 @@ EOF
     (( elapsed < 5 )) || return 1
     [[ "$output" == *"Project caches · skipped 1 slow/incomplete root scan"* ]] || return 1
 
-	rm -rf "$HOME/.config/mole" "$HOME/SlowProjects" "$fake_bin"
+	rm -rf "$HOME/.config/void" "$HOME/SlowProjects" "$fake_bin"
 }
 
 @test "clean_project_caches propagates an interrupted root scan" {
@@ -2326,7 +2326,7 @@ EOF
 	output_file=$(mktemp)
 
 	run env HOME="$HOME" PATH="$fake_bin:$PATH" PROJECT_ROOT="$PROJECT_ROOT" OUTPUT_FILE="$output_file" \
-		MOLE_PROJECT_CACHE_SCAN_TIMEOUT=2 /bin/bash --noprofile --norc <<'EOF'
+		VOID_PROJECT_CACHE_SCAN_TIMEOUT=2 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/caches.sh"
@@ -2350,7 +2350,7 @@ EOF
 	((elapsed < 4))
 }
 
-@test "mole_find_knows_dataless memoizes the answer and passes a signal through (#2042)" {
+@test "void_find_knows_dataless memoizes the answer and passes a signal through (#2042)" {
     run env HOME="$BATS_TEST_TMPDIR/dataless-probe" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -2366,30 +2366,30 @@ FIND_BSD="$HOME/find"
 calls() { wc -l < "$HOME/calls" | tr -d ' '; }
 
 echo 0 > "$HOME/answer"
-mole_find_knows_dataless || exit 1
+void_find_knows_dataless || exit 1
 echo 1 > "$HOME/answer"
-mole_find_knows_dataless || exit 1
+void_find_knows_dataless || exit 1
 [[ "$(calls)" == 1 ]] || { echo "NOT_MEMOIZED"; exit 1; }
 
-unset _MOLE_FIND_KNOWS_DATALESS
-if mole_find_knows_dataless; then exit 1; fi
-[[ "$_MOLE_FIND_KNOWS_DATALESS" == no ]] || exit 1
+unset _VOID_FIND_KNOWS_DATALESS
+if void_find_knows_dataless; then exit 1; fi
+[[ "$_VOID_FIND_KNOWS_DATALESS" == no ]] || exit 1
 
-unset _MOLE_FIND_KNOWS_DATALESS
+unset _VOID_FIND_KNOWS_DATALESS
 echo 124 > "$HOME/answer"
 rc=0
-mole_find_knows_dataless || rc=$?
+void_find_knows_dataless || rc=$?
 [[ $rc -eq 124 ]] || { echo "TIMEOUT rc=$rc"; exit 1; }
 echo 0 > "$HOME/answer"
 rc=0
-mole_find_knows_dataless || rc=$?
+void_find_knows_dataless || rc=$?
 [[ $rc -eq 124 ]] || { echo "TIMEOUT_NOT_MEMOIZED rc=$rc"; exit 1; }
 
-unset _MOLE_FIND_KNOWS_DATALESS
+unset _VOID_FIND_KNOWS_DATALESS
 echo 130 > "$HOME/answer"
 rc=0
-mole_find_knows_dataless || rc=$?
-[[ $rc -eq 130 && -z "${_MOLE_FIND_KNOWS_DATALESS:-}" ]] || { echo "SIGNAL rc=$rc"; exit 1; }
+void_find_knows_dataless || rc=$?
+[[ $rc -eq 130 && -z "${_VOID_FIND_KNOWS_DATALESS:-}" ]] || { echo "SIGNAL rc=$rc"; exit 1; }
 printf 'PROBE_OK\n'
 EOF
 
@@ -2426,13 +2426,13 @@ SCRIPT
 chmod +x "$HOME/find"
 FIND_BSD="$HOME/find"
 
-_MOLE_FIND_KNOWS_DATALESS=yes
+_VOID_FIND_KNOWS_DATALESS=yes
 scan_project_cache_root "$root" "$HOME/pruned"
 grep -Fxq "$drive/local-app"$'\t'"$drive/local-app/__pycache__" "$HOME/pruned" || exit 1
 ! grep -Fq OnlineOnly "$HOME/pruned" || exit 1
 
 # A find without the flag keeps the previous walk, which enters the folder.
-_MOLE_FIND_KNOWS_DATALESS=no
+_VOID_FIND_KNOWS_DATALESS=no
 scan_project_cache_root "$root" "$HOME/unpruned"
 grep -Fxq "$drive/OnlineOnly/app"$'\t'"$drive/OnlineOnly/app/__pycache__" "$HOME/unpruned" || exit 1
 printf 'DATALESS_PRUNED\n'
@@ -2444,12 +2444,12 @@ EOF
 
 @test "project-cache preview skips online-only Next.js caches and their online-only children" {
     run env HOME="$BATS_TEST_TMPDIR/next-preview" PROJECT_ROOT="$PROJECT_ROOT" SUDO_USER= \
-        MOLE_DRY_RUN=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        VOID_DRY_RUN=1 VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 HOME=$(cd "$HOME" && pwd -P)
 source "$PROJECT_ROOT/bin/clean.sh"
-[[ "$MOLE_USER_HOME" == "$HOME" && "$DRY_RUN" == true ]] || exit 1
+[[ "$VOID_USER_HOME" == "$HOME" && "$DRY_RUN" == true ]] || exit 1
 
 fixture_root="$HOME/Library/CloudStorage"
 offline_cache="$fixture_root/FixtureDrive/offline-app/.next/cache"
@@ -2491,7 +2491,7 @@ exec /usr/bin/find "${args[@]}"
 SCRIPT
 chmod +x "$HOME/fixture-find"
 FIND_BSD="$HOME/fixture-find"
-unset _MOLE_FIND_KNOWS_DATALESS
+unset _VOID_FIND_KNOWS_DATALESS
 export FIXTURE_FIND_DATALESS=yes
 discover_project_cache_roots() { printf '%s\n' "$fixture_root"; }
 
@@ -2577,11 +2577,11 @@ SCRIPT
 chmod +x "$HOME/find"
 FIND_BSD="$HOME/find"
 
-_MOLE_FIND_KNOWS_DATALESS=yes
+_VOID_FIND_KNOWS_DATALESS=yes
 project_cache_root_is_walkable "$root" || { echo "PRUNED_PROBE_FAILED"; exit 1; }
 
 # Without the flag the probe enters the provider and fails, as before.
-_MOLE_FIND_KNOWS_DATALESS=no
+_VOID_FIND_KNOWS_DATALESS=no
 if project_cache_root_is_walkable "$root"; then
     echo "UNPRUNED_PROBE_PASSED"
     exit 1
@@ -2770,9 +2770,9 @@ EOF
 }
 
 @test "project cache discovery respects configured scope over default and automatic roots" {
-    mkdir -p "$HOME/.config/mole" "$HOME/Code/demo" "$HOME/Documents/demo" "$HOME/Library/CloudStorage/demo" "$HOME/selected root"
+    mkdir -p "$HOME/.config/void" "$HOME/Code/demo" "$HOME/Documents/demo" "$HOME/Library/CloudStorage/demo" "$HOME/selected root"
     touch "$HOME/Code/demo/pyproject.toml" "$HOME/Documents/demo/pyproject.toml"
-    printf '%s\n' "$HOME/selected root" "$HOME/offline" > "$HOME/.config/mole/purge_paths"
+    printf '%s\n' "$HOME/selected root" "$HOME/offline" > "$HOME/.config/void/purge_paths"
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/caches.sh"

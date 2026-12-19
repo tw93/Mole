@@ -3,18 +3,18 @@
 load helpers/common
 
 setup() {
-    mole_test_setup_home developer-state
+    void_test_setup_home developer-state
 }
 
 teardown() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 probe_developer_state() {
     local family="$1"
     local boundary="$2"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_NO_AUTH=1 MO_NO_OPLOG=1 FAMILY="$family" BOUNDARY="$boundary" \
+        VOID_TEST_NO_AUTH=1 VO_NO_OPLOG=1 FAMILY="$family" BOUNDARY="$boundary" \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -81,7 +81,7 @@ done
 if [[ "$BOUNDARY" == sink ]]; then
     # Protection belongs to automated cleanup, not explicit uninstall choices.
     for target in "${targets[@]}"; do
-        if MOLE_UNINSTALL_MODE=1 should_protect_path "$target"; then
+        if VOID_UNINSTALL_MODE=1 should_protect_path "$target"; then
             printf 'UNINSTALL_BLOCKED:%s\n' "$target"
             exit 1
         fi
@@ -107,21 +107,21 @@ EOF
 probe_yarn_berry_boundary() {
     local variant="$1"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VARIANT="$variant" \
-        MOLE_TEST_NO_AUTH=1 MO_NO_OPLOG=1 /bin/bash --noprofile --norc << 'EOF'
+        VOID_TEST_NO_AUTH=1 VO_NO_OPLOG=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 berry="$HOME/.yarn/berry/cache"
 classic="$HOME/Library/Caches/Yarn/v6/package.tgz"
 neighbor="$HOME/.yarn/berry/cache-backup/package.zip"
-mkdir -p "$berry/nested" "$(dirname "$classic")" "$(dirname "$neighbor")" "$HOME/.config/mole"
+mkdir -p "$berry/nested" "$(dirname "$classic")" "$(dirname "$neighbor")" "$HOME/.config/void"
 printf 'installed PnP dependency\n' > "$berry/package.zip"
 printf 'installed PnP dependency\n' > "$berry/nested/package.zip"
 printf 'download cache\n' > "$classic"
 printf 'neighbor control\n' > "$neighbor"
 if [[ "$VARIANT" == custom ]]; then
-    printf '%s\n' "$HOME/keep-unrelated/*" > "$HOME/.config/mole/whitelist"
+    printf '%s\n' "$HOME/keep-unrelated/*" > "$HOME/.config/void/whitelist"
 fi
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 npm() { return 1; }
 run_with_timeout() { shift; "$@"; }
 clean_pnpm_stores() { :; }
@@ -148,7 +148,7 @@ for target in "$berry" "$berry/package.zip" "$berry/nested/package.zip"; do
         exit 1
     fi
     should_protect_path "$target" || exit 1
-    if MOLE_UNINSTALL_MODE=1 should_protect_path "$target"; then
+    if VOID_UNINSTALL_MODE=1 should_protect_path "$target"; then
         echo "UNINSTALL_BLOCKED:$target"
         exit 1
     fi
@@ -220,7 +220,7 @@ for p in \
     "$HOME/.claude/worktrees/w"; do
     if should_protect_path "$p"; then echo "OVERPROTECTED|$p"; fi
 done
-MOLE_UNINSTALL_MODE=1 should_protect_path "$chrome/Extension State" && echo "UNINSTALL_BLOCKED"
+VOID_UNINSTALL_MODE=1 should_protect_path "$chrome/Extension State" && echo "UNINSTALL_BLOCKED"
 echo DONE
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }

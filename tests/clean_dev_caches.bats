@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home dev-caches
+    void_test_setup_home dev-caches
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 make_gh_cache_stub() {
@@ -40,7 +40,7 @@ SCRIPT
 assert_owner_cleanup_requires_confirmed_root() {
     local owner_tool="$1" owner_entry="$2"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
-        MOLE_TEST_NO_AUTH=1 OWNER_TOOL="$owner_tool" OWNER_ENTRY="$owner_entry" /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 OWNER_TOOL="$owner_tool" OWNER_ENTRY="$owner_entry" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -82,7 +82,7 @@ if [[ "$OWNER_TOOL" == pip3 ]]; then clean_uv_cache() { :; }; fi
 unset MISE_CACHE_DIR
 export UV_CACHE_DIR="$HOME/protected-owner"
 for probe_mode in failed timeout signal relative multiline empty whitelisted linked ancestor protected known allowed_link; do
-    MOLE_CLEAN_CANCEL_STATUS=0
+    VOID_CLEAN_CANCEL_STATUS=0
     WHITELIST_PATTERNS=("$HOME/protected-owner")
     [[ "$probe_mode" != known && "$probe_mode" != failed && "$probe_mode" != allowed_link ]] || WHITELIST_PATTERNS=()
     [[ "$probe_mode" != ancestor ]] || WHITELIST_PATTERNS=("$HOME/owner-parent/cache")
@@ -333,7 +333,7 @@ should_protect_path() { return 1; }
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 note_activity() { :; }
-mole_defer_cleanup_family() { printf 'DEFER:%s\n' "$1"; }
+void_defer_cleanup_family() { printf 'DEFER:%s\n' "$1"; }
 pgrep_calls=0
 pgrep() {
     pgrep_calls=$((pgrep_calls + 1))
@@ -566,7 +566,7 @@ EOF
 
             run env HOME="$HOME" PATH="$HOME/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
                 GH_TRACE="$trace" GH_HELP_RC="$help_rc" GH_CLEAR_RC="$clear_rc" \
-                MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
+                VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
                 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -584,7 +584,7 @@ set +e
 _run_developer_cleanup_step clean_dev_cloud
 rc=$?
 set -e
-printf 'RC=%s CANCEL=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS"
+printf 'RC=%s CANCEL=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS"
 EOF
 
             [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -797,7 +797,7 @@ EOF
 @test "clean_pnpm_stores finds a standalone pnpm that PATH does not carry" {
     # The standalone installer puts pnpm in ~/Library/pnpm and only the
     # user's shell profile adds it to PATH, so a scheduled or agent run of
-    # mo clean saw no pnpm and left a 650 MB store unmentioned.
+    # vo clean saw no pnpm and left a 650 MB store unmentioned.
     mkdir -p "$HOME/Library/pnpm"
     cat > "$HOME/Library/pnpm/pnpm" <<'SCRIPT'
 #!/bin/bash
@@ -1006,7 +1006,7 @@ sleep 5
 SCRIPT
     chmod +x "$fixture_home/bin/find"
     run env HOME="$fixture_home" PATH="$fixture_home/bin:$PATH" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TIMEOUT_HINT_SCAN_SEC=2 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TIMEOUT_HINT_SCAN_SEC=2 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -1079,9 +1079,9 @@ source "$PROJECT_ROOT/lib/clean/dev.sh"
 WHITELIST_PATTERNS=()
 SECONDS=0
 # Every build cache entry costs the whole scan budget, as thousands of them do.
-mole_cleanup_targets_exist() {
+void_cleanup_targets_exist() {
     case "$1" in
-        */caches/build-cache-*) SECONDS=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC)) ;;
+        */caches/build-cache-*) SECONDS=$((SECONDS + VOID_TIMEOUT_HINT_SCAN_SEC)) ;;
     esac
     return 0
 }
@@ -1155,7 +1155,7 @@ spinner=off
 start_section_spinner() { spinner=on; }
 stop_section_spinner() { spinner=off; }
 note_activity() { echo "ROW spinner=$spinner"; }
-mole_defer_cleanup_family() { echo "DEFER spinner=$spinner"; }
+void_defer_cleanup_family() { echo "DEFER spinner=$spinner"; }
 safe_clean() { echo "SAFE_CLEAN spinner=$spinner"; }
 case "$SCENARIO" in
     unknown) pgrep() { return 2; } ;;
@@ -1163,7 +1163,7 @@ case "$SCENARIO" in
     listing-failed) run_with_timeout() { return 124; } ;;
     whitelisted) is_path_whitelisted() { return 0; } ;;
     # The first entry spends the budget; the second hits the non-build deadline exit.
-    budget) is_path_whitelisted() { SECONDS=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC + 1)); return 1; } ;;
+    budget) is_path_whitelisted() { SECONDS=$((SECONDS + VOID_TIMEOUT_HINT_SCAN_SEC + 1)); return 1; } ;;
 esac
 clean_dev_jvm
 echo "RETURN spinner=$spinner"
@@ -1325,7 +1325,7 @@ EOF
 
 @test "clean_conda_metadata_caches honors package cache whitelist before conda clean" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-        MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
+        VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1357,7 +1357,7 @@ note_activity() { :; }
 run_with_timeout() { shift; "$@"; }
 npm() {
     if [[ "$1" == "config" && "$2" == "get" && "$3" == "cache" ]]; then
-        echo "/tmp/mole-custom-npm-cache"
+        echo "/tmp/void-custom-npm-cache"
         return 0
     fi
     return 0
@@ -1367,15 +1367,15 @@ EOF
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"npm cache directory|$HOME/.npm/_cacache/*"* ]] || return 1
-    [[ "$output" == *"npm cache directory (custom path)|/tmp/mole-custom-npm-cache/_cacache/*"* ]] || return 1
+    [[ "$output" == *"npm cache directory (custom path)|/tmp/void-custom-npm-cache/_cacache/*"* ]] || return 1
     [[ "$output" != *"/_npx/"* ]] || return 1
-    [[ "$output" == *"npm logs (custom path)|/tmp/mole-custom-npm-cache/_logs/*"* ]] || return 1
-    [[ "$output" == *"npm prebuilds (custom path)|/tmp/mole-custom-npm-cache/_prebuilds/*"* ]]
+    [[ "$output" == *"npm logs (custom path)|/tmp/void-custom-npm-cache/_logs/*"* ]] || return 1
+    [[ "$output" == *"npm prebuilds (custom path)|/tmp/void-custom-npm-cache/_prebuilds/*"* ]]
 }
 
 @test "clean_dev_npm preserves installed npx packages in default and custom caches (#1870)" {
     run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
-        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -1418,11 +1418,11 @@ EOF
     # pnpm keeps `pnpm dlx` packages under ~/Library/Caches/pnpm/dlx, beside
     # rebuildable registry metadata; the generic sweep used to take both.
     run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
-        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/bin/clean.sh"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 clean_pnpm_stores() { :; }
 clean_corepack_cache() { :; }
 bun() { return 1; }
@@ -1465,14 +1465,14 @@ EOF
     # plugins under plugins/, beside the caches `pdm cache clear` empties.
     # The generic sweep used to take the whole pdm root.
     run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
-        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
-mkdir -p "$HOME/.config/mole"
+mkdir -p "$HOME/.config/void"
 source "$PROJECT_ROOT/bin/clean.sh"
 # A saved entry of the user's own replaces the default rows, so only the
 # hard-safety list can keep the PDM folders.
-printf '%s\n' "$HOME/keep-unrelated/*" > "$HOME/.config/mole/whitelist"
-load_mole_whitelist "$HOME"
+printf '%s\n' "$HOME/keep-unrelated/*" > "$HOME/.config/void/whitelist"
+load_void_whitelist "$HOME"
 pip3() { return 1; }
 run_with_timeout() { shift; "$@"; }
 clean_trash() { :; }
@@ -1645,7 +1645,7 @@ bun() {
         return 0
     fi
     if [[ "$1" == "pm" && "$2" == "cache" ]]; then
-        echo "/tmp/mole-bun-cache"
+        echo "/tmp/void-bun-cache"
         return 0
     fi
     return 0
@@ -1761,7 +1761,7 @@ clean_corepack_cache() { :; }
 debug_log() { :; }
 note_activity() { :; }
 safe_clean() { echo "SAFE_CLEAN:$2"; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 run_with_timeout() { shift; "$@"; }
 npm() { return 0; }
 bun_process_state() {
@@ -1810,11 +1810,11 @@ EOF
     [[ "$output" == *"CASE=custom-bun-cache:1 RM=1 ORPHAN=1"* ]] || { echo "$output"; return 1; }
 }
 
-@test "bun owner cleanup runs bun pm inside a package.json folder of its own, wherever mo clean starts" {
+@test "bun owner cleanup runs bun pm inside a package.json folder of its own, wherever vo clean starts" {
     # bun 1.4 runs `bun pm` only inside a project: started from HOME, both the
     # cache lookup and `bun pm cache rm` exited 1 and the cache was never
-    # cleaned. Both now run from one Mole-owned folder that holds only an empty
-    # package.json, and nothing is written where mo clean started.
+    # cleaned. Both now run from one Void-owned folder that holds only an empty
+    # package.json, and nothing is written where vo clean started.
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1874,7 +1874,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-mole_pgrep_any() { echo "PROBE:$*"; return 1; }
+void_pgrep_any() { echo "PROBE:$*"; return 1; }
 bun_process_state || true
 EOF
 
@@ -1884,13 +1884,13 @@ EOF
 
 @test "uv and bun caches without a usable owner are cleared only when no owner process runs" {
     # An unresolvable uv or bun does not prove its cache is orphaned; a copy
-    # outside Mole's PATH may still be using it.
+    # outside Void's PATH may still be using it.
     run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
-        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/bin/clean.sh"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 clean_pnpm_stores() { :; }
 clean_corepack_cache() { :; }
 bun() { return 1; }
@@ -1921,7 +1921,7 @@ EOF
     # Ctrl-C while `bun pm cache rm` holds the terminal reaches only the child.
     # A signal stops cleanup; a plain failure, a timeout or an errno-derived
     # status above 127 skips bun without removing its cache directly.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_CURRENT_COMMAND=clean \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1952,13 +1952,13 @@ bun() {
 }
 mkdir -p "$HOME/custom-bun-cache"
 for BUN_RM_RC in 130 143 1 124 243; do
-    MOLE_CLEAN_CANCEL_STATUS=0
-    MOLE_CLEAN_CANCEL_SOURCE=""
+    VOID_CLEAN_CANCEL_STATUS=0
+    VOID_CLEAN_CANCEL_SOURCE=""
     rc=0
     clean_dev_npm > "$HOME/bun-case.out" || rc=$?
     fallback=$(grep -c '^SAFE_CLEAN:Bun cache$' "$HOME/bun-case.out" || true)
     printf 'BUN=%s RC=%s CANCEL=%s SOURCE=%s FALLBACK=%s\n' \
-        "$BUN_RM_RC" "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$MOLE_CLEAN_CANCEL_SOURCE" "$fallback"
+        "$BUN_RM_RC" "$rc" "$VOID_CLEAN_CANCEL_STATUS" "$VOID_CLEAN_CANCEL_SOURCE" "$fallback"
 done
 EOF
 
@@ -1975,7 +1975,7 @@ EOF
 # function would never be reached. Every call is logged to $HOME/docker.calls.
 _docker_prune_fake() {
     # shellcheck disable=SC2016  # Body is written to the fake script verbatim.
-    mole_test_fake_command docker '
+    void_test_fake_command docker '
 printf "%s\n" "$*" >> "$HOME/docker.calls"
 case "$1 $2" in
     "context show")
@@ -2005,7 +2005,7 @@ _run_clean_dev_docker() {
     rm -rf "$test_home"
     mkdir -p "$test_home"
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-        MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 "$@" \
+        VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 "$@" \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -2017,7 +2017,7 @@ log_warning_to_file() { echo "WARN:$*"; }
 total_size_cleaned=0
 rc=0
 clean_dev_docker || rc=$?
-printf 'RC=%s CANCEL=%s FREED_KB=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$total_size_cleaned"
+printf 'RC=%s CANCEL=%s FREED_KB=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS" "$total_size_cleaned"
 EOF
 }
 
@@ -2176,7 +2176,7 @@ EOF
     touch "$orb_data/data.img.raw"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-        MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
+        VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -2187,11 +2187,11 @@ debug_log() { :; }
 get_path_size_kb() { return 124; }
 rc=0
 clean_dev_docker || rc=$?
-printf 'TIMEOUT RC=%s CANCEL=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS"
+printf 'TIMEOUT RC=%s CANCEL=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS"
 get_path_size_kb() { return 130; }
 rc=0
 clean_dev_docker || rc=$?
-printf 'SIGNAL RC=%s CANCEL=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS"
+printf 'SIGNAL RC=%s CANCEL=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -2251,7 +2251,7 @@ EOF
 
 @test "ChatGPT running keeps Codex runtime and update staging cleanup dormant (#1305)" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     local case_home="$HOME/chatgpt-running-case"
     local runtime_root="$case_home/.cache/codex-runtimes"
     local staging_root="$case_home/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation"
@@ -2263,7 +2263,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 pgrep() { [[ "$1" == "-x" && "$2" == "ChatGPT" ]]; }
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
@@ -2321,7 +2321,7 @@ safe_clean() { echo "SAFE_CLEAN:$2|$1"; }
 pgrep() { return 1; }
 is_path_whitelisted() { return 1; }
 note_activity() { :; }
-_mole_record_clean_cancellation() { echo "CANCELLED:$1"; }
+_void_record_clean_cancellation() { echo "CANCELLED:$1"; }
 get_path_size_kb() { return 124; }
 rc=0
 clean_codex_runtimes || rc=$?
@@ -2598,7 +2598,7 @@ EOF
 
 @test "empty Codex cache leaves and fresh staging do not register active cleanup" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     local case_home="$HOME/codex-empty-active"
     local cache_root="$case_home/Library/Caches/Codex/Default/Cache"
     local staging_root="$case_home/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation"
@@ -2627,7 +2627,7 @@ EOF
 
 @test "clean_codex_desktop_staging selects only stale first-level installation directories" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     local staging_root="$HOME/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation"
     rm -rf "$staging_root"
     mkdir -p "$staging_root/stale/Codex.app" "$staging_root/fresh/Codex.app"
@@ -2640,7 +2640,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 pgrep() { return 1; }
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
@@ -2687,7 +2687,7 @@ EOF
 
 @test "clean_codex_desktop_staging rechecks physical containment after sizing" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     local case_home="$HOME/codex-staging-containment-race"
     local sparkle_parent="$case_home/Library/Caches/com.openai.codex"
     local sparkle_root="$sparkle_parent/org.sparkle-project.Sparkle"
@@ -2697,7 +2697,7 @@ EOF
     touch "$staging_entry/owned" "$outside/Installation/stale/OUTSIDE_SENTINEL"
     touch -t 202001010000 "$staging_entry" "$outside/Installation/stale"
 
-    run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 DRY_RUN=false /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 DRY_RUN=false /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
@@ -2724,7 +2724,7 @@ EOF
 
 @test "clean_codex_desktop_staging does not defer compiled-model-only candidates" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     local case_home="$HOME/codex-staging-compiled-only"
     local stale="$case_home/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation/stale"
     mkdir -p "$stale/com.apple.e5rt.e5bundlecache"
@@ -2750,7 +2750,7 @@ EOF
 
 @test "clean_codex_desktop_staging skips while Codex or Sparkle updater is running" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     local staging_root="$HOME/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation"
     rm -rf "$staging_root"
     mkdir -p "$staging_root/stale"
@@ -2789,7 +2789,7 @@ EOF
 
 @test "clean_codex_desktop_staging skips open files and honors whitelist" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     local staging_root="$HOME/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation"
     rm -rf "$staging_root"
     mkdir -p "$staging_root/stale"
@@ -2799,7 +2799,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 pgrep() { return 1; }
 lsof() { printf 'n%s\n' "$HOME/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation/stale/Codex.app"; }
 run_with_timeout() { shift; "$@"; }
@@ -2814,12 +2814,12 @@ EOF
     [[ "$output" != *"SAFE_CLEAN:"* ]] || return 1
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-        MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
+        VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 pgrep() { return 1; }
 lsof() { return 1; }
 run_with_timeout() { return 124; }
@@ -2827,7 +2827,7 @@ is_path_whitelisted() { return 1; }
 safe_clean() { echo "SAFE_CLEAN:$2|$1"; }
 note_activity() { :; }
 clean_codex_desktop_staging
-printf 'CANCEL=%s\n' "$MOLE_CLEAN_CANCEL_STATUS"
+printf 'CANCEL=%s\n' "$VOID_CLEAN_CANCEL_STATUS"
 EOF
 
     [ "$status" -eq 0 ]
@@ -2852,7 +2852,7 @@ EOF
 
 @test "clean_codex_desktop_staging fails closed when lsof is unavailable" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     local staging_root="$HOME/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation"
     rm -rf "$staging_root"
     mkdir -p "$staging_root/stale"
@@ -2885,28 +2885,28 @@ EOF
 
 @test "the debug flag never changes the codex staging open-file verdict" {
     # The stderr file is evidence: lsof exit 1 counts as "idle" only when it
-    # is empty. run_with_timeout traces into that stream under MO_DEBUG=1, so
-    # without MO_DEBUG=0 on the capture every idle staging root read as
+    # is empty. run_with_timeout traces into that stream under VO_DEBUG=1, so
+    # without VO_DEBUG=0 on the capture every idle staging root read as
     # "could not tell" under --debug. The stub reproduces the trace on purpose.
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 mkdir -p "$HOME/codex-staging-idle"
 lsof() { return 1; }
 run_with_timeout() {
     local duration="$1"
     shift
-    if [[ "${MO_DEBUG:-0}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-0}" == "1" ]]; then
         echo "[TIMEOUT] Running with ${duration}s timeout: $*" >&2
     fi
     "$@"
 }
-export MO_DEBUG=0
+export VO_DEBUG=0
 quiet=0
 codex_sparkle_staging_has_open_files "$HOME/codex-staging-idle" || quiet=$?
-export MO_DEBUG=1
+export VO_DEBUG=1
 loud=0
 codex_sparkle_staging_has_open_files "$HOME/codex-staging-idle" || loud=$?
 printf 'QUIET=%s LOUD=%s\n' "$quiet" "$loud"
@@ -2921,7 +2921,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 1; }
 run_with_timeout() {
     echo "lsof: cannot stat test path" >&2
@@ -2963,7 +2963,7 @@ EOF
 
 @test "clean_codex_desktop_staging rechecks Codex at the deletion boundary" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     local staging_root="$HOME/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation"
     rm -rf "$staging_root" "$HOME/codex-staging-probes"
     mkdir -p "$staging_root/stale"
@@ -2997,7 +2997,7 @@ EOF
 
 @test "clean_codex_desktop_staging revalidates candidate age before deletion" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     local staging_root="$HOME/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation"
     rm -rf "$staging_root" "$HOME/codex-staging-age-probes"
     mkdir -p "$staging_root/stale"
@@ -3032,7 +3032,7 @@ EOF
 
 @test "clean_codex_desktop_staging routes dry-run candidates through safe_clean" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     local staging_root="$HOME/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation"
     rm -rf "$staging_root"
     mkdir -p "$staging_root/stale"
@@ -3042,7 +3042,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 pgrep() { return 1; }
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
@@ -3119,7 +3119,7 @@ EOF
     printf 'cache\n' > "$cache_root/bincache00py310/module.bin"
     printf 'keep\n' > "$cache_root/config.json"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -3170,7 +3170,7 @@ pyinstaller_build_process_state() {
     [[ $probe_calls -eq 1 ]] && return 1
     return 0
 }
-mole_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
+void_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
 safe_clean() { printf 'UNEXPECTED_CLEAN=%s\n' "$1"; }
 safe_clean_guarded() {
     local guard="$1"
@@ -3229,7 +3229,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-mole_darwin_user_cache_root() { printf '%s\n' "$DARWIN_CACHE"; }
+void_darwin_user_cache_root() { printf '%s\n' "$DARWIN_CACHE"; }
 clang_module_cache_process_state() { return 1; }
 safe_clean() {
     local description="${!#}"
@@ -3260,7 +3260,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
+VOID_CURRENT_COMMAND=clean
 clang_module_cache_process_state() { return 1; }
 note_activity() { :; }
 later_step() { LATER=ran; }
@@ -3282,7 +3282,7 @@ run_with_timeout() {
 }
 
 for RESOLVER_FAIL_RC in 0 124 1 130 143; do
-    MOLE_CLEAN_CANCEL_STATUS=0
+    VOID_CLEAN_CANCEL_STATUS=0
     : > "$CLANG_TRACE"
     rc=0
     _run_developer_cleanup_step clean_dev_other_langs || rc=$?
@@ -3290,7 +3290,7 @@ for RESOLVER_FAIL_RC in 0 124 1 130 143; do
     _run_developer_cleanup_step later_step || true
     cleans=$(wc -l < "$CLANG_TRACE" | tr -d ' ')
     printf 'RC_IN=%s RC=%s CANCEL=%s LATER=%s CLEANS=%s\n' \
-        "$RESOLVER_FAIL_RC" "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$LATER" "$cleans"
+        "$RESOLVER_FAIL_RC" "$rc" "$VOID_CLEAN_CANCEL_STATUS" "$LATER" "$cleans"
 done
 EOF
 
@@ -3322,7 +3322,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 safe_clean() { echo "$2|$1"; }
-mole_cleanup_targets_exist() { return 0; }
+void_cleanup_targets_exist() { return 0; }
 rust_build_process_state() { return 1; }
 rustup_process_state() { return 1; }
 clean_dev_rust
@@ -3332,7 +3332,7 @@ EOF
     [[ "$output" == *"Rust cargo cache|$HOME/.local/share/mise/cargo/registry/cache/*"* ]] || return 1
     # registry/src keeps offline builds working after registry/cache is emptied.
     [[ "$output" != *"/registry/src"* ]] || return 1
-    # Cargo owns age-aware GC for git checkouts; Mole must not sweep the store.
+    # Cargo owns age-aware GC for git checkouts; Void must not sweep the store.
     [[ "$output" != *"/cargo/git"* ]] || return 1
     [[ "$output" == *"Rustup downloads cache|$HOME/.local/share/mise/rustup/downloads/*"* ]] || return 1
     [[ "$output" != *"/registry/index/"* ]] || return 1
@@ -3351,7 +3351,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-mole_cleanup_targets_exist() { return 0; }
+void_cleanup_targets_exist() { return 0; }
 rust_build_process_state() { return 1; }
 rustup_process_state() { return 1; }
 safe_clean() { printf 'DELETE=%s|%s\n' "$2" "$1"; }
@@ -3380,7 +3380,7 @@ unset CARGO_HOME RUSTUP_HOME
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 safe_clean() { echo "$2|$1"; }
-mole_cleanup_targets_exist() { return 0; }
+void_cleanup_targets_exist() { return 0; }
 rust_build_process_state() { return 1; }
 rustup_process_state() { return 1; }
 clean_dev_rust
@@ -3403,10 +3403,10 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-mole_cleanup_targets_exist() { return 0; }
+void_cleanup_targets_exist() { return 0; }
 rust_build_process_state() { return 0; }
 rustup_process_state() { return 1; }
-mole_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
+void_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
 safe_clean() { printf 'DELETE=%s|%s\n' "$2" "$1"; }
 clean_dev_rust
 EOF
@@ -3425,7 +3425,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-mole_cleanup_targets_exist() { return 0; }
+void_cleanup_targets_exist() { return 0; }
 rust_build_process_state() { return 2; }
 rustup_process_state() { return 1; }
 safe_clean() { printf 'DELETE=%s|%s\n' "$2" "$1"; }
@@ -3448,14 +3448,14 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-mole_cleanup_targets_exist() { return 0; }
+void_cleanup_targets_exist() { return 0; }
 probe_calls=0
 rust_build_process_state() {
     probe_calls=$((probe_calls + 1))
     [[ $probe_calls -eq 1 ]] && return 1
     return 0
 }
-mole_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
+void_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
 safe_clean() { printf 'DELETE=%s|%s\n' "$2" "$1"; }
 safe_clean_guarded() {
     local guard="$1"
@@ -3481,14 +3481,14 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-mole_cleanup_targets_exist() { return 0; }
+void_cleanup_targets_exist() { return 0; }
 rust_build_process_state() { return 1; }
-mole_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
+void_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
 safe_clean() { printf 'DELETE=%s|%s\n' "$2" "$1"; }
 safe_clean_guarded() {
     local guard="$1"
     shift
-    if [[ "$_MOLE_RUST_CACHE_ROOT" == "$HOME/.cargo/registry/cache" ]]; then
+    if [[ "$_VOID_RUST_CACHE_ROOT" == "$HOME/.cargo/registry/cache" ]]; then
         mv "$HOME/.cargo/registry/cache" "$HOME/.cargo/registry/cache-original"
         ln -s "$HOME/outside-rust-cache" "$HOME/.cargo/registry/cache"
     fi
@@ -3651,7 +3651,7 @@ total_items=0
 note_activity() { :; }
 rust_build_process_state() { return 1; }
 rustup_process_state() { return 0; }
-mole_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
+void_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
 clean_dev_rust
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -3675,7 +3675,7 @@ total_size_cleaned=0
 total_items=0
 note_activity() { :; }
 typescript_cache_process_state() { return 0; }
-mole_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
+void_defer_cleanup_family() { printf 'DEFER=%s\n' "$1"; }
 clean_dev_typescript
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -3701,7 +3701,7 @@ EOF
     [ ! -e "$HOME/.cache/typescript/5.8" ]
 }
 
-@test "_mole_lsof_stderr_has_error ignores unreachable mount warnings but catches opendir failures" {
+@test "_void_lsof_stderr_has_error ignores unreachable mount warnings but catches opendir failures" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -3710,9 +3710,9 @@ cat > "$f" << 'ERR'
 lsof: WARNING: can't stat() smbfs file system /Volumes/NAS
       Output information may be incomplete.
 ERR
-! _mole_lsof_stderr_has_error "$f" || { echo "false positive on mount warning"; exit 1; }
+! _void_lsof_stderr_has_error "$f" || { echo "false positive on mount warning"; exit 1; }
 printf "lsof: WARNING: can't opendir(/private/tmp/locked): Permission denied\n" >> "$f"
-_mole_lsof_stderr_has_error "$f" || { echo "missed real opendir error"; exit 1; }
+_void_lsof_stderr_has_error "$f" || { echo "missed real opendir error"; exit 1; }
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
@@ -4184,7 +4184,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-mole_pgrep_any() {
+void_pgrep_any() {
     printf 'PROBE=%s\n' "$*"
     return 0
 }
@@ -4203,12 +4203,12 @@ EOF
 @test "clean_dev_go skips a timed-out owner cleanup without cancelling" {
     # A timed-out `go clean` is an owner command timeout, so like every
     # clean_tool_cache owner it skips this cache instead of stopping all later
-    # cleanup. The build cache still runs and mole.log names what timed out.
+    # cleanup. The build cache still runs and void.log names what timed out.
     local module_root="$HOME/go-module-timeout"
     local build_root="$HOME/go-build-timeout"
     local trace="$HOME/go-clean-timeout.trace"
     mkdir -p "$module_root" "$build_root"
-    rm -f "$trace" "$HOME/Library/Logs/mole/mole.log"
+    rm -f "$trace" "$HOME/Library/Logs/void/void.log"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         GO_MODULE_ROOT="$module_root" GO_BUILD_ROOT="$build_root" GO_TRACE="$trace" \
@@ -4217,8 +4217,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 go() { :; }
 run_with_timeout() {
     shift
@@ -4241,7 +4241,7 @@ note_activity() { :; }
 clean_rc=0
 clean_dev_go || clean_rc=$?
 printf 'rc=%s\n' "$clean_rc"
-printf 'CANCEL=%s\n' "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+printf 'CANCEL=%s\n' "${VOID_CLEAN_CANCEL_STATUS:-0}"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -4249,7 +4249,7 @@ EOF
     [[ "$output" == *"CANCEL=0"* ]] || return 1
     [[ "$output" == *"Go module cache · stopped (timed out)"* ]] || return 1
     grep -qFx "env GOFLAGS=-modcacherw GOTOOLCHAIN=local GOCACHE=$build_root go clean -cache" "$trace" || return 1
-    grep -qF "Go module cache timed out after" "$HOME/Library/Logs/mole/mole.log" || return 1
+    grep -qF "Go module cache timed out after" "$HOME/Library/Logs/void/void.log" || return 1
     rm -f "$trace"
     rm -rf "$module_root" "$build_root"
 }
@@ -4274,7 +4274,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN="$TEST_DRY_RUN"
-MOLE_CURRENT_COMMAND=clean
+VOID_CURRENT_COMMAND=clean
 go() { :; }
 run_with_timeout() {
     local budget="$1"
@@ -4328,7 +4328,7 @@ EOF
     [[ "$output" == $'empty=20\nabc=20\n0=20\n614400=20\n614401=21\n2858708=94\n20971520=300' ]] || { echo "$output"; return 1; }
 
     # An overridden floor below one second still yields whole scaled seconds.
-    run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_TIMEOUT_PKG_CLEANUP_SEC=0.5 /bin/bash --noprofile --norc <<'EOF'
+    run env PROJECT_ROOT="$PROJECT_ROOT" VOID_TIMEOUT_PKG_CLEANUP_SEC=0.5 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -4339,7 +4339,7 @@ EOF
 
     # A malformed override never reaches shell arithmetic; a measured cache
     # still gets its scaled seconds.
-    run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_TIMEOUT_PKG_CLEANUP_SEC=abc /bin/bash --noprofile --norc <<'EOF'
+    run env PROJECT_ROOT="$PROJECT_ROOT" VOID_TIMEOUT_PKG_CLEANUP_SEC=abc /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -4366,8 +4366,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 go() { :; }
 run_with_timeout() {
     shift
@@ -4390,7 +4390,7 @@ note_activity() { :; }
 clean_rc=0
 clean_dev_go || clean_rc=$?
 printf 'rc=%s\n' "$clean_rc"
-printf 'CANCEL=%s\n' "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+printf 'CANCEL=%s\n' "${VOID_CLEAN_CANCEL_STATUS:-0}"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -4412,8 +4412,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 go() { :; }
 run_with_timeout() {
     shift
@@ -4430,8 +4430,8 @@ note_activity() { :; }
 clean_rc=0
 clean_dev_go || clean_rc=$?
 printf 'rc=%s\n' "$clean_rc"
-printf 'CANCEL=%s\n' "${MOLE_CLEAN_CANCEL_STATUS:-0}"
-printf 'SOURCE=%s\n' "${MOLE_CLEAN_CANCEL_SOURCE:-}"
+printf 'CANCEL=%s\n' "${VOID_CLEAN_CANCEL_STATUS:-0}"
+printf 'SOURCE=%s\n' "${VOID_CLEAN_CANCEL_SOURCE:-}"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -4457,7 +4457,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
+VOID_CURRENT_COMMAND=clean
 go() { :; }
 run_with_timeout() {
     shift
@@ -4482,7 +4482,7 @@ later_step() { LATER=ran; }
 for scenario in none:0 GOMODCACHE:124 GOCACHE:124 GOMODCACHE:130 GOCACHE:143; do
     RESOLVER_FAIL_KIND="${scenario%%:*}"
     RESOLVER_FAIL_RC="${scenario##*:}"
-    MOLE_CLEAN_CANCEL_STATUS=0
+    VOID_CLEAN_CANCEL_STATUS=0
     : > "$GO_TRACE"
     rc=0
     _run_developer_cleanup_step clean_dev_go || rc=$?
@@ -4490,7 +4490,7 @@ for scenario in none:0 GOMODCACHE:124 GOCACHE:124 GOMODCACHE:130 GOCACHE:143; do
     _run_developer_cleanup_step later_step || true
     cleans=$(grep -c '^CLEAN:' "$GO_TRACE" || true)
     printf 'SCENARIO=%s RC=%s CANCEL=%s LATER=%s CLEANS=%s\n' \
-        "$scenario" "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$LATER" "$cleans"
+        "$scenario" "$rc" "$VOID_CLEAN_CANCEL_STATUS" "$LATER" "$cleans"
 done
 EOF
 
@@ -4547,7 +4547,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-mole_cleanup_targets_exist() { return 1; }
+void_cleanup_targets_exist() { return 1; }
 safe_clean() { echo "$2|$1"; }
 clean_dev_jvm
 EOF
@@ -4644,14 +4644,14 @@ EOF
 
 @test "clean_nuget_http_cache clears NuGet's download caches only while no .NET process runs" {
     run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
-        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/bin/clean.sh"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 DRY_RUN=false
 export DRY_RUN
-mole_pgrep_any() { echo "PROBE $*"; return 1; }
+void_pgrep_any() { echo "PROBE $*"; return 1; }
 nuget_process_state || true
 nuget="$HOME/.local/share/NuGet"
 seed() {
@@ -4751,14 +4751,14 @@ EOF
 
 @test "clean_arduino_staging_cache clears downloaded archives only while Arduino is not running (#2259)" {
     run env HOME="$BATS_TEST_TMPDIR/arduino-home" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
-        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+        VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/bin/clean.sh"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 DRY_RUN=false
 export DRY_RUN
-mole_pgrep_any() { echo "PROBE $*"; return 1; }
+void_pgrep_any() { echo "PROBE $*"; return 1; }
 arduino_process_state || true
 arduino="$HOME/Library/Arduino15"
 staging="$arduino/staging"
@@ -4857,7 +4857,7 @@ EOF
     touch "$HOME/Code/A/.next/cache/output"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-        MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
+        VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -4880,8 +4880,8 @@ process_project_cache_matches "$matches_file"
 rc=$?
 set -e
 rm -f "$matches_file"
-printf 'RC=%s CANCEL=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS"
-[[ $rc -eq 124 && $MOLE_CLEAN_CANCEL_STATUS -eq 124 ]]
+printf 'RC=%s CANCEL=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS"
+[[ $rc -eq 124 && $VOID_CLEAN_CANCEL_STATUS -eq 124 ]]
 EOF
 
     [ "$status" -eq 0 ] || return 1
@@ -4893,7 +4893,7 @@ EOF
 
 @test "clean_dev_misc includes Chrome DevTools MCP cache when server not running" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     mkdir -p "$HOME/.cache/chrome-devtools-mcp/chrome-profile/Default/Cache"
     touch "$HOME/.cache/chrome-devtools-mcp/chrome-profile/Default/Cache/data"
 
@@ -4918,7 +4918,7 @@ EOF
 
 @test "clean_dev_misc skips Chrome DevTools MCP cache when server is running" {
     # Spotlight lists no other Codex copy, as on a machine without Codex.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     mkdir -p "$HOME/.cache/chrome-devtools-mcp/chrome-profile/Default/Cache"
     touch "$HOME/.cache/chrome-devtools-mcp/chrome-profile/Default/Cache/data"
 
@@ -5039,7 +5039,7 @@ source "$PROJECT_ROOT/lib/clean/dev.sh"
 note_activity() { :; }
 # Only the busy profile has a Chrome started on it.
 pgrep() { [[ "$2" == *"mcp-chrome-busy"* ]]; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 safe_clean() { echo "SAFE_CLEAN:${*: -1}|$*"; }
 clean_playwright_mcp_caches
 EOF
@@ -5069,7 +5069,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 note_activity() { :; }
 pgrep() { return 1; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 safe_clean() { echo "UNEXPECTED_CLEAN:$1"; }
 clean_playwright_mcp_caches
 EOF
@@ -5097,7 +5097,7 @@ pgrep() {
     echo call >> "$CALLS"
     [[ $(wc -l < "$CALLS") -gt 1 ]]
 }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 safe_clean() { echo "UNEXPECTED_CLEAN:$*"; }
 clean_playwright_mcp_caches
 EOF
@@ -5176,7 +5176,7 @@ EOF
 # Each case below gets its own HOME: they assert exact row counts, and the
 # shared file HOME already holds other worktree fixtures.
 _worktree_hint_run() {
-    run env HOME="$1" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean \
+    run env HOME="$1" PROJECT_ROOT="$PROJECT_ROOT" VOID_CURRENT_COMMAND=clean \
         SIZE_STUB_RC="${2:-0}" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -5189,7 +5189,7 @@ get_path_size_kb() {
 }
 rc=0
 report_agent_worktree_candidates || rc=$?
-printf 'RC=%s CANCEL=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-none}"
+printf 'RC=%s CANCEL=%s\n' "$rc" "${VOID_CLEAN_CANCEL_STATUS:-none}"
 EOF
 }
 
@@ -5365,7 +5365,7 @@ PLIST
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 pgrep() { return 1; }
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
@@ -5399,7 +5399,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 pgrep() { return 1; }
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
@@ -5429,7 +5429,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 pgrep() { return 1; }
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
@@ -5460,7 +5460,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 pgrep() { return 1; }
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
@@ -5567,10 +5567,10 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 run_with_timeout() { shift; "$@"; }
 staging_root="$HOME/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation"
-_MOLE_CODEX_STAGING_ROOT="$staging_root"
-_MOLE_CODEX_STAGING_ENTRY="$staging_root/entry"
-_MOLE_CODEX_STAGING_MODE="superseded"
-_MOLE_CODEX_INSTALLED_BUILD="5848"
+_VOID_CODEX_STAGING_ROOT="$staging_root"
+_VOID_CODEX_STAGING_ENTRY="$staging_root/entry"
+_VOID_CODEX_STAGING_MODE="superseded"
+_VOID_CODEX_INSTALLED_BUILD="5848"
 
 _codex_installed_build_version() { echo "5900"; }
 if _codex_staging_entry_is_still_stale; then
@@ -5610,7 +5610,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 pgrep() { return 1; }
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
@@ -5645,7 +5645,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 pgrep() { [[ "$*" == *"-x Codex"* ]] && return 0; return 1; }
-mole_defer_cleanup_family() { echo "DEFERRED:$1"; }
+void_defer_cleanup_family() { echo "DEFERRED:$1"; }
 safe_remove() { echo "UNEXPECTED_DELETE:$1"; }
 note_activity() { :; }
 clean_codex_crashpad_pending
@@ -5753,14 +5753,14 @@ source "$PROJECT_ROOT/lib/clean/dev.sh"
 activities=0
 note_activity() { activities=$((activities + 1)); }
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 clean_tool_cache "ok cache" "" true
 clean_tool_cache "failing cache" "" false
 owner_timeout() { return 124; }
 clean_tool_cache "slow cache" "" owner_timeout
 printf 'ACTIVITIES=%s\n' "$activities"
-printf 'CANCEL=%s\n' "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+printf 'CANCEL=%s\n' "${VOID_CLEAN_CANCEL_STATUS:-0}"
 EOF
 
     [ "$status" -eq 0 ] || return 1
@@ -5770,7 +5770,7 @@ EOF
     [[ "$output" == *"ACTIVITIES=1"* ]] || return 1
     [[ "$output" == *"CANCEL=0"* ]] || return 1
     grep -qF "WARNING: slow cache timed out and was skipped: owner_timeout" \
-        "$HOME/Library/Logs/mole/mole.log"
+        "$HOME/Library/Logs/void/void.log"
 }
 
 @test "clean_tool_cache logs owner cleanups and whitelist skips in operations.log" {
@@ -5778,13 +5778,13 @@ EOF
     mkdir -p "$oplog_home"
     run env HOME="$oplog_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
-unset MO_NO_OPLOG
+unset VO_NO_OPLOG
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 note_activity() { :; }
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 clean_tool_cache "ok cache" "$HOME/.cache/ok" true
 clean_tool_cache "failing cache" "$HOME/.cache/failing" false
 clean_tool_cache "noop cache" "$HOME/.cache/noop" :
@@ -5793,7 +5793,7 @@ clean_tool_cache "kept cache" "$HOME/.cache/kept" true
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    local oplog="$oplog_home/Library/Logs/mole/operations.log"
+    local oplog="$oplog_home/Library/Logs/void/operations.log"
     grep -Fq "[clean] REMOVED $oplog_home/.cache/ok (owner command: ok cache)" "$oplog" || { cat "$oplog"; return 1; }
     grep -Fq "[clean] SKIPPED $oplog_home/.cache/kept (whitelist)" "$oplog" || { cat "$oplog"; return 1; }
     ! grep -Fq ".cache/failing" "$oplog" || { cat "$oplog"; return 1; }
@@ -5806,8 +5806,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 note_activity() { echo ACTIVITY; }
 debug_log() { echo "DEBUG:$*"; }
 owner() { return "$owner_rc"; }
@@ -5815,7 +5815,7 @@ for owner_rc in 128 160 192 243 255; do
     _run_developer_cleanup_step clean_tool_cache "owner $owner_rc" "" owner
 done
 clean_tool_cache "later owner" "" true
-printf 'CANCEL=%s\n' "$MOLE_CLEAN_CANCEL_STATUS"
+printf 'CANCEL=%s\n' "$VOID_CLEAN_CANCEL_STATUS"
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"owner command exited 243"* ]] || return 1
@@ -5831,16 +5831,16 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
+VOID_CURRENT_COMMAND=clean
 note_activity() { echo UNEXPECTED_ACTIVITY; }
 debug_log() { echo "DEBUG:$*"; }
 owner() { return "$owner_rc"; }
 later() { echo UNEXPECTED_LATER; }
 for owner_rc in 129 130 131 137 143 159; do
-    MOLE_CLEAN_CANCEL_STATUS=0
+    VOID_CLEAN_CANCEL_STATUS=0
     rc=0
     clean_tool_cache "signal owner" "" owner || rc=$?
-    [[ "$rc" -eq "$owner_rc" && "$MOLE_CLEAN_CANCEL_STATUS" -eq "$owner_rc" ]] || exit 1
+    [[ "$rc" -eq "$owner_rc" && "$VOID_CLEAN_CANCEL_STATUS" -eq "$owner_rc" ]] || exit 1
     clean_tool_cache "later owner" "" later || :
 done
 echo SIGNALS_PRESERVED
@@ -5889,7 +5889,7 @@ SCRIPT
     done
 
     run env HOME="$test_home" PATH="$test_home/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_CURRENT_COMMAND=clean /bin/bash --noprofile --norc <<'EOF'
+        VOID_CURRENT_COMMAND=clean /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -5904,7 +5904,7 @@ export -f pgrep
 DRY_RUN=false
 rc=0
 clean_pnpm_stores || rc=$?
-printf 'RC=%s CANCEL=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-none}"
+printf 'RC=%s CANCEL=%s\n' "$rc" "${VOID_CLEAN_CANCEL_STATUS:-none}"
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -5933,7 +5933,7 @@ case "$*" in
 esac
 SCRIPT
             chmod +x "$test_home/bin/$tool"
-            run env HOME="$test_home" PATH="$test_home/bin:/usr/bin:/bin"                 PROJECT_ROOT="$PROJECT_ROOT" TOOL="$tool" OWNER_RC="$code"                 MOLE_CURRENT_COMMAND=clean /bin/bash --noprofile --norc <<'EOF'
+            run env HOME="$test_home" PATH="$test_home/bin:/usr/bin:/bin"                 PROJECT_ROOT="$PROJECT_ROOT" TOOL="$tool" OWNER_RC="$code"                 VOID_CURRENT_COMMAND=clean /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -5958,7 +5958,7 @@ clean_dev_automation_browsers() { echo later-section >> "$HOME/trace"; }
 clean_dev_orphan_servers() { echo later-section >> "$HOME/trace"; }
 rc=0
 clean_developer_tools || rc=$?
-printf 'RC=%s CANCEL=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+printf 'RC=%s CANCEL=%s\n' "$rc" "${VOID_CLEAN_CANCEL_STATUS:-0}"
 EOF
             [ "$status" -eq 0 ] || { echo "$output"; return 1; }
             [[ "$output" == *"RC=$code CANCEL=$code"* ]] || { echo "$tool: $output"; return 1; }
@@ -5976,7 +5976,7 @@ owner() { echo UNEXPECTED_OWNER; }
 is_path_whitelisted() { echo UNEXPECTED_WHITELIST; return 1; }
 for pending in 124 130; do
     for DRY_RUN in false true; do
-        MOLE_CLEAN_CANCEL_STATUS="$pending"
+        VOID_CLEAN_CANCEL_STATUS="$pending"
         rc=0
         clean_tool_cache "pending cache" "$HOME/cache" owner || rc=$?
         [[ "$rc" == "$pending" ]] || exit 1
@@ -6008,14 +6008,14 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 run_with_timeout() { shift; "$@"; }
 is_path_whitelisted() { return 1; }
 note_activity() { :; }
 safe_clean() { echo direct-removal >> "$HOME/trace"; }
 clean_dev_mise
-printf 'CANCEL=%s\n' "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+printf 'CANCEL=%s\n' "${VOID_CLEAN_CANCEL_STATUS:-0}"
 EOF
         [ "$status" -eq 0 ] || { echo "$output"; return 1; }
         [[ "$(cat "$test_home/trace")" == owner ]] || { cat "$test_home/trace"; return 1; }
@@ -6028,21 +6028,21 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
-_MOLE_CODEX_STAGING_ROOT="$HOME/Library/Caches/com.openai.codex/staging"
-mkdir -p "$_MOLE_CODEX_STAGING_ROOT"
-target="$_MOLE_CODEX_STAGING_ROOT/payload"
+_VOID_COMPLETE_LSOF_MODE=direct
+_VOID_CODEX_STAGING_ROOT="$HOME/Library/Caches/com.openai.codex/staging"
+mkdir -p "$_VOID_CODEX_STAGING_ROOT"
+target="$_VOID_CODEX_STAGING_ROOT/payload"
 printf 'keep' > "$target"
 _codex_staging_entry_is_still_stale() { return 0; }
 codex_desktop_process_state() { return 1; }
 codex_sparkle_updater_running() { return 1; }
 lsof() { return "$scripted_rc"; }
 run_with_timeout() { shift; "$@"; }
-MOLE_CURRENT_COMMAND=clean
+VOID_CURRENT_COMMAND=clean
 for scripted_rc in 124 130 143; do
-    MOLE_CLEAN_CANCEL_STATUS=0
+    VOID_CLEAN_CANCEL_STATUS=0
     probe_rc=0
-    codex_sparkle_staging_has_open_files "$_MOLE_CODEX_STAGING_ROOT" || probe_rc=$?
+    codex_sparkle_staging_has_open_files "$_VOID_CODEX_STAGING_ROOT" || probe_rc=$?
     guard_rc=0
     _codex_staging_delete_guard_allows || guard_rc=$?
     [[ $guard_rc -ne 0 ]] || safe_remove "$target" true 1
@@ -6050,12 +6050,12 @@ for scripted_rc in 124 130 143; do
     printf 'later' > "$next"
     next_rc=0
     safe_remove "$next" true 1 || next_rc=$?
-    printf 'STATUS=%s PROBE=%s GUARD=%s CANCEL=%s NEXT=%s\n' "$scripted_rc" "$probe_rc" "$guard_rc" "$MOLE_CLEAN_CANCEL_STATUS" "$next_rc"
+    printf 'STATUS=%s PROBE=%s GUARD=%s CANCEL=%s NEXT=%s\n' "$scripted_rc" "$probe_rc" "$guard_rc" "$VOID_CLEAN_CANCEL_STATUS" "$next_rc"
     [[ -f "$target" ]] || exit 1
     if [[ "$scripted_rc" == 124 ]]; then
-        [[ $probe_rc -eq 2 && $guard_rc -ne 0 && $MOLE_CLEAN_CANCEL_STATUS -eq 0 && $next_rc -eq 0 && ! -e "$next" ]] || exit 1
+        [[ $probe_rc -eq 2 && $guard_rc -ne 0 && $VOID_CLEAN_CANCEL_STATUS -eq 0 && $next_rc -eq 0 && ! -e "$next" ]] || exit 1
     else
-        [[ $probe_rc -eq $scripted_rc && $guard_rc -ne 0 && $MOLE_CLEAN_CANCEL_STATUS -eq $scripted_rc && $next_rc -eq $scripted_rc && -f "$next" ]] || exit 1
+        [[ $probe_rc -eq $scripted_rc && $guard_rc -ne 0 && $VOID_CLEAN_CANCEL_STATUS -eq $scripted_rc && $next_rc -eq $scripted_rc && -f "$next" ]] || exit 1
     fi
 done
 EOF
@@ -6065,7 +6065,7 @@ EOF
 @test "clean_dev_nix collects only unreachable store paths under a timeout" {
     local trace="$HOME/nix-real.trace"
     rm -f "$trace"
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" MOLE_TIMEOUT_PKG_CLEANUP_SEC=77 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" VOID_TIMEOUT_PKG_CLEANUP_SEC=77 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -6109,7 +6109,7 @@ EOF
 @test "clean_dev_npm runs npm cache clean under the owner-command timeout" {
     local trace="$HOME/npm-owner.trace"
     rm -f "$trace"
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" MOLE_TIMEOUT_PKG_CLEANUP_SEC=77 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" VOID_TIMEOUT_PKG_CLEANUP_SEC=77 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -6138,7 +6138,7 @@ EOF
 @test "clean_dev_npm checks bun version under the quick-detect timeout" {
     local trace="$HOME/bun-version.trace"
     : > "$trace"
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" MOLE_TIMEOUT_QUICK_DETECT_SEC=12 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" VOID_TIMEOUT_QUICK_DETECT_SEC=12 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -6172,7 +6172,7 @@ EOF
 @test "clean_dev_python checks pip3 cache dir once under the quick-detect timeout" {
     local trace="$HOME/pip3-cache-dir.trace"
     : > "$trace"
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" MOLE_TIMEOUT_QUICK_DETECT_SEC=15 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" VOID_TIMEOUT_QUICK_DETECT_SEC=15 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -6206,7 +6206,7 @@ EOF
     local trace="$HOME/conda-single-spawn.trace"
     : > "$trace"
     mkdir -p "$HOME/conda-pkgs"
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" MOLE_TIMEOUT_QUICK_DETECT_SEC=15 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TRACE="$trace" VOID_TIMEOUT_QUICK_DETECT_SEC=15 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -6254,7 +6254,7 @@ esac
 SCRIPT
     chmod +x "$HOME/uv-lock-bin/uv"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$HOME/uv-lock-bin:$PATH" \
-        TRACE="$HOME/uv-lock.trace" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        TRACE="$HOME/uv-lock.trace" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -6267,7 +6267,7 @@ clean_uv_cache || rc=$?
 [[ "$rc" == 0 ]] || { echo "RC:$rc"; exit 1; }
 lock_timeout=$(sed -n 's/^LOCK_TIMEOUT://p' "$TRACE")
 [[ "$lock_timeout" =~ ^[0-9]+$ ]] || { echo "LOCK_TIMEOUT:$lock_timeout"; exit 1; }
-[[ "$lock_timeout" -lt "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" ]] || { echo "LOCK_TIMEOUT:$lock_timeout"; exit 1; }
+[[ "$lock_timeout" -lt "$VOID_TIMEOUT_PKG_CLEANUP_SEC" ]] || { echo "LOCK_TIMEOUT:$lock_timeout"; exit 1; }
 echo LOCK_BOUNDED
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -6276,7 +6276,7 @@ EOF
 }
 
 @test "owner cache root validation propagates signals before any mutation" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -6327,7 +6327,7 @@ esac
 SCRIPT
     chmod +x "$HOME/resolution-bin/uv" "$HOME/resolution-bin/path-probe"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$HOME/resolution-bin:$PATH" \
-        TRACE="$HOME/resolution.trace" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        TRACE="$HOME/resolution.trace" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -6384,7 +6384,7 @@ EOF
 }
 
 @test "conda owner cleanup protects every configured package cache root" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -6445,7 +6445,7 @@ EOF
 }
 
 @test "micromamba owner cleanup validates every package cache root it reports" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -6564,7 +6564,7 @@ EOF
 }
 
 @test "micromamba cleanup waits for a running micromamba and rechecks it at the command" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -6623,7 +6623,7 @@ EOF
 }
 
 @test "clean_dev_python stops before micromamba when conda is interrupted" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -6651,8 +6651,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 files_cleaned=0 total_size_cleaned=0 total_items=0
 note_activity() { :; }
 get_cleanup_path_size_kb() { /usr/bin/du -sk "$1" | /usr/bin/cut -f1; }
@@ -6687,15 +6687,15 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 note_activity() { :; }
 get_cleanup_path_size_kb() { return 130; }
 mkdir -p "$HOME/.cache/owner-fixture"
 owner() { echo UNEXPECTED_OWNER; }
 rc=0
 clean_tool_cache "Fixture cache" "$HOME/.cache/owner-fixture" owner || rc=$?
-printf 'RC=%s CANCEL=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS"
+printf 'RC=%s CANCEL=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS"
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" != *UNEXPECTED_OWNER* ]] || return 1
@@ -6708,8 +6708,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 note_activity() { :; }
 measured=0
 get_cleanup_path_size_kb() {
@@ -6723,7 +6723,7 @@ later() { echo UNEXPECTED_LATER; }
 rc=0
 _run_developer_cleanup_step clean_tool_cache "Fixture cache" "$HOME/.cache/owner-after" owner || rc=$?
 [[ $rc -ne 0 ]] || _run_developer_cleanup_step clean_tool_cache "Later cache" "" later || true
-printf 'RC=%s CANCEL=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS"
+printf 'RC=%s CANCEL=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS"
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" != *UNEXPECTED_LATER* ]] || { echo "$output"; return 1; }
@@ -6739,11 +6739,11 @@ EOF
         case_home="$BATS_TEST_TMPDIR/$route-after-size"
         mkdir -p "$case_home/go-build-fixture"
         run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" SUDO_USER= \
-            MOLE_TEST_NO_AUTH=1 MOLE_DRY_RUN=0 MO_NO_OPLOG=0 \
+            VOID_TEST_NO_AUTH=1 VOID_DRY_RUN=0 VO_NO_OPLOG=0 \
             OWNER_ROUTE="$route" OWNER_DESCRIPTION="$description" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
-[[ "$MOLE_USER_HOME" == "$HOME" && "$DRY_RUN" == false ]] || exit 90
+[[ "$VOID_USER_HOME" == "$HOME" && "$DRY_RUN" == false ]] || exit 90
 
 fake_owner_cleanup() {
     printf 'owner succeeded\n' >> "$HOME/owner.trace"
@@ -6768,7 +6768,7 @@ fi
 EOF
         [ "$status" -eq 143 ] || { printf '%s exited %s\n%s\n' "$route" "$status" "$output"; return 1; }
         [[ "$(cat "$case_home/owner.trace")" == $'owner succeeded\nresult sizing started' ]] || return 1
-        op_log="$case_home/Library/Logs/mole/operations.log"
+        op_log="$case_home/Library/Logs/void/operations.log"
         rows=0
         if [[ -f "$op_log" ]]; then
             rows=$(grep -Fc "REMOVED $case_home/go-build-fixture (owner command: $description)" "$op_log") || true
@@ -6793,8 +6793,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 go() { :; }
 run_with_timeout() {
     shift
@@ -6825,7 +6825,7 @@ go_cache_process_state() { return 1; }
 note_activity() { :; }
 clean_rc=0
 clean_dev_go || clean_rc=$?
-printf 'rc=%s CANCEL=%s\n' "$clean_rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+printf 'rc=%s CANCEL=%s\n' "$clean_rc" "${VOID_CLEAN_CANCEL_STATUS:-0}"
 printf 'RAN=%s\n' "$(wc -l < "$HOME/go-ran" | tr -d ' ')"
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -6847,8 +6847,8 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_mole_darwin_user_temp_dir() { printf '%s\n' "$TROOT"; }
-mole_pgrep_any() { return "${PGREP_RC:-1}"; }
+_void_darwin_user_temp_dir() { printf '%s\n' "$TROOT"; }
+void_pgrep_any() { return "${PGREP_RC:-1}"; }
 safe_clean() { local label="${!#}" target; for target in "${@:1:$#-1}"; do echo "CLEAN:$target|$label"; done; }
 safe_clean_guarded() { local guard="$1"; shift; "$guard" || return 75; safe_clean "$@"; }
 clean_instruments_unsaved_traces
@@ -6901,11 +6901,11 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-mole_pgrep_any() { return 1; }
+void_pgrep_any() { return 1; }
 nuget_rc=0
-_MOLE_DEV_GUARDED_PATH="$HOME/.local/share/NuGet/v3-cache/swapped" _nuget_cache_guard_state || nuget_rc=$?
+_VOID_DEV_GUARDED_PATH="$HOME/.local/share/NuGet/v3-cache/swapped" _nuget_cache_guard_state || nuget_rc=$?
 mcp_rc=0
-_MOLE_DEV_GUARDED_PATH="$HOME/Library/Caches/ms-playwright/mcp-chrome" playwright_mcp_profiles_process_state || mcp_rc=$?
+_VOID_DEV_GUARDED_PATH="$HOME/Library/Caches/ms-playwright/mcp-chrome" playwright_mcp_profiles_process_state || mcp_rc=$?
 printf 'nuget=%d mcp=%d\n' "$nuget_rc" "$mcp_rc"
 EOF
 
@@ -6979,7 +6979,7 @@ EOF
     [[ "$output" == *"SIG_RC=130"* ]] || { echo "$output"; return 1; }
 }
 
-@test "mole_docker_endpoint_is_local reads the current context on every call" {
+@test "void_docker_endpoint_is_local reads the current context on every call" {
     local test_home="$HOME/docker-context-home"
     rm -rf "$test_home"
     mkdir -p "$test_home/bin"
@@ -7005,7 +7005,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 for context in local remote local fail interrupted; do
     echo "$context" > "$HOME/docker_context"
     rc=0
-    mole_docker_endpoint_is_local || rc=$?
+    void_docker_endpoint_is_local || rc=$?
     printf '%s=%s ' "$context" "$rc"
 done
 calls=$(wc -l < "$HOME/docker_endpoint.calls")

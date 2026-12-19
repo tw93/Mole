@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mole - Touch ID command.
+# Void - Touch ID command.
 # Configures sudo with Touch ID.
 # Guided toggle with safety checks.
 
@@ -8,7 +8,7 @@ set -euo pipefail
 # User state and installed tools must never run with inherited root privileges.
 # Individual maintenance operations request administrator access themselves.
 if [[ "$EUID" -eq 0 ]]; then
-    printf '%s\n' 'Run Mole without sudo; it requests administrator access when needed.' >&2
+    printf '%s\n' 'Run Void without sudo; it requests administrator access when needed.' >&2
     exit 1
 fi
 
@@ -26,7 +26,7 @@ trap cleanup_temp_files EXIT INT TERM
 {
     IFS= read -r PAM_SUDO_FILE
     IFS= read -r PAM_SUDO_LOCAL_FILE
-} < <(mole_pam_sudo_paths)
+} < <(void_pam_sudo_paths)
 readonly PAM_SUDO_FILE
 readonly PAM_SUDO_LOCAL_FILE
 readonly PAM_TID_LINE="auth       sufficient     pam_tid.so"
@@ -51,14 +51,14 @@ _strip_pam_tid_to_file() {
 is_touchid_configured() {
     # Check sudo_local first
     if [[ -f "$PAM_SUDO_LOCAL_FILE" ]]; then
-        mole_pam_enables_touchid "$PAM_SUDO_LOCAL_FILE" && return 0
+        void_pam_enables_touchid "$PAM_SUDO_LOCAL_FILE" && return 0
     fi
 
     # Fallback to standard sudo file
     if [[ ! -f "$PAM_SUDO_FILE" ]]; then
         return 1
     fi
-    mole_pam_enables_touchid "$PAM_SUDO_FILE"
+    void_pam_enables_touchid "$PAM_SUDO_FILE"
 }
 
 # Check if system supports Touch ID
@@ -86,7 +86,7 @@ supports_touchid() {
 }
 
 touchid_dry_run_enabled() {
-    [[ "${MOLE_DRY_RUN:-0}" == "1" ]]
+    [[ "${VOID_DRY_RUN:-0}" == "1" ]]
 }
 
 # Show current Touch ID status
@@ -127,9 +127,9 @@ enable_touchid() {
     # Check if we should use sudo_local (Sonoma+)
     if grep -q "sudo_local" "$PAM_SUDO_FILE"; then
         # Check if already correctly configured in sudo_local
-        if [[ -f "$PAM_SUDO_LOCAL_FILE" ]] && mole_pam_enables_touchid "$PAM_SUDO_LOCAL_FILE"; then
+        if [[ -f "$PAM_SUDO_LOCAL_FILE" ]] && void_pam_enables_touchid "$PAM_SUDO_LOCAL_FILE"; then
             # It is in sudo_local, but let's check if it's ALSO in sudo (incomplete migration)
-            if mole_pam_enables_touchid "$PAM_SUDO_FILE"; then
+            if void_pam_enables_touchid "$PAM_SUDO_FILE"; then
                 # Clean up legacy config
                 temp_file=$(create_temp_file)
                 if _strip_pam_tid_to_file "$PAM_SUDO_FILE" "$temp_file" &&
@@ -144,7 +144,7 @@ enable_touchid() {
         # Not configured in sudo_local yet.
         # Check if configured in sudo (Legacy)
         local is_legacy_configured=false
-        if mole_pam_enables_touchid "$PAM_SUDO_FILE"; then
+        if void_pam_enables_touchid "$PAM_SUDO_FILE"; then
             is_legacy_configured=true
         fi
 
@@ -163,7 +163,7 @@ enable_touchid() {
                 printf '%s\n%s\n' "# sudo_local: local customizations for sudo" "$PAM_TID_LINE" >| "$temp_file"; then
                 staged=true
             fi
-        elif ! mole_pam_enables_touchid "$PAM_SUDO_LOCAL_FILE"; then
+        elif ! void_pam_enables_touchid "$PAM_SUDO_LOCAL_FILE"; then
             # Append if not present, guaranteeing a trailing newline after existing content
             if temp_file=$(create_temp_file) && {
                 LC_ALL=C awk '1' < "$PAM_SUDO_LOCAL_FILE" &&
@@ -210,8 +210,8 @@ enable_touchid() {
     fi
 
     # Create backup only if it doesn't exist to preserve original state
-    if [[ ! -f "${PAM_SUDO_FILE}.mole-backup" ]]; then
-        if ! sudo cp "$PAM_SUDO_FILE" "${PAM_SUDO_FILE}.mole-backup" 2> /dev/null; then
+    if [[ ! -f "${PAM_SUDO_FILE}.void-backup" ]]; then
+        if ! sudo cp "$PAM_SUDO_FILE" "${PAM_SUDO_FILE}.void-backup" 2> /dev/null; then
             log_error "Failed to create backup"
             return 1
         fi
@@ -269,7 +269,7 @@ disable_touchid() {
     fi
 
     # Check sudo_local first
-    if [[ -f "$PAM_SUDO_LOCAL_FILE" ]] && mole_pam_enables_touchid "$PAM_SUDO_LOCAL_FILE"; then
+    if [[ -f "$PAM_SUDO_LOCAL_FILE" ]] && void_pam_enables_touchid "$PAM_SUDO_LOCAL_FILE"; then
         # Remove from sudo_local and legacy sudo rewrites via _strip_pam_tid_to_file
         # so an empty result (grep -v exits 1) or inherited noclobber succeeds,
         # while a failed temp-file open returns an error cleanly.
@@ -278,7 +278,7 @@ disable_touchid() {
 
         if secure_install_pam "$temp_file" "$PAM_SUDO_LOCAL_FILE" 2> /dev/null; then
             # Since we modified sudo_local, we should also check if it's in sudo file (legacy cleanup)
-            if mole_pam_enables_touchid "$PAM_SUDO_FILE"; then
+            if void_pam_enables_touchid "$PAM_SUDO_FILE"; then
                 temp_file=$(create_temp_file)
                 _strip_pam_tid_to_file "$PAM_SUDO_FILE" "$temp_file" || return 1
                 secure_install_pam "$temp_file" "$PAM_SUDO_FILE"
@@ -294,10 +294,10 @@ disable_touchid() {
     fi
 
     # Fallback to sudo file (legacy)
-    if mole_pam_enables_touchid "$PAM_SUDO_FILE"; then
+    if void_pam_enables_touchid "$PAM_SUDO_FILE"; then
         # Create backup only if it doesn't exist
-        if [[ ! -f "${PAM_SUDO_FILE}.mole-backup" ]]; then
-            if ! sudo cp "$PAM_SUDO_FILE" "${PAM_SUDO_FILE}.mole-backup" 2> /dev/null; then
+        if [[ ! -f "${PAM_SUDO_FILE}.void-backup" ]]; then
+            if ! sudo cp "$PAM_SUDO_FILE" "${PAM_SUDO_FILE}.void-backup" 2> /dev/null; then
                 log_error "Failed to create backup"
                 return 1
             fi
@@ -381,7 +381,7 @@ main() {
     for arg in "$@"; do
         case "$arg" in
             "--dry-run" | "-n")
-                export MOLE_DRY_RUN=1
+                export VOID_DRY_RUN=1
                 ;;
             "--help" | "-h")
                 show_touchid_help

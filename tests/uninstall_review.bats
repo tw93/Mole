@@ -2,8 +2,8 @@
 
 load helpers/common
 
-setup_file() { mole_test_setup_home uninstall-review; }
-teardown_file() { mole_test_teardown_home; }
+setup_file() { void_test_setup_home uninstall-review; }
+teardown_file() { void_test_teardown_home; }
 
 run_review_fixture() {
     run env HOME="$HOME/$1" PROJECT_ROOT="$PROJECT_ROOT" REVIEW_CHOICE="$1" /bin/bash --noprofile --norc <<'SH'
@@ -24,13 +24,13 @@ calculate_total_size() { if [[ -n "$1" ]]; then printf '1\n'; else printf '0\n';
 drain_pending_input() { :; }
 paginated_multi_select() {
     [[ "$*" == *"Application Support/Example"* ]] || return 9
-    [[ "${MOLE_PRESELECTED_INDICES:-}" == "" ]] || return 9
-    MOLE_SELECTION_RESULT=""
-    [[ "$REVIEW_CHOICE" != selected ]] || MOLE_SELECTION_RESULT=0
+    [[ "${VOID_PRESELECTED_INDICES:-}" == "" ]] || return 9
+    VOID_SELECTION_RESULT=""
+    [[ "$REVIEW_CHOICE" != selected ]] || VOID_SELECTION_RESULT=0
     return 0
 }
 if [[ "$REVIEW_CHOICE" == default ]]; then input=$'\n'; else input=$'d\n'; fi
-MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< "$input"
+VOID_DRY_RUN=1 VOID_TEST_MODE=1 _batch_preview_and_confirm <<< "$input"
 IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
 files=$(decode_file_list "$result" Example)
 [[ "$files" == *"$cache"* ]] || exit 1
@@ -113,7 +113,7 @@ SH
 set -euo pipefail
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 app="$HOME/Applications/Example.app"
 preferences="$HOME/Library/Preferences/com.example.app.plist"
 byhost="$HOME/Library/Preferences/ByHost/com.example.app.fixture.plist"
@@ -127,7 +127,7 @@ pkill() { return 0; }
 remove_apps_from_dock() { :; }
 refresh_launch_services_after_uninstall() { :; }
 defaults() { printf 'DEFAULTS:%s\n' "$*" >> "$HOME/forbidden"; return 0; }
-mole_delete() {
+void_delete() {
     if [[ "$1" == "$app" ]]; then
         mv "$app" "$HOME/removed-app"
     else
@@ -136,7 +136,7 @@ mole_delete() {
 }
 selected_apps=("0|$app|Example|com.example.app|0|Never")
 files_cleaned=0 total_items=0 total_size_cleaned=0
-MOLE_TEST_MODE=1 batch_uninstall_applications <<< ''
+VOID_TEST_MODE=1 batch_uninstall_applications <<< ''
 [[ ! -e "$app" && -f "$preferences" && -f "$byhost" ]] || exit 1
 [[ ! -e "$HOME/forbidden" ]] || { cat "$HOME/forbidden"; exit 1; }
 SH
@@ -154,15 +154,15 @@ stty() { :; }
 tput() { :; }
 clear() { :; }
 printf_at() { :; }
-export MOLE_MANAGED_ALT_SCREEN=1
+export VOID_MANAGED_ALT_SCREEN=1
 read_key() { printf 'ENTER\n'; }
-MOLE_PRESELECTED_INDICES=""
-_MOLE_MENU_KEEP_EMPTY=true
+VOID_PRESELECTED_INDICES=""
+_VOID_MENU_KEEP_EMPTY=true
 paginated_multi_select "Data" alpha beta <<< '' > /dev/null || exit $?
-[[ -z "$MOLE_SELECTION_RESULT" ]] || exit 1
-unset _MOLE_MENU_KEEP_EMPTY
+[[ -z "$VOID_SELECTION_RESULT" ]] || exit 1
+unset _VOID_MENU_KEEP_EMPTY
 paginated_multi_select "Apps" alpha beta <<< '' > /dev/null || exit $?
-[[ "$MOLE_SELECTION_RESULT" == 0 ]] || exit 1
+[[ "$VOID_SELECTION_RESULT" == 0 ]] || exit 1
 SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
@@ -178,7 +178,7 @@ stty() { :; }
 tput() { :; }
 clear() { :; }
 printf_at() { :; }
-export MOLE_MANAGED_ALT_SCREEN=1 COLUMNS=100
+export VOID_MANAGED_ALT_SCREEN=1 COLUMNS=100
 read_key() {
     local first
     first=$(head -n 1 "$KEYS")
@@ -189,27 +189,27 @@ pick() {
     local title="$1"
     shift
     printf '%s\n' "$@" > "$KEYS"
-    MOLE_SELECTION_RESULT=""
+    VOID_SELECTION_RESULT=""
     paginated_multi_select "$title" alpha beta gamma <<< '' 2> "$KEYS.screen" > /dev/null || exit $?
 }
-MOLE_PRESELECTED_INDICES=""
-_MOLE_MENU_KEEP_EMPTY=true
-_MOLE_MENU_SELECT_ALL=true
+VOID_PRESELECTED_INDICES=""
+_VOID_MENU_KEEP_EMPTY=true
+_VOID_MENU_SELECT_ALL=true
 pick Data CHAR:a ENTER
-[[ "$MOLE_SELECTION_RESULT" == 0,1,2 ]] || exit 1
+[[ "$VOID_SELECTION_RESULT" == 0,1,2 ]] || exit 1
 grep -q 'A All' "$KEYS.screen" || exit 1
 pick Data CHAR:A CHAR:a ENTER
-[[ -z "$MOLE_SELECTION_RESULT" ]] || exit 1
-MOLE_PRESELECTED_INDICES=1
+[[ -z "$VOID_SELECTION_RESULT" ]] || exit 1
+VOID_PRESELECTED_INDICES=1
 pick Data CHAR:a ENTER
-[[ "$MOLE_SELECTION_RESULT" == 0,1,2 ]] || exit 1
-MOLE_PRESELECTED_INDICES=""
+[[ "$VOID_SELECTION_RESULT" == 0,1,2 ]] || exit 1
+VOID_PRESELECTED_INDICES=""
 # With a search applied, A covers only the rows the search shows.
 pick Data CHAR:/ CHAR:m CHAR:m ENTER CHAR:a CLEAR_LINE ENTER
-[[ "$MOLE_SELECTION_RESULT" == 2 ]] || exit 1
-unset _MOLE_MENU_KEEP_EMPTY _MOLE_MENU_SELECT_ALL
+[[ "$VOID_SELECTION_RESULT" == 2 ]] || exit 1
+unset _VOID_MENU_KEEP_EMPTY _VOID_MENU_SELECT_ALL
 pick Apps CHAR:a ENTER
-[[ "$MOLE_SELECTION_RESULT" == 0 ]] || exit 1
+[[ "$VOID_SELECTION_RESULT" == 0 ]] || exit 1
 if grep -q 'A All' "$KEYS.screen"; then exit 1; fi
 SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -227,7 +227,7 @@ app_details=("Gone|$HOME/gone.app|com.example.gone|0|$encoded|" "Failed|$HOME/fa
 uninstall_configuration_references() { printf '%s\n' "$@"; }
 output=$(_batch_report_configuration_references)
 [[ "$output" == *"$HOME/gone-data"* && "$output" != *"$HOME/failed"* && "$output" != *"$HOME/kept"* ]] || exit 1
-output=$(MOLE_DRY_RUN=1 _batch_report_configuration_references)
+output=$(VOID_DRY_RUN=1 _batch_report_configuration_references)
 [[ -z "$output" ]] || exit 1
 SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -249,8 +249,8 @@ mkdir -p "$app" "$cache" "$data"
 _batch_refresh_selected_app_bundle_id() { printf 'com.example.app\n'; }
 official_uninstaller_vendor() { return 1; }
 uninstall_live_bundle_has_other_install() {
-    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
+    _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+    _VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
     return 1
 }
 pgrep() { return 1; }
@@ -267,7 +267,7 @@ selected_apps=("0|$app|Example|com.example.app|0|Never")
 running_apps=() sudo_apps=() brew_cask_apps=() blocked_apps=() manual_removal_apps=() app_details=() leftover_notes=()
 total_estimated_size=0
 _batch_scan_app_details
-MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< '' > "$HOME/default.out"
+VOID_DRY_RUN=1 VOID_TEST_MODE=1 _batch_preview_and_confirm <<< '' > "$HOME/default.out"
 sed $'s/\033\\[[0-9;]*m//g' "$HOME/default.out" > "$HOME/default.txt"
 grep -Fq 'Personal data kept, press D to choose:' "$HOME/default.txt" || exit 1
 if grep -Fq 'Personal data to remove' "$HOME/default.txt"; then exit 1; fi
@@ -283,8 +283,8 @@ grep -Fxq "$cache" "$HOME/measured" || exit 1
 app_details=()
 total_estimated_size=0
 _batch_scan_app_details
-paginated_multi_select() { MOLE_SELECTION_RESULT=0; }
-MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< $'d\n'
+paginated_multi_select() { VOID_SELECTION_RESULT=0; }
+VOID_DRY_RUN=1 VOID_TEST_MODE=1 _batch_preview_and_confirm <<< $'d\n'
 [[ $(grep -Fxc "$app" "$HOME/measured") -eq 1 ]] || exit 1
 grep -Fxq "$data" "$HOME/measured" || exit 1
 [[ $total_estimated_size -eq 30 ]] || exit 1
@@ -312,8 +312,8 @@ total_estimated_size=12
 get_path_size_kb() { printf '10\n'; }
 calculate_total_size() { if [[ -n "$1" ]]; then printf '1\n'; else printf '0\n'; fi; }
 drain_pending_input() { :; }
-paginated_multi_select() { MOLE_SELECTION_RESULT=0; }
-MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< $'d\n'
+paginated_multi_select() { VOID_SELECTION_RESULT=0; }
+VOID_DRY_RUN=1 VOID_TEST_MODE=1 _batch_preview_and_confirm <<< $'d\n'
 SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     local plain
@@ -354,7 +354,7 @@ for path in "${own[@]}" "${kept[@]}"; do
     case "$path" in *.plist) touch "$path" ;; *) mkdir -p "$path" ;; esac
 done
 # The widget is embedded in the app; `.beta` is another product's id.
-_mole_uninstall_embedded_bundle_ids() { printf '%s\n' "$id.WidgetExtension"; }
+_void_uninstall_embedded_bundle_ids() { printf '%s\n' "$id.WidgetExtension"; }
 for path in "${own[@]}"; do
     _uninstall_own_identifier_data "$path" "$id" "$id.WidgetExtension" || { echo "not own: $path"; exit 1; }
 done
@@ -390,7 +390,7 @@ get_path_size_kb() { printf '10\n'; }
 calculate_total_size() { if [[ -n "$1" ]]; then printf '1\n'; else printf '0\n'; fi; }
 drain_pending_input() { :; }
 paginated_multi_select() { return 9; }
-MOLE_UNINSTALL_WITH_DATA=own MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< ''
+VOID_UNINSTALL_WITH_DATA=own VOID_DRY_RUN=1 VOID_TEST_MODE=1 _batch_preview_and_confirm <<< ''
 IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
 files=$(decode_file_list "$result" Gemini)
 for path in "${own[@]}"; do
@@ -403,7 +403,7 @@ done
 # The UTM container is its own identifier data and still held back.
 utm=$(printf '%s\n' "$lib/Containers/com.utmapp.UTM" | base64 | tr -d '\n')
 app_details=("UTM|$app|com.utmapp.UTM|12|$utm||true|false|false|||||none||||")
-MOLE_UNINSTALL_WITH_DATA=own MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< ''
+VOID_UNINSTALL_WITH_DATA=own VOID_DRY_RUN=1 VOID_TEST_MODE=1 _batch_preview_and_confirm <<< ''
 IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
 [[ "$(decode_file_list "$result" UTM)" != *"com.utmapp.UTM"* ]] || exit 1
 
@@ -415,7 +415,7 @@ touch "$ardia/session.json"
 encoded_ardia=$(printf '%s\n' "$ardia" "$ardia_cache" | base64 | tr -d '\n')
 for mode in own 1; do
     app_details=("Ardia|$HOME/Applications/Ardia.app|com.ardia.browser|12|$encoded_ardia||true|false|false|||||none||||")
-    MOLE_UNINSTALL_WITH_DATA="$mode" MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< ''
+    VOID_UNINSTALL_WITH_DATA="$mode" VOID_DRY_RUN=1 VOID_TEST_MODE=1 _batch_preview_and_confirm <<< ''
     IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
     files=$(decode_file_list "$result" Ardia)
     grep -Fxq -- "$ardia_cache" <<< "$files" || exit 1
@@ -424,7 +424,7 @@ done
 
 # --keep-data starts with none of it.
 app_details=("Gemini|$app|$id|12|$encoded||true|false|false|||||none||||")
-MOLE_UNINSTALL_WITH_DATA=0 MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< ''
+VOID_UNINSTALL_WITH_DATA=0 VOID_DRY_RUN=1 VOID_TEST_MODE=1 _batch_preview_and_confirm <<< ''
 IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
 [[ "$(decode_file_list "$result" Gemini)" != *"$lib/WebKit/$id"* ]] || exit 1
 SH
@@ -452,7 +452,7 @@ get_path_size_kb() { printf '10\n'; }
 calculate_total_size() { if [[ -n "$1" ]]; then printf '1\n'; else printf '0\n'; fi; }
 drain_pending_input() { :; }
 paginated_multi_select() { return 9; }
-MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< ''
+VOID_DRY_RUN=1 VOID_TEST_MODE=1 _batch_preview_and_confirm <<< ''
 IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
 files=$(decode_file_list "$result" Antigravity)
 grep -Fxq -- "$cache" <<< "$files" || { echo "not selected: $cache"; exit 1; }
@@ -492,7 +492,7 @@ get_path_size_kb() { printf '10\n'; }
 calculate_total_size() { if [[ -n "$1" ]]; then printf '1\n'; else printf '0\n'; fi; }
 drain_pending_input() { :; }
 paginated_multi_select() { return 9; }
-MOLE_UNINSTALL_WITH_DATA=1 MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< ''
+VOID_UNINSTALL_WITH_DATA=1 VOID_DRY_RUN=1 VOID_TEST_MODE=1 _batch_preview_and_confirm <<< ''
 IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
 files=$(decode_file_list "$result" One)
 [[ "$files" == *"$one_data"* ]] || exit 1
@@ -532,7 +532,7 @@ get_path_size_kb() { printf '10\n'; }
 calculate_total_size() { if [[ -n "$1" ]]; then printf '1\n'; else printf '0\n'; fi; }
 drain_pending_input() { :; }
 paginated_multi_select() { return 9; }
-MOLE_UNINSTALL_WITH_DATA=1 MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< ''
+VOID_UNINSTALL_WITH_DATA=1 VOID_DRY_RUN=1 VOID_TEST_MODE=1 _batch_preview_and_confirm <<< ''
 IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
 files=$(decode_file_list "$result" CrossOver)
 [[ "$files" == *"$prefs"* ]] || exit 1
@@ -554,8 +554,8 @@ run_non_tty_confirmation() {
     local out="$HOME/no-tty-$input_mode-$dry_run.out"
     # No sudo or Homebrew apps are selected, so the real-mode confirmation
     # path cannot reach a password prompt even when the gate is broken.
-    if ! env -u MOLE_TEST_NO_AUTH -u MOLE_TEST_MODE HOME="$HOME/no-tty-$input_mode-$dry_run" \
-        PROJECT_ROOT="$PROJECT_ROOT" INPUT_MODE="$input_mode" MOLE_DRY_RUN="$dry_run" EXPECTED_RC="$expected_rc" \
+    if ! env -u VOID_TEST_NO_AUTH -u VOID_TEST_MODE HOME="$HOME/no-tty-$input_mode-$dry_run" \
+        PROJECT_ROOT="$PROJECT_ROOT" INPUT_MODE="$input_mode" VOID_DRY_RUN="$dry_run" EXPECTED_RC="$expected_rc" \
         /bin/bash --noprofile --norc > "$out" 2>&1 <<'SH'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -619,7 +619,7 @@ encoded=$(printf '%s' "$files" | base64 | tr -d '\n')
 _review_original_details=("PCSX2|$HOME/Applications/PCSX2.app|net.pcsx2.PCSX2|1|$encoded|")
 _review_personal_paths=() _review_selected_paths=() _review_auto_files=() _review_personal_files=() _review_app_sizes=()
 calculate_total_size() { printf '1\n'; }
-MOLE_UNINSTALL_WITH_DATA=1 _uninstall_prepare_data_review
+VOID_UNINSTALL_WITH_DATA=1 _uninstall_prepare_data_review
 [[ "${_review_personal_paths[*]}" == *PCSX2* ]] || exit 1
 [[ "${_review_selected_paths[*]}" != *PCSX2* ]] || exit 1
 [[ "${_review_selected_paths[*]}" == *ExampleChat* ]] || exit 1
@@ -651,7 +651,7 @@ encoded=$(printf '%s' "$files" | base64 | tr -d '\n')
 _review_original_details=("UTM|$HOME/Applications/UTM.app|com.utmapp.UTM|1|$encoded|")
 _review_personal_paths=() _review_selected_paths=() _review_auto_files=() _review_personal_files=() _review_app_sizes=()
 calculate_total_size() { printf '1\n'; }
-MOLE_UNINSTALL_WITH_DATA=1 _uninstall_prepare_data_review
+VOID_UNINSTALL_WITH_DATA=1 _uninstall_prepare_data_review
 [[ "${_review_personal_paths[*]}" == *com.utmapp.UTM* ]] || exit 1
 [[ "${_review_selected_paths[*]}" != *com.utmapp.UTM* ]] || exit 1
 [[ "${_review_selected_paths[*]}" == *ExampleChat* ]] || exit 1
@@ -678,7 +678,7 @@ encoded=$(printf '%s' "$files" | base64 | tr -d '\n')
 _review_original_details=("LM Studio|$HOME/Applications/LM Studio.app|com.lmstudio.lmstudio|1|$encoded|")
 _review_personal_paths=() _review_selected_paths=() _review_auto_files=() _review_personal_files=() _review_app_sizes=()
 calculate_total_size() { printf '1\n'; }
-MOLE_UNINSTALL_WITH_DATA=1 _uninstall_prepare_data_review
+VOID_UNINSTALL_WITH_DATA=1 _uninstall_prepare_data_review
 # Still listed, so D can select it.
 [[ "${_review_personal_paths[*]}" == *.cache/lm-studio* ]] || exit 1
 [[ "${_review_selected_paths[*]}" != *.cache/lm-studio* ]] || exit 1
@@ -707,31 +707,31 @@ support="$HOME/Library/Application Support/ExampleReview"
 mkdir -p "$container/Data" "$group/Data" "$support"
 files=$(printf '%s\n%s\n%s' "$container" "$group" "$support")
 
-MOLE_HAS_FDA=0
+VOID_HAS_FDA=0
 [[ "$(_uninstall_measure_preview_path_line "$container")" != *"· "* ]] || exit 1
 [[ "$(_uninstall_measure_preview_path_line "$group")" != *"· "* ]] || exit 2
 [[ "$(calculate_total_size "$files")" == 8 ]] || exit 3
 [[ "$(_uninstall_measure_preview_path_line "$support")" == *"· "* ]] || exit 4
 if grep -F -e "Containers" "$log"; then exit 5; fi
 
-: > "$log"; MOLE_HAS_FDA=unknown
+: > "$log"; VOID_HAS_FDA=unknown
 [[ "$(calculate_total_size "$files")" == 8 ]] || exit 6
 if grep -F -e "Containers" "$log"; then exit 7; fi
 
 # Through the real sink: the row still goes, its log size reads unknown, and
 # only an uninstall skips the probe.
-export MOLE_DELETE_LOG="$HOME/deletions.log"
-: > "$log"; : > "$MOLE_DELETE_LOG"; MOLE_HAS_FDA=0
-MOLE_UNINSTALL_MODE=1 MOLE_DELETE_MODE=permanent mole_delete "$container" false || exit 8
+export VOID_DELETE_LOG="$HOME/deletions.log"
+: > "$log"; : > "$VOID_DELETE_LOG"; VOID_HAS_FDA=0
+VOID_UNINSTALL_MODE=1 VOID_DELETE_MODE=permanent void_delete "$container" false || exit 8
 [[ ! -e "$container" ]] || exit 9
 if grep -F -e "Containers" "$log"; then exit 10; fi
-grep -F "$container" "$MOLE_DELETE_LOG" | grep -qF unknown || exit 15
-MOLE_DELETE_MODE=permanent mole_delete "$group" false || exit 11
+grep -F "$container" "$VOID_DELETE_LOG" | grep -qF unknown || exit 15
+VOID_DELETE_MODE=permanent void_delete "$group" false || exit 11
 [[ ! -e "$group" ]] || exit 16
 grep -qF "Group Containers" "$log" || exit 12
 mkdir -p "$container/Data" "$group/Data"
 
-: > "$log"; MOLE_HAS_FDA=1
+: > "$log"; VOID_HAS_FDA=1
 [[ "$(calculate_total_size "$files")" == 24 ]] || exit 13
 [[ "$(grep -c "Containers" "$log")" == 2 ]] || exit 14
 echo ok
@@ -766,7 +766,7 @@ done
 
 # 2. Batch preselect is order-independent in own mode and embedded bundle ids stay lazy
 embedded_calls=0
-_mole_uninstall_embedded_bundle_ids() { embedded_calls=$((embedded_calls + 1)); }
+_void_uninstall_embedded_bundle_ids() { embedded_calls=$((embedded_calls + 1)); }
 shared_path="$HOME/Library/Application Support/com.example.second"
 mkdir -p "$shared_path"
 encoded=$(printf '%s' "$shared_path" | base64 | tr -d '\n')
@@ -776,7 +776,7 @@ _review_original_details=(
 )
 _review_personal_paths=() _review_selected_paths=() _review_auto_files=() _review_personal_files=() _review_app_sizes=()
 calculate_total_size() { printf '1\n'; }
-MOLE_UNINSTALL_WITH_DATA=own _uninstall_prepare_data_review
+VOID_UNINSTALL_WITH_DATA=own _uninstall_prepare_data_review
 [[ "$embedded_calls" -eq 0 ]] || { echo "embedded ids called $embedded_calls times"; exit 2; }
 [[ "${_review_selected_paths[*]}" == *"$shared_path"* ]] || { echo "selected: ${_review_selected_paths[*]}"; exit 3; }
 echo ok

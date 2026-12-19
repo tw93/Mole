@@ -3,7 +3,7 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
 }
 
 setup() {
@@ -17,8 +17,8 @@ setup() {
 
     printf 'auth sufficient pam_tid.so\n' > "$pam_sudo"
     printf 'auth include pam_opendirectory.so\n' > "$pam_sudo_local"
-    export MOLE_TEST_MODE=1 MOLE_PAM_SUDO_FILE="$pam_sudo"
-    export MOLE_PAM_SUDO_LOCAL_FILE="$pam_sudo_local"
+    export VOID_TEST_MODE=1 VOID_PAM_SUDO_FILE="$pam_sudo"
+    export VOID_PAM_SUDO_LOCAL_FILE="$pam_sudo_local"
 
     run check_touchid_support
     [ "$status" -eq 0 ]
@@ -30,16 +30,16 @@ setup() {
 }
 
 @test "PAM file overrides are honored only in test mode" {
-    run env MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        MOLE_PAM_SUDO_FILE="$BATS_TEST_TMPDIR/sudo" \
-        MOLE_PAM_SUDO_LOCAL_FILE="$BATS_TEST_TMPDIR/sudo_local" \
-        /bin/bash -c "source '$PROJECT_ROOT/lib/core/sudo.sh'; mole_pam_sudo_paths"
+    run env VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        VOID_PAM_SUDO_FILE="$BATS_TEST_TMPDIR/sudo" \
+        VOID_PAM_SUDO_LOCAL_FILE="$BATS_TEST_TMPDIR/sudo_local" \
+        /bin/bash -c "source '$PROJECT_ROOT/lib/core/sudo.sh'; void_pam_sudo_paths"
     [ "$status" -eq 0 ]
     [ "$output" = $'/etc/pam.d/sudo\n/etc/pam.d/sudo_local' ]
 
-    run env MOLE_TEST_MODE=1 \
-        MOLE_PAM_SUDO_FILE="$BATS_TEST_TMPDIR/sudo" \
-        /bin/bash -c "source '$PROJECT_ROOT/lib/core/sudo.sh'; mole_pam_sudo_paths"
+    run env VOID_TEST_MODE=1 \
+        VOID_PAM_SUDO_FILE="$BATS_TEST_TMPDIR/sudo" \
+        /bin/bash -c "source '$PROJECT_ROOT/lib/core/sudo.sh'; void_pam_sudo_paths"
     [ "$status" -eq 0 ]
     [ "$output" = "$BATS_TEST_TMPDIR/sudo"$'\n'"$BATS_TEST_TMPDIR/sudo_local" ]
 }
@@ -138,20 +138,20 @@ EOF
 
 
 @test "stop_sudo_session cleans up keepalive process" {
-    export MOLE_SUDO_KEEPALIVE_PID="99999"
+    export VOID_SUDO_KEEPALIVE_PID="99999"
 
-    run /bin/bash -c "export MOLE_SUDO_KEEPALIVE_PID=99999; source '$PROJECT_ROOT/lib/core/common.sh'; source '$PROJECT_ROOT/lib/core/sudo.sh'; stop_sudo_session"
+    run /bin/bash -c "export VOID_SUDO_KEEPALIVE_PID=99999; source '$PROJECT_ROOT/lib/core/common.sh'; source '$PROJECT_ROOT/lib/core/sudo.sh'; stop_sudo_session"
     [ "$status" -eq 0 ]
 }
 
 @test "sudo manager initializes global state correctly" {
-    result=$(/bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; source '$PROJECT_ROOT/lib/core/sudo.sh'; echo \$MOLE_SUDO_ESTABLISHED")
+    result=$(/bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; source '$PROJECT_ROOT/lib/core/sudo.sh'; echo \$VOID_SUDO_ESTABLISHED")
     [[ "$result" == "false" ]] || [[ -z "$result" ]]
 }
 
 @test "request_sudo_access clears three lines in clamshell mode with Touch ID configured" {
     run /bin/bash -c '
-        unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+        unset VOID_TEST_MODE VOID_TEST_NO_AUTH
         source "'"$PROJECT_ROOT"'/lib/core/common.sh"
         source "'"$PROJECT_ROOT"'/lib/core/sudo.sh"
 
@@ -180,7 +180,7 @@ EOF
 
 @test "request_sudo_access keeps three-line cleanup in clamshell mode without Touch ID" {
     run /bin/bash -c '
-        unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+        unset VOID_TEST_MODE VOID_TEST_NO_AUTH
         source "'"$PROJECT_ROOT"'/lib/core/common.sh"
         source "'"$PROJECT_ROOT"'/lib/core/sudo.sh"
 
@@ -213,7 +213,7 @@ EOF
     # Entry, which keeps keyboard focus away from the Touch ID dialog.
     # shellcheck disable=SC2016 # The inner bash expands these, not this one.
     run python3 -c 'import pty, sys; pty.spawn(sys.argv[1:])' /bin/bash -c '
-        unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+        unset VOID_TEST_MODE VOID_TEST_NO_AUTH
         source "'"$PROJECT_ROOT"'/lib/core/common.sh"
         source "'"$PROJECT_ROOT"'/lib/core/sudo.sh"
 
@@ -252,7 +252,7 @@ EOF
     # the dialog sudo a real /dev/tty, which Bats does not have.
     # shellcheck disable=SC2016 # The inner bash expands these, not this one.
     run python3 -c 'import pty, sys; pty.spawn(sys.argv[1:])' /bin/bash -c '
-        unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+        unset VOID_TEST_MODE VOID_TEST_NO_AUTH
         source "'"$PROJECT_ROOT"'/lib/core/common.sh"
         source "'"$PROJECT_ROOT"'/lib/core/sudo.sh"
 
@@ -296,23 +296,23 @@ EOF
     printf 'auth       include        sudo_local\n' > "$pam_sudo"
     # The line macOS ships in /etc/pam.d/sudo_local.template.
     printf '#auth       sufficient     pam_tid.so\n' > "$pam_sudo_local"
-    run env MOLE_TEST_MODE=1 MOLE_PAM_SUDO_FILE="$pam_sudo" \
-        MOLE_PAM_SUDO_LOCAL_FILE="$pam_sudo_local" /bin/bash -c "$probe"
+    run env VOID_TEST_MODE=1 VOID_PAM_SUDO_FILE="$pam_sudo" \
+        VOID_PAM_SUDO_LOCAL_FILE="$pam_sudo_local" /bin/bash -c "$probe"
     [ "$status" -eq 1 ]
 
     # Turned off by hand in the legacy file, or named only inside a comment.
     printf '  # auth sufficient pam_tid.so\nauth sufficient pam_smartcard.so # pam_tid.so\n' > "$pam_sudo"
-    run env MOLE_TEST_MODE=1 MOLE_PAM_SUDO_FILE="$pam_sudo" \
-        MOLE_PAM_SUDO_LOCAL_FILE="$pam_sudo_local" /bin/bash -c "$probe"
+    run env VOID_TEST_MODE=1 VOID_PAM_SUDO_FILE="$pam_sudo" \
+        VOID_PAM_SUDO_LOCAL_FILE="$pam_sudo_local" /bin/bash -c "$probe"
     [ "$status" -eq 1 ]
 
     printf 'auth       sufficient     pam_tid.so # Touch ID\n' >> "$pam_sudo_local"
-    run env MOLE_TEST_MODE=1 MOLE_PAM_SUDO_FILE="$pam_sudo" \
-        MOLE_PAM_SUDO_LOCAL_FILE="$pam_sudo_local" /bin/bash -c "$probe"
+    run env VOID_TEST_MODE=1 VOID_PAM_SUDO_FILE="$pam_sudo" \
+        VOID_PAM_SUDO_LOCAL_FILE="$pam_sudo_local" /bin/bash -c "$probe"
     [ "$status" -eq 0 ]
 }
 
-@test "a password authorization names mo touchid only when fingerprints are enrolled and sudo ignores them" {
+@test "a password authorization names vo touchid only when fingerprints are enrolled and sudo ignores them" {
     local case_spec templates configured expected stub_dir="$BATS_TEST_TMPDIR/bioutil-stub"
     mkdir -p "$stub_dir"
     # templates : check_touchid_support status (1 = not configured) : hints
@@ -323,7 +323,7 @@ EOF
         chmod +x "$stub_dir/bioutil"
         # shellcheck disable=SC2016 # The inner bash expands these, not this one.
         run env PATH="$stub_dir:$PATH" /bin/bash -c '
-            unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+            unset VOID_TEST_MODE VOID_TEST_NO_AUTH
             source "'"$PROJECT_ROOT"'/lib/core/common.sh"
             source "'"$PROJECT_ROOT"'/lib/core/sudo.sh"
 
@@ -351,7 +351,7 @@ EOF
         ' < /dev/null
         [ "$status" -eq 0 ] || { echo "$output"; return 1; }
         local hints
-        hints=$(grep -c 'mo touchid' <<< "$output" || true)
+        hints=$(grep -c 'vo touchid' <<< "$output" || true)
         [[ "$hints" == "$expected" ]] || { echo "case=$case_spec hints=$hints $output"; return 1; }
     done
 }

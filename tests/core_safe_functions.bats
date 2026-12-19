@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home safe-functions
+    void_test_setup_home safe-functions
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -43,8 +43,8 @@ while IFS=: read -r kind scripted_rc stage dry_run; do
     mkdir -p "$fixture"
     (
         export HOME="$fixture"
-        export MOLE_DRY_RUN="$dry_run"
-        [[ "$MOLE_DRY_RUN" == 0 ]] || DRY_RUN=true
+        export VOID_DRY_RUN="$dry_run"
+        [[ "$VOID_DRY_RUN" == 0 ]] || DRY_RUN=true
         case "$kind" in
             download) target="$HOME/Downloads/first.crdownload" ;;
             container) target="$HOME/Library/Containers/com.example.Probe/Data/Library/Caches/First" ;;
@@ -62,10 +62,10 @@ while IFS=: read -r kind scripted_rc stage dry_run; do
         : > "$HOME/probes"
         : > "$HOME/sinks"
         : > "$HOME/previews"
-        MOLE_CURRENT_COMMAND=clean
-        MOLE_CLEAN_CANCEL_STATUS=0
-        _mole_user_cache_owner_process_state() { return 1; }
-        [[ "$stage" == visibility ]] || _MOLE_COMPLETE_LSOF_MODE=direct
+        VOID_CURRENT_COMMAND=clean
+        VOID_CLEAN_CANCEL_STATUS=0
+        _void_user_cache_owner_process_state() { return 1; }
+        [[ "$stage" == visibility ]] || _VOID_COMPLETE_LSOF_MODE=direct
         lsof() {
             printf '%s\n' "$*" >> "$HOME/probes"
             # Return a genuinely idle result until sizing completes in the final case.
@@ -89,8 +89,8 @@ while IFS=: read -r kind scripted_rc stage dry_run; do
         target_state=$(test -e "$target" && echo kept || echo removed)
         next_state=$(test -e "$next" && echo kept || echo removed)
         printf 'CASE=%s/%s/%s DRY=%s FIRST=%s SECOND=%s CANCEL=%s TARGET=%s NEXT=%s\n' \
-            "$kind" "$scripted_rc" "$stage" "$MOLE_DRY_RUN" \
-            "$first_rc" "$second_rc" "$MOLE_CLEAN_CANCEL_STATUS" \
+            "$kind" "$scripted_rc" "$stage" "$VOID_DRY_RUN" \
+            "$first_rc" "$second_rc" "$VOID_CLEAN_CANCEL_STATUS" \
             "$target_state" "$next_state"
         [[ -s "$HOME/probes" ]] || exit 1
         if [[ "$stage" == visibility ]]; then
@@ -101,7 +101,7 @@ while IFS=: read -r kind scripted_rc stage dry_run; do
         if [[ "$stage" == final ]]; then
             [[ -f "$HOME/sized" ]] || exit 1
         fi
-        if [[ "$MOLE_DRY_RUN" == 1 ]]; then
+        if [[ "$VOID_DRY_RUN" == 1 ]]; then
             [[ ! -s "$HOME/sinks" ]] || exit 1
             grep -qF -- "$next" "$HOME/previews" || exit 1
             if grep -qF -- "$target" "$HOME/previews"; then exit 1; fi
@@ -113,10 +113,10 @@ while IFS=: read -r kind scripted_rc stage dry_run; do
         fi
         if [[ "$scripted_rc" == 124 ]]; then
             expected_next=removed
-            [[ "$MOLE_DRY_RUN" == 0 ]] || expected_next=kept
-            [[ "$first_rc" == 1 && "$second_rc" == 0 && "$MOLE_CLEAN_CANCEL_STATUS" == 0 && "$target_state" == kept && "$next_state" == "$expected_next" ]] || exit 1
+            [[ "$VOID_DRY_RUN" == 0 ]] || expected_next=kept
+            [[ "$first_rc" == 1 && "$second_rc" == 0 && "$VOID_CLEAN_CANCEL_STATUS" == 0 && "$target_state" == kept && "$next_state" == "$expected_next" ]] || exit 1
         else
-            [[ "$first_rc" == "$scripted_rc" && "$second_rc" == "$scripted_rc" && "$MOLE_CLEAN_CANCEL_STATUS" == "$scripted_rc" && "$target_state" == kept && "$next_state" == kept ]] || exit 1
+            [[ "$first_rc" == "$scripted_rc" && "$second_rc" == "$scripted_rc" && "$VOID_CLEAN_CANCEL_STATUS" == "$scripted_rc" && "$target_state" == kept && "$next_state" == kept ]] || exit 1
         fi
     ) || exit $?
 done <<< "$SPECS"
@@ -136,13 +136,13 @@ check_find_delete_cancellations() {
     local specs
     specs=$(printf '%s\n' "$@")
     run env TEST_DIR="$TEST_DIR" PROJECT_ROOT="$PROJECT_ROOT" SPECS="$specs" \
-        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'SCRIPT'
+        VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 # Pre-build the test-mode-bypassed safe_sudo_find_delete once with awk rather
 # than Bash 3.2's O(N*M) parameter substitution (~750ms per call on 15KB text).
 # shellcheck disable=SC2016 # Match the literal production guard.
-_safe_sudo_test_guard='[[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]'
+_safe_sudo_test_guard='[[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]'
 _safe_sudo_patched_source=$(declare -f safe_sudo_find_delete | awk -v pat="$_safe_sudo_test_guard" '
     !done && (i = index($0, pat)) > 0 {
         $0 = substr($0, 1, i - 1) "false" substr($0, i + length(pat))
@@ -151,18 +151,18 @@ _safe_sudo_patched_source=$(declare -f safe_sudo_find_delete | awk -v pat="$_saf
     { print }
     END { exit(done ? 0 : 1) }
 ')
-while IFS=: read -r HELPER STAGE PROBE_RC MOLE_DRY_RUN; do
+while IFS=: read -r HELPER STAGE PROBE_RC VOID_DRY_RUN; do
     [[ -n "$HELPER" ]] || continue
-    fixture="$TEST_DIR/find-cancel-$HELPER-$STAGE-$PROBE_RC-$MOLE_DRY_RUN"
+    fixture="$TEST_DIR/find-cancel-$HELPER-$STAGE-$PROBE_RC-$VOID_DRY_RUN"
     mkdir -p "$fixture"
     touch "$fixture/first.log" "$fixture/middle.db" "$fixture/last.log"
     case_rc=0
     (
         TARGET_DIR="$fixture"
-        export MOLE_DRY_RUN
-        MOLE_CURRENT_COMMAND=clean
-        MOLE_CLEAN_CANCEL_STATUS=0
-        [[ "$STAGE" != pending ]] || MOLE_CLEAN_CANCEL_STATUS=$PROBE_RC
+        export VOID_DRY_RUN
+        VOID_CURRENT_COMMAND=clean
+        VOID_CLEAN_CANCEL_STATUS=0
+        [[ "$STAGE" != pending ]] || VOID_CLEAN_CANCEL_STATUS=$PROBE_RC
         should_protect_path() { return 1; }
         is_path_whitelisted() { return 1; }
         record_dry_run_cleanup_target() {
@@ -175,7 +175,7 @@ while IFS=: read -r HELPER STAGE PROBE_RC MOLE_DRY_RUN; do
             [[ "$STAGE" != size ]] || return "$PROBE_RC"
             printf '1\n'
         }
-        _mole_sqlite_database_in_use() {
+        _void_sqlite_database_in_use() {
             [[ "$STAGE" == validation ]] || return 1
             return "$PROBE_RC"
         }
@@ -199,13 +199,13 @@ while IFS=: read -r HELPER STAGE PROBE_RC MOLE_DRY_RUN; do
         if [[ "$HELPER" == sudo ]]; then
             eval "$_safe_sudo_patched_source"
             sudo() { printf 'UNEXPECTED_SUDO\n' >&2; return 99; }
-            _mole_bounded_sudo_until() {
+            _void_bounded_sudo_until() {
                 [[ "$STAGE" != preflight ]] || return "$PROBE_RC"
                 [[ "$*" != *'test -L'* ]]
             }
-            _mole_materialize_bounded_sudo_find() { emit_scan > "$1"; }
-            _mole_privileged_path_has_mutable_ancestor() { return 1; }
-            _mole_bounded_sudo() {
+            _void_materialize_bounded_sudo_find() { emit_scan > "$1"; }
+            _void_privileged_path_has_mutable_ancestor() { return 1; }
+            _void_bounded_sudo() {
                 shift
                 case "$2" in
                     du)
@@ -234,16 +234,16 @@ while IFS=: read -r HELPER STAGE PROBE_RC MOLE_DRY_RUN; do
         : > "$TARGET_DIR/trace"
         rc=0
         "$helper_name" "$TARGET_DIR" '*' 0 f || rc=$?
-        printf 'RC=%s STICKY=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+        printf 'RC=%s STICKY=%s\n' "$rc" "${VOID_CLEAN_CANCEL_STATUS:-0}"
         cat "$TARGET_DIR/trace"
-        printf 'NO_AUTH=%s\n' "$MOLE_TEST_NO_AUTH"
+        printf 'NO_AUTH=%s\n' "$VOID_TEST_NO_AUTH"
     ) > "$fixture/case.out" 2>&1 || case_rc=$?
     case_out=$(cat "$fixture/case.out")
     if [[ "$case_rc" -ne 0 ]]; then
-        printf 'find/delete case %s/%s/%s/%s failed\n%s\n' "$HELPER" "$STAGE" "$PROBE_RC" "$MOLE_DRY_RUN" "$case_out"
+        printf 'find/delete case %s/%s/%s/%s failed\n%s\n' "$HELPER" "$STAGE" "$PROBE_RC" "$VOID_DRY_RUN" "$case_out"
         exit 1
     fi
-    printf 'find/delete case %s/%s/%s/%s\n%s\n' "$HELPER" "$STAGE" "$PROBE_RC" "$MOLE_DRY_RUN" "$case_out"
+    printf 'find/delete case %s/%s/%s/%s\n%s\n' "$HELPER" "$STAGE" "$PROBE_RC" "$VOID_DRY_RUN" "$case_out"
     [[ "$case_out" == *"NO_AUTH=1"* ]] || exit 1
     [[ "$case_out" != *"UNEXPECTED_SUDO"* ]] || exit 1
     [[ -f "$fixture/first.log" && -f "$fixture/middle.db" && -f "$fixture/last.log" ]] || exit 1
@@ -391,7 +391,7 @@ check_find_delete_cancellation() {
     # checkout, and a checkout under /private/tmp hits the temp-root allowlist
     # before the protection check, so use a synthetic home outside every
     # allowlisted root. Nothing is created there.
-    local home="/Users/mole-test-home-1517"
+    local home="/Users/void-test-home-1517"
 
     run env HOME="$home" /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '$home/.Trash/com.sogou.inputmethod.sogou.plist'"
     [ "$status" -eq 0 ]
@@ -416,10 +416,10 @@ check_find_delete_cancellation() {
     run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '/dev'"
     [ "$status" -eq 1 ]
 
-    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '/private/tmp/mole-old-artifact'"
+    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '/private/tmp/void-old-artifact'"
     [ "$status" -eq 0 ]
 
-    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '/private/var/tmp/mole-old-artifact'"
+    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '/private/var/tmp/void-old-artifact'"
     [ "$status" -eq 0 ]
 
     run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '/private/var/folders/test/a/C/com.example.App/cache'"
@@ -452,10 +452,10 @@ check_find_delete_cancellation() {
     # A synthetic.conf link such as /src -> System/Volumes/Data/src needs root
     # and a reboot, so drive the same rule through the firmlinks every Mac has.
     # Nothing exists at these paths; the verdict is policy only.
-    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '/System/Volumes/Data/Users/mole-test-home-1814/src/app/node_modules'"
+    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '/System/Volumes/Data/Users/void-test-home-1814/src/app/node_modules'"
     [ "$status" -eq 0 ]
 
-    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '/System/Volumes/Data/private/tmp/mole-old-artifact'"
+    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; validate_path_for_deletion '/System/Volumes/Data/private/tmp/void-old-artifact'"
     [ "$status" -eq 0 ]
 
     # The volume's own System tree is not the directory the root calls /System.
@@ -556,7 +556,7 @@ check_find_delete_cancellation() {
         run env PROJECT_ROOT="$PROJECT_ROOT" path="$path" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 0; }
 run_with_timeout() { shift; "$@"; }
 validate_path_for_deletion "$path"
@@ -573,7 +573,7 @@ EOF
     run env PROJECT_ROOT="$PROJECT_ROOT" db="$db" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 0; }
 run_with_timeout() { shift; "$@"; }
 validate_path_for_deletion "$db"
@@ -590,7 +590,7 @@ EOF
     run env PROJECT_ROOT="$PROJECT_ROOT" db="$db" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
 validate_path_for_deletion "$db"
@@ -609,7 +609,7 @@ EOF
         run env PROJECT_ROOT="$PROJECT_ROOT" path="$path" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
 validate_path_for_deletion "$path"
@@ -628,8 +628,8 @@ EOF
     run env PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 1; }
 run_with_timeout() { return 124; }
 validation_rc=0
@@ -651,8 +651,8 @@ EOF
         run env PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 0; }
 run_with_timeout() { shift; "$@"; }
 validate_path_for_deletion "$cache_dir"
@@ -669,7 +669,7 @@ EOF
     run env PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
+_void_user_cache_owner_process_state() { return 1; }
 shopt -s nullglob failglob
 validate_path_for_deletion "$cache_dir"
 shopt -q nullglob
@@ -687,8 +687,8 @@ EOF
     run env PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 0; }
 run_with_timeout() { shift; "$@"; }
 export GLOBIGNORE='*.db'
@@ -717,15 +717,15 @@ EOF
     run env PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 # Counted through a file, not a variable: the probe reads lsof's stdout, so it
 # runs inside a command substitution and a subshell counter never comes back.
 lsof_log=$(mktemp)
 lsof() { printf 'call\n' >> "$lsof_log"; return 1; }
 run_with_timeout() { shift; "$@"; }
 guard_state=0
-_mole_should_refuse_live_user_cache_path "$cache_dir" || guard_state=$?
+_void_should_refuse_live_user_cache_path "$cache_dir" || guard_state=$?
 [[ $guard_state -eq 1 ]] || exit 1
 # One call for the whole Cache.db / -wal / -shm family. If family dedup breaks,
 # each member is probed as its own family and this becomes 3.
@@ -796,10 +796,10 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 brew="$HOME/Library/Caches/Homebrew/downloads"
 # The gate covers in-flight transfers only; a completed artifact and a nested
 # path stay ordinary cache so the sweep keeps reclaiming them.
-_mole_is_incomplete_download_path "$brew/abc--App.dmg.incomplete" && echo "INCOMPLETE:yes"
-_mole_is_incomplete_download_path "$brew/abc--App.dmg" || echo "FINISHED:no"
-_mole_is_incomplete_download_path "$brew/nested/abc--App.dmg.incomplete" || echo "NESTED:no"
-_mole_is_incomplete_download_path "$HOME/Downloads/pending.crdownload" && echo "BROWSER:yes"
+_void_is_incomplete_download_path "$brew/abc--App.dmg.incomplete" && echo "INCOMPLETE:yes"
+_void_is_incomplete_download_path "$brew/abc--App.dmg" || echo "FINISHED:no"
+_void_is_incomplete_download_path "$brew/nested/abc--App.dmg.incomplete" || echo "NESTED:no"
+_void_is_incomplete_download_path "$HOME/Downloads/pending.crdownload" && echo "BROWSER:yes"
 EOF
 
     [ "$status" -eq 0 ] || return 1
@@ -814,14 +814,14 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 caches="$HOME/Library/Caches"
-_mole_is_incomplete_download_path "$caches/orca-updater/pending/temp-Orca-1.4.310-arm64-mac.zip" && echo "TEMP:yes"
-_mole_is_incomplete_download_path "$caches/orca-updater/pending/0-temp-Orca-1.4.310-arm64-mac.zip" && echo "NUMBERED:yes"
-_mole_is_incomplete_download_path "$caches/orca-updater/pending/Orca-1.4.310-arm64-mac.zip" || echo "FINISHED:no"
-_mole_is_incomplete_download_path "$caches/orca-updater/pending/update-info.json" || echo "META:no"
-_mole_is_incomplete_download_path "$caches/orca-updater/update.zip" || echo "CACHED:no"
-_mole_is_incomplete_download_path "$caches/orca-updater/pending/nested/temp-Orca.zip" || echo "NESTED:no"
-_mole_is_incomplete_download_path "$caches/-updater/pending/temp-Orca.zip" || echo "BARE:no"
-_mole_is_incomplete_download_path "$caches/orca-updater/pending/foo-temp-Orca.zip" || echo "NONNUMERIC:no"
+_void_is_incomplete_download_path "$caches/orca-updater/pending/temp-Orca-1.4.310-arm64-mac.zip" && echo "TEMP:yes"
+_void_is_incomplete_download_path "$caches/orca-updater/pending/0-temp-Orca-1.4.310-arm64-mac.zip" && echo "NUMBERED:yes"
+_void_is_incomplete_download_path "$caches/orca-updater/pending/Orca-1.4.310-arm64-mac.zip" || echo "FINISHED:no"
+_void_is_incomplete_download_path "$caches/orca-updater/pending/update-info.json" || echo "META:no"
+_void_is_incomplete_download_path "$caches/orca-updater/update.zip" || echo "CACHED:no"
+_void_is_incomplete_download_path "$caches/orca-updater/pending/nested/temp-Orca.zip" || echo "NESTED:no"
+_void_is_incomplete_download_path "$caches/-updater/pending/temp-Orca.zip" || echo "BARE:no"
+_void_is_incomplete_download_path "$caches/orca-updater/pending/foo-temp-Orca.zip" || echo "NONNUMERIC:no"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -860,10 +860,10 @@ lsof() {
 rc_root=0; validate_path_for_deletion "$updater_dir" || rc_root=$?
 rc_pending=0; validate_path_for_deletion "$pending_dir" || rc_pending=$?
 rc_file=0; validate_path_for_deletion "$partial" || rc_file=$?
-printf 'OPEN=%s,%s,%s REASON=%s\n' "$rc_root" "$rc_pending" "$rc_file" "$_MOLE_VALIDATION_REASON"
+printf 'OPEN=%s,%s,%s REASON=%s\n' "$rc_root" "$rc_pending" "$rc_file" "$_VOID_VALIDATION_REASON"
 
 # Unknown lsof visibility fails closed on the directory too.
-_MOLE_COMPLETE_LSOF_MODE=""
+_VOID_COMPLETE_LSOF_MODE=""
 lsof() {
     case " $* " in
         *" -p 1 "*) return 1 ;;
@@ -874,7 +874,7 @@ rc_unknown=0; validate_path_for_deletion "$updater_dir" || rc_unknown=$?
 printf 'UNKNOWN=%s\n' "$rc_unknown"
 
 # Conclusively idle leftover temp file stays cleanable.
-_MOLE_COMPLETE_LSOF_MODE=""
+_VOID_COMPLETE_LSOF_MODE=""
 lsof() {
     case " $* " in
         *" -p 1 "*) printf 'p1\nu0\n'; return 0 ;;
@@ -888,7 +888,7 @@ printf 'IDLE=%s\n' "$rc_idle"
 command rm -f "$partial"
 printf 'done\n' > "$pending_dir/Orca-1.4.310-arm64-mac.zip"
 : > "$trace_file"
-_MOLE_COMPLETE_LSOF_MODE=""
+_VOID_COMPLETE_LSOF_MODE=""
 lsof() { printf 'called\n' >> "$trace_file"; return 1; }
 rc_done=0; validate_path_for_deletion "$updater_dir" || rc_done=$?
 printf 'DONE=%s LSOF=%s\n' "$rc_done" "$(cat "$trace_file")"
@@ -957,9 +957,9 @@ lsof() {
 }
 run_with_timeout() { shift; "$@"; }
 mode_rc=0
-_mole_complete_lsof_mode || mode_rc=$?
+_void_complete_lsof_mode || mode_rc=$?
 printf 'RECORD=%s RC=%s MODE=%s\n' "$record_state" "$mode_rc" \
-    "${_MOLE_COMPLETE_LSOF_MODE:-unset}"
+    "${_VOID_COMPLETE_LSOF_MODE:-unset}"
 EOF
 
         [ "$status" -eq 0 ] || return 1
@@ -982,7 +982,7 @@ EOF
             lsof_state="$lsof_state" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() {
     [[ "$lsof_state" == "active" ]] && printf 'n%s\n' "$partial"
     [[ "$lsof_state" == "active" ]]
@@ -1011,14 +1011,14 @@ EOF
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() {
     printf 'lsof: cannot stat requested path\n' >&2
     return 1
 }
 run_with_timeout() { shift; "$@"; }
 open_state=0
-_mole_paths_have_open_handle "$partial" || open_state=$?
+_void_paths_have_open_handle "$partial" || open_state=$?
 printf 'STATE=%s\n' "$open_state"
 EOF
 
@@ -1038,14 +1038,14 @@ EOF
     chmod +x "$stub_dir/plutil"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" bundle="$bundle" \
-        PATH="$stub_dir:$PATH" MOLE_TIMEOUT_QUICK_DETECT_SEC=1 \
+        PATH="$stub_dir:$PATH" VOID_TIMEOUT_QUICK_DETECT_SEC=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 started=$SECONDS
 rc=0
-_mole_app_bundle_identifier "$bundle" || rc=$?
-printf 'RC=%s ID=[%s] ELAPSED=%s\n' "$rc" "$_MOLE_APP_BUNDLE_ID" "$((SECONDS - started))"
+_void_app_bundle_identifier "$bundle" || rc=$?
+printf 'RC=%s ID=[%s] ELAPSED=%s\n' "$rc" "$_VOID_APP_BUNDLE_ID" "$((SECONDS - started))"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -1057,7 +1057,7 @@ EOF
 @test "the debug flag never changes an open-handle verdict (#1439)" {
     # The probe folds lsof stderr into the buffer whose emptiness is what makes
     # rc=1 mean "conclusively idle". run_with_timeout traces to that same stream
-    # under MO_DEBUG=1, so --debug left the buffer never empty and downgraded
+    # under VO_DEBUG=1, so --debug left the buffer never empty and downgraded
     # every probe to "could not tell". Measured before the fix: 10 of 25 real
     # cache databases flipped from cleanable to kept, which means the flag meant
     # to explain a run was quietly changing it. The stub below reproduces the
@@ -1070,22 +1070,22 @@ EOF
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 1; }
 run_with_timeout() {
     local duration="$1"
     shift
-    if [[ "${MO_DEBUG:-0}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-0}" == "1" ]]; then
         echo "[TIMEOUT] Running with ${duration}s timeout: $*" >&2
     fi
     "$@"
 }
-export MO_DEBUG=0
+export VO_DEBUG=0
 quiet=0
-_mole_paths_have_open_handle "$idle" || quiet=$?
-export MO_DEBUG=1
+_void_paths_have_open_handle "$idle" || quiet=$?
+export VO_DEBUG=1
 loud=0
-_mole_paths_have_open_handle "$idle" || loud=$?
+_void_paths_have_open_handle "$idle" || loud=$?
 printf 'QUIET=%s LOUD=%s\n' "$quiet" "$loud"
 EOF
 
@@ -1103,7 +1103,7 @@ EOF
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 trace_file=$(mktemp)
 size_marker=$(mktemp)
 command rm -f "$size_marker"
@@ -1144,7 +1144,7 @@ EOF
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 trace_file=$(mktemp)
 size_marker=$(mktemp)
 command rm -f "$size_marker"
@@ -1163,7 +1163,7 @@ get_path_size_kb() {
     printf '1\n'
 }
 record_dry_run_cleanup_target() { printf 'UNEXPECTED_REGISTER:%s\n' "$1"; }
-MOLE_DRY_RUN=1
+VOID_DRY_RUN=1
 remove_rc=0
 safe_remove "$partial" true || remove_rc=$?
 printf 'RC=%s EXISTS=%s ORDER=%s\n' "$remove_rc" \
@@ -1184,7 +1184,7 @@ EOF
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 trace_file=$(mktemp)
 size_marker=$(mktemp)
 command rm -f "$size_marker"
@@ -1225,7 +1225,7 @@ EOF
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 probe_count_file=$(mktemp)
 rm_calls=$(mktemp)
 : > "$probe_count_file"
@@ -1263,7 +1263,7 @@ EOF
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 probe_count_file=$(mktemp)
 rm_calls=$(mktemp)
 : > "$probe_count_file"
@@ -1304,7 +1304,7 @@ EOF
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
 oplog_enabled() { return 1; }
@@ -1331,8 +1331,8 @@ EOF
         run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" path="$path" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() {
     [[ "$*" == *"+D $path"* ]] || return 2
     printf 'p901\nf5\nn%s/nested/open.jsonl\n' "$path"
@@ -1355,11 +1355,11 @@ EOF
         run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" probe_rc="$probe_rc" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return "$probe_rc"; }
 run_with_timeout() {
-    [[ "$1" == "$MOLE_TIMEOUT_QUICK_DETECT_SEC" ]] || return 99
+    [[ "$1" == "$VOID_TIMEOUT_QUICK_DETECT_SEC" ]] || return 99
     shift
     "$@"
 }
@@ -1374,7 +1374,7 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
+_void_user_cache_owner_process_state() { return 1; }
 PATH=/bin
 validate_path_for_deletion "$cache_dir"
 EOF
@@ -1383,7 +1383,7 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
+_void_user_cache_owner_process_state() { return 1; }
 unset -f run_with_timeout
 validate_path_for_deletion "$cache_dir"
 EOF
@@ -1392,8 +1392,8 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() {
     printf 'lsof: WARNING: cannot stat a descendant\n' >&2
     return 1
@@ -1406,11 +1406,11 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { printf 'UNEXPECTED_LSOF\n'; return 0; }
 run_with_timeout() { printf 'UNEXPECTED_TIMEOUT\n'; return 0; }
-_MOLE_CONTAINER_CACHE_PROBE_DEADLINE=$SECONDS
+_VOID_CONTAINER_CACHE_PROBE_DEADLINE=$SECONDS
 validate_path_for_deletion "$cache_dir"
 EOF
     [ "$status" -eq 1 ] || return 1
@@ -1424,17 +1424,17 @@ EOF
     printf 'idle\n' > "$cache_dir/state.json"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" \
-        lsof_trace="$lsof_trace" MOLE_TIMEOUT_MEDIUM_PROBE_SEC=2.5 \
+        lsof_trace="$lsof_trace" VOID_TIMEOUT_MEDIUM_PROBE_SEC=2.5 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { printf 'call\n' >> "$lsof_trace"; return 1; }
 run_with_timeout() { shift; "$@"; }
-_MOLE_CONTAINER_CACHE_PROBE_DEADLINE=""
+_VOID_CONTAINER_CACHE_PROBE_DEADLINE=""
 validate_path_for_deletion "$cache_dir"
-printf 'DEADLINE=%s\n' "$_MOLE_CONTAINER_CACHE_PROBE_DEADLINE"
+printf 'DEADLINE=%s\n' "$_VOID_CONTAINER_CACHE_PROBE_DEADLINE"
 EOF
 
     [ "$status" -eq 0 ] || return 1
@@ -1455,14 +1455,14 @@ EOF
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof_trace=$(mktemp)
 lsof() { printf 'call\n' >> "$lsof_trace"; return 130; }
 run_with_timeout() { shift; "$@"; }
 rm() { printf 'UNEXPECTED_REMOVE:%s\n' "$*"; return 99; }
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 first_rc=0
 safe_remove "$first" true 1 || first_rc=$?
 second_rc=0
@@ -1470,7 +1470,7 @@ safe_remove "$second" true 1 || second_rc=$?
 lsof_calls=$(wc -l < "$lsof_trace" | tr -d ' ')
 command rm -f "$lsof_trace"
 printf 'FIRST_RC=%s SECOND_RC=%s CANCEL=%s LSOF=%s FIRST=%s SECOND=%s\n' \
-    "$first_rc" "$second_rc" "$MOLE_CLEAN_CANCEL_STATUS" "$lsof_calls" \
+    "$first_rc" "$second_rc" "$VOID_CLEAN_CANCEL_STATUS" "$lsof_calls" \
     "$(test -d "$first" && echo yes || echo no)" \
     "$(test -d "$second" && echo yes || echo no)"
 EOF
@@ -1489,8 +1489,8 @@ EOF
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() {
     mv "$cache_dir" "$cache_dir-old"
     mkdir -p "$cache_dir"
@@ -1517,8 +1517,8 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
 validate_path_for_deletion "$cache_dir"
@@ -1535,7 +1535,7 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
+_void_user_cache_owner_process_state() { return 1; }
 trace_file=$(mktemp)
 lsof() {
     case " $* " in
@@ -1568,9 +1568,9 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-MOLE_TEST_MODE=0
-MOLE_TEST_NO_AUTH=0
-_mole_user_cache_owner_process_state() { return 1; }
+VOID_TEST_MODE=0
+VOID_TEST_NO_AUTH=0
+_void_user_cache_owner_process_state() { return 1; }
 trace_file=$(mktemp)
 lsof() {
     printf 'direct:%s\n' "$*" >> "$trace_file"
@@ -1590,7 +1590,7 @@ sudo() {
 run_with_timeout() { shift; "$@"; }
 probe_rc=0
 validate_path_for_deletion "$cache_dir" || probe_rc=$?
-printf 'RC=%s MODE=%s TRACE=%s\n' "$probe_rc" "$_MOLE_COMPLETE_LSOF_MODE" \
+printf 'RC=%s MODE=%s TRACE=%s\n' "$probe_rc" "$_VOID_COMPLETE_LSOF_MODE" \
     "$(tr '\n' ',' < "$trace_file")"
 command rm -f "$trace_file"
 EOF
@@ -1609,11 +1609,11 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_root="$cache_root" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 timeout_calls=$(mktemp)
 lsof_calls=$(mktemp)
-_mole_timeout_with_deadline() {
+_void_timeout_with_deadline() {
     printf 'call\n' >> "$timeout_calls"
     call_count=$(wc -l < "$timeout_calls" | tr -d ' ')
     [[ $call_count -eq 1 ]] || return 124
@@ -1624,7 +1624,7 @@ lsof() {
     return 1
 }
 run_with_timeout() { shift; "$@"; }
-_MOLE_CONTAINER_CACHE_PROBE_DEADLINE=""
+_VOID_CONTAINER_CACHE_PROBE_DEADLINE=""
 
 states=""
 for item in "$cache_root/First" "$cache_root/Second" "$cache_root/Third"; do
@@ -1652,8 +1652,8 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 validate_path_for_deletion "$cache_dir"
 EOF
     exec 9>&-
@@ -1669,8 +1669,8 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$cache_dir" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof_calls=$(mktemp)
 rm_calls=$(mktemp)
 size_marker=$(mktemp)
@@ -1945,7 +1945,7 @@ EOF
     cat > "$mock_bin/rm" <<'MOCK'
 #!/bin/bash
 if [[ "$*" == *"$TARGET_FILE"* ]]; then
-    printf 'rm %s\n' "$*" >> "$MOLE_RM_TRACE"
+    printf 'rm %s\n' "$*" >> "$VOID_RM_TRACE"
     exec sleep 4
 fi
 exec /bin/rm "$@"
@@ -1953,7 +1953,7 @@ MOCK
     chmod +x "$mock_bin/rm"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_FILE="$target_file" \
-        PATH="$mock_bin:$PATH" MOLE_RM_TRACE="$trace" MOLE_TIMEOUT_DISK_VERIFY_SEC=1 \
+        PATH="$mock_bin:$PATH" VOID_RM_TRACE="$trace" VOID_TIMEOUT_DISK_VERIFY_SEC=1 \
         /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -2008,7 +2008,7 @@ SCRIPT
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-MOLE_DRY_RUN=1
+VOID_DRY_RUN=1
 record_dry_run_cleanup_target() { echo "UNEXPECTED_REGISTER:$1"; }
 safe_remove "$TARGET_DIR" true && rc=0 || rc=$?
 printf 'RC=%s\n' "$rc"
@@ -2028,11 +2028,11 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
 guard_calls=0
-_mole_should_refuse_live_user_cache_path() {
+_void_should_refuse_live_user_cache_path() {
     guard_calls=$((guard_calls + 1))
     return 1
 }
-MOLE_DRY_RUN=1 safe_remove "$TARGET_DIR" true 1
+VOID_DRY_RUN=1 safe_remove "$TARGET_DIR" true 1
 printf 'CALLS=%s EXISTS=%s\n' "$guard_calls" "$(test -d "$TARGET_DIR" && echo yes || echo no)"
 EOF
 
@@ -2050,8 +2050,8 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
 state_file="$TARGET_DIR/.sized"
 trace_file="$TARGET_DIR/.trace"
-_mole_should_refuse_live_user_cache_path() {
-    [[ "${_MOLE_DEFER_CONTAINER_HANDLE_PROBE:-false}" == "true" ]] && return 1
+_void_should_refuse_live_user_cache_path() {
+    [[ "${_VOID_DEFER_CONTAINER_HANDLE_PROBE:-false}" == "true" ]] && return 1
     printf 'GUARD:%s\n' "$(test -f "$state_file" && echo live || echo idle)" >> "$trace_file"
     [[ -f "$state_file" ]]
 }
@@ -2062,7 +2062,7 @@ get_path_size_kb() {
 }
 register_dry_run_cleanup_target() { printf 'UNEXPECTED_REGISTER:%s\n' "$1"; }
 append_dry_run_cleanup_target() { printf 'UNEXPECTED_APPEND:%s\n' "$1"; }
-MOLE_DRY_RUN=1 safe_remove "$TARGET_DIR" true && rc=0 || rc=$?
+VOID_DRY_RUN=1 safe_remove "$TARGET_DIR" true && rc=0 || rc=$?
 printf 'RC=%s\n' "$rc"
 cat "$trace_file"
 EOF
@@ -2172,7 +2172,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
 
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 trace_file="$TARGET_DIR/trace.txt"
 : > "$trace_file"
 
@@ -2209,7 +2209,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
 if [[ "$MODE" == dry ]]; then
-    export MOLE_DRY_RUN=1
+    export VOID_DRY_RUN=1
     DRY_RUN=true
 fi
 safe_remove() { printf 'REMOVE:%s\n' "${1##*/}"; }
@@ -2265,7 +2265,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
 
 # shellcheck disable=SC2016 # Match the literal production guard.
-test_guard='[[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]'
+test_guard='[[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]'
 helper_source=$(declare -f safe_sudo_find_delete | awk -v pat="$test_guard" '
     !done && (i = index($0, pat)) > 0 {
         $0 = substr($0, 1, i - 1) "false" substr($0, i + length(pat))
@@ -2276,7 +2276,7 @@ helper_source=$(declare -f safe_sudo_find_delete | awk -v pat="$test_guard" '
 ')
 eval "$helper_source"
 
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 sudo() {
     [[ "${1:-}" == "-n" ]] && shift
     case "${1:-}" in
@@ -2300,11 +2300,11 @@ safe_sudo_remove() {
     printf 'SUDO_REMOVE:%s\n' "$1" >> "$trace_file"
 }
 
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 rc=0
 safe_sudo_find_delete "$TARGET_DIR" "*.log" 0 f 1 || rc=$?
 printf 'RC=%s\n' "$rc"
-printf 'COUNT=%s\n' "$MOLE_SAFE_SUDO_FIND_DELETE_COUNT"
+printf 'COUNT=%s\n' "$VOID_SAFE_SUDO_FIND_DELETE_COUNT"
 printf 'IDENTITIES=%s\n' "${#DRY_RUN_SEEN_IDENTITIES[@]}"
 SCRIPT
 
@@ -2338,13 +2338,13 @@ SCRIPT
     mkdir -p "$target_dir"
     touch "$target_dir/file"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 
 # This test models a root-owned, immutable system path so it reaches the
 # noninteractive sudo authentication branch.
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 
 sudo() {
     if [[ "${1:-}" != "-n" ]]; then
@@ -2393,7 +2393,7 @@ set -u
 [[ "${1:-}" == "-n" ]] && shift
 case "${1:-}" in
     rm)
-        printf 'sudo-rm %s\n' "$*" >> "$MOLE_SUDO_RM_TRACE"
+        printf 'sudo-rm %s\n' "$*" >> "$VOID_SUDO_RM_TRACE"
         exec sleep 8
         ;;
     *)
@@ -2404,12 +2404,12 @@ MOCK
     chmod +x "$mock_bin/sudo"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        PATH="$mock_bin:$PATH" MOLE_SUDO_RM_TRACE="$trace" \
-        MOLE_TIMEOUT_DISK_VERIFY_SEC=2 MO_NO_OPLOG=1 \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+        PATH="$mock_bin:$PATH" VOID_SUDO_RM_TRACE="$trace" \
+        VOID_TIMEOUT_DISK_VERIFY_SEC=2 VO_NO_OPLOG=1 \
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 started=$(date +%s)
 rc=0
 safe_sudo_remove "$TARGET_DIR" || rc=$?
@@ -2435,10 +2435,10 @@ SCRIPT
     touch "$target_dir/data"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 oplog_enabled() { return 0; }
 sudo() {
     if [[ "${1:-}" == "-n" && "${2:-}" == "test" ]]; then
@@ -2469,11 +2469,11 @@ SCRIPT
     mkdir -p "$target_dir/com.apple.e5rt.e5bundlecache"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'SCRIPT'
+        VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-MOLE_DRY_RUN=1
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+VOID_DRY_RUN=1
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 record_dry_run_cleanup_target() { echo "UNEXPECTED_REGISTER:$1"; }
 safe_sudo_remove "$TARGET_DIR" && rc=0 || rc=$?
 printf 'RC=%s\n' "$rc"
@@ -2488,13 +2488,13 @@ SCRIPT
     local target_dir="$TEST_DIR/sudo-expired"
     mkdir -p "$target_dir"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 
 # This test models a root-owned, immutable system path so it reaches the
 # noninteractive sudo authentication branch.
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 
 sudo() {
     if [[ "${1:-}" != "-n" ]]; then
@@ -2583,7 +2583,7 @@ exit 0
 SCRIPT
     chmod +x "$script"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"RC=0"* ]] || return 1
@@ -2613,7 +2613,7 @@ case "${1:-}" in
         ;;
     find)
         shift
-        printf 'find %s\n' "$*" >> "$MOLE_SUDO_FIND_TRACE"
+        printf 'find %s\n' "$*" >> "$VOID_SUDO_FIND_TRACE"
         exec sleep 4
         ;;
     *)
@@ -2624,8 +2624,8 @@ MOCK
     chmod +x "$mock_bin/sudo"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        PATH="$mock_bin:$PATH" MOLE_SUDO_FIND_TRACE="$trace" \
-        MOLE_TIMEOUT_DISK_VERIFY_SEC=1 MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
+        PATH="$mock_bin:$PATH" VOID_SUDO_FIND_TRACE="$trace" \
+        VOID_TIMEOUT_DISK_VERIFY_SEC=1 VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
         /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -2666,7 +2666,7 @@ SCRIPT
     # unreachable: anything that slips past it to PATH lands here and fails.
     cat > "$mock_bin/sudo" <<'MOCK'
 #!/bin/bash
-printf '%s\n' "$*" >> "$MOLE_SUDO_FIND_TRACE_DIR/real-sudo"
+printf '%s\n' "$*" >> "$VOID_SUDO_FIND_TRACE_DIR/real-sudo"
 exit 99
 MOCK
     chmod +x "$mock_bin/sudo"
@@ -2677,13 +2677,13 @@ MOCK
     # second pass is the positive control: a completed scan must reach the
     # privileged delete batch.
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        PATH="$mock_bin:$PATH" MOLE_SUDO_FIND_TRACE_DIR="$trace_dir" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 MO_NO_OPLOG=1 /bin/bash --noprofile --norc <<'SCRIPT'
+        PATH="$mock_bin:$PATH" VOID_SUDO_FIND_TRACE_DIR="$trace_dir" \
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 VO_NO_OPLOG=1 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 sudo() {
-    printf '%s\n' "$*" >> "$MOLE_SUDO_FIND_TRACE_DIR/scan-$SCAN_RC"
+    printf '%s\n' "$*" >> "$VOID_SUDO_FIND_TRACE_DIR/scan-$SCAN_RC"
     [[ "${1:-}" == "-n" ]] && shift
     case "${1:-}" in
         true) return 0 ;;
@@ -2751,7 +2751,7 @@ case "${1:-}" in
         exec "$@"
         ;;
     xargs)
-        printf 'xargs %s\n' "$*" >> "$MOLE_SUDO_BATCH_TRACE"
+        printf 'xargs %s\n' "$*" >> "$VOID_SUDO_BATCH_TRACE"
         exec sleep 30
         ;;
     *)
@@ -2762,11 +2762,11 @@ MOCK
     chmod +x "$mock_bin/sudo"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        PATH="$mock_bin:$PATH" MOLE_SUDO_BATCH_TRACE="$trace" MOLE_TIMEOUT_DISK_VERIFY_SEC=1 \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+        PATH="$mock_bin:$PATH" VOID_SUDO_BATCH_TRACE="$trace" VOID_TIMEOUT_DISK_VERIFY_SEC=1 \
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 started=$(date +%s)
 rc=0
 safe_sudo_find_delete "$TARGET_DIR" "*.log" "0" "f" "1" || rc=$?
@@ -2790,10 +2790,10 @@ SCRIPT
     mkdir -p "$target_dir"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 sudo() {
     printf 'SUDO:%s\n' "$*"
     [[ "${1:-}" == "-n" ]] && shift
@@ -2813,7 +2813,7 @@ sudo() {
 deadline=$SECONDS
 rc=0
 safe_sudo_find_delete "$TARGET_DIR" "*.log" "0" "f" "1" "$deadline" || rc=$?
-printf 'RC=%s\nCOUNT=%s\n' "$rc" "${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-unset}"
+printf 'RC=%s\nCOUNT=%s\n' "$rc" "${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-unset}"
 SCRIPT
 
     [ "$status" -eq 0 ] || return 1
@@ -2823,7 +2823,7 @@ SCRIPT
     [[ "$output" != *"UNEXPECTED_WORK"* ]]
 }
 
-@test "_mole_timeout_with_deadline clamps fractional timeouts to remaining whole seconds" {
+@test "_void_timeout_with_deadline clamps fractional timeouts to remaining whole seconds" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -2832,16 +2832,16 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 # cannot spend part of the remaining window waiting to fork (#1791).
 SECONDS=100
 printf 'CLAMPED='
-_mole_timeout_with_deadline 30.5 105
+_void_timeout_with_deadline 30.5 105
 SECONDS=100
 printf 'SHORT='
-_mole_timeout_with_deadline 0.5 105
+_void_timeout_with_deadline 0.5 105
 SECONDS=100
 printf 'ZERO='
-_mole_timeout_with_deadline 0 105
+_void_timeout_with_deadline 0 105
 SECONDS=100
 printf 'LEADING='
-_mole_timeout_with_deadline 08.5 105
+_void_timeout_with_deadline 08.5 105
 SCRIPT
 
     [ "$status" -eq 0 ] || return 1
@@ -2859,19 +2859,19 @@ SCRIPT
 
     cat > "$mock_bin/mdls" <<'MOCK'
 #!/bin/bash
-printf 'mdls %s\n' "$*" >> "$MOLE_MDLS_TRACE"
+printf 'mdls %s\n' "$*" >> "$VOID_MDLS_TRACE"
 exec sleep 4
 MOCK
     chmod +x "$mock_bin/mdls"
     cat > "$mock_bin/du" <<'MOCK'
 #!/bin/bash
-printf 'UNEXPECTED_DU %s\n' "$*" >> "$MOLE_MDLS_TRACE"
+printf 'UNEXPECTED_DU %s\n' "$*" >> "$VOID_MDLS_TRACE"
 exec sleep 4
 MOCK
     chmod +x "$mock_bin/du"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APP_DIR="$app_dir" \
-        PATH="$mock_bin:$PATH" MOLE_MDLS_TRACE="$trace" \
+        PATH="$mock_bin:$PATH" VOID_MDLS_TRACE="$trace" \
         /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -2935,7 +2935,7 @@ SCRIPT
     mkdir -p "$target_dir"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 
@@ -2995,10 +2995,10 @@ SCRIPT
     touch -t "$(/bin/date -v-8d '+%Y%m%d%H%M.%S')" "$target_file"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" TARGET_FILE="$target_file" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 sudo() {
     [[ "${1:-}" == "-n" ]] && shift
     case "${1:-}" in
@@ -3021,9 +3021,9 @@ sudo() {
 }
 rc=0
 safe_sudo_find_delete "$TARGET_DIR" "*.log" "1" "f" "1" || rc=$?
-printf 'RC=%s\nCOUNT=%s\n' "$rc" "${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-unset}"
+printf 'RC=%s\nCOUNT=%s\n' "$rc" "${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-unset}"
 [[ -e "$TARGET_FILE" ]] && printf 'SURVIVED\n'
-cat "$HOME/Library/Logs/mole/operations.log" 2> /dev/null || true
+cat "$HOME/Library/Logs/void/operations.log" 2> /dev/null || true
 SCRIPT
 
     [ "$status" -eq 0 ] || return 1
@@ -3043,10 +3043,10 @@ SCRIPT
     touch -t "$(/bin/date -v-10M '+%Y%m%d%H%M.%S')" "$fresh_file"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 sudo() {
     [[ "${1:-}" == "-n" ]] && shift
     case "${1:-}" in
@@ -3068,7 +3068,7 @@ sudo() {
 }
 rc=0
 safe_sudo_find_delete "$TARGET_DIR" "CFNetworkDownload_*.tmp" "60m" "f" "1" || rc=$?
-printf 'RC=%s\nCOUNT=%s\n' "$rc" "${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-unset}"
+printf 'RC=%s\nCOUNT=%s\n' "$rc" "${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-unset}"
 bad=0
 safe_sudo_find_delete "$TARGET_DIR" "CFNetworkDownload_*.tmp" "60x" "f" "1" 2> /dev/null || bad=$?
 printf 'BAD=%s\n' "$bad"
@@ -3096,10 +3096,10 @@ SCRIPT
     printf 'original\n' > "$target_file"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" TARGET_FILE="$target_file" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 sudo() {
     [[ "${1:-}" == "-n" ]] && shift
     case "${1:-}" in
@@ -3128,7 +3128,7 @@ sudo() {
 rc=0
 safe_sudo_find_delete "$TARGET_DIR" "*.log" "0" "f" "1" || rc=$?
 printf 'RC=%s\nCOUNT=%s\nCONTENT=%s\n' "$rc" \
-    "${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-unset}" "$(< "$TARGET_FILE")"
+    "${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-unset}" "$(< "$TARGET_FILE")"
 SCRIPT
 
     [ "$status" -eq 0 ] || return 1
@@ -3150,9 +3150,9 @@ SCRIPT
         /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-MOLE_TEST_MODE=0
-MOLE_TEST_NO_AUTH=0
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+VOID_TEST_MODE=0
+VOID_TEST_NO_AUTH=0
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 should_protect_path() { return 1; }
 is_path_whitelisted() { return 1; }
 sudo() {
@@ -3212,7 +3212,7 @@ case "${1:-}" in
         ;;
     */stat) exec "$@" ;;
     xargs)
-        printf 'xargs-started\n' >> "$MOLE_PARTIAL_ACK_TRACE"
+        printf 'xargs-started\n' >> "$VOID_PARTIAL_ACK_TRACE"
         IFS= read -r -d '' record || exit 1
         rest=${record#*:}
         rest=${rest#*:}
@@ -3227,16 +3227,16 @@ MOCK
     chmod +x "$mock_bin/sudo"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        PATH="$mock_bin:$PATH" MOLE_PARTIAL_ACK_TRACE="$trace" \
-        MOLE_TIMEOUT_DISK_VERIFY_SEC=1 MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
+        PATH="$mock_bin:$PATH" VOID_PARTIAL_ACK_TRACE="$trace" \
+        VOID_TIMEOUT_DISK_VERIFY_SEC=1 VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
         /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 rc=0
 safe_sudo_find_delete "$TARGET_DIR" "*.log" "0" "f" "1" || rc=$?
-printf 'RC=%s\nCOUNT=%s\n' "$rc" "${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-unset}"
-cat "$HOME/Library/Logs/mole/operations.log" 2> /dev/null || true
+printf 'RC=%s\nCOUNT=%s\n' "$rc" "${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-unset}"
+cat "$HOME/Library/Logs/void/operations.log" 2> /dev/null || true
 SCRIPT
 
     [ "$status" -eq 0 ] || return 1
@@ -3254,12 +3254,12 @@ SCRIPT
     mkdir -p "$target_dir"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        MO_NO_OPLOG=1 MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
+        VO_NO_OPLOG=1 VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
         /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
-_mole_privileged_batch_max_items() { printf '4\n'; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_batch_max_items() { printf '4\n'; }
 sudo() {
     [[ "${1:-}" == "-n" ]] && shift
     case "${1:-}" in
@@ -3285,7 +3285,7 @@ sudo() {
 }
 rc=0
 safe_sudo_find_delete "$TARGET_DIR" "*.log" "0" "f" "1" || rc=$?
-printf 'RC=%s\nCOUNT=%s\n' "$rc" "${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-unset}"
+printf 'RC=%s\nCOUNT=%s\n' "$rc" "${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-unset}"
 SCRIPT
 
     [ "$status" -eq 0 ] || return 1
@@ -3295,7 +3295,7 @@ SCRIPT
 }
 
 @test "safe_sudo_find_delete never previews or removes active powerlog database aliases" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 
@@ -3307,7 +3307,7 @@ xcode_db="/private/var/db/powerlog/Library/PerfPowerTelemetry/XcodeOrganizer/Cur
 
 should_protect_path() { return 1; }
 is_path_whitelisted() { return 1; }
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 record_dry_run_cleanup_target() { printf 'PREVIEW:%s\n' "$1"; }
 safe_sudo_remove() { printf 'REMOVE:%s\n' "$1"; }
 append_log_lines() {
@@ -3341,9 +3341,9 @@ sudo() {
     esac
 }
 
-MOLE_DRY_RUN=1
+VOID_DRY_RUN=1
 safe_sudo_find_delete "/private/var/db/powerlog" "*" "7" "f"
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 safe_sudo_find_delete "/private/var/db/powerlog/." "*" "7" "f"
 SCRIPT
 
@@ -3371,7 +3371,7 @@ TRACE="$TARGET_DIR/sudo.trace"
 > "$TRACE"
 
 # This test models a root-owned, non-user-writable log tree.
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 
 WHITELIST_PATTERNS=("$TARGET_DIR/keep.log")
 
@@ -3416,13 +3416,13 @@ printf 'RC=%s\n' "$rc"
 printf 'XARGS_CALLS=%s\n' "$(grep -c 'SUDO:-n xargs' "$TRACE" || true)"
 cat "$TRACE"
 echo "--OPLOG--"
-cat "$HOME/Library/Logs/mole/operations.log" 2> /dev/null || true
+cat "$HOME/Library/Logs/void/operations.log" 2> /dev/null || true
 log_operation_session_end clean 2 0
 exit 0
 SCRIPT
     chmod +x "$script"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"RC=0"* ]] || return 1
@@ -3435,7 +3435,7 @@ SCRIPT
     [[ "$output" == *"REMOVED $target_dir/b.log (batch)"* ]] || return 1
     [[ "$output" != *"INTERACTIVE_SUDO"* ]] || return 1
 
-    run env HOME="$HOME" MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" history --json
+    run env HOME="$HOME" VOID_TEST_NO_AUTH=1 "$PROJECT_ROOT/void" history --json
     [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
     printf '%s\n' "$output" | python3 -c '
 import json, sys
@@ -3454,10 +3454,10 @@ assert sessions[0]["actions"]["removed"] == 2, sessions
     touch "$target_dir/whitelisted.log"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 WHITELIST_PATTERNS=("$TARGET_DIR/whitelisted.log")
 sudo() {
     [[ "${1:-}" == "-n" ]] && shift
@@ -3491,7 +3491,7 @@ expected_kb=$(du -sk "$TARGET_DIR/gone.log" | awk '{print $1}')
 rc=0
 safe_sudo_find_delete "$TARGET_DIR" "*.log" "0" "f" "1" || rc=$?
 printf 'RC=%s\nCOUNT=%s\nKB=%s\nEXPECTED_KB=%s\nKEPT_KB=%s\n' "$rc" \
-    "${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-unset}" "${MOLE_SAFE_SUDO_FIND_DELETE_KB:-unset}" \
+    "${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-unset}" "${VOID_SAFE_SUDO_FIND_DELETE_KB:-unset}" \
     "$expected_kb" "$kept_kb"
 [[ -e "$TARGET_DIR/kept.log" ]] && echo "KEPT_SURVIVED" || echo "KEPT_REMOVED"
 [[ -e "$TARGET_DIR/gone.log" ]] && echo "GONE_SURVIVED" || echo "GONE_REMOVED"
@@ -3522,7 +3522,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 
 # This test models a root-owned, non-user-writable log tree.
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 
 # Simulate a credential that dies at the batch xargs rm. Nothing was deleted,
 # so the helper must return the failure and no REMOVED lines may be logged.
@@ -3565,12 +3565,12 @@ set -e
 printf 'RC=%s\n' "$rc"
 [[ -e "$TARGET_DIR/a.log" ]] && echo "A_SURVIVED" || echo "A_REMOVED"
 echo "--OPLOG--"
-cat "$HOME/Library/Logs/mole/operations.log" 2> /dev/null || true
+cat "$HOME/Library/Logs/void/operations.log" 2> /dev/null || true
 exit 0
 SCRIPT
     chmod +x "$script"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"RC=1"* ]] || return 1
@@ -3598,7 +3598,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 echo "DIAG_SOURCED"
 
 # This test models a root-owned, non-user-writable log tree.
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 
 sudo() {
     printf 'MOCK_CALL:%s\n' "$*" >> "$TARGET_DIR/mock.trace" || true
@@ -3636,7 +3636,7 @@ SCRIPT
     chmod +x "$script"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        MO_NO_OPLOG=1 MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
+        VO_NO_OPLOG=1 VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
 
     # This test is environment-sensitive (errexit active during the call); on
     # failure surface the exit status, captured output, and an xtrace replay
@@ -3649,7 +3649,7 @@ SCRIPT
         cat "$target_dir/mock.trace" 2> /dev/null || echo "(no mock trace)"
         echo "--- xtrace replay (tail) ---"
         env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-            MO_NO_OPLOG=1 MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
+            VO_NO_OPLOG=1 VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
             /bin/bash --noprofile --norc -x "$script" 2>&1 | tail -60 || true
         return 1
     fi
@@ -3670,7 +3670,7 @@ TRACE="$TARGET_DIR/sudo.trace"
 > "$TRACE"
 
 # This test models a root-owned, non-user-writable log tree.
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 
 sudo() {
     printf 'SUDO:%s\n' "$*" >> "$TRACE"
@@ -3716,7 +3716,7 @@ exit 0
 SCRIPT
     chmod +x "$script"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"RC=1"* ]] || return 1
@@ -3769,7 +3769,7 @@ SCRIPT
     chmod +x "$script"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"RC=0"* ]] || return 1
@@ -3808,13 +3808,13 @@ expected_kb=$(du -sk "$TARGET_DIR/old.log" | awk '{print $1}')
 rc=0
 safe_sudo_find_delete "$TARGET_DIR" "*.log" "0" "f" || rc=$?
 printf 'RC=%s\nCOUNT=%s\nKB=%s\nEXPECTED_KB=%s\n' "$rc" \
-    "${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-unset}" "${MOLE_SAFE_SUDO_FIND_DELETE_KB:-unset}" "$expected_kb"
+    "${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-unset}" "${VOID_SAFE_SUDO_FIND_DELETE_KB:-unset}" "$expected_kb"
 [[ -e "$TARGET_DIR/old.log" ]] && echo "TARGET_SURVIVED" || echo "TARGET_REMOVED"
 SCRIPT
     chmod +x "$script"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"RC=0"* ]] || return 1
@@ -3859,11 +3859,11 @@ safe_remove() { echo "SAFE_REMOVE_CALLED"; return 0; }
 rc=0
 safe_sudo_find_delete "$TARGET_DIR" "*.log" "0" "f" || rc=$?
 printf 'RC=%s\nCOUNT=%s\nKB=%s\n' "$rc" \
-    "${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-unset}" "${MOLE_SAFE_SUDO_FIND_DELETE_KB:-unset}"
+    "${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-unset}" "${VOID_SAFE_SUDO_FIND_DELETE_KB:-unset}"
 SCRIPT
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" FAKE_STAT="$fake_stat" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"RC=130"* ]] || { echo "$output"; return 1; }
@@ -3895,11 +3895,11 @@ safe_remove() { return 1; }
 rc=0
 safe_sudo_find_delete "$TARGET_DIR" "*.log" "0" "f" || rc=$?
 printf 'RC=%s\nCOUNT=%s\nKB=%s\n' "$rc" \
-    "${MOLE_SAFE_SUDO_FIND_DELETE_COUNT:-unset}" "${MOLE_SAFE_SUDO_FIND_DELETE_KB:-unset}"
+    "${VOID_SAFE_SUDO_FIND_DELETE_COUNT:-unset}" "${VOID_SAFE_SUDO_FIND_DELETE_KB:-unset}"
 SCRIPT
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"COUNT=0"* && "$output" == *"KB=0"* ]] || { echo "$output"; return 1; }
@@ -3952,7 +3952,7 @@ SCRIPT
     chmod +x "$script"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc "$script"
     chmod 0755 "$target_dir"
 
     [ "$status" -eq 0 ]
@@ -3970,7 +3970,7 @@ SCRIPT
 
     # shellcheck disable=SC2016  # The inner bash expands TARGET and PROJECT_ROOT.
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET="$target" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc -c '
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc -c '
             set -euo pipefail
             source "$PROJECT_ROOT/lib/core/common.sh"
             is_path_whitelisted() { [[ "$1" == "$TARGET" ]]; }
@@ -4039,12 +4039,12 @@ SCRIPT
     # wrapper has its own cases in core_timeout.bats. The second pass is the
     # positive control: the same output with status 0 must reach the delete.
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" \
-        TARGET_FILE="$target_file" MOLE_FIND_TRACE="$trace" \
-        MOLE_TIMEOUT_DISK_VERIFY_SEC=7 /bin/bash --noprofile --norc <<'SCRIPT'
+        TARGET_FILE="$target_file" VOID_FIND_TRACE="$trace" \
+        VOID_TIMEOUT_DISK_VERIFY_SEC=7 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 run_with_timeout() {
-    printf '%s\n' "$*" >> "$MOLE_FIND_TRACE"
+    printf '%s\n' "$*" >> "$VOID_FIND_TRACE"
     printf '%s\0' "$TARGET_FILE"
     return "$SCAN_RC"
 }
@@ -4100,7 +4100,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/file_ops.sh"
 rc=0
 validate_path_for_deletion "$TARGET" || rc=$?
-printf 'RC=%s REASON=%s\n' "$rc" "$_MOLE_VALIDATION_REASON"
+printf 'RC=%s REASON=%s\n' "$rc" "$_VOID_VALIDATION_REASON"
 source "$PROJECT_ROOT/lib/core/app_protection.sh"
 rc=0
 validate_path_for_deletion "$TARGET" || rc=$?
@@ -4112,23 +4112,23 @@ EOF
     [[ "$output" == *"LOADED_RC=0"* ]]
 }
 
-@test "MOLE_* constants are defined" {
-    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; echo \$MOLE_TEMP_FILE_AGE_DAYS"
+@test "VOID_* constants are defined" {
+    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; echo \$VOID_TEMP_FILE_AGE_DAYS"
     [ "$status" -eq 0 ]
     [ "$output" = "7" ]
 
-    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; echo \$MOLE_MAX_PARALLEL_JOBS"
+    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; echo \$VOID_MAX_PARALLEL_JOBS"
     [ "$status" -eq 0 ]
     [ "$output" = "15" ]
 
-    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; echo \$MOLE_TM_BACKUP_SAFE_HOURS"
+    run /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; echo \$VOID_TM_BACKUP_SAFE_HOURS"
     [ "$status" -eq 0 ]
     [ "$output" = "48" ]
 }
 
 # One vendor's Squirrel `ShipIt` used to claim another vendor's cache: the old
 # probe accepted the bare last DNS label (`pgrep -x ShipIt`), and Claude's
-# running ShipIt made Mole treat VS Code's idle cache as live. Measured on a
+# running ShipIt made Void treat VS Code's idle cache as live. Measured on a
 # real process table, leaf-only matching called 34 of 59 idle caches busy.
 # Parity with the Mac app's ProcessGuard.processListMentionsCacheOwner.
 @test "cache owner probe requires corroboration for a shared leaf name (#1390)" {
@@ -4146,13 +4146,13 @@ ps() {
 TABLE
 }
 state=0
-_mole_user_cache_owner_process_state "com.microsoft.VSCode.ShipIt" || state=$?
+_void_user_cache_owner_process_state "com.microsoft.VSCode.ShipIt" || state=$?
 printf 'SHIPIT=%s\n' "$state"
 state=0
-_mole_user_cache_owner_process_state "com.plausiblelabs.crashreporter.data" || state=$?
+_void_user_cache_owner_process_state "com.plausiblelabs.crashreporter.data" || state=$?
 printf 'DATA=%s\n' "$state"
 state=0
-_mole_user_cache_owner_process_state "com.anthropic.claudefordesktop.ShipIt" || state=$?
+_void_user_cache_owner_process_state "com.anthropic.claudefordesktop.ShipIt" || state=$?
 printf 'CLAUDE=%s\n' "$state"
 EOF
 
@@ -4180,7 +4180,7 @@ ps() {
 TABLE
 }
 state=0
-_mole_user_cache_owner_process_state "com.autodesk.AcCoreConsole" || state=$?
+_void_user_cache_owner_process_state "com.autodesk.AcCoreConsole" || state=$?
 printf 'HELPER=%s\n' "$state"
 EOF
 
@@ -4245,9 +4245,9 @@ source "$PROJECT_ROOT/lib/core/file_ops.sh"
 ps() { cat "$HOME/$TABLE"; }
 probe() {
     local state=0
-    _mole_reset_process_snapshot
+    _void_reset_process_snapshot
     TABLE="$1"
-    _mole_user_cache_owner_process_state "$2" || state=$?
+    _void_user_cache_owner_process_state "$2" || state=$?
     printf '%s %s=%s\n' "$1" "$2" "$state"
 }
 probe table-sibling com.brave.Browser.nightly
@@ -4321,10 +4321,10 @@ ps() {
 }
 probe() {
     local state=0
-    _mole_reset_process_snapshot
+    _void_reset_process_snapshot
     TABLE="$1"
     EXE="$2"
-    _mole_user_cache_owner_process_state "$3" || state=$?
+    _void_user_cache_owner_process_state "$3" || state=$?
     printf '%s/%s %s=%s\n' "$1" "$2" "$3" "$state"
 }
 probe rewritten-table rewritten-exe com.brave.Browser.nightly
@@ -4353,16 +4353,16 @@ ps() {
 TABLE
 }
 first_state=0
-_mole_user_cache_owner_process_state "com.example.First" || first_state=$?
+_void_user_cache_owner_process_state "com.example.First" || first_state=$?
 second_state=0
-_mole_user_cache_owner_process_state "com.example.Second" || second_state=$?
+_void_user_cache_owner_process_state "com.example.Second" || second_state=$?
 # One snapshot is one table read plus one executable-path read.
 table_calls=$(grep -c 'pid,ppid,comm,args' "$ps_calls" || true)
 exe_calls=$(grep -c 'pid=,comm=' "$ps_calls" || true)
 call_count="${table_calls}+${exe_calls}"
 command rm -f "$ps_calls"
 printf 'FIRST=%s SECOND=%s CALLS=%s STATE=%s\n' \
-	"$first_state" "$second_state" "$call_count" "$_MOLE_PROCESS_TABLE_STATE"
+	"$first_state" "$second_state" "$call_count" "$_VOID_PROCESS_TABLE_STATE"
 EOF
 
 	[ "$status" -eq 0 ] || return 1
@@ -4370,7 +4370,7 @@ EOF
 }
 
 @test "safe_remove refreshes process evidence at the final deletion boundary" {
-	mole_test_fake_command lsof 'exit 1'
+	void_test_fake_command lsof 'exit 1'
 	local cache_dir="$HOME/Library/Caches/com.example.LateHelper"
 	local target_file="$cache_dir/Cache.db"
 	mkdir -p "$cache_dir"
@@ -4379,11 +4379,11 @@ EOF
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TARGET_FILE="$target_file" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 owner_calls=$(mktemp)
 rm_calls=$(mktemp)
 owner_live="$TARGET_FILE.owner-live"
-_mole_user_cache_owner_process_state() {
+_void_user_cache_owner_process_state() {
 	printf 'call\n' >> "$owner_calls"
 	[[ -f "$owner_live" ]]
 }
@@ -4411,10 +4411,10 @@ EOF
 	}
 }
 
-# Mole's own size probe runs `du` over the very directory it is judging, so the
-# cache id appears in the table because Mole is looking at it. Counting that as
+# Void's own size probe runs `du` over the very directory it is judging, so the
+# cache id appears in the table because Void is looking at it. Counting that as
 # ownership would hide every cache that takes long enough to measure.
-@test "cache owner probe ignores Mole's own measurement processes" {
+@test "cache owner probe ignores Void's own measurement processes" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/file_ops.sh"
@@ -4422,11 +4422,11 @@ ps() {
     cat <<TABLE
   PID  PPID COMM             ARGS
   701     1 /usr/bin/du du -skPx $HOME/Library/Caches/com.example.SampleApp
-  702     1 /bin/sh sh -c mole clean
+  702     1 /bin/sh sh -c void clean
 TABLE
 }
 state=0
-_mole_user_cache_owner_process_state "com.example.SampleApp" || state=$?
+_void_user_cache_owner_process_state "com.example.SampleApp" || state=$?
 printf 'SELF=%s\n' "$state"
 EOF
 
@@ -4444,7 +4444,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/file_ops.sh"
 ps() { return 1; }
 state=0
-_mole_user_cache_owner_process_state "com.example.SampleApp" || state=$?
+_void_user_cache_owner_process_state "com.example.SampleApp" || state=$?
 printf 'UNREADABLE=%s\n' "$state"
 EOF
 
@@ -4461,13 +4461,13 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" database="$database" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
-_MOLE_COMPLETE_LSOF_MODE=direct
-_mole_run_complete_lsof() { return 124; }
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
+_VOID_COMPLETE_LSOF_MODE=direct
+_void_run_complete_lsof() { return 124; }
 rc=0
 safe_remove "$database" true || rc=$?
-printf 'RC=%s CANCEL=%s EXISTS=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$(test -f "$database" && echo yes || echo no)"
+printf 'RC=%s CANCEL=%s EXISTS=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS" "$(test -f "$database" && echo yes || echo no)"
 next="${database%.sqlite}.log"
 printf 'stale' > "$next"
 safe_remove "$next" true 0 || exit 1
@@ -4485,13 +4485,13 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" database="$database" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
-_MOLE_COMPLETE_LSOF_MODE=direct
-_mole_run_complete_lsof() { return 130; }
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
+_VOID_COMPLETE_LSOF_MODE=direct
+_void_run_complete_lsof() { return 130; }
 rc=0
 safe_remove "$database" true || rc=$?
-printf 'RC=%s CANCEL=%s EXISTS=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$(test -f "$database" && echo yes || echo no)"
+printf 'RC=%s CANCEL=%s EXISTS=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS" "$(test -f "$database" && echo yes || echo no)"
 EOF
     [ "$status" -eq 0 ] || return 1
     [[ "$output" == *"RC=130 CANCEL=130 EXISTS=yes"* ]]
@@ -4503,10 +4503,10 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" database="$database" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
-_MOLE_COMPLETE_LSOF_MODE=direct
-_mole_run_complete_lsof() {
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
+_VOID_COMPLETE_LSOF_MODE=direct
+_void_run_complete_lsof() {
     [[ -e "${database}.sized" ]] && return 124
     return 1
 }
@@ -4514,7 +4514,7 @@ oplog_enabled() { return 0; }
 get_path_size_kb() { touch "${database}.sized"; printf '1\n'; }
 rc=0
 safe_remove "$database" true || rc=$?
-printf 'RC=%s CANCEL=%s EXISTS=%s SIZED=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS" \
+printf 'RC=%s CANCEL=%s EXISTS=%s SIZED=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS" \
     "$(test -f "$database" && echo yes || echo no)" "$(test -f "${database}.sized" && echo yes || echo no)"
 EOF
     [ "$status" -eq 0 ] || return 1
@@ -4563,13 +4563,13 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 lsof() { return 1; }
 run_with_timeout() { return "$PROBE_STATUS"; }
-for probe in _mole_paths_have_open_handle _mole_container_cache_has_open_handle; do
+for probe in _void_paths_have_open_handle _void_container_cache_has_open_handle; do
     for visibility in direct unknown; do
         for PROBE_STATUS in 124 130 143; do
             if [[ "$visibility" == direct ]]; then
-                _MOLE_COMPLETE_LSOF_MODE=direct
+                _VOID_COMPLETE_LSOF_MODE=direct
             else
-                unset _MOLE_COMPLETE_LSOF_MODE
+                unset _VOID_COMPLETE_LSOF_MODE
             fi
             rc=0
             "$probe" "$cache_dir" || rc=$?
@@ -4584,12 +4584,12 @@ EOF
     [[ -e "$cache_dir/payload" ]] || return 1
 }
 
-@test "_mole_regex_escape matches names literally without undefined ERE escapes" {
+@test "_void_regex_escape matches names literally without undefined ERE escapes" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 name='com.foo-bar App (x)+[y]{1}^$|?*\z'
-escaped=$(_mole_regex_escape "$name")
+escaped=$(_void_regex_escape "$name")
 # A backslash may only precede an ERE metacharacter; `\-` or `\ ` is undefined
 # and GNU grep warns "stray \" on every match.
 stray=$(printf '%s' "$escaped" | LC_ALL=C sed 's/\\[][(){}.^$*+?|\\]//g' | LC_ALL=C grep -c '\\' || true)
@@ -4734,8 +4734,8 @@ poisoned_roots=(
 )
 
 for bad in "${poisoned_roots[@]}"; do
-    if _mole_validate_custom_tool_root "$bad" > /dev/null 2>&1; then
-        echo "BYPASS: _mole_validate_custom_tool_root accepted: $bad"
+    if _void_validate_custom_tool_root "$bad" > /dev/null 2>&1; then
+        echo "BYPASS: _void_validate_custom_tool_root accepted: $bad"
         exit 1
     fi
 
@@ -4769,7 +4769,7 @@ safe_clean() { echo "CLEAN:$2|$1"; }
 
 mkdir -p "$HOME/.local/share/cargo" "$HOME/Library/Caches/mise" "$HOME/.local/share/corepack-home/v1"
 for good in "$HOME/.local/share/cargo" "$HOME/Library/Caches/mise" "$HOME/.local/share/corepack-home"; do
-    got=$(_mole_validate_custom_tool_root "$good") || { echo "REJECTED: $good"; exit 1; }
+    got=$(_void_validate_custom_tool_root "$good") || { echo "REJECTED: $good"; exit 1; }
     [[ "$got" == "$good" ]] || { echo "REWROTE: $good -> $got"; exit 1; }
 done
 [[ "$(resolve_tool_home "$HOME/.local/share/cargo" "$HOME/.cargo")" == "$HOME/.local/share/cargo" ]] ||
@@ -4790,9 +4790,9 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 real_home="${HOME%%/}"
 real_home="${real_home%/}"
 for target in "$real_home/.config" "$real_home/.local/share" "$real_home/Library/Application Support/Steam"; do
-    MOLE_UNINSTALL_MODE=1 should_protect_path "$target" || { echo "UNPROTECTED: $target with HOME=$HOME"; exit 1; }
+    VOID_UNINSTALL_MODE=1 should_protect_path "$target" || { echo "UNPROTECTED: $target with HOME=$HOME"; exit 1; }
 done
-if _mole_validate_custom_tool_root "$real_home/Downloads" > /dev/null 2>&1; then
+if _void_validate_custom_tool_root "$real_home/Downloads" > /dev/null 2>&1; then
     echo "validator accepted Downloads with HOME=$HOME"; exit 1
 fi
 EOF
@@ -4800,7 +4800,7 @@ EOF
     [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
 }
 
-@test "_mole_should_refuse_live_user_cache_path skips process table rebuild when container lsof visibility is already unknown" {
+@test "_void_should_refuse_live_user_cache_path skips process table rebuild when container lsof visibility is already unknown" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -4813,34 +4813,34 @@ mkdir -p "${container_item%/*}" "${standard_item%/*}"
 : > "$container_item"
 : > "$standard_item"
 
-_MOLE_COMPLETE_LSOF_MODE="unknown"
-_mole_reset_process_snapshot
-_mole_load_process_table() {
+_VOID_COMPLETE_LSOF_MODE="unknown"
+_void_reset_process_snapshot
+_void_load_process_table() {
     echo "PS_CALLED"
-    _MOLE_PROCESS_TABLE=""
-    _MOLE_PROCESS_TABLE_STATE="ok"
+    _VOID_PROCESS_TABLE=""
+    _VOID_PROCESS_TABLE_STATE="ok"
     return 0
 }
 
 container_out=""
 rc=0
-container_out=$(_mole_should_refuse_live_user_cache_path "$container_item") || rc=$?
+container_out=$(_void_should_refuse_live_user_cache_path "$container_item") || rc=$?
 printf 'CONTAINER_RC=%s CONTAINER_OUT=%s\n' "$rc" "$container_out"
 
 standard_out=""
 rc=0
-standard_out=$(_mole_should_refuse_live_user_cache_path "$standard_item") || rc=$?
+standard_out=$(_void_should_refuse_live_user_cache_path "$standard_item") || rc=$?
 printf 'STANDARD_RC=%s STANDARD_OUT=%s\n' "$rc" "$standard_out"
 
-_MOLE_DEFER_CONTAINER_HANDLE_PROBE=true
+_VOID_DEFER_CONTAINER_HANDLE_PROBE=true
 defer_out=""
 rc=0
-defer_out=$(_mole_should_refuse_live_user_cache_path "$container_item") || rc=$?
-_MOLE_DEFER_CONTAINER_HANDLE_PROBE=false
+defer_out=$(_void_should_refuse_live_user_cache_path "$container_item") || rc=$?
+_VOID_DEFER_CONTAINER_HANDLE_PROBE=false
 printf 'DEFER_RC=%s DEFER_OUT=%s\n' "$rc" "$defer_out"
 
 rc=0
-_mole_should_refuse_live_user_cache_path "$missing_item" > /dev/null || rc=$?
+_void_should_refuse_live_user_cache_path "$missing_item" > /dev/null || rc=$?
 printf 'MISSING_RC=%s\n' "$rc"
 EOF
     [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
@@ -4850,16 +4850,16 @@ EOF
     [[ "$output" == *"MISSING_RC=1"* ]] || { echo "$output"; return 1; }
 }
 
-@test "_mole_user_cache_owner_process_state skips grep and sed when leaf is absent" {
+@test "_void_user_cache_owner_process_state skips grep and sed when leaf is absent" {
     local calls_log="$HOME/grep-sed-calls.log"
     run env HOME="$HOME" CALLS_LOG="$calls_log" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/core/file_ops.sh"
 
-_MOLE_PROCESS_TABLE=$'/Applications/Firefox.app/Contents/MacOS/firefox --app org.mozilla.firefox\n/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder'
-_MOLE_PROCESS_TABLE_STATE="ok"
-_MOLE_USER_CACHE_OWNER_STATE_CACHE=""
+_VOID_PROCESS_TABLE=$'/Applications/Firefox.app/Contents/MacOS/firefox --app org.mozilla.firefox\n/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder'
+_VOID_PROCESS_TABLE_STATE="ok"
+_VOID_USER_CACHE_OWNER_STATE_CACHE=""
 : > "$CALLS_LOG"
 
 grep() {
@@ -4872,7 +4872,7 @@ sed() {
 }
 
 rc=0
-_mole_user_cache_owner_process_state "com.example.MissingApp" || rc=$?
+_void_user_cache_owner_process_state "com.example.MissingApp" || rc=$?
 [[ "$rc" -eq 1 ]] || exit 1
 [[ ! -s "$CALLS_LOG" ]] || {
     echo "expected zero forks for absent owner, got: $(cat "$CALLS_LOG")"
@@ -4880,14 +4880,14 @@ _mole_user_cache_owner_process_state "com.example.MissingApp" || rc=$?
 }
 
 rc=0
-_mole_user_cache_owner_process_state "org.mozilla.FIREFOX" || rc=$?
+_void_user_cache_owner_process_state "org.mozilla.FIREFOX" || rc=$?
 [[ "$rc" -eq 0 ]] || exit 3
 
-# Updating _MOLE_PROCESS_TABLE directly must invalidate the cached lowercase table.
-_MOLE_PROCESS_TABLE=$'/usr/local/bin/example-helper --mode=MissingApp'
-_MOLE_USER_CACHE_OWNER_STATE_CACHE=""
+# Updating _VOID_PROCESS_TABLE directly must invalidate the cached lowercase table.
+_VOID_PROCESS_TABLE=$'/usr/local/bin/example-helper --mode=MissingApp'
+_VOID_USER_CACHE_OWNER_STATE_CACHE=""
 rc=0
-_mole_user_cache_owner_process_state "com.example.MissingApp" || rc=$?
+_void_user_cache_owner_process_state "com.example.MissingApp" || rc=$?
 [[ "$rc" -eq 0 ]] || exit 4
 [[ -s "$CALLS_LOG" ]] || exit 5
 BASH

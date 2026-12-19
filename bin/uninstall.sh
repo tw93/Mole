@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mole - Uninstall command.
+# Void - Uninstall command.
 # Interactive app uninstaller.
 # Removes app files and leftovers.
 
@@ -8,28 +8,28 @@ set -euo pipefail
 # User state and installed tools must never run with inherited root privileges.
 # Individual maintenance operations request administrator access themselves.
 if [[ "$EUID" -eq 0 ]]; then
-    printf '%s\n' 'Run Mole without sudo; it requests administrator access when needed.' >&2
+    printf '%s\n' 'Run Void without sudo; it requests administrator access when needed.' >&2
     exit 1
 fi
 
 # Preserve user's locale (including set-vs-unset state) for app display name
 # lookup and non-ASCII matching.
-readonly MOLE_UNINSTALL_USER_LC_ALL_SET="${LC_ALL+1}"
-readonly MOLE_UNINSTALL_USER_LC_ALL="${LC_ALL:-}"
-readonly MOLE_UNINSTALL_USER_LC_CTYPE_SET="${LC_CTYPE+1}"
-readonly MOLE_UNINSTALL_USER_LC_CTYPE="${LC_CTYPE:-}"
-readonly MOLE_UNINSTALL_USER_LANG_SET="${LANG+1}"
-readonly MOLE_UNINSTALL_USER_LANG="${LANG:-}"
+readonly VOID_UNINSTALL_USER_LC_ALL_SET="${LC_ALL+1}"
+readonly VOID_UNINSTALL_USER_LC_ALL="${LC_ALL:-}"
+readonly VOID_UNINSTALL_USER_LC_CTYPE_SET="${LC_CTYPE+1}"
+readonly VOID_UNINSTALL_USER_LC_CTYPE="${LC_CTYPE:-}"
+readonly VOID_UNINSTALL_USER_LANG_SET="${LANG+1}"
+readonly VOID_UNINSTALL_USER_LANG="${LANG:-}"
 
 # Fix locale issues on non-English systems.
 export LC_ALL=C
 export LANG=C
 
-# Run a command with the user's original locale restored instead of Mole's
+# Run a command with the user's original locale restored instead of Void's
 # forced LC_ALL=C / LANG=C. When invoked outside bin/uninstall.sh (such as unit
 # tests extracting helpers without running startup), keep the ambient locale.
 uninstall_run_with_user_locale() {
-    if [[ "${MOLE_UNINSTALL_USER_LC_ALL_SET+set}" == "set" || "${MOLE_UNINSTALL_USER_LC_CTYPE_SET+set}" == "set" || "${MOLE_UNINSTALL_USER_LANG_SET+set}" == "set" || "${MOLE_UNINSTALL_USER_LC_ALL+set}" == "set" || "${MOLE_UNINSTALL_USER_LC_CTYPE+set}" == "set" || "${MOLE_UNINSTALL_USER_LANG+set}" == "set" ]]; then
+    if [[ "${VOID_UNINSTALL_USER_LC_ALL_SET+set}" == "set" || "${VOID_UNINSTALL_USER_LC_CTYPE_SET+set}" == "set" || "${VOID_UNINSTALL_USER_LANG_SET+set}" == "set" || "${VOID_UNINSTALL_USER_LC_ALL+set}" == "set" || "${VOID_UNINSTALL_USER_LC_CTYPE+set}" == "set" || "${VOID_UNINSTALL_USER_LANG+set}" == "set" ]]; then
         local old_lc_all_set="${LC_ALL+1}"
         local old_lc_all="${LC_ALL:-}"
         local old_lc_ctype_set="${LC_CTYPE+1}"
@@ -37,24 +37,24 @@ uninstall_run_with_user_locale() {
         local old_lang_set="${LANG+1}"
         local old_lang="${LANG:-}"
 
-        if [[ "${MOLE_UNINSTALL_USER_LC_ALL_SET:-}" == "1" ]]; then
-            export LC_ALL="${MOLE_UNINSTALL_USER_LC_ALL:-}"
-        elif [[ -z "${MOLE_UNINSTALL_USER_LC_ALL_SET+set}" && -n "${MOLE_UNINSTALL_USER_LC_ALL:-}" ]]; then
-            export LC_ALL="$MOLE_UNINSTALL_USER_LC_ALL"
+        if [[ "${VOID_UNINSTALL_USER_LC_ALL_SET:-}" == "1" ]]; then
+            export LC_ALL="${VOID_UNINSTALL_USER_LC_ALL:-}"
+        elif [[ -z "${VOID_UNINSTALL_USER_LC_ALL_SET+set}" && -n "${VOID_UNINSTALL_USER_LC_ALL:-}" ]]; then
+            export LC_ALL="$VOID_UNINSTALL_USER_LC_ALL"
         else
             unset LC_ALL
         fi
-        if [[ "${MOLE_UNINSTALL_USER_LC_CTYPE_SET:-}" == "1" ]]; then
-            export LC_CTYPE="${MOLE_UNINSTALL_USER_LC_CTYPE:-}"
-        elif [[ -z "${MOLE_UNINSTALL_USER_LC_CTYPE_SET+set}" && -n "${MOLE_UNINSTALL_USER_LC_CTYPE:-}" ]]; then
-            export LC_CTYPE="$MOLE_UNINSTALL_USER_LC_CTYPE"
+        if [[ "${VOID_UNINSTALL_USER_LC_CTYPE_SET:-}" == "1" ]]; then
+            export LC_CTYPE="${VOID_UNINSTALL_USER_LC_CTYPE:-}"
+        elif [[ -z "${VOID_UNINSTALL_USER_LC_CTYPE_SET+set}" && -n "${VOID_UNINSTALL_USER_LC_CTYPE:-}" ]]; then
+            export LC_CTYPE="$VOID_UNINSTALL_USER_LC_CTYPE"
         else
             unset LC_CTYPE
         fi
-        if [[ "${MOLE_UNINSTALL_USER_LANG_SET:-}" == "1" ]]; then
-            export LANG="${MOLE_UNINSTALL_USER_LANG:-}"
-        elif [[ -z "${MOLE_UNINSTALL_USER_LANG_SET+set}" && -n "${MOLE_UNINSTALL_USER_LANG:-}" ]]; then
-            export LANG="$MOLE_UNINSTALL_USER_LANG"
+        if [[ "${VOID_UNINSTALL_USER_LANG_SET:-}" == "1" ]]; then
+            export LANG="${VOID_UNINSTALL_USER_LANG:-}"
+        elif [[ -z "${VOID_UNINSTALL_USER_LANG_SET+set}" && -n "${VOID_UNINSTALL_USER_LANG:-}" ]]; then
+            export LANG="$VOID_UNINSTALL_USER_LANG"
         else
             unset LANG
         fi
@@ -84,11 +84,11 @@ uninstall_run_with_user_locale() {
 }
 
 # Load shared helpers.
-_mole_src="${BASH_SOURCE[0]}"
-_mole_dir="${_mole_src%/*}"
-[[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
-SCRIPT_DIR="$(cd "$_mole_dir" && pwd)"
-unset _mole_src _mole_dir
+_void_src="${BASH_SOURCE[0]}"
+_void_dir="${_void_src%/*}"
+[[ "$_void_dir" == "$_void_src" ]] && _void_dir="."
+SCRIPT_DIR="$(cd "$_void_dir" && pwd)"
+unset _void_src _void_dir
 source "$SCRIPT_DIR/../lib/core/common.sh"
 
 # Clean temp files on exit.
@@ -106,44 +106,44 @@ total_items=0
 files_cleaned=0
 total_size_cleaned=0
 
-readonly MOLE_UNINSTALL_META_CACHE_DIR="$HOME/.cache/mole"
-readonly MOLE_UNINSTALL_META_CACHE_FILE="$MOLE_UNINSTALL_META_CACHE_DIR/uninstall_app_metadata_v6"
-readonly MOLE_UNINSTALL_META_CACHE_LOCK="${MOLE_UNINSTALL_META_CACHE_FILE}.lock"
-readonly MOLE_UNINSTALL_META_REFRESH_TTL=604800 # 7 days
-readonly MOLE_UNINSTALL_EPOCH_FLOOR=978307200
+readonly VOID_UNINSTALL_META_CACHE_DIR="$HOME/.cache/void"
+readonly VOID_UNINSTALL_META_CACHE_FILE="$VOID_UNINSTALL_META_CACHE_DIR/uninstall_app_metadata_v6"
+readonly VOID_UNINSTALL_META_CACHE_LOCK="${VOID_UNINSTALL_META_CACHE_FILE}.lock"
+readonly VOID_UNINSTALL_META_REFRESH_TTL=604800 # 7 days
+readonly VOID_UNINSTALL_EPOCH_FLOOR=978307200
 # Display-name mdls lookup budget during scan; overridable for slow disks or
 # cold Spotlight.
-readonly MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC="${MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC:-0.04}"
-readonly MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC="${MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC:-0.04}"
+readonly VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC="${VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC:-0.04}"
+readonly VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC="${VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC:-0.04}"
 # Bounded inline du fallback for cold rows whose quick mdls probe missed
 # (new apps are often not yet Spotlight-indexed). Only enabled when the
 # cold-row count is small so a fully cold first scan keeps the fast path.
-readonly MOLE_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC="${MOLE_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC:-2}"
-readonly MOLE_UNINSTALL_INLINE_DU_MAX_COLD_ROWS="${MOLE_UNINSTALL_INLINE_DU_MAX_COLD_ROWS:-20}"
+readonly VOID_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC="${VOID_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC:-2}"
+readonly VOID_UNINSTALL_INLINE_DU_MAX_COLD_ROWS="${VOID_UNINSTALL_INLINE_DU_MAX_COLD_ROWS:-20}"
 
 # Writes the size column text into the named variable. The app selector calls
 # this once per installed app, so it must not cost a subshell.
 uninstall_normalize_size_display_into() {
-    local __mole_out="$1"
-    local __mole_size="${2:-}"
-    local __mole_app_path="${3:-}"
+    local __void_out="$1"
+    local __void_size="${2:-}"
+    local __void_app_path="${3:-}"
 
-    if [[ -n "$__mole_app_path" ]] && uninstall_app_is_steam_launcher "$__mole_app_path"; then
-        printf -v "$__mole_out" '%s' "N/A (Steam-managed)"
+    if [[ -n "$__void_app_path" ]] && uninstall_app_is_steam_launcher "$__void_app_path"; then
+        printf -v "$__void_out" '%s' "N/A (Steam-managed)"
         return 0
     fi
 
-    if [[ -z "$__mole_size" || "$__mole_size" == "0" || "$__mole_size" == "Unknown" ]]; then
-        printf -v "$__mole_out" '%s' "N/A"
+    if [[ -z "$__void_size" || "$__void_size" == "0" || "$__void_size" == "Unknown" ]]; then
+        printf -v "$__void_out" '%s' "N/A"
         return 0
     fi
-    printf -v "$__mole_out" '%s' "$__mole_size"
+    printf -v "$__void_out" '%s' "$__void_size"
 }
 
 uninstall_normalize_size_display() {
-    local __mole_display=""
-    uninstall_normalize_size_display_into __mole_display "${1:-}" "${2:-}"
-    echo "$__mole_display"
+    local __void_display=""
+    uninstall_normalize_size_display_into __void_display "${1:-}" "${2:-}"
+    echo "$__void_display"
 }
 
 uninstall_normalize_last_used_display() {
@@ -168,7 +168,7 @@ _uninstall_batch_mdls_size_kb() {
     [[ $# -gt 0 ]] || return 0
 
     local batch_timeout="2"
-    if [[ "${MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC:-}" == "0" ]]; then
+    if [[ "${VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC:-}" == "0" ]]; then
         batch_timeout="0"
     fi
 
@@ -226,15 +226,15 @@ uninstall_quick_app_size_kb() {
         return 0
     }
 
-    if [[ -n "${_MOLE_PREFETCHED_APP_SIZE_PATH:-}" && "$_MOLE_PREFETCHED_APP_SIZE_PATH" == "$app_path" ]]; then
-        local prefetched_kb="${_MOLE_PREFETCHED_APP_SIZE_KB:-0}"
+    if [[ -n "${_VOID_PREFETCHED_APP_SIZE_PATH:-}" && "$_VOID_PREFETCHED_APP_SIZE_PATH" == "$app_path" ]]; then
+        local prefetched_kb="${_VOID_PREFETCHED_APP_SIZE_KB:-0}"
         [[ "$prefetched_kb" =~ ^[0-9]+$ ]] || prefetched_kb=0
         printf '%s\n' "$prefetched_kb"
         return 0
     fi
 
     local physical_size
-    physical_size=$(run_with_timeout "$MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC" mdls -name kMDItemPhysicalSize -raw "$app_path" 2> /dev/null || echo "")
+    physical_size=$(run_with_timeout "$VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC" mdls -name kMDItemPhysicalSize -raw "$app_path" 2> /dev/null || echo "")
     if [[ "$physical_size" =~ ^[0-9]+$ && "$physical_size" -gt 0 ]]; then
         echo $(((physical_size + 1023) / 1024))
         return 0
@@ -252,13 +252,13 @@ uninstall_inline_du_size_kb() {
         return 0
     }
     # A PlayCover app lives inside PlayCover's container.
-    if mole_sizing_would_ask_for_app_data "$app_path"; then
+    if void_sizing_would_ask_for_app_data "$app_path"; then
         echo "0"
         return 0
     fi
 
     local du_size_kb
-    du_size_kb=$(run_with_timeout "$MOLE_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC" du -skP "$app_path" 2> /dev/null | awk '{print $1; exit}') || du_size_kb=""
+    du_size_kb=$(run_with_timeout "$VOID_UNINSTALL_INLINE_DU_SIZE_TIMEOUT_SEC" du -skP "$app_path" 2> /dev/null | awk '{print $1; exit}') || du_size_kb=""
     if [[ "$du_size_kb" =~ ^[0-9]+$ && "$du_size_kb" -gt 0 ]]; then
         echo "$du_size_kb"
         return 0
@@ -271,7 +271,7 @@ uninstall_inline_du_size_kb() {
 # run: `defaults` costs a fork, and the answer cannot change mid-scan. An empty
 # result (no `defaults`, or a fresh account with no array) simply skips the
 # localized lookup and leaves the bundle's unlocalized names in charge.
-mole_uninstall_preferred_languages() {
+void_uninstall_preferred_languages() {
     local raw="" line=""
     raw=$(defaults read -g AppleLanguages 2> /dev/null || true)
     while IFS= read -r line; do
@@ -315,15 +315,15 @@ _uninstall_lproj_candidates() {
     printf '%s\n' "$base"
 }
 
-readonly MOLE_UNINSTALL_PREFERRED_LANGS="$(mole_uninstall_preferred_languages)"
+readonly VOID_UNINSTALL_PREFERRED_LANGS="$(void_uninstall_preferred_languages)"
 # Display names depend on the ordered language list. Keep the fingerprint in
 # each cache row so a language change invalidates only the derived name while
 # size and last-used metadata remain reusable.
-_mole_lang_crc=""
-_mole_lang_bytes=""
-read -r _mole_lang_crc _mole_lang_bytes _ < <(printf '%s' "$MOLE_UNINSTALL_PREFERRED_LANGS" | cksum)
-readonly MOLE_UNINSTALL_LANGUAGE_SIGNATURE="${_mole_lang_crc}:${_mole_lang_bytes}"
-unset _mole_lang_crc _mole_lang_bytes
+_void_lang_crc=""
+_void_lang_bytes=""
+read -r _void_lang_crc _void_lang_bytes _ < <(printf '%s' "$VOID_UNINSTALL_PREFERRED_LANGS" | cksum)
+readonly VOID_UNINSTALL_LANGUAGE_SIGNATURE="${_void_lang_crc}:${_void_lang_bytes}"
+unset _void_lang_crc _void_lang_bytes
 
 # The bundle's own name for a locale, read from the same InfoPlist.strings that
 # Finder consults. Prints nothing when the bundle does not localize the name,
@@ -392,7 +392,7 @@ _uninstall_localized_bundle_name() {
                 break
             fi
         fi
-    done <<< "$MOLE_UNINSTALL_PREFERRED_LANGS"
+    done <<< "$VOID_UNINSTALL_PREFERRED_LANGS"
 
     [[ -n "$lproj" && -f "$lproj/InfoPlist.strings" ]] || return 0
 
@@ -410,7 +410,7 @@ uninstall_resolve_display_name() {
     local app_name="$2"
     local display_name="$app_name"
 
-    if mole_is_playcover_app "$app_path"; then
+    if void_is_playcover_app "$app_path"; then
         # Flat iOS bundle named after its bundle id; the plist holds the name.
         local playcover_name=""
         playcover_name=$(plutil -extract CFBundleDisplayName raw "$app_path/Info.plist" 2> /dev/null || echo "")
@@ -430,7 +430,7 @@ uninstall_resolve_display_name() {
             display_name="$localized_name"
         else
             local md_display_name=""
-            md_display_name=$(uninstall_run_with_user_locale run_with_timeout "$MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC" mdls -name kMDItemDisplayName -raw "$app_path" 2> /dev/null || echo "")
+            md_display_name=$(uninstall_run_with_user_locale run_with_timeout "$VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC" mdls -name kMDItemDisplayName -raw "$app_path" 2> /dev/null || echo "")
 
             # A path, or a hidden bundle's own file name (.Aegis-backup-1.app),
             # is never a display name; the bundle's plist names it instead. With
@@ -554,22 +554,22 @@ start_uninstall_metadata_refresh() {
 
     (
         _refresh_debug() {
-            if [[ "${MO_DEBUG:-}" == "1" ]]; then
+            if [[ "${VO_DEBUG:-}" == "1" ]]; then
                 local ts
                 ts=$(date "+%Y-%m-%d %H:%M:%S" 2> /dev/null || echo "?")
                 echo "[$ts] DEBUG: [metadata-refresh] $*" >> "$DEBUG_LOG_FILE" 2> /dev/null || true
             fi
         }
 
-        ensure_user_dir "$MOLE_UNINSTALL_META_CACHE_DIR"
-        ensure_user_file "$MOLE_UNINSTALL_META_CACHE_FILE"
-        if [[ ! -r "$MOLE_UNINSTALL_META_CACHE_FILE" ]]; then
-            if ! : > "$MOLE_UNINSTALL_META_CACHE_FILE" 2> /dev/null; then
+        ensure_user_dir "$VOID_UNINSTALL_META_CACHE_DIR"
+        ensure_user_file "$VOID_UNINSTALL_META_CACHE_FILE"
+        if [[ ! -r "$VOID_UNINSTALL_META_CACHE_FILE" ]]; then
+            if ! : > "$VOID_UNINSTALL_META_CACHE_FILE" 2> /dev/null; then
                 _refresh_debug "Cannot create cache file, aborting"
                 exit 0
             fi
         fi
-        if [[ ! -w "$MOLE_UNINSTALL_META_CACHE_FILE" ]]; then
+        if [[ ! -w "$VOID_UNINSTALL_META_CACHE_FILE" ]]; then
             _refresh_debug "Cache file not writable, aborting"
             exit 0
         fi
@@ -607,12 +607,12 @@ start_uninstall_metadata_refresh() {
                     last_used_epoch=$("$_DATE_CMD" -j -f "%Y-%m-%d %H:%M:%S %z" "$metadata_date" "+%s" 2> /dev/null || echo "0")
                 fi
 
-                if [[ ! "$last_used_epoch" =~ ^[0-9]+$ || $last_used_epoch -le 0 || $last_used_epoch -lt $MOLE_UNINSTALL_EPOCH_FLOOR ]]; then
+                if [[ ! "$last_used_epoch" =~ ^[0-9]+$ || $last_used_epoch -le 0 || $last_used_epoch -lt $VOID_UNINSTALL_EPOCH_FLOOR ]]; then
                     last_used_epoch=0
                 fi
 
                 local size_kb=0
-                if ! mole_sizing_would_ask_for_app_data "$app_path"; then
+                if ! void_sizing_would_ask_for_app_data "$app_path"; then
                     size_kb=$(get_path_size_kb "$app_path")
                 fi
                 [[ "$size_kb" =~ ^[0-9]+$ ]] || size_kb=0
@@ -624,7 +624,7 @@ start_uninstall_metadata_refresh() {
             if ((${#worker_pids[@]} >= max_parallel)); then
                 local completed_pid="" worker_slot
                 wait_rc=0
-                mole_wait_for_any_worker completed_pid "${worker_pids[@]}" || wait_rc=$?
+                void_wait_for_any_worker completed_pid "${worker_pids[@]}" || wait_rc=$?
                 if [[ $wait_rc -ge 128 ]]; then
                     for worker_pid in "${worker_pids[@]}"; do
                         kill "$worker_pid" 2> /dev/null || true
@@ -669,7 +669,7 @@ start_uninstall_metadata_refresh() {
             exit 0
         fi
 
-        if ! uninstall_acquire_metadata_lock "$MOLE_UNINSTALL_META_CACHE_LOCK"; then
+        if ! uninstall_acquire_metadata_lock "$VOID_UNINSTALL_META_CACHE_LOCK"; then
             _refresh_debug "Failed to acquire lock, aborting merge"
             rm -f "$updates_file"
             exit 0
@@ -678,7 +678,7 @@ start_uninstall_metadata_refresh() {
         local refresh_merged_file
         refresh_merged_file=$(mktemp 2> /dev/null) || {
             _refresh_debug "mktemp for merge failed, aborting"
-            uninstall_release_metadata_lock "$MOLE_UNINSTALL_META_CACHE_LOCK"
+            uninstall_release_metadata_lock "$VOID_UNINSTALL_META_CACHE_LOCK"
             rm -f "$updates_file"
             exit 0
         }
@@ -691,11 +691,11 @@ start_uninstall_metadata_refresh() {
                     print updates[path]
                 }
             }
-        ' "$updates_file" "$MOLE_UNINSTALL_META_CACHE_FILE" > "$refresh_merged_file"
+        ' "$updates_file" "$VOID_UNINSTALL_META_CACHE_FILE" > "$refresh_merged_file"
 
-        uninstall_persist_cache_file "$refresh_merged_file" "$MOLE_UNINSTALL_META_CACHE_FILE"
+        uninstall_persist_cache_file "$refresh_merged_file" "$VOID_UNINSTALL_META_CACHE_FILE"
 
-        uninstall_release_metadata_lock "$MOLE_UNINSTALL_META_CACHE_LOCK"
+        uninstall_release_metadata_lock "$VOID_UNINSTALL_META_CACHE_LOCK"
         rm -f "$updates_file" "$refresh_merged_file"
         rm -f "$refresh_file" 2> /dev/null || true
         # Redirect stdin from /dev/null so the perl timeout fallback does not see
@@ -731,14 +731,14 @@ uninstall_print_app_search_dirs() {
         "$HOME/Library/Input Methods"
     )
     local playcover_apps_dir
-    playcover_apps_dir=$(mole_playcover_apps_dir)
+    playcover_apps_dir=$(void_playcover_apps_dir)
     [[ -d "$playcover_apps_dir" ]] && app_dirs+=("$playcover_apps_dir")
 
     local vol_app_dir
     local nullglob_was_set=0
     shopt -q nullglob && nullglob_was_set=1
     shopt -s nullglob
-    for vol_app_dir in "${_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT:-/Volumes}"/*/Applications; do
+    for vol_app_dir in "${_VOID_UNINSTALL_LIVE_VOLUMES_ROOT:-/Volumes}"/*/Applications; do
         [[ -d "$vol_app_dir" && -r "$vol_app_dir" ]] || continue
         if [[ -d "/Applications" && "$vol_app_dir" -ef "/Applications" ]]; then
             continue
@@ -800,7 +800,7 @@ uninstall_should_skip_app_path() {
 
     # A PlayCover launcher alias is listed through the bundle it points at.
     if [[ "$parent_dir" == "$HOME/Applications/PlayCover" ]] &&
-        mole_playcover_alias_target "$app_path" > /dev/null 2>&1; then
+        void_playcover_alias_target "$app_path" > /dev/null 2>&1; then
         return 0
     fi
 
@@ -834,13 +834,13 @@ uninstall_resolve_bundle_id() {
     local fallback_bundle_id="${2:-}"
     local bundle_id=""
     local plist="$app_path/Contents/Info.plist"
-    mole_is_playcover_app "$app_path" && plist="$app_path/Info.plist"
+    void_is_playcover_app "$app_path" && plist="$app_path/Info.plist"
 
     fallback_bundle_id="${fallback_bundle_id//|/-}"
     fallback_bundle_id="${fallback_bundle_id//[$'\t\r\n']/}"
 
-    if [[ -n "${_MOLE_PREFETCHED_PLIST_BUNDLE_ID:-}" && "${_MOLE_PREFETCHED_PLIST_BUNDLE_PATH:-}" == "$plist" ]]; then
-        bundle_id="$_MOLE_PREFETCHED_PLIST_BUNDLE_ID"
+    if [[ -n "${_VOID_PREFETCHED_PLIST_BUNDLE_ID:-}" && "${_VOID_PREFETCHED_PLIST_BUNDLE_PATH:-}" == "$plist" ]]; then
+        bundle_id="$_VOID_PREFETCHED_PLIST_BUNDLE_ID"
         bundle_id="${bundle_id//|/-}"
         bundle_id="${bundle_id//[$'\t\r\n']/}"
     elif [[ -f "$plist" ]]; then
@@ -926,14 +926,14 @@ uninstall_resolve_eligible_bundle_id() {
 # keys in every locale, read from the system once per shell (about 7 ms) and
 # turned into extglob patterns: a placeholder matches the app name or a number,
 # every other character literally. Unreadable: no patterns, nothing extra skipped.
-_MOLE_ITEM_REPLACEMENT_GLOBS=""
-_MOLE_ITEM_REPLACEMENT_GLOBS_LOADED=false
+_VOID_ITEM_REPLACEMENT_GLOBS=""
+_VOID_ITEM_REPLACEMENT_GLOBS_LOADED=false
 uninstall_load_item_replacement_globs() {
-    [[ "${_MOLE_ITEM_REPLACEMENT_GLOBS_LOADED:-}" == true ]] && return 0
-    _MOLE_ITEM_REPLACEMENT_GLOBS_LOADED=true
+    [[ "${_VOID_ITEM_REPLACEMENT_GLOBS_LOADED:-}" == true ]] && return 0
+    _VOID_ITEM_REPLACEMENT_GLOBS_LOADED=true
     # LC_ALL=C: macOS awk aborts on some of these strings in a UTF-8 locale, and
     # every byte the conversion acts on is ASCII.
-    _MOLE_ITEM_REPLACEMENT_GLOBS=$(/usr/bin/plutil -convert xml1 -o - \
+    _VOID_ITEM_REPLACEMENT_GLOBS=$(/usr/bin/plutil -convert xml1 -o - \
         /System/Library/Frameworks/Foundation.framework/Resources/Document.loctable 2> /dev/null |
         LC_ALL=C /usr/bin/awk '
             function glob(t,   out, c) {
@@ -954,7 +954,7 @@ uninstall_load_item_replacement_globs() {
                 if (!(s in seen)) { seen[s] = 1; print glob(s) }
             }
             { want = 0 }
-        ') || _MOLE_ITEM_REPLACEMENT_GLOBS=""
+        ') || _VOID_ITEM_REPLACEMENT_GLOBS=""
     return 0
 }
 
@@ -970,7 +970,7 @@ uninstall_print_app_paths_with_mtime() {
     # listing returns names decomposed and the templates are composed, so the
     # name is composed to NFC (/usr/bin/iconv; GNU iconv has no UTF-8-MAC).
     local -a replacement_prune=()
-    if [[ -n "${_MOLE_ITEM_REPLACEMENT_GLOBS:-}" ]]; then
+    if [[ -n "${_VOID_ITEM_REPLACEMENT_GLOBS:-}" ]]; then
         # shellcheck disable=SC2016 # The child shell expands its own variables.
         replacement_prune=(\( -type d \( -name '(*' -o -name '（*' \) ! -iname '*.app' -exec /bin/bash -c '
             name=${1##*/}
@@ -981,7 +981,7 @@ uninstall_print_app_paths_with_mtime() {
                 [[ -n "$glob" && "$composed" == $glob ]] && exit 0
             done <<< "$2"
             exit 1
-        ' _ {} "$_MOLE_ITEM_REPLACEMENT_GLOBS" \; -prune \) -o)
+        ' _ {} "$_VOID_ITEM_REPLACEMENT_GLOBS" \; -prune \) -o)
     fi
 
     # shellcheck disable=SC2016 # The child shell expands the batch arguments.
@@ -1233,7 +1233,7 @@ _scan_partition_cache() {
     }
 
     if [[ -s "$discovered_file" ]]; then
-        awk -F'|' -v cached_out="$cached_rows_file" -v uncached_out="$uncached_rows_file" -v language_signature="$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" '
+        awk -F'|' -v cached_out="$cached_rows_file" -v uncached_out="$uncached_rows_file" -v language_signature="$VOID_UNINSTALL_LANGUAGE_SIGNATURE" '
             FILENAME == ARGV[1] {
                 cache_mtime[$1] = $2
                 cache_size[$1] = $3
@@ -1280,7 +1280,7 @@ _scan_partition_cache() {
             _warm_resolved_plist_path+=("")
             _warm_resolved_bundle_id+=("")
             local warm_plist="$cached_app_path/Contents/Info.plist"
-            mole_is_playcover_app "$cached_app_path" && warm_plist="$cached_app_path/Info.plist"
+            void_is_playcover_app "$cached_app_path" && warm_plist="$cached_app_path/Info.plist"
             if [[ -f "$warm_plist" ]]; then
                 _warm_batch_plists+=("$warm_plist")
                 _warm_batch_row_idx+=("$warm_idx")
@@ -1292,7 +1292,7 @@ _scan_partition_cache() {
         if [[ ${#_warm_batch_plists[@]} -gt 0 ]]; then
             local _warm_batch_out="${metadata_worker_output_dir}/warm.plutil"
             local _warm_batch_rc=0
-            _mole_plutil_batch_extract_cfbundle_ids "$_warm_batch_out" "" "${_warm_batch_plists[@]}" || _warm_batch_rc=$?
+            _void_plutil_batch_extract_cfbundle_ids "$_warm_batch_out" "" "${_warm_batch_plists[@]}" || _warm_batch_rc=$?
             if [[ $_warm_batch_rc -eq 0 && -f "$_warm_batch_out" ]]; then
                 local _warm_bid="" _warm_bi=0
                 while IFS= read -r _warm_bid && [[ $_warm_bi -lt ${#_warm_batch_row_idx[@]} ]]; do
@@ -1319,8 +1319,8 @@ _scan_partition_cache() {
             local _warm_pre_id="${_warm_resolved_bundle_id[$warm_idx]:-}"
             (
                 umask 077
-                _MOLE_PREFETCHED_PLIST_BUNDLE_PATH="$_warm_pre_path" \
-                    _MOLE_PREFETCHED_PLIST_BUNDLE_ID="$_warm_pre_id" \
+                _VOID_PREFETCHED_PLIST_BUNDLE_PATH="$_warm_pre_path" \
+                    _VOID_PREFETCHED_PLIST_BUNDLE_ID="$_warm_pre_id" \
                     use_cached_scan_metadata \
                     "${_warm_rows_app[$warm_idx]}" \
                     "${_warm_rows_mtime[$warm_idx]}" \
@@ -1333,7 +1333,7 @@ _scan_partition_cache() {
             warm_idx=$((warm_idx + 1))
             if [[ ${#metadata_worker_pids[@]} -ge $max_parallel ]]; then
                 warm_rc=0
-                mole_wait_for_any_worker completed_pid "${metadata_worker_pids[@]}" || warm_rc=$?
+                void_wait_for_any_worker completed_pid "${metadata_worker_pids[@]}" || warm_rc=$?
                 if [[ $warm_rc -ge 128 ]]; then
                     break
                 fi
@@ -1396,8 +1396,8 @@ _scan_resolve_uncached() {
     # shows on first paint. A fully cold cache (first run) exceeds the cap
     # and keeps the fast path; the deferred refresh still fills the cache.
     local inline_du_fallback=0
-    if [[ "$MOLE_UNINSTALL_INLINE_DU_MAX_COLD_ROWS" =~ ^[0-9]+$ ]] &&
-        ((total_apps > 0 && total_apps <= MOLE_UNINSTALL_INLINE_DU_MAX_COLD_ROWS)); then
+    if [[ "$VOID_UNINSTALL_INLINE_DU_MAX_COLD_ROWS" =~ ^[0-9]+$ ]] &&
+        ((total_apps > 0 && total_apps <= VOID_UNINSTALL_INLINE_DU_MAX_COLD_ROWS)); then
         inline_du_fallback=1
     fi
     local max_parallel
@@ -1460,7 +1460,7 @@ _scan_resolve_uncached() {
                 _cold_batch_paths+=("$_cold_path")
                 _cold_batch_size_tuple_idx+=("$_cold_idx")
                 _cold_plist="$_cold_path/Contents/Info.plist"
-                mole_is_playcover_app "$_cold_path" && _cold_plist="$_cold_path/Info.plist"
+                void_is_playcover_app "$_cold_path" && _cold_plist="$_cold_path/Info.plist"
                 if [[ -f "$_cold_plist" ]]; then
                     _cold_batch_plists+=("$_cold_plist")
                     _cold_batch_plist_tuple_idx+=("$_cold_idx")
@@ -1498,7 +1498,7 @@ _scan_resolve_uncached() {
             if _cold_plutil_dir=$(create_temp_dir); then
                 _cold_plutil_out="${_cold_plutil_dir}/cold.plutil"
                 local _cold_plutil_rc=0
-                _mole_plutil_batch_extract_cfbundle_ids "$_cold_plutil_out" "" "${_cold_batch_plists[@]}" || _cold_plutil_rc=$?
+                _void_plutil_batch_extract_cfbundle_ids "$_cold_plutil_out" "" "${_cold_batch_plists[@]}" || _cold_plutil_rc=$?
                 if [[ $_cold_plutil_rc -eq 0 && -f "$_cold_plutil_out" ]]; then
                     local _cold_bid="" _cold_bi=0
                     while IFS= read -r _cold_bid && [[ $_cold_bi -lt ${#_cold_batch_plist_tuple_idx[@]} ]]; do
@@ -1527,17 +1527,17 @@ _scan_resolve_uncached() {
             # Redirect stdin from /dev/null so the perl timeout fallback used by
             # process_app_metadata does not hand the controlling terminal to its
             # timed mdls/du child from this background worker (issue #1222).
-            _MOLE_PREFETCHED_APP_SIZE_PATH="$_pre_size_path" \
-                _MOLE_PREFETCHED_APP_SIZE_KB="$_pre_size_kb" \
-                _MOLE_PREFETCHED_PLIST_BUNDLE_PATH="$_pre_plist_path" \
-                _MOLE_PREFETCHED_PLIST_BUNDLE_ID="$_pre_bundle_id" \
+            _VOID_PREFETCHED_APP_SIZE_PATH="$_pre_size_path" \
+                _VOID_PREFETCHED_APP_SIZE_KB="$_pre_size_kb" \
+                _VOID_PREFETCHED_PLIST_BUNDLE_PATH="$_pre_plist_path" \
+                _VOID_PREFETCHED_PLIST_BUNDLE_ID="$_pre_bundle_id" \
                 process_app_metadata "$app_data_tuple" "$scan_raw_file" < /dev/null &
             metadata_worker_pids+=($!)
             update_scan_status "Scanning applications..." "$app_count" "$total_apps"
 
             if ((${#metadata_worker_pids[@]} >= max_parallel)); then
                 local completed_pid="" worker_slot wait_rc=0
-                mole_wait_for_any_worker completed_pid "${metadata_worker_pids[@]}" || wait_rc=$?
+                void_wait_for_any_worker completed_pid "${metadata_worker_pids[@]}" || wait_rc=$?
                 if [[ $wait_rc -ge 128 ]]; then
                     return "$wait_rc"
                 fi
@@ -1657,7 +1657,7 @@ _scan_dedupe_bundle_ids() {
 # the caller to capture.
 # Reads:  scan_raw_file, cache_source
 # Writes: merged_file, refresh_file, cache_snapshot_file, temp_file,
-#         ${temp_file}.sorted, MOLE_UNINSTALL_META_CACHE_FILE
+#         ${temp_file}.sorted, VOID_UNINSTALL_META_CACHE_FILE
 # Returns: 0 on success (sorted path is echoed on stdout), 1 if sort
 #          fails or the sorted file did not materialize.
 _scan_finalize_index() {
@@ -1690,9 +1690,9 @@ _scan_finalize_index() {
 
     awk -F'|' \
         -v now="$current_epoch" \
-        -v floor="$MOLE_UNINSTALL_EPOCH_FLOOR" \
-        -v ttl="$MOLE_UNINSTALL_META_REFRESH_TTL" \
-        -v language_signature="$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" \
+        -v floor="$VOID_UNINSTALL_EPOCH_FLOOR" \
+        -v ttl="$VOID_UNINSTALL_META_REFRESH_TTL" \
+        -v language_signature="$VOID_UNINSTALL_LANGUAGE_SIGNATURE" \
         -v refresh_out="$refresh_file" \
         -v snapshot_out="$cache_snapshot_file" \
         -v apps_out="$temp_file" '
@@ -1824,9 +1824,9 @@ _scan_finalize_index() {
 
     update_scan_status "Updating cache..." "0" "0"
     if [[ -s "$cache_snapshot_file" ]]; then
-        if uninstall_acquire_metadata_lock "$MOLE_UNINSTALL_META_CACHE_LOCK"; then
-            uninstall_persist_cache_file "$cache_snapshot_file" "$MOLE_UNINSTALL_META_CACHE_FILE"
-            uninstall_release_metadata_lock "$MOLE_UNINSTALL_META_CACHE_LOCK"
+        if uninstall_acquire_metadata_lock "$VOID_UNINSTALL_META_CACHE_LOCK"; then
+            uninstall_persist_cache_file "$cache_snapshot_file" "$VOID_UNINSTALL_META_CACHE_FILE"
+            uninstall_release_metadata_lock "$VOID_UNINSTALL_META_CACHE_LOCK"
         fi
     fi
 
@@ -1893,9 +1893,9 @@ scan_applications() {
     : > "$uncached_rows_file"
     : > "$scan_status_file"
 
-    ensure_user_dir "$MOLE_UNINSTALL_META_CACHE_DIR"
-    ensure_user_file "$MOLE_UNINSTALL_META_CACHE_FILE"
-    local cache_source="$MOLE_UNINSTALL_META_CACHE_FILE"
+    ensure_user_dir "$VOID_UNINSTALL_META_CACHE_DIR"
+    ensure_user_file "$VOID_UNINSTALL_META_CACHE_FILE"
+    local cache_source="$VOID_UNINSTALL_META_CACHE_FILE"
     local cache_source_is_temp=false
     if [[ ! -r "$cache_source" ]]; then
         cache_source=$(create_temp_file)
@@ -1955,7 +1955,7 @@ scan_applications() {
 
     start_scan_spinner() {
         [[ -n "$spinner_pid" ]] && return 0
-        [[ -t 2 || "${MOLE_TEST_FORCE_SCAN_SPINNER:-0}" == "1" ]] || return 0
+        [[ -t 2 || "${VOID_TEST_FORCE_SCAN_SPINNER:-0}" == "1" ]] || return 0
         (
             # shellcheck disable=SC2329  # Function invoked indirectly via trap
             cleanup_spinner() { exit 0; }
@@ -1969,7 +1969,7 @@ scan_applications() {
                 status_line=$(cat "$scan_status_file" 2> /dev/null || echo "")
                 IFS='|' read -r status_message status_completed status_total <<< "$status_line"
                 [[ -z "$status_message" ]] && status_message="Scanning applications..."
-                local c="${MO_SPINNER_FRAMES[$((i % ${#MO_SPINNER_FRAMES[@]}))]}"
+                local c="${VO_SPINNER_FRAMES[$((i % ${#VO_SPINNER_FRAMES[@]}))]}"
                 if [[ "$status_completed" =~ ^[0-9]+$ && "$status_total" =~ ^[0-9]+$ && $status_total -gt 0 ]]; then
                     printf "\r\033[K%s %s %d/%d" "$c" "$status_message" "$status_completed" "$status_total" >&2
                 else
@@ -1995,9 +1995,9 @@ scan_applications() {
             spinner_pid=""
         fi
         if [[ -f "$spinner_shown_file" ]]; then
-            if [[ -n "$final_message" && "${MOLE_ALT_SCREEN_ACTIVE:-}" == "1" ]]; then
+            if [[ -n "$final_message" && "${VOID_ALT_SCREEN_ACTIVE:-}" == "1" ]]; then
                 mo_load_spinner_frames
-                printf "\r\033[K%s %s" "${MO_SPINNER_FRAMES[0]}" "$final_message" >&2
+                printf "\r\033[K%s %s" "${VO_SPINNER_FRAMES[0]}" "$final_message" >&2
             else
                 printf "\r\033[K" >&2
             fi
@@ -2092,10 +2092,10 @@ load_applications() {
 # Keep the scan and selector on one alternate screen so restoring the terminal
 # also restores the primary-screen cursor to the command's original row.
 start_uninstall_interactive_screen() {
-    if [[ -t 1 && -t 2 && "${MOLE_ALT_SCREEN_ACTIVE:-}" != "1" ]]; then
+    if [[ -t 1 && -t 2 && "${VOID_ALT_SCREEN_ACTIVE:-}" != "1" ]]; then
         enter_alt_screen
-        export MOLE_ALT_SCREEN_ACTIVE=1
-        export MOLE_MANAGED_ALT_SCREEN=1
+        export VOID_ALT_SCREEN_ACTIVE=1
+        export VOID_MANAGED_ALT_SCREEN=1
         printf '\033[2J\033[H' >&2
     fi
 }
@@ -2104,10 +2104,10 @@ stop_uninstall_interactive_screen() {
     # Every exit from the scan and selector passes here, so a "Preparing app
     # list..." spinner never outlives the alternate screen.
     stop_inline_spinner 2> /dev/null || true
-    if [[ "${MOLE_ALT_SCREEN_ACTIVE:-}" == "1" ]]; then
+    if [[ "${VOID_ALT_SCREEN_ACTIVE:-}" == "1" ]]; then
         leave_alt_screen
     fi
-    unset MOLE_ALT_SCREEN_ACTIVE MOLE_MANAGED_ALT_SCREEN
+    unset VOID_ALT_SCREEN_ACTIVE VOID_MANAGED_ALT_SCREEN
 }
 
 # Surface an abort during scan/load/selection instead of returning to the
@@ -2132,8 +2132,8 @@ cleanup() {
     fi
     # main opens the session only after its flags are parsed, so --help,
     # --list and a rejected flag reach this EXIT cleanup without one; an end
-    # marker then showed up in mo history as an uninstall run.
-    if [[ "${_MOLE_OPLOG_RUN_COMMAND:-}" == "uninstall" ]]; then
+    # marker then showed up in vo history as an uninstall run.
+    if [[ "${_VOID_OPLOG_RUN_COMMAND:-}" == "uninstall" ]]; then
         log_operation_session_end "uninstall" "${files_cleaned:-0}" "${total_size_cleaned:-0}"
     fi
     cleanup_temp_files
@@ -2156,14 +2156,14 @@ trap 'cleanup 143' TERM
 uninstall_warn_ambiguous_name() {
     local query="$1" ambiguous_idx ambiguous_path
     shift
-    MOLE_UNINSTALL_NAME_AMBIGUOUS=true
+    VOID_UNINSTALL_NAME_AMBIGUOUS=true
     printf '%b %s\n' "${YELLOW}Warning:${NC}" \
-        "'$(mole_terminal_safe_text "$query")' matches $# applications; skipping this name:"
+        "'$(void_terminal_safe_text "$query")' matches $# applications; skipping this name:"
     for ambiguous_idx in "$@"; do
         IFS='|' read -r _ ambiguous_path _ <<< "${apps_data[$ambiguous_idx]}"
-        echo "  $(mole_terminal_safe_text "$ambiguous_path")"
+        echo "  $(void_terminal_safe_text "$ambiguous_path")"
     done
-    echo "Run mo uninstall without a name to choose one, or pass one of these paths."
+    echo "Run vo uninstall without a name to choose one, or pass one of these paths."
 }
 
 # A query that starts with /, ./, ../ or ~/ names one bundle by its path, so
@@ -2219,7 +2219,7 @@ match_apps_by_name() {
     # Lowercase every display name and bundle directory name in one tr pass,
     # indexed like apps_data. Forking echo|tr and basename per app, per term,
     # per round cost seconds with a few hundred apps. tr keeps the locale's
-    # case mapping (É to é under UTF-8), which mole_ascii_lowercase would not.
+    # case mapping (É to é under UTF-8), which void_ascii_lowercase would not.
     # Fields come from one `read` line each, so they hold no newline and the
     # 2N output lines stay aligned with the input.
     local -a app_names_lower=() app_dirs_lower=()
@@ -2253,13 +2253,13 @@ match_apps_by_name() {
         done
     fi
 
-    # `mo uninstall Tor Browser` arrives as two words. Matching each word
+    # `vo uninstall Tor Browser` arrives as two words. Matching each word
     # alone sent "Tor" into a substring hit on WebSTORm while the app the
     # user actually named sat in the list (#1365). When the words joined
     # with spaces exactly match an installed app's display or directory
     # name, that is the query, UNLESS every word already exactly names its
     # own installed app: with Foo.app, Bar.app, and "Foo Bar.app" all
-    # present, `mo uninstall Foo Bar` keeps its original two-app meaning
+    # present, `vo uninstall Foo Bar` keeps its original two-app meaning
     # rather than silently collapsing into the third. Without an exact
     # name, apps whose name holds the joined words are the query: zsh
     # cannot pass "T3 Code (Beta)" unquoted, and "Code" alone also took
@@ -2397,7 +2397,7 @@ match_apps_by_name() {
             done
         fi
 
-        # `mo uninstall --list` prints the cask token as uninstall_name for
+        # `vo uninstall --list` prints the cask token as uninstall_name for
         # Homebrew apps, so a token that names no app must still find its app.
         if [[ "$found" == "false" ]]; then
             local -a cask_indices=() cask_apps=()
@@ -2470,7 +2470,7 @@ uninstall_list_json_escape_into() {
 }
 
 # Read-only listing: surface each installed app's display name, bundle id,
-# the exact name `mo uninstall` accepts, and human-readable size. Reuses the
+# the exact name `vo uninstall` accepts, and human-readable size. Reuses the
 # existing scanner so the output stays in lockstep with what the destructive
 # path sees.
 uninstall_list_apps() {
@@ -2492,13 +2492,13 @@ uninstall_list_apps() {
 
     # One read-only Caskroom and `brew list --cask` snapshot serves every row
     # instead of one probe per app. It is scoped to this listing pass only.
-    local _MOLE_BREW_BATCH_LIST_READY=0 _MOLE_BREW_BATCH_LIST="" _MOLE_BREW_BATCH_LIST_RC=0
-    local _MOLE_BREW_BATCH_ROOM_READY=0 _MOLE_BREW_BATCH_ROOM_FILE="" _MOLE_BREW_BATCH_ROOM_RC=0
-    local _MOLE_BREW_BATCH_INFO_READY=0 _MOLE_BREW_BATCH_INFO_DIR=""
+    local _VOID_BREW_BATCH_LIST_READY=0 _VOID_BREW_BATCH_LIST="" _VOID_BREW_BATCH_LIST_RC=0
+    local _VOID_BREW_BATCH_ROOM_READY=0 _VOID_BREW_BATCH_ROOM_FILE="" _VOID_BREW_BATCH_ROOM_RC=0
+    local _VOID_BREW_BATCH_INFO_READY=0 _VOID_BREW_BATCH_INFO_DIR=""
     local brew_inventory_dir="" brew_prep_rc=0
     if is_homebrew_available && brew_inventory_dir=$(create_temp_dir); then
-        _MOLE_BREW_BATCH_ROOM_FILE="$brew_inventory_dir/caskroom"
-        _mole_brew_prepare_batch_inventory || brew_prep_rc=$?
+        _VOID_BREW_BATCH_ROOM_FILE="$brew_inventory_dir/caskroom"
+        _void_brew_prepare_batch_inventory || brew_prep_rc=$?
         if [[ $brew_prep_rc -lt 128 ]]; then
             local -a brew_app_paths=()
             local brew_app_row brew_app_path
@@ -2506,10 +2506,10 @@ uninstall_list_apps() {
                 IFS='|' read -r _ brew_app_path _ <<< "$brew_app_row"
                 [[ -n "$brew_app_path" ]] && brew_app_paths+=("$brew_app_path")
             done
-            _MOLE_BREW_BATCH_INFO_DIR="$brew_inventory_dir/info"
-            mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR" || _MOLE_BREW_BATCH_INFO_DIR=""
-            if [[ -n "$_MOLE_BREW_BATCH_INFO_DIR" && ${#brew_app_paths[@]} -gt 0 ]]; then
-                _mole_brew_prefetch_cask_info "${brew_app_paths[@]}" || brew_prep_rc=$?
+            _VOID_BREW_BATCH_INFO_DIR="$brew_inventory_dir/info"
+            mkdir -p "$_VOID_BREW_BATCH_INFO_DIR" || _VOID_BREW_BATCH_INFO_DIR=""
+            if [[ -n "$_VOID_BREW_BATCH_INFO_DIR" && ${#brew_app_paths[@]} -gt 0 ]]; then
+                _void_brew_prefetch_cask_info "${brew_app_paths[@]}" || brew_prep_rc=$?
             fi
         fi
         if [[ $brew_prep_rc -ge 128 ]]; then
@@ -2518,7 +2518,7 @@ uninstall_list_apps() {
         fi
     fi
 
-    # Auto-switch to JSON when stdout is piped, matching `mo status`.
+    # Auto-switch to JSON when stdout is piped, matching `vo status`.
     local format="text"
     if [[ ! -t 1 ]]; then
         format="json"
@@ -2599,8 +2599,8 @@ uninstall_list_apps() {
         local name_trunc name_display_w name_byte_count name_printf_w
         local un_trunc un_display_w un_byte_count un_printf_w
         # NAME drops invisible marks; UNINSTALL NAME keeps the bundle's bytes so
-        # a copied value still matches exactly in `mo uninstall <name>`.
-        mole_strip_invisible_marks app_name "$app_name"
+        # a copied value still matches exactly in `vo uninstall <name>`.
+        void_strip_invisible_marks app_name "$app_name"
         name_trunc=$(truncate_by_display_width "$app_name" 34)
         name_display_w=$(get_display_width "$name_trunc")
         un_trunc=$(truncate_by_display_width "$uninstall_name" 28)
@@ -2627,8 +2627,8 @@ uninstall_list_apps() {
             "$size_display"
     done
 
-    printf '\n%d application(s)  |  Remove with: mo uninstall <UNINSTALL NAME>\n' "$total"
-    printf 'For a name several apps share, run mo uninstall without a name and choose one.\n\n'
+    printf '\n%d application(s)  |  Remove with: vo uninstall <UNINSTALL NAME>\n' "$total"
+    printf 'For a name several apps share, run vo uninstall without a name and choose one.\n\n'
     [[ -z "$brew_inventory_dir" ]] || rm -rf -- "$brew_inventory_dir" # SAFE: private read-only Homebrew inventory directory created above
     return 0
 }
@@ -2738,17 +2738,17 @@ _uninstall_print_selected_summary() {
 
 main() {
     # Set current command for operation logging
-    export MOLE_CURRENT_COMMAND="uninstall"
+    export VOID_CURRENT_COMMAND="uninstall"
     # Apps that failed across this run's batches; nonzero exits 1.
-    MOLE_UNINSTALL_FAILED_APPS=0
+    VOID_UNINSTALL_FAILED_APPS=0
 
     # Default to Trash routing so an accidental uninstall is recoverable.
     # The caller can opt back into rm -rf with --permanent. See #723.
-    export MOLE_DELETE_MODE="${MOLE_DELETE_MODE:-trash}"
+    export VOID_DELETE_MODE="${VOID_DELETE_MODE:-trash}"
     # The starting selection of the data review comes from the flags, never
     # the environment: the app's own identifier data by default (`own`), every
     # personal path with --with-data, none with --keep-data.
-    MOLE_UNINSTALL_WITH_DATA=own
+    VOID_UNINSTALL_WITH_DATA=own
 
     # Parse flags and collect app name arguments
     local -a app_name_args=()
@@ -2766,32 +2766,32 @@ main() {
                 exit 0
                 ;;
             "--debug")
-                export MO_DEBUG=1
+                export VO_DEBUG=1
                 ;;
             "--dry-run" | "-n")
-                export MOLE_DRY_RUN=1
+                export VOID_DRY_RUN=1
                 ;;
             "--permanent")
-                export MOLE_DELETE_MODE="permanent"
+                export VOID_DELETE_MODE="permanent"
                 ;;
             "--with-data")
-                MOLE_UNINSTALL_WITH_DATA=1
+                VOID_UNINSTALL_WITH_DATA=1
                 ;;
             "--keep-data")
-                MOLE_UNINSTALL_WITH_DATA=0
+                VOID_UNINSTALL_WITH_DATA=0
                 ;;
             "--list")
                 list_mode=1
                 ;;
             "--whitelist")
                 echo "Unknown uninstall option: $arg" >&2
-                echo "Whitelist management is currently supported by: mo clean --whitelist / mo optimize --whitelist" >&2
-                echo "Use 'mo uninstall --help' for supported options." >&2
+                echo "Whitelist management is currently supported by: vo clean --whitelist / vo optimize --whitelist" >&2
+                echo "Use 'vo uninstall --help' for supported options." >&2
                 exit 1
                 ;;
             -*)
                 echo "Unknown uninstall option: $arg" >&2
-                echo "Use 'mo uninstall --help' for supported options." >&2
+                echo "Use 'vo uninstall --help' for supported options." >&2
                 exit 1
                 ;;
             *)
@@ -2812,7 +2812,7 @@ main() {
     log_operation_session_start "uninstall"
 
     hide_cursor
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         echo -e "${YELLOW}${ICON_DRY_RUN} DRY RUN MODE${NC}, No app files or settings will be modified"
         printf '\n'
     fi
@@ -2834,21 +2834,21 @@ main() {
             return 1
         fi
 
-        local MOLE_UNINSTALL_NAME_AMBIGUOUS=false
+        local VOID_UNINSTALL_NAME_AMBIGUOUS=false
         match_apps_by_name "${app_name_args[@]}"
         rm -f "$apps_file" "${apps_file}.inventory" # SAFE: exact scan output and inventory sidecar
 
         if [[ ${#selected_apps[@]} -eq 0 ]]; then
             show_cursor
             # An ambiguous name already listed the apps it fits.
-            [[ "$MOLE_UNINSTALL_NAME_AMBIGUOUS" == true ]] || echo "No matching applications found."
+            [[ "$VOID_UNINSTALL_NAME_AMBIGUOUS" == true ]] || echo "No matching applications found."
             return 1
         fi
 
         show_cursor
         # Clearing would wipe the skipped name's list of matching apps before
         # the preview of what the other names selected.
-        [[ "$MOLE_UNINSTALL_NAME_AMBIGUOUS" == true ]] || clear_screen
+        [[ "$VOID_UNINSTALL_NAME_AMBIGUOUS" == true ]] || clear_screen
         local selection_count=${#selected_apps[@]}
         _uninstall_print_selected_summary "Matched ${selection_count} app(s):"
 
@@ -2857,16 +2857,16 @@ main() {
         # full preview and asks there, after sizing and leftover discovery. A
         # y/N prompt here runs before that scan, so it cannot serve as review.
         batch_uninstall_applications
-        [[ ${MOLE_UNINSTALL_FAILED_APPS:-0} -eq 0 ]] || return 1
+        [[ ${VOID_UNINSTALL_FAILED_APPS:-0} -eq 0 ]] || return 1
         return 0
     fi
 
     local first_scan=true
     local cached_apps_file=""
     local cached_inventory_fingerprint=""
-    unset MOLE_INLINE_LOADING MOLE_MANAGED_ALT_SCREEN MOLE_ALT_SCREEN_ACTIVE
+    unset VOID_INLINE_LOADING VOID_MANAGED_ALT_SCREEN VOID_ALT_SCREEN_ACTIVE
     while true; do
-        unset MOLE_INLINE_LOADING
+        unset VOID_INLINE_LOADING
 
         # Keep scanning and selection on one alternate screen. Entering the
         # selector only after the scan leaves the primary-screen cursor below
@@ -2914,8 +2914,8 @@ main() {
             # The scan runs in a command substitution, so it can only leave a
             # static "Preparing app list..." line. Animate that line here until
             # the selector stops the spinner right before its first draw.
-            if [[ "${MOLE_ALT_SCREEN_ACTIVE:-}" == "1" ]]; then
-                MOLE_SPINNER_PREFIX="" start_inline_spinner "Preparing app list..."
+            if [[ "${VOID_ALT_SCREEN_ACTIVE:-}" == "1" ]]; then
+                VOID_SPINNER_PREFIX="" start_inline_spinner "Preparing app list..."
             fi
             cached_apps_file="$apps_file"
             debug_log "Uninstall inventory fingerprint begin (elapsed ${SECONDS}s, parent $$)"
@@ -2951,14 +2951,14 @@ main() {
         if [[ $exit_code -ne 0 ]]; then
             rm -f "$apps_file"
             [[ "$apps_file" == "$cached_apps_file" ]] && cached_apps_file=""
-            if [[ "${_MOLE_MENU_USER_QUIT:-0}" == "1" ]]; then
+            if [[ "${_VOID_MENU_USER_QUIT:-0}" == "1" ]]; then
                 # A deliberate q is a cancel, not a failure: leave quietly
-                # with success, matching mole's other cancel flows. Only a
+                # with success, matching void's other cancel flows. Only a
                 # selector that broke gets the visible abort below.
                 stop_uninstall_interactive_screen
                 show_cursor
                 # An app that failed earlier in this run still fails the run.
-                [[ ${MOLE_UNINSTALL_FAILED_APPS:-0} -eq 0 ]] || return 1
+                [[ ${VOID_UNINSTALL_FAILED_APPS:-0} -eq 0 ]] || return 1
                 return 0
             fi
             uninstall_abort "application selection did not complete"
@@ -2979,12 +2979,12 @@ main() {
         batch_uninstall_applications
 
         # A nested command may have returned the controlling terminal to the
-        # parent shell. Reading while Mole is no longer the foreground process
+        # parent shell. Reading while Void is no longer the foreground process
         # group would suspend the completed uninstall with SIGTTIN. The removal
         # is already finished, so exit cleanly instead of touching terminal input.
-        if ! mole_tty_is_foreground; then
+        if ! void_tty_is_foreground; then
             show_cursor
-            [[ ${MOLE_UNINSTALL_FAILED_APPS:-0} -eq 0 ]] || return 1
+            [[ ${VOID_UNINSTALL_FAILED_APPS:-0} -eq 0 ]] || return 1
             return 0
         fi
 
@@ -3006,7 +3006,7 @@ main() {
             :
         else
             show_cursor
-            [[ ${MOLE_UNINSTALL_FAILED_APPS:-0} -eq 0 ]] || return 1
+            [[ ${VOID_UNINSTALL_FAILED_APPS:-0} -eq 0 ]] || return 1
             return 0
         fi
 

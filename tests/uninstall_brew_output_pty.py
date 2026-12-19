@@ -41,7 +41,7 @@ printf 'RESULT:%s\n' "$rc"
 '''
 
 for expected in (124, 130):
-    with tempfile.TemporaryDirectory(prefix='mole-brew-output-') as home:
+    with tempfile.TemporaryDirectory(prefix='void-brew-output-') as home:
         master, slave = pty.openpty()
         env = dict(os.environ, HOME=home, TEST_ROOT=str(root), TEST_RC=str(expected), TERM='xterm')
         process = subprocess.Popen(['/bin/bash', '--noprofile', '--norc', '-c', script],

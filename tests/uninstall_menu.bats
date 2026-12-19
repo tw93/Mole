@@ -3,7 +3,7 @@
 load helpers/common
 
 setup() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
     export HOME="$BATS_TEST_TMPDIR/home"
     mkdir -p "$HOME"
     export KEYS_FILE="$BATS_TEST_TMPDIR/keys"
@@ -13,7 +13,7 @@ setup() {
 
 run_selector() {
     printf '%s\n' "$@" > "$KEYS_FILE"
-    run env TERM=xterm-256color MOLE_TEST_NO_AUTH=1 COLUMNS="${COLUMNS:-80}" \
+    run env TERM=xterm-256color VOID_TEST_NO_AUTH=1 COLUMNS="${COLUMNS:-80}" \
         /bin/bash "$PROJECT_ROOT/tests/fixtures/uninstall_menu.sh"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
@@ -155,7 +155,7 @@ run_selector() {
         /usr/bin/script -q "$raw" /bin/bash --noprofile --norc -c '
             source "$PROJECT_ROOT/lib/core/common.sh"
             source "$STOP_FN"
-            MOLE_SPINNER_PREFIX="" start_inline_spinner "Preparing app list..."
+            VOID_SPINNER_PREFIX="" start_inline_spinner "Preparing app list..."
             pid="$INLINE_SPINNER_PID"
             [[ -n "$pid" ]] && echo "SPINNER_STARTED"
             /bin/sleep 0.2

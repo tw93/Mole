@@ -4,15 +4,15 @@ load helpers/common
 
 # Regression for #1344: a Mail Downloads directory that cannot be sized within
 # the disk-verify timeout (exit 124) must be skipped as a single target, not
-# end the whole `mo clean` run at User essentials. Signal-class statuses
+# end the whole `vo clean` run at User essentials. Signal-class statuses
 # (>=128) keep their cancellation semantics.
 
 setup_file() {
-    mole_test_setup_home mail-downloads
+    void_test_setup_home mail-downloads
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 # Mail writes one folder per opened attachment and the copy inside it. Setting
@@ -169,7 +169,7 @@ EOF
     [[ "$output" != *"skipped (sizing unavailable)"* ]] || return 1
 }
 
-@test "mo clean completes when the Mail Downloads du stalls (#1344)" {
+@test "vo clean completes when the Mail Downloads du stalls (#1344)" {
     local fixture_home
     fixture_home=$(mktemp -d "$HOME/integration.XXXXXX")
     mkdir -p "$fixture_home/Library/Caches"
@@ -191,7 +191,7 @@ SHIM
     chmod +x "$SHIM_DIR/du"
 
     run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" \
-        PATH="$SHIM_DIR:$PATH" MOLE_TIMEOUT_DISK_VERIFY_SEC=2 \
+        PATH="$SHIM_DIR:$PATH" VOID_TIMEOUT_DISK_VERIFY_SEC=2 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -277,7 +277,7 @@ get_path_size_kb() { echo 6000; }
 safe_remove() {
     echo "REMOVE:${1#"$HOME"/}"
     # The sink asks the same question again before anything is removed.
-    "$_MOLE_SAFE_REMOVE_FINAL_GUARD" "$1" && echo "SINK_OK:${1##*/}"
+    "$_VOID_SAFE_REMOVE_FINAL_GUARD" "$1" && echo "SINK_OK:${1##*/}"
     return 0
 }
 _clean_mail_downloads
@@ -324,7 +324,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
-export MOLE_CURRENT_COMMAND=clean
+export VOID_CURRENT_COMMAND=clean
 DRY_RUN=false
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
@@ -345,6 +345,6 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ -f "$root/EDIT/notes.pages" ]] || { echo "$output"; return 1; }
     [[ ! -e "$root/IDLE/old.pdf" ]] || { echo "$output"; return 1; }
-    local oplog="$HOME/Library/Logs/mole/operations.log"
+    local oplog="$HOME/Library/Logs/void/operations.log"
     grep -Fq "SKIPPED $root/EDIT/notes.pages (sink guard denied)" "$oplog" || { cat "$oplog"; return 1; }
 }

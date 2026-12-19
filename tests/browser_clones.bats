@@ -3,8 +3,8 @@
 load helpers/common
 
 setup() {
-    mole_test_setup_home browser-clones
-    export MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1
+    void_test_setup_home browser-clones
+    export VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1
     source "$PROJECT_ROOT/lib/core/common.sh"
     CLONE_ROOT="$HOME/Library/Caches/clone-fixture/X"
     CLONE="$CLONE_ROOT/com.google.Chrome.code_sign_clone/code_sign_clone.A123bc"
@@ -14,7 +14,7 @@ setup() {
     /usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string com.google.Chrome' "$BUNDLE/Contents/Info.plist" >/dev/null
     /usr/libexec/PlistBuddy -c 'Add :CFBundleExecutable string Google Chrome' "$BUNDLE/Contents/Info.plist"
     # shellcheck disable=SC2329 # Called indirectly by the sourced cleanup implementation.
-    _mole_browser_clone_root() { printf '%s\n' "$CLONE_ROOT"; }
+    _void_browser_clone_root() { printf '%s\n' "$CLONE_ROOT"; }
     # No host browser, lsof, sudo, or deletion is used by these fixtures.
     # shellcheck disable=SC2329 # Called indirectly by the sourced cleanup implementation.
     run_with_timeout() {
@@ -40,13 +40,13 @@ setup() {
     safe_remove() {
         [[ "$2" == true && "$3" == unknown ]] || return 1
         [[ "$5" == "${1%/*}" && -n "$6" && -n "$7" ]] || return 1
-        "$_MOLE_SAFE_REMOVE_FINAL_GUARD" "$1" || return 1
+        "$_VOID_SAFE_REMOVE_FINAL_GUARD" "$1" || return 1
         printf '%s\n' "$1" >>"$CALLS"
         return "${REMOVE_RC:-0}"
     }
 }
 
-teardown() { mole_test_teardown_home; }
+teardown() { void_test_teardown_home; }
 
 @test "browser clone cleanup offers individual reviewed children with unknown bytes" {
     clean_browser_code_sign_clones
@@ -138,28 +138,28 @@ Google Chrome Helper (Renderer)' '/sbin/launchd
 
 @test "browser clone snapshot retains open handles and lsof failures" {
     for HANDLE_RC in 0 2 124; do
-        run _mole_browser_clone_snapshot "$CLONE"
+        run _void_browser_clone_snapshot "$CLONE"
         [ "$status" -ne 0 ]
     done
     HANDLE_RC=1 HANDLE_OUTPUT='warning: permission denied'
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -ne 0 ]
 }
 
 @test "browser clone snapshot refuses parent unknown vendor extra files and symlinks" {
-    run _mole_browser_clone_snapshot "${CLONE%/*}"
+    run _void_browser_clone_snapshot "${CLONE%/*}"
     [ "$status" -ne 0 ]
     # Sorts before the bundle, so the bundle is still the last entry listed
     # and only the entry count refuses the clone.
     touch "$CLONE/AAA-personal.txt"
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -ne 0 ]
     /bin/rm "$CLONE/AAA-personal.txt" # SAFE: test-owned fixture
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -eq 0 ]
     mv "$BUNDLE" "$HOME/saved-bundle"
     ln -s "$HOME/saved-bundle" "$BUNDLE"
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -ne 0 ]
 }
 
@@ -167,22 +167,22 @@ Google Chrome Helper (Renderer)' '/sbin/launchd
     local other="$CLONE_ROOT/com.crowdstrike.falcon.code_sign_clone/code_sign_clone.A123bc"
     # The same shape under an allowlisted id is accepted.
     cp -R "$CLONE" "${CLONE%/*}/code_sign_clone.B234cd"
-    run _mole_browser_clone_snapshot "${CLONE%/*}/code_sign_clone.B234cd"
+    run _void_browser_clone_snapshot "${CLONE%/*}/code_sign_clone.B234cd"
     [ "$status" -eq 0 ]
     mkdir -p "${other%/*}"
     cp -R "$CLONE" "$other"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.crowdstrike.falcon' "$other/Google Chrome.app/Contents/Info.plist"
     # Only the id allowlist is left to refuse it.
-    run _mole_browser_clone_snapshot "$other"
+    run _void_browser_clone_snapshot "$other"
     [ "$status" -ne 0 ]
 }
 
 @test "browser clone cleanup retains a clone reached through a symlinked directory" {
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -eq 0 ]
     mv "${CLONE%/*}" "$HOME/real-id-dir"
     ln -s "$HOME/real-id-dir" "${CLONE%/*}"
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -ne 0 ]
     clean_browser_code_sign_clones
     [ ! -s "$CALLS" ]
@@ -192,10 +192,10 @@ Google Chrome Helper (Renderer)' '/sbin/launchd
 
 @test "browser clone snapshot refuses a clone name that is not six characters" {
     cp -R "$CLONE" "${CLONE%?}d"
-    run _mole_browser_clone_snapshot "${CLONE%?}d"
+    run _void_browser_clone_snapshot "${CLONE%?}d"
     [ "$status" -eq 0 ]
     cp -R "$CLONE" "${CLONE}x"
-    run _mole_browser_clone_snapshot "${CLONE}x"
+    run _void_browser_clone_snapshot "${CLONE}x"
     [ "$status" -ne 0 ]
 }
 
@@ -203,52 +203,52 @@ Google Chrome Helper (Renderer)' '/sbin/launchd
     local nested="${CLONE%/*}/nest/${CLONE##*/}"
     mkdir -p "${nested%/*}"
     cp -R "$CLONE" "$nested"
-    run _mole_browser_clone_snapshot "$nested"
+    run _void_browser_clone_snapshot "$nested"
     [ "$status" -ne 0 ]
     # Positive control: the same clone at the allowed depth is accepted.
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -eq 0 ]
 }
 
 @test "browser clone snapshot refuses a bundle that is not named for its vendor app" {
     mv "$BUNDLE" "$CLONE/Other.app"
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -ne 0 ]
 }
 
 @test "browser clone snapshot refuses a plist whose executable is another app" {
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -eq 0 ]
     /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable Other' "$BUNDLE/Contents/Info.plist"
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -ne 0 ]
 }
 
 @test "browser clone snapshot refuses an oversized plist" {
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -eq 0 ]
     /usr/libexec/PlistBuddy -c "Add :Filler string $(head -c 70000 /dev/zero | tr '\0' a)" "$BUNDLE/Contents/Info.plist"
     [ "$(/usr/bin/stat -f %z "$BUNDLE/Contents/Info.plist")" -gt 65536 ]
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -ne 0 ]
 }
 
 @test "browser clone snapshot refuses an executable that is not a regular file" {
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -eq 0 ]
     /bin/rm "$BUNDLE/Contents/MacOS/Google Chrome" # SAFE: test-owned fixture
     mkdir "$BUNDLE/Contents/MacOS/Google Chrome"
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -ne 0 ]
 }
 
 @test "browser clone snapshot validates identity and supports app.bundle layout" {
     mv "$BUNDLE" "$BUNDLE.bundle"
     BUNDLE="$BUNDLE.bundle"
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -eq 0 ]
     /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier other' "$BUNDLE/Contents/Info.plist"
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -ne 0 ]
 }
 
@@ -257,7 +257,7 @@ Google Chrome Helper (Renderer)' '/sbin/launchd
     safe_remove() {
         PROCESS_TABLE='/sbin/launchd
 Google Chrome Helper'
-        "$_MOLE_SAFE_REMOVE_FINAL_GUARD" "$1" || return 1
+        "$_VOID_SAFE_REMOVE_FINAL_GUARD" "$1" || return 1
         printf 'unexpected\n' >>"$CALLS"
     }
     clean_browser_code_sign_clones
@@ -269,16 +269,16 @@ Google Chrome Helper'
     # The sink binds whatever stands at the path when the identity is taken,
     # so a swap after the review snapshot is caught only by the snapshot
     # comparison in the final guard. The copy passes every structural check.
-    eval "real_$(declare -f _mole_snapshot_path_identity)"
+    eval "real_$(declare -f _void_snapshot_path_identity)"
     # shellcheck disable=SC2329 # Called indirectly by the sourced cleanup implementation.
-    _mole_snapshot_path_identity() {
+    _void_snapshot_path_identity() {
         cp -R "$1" "$1.copy"
         mv "$1" "$1.replaced"
         mv "$1.copy" "$1"
-        real__mole_snapshot_path_identity "$@"
+        real__void_snapshot_path_identity "$@"
     }
     clean_browser_code_sign_clones
-    run _mole_browser_clone_snapshot "$CLONE"
+    run _void_browser_clone_snapshot "$CLONE"
     [ "$status" -eq 0 ]
     [ ! -s "$CALLS" ]
     [ "$code_sign_cleaned" -eq 0 ]
@@ -297,7 +297,7 @@ Google Chrome Helper'
             run env PROJECT_ROOT="$PROJECT_ROOT" CLONE_ROOT="$CLONE_ROOT" CLONE="$CLONE" PHASE="$phase" CODE="$code" HOME="$HOME" /bin/bash <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_mole_browser_clone_root() { printf '%s\n' "$CLONE_ROOT"; }
+_void_browser_clone_root() { printf '%s\n' "$CLONE_ROOT"; }
 system_cleanup_budget_reached() { return 1; }
 trace="$HOME/probe-$CODE-${PHASE/:/-}"
 mkdir -p "$trace"
@@ -323,7 +323,7 @@ run_with_timeout() {
     esac
 }
 safe_remove() {
-    "$_MOLE_SAFE_REMOVE_FINAL_GUARD" "$1" || return $?
+    "$_VOID_SAFE_REMOVE_FINAL_GUARD" "$1" || return $?
     printf '%s\n' "$1" >> "$trace/deleted"
 }
 code_sign_cleaned=0
@@ -344,8 +344,8 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/system.sh"
-_mole_browser_clone_root() { printf '/unused-fixture\n'; }
-safe_sudo_find_delete() { MOLE_SAFE_SUDO_FIND_DELETE_COUNT=0; }
+_void_browser_clone_root() { printf '/unused-fixture\n'; }
+safe_sudo_find_delete() { VOID_SAFE_SUDO_FIND_DELETE_COUNT=0; }
 safe_sudo_remove() { :; }
 safe_remove() { :; }
 get_current_macos_major_version() { printf '26\n'; }

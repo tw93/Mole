@@ -4,11 +4,11 @@ load helpers/common
 
 
 setup_file() {
-    mole_test_setup_home userfile
+    void_test_setup_home userfile
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -42,36 +42,36 @@ setup() {
     [ -d "$result" ]
 }
 
-@test "prepare_mole_tmpdir uses writable TMPDIR when available" {
+@test "prepare_void_tmpdir uses writable TMPDIR when available" {
     local writable_tmp="$HOME/custom-tmp"
     mkdir -p "$writable_tmp"
 
-    result=$(env HOME="$HOME" TMPDIR="$writable_tmp" /bin/bash -c "source '$PROJECT_ROOT/lib/core/base.sh'; prepare_mole_tmpdir")
+    result=$(env HOME="$HOME" TMPDIR="$writable_tmp" /bin/bash -c "source '$PROJECT_ROOT/lib/core/base.sh'; prepare_void_tmpdir")
     [ "$result" = "$writable_tmp" ]
 }
 
-@test "prepare_mole_tmpdir falls back to user cache when TMPDIR is not writable" {
+@test "prepare_void_tmpdir falls back to user cache when TMPDIR is not writable" {
     local blocked_tmp="$HOME/blocked-tmp"
     mkdir -p "$blocked_tmp"
     chmod 500 "$blocked_tmp"
 
-    result=$(env HOME="$HOME" TMPDIR="$blocked_tmp" /bin/bash -c "source '$PROJECT_ROOT/lib/core/base.sh'; prepare_mole_tmpdir")
-    [ "$result" = "$HOME/.cache/mole/tmp" ]
-    [ -d "$HOME/.cache/mole/tmp" ]
+    result=$(env HOME="$HOME" TMPDIR="$blocked_tmp" /bin/bash -c "source '$PROJECT_ROOT/lib/core/base.sh'; prepare_void_tmpdir")
+    [ "$result" = "$HOME/.cache/void/tmp" ]
+    [ -d "$HOME/.cache/void/tmp" ]
 }
 
-@test "ensure_mole_temp_root caches the first resolved directory" {
+@test "ensure_void_temp_root caches the first resolved directory" {
     local first_tmp="$HOME/first-tmp"
     local second_tmp="$HOME/second-tmp"
     mkdir -p "$first_tmp" "$second_tmp"
 
     result=$(env HOME="$HOME" TMPDIR="$first_tmp" /bin/bash -c "
         source '$PROJECT_ROOT/lib/core/base.sh'
-        ensure_mole_temp_root
-        first=\$MOLE_RESOLVED_TMPDIR
+        ensure_void_temp_root
+        first=\$VOID_RESOLVED_TMPDIR
         export TMPDIR='$second_tmp'
-        ensure_mole_temp_root
-        second=\$MOLE_RESOLVED_TMPDIR
+        ensure_void_temp_root
+        second=\$VOID_RESOLVED_TMPDIR
         printf '%s|%s\n' \"\$first\" \"\$second\"
     ")
 
@@ -83,10 +83,10 @@ setup() {
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/base.sh"
 
-MOLE_RESOLVED_TMPDIR="$HOME/.cache/mole/tmp"
-MOLE_TEMP_REGISTRY_FILE=""
-export MOLE_RESOLVED_TMPDIR MOLE_TEMP_REGISTRY_FILE
-mkdir -p "$MOLE_RESOLVED_TMPDIR"
+VOID_RESOLVED_TMPDIR="$HOME/.cache/void/tmp"
+VOID_TEMP_REGISTRY_FILE=""
+export VOID_RESOLVED_TMPDIR VOID_TEMP_REGISTRY_FILE
+mkdir -p "$VOID_RESOLVED_TMPDIR"
 
 temp_file=$(mktemp_file "subshell")
 printf 'BEFORE:%s\n' "$([[ -f "$temp_file" ]] && echo exists || echo missing)"
@@ -104,25 +104,25 @@ EOF
 set -uo pipefail
 source "$PROJECT_ROOT/lib/core/base.sh"
 
-MOLE_RESOLVED_TMPDIR="$HOME/.cache/mole/tmp"
-MOLE_TEMP_REGISTRY_FILE=""
-export MOLE_RESOLVED_TMPDIR MOLE_TEMP_REGISTRY_FILE
-mkdir -p "$MOLE_RESOLVED_TMPDIR"
+VOID_RESOLVED_TMPDIR="$HOME/.cache/void/tmp"
+VOID_TEMP_REGISTRY_FILE=""
+export VOID_RESOLVED_TMPDIR VOID_TEMP_REGISTRY_FILE
+mkdir -p "$VOID_RESOLVED_TMPDIR"
 
-# `mole` resolves the temp root at startup, so the registry path is exported
+# `void` resolves the temp root at startup, so the registry path is exported
 # from the main shell rather than from a command-substitution subshell.
-ensure_mole_temp_root
+ensure_void_temp_root
 parent_file=$(mktemp_file "parent-installer")
 [[ -f "$parent_file" ]] || exit 1
 
-# install.sh runs the freshly installed `mole --version` while `mo update`
+# install.sh runs the freshly installed `void --version` while `vo update`
 # still holds its downloaded installer. That child inherits the exported
 # registry path; adopting it would delete the parent's live temp files.
 /bin/bash --noprofile --norc -c '
     source "$PROJECT_ROOT/lib/core/base.sh"
-    printf "CHILD_ADOPTED:%s\n" "$MOLE_TEMP_REGISTRY_FILE"
-    ensure_mole_temp_registry_file || exit 1
-    printf "CHILD_OWNS:%s\n" "$MOLE_TEMP_REGISTRY_FILE"
+    printf "CHILD_ADOPTED:%s\n" "$VOID_TEMP_REGISTRY_FILE"
+    ensure_void_temp_registry_file || exit 1
+    printf "CHILD_OWNS:%s\n" "$VOID_TEMP_REGISTRY_FILE"
     cleanup_temp_files
 ' || exit 1
 
@@ -143,21 +143,21 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/base.sh"
 
-MOLE_RESOLVED_TMPDIR="$HOME/.cache/mole/tmp"
-MOLE_TEMP_REGISTRY_FILE="$MOLE_RESOLVED_TMPDIR/mole.registry.$$"
-export MOLE_RESOLVED_TMPDIR MOLE_TEMP_REGISTRY_FILE
-mkdir -p "$MOLE_RESOLVED_TMPDIR"
+VOID_RESOLVED_TMPDIR="$HOME/.cache/void/tmp"
+VOID_TEMP_REGISTRY_FILE="$VOID_RESOLVED_TMPDIR/void.registry.$$"
+export VOID_RESOLVED_TMPDIR VOID_TEMP_REGISTRY_FILE
+mkdir -p "$VOID_RESOLVED_TMPDIR"
 
-persistent_file="$HOME/.cache/mole/installed_apps_cache"
+persistent_file="$HOME/.cache/void/installed_apps_cache"
 touch "$persistent_file"
-printf '%s\n' "$persistent_file" > "$MOLE_TEMP_REGISTRY_FILE"
+printf '%s\n' "$persistent_file" > "$VOID_TEMP_REGISTRY_FILE"
 
 cleanup_temp_files
 [[ -e "$persistent_file" ]] || exit 1
 
-invalid_registry="$HOME/.cache/mole/not-a-temp-registry"
+invalid_registry="$HOME/.cache/void/not-a-temp-registry"
 printf '%s\n' "$persistent_file" > "$invalid_registry"
-MOLE_TEMP_REGISTRY_FILE="$invalid_registry"
+VOID_TEMP_REGISTRY_FILE="$invalid_registry"
 cleanup_temp_files
 [[ -e "$invalid_registry" ]] || exit 1
 EOF
@@ -165,23 +165,23 @@ EOF
     [ "$status" -eq 0 ]
 }
 
-@test "prune_stale_mole_temp_files leaves persistent cache and fresh temps alone (#1203)" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEMP_STALE_MINUTES=60 /bin/bash --noprofile --norc <<'EOF'
+@test "prune_stale_void_temp_files leaves persistent cache and fresh temps alone (#1203)" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEMP_STALE_MINUTES=60 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/base.sh"
 
-temp_root="$HOME/.cache/mole/tmp"
+temp_root="$HOME/.cache/void/tmp"
 old_temp="$temp_root/old-scan"
 fresh_temp="$temp_root/current-scan"
-old_spinner="$temp_root/.mole-spinner.old"
-fresh_spinner="$temp_root/.mole-spinner.fresh"
-persistent_cache="$HOME/.cache/mole/installed_apps_cache"
+old_spinner="$temp_root/.void-spinner.old"
+fresh_spinner="$temp_root/.void-spinner.fresh"
+persistent_cache="$HOME/.cache/void/installed_apps_cache"
 mkdir -p "$old_spinner" "$fresh_spinner"
 touch "$old_temp" "$fresh_temp" "$persistent_cache"
 touch "$old_spinner/message" "$fresh_spinner/message"
 touch -t 202001010101 "$old_temp" "$old_spinner" "$persistent_cache"
 
-prune_stale_mole_temp_files "$temp_root"
+prune_stale_void_temp_files "$temp_root"
 
 [[ ! -e "$old_temp" ]] || exit 1
 [[ ! -e "$old_spinner" ]] || exit 1
@@ -193,7 +193,7 @@ EOF
     [ "$status" -eq 0 ]
 }
 
-@test "Darwin temp root prune takes only stale Mole registries and temp entries" {
+@test "Darwin temp root prune takes only stale Void registries and temp entries" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/base.sh"
@@ -202,7 +202,7 @@ darwin_root="$HOME/darwin-T"
 other_root="$HOME/user-folder"
 rm -rf "$darwin_root" "$other_root"
 mkdir -p "$darwin_root" "$other_root"
-_mole_darwin_user_temp_dir() { printf '%s/\n' "$darwin_root"; }
+_void_darwin_user_temp_dir() { printf '%s/\n' "$darwin_root"; }
 
 dead_pid=99990
 while ps -p "$dead_pid" > /dev/null 2>&1; do dead_pid=$((dead_pid + 1)); done
@@ -210,32 +210,32 @@ fresh_dead_pid=$((dead_pid + 1))
 while ps -p "$fresh_dead_pid" > /dev/null 2>&1; do fresh_dead_pid=$((fresh_dead_pid + 1)); done
 
 old=()
-for name in "mole.registry.$dead_pid" "mole.registry.$$" mole.AbC123 mole.hard01 \
-    mole.probe.Ab12Cd mole.Ab12Cde mole-checksums.Ab12Cd notes.txt; do
+for name in "void.registry.$dead_pid" "void.registry.$$" void.AbC123 void.hard01 \
+    void.probe.Ab12Cd void.Ab12Cde void-checksums.Ab12Cd notes.txt; do
     touch "$darwin_root/$name"
     old+=("$darwin_root/$name")
 done
-ln "$darwin_root/mole.hard01" "$darwin_root/hard-link"
-mkdir -p "$darwin_root/mole.Empty1" "$darwin_root/mole.Full01" "$darwin_root/mole.OwnDir"
-touch "$darwin_root/mole.Owned1"
-old+=("$darwin_root/mole.Owned1" "$darwin_root/mole.OwnDir")
-printf '%s\n' "$darwin_root/mole.Owned1" "$darwin_root/mole.OwnDir" > "$darwin_root/mole.registry.$$"
-ln -s "$other_root/mole.Other1" "$darwin_root/mole.Link01"
-touch -h -t 202001010101 "$darwin_root/mole.Link01"
-touch "$darwin_root/mole.Full01/kept"
-touch "$darwin_root/mole.Fresh1" "$darwin_root/mole.registry.$fresh_dead_pid" "$other_root/mole.Other1"
-touch -t 202001010101 "${old[@]}" "$darwin_root/mole.Empty1" "$darwin_root/mole.Full01" "$other_root/mole.Other1"
+ln "$darwin_root/void.hard01" "$darwin_root/hard-link"
+mkdir -p "$darwin_root/void.Empty1" "$darwin_root/void.Full01" "$darwin_root/void.OwnDir"
+touch "$darwin_root/void.Owned1"
+old+=("$darwin_root/void.Owned1" "$darwin_root/void.OwnDir")
+printf '%s\n' "$darwin_root/void.Owned1" "$darwin_root/void.OwnDir" > "$darwin_root/void.registry.$$"
+ln -s "$other_root/void.Other1" "$darwin_root/void.Link01"
+touch -h -t 202001010101 "$darwin_root/void.Link01"
+touch "$darwin_root/void.Full01/kept"
+touch "$darwin_root/void.Fresh1" "$darwin_root/void.registry.$fresh_dead_pid" "$other_root/void.Other1"
+touch -t 202001010101 "${old[@]}" "$darwin_root/void.Empty1" "$darwin_root/void.Full01" "$other_root/void.Other1"
 
-prune_stale_mole_tmpdir_leftovers "$other_root"
-[[ -e "$other_root/mole.Other1" ]] || exit 1
+prune_stale_void_tmpdir_leftovers "$other_root"
+[[ -e "$other_root/void.Other1" ]] || exit 1
 
-prune_stale_mole_tmpdir_leftovers "$darwin_root"
-for gone in "mole.registry.$dead_pid" mole.AbC123 mole.Empty1; do
+prune_stale_void_tmpdir_leftovers "$darwin_root"
+for gone in "void.registry.$dead_pid" void.AbC123 void.Empty1; do
     [[ ! -e "$darwin_root/$gone" ]] || { echo "kept $gone"; exit 1; }
 done
-for kept in "mole.registry.$$" mole.hard01 mole.probe.Ab12Cd mole.Ab12Cde \
-    mole-checksums.Ab12Cd notes.txt mole.Full01/kept mole.Fresh1 "mole.registry.$fresh_dead_pid" \
-    mole.Owned1 mole.OwnDir mole.Link01; do
+for kept in "void.registry.$$" void.hard01 void.probe.Ab12Cd void.Ab12Cde \
+    void-checksums.Ab12Cd notes.txt void.Full01/kept void.Fresh1 "void.registry.$fresh_dead_pid" \
+    void.Owned1 void.OwnDir void.Link01; do
     [[ -e "$darwin_root/$kept" ]] || { echo "removed $kept"; exit 1; }
 done
 EOF
@@ -251,19 +251,19 @@ source "$PROJECT_ROOT/lib/core/base.sh"
 darwin_root="$HOME/darwin-T-setup"
 rm -rf "$darwin_root"
 mkdir -p "$darwin_root"
-_mole_darwin_user_temp_dir() { printf '%s/\n' "$darwin_root"; }
-touch "$darwin_root/mole.Stale1" "$darwin_root/mole.registry.99999999"
-touch -t 202001010101 "$darwin_root/mole.Stale1" "$darwin_root/mole.registry.99999999"
+_void_darwin_user_temp_dir() { printf '%s/\n' "$darwin_root"; }
+touch "$darwin_root/void.Stale1" "$darwin_root/void.registry.99999999"
+touch -t 202001010101 "$darwin_root/void.Stale1" "$darwin_root/void.registry.99999999"
 
 ps() { return 1; }
-prune_stale_mole_tmpdir_leftovers "$darwin_root"
+prune_stale_void_tmpdir_leftovers "$darwin_root"
 echo "survived ps failure"
-[[ -e "$darwin_root/mole.Stale1" && -e "$darwin_root/mole.registry.99999999" ]] || exit 1
+[[ -e "$darwin_root/void.Stale1" && -e "$darwin_root/void.registry.99999999" ]] || exit 1
 unset -f ps
 
-unset MOLE_RESOLVED_TMPDIR MOLE_TEMP_REGISTRY_FILE
-TMPDIR="$darwin_root" ensure_mole_temp_root
-[[ ! -e "$darwin_root/mole.Stale1" && ! -e "$darwin_root/mole.registry.99999999" ]] || exit 1
+unset VOID_RESOLVED_TMPDIR VOID_TEMP_REGISTRY_FILE
+TMPDIR="$darwin_root" ensure_void_temp_root
+[[ ! -e "$darwin_root/void.Stale1" && ! -e "$darwin_root/void.registry.99999999" ]] || exit 1
 EOF
 
     [ "$status" -eq 0 ]
@@ -278,30 +278,30 @@ source "$PROJECT_ROOT/lib/core/base.sh"
 darwin_root="$HOME/darwin-T-daily"
 rm -rf "$darwin_root"
 mkdir -p "$darwin_root"
-_mole_darwin_user_temp_dir() { printf '%s/\n' "$darwin_root"; }
+_void_darwin_user_temp_dir() { printf '%s/\n' "$darwin_root"; }
 
 # A failed process listing proves nothing, so it must not stamp the day.
 ps() { return 1; }
-prune_stale_mole_tmpdir_leftovers "$darwin_root"
+prune_stale_void_tmpdir_leftovers "$darwin_root"
 unset -f ps
-[[ ! -e "$darwin_root/mole.prune-stamp" ]] || { echo "stamped after ps failure"; exit 1; }
+[[ ! -e "$darwin_root/void.prune-stamp" ]] || { echo "stamped after ps failure"; exit 1; }
 
-touch "$darwin_root/mole.Stale1"
-touch -t 202001010101 "$darwin_root/mole.Stale1"
-prune_stale_mole_tmpdir_leftovers "$darwin_root"
-[[ ! -e "$darwin_root/mole.Stale1" ]] || { echo "first pass kept a stale entry"; exit 1; }
-[[ -f "$darwin_root/mole.prune-stamp" ]] || { echo "no stamp after a complete pass"; exit 1; }
+touch "$darwin_root/void.Stale1"
+touch -t 202001010101 "$darwin_root/void.Stale1"
+prune_stale_void_tmpdir_leftovers "$darwin_root"
+[[ ! -e "$darwin_root/void.Stale1" ]] || { echo "first pass kept a stale entry"; exit 1; }
+[[ -f "$darwin_root/void.prune-stamp" ]] || { echo "no stamp after a complete pass"; exit 1; }
 
 # Within the day the root is not listed again.
-touch "$darwin_root/mole.Stale2"
-touch -t 202001010101 "$darwin_root/mole.Stale2"
-prune_stale_mole_tmpdir_leftovers "$darwin_root"
-[[ -e "$darwin_root/mole.Stale2" ]] || { echo "listed again within a day"; exit 1; }
+touch "$darwin_root/void.Stale2"
+touch -t 202001010101 "$darwin_root/void.Stale2"
+prune_stale_void_tmpdir_leftovers "$darwin_root"
+[[ -e "$darwin_root/void.Stale2" ]] || { echo "listed again within a day"; exit 1; }
 
 # A day-old stamp lets the next run list it.
-touch -t 202001010101 "$darwin_root/mole.prune-stamp"
-prune_stale_mole_tmpdir_leftovers "$darwin_root"
-[[ ! -e "$darwin_root/mole.Stale2" ]] || { echo "old stamp still skipped the pass"; exit 1; }
+touch -t 202001010101 "$darwin_root/void.prune-stamp"
+prune_stale_void_tmpdir_leftovers "$darwin_root"
+[[ ! -e "$darwin_root/void.Stale2" ]] || { echo "old stamp still skipped the pass"; exit 1; }
 echo "daily ok"
 EOF
 
@@ -316,17 +316,17 @@ source "$PROJECT_ROOT/lib/core/base.sh"
 
 darwin_root="$HOME/clock-darwin-temp"
 mkdir -p "$darwin_root"
-_mole_darwin_user_temp_dir() { printf '%s/\n' "$darwin_root"; }
+_void_darwin_user_temp_dir() { printf '%s/\n' "$darwin_root"; }
 
-touch "$darwin_root/mole.prune-stamp"
-touch "$darwin_root/mole.Stale3"
-touch -t 202001010101 "$darwin_root/mole.Stale3"
-prune_stale_mole_tmpdir_leftovers "$darwin_root"
-[[ -e "$darwin_root/mole.Stale3" ]] || { echo "recent stamp listed again"; exit 1; }
+touch "$darwin_root/void.prune-stamp"
+touch "$darwin_root/void.Stale3"
+touch -t 202001010101 "$darwin_root/void.Stale3"
+prune_stale_void_tmpdir_leftovers "$darwin_root"
+[[ -e "$darwin_root/void.Stale3" ]] || { echo "recent stamp listed again"; exit 1; }
 
-touch -t "$(date -v+2d +%Y%m%d%H%M)" "$darwin_root/mole.prune-stamp"
-prune_stale_mole_tmpdir_leftovers "$darwin_root"
-[[ ! -e "$darwin_root/mole.Stale3" ]] || { echo "future stamp skipped the pass"; exit 1; }
+touch -t "$(date -v+2d +%Y%m%d%H%M)" "$darwin_root/void.prune-stamp"
+prune_stale_void_tmpdir_leftovers "$darwin_root"
+[[ ! -e "$darwin_root/void.Stale3" ]] || { echo "future stamp skipped the pass"; exit 1; }
 echo "prune-clock ok"
 EOF
 
@@ -342,18 +342,18 @@ source "$PROJECT_ROOT/lib/core/base.sh"
 darwin_root="$HOME/darwin-T-backlog"
 rm -rf "$darwin_root"
 mkdir -p "$darwin_root"
-_mole_darwin_user_temp_dir() { printf '%s/\n' "$darwin_root"; }
+_void_darwin_user_temp_dir() { printf '%s/\n' "$darwin_root"; }
 
 # 80,000 names exceed ARG_MAX when passed as operands (the limit falls
 # between 50k and 70k on macOS), which once left the backlog untouched
 # while the pass still stamped the day.
-(cd "$darwin_root" && /usr/bin/seq -f 'mole.%06g' 100000 179999 |
+(cd "$darwin_root" && /usr/bin/seq -f 'void.%06g' 100000 179999 |
     /usr/bin/xargs /usr/bin/touch -t 202001010101)
 [[ "$(/bin/ls "$darwin_root" | /usr/bin/wc -l | tr -d ' ')" -eq 80000 ]] || { echo "fixture short"; exit 1; }
-prune_stale_mole_tmpdir_leftovers "$darwin_root"
-left=$(/usr/bin/find "$darwin_root" -mindepth 1 -maxdepth 1 -name 'mole.[0-9]*' | /usr/bin/wc -l | tr -d ' ')
+prune_stale_void_tmpdir_leftovers "$darwin_root"
+left=$(/usr/bin/find "$darwin_root" -mindepth 1 -maxdepth 1 -name 'void.[0-9]*' | /usr/bin/wc -l | tr -d ' ')
 [[ "$left" -eq 0 ]] || { echo "left=$left"; exit 1; }
-[[ -f "$darwin_root/mole.prune-stamp" ]] || { echo "no stamp"; exit 1; }
+[[ -f "$darwin_root/void.prune-stamp" ]] || { echo "no stamp"; exit 1; }
 echo "backlog ok"
 EOF
 
@@ -369,20 +369,20 @@ source "$PROJECT_ROOT/lib/core/base.sh"
 darwin_root="$HOME/darwin-T-listfail"
 rm -rf "$darwin_root"
 mkdir -p "$darwin_root"
-_mole_darwin_user_temp_dir() { printf '%s/\n' "$darwin_root"; }
-touch "$darwin_root/mole.Stale1"
-touch -t 202001010101 "$darwin_root/mole.Stale1"
+_void_darwin_user_temp_dir() { printf '%s/\n' "$darwin_root"; }
+touch "$darwin_root/void.Stale1"
+touch -t 202001010101 "$darwin_root/void.Stale1"
 
 # The root listing fails partway: what it printed proves nothing.
 failing_find() {
-    printf 'O./mole.Stale1\n'
+    printf 'O./void.Stale1\n'
     return 1
 }
 FIND_BSD=failing_find
-prune_stale_mole_tmpdir_leftovers "$darwin_root"
+prune_stale_void_tmpdir_leftovers "$darwin_root"
 FIND_BSD=/usr/bin/find
-[[ -e "$darwin_root/mole.Stale1" ]] || { echo "removed after a failed listing"; exit 1; }
-[[ ! -e "$darwin_root/mole.prune-stamp" ]] || { echo "stamped after a failed listing"; exit 1; }
+[[ -e "$darwin_root/void.Stale1" ]] || { echo "removed after a failed listing"; exit 1; }
+[[ ! -e "$darwin_root/void.prune-stamp" ]] || { echo "stamped after a failed listing"; exit 1; }
 echo "listing ok"
 EOF
 
@@ -390,11 +390,11 @@ EOF
     [[ "$output" == *"listing ok"* ]]
 }
 
-@test "prepare_mole_tmpdir falls back to /tmp when TMPDIR and invoking home are unavailable" {
+@test "prepare_void_tmpdir falls back to /tmp when TMPDIR and invoking home are unavailable" {
     result=$(env HOME="$HOME" TMPDIR="/var/empty" /bin/bash -c "
         source '$PROJECT_ROOT/lib/core/base.sh'
         get_invoking_home() { echo '/var/empty'; }
-        prepare_mole_tmpdir
+        prepare_void_tmpdir
     ")
 
     [ "$result" = "/tmp" ]
@@ -406,7 +406,7 @@ EOF
     chmod 500 "$blocked_tmp"
 
     result=$(env HOME="$HOME" TMPDIR="$blocked_tmp" /bin/bash -c "source '$PROJECT_ROOT/lib/core/common.sh'; printf '%s\n' \"\$TMPDIR\"")
-    [ "$result" = "$HOME/.cache/mole/tmp" ]
+    [ "$result" = "$HOME/.cache/void/tmp" ]
 }
 
 @test "get_user_home returns home for valid user" {
@@ -428,7 +428,7 @@ EOF
 }
 
 @test "ensure_user_dir creates nested directory" {
-    test_dir="$HOME/.config/mole/deep/nested/path"
+    test_dir="$HOME/.config/void/deep/nested/path"
     /bin/bash -c "source '$PROJECT_ROOT/lib/core/base.sh'; ensure_user_dir '$test_dir'"
     [ -d "$test_dir" ]
 }
@@ -461,7 +461,7 @@ EOF
 
 
 @test "ensure_user_file creates file and parent directories" {
-    test_file="$HOME/.config/mole/test.log"
+    test_file="$HOME/.config/void/test.log"
     /bin/bash -c "source '$PROJECT_ROOT/lib/core/base.sh'; ensure_user_file '$test_file'"
     [ -f "$test_file" ]
     [ -d "$(dirname "$test_file")" ]
@@ -514,7 +514,7 @@ EOF
 }
 
 @test "ensure_user_dir and ensure_user_file work together" {
-    cache_dir="$HOME/.cache/mole"
+    cache_dir="$HOME/.cache/void"
     cache_file="$cache_dir/integration_test.log"
 
     /bin/bash -c "source '$PROJECT_ROOT/lib/core/base.sh'; ensure_user_dir '$cache_dir'"
@@ -526,14 +526,14 @@ EOF
 
 @test "multiple ensure_user_file calls in same directory" {
     /bin/bash -c "source '$PROJECT_ROOT/lib/core/base.sh'
-        ensure_user_file '$HOME/.config/mole/file1.txt'
-        ensure_user_file '$HOME/.config/mole/file2.txt'
-        ensure_user_file '$HOME/.config/mole/file3.txt'
+        ensure_user_file '$HOME/.config/void/file1.txt'
+        ensure_user_file '$HOME/.config/void/file2.txt'
+        ensure_user_file '$HOME/.config/void/file3.txt'
     "
 
-    [ -f "$HOME/.config/mole/file1.txt" ]
-    [ -f "$HOME/.config/mole/file2.txt" ]
-    [ -f "$HOME/.config/mole/file3.txt" ]
+    [ -f "$HOME/.config/void/file1.txt" ]
+    [ -f "$HOME/.config/void/file2.txt" ]
+    [ -f "$HOME/.config/void/file3.txt" ]
 }
 
 @test "ensure functions handle concurrent calls safely" {
@@ -569,18 +569,18 @@ EOF
 
 @test "Bats helper isolates inherited temp roots and registries" {
     run env PROJECT_ROOT="$PROJECT_ROOT" BATS_FILE_TMPDIR="$BATS_TEST_TMPDIR/isolated-file" \
-        TMPDIR="$BATS_TEST_TMPDIR/ambient" MOLE_RESOLVED_TMPDIR="$BATS_TEST_TMPDIR/ambient" \
-        MOLE_TEMP_REGISTRY_FILE="$BATS_TEST_TMPDIR/ambient/mole.registry.parent" /bin/bash <<'EOF'
+        TMPDIR="$BATS_TEST_TMPDIR/ambient" VOID_RESOLVED_TMPDIR="$BATS_TEST_TMPDIR/ambient" \
+        VOID_TEMP_REGISTRY_FILE="$BATS_TEST_TMPDIR/ambient/void.registry.parent" /bin/bash <<'EOF'
 set -euo pipefail
 mkdir -p "$TMPDIR" "$BATS_FILE_TMPDIR"
 ambient="$TMPDIR"
-printf sentinel > "$MOLE_TEMP_REGISTRY_FILE"
+printf sentinel > "$VOID_TEMP_REGISTRY_FILE"
 source "$PROJECT_ROOT/tests/helpers/common.bash"
 source "$PROJECT_ROOT/lib/core/base.sh"
 temp_file=$(create_temp_file)
 [[ "$temp_file" == "$BATS_FILE_TMPDIR/"* ]] || exit 1
-[[ "${MOLE_TEMP_REGISTRY_FILE:-}" != "$ambient/"* ]] || exit 1
-[[ "$(cat "$ambient/mole.registry.parent")" == sentinel ]] || exit 1
+[[ "${VOID_TEMP_REGISTRY_FILE:-}" != "$ambient/"* ]] || exit 1
+[[ "$(cat "$ambient/void.registry.parent")" == sentinel ]] || exit 1
 [[ -f "$temp_file" ]] || exit 1
 printf 'PASS\n'
 EOF
@@ -594,22 +594,22 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/base.sh"
 darwin_root="$HOME/unreadable-registry"
 mkdir -p "$darwin_root"
-_mole_darwin_user_temp_dir() { printf '%s\n' "$darwin_root"; }
+_void_darwin_user_temp_dir() { printf '%s\n' "$darwin_root"; }
 for mode in 000 600; do
-    printf fixture > "$darwin_root/mole.Owned1"
-    printf fixture > "$darwin_root/mole.Stale1"
-    printf '%s\n' "$darwin_root/mole.Owned1" > "$darwin_root/mole.registry.$$"
-    touch -t 202001010101 "$darwin_root/mole.Owned1" "$darwin_root/mole.Stale1"
+    printf fixture > "$darwin_root/void.Owned1"
+    printf fixture > "$darwin_root/void.Stale1"
+    printf '%s\n' "$darwin_root/void.Owned1" > "$darwin_root/void.registry.$$"
+    touch -t 202001010101 "$darwin_root/void.Owned1" "$darwin_root/void.Stale1"
     # A second live registry is readable, so the failed read can be partial.
-    printf '%s\n' "$darwin_root/mole.Other1" > "$darwin_root/mole.registry.$PPID"
-    chmod "$mode" "$darwin_root/mole.registry.$$"
-    prune_stale_mole_tmpdir_leftovers "$darwin_root"
-    chmod 600 "$darwin_root/mole.registry.$$"
-    [[ -f "$darwin_root/mole.Owned1" ]] || { echo OWNED_REMOVED; exit 1; }
+    printf '%s\n' "$darwin_root/void.Other1" > "$darwin_root/void.registry.$PPID"
+    chmod "$mode" "$darwin_root/void.registry.$$"
+    prune_stale_void_tmpdir_leftovers "$darwin_root"
+    chmod 600 "$darwin_root/void.registry.$$"
+    [[ -f "$darwin_root/void.Owned1" ]] || { echo OWNED_REMOVED; exit 1; }
     if [[ "$mode" == 000 ]]; then
-        [[ -f "$darwin_root/mole.Stale1" ]] || { echo INCOMPLETE_SCAN_REMOVED; exit 2; }
+        [[ -f "$darwin_root/void.Stale1" ]] || { echo INCOMPLETE_SCAN_REMOVED; exit 2; }
     else
-        [[ ! -e "$darwin_root/mole.Stale1" ]] || { echo CONTROL_NOT_REMOVED; exit 3; }
+        [[ ! -e "$darwin_root/void.Stale1" ]] || { echo CONTROL_NOT_REMOVED; exit 3; }
     fi
 done
 EOF

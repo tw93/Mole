@@ -3,7 +3,7 @@
 load helpers/common
 
 setup_file() {
-	mole_test_setup_project_root
+	void_test_setup_project_root
 
 	TEST_HOME="$(mktemp -d "${BATS_TEST_DIRNAME}/tmp-optimize-removals.XXXXXX")"
 	export TEST_HOME
@@ -83,7 +83,7 @@ source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 sfl_dir="$HOME/Library/Application Support/com.apple.sharedfilelist"
 mkdir -p "$sfl_dir"
 touch "$sfl_dir/com.test.invalid.sfl3"
-_mole_plutil_lint() { return 1; }
+_void_plutil_lint() { return 1; }
 safe_remove() { return 1; }
 
 execute_optimization shared_file_list_repair
@@ -103,7 +103,7 @@ source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 sfl_dir="$HOME/Library/Application Support/com.apple.sharedfilelist"
 mkdir -p "$sfl_dir"
 touch "$sfl_dir/com.test.invalid.sfl4"
-_mole_plutil_lint() { return 1; }
+_void_plutil_lint() { return 1; }
 safe_remove() {
 	printf '%s\n' "$1" >> "$HOME/removed.trace"
 	return 0
@@ -148,7 +148,7 @@ EOF
 @test "shared file list repair skips whitelisted files in both real and dry-run modes" {
 	local dry
 	for dry in 0 1; do
-		run env HOME="$TEST_HOME/shared-list-whitelist-$dry" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN="$dry" /bin/bash --noprofile --norc <<'EOF'
+		run env HOME="$TEST_HOME/shared-list-whitelist-$dry" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN="$dry" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -157,7 +157,7 @@ sfl_dir="$HOME/Library/Application Support/com.apple.sharedfilelist"
 mkdir -p "$sfl_dir"
 printf 'corrupt' > "$sfl_dir/com.test.kept.sfl3"
 is_path_whitelisted() { [[ "$1" == "$sfl_dir/com.test.kept.sfl3" ]]; }
-_mole_plutil_lint() { return 1; }
+_void_plutil_lint() { return 1; }
 safe_remove() {
 	printf 'UNEXPECTED_REMOVE:%s\n' "$1" >&2
 	return 1

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mole - Clean command.
+# Void - Clean command.
 # Runs cleanup modules with optional sudo.
 # Supports dry-run and whitelist.
 
@@ -8,18 +8,18 @@ set -euo pipefail
 # User state and installed tools must never run with inherited root privileges.
 # Individual maintenance operations request administrator access themselves.
 if [[ "$EUID" -eq 0 ]]; then
-    printf '%s\n' 'Run Mole without sudo; it requests administrator access when needed.' >&2
+    printf '%s\n' 'Run Void without sudo; it requests administrator access when needed.' >&2
     exit 1
 fi
 
 export LC_ALL=C
 export LANG=C
 
-_mole_src="${BASH_SOURCE[0]}"
-_mole_dir="${_mole_src%/*}"
-[[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
-SCRIPT_DIR="$(cd "$_mole_dir" && pwd)"
-unset _mole_src _mole_dir
+_void_src="${BASH_SOURCE[0]}"
+_void_dir="${_void_src%/*}"
+[[ "$_void_dir" == "$_void_src" ]] && _void_dir="."
+SCRIPT_DIR="$(cd "$_void_dir" && pwd)"
+unset _void_src _void_dir
 source "$SCRIPT_DIR/../lib/core/common.sh"
 
 source "$SCRIPT_DIR/../lib/core/sudo.sh"
@@ -34,7 +34,7 @@ source "$SCRIPT_DIR/../lib/clean/user.sh"
 
 SYSTEM_CLEAN=false
 DRY_RUN=false
-if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
     DRY_RUN=true
 fi
 PROTECT_FINDER_METADATA=false
@@ -46,12 +46,12 @@ IS_M_SERIES=$([[ "$(uname -m)" == "arm64" ]] && echo "true" || echo "false")
 # command runs as root. Root dry-runs stage preview content in a root-owned
 # file and publish it through an invoking-user process so user-controlled
 # symlinks are never opened for writing with root privileges. See #1210.
-MOLE_USER_HOME="$(get_invoking_home)"
-[[ -n "$MOLE_USER_HOME" ]] || MOLE_USER_HOME="$HOME"
+VOID_USER_HOME="$(get_invoking_home)"
+[[ -n "$VOID_USER_HOME" ]] || VOID_USER_HOME="$HOME"
 
-load_mole_whitelist "$MOLE_USER_HOME" || exit 1
+load_void_whitelist "$VOID_USER_HOME" || exit 1
 
-CLEAN_PREVIEW_FINAL_FILE="$MOLE_USER_HOME/.config/mole/clean-list.txt"
+CLEAN_PREVIEW_FINAL_FILE="$VOID_USER_HOME/.config/void/clean-list.txt"
 CLEAN_PREVIEW_STAGING_FILE=""
 CLEAN_PREVIEW_LEDGER_FILE=""
 EXPORT_LIST_FILE="$CLEAN_PREVIEW_FINAL_FILE"
@@ -87,12 +87,12 @@ prepare_clean_preview_file() {
     CLEAN_PREVIEW_LEDGER_FILE=""
 
     if is_root_user && [[ -n "${SUDO_USER:-}" && "${SUDO_USER:-}" != "root" ]]; then
-        ensure_mole_temp_root || return 1
-        local root_temp_dir="$MOLE_RESOLVED_TMPDIR"
+        ensure_void_temp_root || return 1
+        local root_temp_dir="$VOID_RESOLVED_TMPDIR"
 
-        CLEAN_PREVIEW_STAGING_FILE=$(umask 077 && mktemp "$root_temp_dir/mole.clean-preview.XXXXXX") || return 1
+        CLEAN_PREVIEW_STAGING_FILE=$(umask 077 && mktemp "$root_temp_dir/void.clean-preview.XXXXXX") || return 1
         [[ -f "$CLEAN_PREVIEW_STAGING_FILE" && ! -L "$CLEAN_PREVIEW_STAGING_FILE" && -O "$CLEAN_PREVIEW_STAGING_FILE" ]] || return 1
-        MOLE_TEMP_FILES+=("$CLEAN_PREVIEW_STAGING_FILE")
+        VOID_TEMP_FILES+=("$CLEAN_PREVIEW_STAGING_FILE")
         EXPORT_LIST_FILE="$CLEAN_PREVIEW_STAGING_FILE"
     else
         ensure_user_file "$EXPORT_LIST_FILE" 2> /dev/null
@@ -186,14 +186,14 @@ format_deferred_cleanup_families() {
     printf '%s\n' "$output"
 }
 
-# The critical-disk thresholds of `mo status` (diskIsCritical in
-# cmd/status/metrics_health.go), which Mole Mac and Mole for Windows share: at
+# The critical-disk thresholds of `vo status` (diskIsCritical in
+# cmd/status/metrics_health.go), which Void Mac and Void for Windows share: at
 # least 90% used with under 30 GB (decimal) free. Clean applies them to the df
-# reading its Free space line prints. `mo status` reads the startup disk through
+# reading its Free space line prints. `vo status` reads the startup disk through
 # Finder, which counts purgeable space as free, so near the line the two can
 # disagree; the hint follows the number printed right above it.
-readonly MOLE_DISK_CRITICAL_PERCENT=90
-readonly MOLE_DISK_CRITICAL_FREE_KB=29296875
+readonly VOID_DISK_CRITICAL_PERCENT=90
+readonly VOID_DISK_CRITICAL_FREE_KB=29296875
 
 # Print "<total_kb> <free_kb>" for the system volume from one df row, the
 # columns get_free_space_kb reads its free space from.
@@ -208,18 +208,18 @@ _clean_system_disk_kb() {
 # When a finished cleanup leaves the system volume critical, say where the rest
 # of the space is looked up. Clean removes caches and leftovers only; movies,
 # repositories and downloads stay, so a nearly full disk after a run reads as
-# Mole missing things. Clean cannot list the biggest folders itself: sizing
+# Void missing things. Clean cannot list the biggest folders itself: sizing
 # HOME took 65s on a 230GB Mac, and walking Desktop, Documents or Downloads
-# raises the privacy prompts clean avoids. `mo analyze` is the disk explorer.
+# raises the privacy prompts clean avoids. `vo analyze` is the disk explorer.
 # $1 and $2 are the total and free 1K blocks the Free space line printed.
 show_critical_disk_analyze_hint() {
     local total_kb="$1" free_kb="$2"
     [[ "$total_kb" =~ ^[0-9]+$ && "$free_kb" =~ ^[0-9]+$ ]] || return 0
     [[ $total_kb -gt 0 && $free_kb -le $total_kb ]] || return 0
-    [[ $free_kb -lt $MOLE_DISK_CRITICAL_FREE_KB ]] || return 0
+    [[ $free_kb -lt $VOID_DISK_CRITICAL_FREE_KB ]] || return 0
     local used_percent=$(((total_kb - free_kb) * 100 / total_kb))
-    [[ $used_percent -ge $MOLE_DISK_CRITICAL_PERCENT ]] || return 0
-    printf '\n%s\n' "${YELLOW}${ICON_REVIEW}${NC} Disk still ${used_percent}% full, run ${GRAY}mo analyze${NC} to see the biggest folders"
+    [[ $used_percent -ge $VOID_DISK_CRITICAL_PERCENT ]] || return 0
+    printf '\n%s\n' "${YELLOW}${ICON_REVIEW}${NC} Disk still ${used_percent}% full, run ${GRAY}vo analyze${NC} to see the biggest folders"
 }
 
 # shellcheck disable=SC2329
@@ -232,9 +232,9 @@ register_dry_run_cleanup_target() {
 
     local path="$1"
     local identity
-    mole_path_identity "$path" identity
+    void_path_identity "$path" identity
 
-    if [[ ${#DRY_RUN_SEEN_IDENTITIES[@]} -gt 0 ]] && mole_identity_in_list "$identity" "${DRY_RUN_SEEN_IDENTITIES[@]}"; then
+    if [[ ${#DRY_RUN_SEEN_IDENTITIES[@]} -gt 0 ]] && void_identity_in_list "$identity" "${DRY_RUN_SEEN_IDENTITIES[@]}"; then
         return 1
     fi
 
@@ -252,7 +252,7 @@ append_dry_run_cleanup_target() {
     local item_count="${3:-1}"
     local size_known="${4:-true}"
     local identity
-    mole_path_identity "$path" identity
+    void_path_identity "$path" identity
 
     [[ "$size_kb" =~ ^[0-9]+$ ]] || {
         size_kb=0
@@ -284,11 +284,11 @@ append_dry_run_cleanup_target() {
 # prepared ledger retain the legacy in-memory duplicate check.
 record_dry_run_cleanup_target() {
     local path="$1"
-    local pending_clean_cancel="${MOLE_CLEAN_CANCEL_STATUS:-0}"
-    if [[ "${MOLE_CURRENT_COMMAND:-}" == "clean" ]] && mole_rc_timeout_or_signal "$pending_clean_cancel"; then
+    local pending_clean_cancel="${VOID_CLEAN_CANCEL_STATUS:-0}"
+    if [[ "${VOID_CURRENT_COMMAND:-}" == "clean" ]] && void_rc_timeout_or_signal "$pending_clean_cancel"; then
         return "$pending_clean_cancel"
     fi
-    if [[ "${_MOLE_DRY_RUN_TARGET_PREVALIDATED:-false}" != "true" ]]; then
+    if [[ "${_VOID_DRY_RUN_TARGET_PREVALIDATED:-false}" != "true" ]]; then
         if declare -F should_protect_path > /dev/null 2>&1 && should_protect_path "$path" 2> /dev/null; then
             return 1
         fi
@@ -299,39 +299,39 @@ record_dry_run_cleanup_target() {
             return 1
         fi
         # Keep preview eligibility identical to real cleanup (#1390 / PR #1391).
-        if declare -F _mole_should_refuse_live_user_cache_path > /dev/null 2>&1; then
+        if declare -F _void_should_refuse_live_user_cache_path > /dev/null 2>&1; then
             local live_cache_state=0
-            _mole_should_refuse_live_user_cache_path "$path" || live_cache_state=$?
+            _void_should_refuse_live_user_cache_path "$path" || live_cache_state=$?
             if [[ $live_cache_state -eq 0 || $live_cache_state -eq 2 ]]; then
                 return 1
             fi
-            if mole_rc_timeout_or_signal "$live_cache_state"; then
-                _mole_record_clean_cancellation "$live_cache_state"
+            if void_rc_timeout_or_signal "$live_cache_state"; then
+                _void_record_clean_cancellation "$live_cache_state"
                 return "$live_cache_state"
             fi
         fi
-        if declare -F _mole_is_sqlite_database_path > /dev/null 2>&1 &&
-            _mole_is_sqlite_database_path "$path" &&
-            declare -F _mole_sqlite_database_in_use > /dev/null 2>&1; then
+        if declare -F _void_is_sqlite_database_path > /dev/null 2>&1 &&
+            _void_is_sqlite_database_path "$path" &&
+            declare -F _void_sqlite_database_in_use > /dev/null 2>&1; then
             local sqlite_state=0
-            _mole_sqlite_database_in_use "$path" || sqlite_state=$?
+            _void_sqlite_database_in_use "$path" || sqlite_state=$?
             if [[ $sqlite_state -eq 0 || $sqlite_state -eq 2 ]]; then
                 return 1
             fi
-            if mole_rc_timeout_or_signal "$sqlite_state"; then
-                _mole_record_clean_cancellation "$sqlite_state"
+            if void_rc_timeout_or_signal "$sqlite_state"; then
+                _void_record_clean_cancellation "$sqlite_state"
                 return "$sqlite_state"
             fi
         fi
-        if declare -F _mole_incomplete_download_open_state > /dev/null 2>&1 &&
-            { _mole_is_incomplete_download_path "$path" || _mole_is_electron_updater_cache_dir "$path"; }; then
+        if declare -F _void_incomplete_download_open_state > /dev/null 2>&1 &&
+            { _void_is_incomplete_download_path "$path" || _void_is_electron_updater_cache_dir "$path"; }; then
             local download_open_state=0
-            _mole_incomplete_download_open_state "$path" || download_open_state=$?
+            _void_incomplete_download_open_state "$path" || download_open_state=$?
             if [[ $download_open_state -eq 0 || $download_open_state -eq 2 ]]; then
                 return 1
             fi
-            if mole_rc_timeout_or_signal "$download_open_state"; then
-                _mole_record_clean_cancellation "$download_open_state"
+            if void_rc_timeout_or_signal "$download_open_state"; then
+                _void_record_clean_cancellation "$download_open_state"
                 return "$download_open_state"
             fi
         fi
@@ -365,7 +365,7 @@ emit_deduplicated_dry_run_ledger() {
     # The system perl first, as lib/core/timeout.sh resolves it: a PATH perl
     # can be a plenv, asdf or perlbrew shim that exits 127 with no version
     # selected, and the preview then counted nothing and said "already clean".
-    local perl_bin="${MO_TIMEOUT_PERL_BIN:-}"
+    local perl_bin="${VO_TIMEOUT_PERL_BIN:-}"
     if [[ -z "$perl_bin" || ! -x "$perl_bin" ]]; then
         perl_bin=$(command -v perl 2> /dev/null || true)
     fi
@@ -442,7 +442,7 @@ emit_deduplicated_dry_run_ledger() {
             if [[ "$seen_joined" == *"$measured_separator$identity$measured_separator"* ]]; then
                 continue
             fi
-        elif [[ ${#seen_identities[@]} -gt 0 ]] && mole_identity_in_list "$identity" "${seen_identities[@]}"; then
+        elif [[ ${#seen_identities[@]} -gt 0 ]] && void_identity_in_list "$identity" "${seen_identities[@]}"; then
             continue
         fi
         seen_identities+=("$identity")
@@ -486,7 +486,7 @@ emit_deduplicated_dry_run_ledger() {
                         covered_by="$ancestor"
                         break
                     fi
-                elif mole_identity_in_list "$ancestor" "${measured_paths[@]}"; then
+                elif void_identity_in_list "$ancestor" "${measured_paths[@]}"; then
                     covered_by="$ancestor"
                     break
                 fi
@@ -502,11 +502,11 @@ emit_deduplicated_dry_run_ledger() {
 
 write_clean_preview_header() {
     cat > "$EXPORT_LIST_FILE" << EOF
-# Mole Cleanup Preview - $(date '+%Y-%m-%d %H:%M:%S')
+# Void Cleanup Preview - $(date '+%Y-%m-%d %H:%M:%S')
 #
 # How to protect files:
-# 1. Run mo clean --whitelist and press Enter to save your selections
-# 2. Append paths below to ~/.config/mole/whitelist, one per line
+# 1. Run vo clean --whitelist and press Enter to save your selections
+# 2. Append paths below to ~/.config/void/whitelist, one per line
 # A saved file replaces optional defaults; built-in safety protections still apply.
 #
 # Example:
@@ -539,7 +539,7 @@ render_clean_preview_from_ledger() {
                 echo "" >> "$EXPORT_LIST_FILE"
                 echo "=== $section ===" >> "$EXPORT_LIST_FILE"
                 current_rendered_section="$section"
-                if [[ ${#seen_sections[@]} -eq 0 ]] || ! mole_identity_in_list "$section" "${seen_sections[@]}"; then
+                if [[ ${#seen_sections[@]} -eq 0 ]] || ! void_identity_in_list "$section" "${seen_sections[@]}"; then
                     seen_sections+=("$section")
                     rendered_categories=$((rendered_categories + 1))
                 fi
@@ -580,19 +580,19 @@ render_clean_preview_from_ledger() {
 
 read_clean_sudo_choice() {
     local had_force_char=false
-    local previous_force_char="${MOLE_READ_KEY_FORCE_CHAR:-}"
-    if [[ ${MOLE_READ_KEY_FORCE_CHAR+x} ]]; then
+    local previous_force_char="${VOID_READ_KEY_FORCE_CHAR:-}"
+    if [[ ${VOID_READ_KEY_FORCE_CHAR+x} ]]; then
         had_force_char=true
     fi
 
-    export MOLE_READ_KEY_FORCE_CHAR=1
+    export VOID_READ_KEY_FORCE_CHAR=1
     local choice
     choice=$(read_key)
 
     if [[ "$had_force_char" == "true" ]]; then
-        export MOLE_READ_KEY_FORCE_CHAR="$previous_force_char"
+        export VOID_READ_KEY_FORCE_CHAR="$previous_force_char"
     else
-        unset MOLE_READ_KEY_FORCE_CHAR
+        unset VOID_READ_KEY_FORCE_CHAR
     fi
 
     printf '%s\n' "$choice"
@@ -617,7 +617,7 @@ read_clean_sudo_password_remainder() {
 
 prompt_for_system_clean() {
     local prompt_attempt=0
-    mole_report_program_status blocked permission
+    void_report_program_status blocked permission
     while true; do
         echo -ne "${PURPLE}${ICON_ARROW}${NC} System caches need sudo. ${GREEN}Enter${NC} continue, ${GRAY}Space${NC} skip: "
 
@@ -639,7 +639,7 @@ prompt_for_system_clean() {
             break
         elif [[ "$choice" == "ENTER" ]]; then
             printf "\r\033[K" # Clear the prompt line
-            mole_report_program_status blocked auth
+            void_report_program_status blocked auth
             if ensure_sudo_session "System cleanup requires admin access"; then
                 SYSTEM_CLEAN=true
                 echo -e "${GREEN}${ICON_SUCCESS}${NC} Admin access granted"
@@ -653,7 +653,7 @@ prompt_for_system_clean() {
         elif [[ "$choice" == CHAR:* ]]; then
             local typed_password="${choice#CHAR:}"
             local password_remainder=""
-            mole_report_program_status blocked auth
+            void_report_program_status blocked auth
             read_clean_sudo_password_remainder password_remainder
             typed_password="${typed_password}${password_remainder}"
 
@@ -692,7 +692,7 @@ prompt_for_system_clean() {
             echo -e "${YELLOW}${ICON_WARNING}${NC} Press Enter to continue, or Space to skip"
         fi
     done
-    mole_report_program_status working
+    void_report_program_status working
 }
 
 CLEANUP_DONE=false
@@ -721,16 +721,16 @@ cleanup() {
 
     # Close any open clean session started before an early exit, prompt cancel,
     # or signal trap. Normal runs already called log_operation_session_end and
-    # cleared _MOLE_OPLOG_RUN_COMMAND.
-    if [[ "${_MOLE_OPLOG_RUN_COMMAND:-}" == "clean" ]]; then
+    # cleared _VOID_OPLOG_RUN_COMMAND.
+    if [[ "${_VOID_OPLOG_RUN_COMMAND:-}" == "clean" ]]; then
         log_operation_session_end "clean" "${files_cleaned:-0}" "${total_size_cleaned:-0}"
     fi
 
     [[ -n "$CLEAN_STATUS_ON_SUCCESS" ]] || return 0
     case "$exit_code" in
-        0) mole_report_program_status "$CLEAN_STATUS_ON_SUCCESS" ;;
-        130 | 143) mole_report_program_status idle ;; # SIGINT or SIGTERM, including from a cleanup step.
-        *) mole_report_program_status error ;;
+        0) void_report_program_status "$CLEAN_STATUS_ON_SUCCESS" ;;
+        130 | 143) void_report_program_status idle ;; # SIGINT or SIGTERM, including from a cleanup step.
+        *) void_report_program_status error ;;
     esac
 }
 
@@ -788,9 +788,9 @@ end_section() {
         # On an interactive ANSI terminal, leave the header on screen and let
         # the next start_section recycle its line, so idle sections disappear
         # without the erase-and-jump. Piped output keeps the explicit fallback
-        # so logs stay self-describing. MO_DEBUG interleaves stderr lines that
+        # so logs stay self-describing. VO_DEBUG interleaves stderr lines that
         # line recycling would corrupt, so keep the fallback there too.
-        if [[ -t 1 && "${MO_DEBUG:-}" != "1" ]] && is_ansi_supported 2> /dev/null; then
+        if [[ -t 1 && "${VO_DEBUG:-}" != "1" ]] && is_ansi_supported 2> /dev/null; then
             IDLE_SECTION_PENDING=1
         else
             echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Nothing to clean"
@@ -830,7 +830,7 @@ normalize_paths_for_cleanup() {
         normalized_paths+=("$normalized")
     done
     local filtered=""
-    filtered=$(mole_filter_nested_paths "${normalized_paths[@]+"${normalized_paths[@]}"}") || return $?
+    filtered=$(void_filter_nested_paths "${normalized_paths[@]+"${normalized_paths[@]}"}") || return $?
     while IFS= read -r path; do
         [[ -z "$path" ]] || printf '%s\0' "$path"
     done <<< "$filtered"
@@ -845,7 +845,7 @@ normalize_paths_for_cleanup() {
 # This is measurement only; the normal deletion guards still own eligibility.
 _cleanup_path_sizes_kb() {
     # shellcheck disable=SC2016 # The single-quoted program contains Perl variables.
-    run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" /usr/bin/perl -e '
+    run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" /usr/bin/perl -e '
         use strict;
         use warnings;
         use File::Find;
@@ -938,14 +938,14 @@ classify_cleanup_risk() {
     echo "MEDIUM|User data files"
 }
 
-# Spinner label for one safe_clean item, written to _MOLE_SAFE_CLEAN_LABEL
+# Spinner label for one safe_clean item, written to _VOID_SAFE_CLEAN_LABEL
 # rather than printed, so a short name forks nothing. The name comes from disk
 # and the spinner strips only CR and LF, so a name holding other control bytes
-# goes through mole_terminal_safe_text first. No trailing "...": the spinner
+# goes through void_terminal_safe_text first. No trailing "...": the spinner
 # already shows work in progress, and an ellipsis after a name reads as a cut
 # name. A name too long for the line loses its middle, never the section and
 # position, which the spinner's own end cut would keep instead of the name's
-# distinguishing tail. _MOLE_SAFE_CLEAN_COLS is read once per safe_clean call.
+# distinguishing tail. _VOID_SAFE_CLEAN_COLS is read once per safe_clean call.
 _safe_clean_spinner_label() {
     local description="$1"
     local index="$2"
@@ -953,16 +953,16 @@ _safe_clean_spinner_label() {
     local path="$4"
     local item_name="${path%/}"
     item_name="${item_name##*/}"
-    printf -v _MOLE_SAFE_CLEAN_LABEL 'Cleaning %s %d/%d' "$description" "$index" "$total"
+    printf -v _VOID_SAFE_CLEAN_LABEL 'Cleaning %s %d/%d' "$description" "$index" "$total"
     [[ -n "$item_name" ]] || return 0
     if [[ "$item_name" == *[[:cntrl:]]* ]]; then
-        item_name=$(mole_terminal_safe_text "$item_name")
+        item_name=$(void_terminal_safe_text "$item_name")
     fi
     # format_spinner_message keeps cols - 8.
-    local cols="${_MOLE_SAFE_CLEAN_COLS:-80}"
+    local cols="${_VOID_SAFE_CLEAN_COLS:-80}"
     [[ "$cols" =~ ^[0-9]+$ ]] || cols=80
     local available=$((cols - 8))
-    local room=$((available - ${#_MOLE_SAFE_CLEAN_LABEL} - 4))
+    local room=$((available - ${#_VOID_SAFE_CLEAN_LABEL} - 4))
     if ((room < 8)); then
         return 0
     fi
@@ -974,7 +974,7 @@ _safe_clean_spinner_label() {
         # stays as a guard. A literal ellipsis can make the first cut match
         # the input, so check labels with an ellipsis in either case.
         while [[ "$item_name" == *[![:ascii:]]* && "$shortened" == *"…"* ]]; do
-            visible_width=$(get_display_width "$_MOLE_SAFE_CLEAN_LABEL · $shortened")
+            visible_width=$(get_display_width "$_VOID_SAFE_CLEAN_LABEL · $shortened")
             ((visible_width > available)) || break
             room=$((room - (visible_width - available)))
             ((room >= 8)) || return 0
@@ -982,26 +982,26 @@ _safe_clean_spinner_label() {
         done
         item_name="$shortened"
     fi
-    _MOLE_SAFE_CLEAN_LABEL+=" · $item_name"
+    _VOID_SAFE_CLEAN_LABEL+=" · $item_name"
 }
 
 # Internal implementation shared by the normal and process-guarded cleanup
 # entry points. The first argument is an optional callback that must return 0
 # immediately before each deletion sink; callers use it to bind a process-state
 # check to the path that was just sized. A refusal stops the batch, except one
-# that sets _MOLE_SAFE_CLEAN_SKIP_PATH to the path it was handed: that target
+# that sets _VOID_SAFE_CLEAN_SKIP_PATH to the path it was handed: that target
 # alone is skipped and the rest continue.
 # shellcheck disable=SC2329
 _safe_clean_impl() {
     local delete_guard="$1"
     shift
 
-    local pending_clean_cancel="${MOLE_CLEAN_CANCEL_STATUS:-0}"
-    if [[ "${MOLE_CURRENT_COMMAND:-}" == "clean" ]] && mole_rc_timeout_or_signal "$pending_clean_cancel"; then
+    local pending_clean_cancel="${VOID_CLEAN_CANCEL_STATUS:-0}"
+    if [[ "${VOID_CURRENT_COMMAND:-}" == "clean" ]] && void_rc_timeout_or_signal "$pending_clean_cancel"; then
         return "$pending_clean_cancel"
     fi
 
-    if _mole_clean_section_budget_spent; then
+    if _void_clean_section_budget_spent; then
         return 0
     fi
 
@@ -1009,8 +1009,8 @@ _safe_clean_impl() {
         return 0
     fi
 
-    local sizing_timeouts_start="${MOLE_CLEAN_SIZING_TIMEOUTS:-0}"
-    # Any size Mole could not read keeps the row: its 0B would be a guess.
+    local sizing_timeouts_start="${VOID_CLEAN_SIZING_TIMEOUTS:-0}"
+    # Any size Void could not read keeps the row: its 0B would be a guess.
     local sizing_unknown=false
     local description
     local -a targets
@@ -1051,16 +1051,16 @@ _safe_clean_impl() {
     local removal_failed_count=0
     local delete_guard_stopped=0
     local cleanup_interrupt_rc=0
-    local section_deadline="${_MOLE_CLEAN_SECTION_DEADLINE:-}"
+    local section_deadline="${_VOID_CLEAN_SECTION_DEADLINE:-}"
     # A guarded cleanup may bind the exact object it approved to safe_remove's
     # final identity check. These names deliberately use dynamic scope so the
     # callback can populate them without stdout/command-substitution races.
-    local _MOLE_SAFE_CLEAN_BOUND_PATH=""
-    local _MOLE_SAFE_CLEAN_SKIP_PATH=""
-    local _MOLE_SAFE_CLEAN_EXPECTED_PARENT=""
-    local _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID=""
-    local _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID=""
-    local permission_start=${MOLE_PERMISSION_DENIED_COUNT:-0}
+    local _VOID_SAFE_CLEAN_BOUND_PATH=""
+    local _VOID_SAFE_CLEAN_SKIP_PATH=""
+    local _VOID_SAFE_CLEAN_EXPECTED_PARENT=""
+    local _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID=""
+    local _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID=""
+    local permission_start=${VOID_PERMISSION_DENIED_COUNT:-0}
 
     local show_scan_feedback=false
     if [[ ${#targets[@]} -gt 20 && -t 1 ]]; then
@@ -1119,15 +1119,15 @@ _safe_clean_impl() {
     debug_timer_end "$description: path scan" _perf_scan_start
 
     # Keep the spinner alive between phases; the next phase swaps its text in
-    # place. Under MO_DEBUG stop it so debug lines print on a clean line.
-    if [[ "$show_scan_feedback" == "true" && "${MO_DEBUG:-}" == "1" ]]; then
+    # place. Under VO_DEBUG stop it so debug lines print on a clean line.
+    if [[ "$show_scan_feedback" == "true" && "${VO_DEBUG:-}" == "1" ]]; then
         stop_section_spinner
     fi
 
     debug_log "Cleaning: $description, ${#existing_paths[@]} items"
 
     # Enhanced debug output with risk level and details
-    if [[ "${MO_DEBUG:-}" == "1" && ${#existing_paths[@]} -gt 0 ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" && ${#existing_paths[@]} -gt 0 ]]; then
         # Determine risk level for this cleanup operation
         local risk_info
         risk_info=$(classify_cleanup_risk "$description" "${existing_paths[0]}")
@@ -1201,10 +1201,10 @@ _safe_clean_impl() {
                 > "$bulk_stat_file" 2> /dev/null || bulk_stat_rc=$?
             if [[ $bulk_stat_rc -ge 128 ]]; then
                 cleanup_interrupt_rc=$bulk_stat_rc
-            elif mole_rc_timeout "$bulk_stat_rc"; then
+            elif void_rc_timeout "$bulk_stat_rc"; then
                 # The size is only used for the freed total; a stalled stat
                 # must not cancel the delete set. Sizes are already 0 here.
-                MOLE_CLEAN_SIZING_TIMEOUTS=$((${MOLE_CLEAN_SIZING_TIMEOUTS:-0} + 1))
+                VOID_CLEAN_SIZING_TIMEOUTS=$((${VOID_CLEAN_SIZING_TIMEOUTS:-0} + 1))
             fi
             if [[ $bulk_stat_rc -ne 0 ]] || ! awk -v expected="${#existing_paths[@]}" '
                 !/^[0-9]+$/ { invalid = 1 }
@@ -1244,7 +1244,7 @@ _safe_clean_impl() {
                         if [[ $size_rc -ge 128 ]]; then
                             exit "$size_rc"
                         fi
-                        if mole_rc_timeout "$size_rc"; then
+                        if void_rc_timeout "$size_rc"; then
                             # Sizing budget exhausted: keep the item in the
                             # delete set and report its size as 0.
                             size_unknown=1
@@ -1264,9 +1264,9 @@ _safe_clean_impl() {
                     pids+=($!)
                     idx=$((idx + 1))
 
-                    if ((${#pids[@]} >= MOLE_MAX_PARALLEL_JOBS)); then
+                    if ((${#pids[@]} >= VOID_MAX_PARALLEL_JOBS)); then
                         local wait_rc=0 completed_pid="" slot
-                        mole_wait_for_any_worker completed_pid "${pids[@]}" || wait_rc=$?
+                        void_wait_for_any_worker completed_pid "${pids[@]}" || wait_rc=$?
                         if [[ $wait_rc -ge 128 ]]; then
                             cleanup_interrupt_rc=$wait_rc
                             break
@@ -1312,7 +1312,7 @@ _safe_clean_impl() {
             [[ -f "$_t_file" ]] || continue
             _t_flag=0
             read -r _t_size _t_count _t_flag < "$_t_file" 2> /dev/null || true
-            [[ "$_t_flag" == "1" ]] && MOLE_CLEAN_SIZING_TIMEOUTS=$((${MOLE_CLEAN_SIZING_TIMEOUTS:-0} + 1))
+            [[ "$_t_flag" == "1" ]] && VOID_CLEAN_SIZING_TIMEOUTS=$((${VOID_CLEAN_SIZING_TIMEOUTS:-0} + 1))
             [[ "$_t_flag" == "2" ]] && sizing_unknown=true
         done
 
@@ -1320,9 +1320,9 @@ _safe_clean_impl() {
             if [[ "$show_spinner" == "true" || "$show_scan_feedback" == "true" ]]; then
                 stop_inline_spinner
             fi
-            MOLE_CLEAN_CANCEL_STATUS=$cleanup_interrupt_rc
-            export MOLE_CLEAN_CANCEL_STATUS
-            _mole_note_clean_cancel_source "$description"
+            VOID_CLEAN_CANCEL_STATUS=$cleanup_interrupt_rc
+            export VOID_CLEAN_CANCEL_STATUS
+            _void_note_clean_cancel_source "$description"
             return "$cleanup_interrupt_rc"
         fi
 
@@ -1336,7 +1336,7 @@ _safe_clean_impl() {
         local show_cleaning_spinner=false
         if [[ "$DRY_RUN" != "true" && ${#existing_paths[@]} -gt 0 && -t 1 ]]; then
             show_cleaning_spinner=true
-            _MOLE_SAFE_CLEAN_COLS="${COLUMNS:-$(tput cols 2> /dev/null || echo 80)}"
+            _VOID_SAFE_CLEAN_COLS="${COLUMNS:-$(tput cols 2> /dev/null || echo 80)}"
         elif [[ -n "$delete_guard" && -t 1 ]]; then
             # The preview still asks the owner guard about every item, about
             # 70ms each, which left VS Code logs silent for 0.7s.
@@ -1346,7 +1346,7 @@ _safe_clean_impl() {
         idx=0
         if [[ ${#existing_paths[@]} -gt 0 ]]; then
             for path in "${existing_paths[@]}"; do
-                if _mole_clean_section_budget_spent; then
+                if _void_clean_section_budget_spent; then
                     break
                 fi
                 local result_file="$temp_dir/result_${idx}"
@@ -1365,21 +1365,21 @@ _safe_clean_impl() {
                                 [[ "${size_unknown:-0}" != "0" ]] ||
                                 ((SECONDS - cleaning_progress_last >= 1)); }; then
                             _safe_clean_spinner_label "$description" "$((idx + 1))" "${#existing_paths[@]}" "$path"
-                            start_section_spinner "$_MOLE_SAFE_CLEAN_LABEL"
+                            start_section_spinner "$_VOID_SAFE_CLEAN_LABEL"
                             cleaning_spinner_started=true
                             cleaning_progress_last=$SECONDS
                         fi
                         if [[ -n "$delete_guard" ]]; then
-                            _MOLE_SAFE_CLEAN_BOUND_PATH=""
-                            _MOLE_SAFE_CLEAN_SKIP_PATH=""
-                            _MOLE_SAFE_CLEAN_EXPECTED_PARENT=""
-                            _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID=""
-                            _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID=""
+                            _VOID_SAFE_CLEAN_BOUND_PATH=""
+                            _VOID_SAFE_CLEAN_SKIP_PATH=""
+                            _VOID_SAFE_CLEAN_EXPECTED_PARENT=""
+                            _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID=""
+                            _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID=""
                             "$delete_guard" "$path" || action_rc=$?
-                            if mole_rc_timeout_or_signal "$action_rc"; then
+                            if void_rc_timeout_or_signal "$action_rc"; then
                                 cleanup_interrupt_rc=$action_rc
                                 break
-                            elif [[ $action_rc -ne 0 && "$_MOLE_SAFE_CLEAN_SKIP_PATH" == "$path" ]]; then
+                            elif [[ $action_rc -ne 0 && "$_VOID_SAFE_CLEAN_SKIP_PATH" == "$path" ]]; then
                                 idx=$((idx + 1))
                                 continue
                             elif [[ $action_rc -ne 0 ]]; then
@@ -1391,10 +1391,10 @@ _safe_clean_impl() {
                         local bound_parent=""
                         local bound_parent_id=""
                         local bound_target_id=""
-                        if [[ "$_MOLE_SAFE_CLEAN_BOUND_PATH" == "$path" ]]; then
-                            bound_parent="$_MOLE_SAFE_CLEAN_EXPECTED_PARENT"
-                            bound_parent_id="$_MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID"
-                            bound_target_id="$_MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID"
+                        if [[ "$_VOID_SAFE_CLEAN_BOUND_PATH" == "$path" ]]; then
+                            bound_parent="$_VOID_SAFE_CLEAN_EXPECTED_PARENT"
+                            bound_parent_id="$_VOID_SAFE_CLEAN_EXPECTED_PARENT_ID"
+                            bound_target_id="$_VOID_SAFE_CLEAN_EXPECTED_TARGET_ID"
                         fi
                         safe_remove "$path" true "$size" "$section_deadline" \
                             "$bound_parent" "$bound_parent_id" \
@@ -1410,16 +1410,16 @@ _safe_clean_impl() {
                         fi
                     else
                         if [[ -n "$delete_guard" ]]; then
-                            _MOLE_SAFE_CLEAN_BOUND_PATH=""
-                            _MOLE_SAFE_CLEAN_SKIP_PATH=""
-                            _MOLE_SAFE_CLEAN_EXPECTED_PARENT=""
-                            _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID=""
-                            _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID=""
+                            _VOID_SAFE_CLEAN_BOUND_PATH=""
+                            _VOID_SAFE_CLEAN_SKIP_PATH=""
+                            _VOID_SAFE_CLEAN_EXPECTED_PARENT=""
+                            _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID=""
+                            _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID=""
                             "$delete_guard" "$path" || action_rc=$?
-                            if mole_rc_timeout_or_signal "$action_rc"; then
+                            if void_rc_timeout_or_signal "$action_rc"; then
                                 cleanup_interrupt_rc=$action_rc
                                 break
-                            elif [[ $action_rc -ne 0 && "$_MOLE_SAFE_CLEAN_SKIP_PATH" == "$path" ]]; then
+                            elif [[ $action_rc -ne 0 && "$_VOID_SAFE_CLEAN_SKIP_PATH" == "$path" ]]; then
                                 idx=$((idx + 1))
                                 continue
                             elif [[ $action_rc -ne 0 ]]; then
@@ -1429,13 +1429,13 @@ _safe_clean_impl() {
                         fi
                         action_rc=0
                         # Same ownership refusal as safe_remove, the run's sink.
-                        if _mole_user_sink_refuses_on_ownership "$path"; then
+                        if _void_user_sink_refuses_on_ownership "$path"; then
                             action_rc=1
                         else
                             record_dry_run_cleanup_target \
                                 "$path" "$size" 1 true || action_rc=$?
                         fi
-                        if mole_rc_timeout_or_signal "$action_rc"; then
+                        if void_rc_timeout_or_signal "$action_rc"; then
                             cleanup_interrupt_rc=$action_rc
                             break
                         elif [[ $action_rc -eq 0 ]]; then
@@ -1472,17 +1472,17 @@ _safe_clean_impl() {
         local show_cleaning_spinner=false
         if [[ "$DRY_RUN" != "true" && ${#existing_paths[@]} -gt 0 && -t 1 ]]; then
             show_cleaning_spinner=true
-            _MOLE_SAFE_CLEAN_COLS="${COLUMNS:-$(tput cols 2> /dev/null || echo 80)}"
+            _VOID_SAFE_CLEAN_COLS="${COLUMNS:-$(tput cols 2> /dev/null || echo 80)}"
         fi
         local idx=0
         if [[ ${#existing_paths[@]} -gt 0 ]]; then
             for path in "${existing_paths[@]}"; do
-                if _mole_clean_section_budget_spent; then
+                if _void_clean_section_budget_spent; then
                     break
                 fi
                 if [[ "$show_cleaning_spinner" == "true" ]]; then
                     _safe_clean_spinner_label "$description" "$((idx + 1))" "${#existing_paths[@]}" "$path"
-                    start_section_spinner "$_MOLE_SAFE_CLEAN_LABEL"
+                    start_section_spinner "$_VOID_SAFE_CLEAN_LABEL"
                     cleaning_spinner_started=true
                 fi
                 local size_kb=0
@@ -1491,9 +1491,9 @@ _safe_clean_impl() {
                 if [[ $size_rc -ge 128 ]]; then
                     cleanup_interrupt_rc=$size_rc
                     break
-                elif mole_rc_timeout "$size_rc"; then
+                elif void_rc_timeout "$size_rc"; then
                     # Sizing budget exhausted: keep cleaning with size 0.
-                    MOLE_CLEAN_SIZING_TIMEOUTS=$((${MOLE_CLEAN_SIZING_TIMEOUTS:-0} + 1))
+                    VOID_CLEAN_SIZING_TIMEOUTS=$((${VOID_CLEAN_SIZING_TIMEOUTS:-0} + 1))
                 fi
                 if [[ $size_rc -ne 0 || ! "$size_kb" =~ ^[0-9]+$ ]]; then
                     sizing_unknown=true
@@ -1504,16 +1504,16 @@ _safe_clean_impl() {
                 local action_rc=0
                 if [[ "$DRY_RUN" != "true" ]]; then
                     if [[ -n "$delete_guard" ]]; then
-                        _MOLE_SAFE_CLEAN_BOUND_PATH=""
-                        _MOLE_SAFE_CLEAN_SKIP_PATH=""
-                        _MOLE_SAFE_CLEAN_EXPECTED_PARENT=""
-                        _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID=""
-                        _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID=""
+                        _VOID_SAFE_CLEAN_BOUND_PATH=""
+                        _VOID_SAFE_CLEAN_SKIP_PATH=""
+                        _VOID_SAFE_CLEAN_EXPECTED_PARENT=""
+                        _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID=""
+                        _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID=""
                         "$delete_guard" "$path" || action_rc=$?
-                        if mole_rc_timeout_or_signal "$action_rc"; then
+                        if void_rc_timeout_or_signal "$action_rc"; then
                             cleanup_interrupt_rc=$action_rc
                             break
-                        elif [[ $action_rc -ne 0 && "$_MOLE_SAFE_CLEAN_SKIP_PATH" == "$path" ]]; then
+                        elif [[ $action_rc -ne 0 && "$_VOID_SAFE_CLEAN_SKIP_PATH" == "$path" ]]; then
                             idx=$((idx + 1))
                             continue
                         elif [[ $action_rc -ne 0 ]]; then
@@ -1525,10 +1525,10 @@ _safe_clean_impl() {
                     local bound_parent=""
                     local bound_parent_id=""
                     local bound_target_id=""
-                    if [[ "$_MOLE_SAFE_CLEAN_BOUND_PATH" == "$path" ]]; then
-                        bound_parent="$_MOLE_SAFE_CLEAN_EXPECTED_PARENT"
-                        bound_parent_id="$_MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID"
-                        bound_target_id="$_MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID"
+                    if [[ "$_VOID_SAFE_CLEAN_BOUND_PATH" == "$path" ]]; then
+                        bound_parent="$_VOID_SAFE_CLEAN_EXPECTED_PARENT"
+                        bound_parent_id="$_VOID_SAFE_CLEAN_EXPECTED_PARENT_ID"
+                        bound_target_id="$_VOID_SAFE_CLEAN_EXPECTED_TARGET_ID"
                     fi
                     safe_remove "$path" true "$size_kb" "$section_deadline" \
                         "$bound_parent" "$bound_parent_id" \
@@ -1543,16 +1543,16 @@ _safe_clean_impl() {
                     fi
                 else
                     if [[ -n "$delete_guard" ]]; then
-                        _MOLE_SAFE_CLEAN_BOUND_PATH=""
-                        _MOLE_SAFE_CLEAN_SKIP_PATH=""
-                        _MOLE_SAFE_CLEAN_EXPECTED_PARENT=""
-                        _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID=""
-                        _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID=""
+                        _VOID_SAFE_CLEAN_BOUND_PATH=""
+                        _VOID_SAFE_CLEAN_SKIP_PATH=""
+                        _VOID_SAFE_CLEAN_EXPECTED_PARENT=""
+                        _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID=""
+                        _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID=""
                         "$delete_guard" "$path" || action_rc=$?
-                        if mole_rc_timeout_or_signal "$action_rc"; then
+                        if void_rc_timeout_or_signal "$action_rc"; then
                             cleanup_interrupt_rc=$action_rc
                             break
-                        elif [[ $action_rc -ne 0 && "$_MOLE_SAFE_CLEAN_SKIP_PATH" == "$path" ]]; then
+                        elif [[ $action_rc -ne 0 && "$_VOID_SAFE_CLEAN_SKIP_PATH" == "$path" ]]; then
                             idx=$((idx + 1))
                             continue
                         elif [[ $action_rc -ne 0 ]]; then
@@ -1565,13 +1565,13 @@ _safe_clean_impl() {
                     # refuses an item another user owns that this user cannot
                     # unlink, so the preview leaves it out too. Sudo sinks
                     # record through the same function and keep their rows.
-                    if _mole_user_sink_refuses_on_ownership "$path"; then
+                    if _void_user_sink_refuses_on_ownership "$path"; then
                         action_rc=1
                     else
                         record_dry_run_cleanup_target \
                             "$path" "$size_kb" 1 true || action_rc=$?
                     fi
-                    if mole_rc_timeout_or_signal "$action_rc"; then
+                    if void_rc_timeout_or_signal "$action_rc"; then
                         cleanup_interrupt_rc=$action_rc
                         break
                     elif [[ $action_rc -eq 0 ]]; then
@@ -1602,13 +1602,13 @@ _safe_clean_impl() {
     fi
 
     if [[ $cleanup_interrupt_rc -ne 0 ]]; then
-        MOLE_CLEAN_CANCEL_STATUS=$cleanup_interrupt_rc
-        export MOLE_CLEAN_CANCEL_STATUS
-        _mole_note_clean_cancel_source "$description"
+        VOID_CLEAN_CANCEL_STATUS=$cleanup_interrupt_rc
+        export VOID_CLEAN_CANCEL_STATUS
+        _void_note_clean_cancel_source "$description"
         return "$cleanup_interrupt_rc"
     fi
 
-    local permission_end=${MOLE_PERMISSION_DENIED_COUNT:-0}
+    local permission_end=${VOID_PERMISSION_DENIED_COUNT:-0}
     # Track permission failures in debug output (avoid noisy user warnings).
     if [[ $permission_end -gt $permission_start && $removed_any -eq 0 ]]; then
         debug_log "Permission denied while cleaning: $description"
@@ -1621,9 +1621,9 @@ _safe_clean_impl() {
     # its items, but printing it reads as noise. Only a size every item
     # reported as 0 hides it; a timeout or failed measurement keeps the row.
     if [[ $removed_any -eq 1 && $total_size_kb -eq 0 && "$sizing_unknown" == "false" &&
-        "${MOLE_CLEAN_SIZING_TIMEOUTS:-0}" == "$sizing_timeouts_start" ]]; then
+        "${VOID_CLEAN_SIZING_TIMEOUTS:-0}" == "$sizing_timeouts_start" ]]; then
         stop_section_spinner
-        mole_add_cleaned_row "$total_count" 0
+        void_add_cleaned_row "$total_count" 0
     elif [[ $removed_any -eq 1 ]]; then
         # Stop spinner before output
         stop_section_spinner
@@ -1650,7 +1650,7 @@ _safe_clean_impl() {
             line_color=$(cleanup_result_color_kb "$total_size_kb")
             echo -e "  ${line_color}${ICON_SUCCESS}${NC} $description${NC} · ${count_note}$(colorize_human_size "${size_human}")"
         fi
-        mole_add_cleaned_row "$total_count" "$total_size_kb"
+        void_add_cleaned_row "$total_count" "$total_size_kb"
         note_activity
     fi
 
@@ -1693,7 +1693,7 @@ _clean_write_refusal() {
 # when the system refused the write.
 _clean_write_check() {
     local output="" path=""
-    if ! output=$(LC_ALL=C mktemp -d "$1/.mole-write-check.XXXXXX" 2>&1); then
+    if ! output=$(LC_ALL=C mktemp -d "$1/.void-write-check.XXXXXX" 2>&1); then
         _clean_write_refusal "${output##*$'\n'}"
         return
     fi
@@ -1732,27 +1732,27 @@ refuse_cleanup_without_write_access() {
     done
     [[ -n "$refused_target" ]] || return 0
 
-    printf 'mo clean cannot remove files from this shell: writing to %s was refused (%s).\n' "$(mole_tilde_path "$refused_target")" "$refused_reason" >&2
+    printf 'vo clean cannot remove files from this shell: writing to %s was refused (%s).\n' "$(void_tilde_path "$refused_target")" "$refused_reason" >&2
     printf 'Nothing was removed.' >&2
-    [[ "$refused_reason" == "Read-only file system" ]] || printf ' If this shell runs in a sandbox, run mo clean in your own terminal.' >&2
+    [[ "$refused_reason" == "Read-only file system" ]] || printf ' If this shell runs in a sandbox, run vo clean in your own terminal.' >&2
     printf '\n' >&2
     return 1
 }
 
 start_cleanup() {
     # Set current command for operation logging
-    export MOLE_CURRENT_COMMAND="clean"
-    MOLE_CLEAN_CANCEL_STATUS=0
-    export MOLE_CLEAN_CANCEL_STATUS
-    MOLE_CLEAN_CANCEL_SOURCE=""
-    export MOLE_CLEAN_CANCEL_SOURCE
-    MOLE_CLEAN_SIZING_TIMEOUTS=0
-    export MOLE_CLEAN_SIZING_TIMEOUTS
-    MOLE_CLEAN_REMOVAL_TIMEOUTS=0
-    export MOLE_CLEAN_REMOVAL_TIMEOUTS
-    MOLE_CLEAN_REMOVAL_TIMEOUT_PATHS=""
-    export MOLE_CLEAN_REMOVAL_TIMEOUT_PATHS
-    _MOLE_CLEAN_SECTION_DEADLINE=""
+    export VOID_CURRENT_COMMAND="clean"
+    VOID_CLEAN_CANCEL_STATUS=0
+    export VOID_CLEAN_CANCEL_STATUS
+    VOID_CLEAN_CANCEL_SOURCE=""
+    export VOID_CLEAN_CANCEL_SOURCE
+    VOID_CLEAN_SIZING_TIMEOUTS=0
+    export VOID_CLEAN_SIZING_TIMEOUTS
+    VOID_CLEAN_REMOVAL_TIMEOUTS=0
+    export VOID_CLEAN_REMOVAL_TIMEOUTS
+    VOID_CLEAN_REMOVAL_TIMEOUT_PATHS=""
+    export VOID_CLEAN_REMOVAL_TIMEOUT_PATHS
+    _VOID_CLEAN_SECTION_DEADLINE=""
     log_operation_session_start "clean"
     DRY_RUN_SEEN_IDENTITIES=()
     DRY_RUN_TOTAL_PARTIAL=false
@@ -1800,7 +1800,7 @@ start_cleanup() {
             echo ""
         else
             SYSTEM_CLEAN=false
-            echo -e "${GRAY}${ICON_WARNING} System caches need sudo, run ${NC}sudo -v && mo clean --dry-run${GRAY} for full preview${NC}"
+            echo -e "${GRAY}${ICON_WARNING} System caches need sudo, run ${NC}sudo -v && vo clean --dry-run${GRAY} for full preview${NC}"
             echo ""
         fi
         return
@@ -1840,15 +1840,15 @@ perform_cleanup() {
     local initial_free_space_display="Unknown"
     local free_space_target="$EXTERNAL_VOLUME_TARGET"
     local free_space_parent="" free_space_parent_id="" free_space_volume_id=""
-    if [[ -n "$free_space_target" ]] && _mole_snapshot_path_identity "$free_space_target"; then
-        free_space_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-        free_space_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-        free_space_volume_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+    if [[ -n "$free_space_target" ]] && _void_snapshot_path_identity "$free_space_target"; then
+        free_space_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+        free_space_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+        free_space_volume_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
     fi
 
     # Test mode skips expensive scans and returns minimal output.
     local test_mode_enabled=false
-    if [[ -z "$EXTERNAL_VOLUME_TARGET" && "${MOLE_TEST_MODE:-0}" == "1" ]]; then
+    if [[ -z "$EXTERNAL_VOLUME_TARGET" && "${VOID_TEST_MODE:-0}" == "1" ]]; then
         test_mode_enabled=true
         if [[ "$DRY_RUN" == "true" ]]; then
             echo -e "${YELLOW}Dry Run Mode${NC}, Preview only, no deletions"
@@ -1912,7 +1912,7 @@ perform_cleanup() {
 
         for pattern in "${WHITELIST_PATTERNS[@]}"; do
             local is_predefined=false
-            # Hard safety entries are the most core protection Mole ships, so
+            # Hard safety entries are the most core protection Void ships, so
             # count them with the defaults. Attributing them to the user reads
             # as "you added these" for rules nobody opted into.
             for default in "${DEFAULT_WHITELIST_PATTERNS[@]}" "${SAFETY_WHITELIST_PATTERNS[@]}"; do
@@ -1938,7 +1938,7 @@ perform_cleanup() {
             summary+=" patterns active"
 
             # One line: listing every pattern on each preview pushed the
-            # cleanup rows a screen down. mo clean --whitelist shows them.
+            # cleanup rows a screen down. vo clean --whitelist shows them.
             echo -e "${BLUE}${ICON_ADMIN}${NC} Whitelist: $summary"
         fi
     fi
@@ -1969,8 +1969,8 @@ perform_cleanup() {
             required=true
             shift
         fi
-        local pending_clean_cancel="${MOLE_CLEAN_CANCEL_STATUS:-0}"
-        if mole_rc_timeout_or_signal "$pending_clean_cancel"; then
+        local pending_clean_cancel="${VOID_CLEAN_CANCEL_STATUS:-0}"
+        if void_rc_timeout_or_signal "$pending_clean_cancel"; then
             return "$pending_clean_cancel"
         fi
         local step_name="${1:-cleanup step}"
@@ -1979,15 +1979,15 @@ perform_cleanup() {
         local step_rc=0
         "$@" || step_rc=$?
         debug_timer_end "cleanup step: $step_name" _perf_step_start
-        pending_clean_cancel="${MOLE_CLEAN_CANCEL_STATUS:-0}"
-        if mole_rc_timeout_or_signal "$step_rc"; then
-            MOLE_CLEAN_CANCEL_STATUS=$step_rc
-            export MOLE_CLEAN_CANCEL_STATUS
-            _mole_note_clean_cancel_source "$step_name"
+        pending_clean_cancel="${VOID_CLEAN_CANCEL_STATUS:-0}"
+        if void_rc_timeout_or_signal "$step_rc"; then
+            VOID_CLEAN_CANCEL_STATUS=$step_rc
+            export VOID_CLEAN_CANCEL_STATUS
+            _void_note_clean_cancel_source "$step_name"
             return "$step_rc"
         fi
-        if mole_rc_timeout_or_signal "$pending_clean_cancel"; then
-            _mole_note_clean_cancel_source "$step_name"
+        if void_rc_timeout_or_signal "$pending_clean_cancel"; then
+            _void_note_clean_cancel_source "$step_name"
             return "$pending_clean_cancel"
         fi
         if [[ "$required" == "true" && $step_rc -ne 0 ]]; then
@@ -2050,8 +2050,8 @@ perform_cleanup() {
             debug_timer_end "cleanup step: run_cloud_and_office_cleanup" \
                 _perf_cloud_office_start
             if [[ $cloud_office_rc -ne 0 ]]; then
-                if mole_rc_timeout_or_signal "$cloud_office_rc"; then
-                    _mole_record_clean_cancellation "$cloud_office_rc"
+                if void_rc_timeout_or_signal "$cloud_office_rc"; then
+                    _void_record_clean_cancellation "$cloud_office_rc"
                     return "$cloud_office_rc"
                 else
                     log_warning "Cloud & Office cleanup failed with exit code $cloud_office_rc"
@@ -2087,7 +2087,7 @@ perform_cleanup() {
             # `lsregister -u` fails with -10814 for an app that is already
             # gone; on macOS 27.0.1 (2026-10-27) it exits 0 and the record
             # leaves the dump, so only the product decision keeps this out.
-            # `mo optimize` no longer rebuilds LaunchServices either: the
+            # `vo optimize` no longer rebuilds LaunchServices either: the
             # rebuild made a running VPN extension read as reinstalled.
             _run_cleanup_step clean_orphaned_container_stubs || return $?
             _run_cleanup_step show_user_launch_agent_hint_notice || return $?
@@ -2135,7 +2135,7 @@ perform_cleanup() {
 
     local summary_heading=""
     local summary_status="success"
-    if mole_rc_timeout "$cleanup_cancel_rc"; then
+    if void_rc_timeout "$cleanup_cancel_rc"; then
         if [[ "$DRY_RUN" == "true" ]]; then
             summary_heading="Dry run cancelled"
         else
@@ -2165,9 +2165,9 @@ perform_cleanup() {
     local -a summary_details=()
     if [[ $cleanup_cancel_rc -ne 0 ]]; then
         local cancel_source=""
-        cancel_source=$(mole_terminal_safe_text "${MOLE_CLEAN_CANCEL_SOURCE:-}")
+        cancel_source=$(void_terminal_safe_text "${VOID_CLEAN_CANCEL_SOURCE:-}")
         local cancel_reason=""
-        if mole_rc_timeout "$cleanup_cancel_rc"; then
+        if void_rc_timeout "$cleanup_cancel_rc"; then
             if [[ -n "$cancel_source" ]]; then
                 cancel_reason="Cancelled: $cancel_source timed out (exit $cleanup_cancel_rc)."
             else
@@ -2196,7 +2196,7 @@ perform_cleanup() {
         local final_kb="${3:-}"
         # A disconnected mount may leave a directory on the internal disk.
         # Refuse it (or a replacement volume) instead of reporting that disk.
-        if [[ -n "$target" ]] && ! _mole_path_matches_identity \
+        if [[ -n "$target" ]] && ! _void_path_matches_identity \
             "$target" "$free_space_parent" "$free_space_parent_id" "$free_space_volume_id"; then
             printf 'Free space: Unknown\n'
             return 0
@@ -2205,7 +2205,7 @@ perform_cleanup() {
         if [[ -z "$final_kb" ]] && ! final_kb=$(get_free_space_kb "$target" 2> /dev/null); then
             final_kb=""
         fi
-        if [[ -n "$target" ]] && ! _mole_path_matches_identity \
+        if [[ -n "$target" ]] && ! _void_path_matches_identity \
             "$target" "$free_space_parent" "$free_space_parent_id" "$free_space_volume_id"; then
             final_kb=""
         fi
@@ -2238,7 +2238,7 @@ perform_cleanup() {
                 potential_label="$freed_size_human"
             fi
             local stats="Potential space: $(colorize_human_size "$potential_label")"
-            [[ $files_cleaned -gt 0 ]] && stats+=" · $(mole_count_label "$files_cleaned" item)"
+            [[ $files_cleaned -gt 0 ]] && stats+=" · $(void_count_label "$files_cleaned" item)"
             summary_details+=("$stats")
 
             {
@@ -2252,7 +2252,7 @@ perform_cleanup() {
             } >> "$EXPORT_LIST_FILE"
 
         else
-            if [[ ${MOLE_CLEAN_SIZING_TIMEOUTS:-0} -gt 0 ]]; then
+            if [[ ${VOID_CLEAN_SIZING_TIMEOUTS:-0} -gt 0 ]]; then
                 if [[ $total_size_cleaned -gt 0 ]]; then
                     freed_size_human="${freed_size_human}+"
                 else
@@ -2260,11 +2260,11 @@ perform_cleanup() {
                 fi
             fi
             # The free-space line below carries the measured disk change, so
-            # this line stays the bytes Mole itself removed (#1023).
+            # this line stays the bytes Void itself removed (#1023).
             local summary_line="Removed: $(colorize_human_size "$freed_size_human")"
 
             if [[ $files_cleaned -gt 0 ]]; then
-                summary_line+=" · $(mole_count_label "$files_cleaned" item)"
+                summary_line+=" · $(void_count_label "$files_cleaned" item)"
             fi
 
             summary_details+=("$summary_line")
@@ -2277,7 +2277,7 @@ perform_cleanup() {
     else
         if [[ $cleanup_cancel_rc -eq 0 ]]; then
             summary_status="info"
-            if [[ ${#DEFERRED_CLEANUP_FAMILIES[@]} -gt 0 || ${MOLE_CLEAN_REMOVAL_TIMEOUTS:-0} -gt 0 ]]; then
+            if [[ ${#DEFERRED_CLEANUP_FAMILIES[@]} -gt 0 || ${VOID_CLEAN_REMOVAL_TIMEOUTS:-0} -gt 0 ]]; then
                 if [[ "$DRY_RUN" == "true" ]]; then
                     summary_details+=("No additional reclaimable space detected.")
                 else
@@ -2316,19 +2316,19 @@ perform_cleanup() {
         fi
     fi
 
-    if [[ ${MOLE_CLEAN_SIZING_TIMEOUTS:-0} -gt 0 ]]; then
-        debug_log "Some items exceeded the ${MOLE_TIMEOUT_DISK_VERIFY_SEC}s size-check budget; the tracked total is partially measured."
+    if [[ ${VOID_CLEAN_SIZING_TIMEOUTS:-0} -gt 0 ]]; then
+        debug_log "Some items exceeded the ${VOID_TIMEOUT_DISK_VERIFY_SEC}s size-check budget; the tracked total is partially measured."
     fi
 
-    if [[ ${MOLE_CLEAN_REMOVAL_TIMEOUTS:-0} -gt 0 && "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ ${VOID_CLEAN_REMOVAL_TIMEOUTS:-0} -gt 0 && "${VO_DEBUG:-}" == "1" ]]; then
         # Per-item timeouts belong in diagnostics; the operation log retains
         # every failed path. Keep the debug preview bounded too.
-        local removal_timeout_note="item(s) exceeded the ${MOLE_TIMEOUT_DISK_VERIFY_SEC}s removal budget and may be only partly removed"
+        local removal_timeout_note="item(s) exceeded the ${VOID_TIMEOUT_DISK_VERIFY_SEC}s removal budget and may be only partly removed"
         local -a removal_timeout_paths=()
         local removal_timeout_path
         while IFS= read -r removal_timeout_path; do
             [[ -n "$removal_timeout_path" ]] && removal_timeout_paths+=("$removal_timeout_path")
-        done <<< "${MOLE_CLEAN_REMOVAL_TIMEOUT_PATHS:-}"
+        done <<< "${VOID_CLEAN_REMOVAL_TIMEOUT_PATHS:-}"
         if [[ ${#removal_timeout_paths[@]} -gt 0 ]]; then
             local removal_timeout_show=3
             [[ ${#removal_timeout_paths[@]} -lt $removal_timeout_show ]] && removal_timeout_show=${#removal_timeout_paths[@]}
@@ -2348,7 +2348,7 @@ perform_cleanup() {
             fi
             removal_timeout_note+=": ${removal_timeout_list}"
         fi
-        debug_log "${MOLE_CLEAN_REMOVAL_TIMEOUTS} ${removal_timeout_note}."
+        debug_log "${VOID_CLEAN_REMOVAL_TIMEOUTS} ${removal_timeout_note}."
     fi
 
     if [[ $had_errexit -eq 1 ]]; then
@@ -2373,37 +2373,37 @@ perform_cleanup() {
 run_cloud_and_office_cleanup() {
     local cleanup_rc=0
     local pending_clean_cancel=0
-    _MOLE_CLEAN_SECTION_DEADLINE=$((SECONDS + MOLE_CLOUD_OFFICE_SECTION_BUDGET_SEC))
+    _VOID_CLEAN_SECTION_DEADLINE=$((SECONDS + VOID_CLOUD_OFFICE_SECTION_BUDGET_SEC))
 
     clean_cloud_storage || cleanup_rc=$?
-    pending_clean_cancel="${MOLE_CLEAN_CANCEL_STATUS:-0}"
-    if mole_rc_timeout_or_signal "$cleanup_rc" || mole_rc_timeout_or_signal "$pending_clean_cancel"; then
-        _MOLE_CLEAN_SECTION_DEADLINE=""
-        if mole_rc_timeout_or_signal "$cleanup_rc"; then
+    pending_clean_cancel="${VOID_CLEAN_CANCEL_STATUS:-0}"
+    if void_rc_timeout_or_signal "$cleanup_rc" || void_rc_timeout_or_signal "$pending_clean_cancel"; then
+        _VOID_CLEAN_SECTION_DEADLINE=""
+        if void_rc_timeout_or_signal "$cleanup_rc"; then
             return "$cleanup_rc"
         fi
         return "$pending_clean_cancel"
     fi
 
-    if ! _mole_clean_section_budget_spent; then
+    if ! _void_clean_section_budget_spent; then
         cleanup_rc=0
         clean_office_applications || cleanup_rc=$?
-        pending_clean_cancel="${MOLE_CLEAN_CANCEL_STATUS:-0}"
-        if mole_rc_timeout_or_signal "$cleanup_rc" || mole_rc_timeout_or_signal "$pending_clean_cancel"; then
-            _MOLE_CLEAN_SECTION_DEADLINE=""
-            if mole_rc_timeout_or_signal "$cleanup_rc"; then
+        pending_clean_cancel="${VOID_CLEAN_CANCEL_STATUS:-0}"
+        if void_rc_timeout_or_signal "$cleanup_rc" || void_rc_timeout_or_signal "$pending_clean_cancel"; then
+            _VOID_CLEAN_SECTION_DEADLINE=""
+            if void_rc_timeout_or_signal "$cleanup_rc"; then
                 return "$cleanup_rc"
             fi
             return "$pending_clean_cancel"
         fi
     fi
 
-    if _mole_clean_section_budget_spent; then
+    if _void_clean_section_budget_spent; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Cloud & Office · ${GRAY}time limit reached, skipped remaining items${NC}"
         note_activity
     fi
 
-    _MOLE_CLEAN_SECTION_DEADLINE=""
+    _VOID_CLEAN_SECTION_DEADLINE=""
     return 0
 }
 
@@ -2415,11 +2415,11 @@ main() {
                 exit 0
                 ;;
             "--debug")
-                export MO_DEBUG=1
+                export VO_DEBUG=1
                 ;;
             "--dry-run" | "-n")
                 DRY_RUN=true
-                export MOLE_DRY_RUN=1
+                export VOID_DRY_RUN=1
                 ;;
             "--external")
                 shift
@@ -2435,18 +2435,18 @@ main() {
                 exit 0
                 ;;
             "--select" | "--categories" | "--exclude")
-                echo "mo clean $1 was removed in this release." >&2
-                echo "Use 'mo clean --dry-run' to preview cleanup and 'mo clean --whitelist' to protect paths." >&2
+                echo "vo clean $1 was removed in this release." >&2
+                echo "Use 'vo clean --dry-run' to preview cleanup and 'vo clean --whitelist' to protect paths." >&2
                 exit 1
                 ;;
             -*)
-                echo "Unknown option for mo clean: $1" >&2
-                echo "Run 'mo clean --help' for usage." >&2
+                echo "Unknown option for vo clean: $1" >&2
+                echo "Run 'vo clean --help' for usage." >&2
                 exit 1
                 ;;
             *)
-                echo "Unexpected argument for mo clean: $1" >&2
-                echo "Run 'mo clean --help' for usage." >&2
+                echo "Unexpected argument for vo clean: $1" >&2
+                echo "Run 'vo clean --help' for usage." >&2
                 exit 1
                 ;;
         esac
@@ -2454,7 +2454,7 @@ main() {
     done
 
     CLEAN_STATUS_ON_SUCCESS="done"
-    mole_report_program_status working
+    void_report_program_status working
     refuse_cleanup_without_write_access || exit 1
     start_cleanup
     hide_cursor

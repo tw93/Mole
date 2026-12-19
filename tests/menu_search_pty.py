@@ -34,11 +34,11 @@ def read_until(master, output, marker, timeout):
 
 
 def check_search(keys):
-    with tempfile.TemporaryDirectory(prefix="mole-menu-search-") as home:
+    with tempfile.TemporaryDirectory(prefix="void-menu-search-") as home:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, b'\x28\x00\x78\x00\x00\x00\x00\x00')
         env = dict(os.environ, HOME=home, TERM="xterm-256color",
-                   MOLE_TEST_MODE="1", MOLE_TEST_NO_AUTH="1", TEST_ROOT=str(root))
+                   VOID_TEST_MODE="1", VOID_TEST_NO_AUTH="1", TEST_ROOT=str(root))
 
         def own_terminal():
             os.setsid()
@@ -101,11 +101,11 @@ def after_partial_escape(master):
 def check_term_without_keypress():
     # A TERM sent to the menu process alone (not the terminal's process
     # group) used to wait for the next keypress before the trap ran.
-    with tempfile.TemporaryDirectory(prefix="mole-menu-term-") as home:
+    with tempfile.TemporaryDirectory(prefix="void-menu-term-") as home:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, b'\x28\x00\x78\x00\x00\x00\x00\x00')
         env = dict(os.environ, HOME=home, TERM="xterm-256color",
-                   MOLE_TEST_MODE="1", MOLE_TEST_NO_AUTH="1", TEST_ROOT=str(root))
+                   VOID_TEST_MODE="1", VOID_TEST_NO_AUTH="1", TEST_ROOT=str(root))
 
         def own_terminal():
             # bash cannot trap a signal it inherited ignored.
@@ -149,11 +149,11 @@ def check_word_search():
     cases = [(b'target zebra', True), (b'zebra  target', True),
              (b'zebra nope', False), (b'z*a', False)]
     for term, found in cases:
-        with tempfile.TemporaryDirectory(prefix="mole-menu-words-") as home:
+        with tempfile.TemporaryDirectory(prefix="void-menu-words-") as home:
             master, slave = pty.openpty()
             fcntl.ioctl(slave, termios.TIOCSWINSZ, b'\x28\x00\x78\x00\x00\x00\x00\x00')
             env = dict(os.environ, HOME=home, TERM="xterm-256color",
-                       MOLE_TEST_MODE="1", MOLE_TEST_NO_AUTH="1", TEST_ROOT=str(root))
+                       VOID_TEST_MODE="1", VOID_TEST_NO_AUTH="1", TEST_ROOT=str(root))
 
             def own_terminal():
                 os.setsid()
@@ -198,11 +198,11 @@ def check_word_search_steps():
     # backspace has to bring back what the longer text hid.
     steps = [(b'app', b'app', 40), (b' ', b'app ', 40), (b'1', b'app 1', 13),
              (b'x', b'app 1x', 0), (b'\x7f', b'app 1', 13), (b'\x7f', b'app ', 40)]
-    with tempfile.TemporaryDirectory(prefix="mole-menu-steps-") as home:
+    with tempfile.TemporaryDirectory(prefix="void-menu-steps-") as home:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, b'\x28\x00\x78\x00\x00\x00\x00\x00')
         env = dict(os.environ, HOME=home, TERM="xterm-256color",
-                   MOLE_TEST_MODE="1", MOLE_TEST_NO_AUTH="1", TEST_ROOT=str(root))
+                   VOID_TEST_MODE="1", VOID_TEST_NO_AUTH="1", TEST_ROOT=str(root))
 
         def own_terminal():
             os.setsid()

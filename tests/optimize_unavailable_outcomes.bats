@@ -3,7 +3,7 @@
 load helpers/common
 
 setup_file() {
-	mole_test_setup_project_root
+	void_test_setup_project_root
 
 	TEST_HOME="$(mktemp -d "${BATS_TEST_DIRNAME}/tmp-optimize-unavailable.XXXXXX")"
 	export TEST_HOME
@@ -22,7 +22,7 @@ teardown_file() {
 	# run_with_timeout execs a binary, so the mock must be a PATH command,
 	# not a shell function the child bash would never see.
 	# shellcheck disable=SC2016  # $1 expands when the generated stub runs, not here.
-	mole_test_fake_command find 'printf "find: %s: Operation not permitted\n" "$1" >&2; exit 1'
+	void_test_fake_command find 'printf "find: %s: Operation not permitted\n" "$1" >&2; exit 1'
 
 	run env HOME="$TEST_HOME/shared-list-unreadable" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -51,7 +51,7 @@ source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 
 # The scripted test run sets this to skip the audit entirely; this test is
 # exercising the audit, so it must not leak in.
-unset MOLE_TEST_NO_AUTH
+unset VOID_TEST_NO_AUTH
 
 _login_items_snapshot() { printf 'Stale Entry\tmissing value\n'; }
 _login_item_build_app_inventory() { : > "$1"; return 0; }
@@ -68,12 +68,12 @@ EOF
 
 @test "login items audit reports unavailable when the snapshot times out" {
 	run env HOME="$TEST_HOME/login-snapshot-timeout" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_TIMEOUT_HINT_SCAN_SEC=0 /bin/bash --noprofile --norc <<'EOF'
+		VOID_TIMEOUT_HINT_SCAN_SEC=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 
-unset MOLE_TEST_NO_AUTH
+unset VOID_TEST_NO_AUTH
 
 # A zero audit budget expires the deadline before the snapshot can run.
 execute_optimization login_items_audit
@@ -134,7 +134,7 @@ SH
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-unset MOLE_TEST_NO_AUTH
+unset VOID_TEST_NO_AUTH
 _login_items_snapshot() { printf 'Stale Entry\tmissing value\n'; }
 _login_item_build_app_inventory() { return 124; }
 _login_item_app_exists() { printf 'owner probe\n' >> "$HOME/probes"; return 0; }
@@ -157,7 +157,7 @@ SH
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-unset MOLE_TEST_NO_AUTH
+unset VOID_TEST_NO_AUTH
 _login_items_snapshot() {
     [[ "$STAGE" != snapshot ]] || return 130
     printf 'Stale Entry\tmissing value\nNext Entry\tmissing value\n'
@@ -176,7 +176,7 @@ optimize_task_start
 rc=0
 opt_login_items_audit || rc=$?
 [[ "$rc" -eq 130 ]] || exit 1
-[[ "$MOLE_OPTIMIZE_TASK_OUTCOME" == failed ]] || exit 1
+[[ "$VOID_OPTIMIZE_TASK_OUTCOME" == failed ]] || exit 1
 if [[ "$STAGE" == probe ]]; then
     [[ "$(cat "$HOME/probes")" == 'Stale Entry' ]] || exit 1
 else

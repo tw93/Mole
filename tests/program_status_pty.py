@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OSC 7501 reports from the main menu and run_mole_command (#2072), on a real terminal."""
+"""OSC 7501 reports from the main menu and run_void_command (#2072), on a real terminal."""
 import fcntl
 import os
 import pty
@@ -24,13 +24,13 @@ def states(output):
     found = []
     for report in REPORT.findall(output):
         fields = dict(pair.split('=', 1) for pair in report.decode('ascii').split(':'))
-        assert fields.get('app') == 'mole', fields
+        assert fields.get('app') == 'void', fields
         found.append(fields['state'])
     return found
 
 
 def run(name, script, expected, keys=b'', menu=False, required=b''):
-    with tempfile.TemporaryDirectory(prefix='mole-program-status-') as home:
+    with tempfile.TemporaryDirectory(prefix='void-program-status-') as home:
         stub_root = Path(home) / 'stub'
         (stub_root / 'bin').mkdir(parents=True)
         stub = stub_root / 'bin' / 'clean.sh'
@@ -38,9 +38,9 @@ def run(name, script, expected, keys=b'', menu=False, required=b''):
         stub.chmod(0o755)
         master, slave = pty.openpty()
         env = dict(os.environ, HOME=home, TERM='xterm-256color', TEST_ROOT=str(root),
-                   STUB_ROOT=str(stub_root), MOLE_TEST_MODE='1', MOLE_SKIP_MAIN='1',
-                   MOLE_TEST_NO_AUTH='1')
-        child = 'source "$TEST_ROOT/mole"; ' + script
+                   STUB_ROOT=str(stub_root), VOID_TEST_MODE='1', VOID_SKIP_MAIN='1',
+                   VOID_TEST_NO_AUTH='1')
+        child = 'source "$TEST_ROOT/void"; ' + script
         # Keep the controlling terminal open after Bash exits, and survive the
         # same foreground Ctrl-C the menu receives.
         keeper = ('import subprocess,time,signal; signal.signal(signal.SIGINT,lambda *a:None); '
@@ -90,25 +90,25 @@ run('menu Ctrl-C', menu, ['idle', 'clear'], keys=b'\x03', menu=True)
 run('menu launches a command', 'SCRIPT_DIR="$STUB_ROOT"; ' + menu,
     ['idle', 'working'], keys=b'1', menu=True, required=b'stub ran')
 run('menu redraws without reporting again', menu, ['idle', 'clear'], keys=b'\x1b[B\x1b[Aq', menu=True)
-run('direct command', 'run_mole_command "$STUB_ROOT/bin/clean.sh" --dry-run',
+run('direct command', 'run_void_command "$STUB_ROOT/bin/clean.sh" --dry-run',
     ['working'], required=b'stub ran --dry-run')
-run('JSON output', 'run_mole_command "$STUB_ROOT/bin/clean.sh" --json', [],
+run('JSON output', 'run_void_command "$STUB_ROOT/bin/clean.sh" --json', [],
     required=b'stub ran --json')
-run('redirected output', '(run_mole_command "$STUB_ROOT/bin/clean.sh") > "$HOME/out"; cat "$HOME/out"',
+run('redirected output', '(run_void_command "$STUB_ROOT/bin/clean.sh") > "$HOME/out"; cat "$HOME/out"',
     [], required=b'stub ran')
 
 # Exercise both dispatch decisions on a terminal. Stand in for the Go UI and
-# disable network checks in the fixture so the only output under test is Mole's.
+# disable network checks in the fixture so the only output under test is Void's.
 analyze = r'''
-cp "$TEST_ROOT/mole" "$STUB_ROOT/"
+cp "$TEST_ROOT/void" "$STUB_ROOT/"
 cp -R "$TEST_ROOT/lib" "$STUB_ROOT/"
 printf '\ncheck_for_updates() { :; }\n' >> "$STUB_ROOT/lib/manage/update.sh"
 cp "$TEST_ROOT/bin/analyze.sh" "$STUB_ROOT/bin/"
 cp "$STUB_ROOT/bin/clean.sh" "$STUB_ROOT/bin/analyze-go"
 cd "$STUB_ROOT"
 mkdir ./--json ./--help
-unset MOLE_SKIP_MAIN
-./mole analyze '''
+unset VOID_SKIP_MAIN
+./void analyze '''
 
 run('JSON option before separator', analyze + '--json -- --json', [],
     required=b'stub ran --json -- --json')

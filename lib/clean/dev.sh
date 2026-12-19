@@ -42,7 +42,7 @@ _owner_cache_size_kb() {
     local size_kb="" size_rc=0
     size_kb=$(get_cleanup_path_size_kb "$root" 2> /dev/null) || size_rc=$?
     # An interrupt while measuring is handed back so no owner command starts.
-    mole_rc_signal "$size_rc" && return "$size_rc"
+    void_rc_signal "$size_rc" && return "$size_rc"
     [[ $size_rc -eq 0 ]] || return 1
     [[ "$size_kb" =~ ^[0-9]+$ ]] || return 1
     echo "$size_kb"
@@ -54,11 +54,11 @@ _owner_cache_size_kb() {
 # right after a size walk like the one this row runs first, while the flat 20s
 # budget stopped a user's 2.3GB module cache about halfway on every run. The
 # budget allows 30MB/s, under a third of that measured rate, bounded between
-# MOLE_TIMEOUT_PKG_CLEANUP_SEC and 300s so a very large or wedged cache still
+# VOID_TIMEOUT_PKG_CLEANUP_SEC and 300s so a very large or wedged cache still
 # cannot hang unbounded; an unmeasured size ($1 empty) keeps that flat budget.
 _owner_clean_budget_sec() {
     local size_kb="${1:-}"
-    local floor="$MOLE_TIMEOUT_PKG_CLEANUP_SEC"
+    local floor="$VOID_TIMEOUT_PKG_CLEANUP_SEC"
     local min_kb_per_sec=30720
     local max_sec=300
     if [[ ! "$size_kb" =~ ^[0-9]+$ ]]; then
@@ -84,8 +84,8 @@ clean_tool_cache() {
     local cache_path="$2"
     shift 2
 
-    local pending_clean_cancel="${MOLE_CLEAN_CANCEL_STATUS:-0}"
-    if mole_rc_timeout_or_signal "$pending_clean_cancel"; then
+    local pending_clean_cancel="${VOID_CLEAN_CANCEL_STATUS:-0}"
+    if void_rc_timeout_or_signal "$pending_clean_cancel"; then
         return "$pending_clean_cancel"
     fi
 
@@ -97,17 +97,17 @@ clean_tool_cache() {
             echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $description · skipped (whitelist)"
             note_activity
         fi
-        log_operation "${MOLE_CURRENT_COMMAND:-clean}" "SKIPPED" "$cache_path" "whitelist"
+        log_operation "${VOID_CURRENT_COMMAND:-clean}" "SKIPPED" "$cache_path" "whitelist"
         return 0
     fi
 
     if [[ -n "$cache_path" && "${1:-}" != ":" ]]; then
         local root_rc=0
         owner_cache_root_is_safe "$cache_path" || root_rc=$?
-        mole_rc_signal "$root_rc" && return "$root_rc"
+        void_rc_signal "$root_rc" && return "$root_rc"
         if [[ $root_rc -ne 0 ]]; then
             debug_log "$description kept: cache root is protected or unresolved"
-            log_operation "${MOLE_CURRENT_COMMAND:-clean}" "SKIPPED" "$cache_path" "protected or unresolved cache root"
+            log_operation "${VOID_CURRENT_COMMAND:-clean}" "SKIPPED" "$cache_path" "protected or unresolved cache root"
             return 0
         fi
     fi
@@ -117,23 +117,23 @@ clean_tool_cache() {
         if [[ -t 1 ]]; then
             start_section_spinner "Cleaning $description..."
         fi
-        # The owner command reports nothing Mole can parse, so the row measures
+        # The owner command reports nothing Void can parse, so the row measures
         # its root before and after and counts only what disappeared. Roots
         # outside HOME (the Nix store) are too large to walk twice.
         local size_before_kb="" size_rc=0
         if [[ "${1:-}" != ":" ]]; then
             size_before_kb=$(_owner_cache_size_kb "$cache_path") || size_rc=$?
         fi
-        if mole_rc_signal "$size_rc"; then
+        if void_rc_signal "$size_rc"; then
             [[ -t 1 ]] && stop_section_spinner
-            _mole_record_clean_cancellation "$size_rc" "$description"
+            _void_record_clean_cancellation "$size_rc" "$description"
             return "$size_rc"
         fi
         [[ $size_rc -eq 0 ]] || size_before_kb=""
         "$@" > /dev/null 2>&1 || command_rc=$?
         # Record a successful owner cleanup before result sizing can be interrupted.
         if [[ $command_rc -eq 0 && "${1:-}" != ":" ]]; then
-            log_operation "${MOLE_CURRENT_COMMAND:-clean}" "REMOVED" "${cache_path:-$description}" "owner command: $description"
+            log_operation "${VOID_CURRENT_COMMAND:-clean}" "REMOVED" "${cache_path:-$description}" "owner command: $description"
         fi
         local freed_kb=0 after_rc=0
         if [[ $command_rc -eq 0 && -n "$size_before_kb" ]]; then
@@ -152,24 +152,24 @@ clean_tool_cache() {
         if [[ $command_rc -eq 0 ]]; then
             if ((freed_kb > 0)); then
                 echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $description · $(colorize_human_size "$(bytes_to_human_kb "$freed_kb")")"
-                mole_add_cleaned_row 0 "$freed_kb"
+                void_add_cleaned_row 0 "$freed_kb"
             else
                 echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $description"
             fi
             note_activity
             # Preserve an interruption reported by the sizing child.
-            if mole_rc_signal "$after_rc"; then
-                _mole_record_clean_cancellation "$after_rc" "$description"
+            if void_rc_signal "$after_rc"; then
+                _void_record_clean_cancellation "$after_rc" "$description"
                 return "$after_rc"
             fi
-        elif ! mole_rc_signal "$command_rc"; then
+        elif ! void_rc_signal "$command_rc"; then
             # Routine owner failures stay in diagnostics, without a success
             # row or activity marker. A timeout here skips this one tool, and
-            # mole.log names it so a slow tool is not left to guesswork.
+            # void.log names it so a slow tool is not left to guesswork.
             # Owners may return errno-derived statuses such as npm's 243.
             # Only a status that names a real signal can cancel later work.
             debug_log "$description: owner command exited $command_rc: $*"
-            if mole_rc_timeout "$command_rc"; then
+            if void_rc_timeout "$command_rc"; then
                 log_warning_to_file "$description timed out and was skipped: $*"
             fi
         else
@@ -177,7 +177,7 @@ clean_tool_cache() {
             # the child. Record it and hand it back so no later owner command
             # starts.
             debug_log "$description: owner command interrupted (exit $command_rc): $*"
-            _mole_record_clean_cancellation "$command_rc" "$description"
+            _void_record_clean_cancellation "$command_rc" "$description"
             return "$command_rc"
         fi
     else
@@ -192,12 +192,12 @@ clean_corepack_cache() {
     local corepack_home="$default_corepack_home"
     local is_custom_home=false
     if [[ -n "${COREPACK_HOME:-}" ]]; then
-        if ! corepack_home=$(_mole_validate_custom_tool_root "$COREPACK_HOME"); then
+        if ! corepack_home=$(_void_validate_custom_tool_root "$COREPACK_HOME"); then
             debug_log "Skipping unsafe Corepack cache path: $COREPACK_HOME"
             return 0
         fi
         local default_norm=""
-        default_norm=$(_mole_normalize_deletion_policy_path "$default_corepack_home")
+        default_norm=$(_void_normalize_deletion_policy_path "$default_corepack_home")
         if [[ "$corepack_home" != "$default_norm" ]]; then
             is_custom_home=true
         fi
@@ -208,8 +208,8 @@ clean_corepack_cache() {
     # and the command looks frozen until the timeout fires (seen on a Node setup
     # where corepack is installed; machines without corepack take the else
     # branch and never hit this).
-    if command -v corepack > /dev/null 2>&1 && COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" corepack --version > /dev/null 2>&1; then
-        COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 clean_tool_cache "Corepack cache" "$corepack_home" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" corepack cache clean || return $?
+    if command -v corepack > /dev/null 2>&1 && COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" corepack --version > /dev/null 2>&1; then
+        COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 clean_tool_cache "Corepack cache" "$corepack_home" run_with_timeout "$VOID_TIMEOUT_PKG_CLEANUP_SEC" corepack cache clean || return $?
     else
         # Without the corepack binary, only wipe a relocated COREPACK_HOME when
         # it carries structural proof that Corepack owns that directory.
@@ -224,12 +224,12 @@ clean_corepack_cache() {
 }
 
 uv_process_state() {
-    mole_pgrep_any -x uv -x uvx
+    void_pgrep_any -x uv -x uvx
 }
 
 bun_process_state() {
     # bunx is a link to bun, and a process keeps the name it was started by.
-    mole_pgrep_any -x bun -x bunx
+    void_pgrep_any -x bun -x bunx
 }
 
 # Direct cleanup of a cache whose owner command is unavailable. A running or
@@ -246,26 +246,26 @@ _dev_safe_clean_owner_absent_cache() {
 
 clean_uv_cache() {
     local uv_cache_path="$HOME/.cache/uv"
-    if command -v uv > /dev/null 2>&1 && run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" uv --version > /dev/null 2>&1; then
+    if command -v uv > /dev/null 2>&1 && run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" uv --version > /dev/null 2>&1; then
         local detected_cache cache_rc=0
-        detected_cache=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" uv cache dir 2> /dev/null) || cache_rc=$?
-        mole_rc_signal "$cache_rc" && return "$cache_rc"
+        detected_cache=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" uv cache dir 2> /dev/null) || cache_rc=$?
+        void_rc_signal "$cache_rc" && return "$cache_rc"
         # The owner may use a configured root. A failed lookup is not permission
         # to check the default path and mutate a different one.
         [[ $cache_rc -eq 0 && "$detected_cache" == /* && "$detected_cache" != *$'\n'* ]] || return 0
         uv_cache_path="$detected_cache"
         # A long-running uvx holds the cache lock, and prune would wait for it
         # until the owner timeout.
-        UV_LOCK_TIMEOUT="$MOLE_TIMEOUT_SHORT_QUERY_SEC" clean_tool_cache "uv cache" "$uv_cache_path" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" uv cache prune || return $?
+        UV_LOCK_TIMEOUT="$VOID_TIMEOUT_SHORT_QUERY_SEC" clean_tool_cache "uv cache" "$uv_cache_path" run_with_timeout "$VOID_TIMEOUT_PKG_CLEANUP_SEC" uv cache prune || return $?
     else
         # An unresolvable uv is not proof the cache is orphaned: a uv outside
-        # Mole's PATH may still hold it, so only a confirmed idle owner clears it.
+        # Void's PATH may still hold it, so only a confirmed idle owner clears it.
         _dev_safe_clean_owner_absent_cache uv_process_state "uv" "$uv_cache_path"/* "uv cache"
     fi
 }
 
 github_cli_process_state() {
-    mole_pgrep_any -x gh
+    void_pgrep_any -x gh
 }
 
 _run_github_cli_clear_cache_bound() {
@@ -274,36 +274,36 @@ _run_github_cli_clear_cache_bound() {
     local expected_parent_id="$3"
     local expected_target_id="$4"
 
-    _MOLE_GITHUB_CLI_CLEAR_REASON=""
+    _VOID_GITHUB_CLI_CLEAR_REASON=""
     local process_state=0
     github_cli_process_state || process_state=$?
     if [[ $process_state -eq 0 ]]; then
-        _MOLE_GITHUB_CLI_CLEAR_REASON="owner active"
+        _VOID_GITHUB_CLI_CLEAR_REASON="owner active"
         return 1
     fi
     if [[ $process_state -ne 1 ]]; then
-        _MOLE_GITHUB_CLI_CLEAR_REASON="process state unknown"
+        _VOID_GITHUB_CLI_CLEAR_REASON="process state unknown"
         return 1
     fi
 
-    if ! _mole_path_matches_identity \
+    if ! _void_path_matches_identity \
         "$cache_path" "$expected_parent" "$expected_parent_id" "$expected_target_id"; then
-        _MOLE_GITHUB_CLI_CLEAR_REASON="cache path changed"
+        _VOID_GITHUB_CLI_CLEAR_REASON="cache path changed"
         return 1
     fi
 
     local command_status=0
-    run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" \
+    run_with_timeout "$VOID_TIMEOUT_PKG_CLEANUP_SEC" \
         env XDG_CACHE_HOME="$expected_parent" gh config clear-cache || command_status=$?
-    if [[ $command_status -ne 0 ]] && ! mole_rc_timeout_or_signal "$command_status"; then
-        _MOLE_GITHUB_CLI_CLEAR_REASON="owner cleanup failed"
+    if [[ $command_status -ne 0 ]] && ! void_rc_timeout_or_signal "$command_status"; then
+        _VOID_GITHUB_CLI_CLEAR_REASON="owner cleanup failed"
     fi
     return "$command_status"
 }
 
 clean_github_cli_cache() {
     local cache_root
-    if ! cache_root=$(mole_github_cli_cache_root); then
+    if ! cache_root=$(void_github_cli_cache_root); then
         debug_log "Skipping GitHub CLI cache for unsafe XDG_CACHE_HOME: ${XDG_CACHE_HOME:-<unset>}"
         return 0
     fi
@@ -331,14 +331,14 @@ clean_github_cli_cache() {
     esac
     local physical_cache_path="${physical_parent%/}/${cache_path##*/}"
 
-    if ! _mole_snapshot_path_identity "$physical_cache_path" ||
-        [[ "$_MOLE_PATH_SNAPSHOT_PARENT" != "$physical_parent" ]]; then
+    if ! _void_snapshot_path_identity "$physical_cache_path" ||
+        [[ "$_VOID_PATH_SNAPSHOT_PARENT" != "$physical_parent" ]]; then
         debug_log "Skipping GitHub CLI cache because its identity could not be verified: $cache_path"
         return 0
     fi
-    local expected_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-    local expected_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-    local expected_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+    local expected_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+    local expected_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+    local expected_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
 
     if ! validate_path_for_deletion "$cache_path" > /dev/null 2>&1 ||
         ! validate_path_for_deletion "$physical_cache_path" > /dev/null 2>&1; then
@@ -362,15 +362,15 @@ clean_github_cli_cache() {
     fi
 
     command -v gh > /dev/null 2>&1 || return 0
-    local _MOLE_CLEAN_GUARD_REASON=""
-    if ! mole_clean_process_guard github_cli_process_state "GitHub CLI started"; then
-        mole_report_guard_stop "GitHub CLI cache" mole_defer_cleanup_family "GitHub CLI"
+    local _VOID_CLEAN_GUARD_REASON=""
+    if ! void_clean_process_guard github_cli_process_state "GitHub CLI started"; then
+        void_report_guard_stop "GitHub CLI cache" void_defer_cleanup_family "GitHub CLI"
         return 0
     fi
     local probe_status=0
-    run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         env XDG_CACHE_HOME="$physical_parent" gh config clear-cache --help > /dev/null 2>&1 || probe_status=$?
-    if mole_rc_timeout_or_signal "$probe_status"; then
+    if void_rc_timeout_or_signal "$probe_status"; then
         return "$probe_status"
     fi
     if [[ $probe_status -ne 0 ]]; then
@@ -384,7 +384,7 @@ clean_github_cli_cache() {
         return 0
     fi
 
-    local _MOLE_GITHUB_CLI_CLEAR_REASON=""
+    local _VOID_GITHUB_CLI_CLEAR_REASON=""
     local clear_status=0
     if [[ -t 1 ]]; then
         start_section_spinner "Cleaning GitHub CLI cache..."
@@ -399,19 +399,19 @@ clean_github_cli_cache() {
     if [[ $clear_status -eq 0 ]]; then
         echo -e "  ${GREEN}${ICON_SUCCESS}${NC} GitHub CLI cache"
         note_activity
-        log_operation "${MOLE_CURRENT_COMMAND:-clean}" "REMOVED" "$cache_path" "owner command: GitHub CLI cache"
+        log_operation "${VOID_CURRENT_COMMAND:-clean}" "REMOVED" "$cache_path" "owner command: GitHub CLI cache"
         return 0
     fi
-    if mole_rc_timeout_or_signal "$clear_status"; then
+    if void_rc_timeout_or_signal "$clear_status"; then
         return "$clear_status"
     fi
 
-    case "$_MOLE_GITHUB_CLI_CLEAR_REASON" in
+    case "$_VOID_GITHUB_CLI_CLEAR_REASON" in
         "owner active")
-            mole_defer_cleanup_family "GitHub CLI"
+            void_defer_cleanup_family "GitHub CLI"
             ;;
         "process state unknown" | "cache path changed" | "owner cleanup failed")
-            echo -e "  ${GRAY}${ICON_WARNING}${NC} GitHub CLI cache · stopped (${_MOLE_GITHUB_CLI_CLEAR_REASON})"
+            echo -e "  ${GRAY}${ICON_WARNING}${NC} GitHub CLI cache · stopped (${_VOID_GITHUB_CLI_CLEAR_REASON})"
             note_activity
             ;;
         *)
@@ -447,7 +447,7 @@ conda_cache_whitelisted() {
     local root
     for root in "$@"; do
         [[ -n "$root" ]] || continue
-        if is_path_whitelisted "$root" 2> /dev/null || is_path_whitelisted "$root/.mole-cache-guard" 2> /dev/null; then
+        if is_path_whitelisted "$root" 2> /dev/null || is_path_whitelisted "$root/.void-cache-guard" 2> /dev/null; then
             return 0
         fi
     done
@@ -476,8 +476,8 @@ clean_conda_metadata_caches() {
         # Conda also cleans custom pkgs_dirs. Query `conda info --json` once to
         # verify the binary and validate the complete owner snapshot together.
         local conda_info="" info_rc=0 roots_text="" root=""
-        conda_info=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" conda info --json 2> /dev/null) || info_rc=$?
-        mole_rc_signal "$info_rc" && return "$info_rc"
+        conda_info=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" conda info --json 2> /dev/null) || info_rc=$?
+        void_rc_signal "$info_rc" && return "$info_rc"
         if [[ $info_rc -eq 0 ]]; then
             roots_text=$(_owner_json_path_list "$conda_info" pkgs_dirs) || return 0
             conda_pkg_roots=()
@@ -488,11 +488,11 @@ clean_conda_metadata_caches() {
             for root in "${conda_pkg_roots[@]}"; do
                 local root_rc=0
                 owner_cache_root_is_safe "$root" || root_rc=$?
-                mole_rc_signal "$root_rc" && return "$root_rc"
+                void_rc_signal "$root_rc" && return "$root_rc"
                 [[ $root_rc -eq 0 ]] || return 0
             done
             clean_tool_cache "conda index/tarball/log caches" "${conda_pkg_roots[0]}" \
-                run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" conda clean --yes --index-cache --tarballs --logfiles || return $?
+                run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" conda clean --yes --index-cache --tarballs --logfiles || return $?
             return 0
         fi
     fi
@@ -506,10 +506,10 @@ clean_conda_metadata_caches() {
 
 micromamba_process_state() {
     # mamba 2 is the same libmamba program under another name.
-    mole_pgrep_any -x micromamba -x mamba
+    void_pgrep_any -x micromamba -x mamba
 }
 
-# Mole runs outside the shell that set micromamba up, which defines a shell
+# Void runs outside the shell that set micromamba up, which defines a shell
 # function rather than a PATH entry. `micromamba shell init` exports MAMBA_EXE,
 # Homebrew puts the binary on PATH, the install script (micro.mamba.pm) puts it
 # in ~/.local/bin, which a stock macOS PATH lacks, and a ~/micromamba root
@@ -529,8 +529,8 @@ _micromamba_binary() {
 # Rebind the owner check at the command boundary, after root validation.
 # `--yes` answers the only prompt; stdin is closed so nothing can wait on it.
 _micromamba_clean_guarded() {
-    local _MOLE_CLEAN_GUARD_REASON=""
-    mole_clean_process_guard micromamba_process_state "micromamba started" || return 1
+    local _VOID_CLEAN_GUARD_REASON=""
+    void_clean_process_guard micromamba_process_state "micromamba started" || return 1
     "$@" < /dev/null
 }
 
@@ -547,8 +547,8 @@ clean_micromamba_caches() {
     # `micromamba clean` acts on every package cache it is configured with, so
     # validate the complete owner snapshot before authorizing it, as for conda.
     local info="" info_rc=0 roots_text="" root=""
-    info=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$micromamba_bin" info --json < /dev/null 2> /dev/null) || info_rc=$?
-    mole_rc_signal "$info_rc" && return "$info_rc"
+    info=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$micromamba_bin" info --json < /dev/null 2> /dev/null) || info_rc=$?
+    void_rc_signal "$info_rc" && return "$info_rc"
     [[ $info_rc -eq 0 ]] || return 0
     roots_text=$(_owner_json_path_list "$info" "package cache") || return 0
     local -a pkg_roots=()
@@ -557,7 +557,7 @@ clean_micromamba_caches() {
     done <<< "$roots_text"
 
     # `micromamba clean` creates every cache folder it lists, so a Mac where
-    # micromamba never downloaded a package gets no folders from Mole.
+    # micromamba never downloaded a package gets no folders from Void.
     local first_present=""
     for root in "${pkg_roots[@]}"; do
         if [[ -d "$root" ]]; then
@@ -577,29 +577,29 @@ clean_micromamba_caches() {
             echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $description · skipped (whitelist)"
         fi
         note_activity
-        log_operation "${MOLE_CURRENT_COMMAND:-clean}" "SKIPPED" "$root" "whitelist"
+        log_operation "${VOID_CURRENT_COMMAND:-clean}" "SKIPPED" "$root" "whitelist"
         return 0
     done
     for root in "${pkg_roots[@]}"; do
         local root_rc=0
         owner_cache_root_is_safe "$root" || root_rc=$?
-        mole_rc_signal "$root_rc" && return "$root_rc"
+        void_rc_signal "$root_rc" && return "$root_rc"
         [[ $root_rc -eq 0 ]] || return 0
     done
 
-    local _MOLE_CLEAN_GUARD_REASON=""
-    if ! mole_clean_process_guard micromamba_process_state "micromamba started"; then
-        mole_report_guard_stop "$description" mole_defer_cleanup_family "micromamba"
+    local _VOID_CLEAN_GUARD_REASON=""
+    if ! void_clean_process_guard micromamba_process_state "micromamba started"; then
+        void_report_guard_stop "$description" void_defer_cleanup_family "micromamba"
         return 0
     fi
     clean_tool_cache "$description" "$first_present" \
-        _micromamba_clean_guarded run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
+        _micromamba_clean_guarded run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" \
         "$micromamba_bin" clean --yes --index-cache --tarballs || return $?
     return 0
 }
 
 gradle_daemon_running() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -f "org.gradle.launcher.daemon" \
         -f "GradleDaemon"
 }
@@ -641,7 +641,7 @@ is_safe_pnpm_store_path() {
 # Emit candidate pnpm binaries already installed locally. Never downloads.
 # Order: PATH pnpm first, then the standalone install's PNPM_HOME (default
 # ~/Library/pnpm, put on PATH only by the user's shell profile, so a cron,
-# launchd or agent run of `mo clean` never saw it and left its store
+# launchd or agent run of `vo clean` never saw it and left its store
 # unmentioned), then mise versioned installs. Callers dedupe by resolved
 # store path (issue #1370).
 # shellcheck disable=SC2329
@@ -725,7 +725,7 @@ list_installed_pnpm_binaries() {
     fi
 }
 
-_MOLE_PNPM_STORE_PATHS=()
+_VOID_PNPM_STORE_PATHS=()
 
 # Prune every distinct pnpm store generation reachable through an already
 # installed matching pnpm binary. Owner command only (plain `store prune`,
@@ -733,7 +733,7 @@ _MOLE_PNPM_STORE_PATHS=()
 # binaries that resolve to the same generation run once (issue #1370).
 # shellcheck disable=SC2329
 clean_pnpm_stores() {
-    _MOLE_PNPM_STORE_PATHS=()
+    _VOID_PNPM_STORE_PATHS=()
     local pnpm_default_store="$HOME/Library/pnpm/store"
 
     if pnpm_process_blocks_prune; then
@@ -766,9 +766,9 @@ clean_pnpm_stores() {
         # under offline settings rather than paying an extra Node startup for --version.
         local store_rc=0
         store_path=$(COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 run_with_timeout \
-            "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$pnpm_bin" store path 2> /dev/null) || store_rc=$?
+            "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$pnpm_bin" store path 2> /dev/null) || store_rc=$?
         stop_section_spinner
-        mole_rc_signal "$store_rc" && return "$store_rc"
+        void_rc_signal "$store_rc" && return "$store_rc"
         if [[ $store_rc -ne 0 ]]; then
             debug_log "Skipping unusable pnpm binary: $pnpm_bin"
             continue
@@ -780,15 +780,15 @@ clean_pnpm_stores() {
         fi
         store_path="${store_path%/}"
 
-        store_identity=$(mole_path_identity "$store_path")
-        if [[ ${#seen_stores[@]} -gt 0 ]] && mole_identity_in_list "$store_identity" "${seen_stores[@]}"; then
+        store_identity=$(void_path_identity "$store_path")
+        if [[ ${#seen_stores[@]} -gt 0 ]] && void_identity_in_list "$store_identity" "${seen_stores[@]}"; then
             debug_log "pnpm store already scheduled: $store_path"
             continue
         fi
         seen_stores+=("$store_identity")
-        _MOLE_PNPM_STORE_PATHS+=("$store_path")
+        _VOID_PNPM_STORE_PATHS+=("$store_path")
 
-        COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 clean_tool_cache "pnpm cache" "$store_path" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" env COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 "$pnpm_bin" store prune || return $?
+        COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 clean_tool_cache "pnpm cache" "$store_path" run_with_timeout "$VOID_TIMEOUT_PKG_CLEANUP_SEC" env COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 "$pnpm_bin" store prune || return $?
         pruned_any=true
     done
 
@@ -800,10 +800,10 @@ clean_pnpm_stores() {
 # npm/pnpm/yarn/bun caches.
 # bun 1.4 runs `bun pm` only inside a project: from a folder with no
 # package.json at or above it, `bun pm cache` and `bun pm cache rm` exit 1 with
-# "No package.json was found" and touch nothing, so a mo clean started from
-# HOME skipped a 577MB cache without a word. Both run from one Mole-owned
+# "No package.json was found" and touch nothing, so a vo clean started from
+# HOME skipped a 577MB cache without a word. Both run from one Void-owned
 # folder that holds only an empty package.json, which bun leaves as it is. That
-# also keeps a bunfig.toml in the folder mo clean started from out of the root
+# also keeps a bunfig.toml in the folder vo clean started from out of the root
 # the two agree on; BUN_INSTALL_CACHE_DIR and the global bunfig still apply.
 # `bun --cwd` is no way around it, since bun then looks for a script named pm.
 _bun_pm_project_dir() {
@@ -817,14 +817,14 @@ _bun_pm_project_dir() {
 _bun_pm_cache_rm() {
     local project_dir="$1"
     shift
-    local _MOLE_CLEAN_GUARD_REASON=""
-    mole_clean_process_guard bun_process_state "bun started" || return 1
+    local _VOID_CLEAN_GUARD_REASON=""
+    void_clean_process_guard bun_process_state "bun started" || return 1
     (cd "$project_dir" && "$@")
 }
 
 clean_bun_cache() {
     local bun_default_cache="$HOME/.bun/install/cache"
-    if ! command -v bun > /dev/null 2>&1 || ! run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" bun --version > /dev/null 2>&1; then
+    if ! command -v bun > /dev/null 2>&1 || ! run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" bun --version > /dev/null 2>&1; then
         _dev_safe_clean_owner_absent_cache bun_process_state "bun" "$bun_default_cache"/* "Bun cache"
         return $?
     fi
@@ -832,9 +832,9 @@ clean_bun_cache() {
     local bun_cache_path="" cache_rc=0 bun_project_dir=""
     bun_project_dir=$(_bun_pm_project_dir) || return 0
     if [[ -t 1 ]]; then start_section_spinner "Checking bun cache path..."; fi
-    bun_cache_path=$(cd "$bun_project_dir" && run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" bun pm cache 2> /dev/null) || cache_rc=$?
+    bun_cache_path=$(cd "$bun_project_dir" && run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" bun pm cache 2> /dev/null) || cache_rc=$?
     if [[ -t 1 ]]; then stop_section_spinner; fi
-    mole_rc_signal "$cache_rc" && return "$cache_rc"
+    void_rc_signal "$cache_rc" && return "$cache_rc"
     # `bun pm cache rm` clears bun's configured root. A failed lookup is not
     # permission to check the default path and let bun clear a different one.
     [[ $cache_rc -eq 0 && "$bun_cache_path" == /* && "$bun_cache_path" != *$'\n'* ]] || return 0
@@ -842,13 +842,13 @@ clean_bun_cache() {
     # "/" strips to empty, and clean_tool_cache skips root policy for an empty path.
     [[ -n "$bun_cache_path" ]] || return 0
 
-    local _MOLE_CLEAN_GUARD_REASON=""
+    local _VOID_CLEAN_GUARD_REASON=""
     if ! is_path_whitelisted "$bun_cache_path" &&
-        ! mole_clean_process_guard bun_process_state "bun started"; then
-        mole_report_guard_stop "bun cache" mole_defer_cleanup_family "bun"
+        ! void_clean_process_guard bun_process_state "bun started"; then
+        void_report_guard_stop "bun cache" void_defer_cleanup_family "bun"
     else
         clean_tool_cache "bun cache" "$bun_cache_path" \
-            _bun_pm_cache_rm "$bun_project_dir" run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" bun pm cache rm || return $?
+            _bun_pm_cache_rm "$bun_project_dir" run_with_timeout "$VOID_TIMEOUT_PKG_LIST_SEC" bun pm cache rm || return $?
     fi
 
     local bun_cache_physical="$bun_cache_path" bun_default_physical="$bun_default_cache"
@@ -873,12 +873,12 @@ clean_dev_npm() {
     if command -v npm > /dev/null 2>&1; then
         start_section_spinner "Checking npm cache path..."
         local npm_cache_rc=0
-        npm_cache_path=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" npm config get cache 2> /dev/null) || npm_cache_rc=$?
+        npm_cache_path=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" npm config get cache 2> /dev/null) || npm_cache_rc=$?
         stop_section_spinner
-        mole_rc_signal "$npm_cache_rc" && return "$npm_cache_rc"
+        void_rc_signal "$npm_cache_rc" && return "$npm_cache_rc"
 
-        if [[ $npm_cache_rc -eq 0 ]] && npm_cache_path=$(_mole_validate_custom_tool_root "$npm_cache_path"); then
-            clean_tool_cache "npm cache" "$npm_cache_path" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" npm cache clean --force || return $?
+        if [[ $npm_cache_rc -eq 0 ]] && npm_cache_path=$(_void_validate_custom_tool_root "$npm_cache_path"); then
+            clean_tool_cache "npm cache" "$npm_cache_path" run_with_timeout "$VOID_TIMEOUT_PKG_CLEANUP_SEC" npm cache clean --force || return $?
         else
             # Known default residuals below retain their own safe-clean guards;
             # do not run an owner command against an unresolved or unsafe root.
@@ -971,46 +971,46 @@ guarded_dev_cache_root_physical_path() {
 # safe_remove, so a path swap after discovery cannot redirect deletion.
 guarded_dev_cache_cleanup_state() {
     local process_state=0
-    "$_MOLE_DEV_CACHE_PROCESS_PROBE" || process_state=$?
+    "$_VOID_DEV_CACHE_PROCESS_PROBE" || process_state=$?
     [[ $process_state -eq 1 ]] || return "$process_state"
 
     local physical_now=""
     physical_now=$(guarded_dev_cache_root_physical_path \
-        "$_MOLE_DEV_CACHE_CONTAINER" "$_MOLE_DEV_CACHE_ROOT") || return 2
-    [[ "$physical_now" == "$_MOLE_DEV_CACHE_PHYSICAL" ]] || return 2
-    _mole_path_matches_identity \
-        "$_MOLE_DEV_CACHE_CONTAINER" \
-        "$_MOLE_DEV_CACHE_CONTAINER_PARENT" \
-        "$_MOLE_DEV_CACHE_CONTAINER_PARENT_ID" \
-        "$_MOLE_DEV_CACHE_CONTAINER_TARGET_ID" || return 2
-    _mole_path_matches_identity \
-        "$_MOLE_DEV_CACHE_ROOT" \
-        "$_MOLE_DEV_CACHE_ROOT_PARENT" \
-        "$_MOLE_DEV_CACHE_ROOT_PARENT_ID" \
-        "$_MOLE_DEV_CACHE_ROOT_TARGET_ID" || return 2
+        "$_VOID_DEV_CACHE_CONTAINER" "$_VOID_DEV_CACHE_ROOT") || return 2
+    [[ "$physical_now" == "$_VOID_DEV_CACHE_PHYSICAL" ]] || return 2
+    _void_path_matches_identity \
+        "$_VOID_DEV_CACHE_CONTAINER" \
+        "$_VOID_DEV_CACHE_CONTAINER_PARENT" \
+        "$_VOID_DEV_CACHE_CONTAINER_PARENT_ID" \
+        "$_VOID_DEV_CACHE_CONTAINER_TARGET_ID" || return 2
+    _void_path_matches_identity \
+        "$_VOID_DEV_CACHE_ROOT" \
+        "$_VOID_DEV_CACHE_ROOT_PARENT" \
+        "$_VOID_DEV_CACHE_ROOT_PARENT_ID" \
+        "$_VOID_DEV_CACHE_ROOT_TARGET_ID" || return 2
 
-    local guarded_path="${_MOLE_DEV_GUARDED_PATH:-}"
+    local guarded_path="${_VOID_DEV_GUARDED_PATH:-}"
     if [[ -n "$guarded_path" ]]; then
         [[ ! -L "$guarded_path" ]] || return 2
-        _mole_snapshot_path_identity "$guarded_path" || return 2
-        [[ "$_MOLE_PATH_SNAPSHOT_PARENT" == "$physical_now" ]] || return 2
+        _void_snapshot_path_identity "$guarded_path" || return 2
+        [[ "$_VOID_PATH_SNAPSHOT_PARENT" == "$physical_now" ]] || return 2
 
-        local leaf_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-        local leaf_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-        local leaf_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+        local leaf_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+        local leaf_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+        local leaf_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
         physical_now=$(guarded_dev_cache_root_physical_path \
-            "$_MOLE_DEV_CACHE_CONTAINER" "$_MOLE_DEV_CACHE_ROOT") || return 2
-        [[ "$physical_now" == "$_MOLE_DEV_CACHE_PHYSICAL" ]] || return 2
-        _mole_path_matches_identity \
-            "$_MOLE_DEV_CACHE_ROOT" \
-            "$_MOLE_DEV_CACHE_ROOT_PARENT" \
-            "$_MOLE_DEV_CACHE_ROOT_PARENT_ID" \
-            "$_MOLE_DEV_CACHE_ROOT_TARGET_ID" || return 2
+            "$_VOID_DEV_CACHE_CONTAINER" "$_VOID_DEV_CACHE_ROOT") || return 2
+        [[ "$physical_now" == "$_VOID_DEV_CACHE_PHYSICAL" ]] || return 2
+        _void_path_matches_identity \
+            "$_VOID_DEV_CACHE_ROOT" \
+            "$_VOID_DEV_CACHE_ROOT_PARENT" \
+            "$_VOID_DEV_CACHE_ROOT_PARENT_ID" \
+            "$_VOID_DEV_CACHE_ROOT_TARGET_ID" || return 2
 
-        _MOLE_SAFE_CLEAN_BOUND_PATH="$guarded_path"
-        _MOLE_SAFE_CLEAN_EXPECTED_PARENT="$leaf_parent"
-        _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID="$leaf_parent_id"
-        _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID="$leaf_target_id"
+        _VOID_SAFE_CLEAN_BOUND_PATH="$guarded_path"
+        _VOID_SAFE_CLEAN_EXPECTED_PARENT="$leaf_parent"
+        _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID="$leaf_parent_id"
+        _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID="$leaf_target_id"
     fi
     return 1
 }
@@ -1023,11 +1023,11 @@ clean_guarded_dev_cache_root() {
     local display_name="$5"
     shift 5
     [[ $# -gt 0 ]] || return 0
-    mole_cleanup_targets_exist "$@" || return 0
+    void_cleanup_targets_exist "$@" || return 0
 
-    local _MOLE_CLEAN_GUARD_REASON=""
-    if ! mole_clean_process_guard "$process_probe" "$family started"; then
-        mole_report_guard_stop "$display_name" mole_defer_cleanup_family "$family"
+    local _VOID_CLEAN_GUARD_REASON=""
+    if ! void_clean_process_guard "$process_probe" "$family started"; then
+        void_report_guard_stop "$display_name" void_defer_cleanup_family "$family"
         return 0
     fi
 
@@ -1038,34 +1038,34 @@ clean_guarded_dev_cache_root() {
         return 0
     fi
 
-    if ! _mole_snapshot_path_identity "$container_root"; then
+    if ! _void_snapshot_path_identity "$container_root"; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (cache path unsafe)"
         note_activity
         return 0
     fi
-    local container_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-    local container_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-    local container_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
-    if ! _mole_snapshot_path_identity "$cache_root"; then
+    local container_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+    local container_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+    local container_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
+    if ! _void_snapshot_path_identity "$cache_root"; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (cache path unsafe)"
         note_activity
         return 0
     fi
-    local root_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-    local root_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-    local root_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+    local root_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+    local root_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+    local root_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
 
-    local _MOLE_DEV_CACHE_CONTAINER="$container_root"
-    local _MOLE_DEV_CACHE_ROOT="$cache_root"
-    local _MOLE_DEV_CACHE_PHYSICAL="$physical_root"
-    local _MOLE_DEV_CACHE_CONTAINER_PARENT="$container_parent"
-    local _MOLE_DEV_CACHE_CONTAINER_PARENT_ID="$container_parent_id"
-    local _MOLE_DEV_CACHE_CONTAINER_TARGET_ID="$container_target_id"
-    local _MOLE_DEV_CACHE_ROOT_PARENT="$root_parent"
-    local _MOLE_DEV_CACHE_ROOT_PARENT_ID="$root_parent_id"
-    local _MOLE_DEV_CACHE_ROOT_TARGET_ID="$root_target_id"
-    local _MOLE_DEV_CACHE_PROCESS_PROBE="$process_probe"
-    local _MOLE_DEV_PROCESS_GUARD_UNKNOWN_REASON="process or cache path state unknown"
+    local _VOID_DEV_CACHE_CONTAINER="$container_root"
+    local _VOID_DEV_CACHE_ROOT="$cache_root"
+    local _VOID_DEV_CACHE_PHYSICAL="$physical_root"
+    local _VOID_DEV_CACHE_CONTAINER_PARENT="$container_parent"
+    local _VOID_DEV_CACHE_CONTAINER_PARENT_ID="$container_parent_id"
+    local _VOID_DEV_CACHE_CONTAINER_TARGET_ID="$container_target_id"
+    local _VOID_DEV_CACHE_ROOT_PARENT="$root_parent"
+    local _VOID_DEV_CACHE_ROOT_PARENT_ID="$root_parent_id"
+    local _VOID_DEV_CACHE_ROOT_TARGET_ID="$root_target_id"
+    local _VOID_DEV_CACHE_PROCESS_PROBE="$process_probe"
+    local _VOID_DEV_PROCESS_GUARD_UNKNOWN_REASON="process or cache path state unknown"
     local clean_rc=0
     _dev_safe_clean_process_guarded \
         guarded_dev_cache_cleanup_state \
@@ -1078,7 +1078,7 @@ clean_guarded_dev_cache_root() {
 }
 
 pyinstaller_build_process_state() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -x pyinstaller \
         -f "[p]yinstaller" \
         -f "[P]yInstaller"
@@ -1111,7 +1111,7 @@ clang_module_cache_process_state() {
     local xcode_state=0
     xcode_build_tooling_process_state || xcode_state=$?
     [[ $xcode_state -eq 1 ]] || return "$xcode_state"
-    mole_pgrep_any \
+    void_pgrep_any \
         -x clang \
         -x clangd \
         -x swiftc \
@@ -1122,13 +1122,13 @@ clang_module_cache_process_state() {
 clean_clang_module_cache() {
     local darwin_user_cache=""
     local resolver_rc=0
-    darwin_user_cache=$(mole_darwin_user_cache_root) || resolver_rc=$?
+    darwin_user_cache=$(void_darwin_user_cache_root) || resolver_rc=$?
     if [[ $resolver_rc -ne 0 ]]; then
-        if mole_rc_timeout "$resolver_rc"; then
+        if void_rc_timeout "$resolver_rc"; then
             debug_log "Skipping Clang module cache: DARWIN_USER_CACHE_DIR lookup timed out"
             return 0
         fi
-        mole_rc_signal "$resolver_rc" && return "$resolver_rc"
+        void_rc_signal "$resolver_rc" && return "$resolver_rc"
         return 0
     fi
 
@@ -1157,10 +1157,10 @@ clean_dev_python() {
     # Check pip3 is functional and resolve its cache dir in a single Python launch
     if command -v pip3 > /dev/null 2>&1; then
         local pip_cache_path pip_cache_rc=0
-        pip_cache_path=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" pip3 cache dir 2> /dev/null) || pip_cache_rc=$?
-        mole_rc_signal "$pip_cache_rc" && return "$pip_cache_rc"
+        pip_cache_path=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" pip3 cache dir 2> /dev/null) || pip_cache_rc=$?
+        void_rc_signal "$pip_cache_rc" && return "$pip_cache_rc"
         if [[ $pip_cache_rc -eq 0 && "$pip_cache_path" == /* && "$pip_cache_path" != *$'\n'* ]]; then
-            clean_tool_cache "pip cache" "$pip_cache_path" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" pip3 cache purge || return $?
+            clean_tool_cache "pip cache" "$pip_cache_path" run_with_timeout "$VOID_TIMEOUT_PKG_CLEANUP_SEC" pip3 cache purge || return $?
         fi
     fi
     safe_clean ~/.pyenv/cache/* "pyenv cache"
@@ -1199,7 +1199,7 @@ go_cache_process_state() {
     # cache's whole-root RemoveAll has no equivalent operation-wide lock, so
     # only that root needs the active owner-process gate.
     [[ "$cache_kind" == "GOCACHE" ]] && return 1
-    mole_pgrep_any -x go -x gopls
+    void_pgrep_any -x go -x gopls
 }
 
 # Resolve an owner-reported Go cache root to a stable physical directory. A
@@ -1246,9 +1246,9 @@ _run_go_cache_clean_bound() {
     local cache_kind="$9"
     local clean_flag="${10}"
     local owner_dry_run="${11}"
-    local clean_budget="${12:-$MOLE_TIMEOUT_PKG_CLEANUP_SEC}"
+    local clean_budget="${12:-$VOID_TIMEOUT_PKG_CLEANUP_SEC}"
 
-    _MOLE_GO_CACHE_BOUND_REASON=""
+    _VOID_GO_CACHE_BOUND_REASON=""
 
     # The entry check only proves the root was not a symlink when the caller
     # looked. A directory swapped for a link afterwards survives the identity
@@ -1256,25 +1256,25 @@ _run_go_cache_clean_bound() {
     # link resolves to instead of the module root. Re-read the link bit here,
     # at the last hop before the owner command runs.
     if [[ "$cache_kind" == "GOMODCACHE" && -L "$cache_root" ]]; then
-        _MOLE_GO_CACHE_BOUND_REASON="symlinked module root"
+        _VOID_GO_CACHE_BOUND_REASON="symlinked module root"
         return 1
     fi
 
     local process_state=0
     go_cache_process_state "$cache_kind" || process_state=$?
     if [[ $process_state -eq 0 ]]; then
-        _MOLE_GO_CACHE_BOUND_REASON="Go started"
+        _VOID_GO_CACHE_BOUND_REASON="Go started"
         return 1
     elif [[ $process_state -ne 1 ]]; then
-        _MOLE_GO_CACHE_BOUND_REASON="process state unknown"
+        _VOID_GO_CACHE_BOUND_REASON="process state unknown"
         return 1
     fi
 
-    if ! _mole_path_matches_identity \
+    if ! _void_path_matches_identity \
         "$cache_root" "$lexical_parent" "$lexical_parent_id" "$lexical_target_id" ||
-        ! _mole_path_matches_identity \
+        ! _void_path_matches_identity \
             "$physical_root" "$physical_parent" "$physical_parent_id" "$physical_target_id"; then
-        _MOLE_GO_CACHE_BOUND_REASON="cache path state unknown"
+        _VOID_GO_CACHE_BOUND_REASON="cache path state unknown"
         return 1
     fi
 
@@ -1335,7 +1335,7 @@ clean_go_cache_root() {
     local process_state=0
     go_cache_process_state "$cache_kind" || process_state=$?
     if [[ $process_state -eq 0 ]]; then
-        mole_defer_cleanup_family "Go"
+        void_defer_cleanup_family "Go"
         return 0
     elif [[ $process_state -ne 1 ]]; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (process state unknown)"
@@ -1343,33 +1343,33 @@ clean_go_cache_root() {
         return 0
     fi
 
-    if ! _mole_snapshot_path_identity "$cache_root"; then
+    if ! _void_snapshot_path_identity "$cache_root"; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (cache path unsafe)"
         note_activity
         return 0
     fi
-    local lexical_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-    local lexical_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-    local lexical_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
-    if ! _mole_snapshot_path_identity "$physical_root"; then
+    local lexical_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+    local lexical_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+    local lexical_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
+    if ! _void_snapshot_path_identity "$physical_root"; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (cache path unsafe)"
         note_activity
         return 0
     fi
-    local physical_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-    local physical_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-    local physical_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+    local physical_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+    local physical_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+    local physical_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
 
-    local _MOLE_GO_CACHE_BOUND_REASON=""
+    local _VOID_GO_CACHE_BOUND_REASON=""
     local command_status=0
     local size_before_kb="" size_rc=0 freed_kb=0
     if [[ "$DRY_RUN" != "true" ]]; then
         [[ -t 1 ]] && start_section_spinner "Cleaning $display_name..."
         # Same before/after measurement as clean_tool_cache.
         size_before_kb=$(_owner_cache_size_kb "$cache_root") || size_rc=$?
-        if mole_rc_signal "$size_rc"; then
+        if void_rc_signal "$size_rc"; then
             [[ -t 1 ]] && stop_section_spinner
-            _mole_record_clean_cancellation "$size_rc" "$display_name"
+            _void_record_clean_cancellation "$size_rc" "$display_name"
             return "$size_rc"
         fi
         [[ $size_rc -eq 0 ]] || size_before_kb=""
@@ -1384,7 +1384,7 @@ clean_go_cache_root() {
         "$cache_kind" "$clean_flag" "$DRY_RUN" "$clean_budget" || command_status=$?
     # Record the completed cleanup before measuring the remaining cache.
     if [[ "$DRY_RUN" != "true" && $command_status -eq 0 ]]; then
-        log_operation "${MOLE_CURRENT_COMMAND:-clean}" "REMOVED" "$cache_root" "owner command: $display_name"
+        log_operation "${VOID_CURRENT_COMMAND:-clean}" "REMOVED" "$cache_root" "owner command: $display_name"
     fi
     local after_rc=0
     if [[ "$DRY_RUN" != "true" && $command_status -eq 0 && -n "$size_before_kb" ]]; then
@@ -1406,18 +1406,18 @@ clean_go_cache_root() {
             echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} $display_name · would clean"
         elif ((freed_kb > 0)); then
             echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $display_name · $(colorize_human_size "$(bytes_to_human_kb "$freed_kb")")"
-            mole_add_cleaned_row 0 "$freed_kb"
+            void_add_cleaned_row 0 "$freed_kb"
         else
             echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $display_name"
         fi
         note_activity
-        if mole_rc_signal "$after_rc"; then
-            _mole_record_clean_cancellation "$after_rc" "$display_name"
+        if void_rc_signal "$after_rc"; then
+            _void_record_clean_cancellation "$after_rc" "$display_name"
             return "$after_rc"
         fi
         return 0
     fi
-    if mole_rc_timeout "$command_status"; then
+    if void_rc_timeout "$command_status"; then
         # A timed-out `go clean` skips this one cache instead of cancelling
         # unrelated cleanup, as clean_tool_cache does for its owner commands.
         # Go may already have removed part of the root, so say it stopped.
@@ -1426,15 +1426,15 @@ clean_go_cache_root() {
         log_warning_to_file "$display_name timed out after ${clean_budget}s and was skipped: go clean $clean_flag $physical_root"
         return 0
     fi
-    if mole_rc_signal "$command_status"; then
-        _mole_record_clean_cancellation "$command_status" "$display_name"
+    if void_rc_signal "$command_status"; then
+        _void_record_clean_cancellation "$command_status" "$display_name"
         return "$command_status"
     fi
 
-    if [[ "$_MOLE_GO_CACHE_BOUND_REASON" == "Go started" ]]; then
-        mole_defer_cleanup_family "Go"
-    elif [[ -n "$_MOLE_GO_CACHE_BOUND_REASON" ]]; then
-        echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${_MOLE_GO_CACHE_BOUND_REASON})"
+    if [[ "$_VOID_GO_CACHE_BOUND_REASON" == "Go started" ]]; then
+        void_defer_cleanup_family "Go"
+    elif [[ -n "$_VOID_GO_CACHE_BOUND_REASON" ]]; then
+        echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${_VOID_GO_CACHE_BOUND_REASON})"
         note_activity
     else
         echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (owner cleanup failed)"
@@ -1453,21 +1453,21 @@ clean_dev_go() {
     local go_mod_cache=""
     local go_build_cache=""
     local resolver_rc=0
-    go_mod_cache=$(mole_go_cache_root GOMODCACHE) || resolver_rc=$?
+    go_mod_cache=$(void_go_cache_root GOMODCACHE) || resolver_rc=$?
     # A slow `go env` leaves the roots unknown and nothing was deleted, so it
     # skips the Go caches only; a signal still stops the run.
-    if mole_rc_timeout "$resolver_rc"; then
+    if void_rc_timeout "$resolver_rc"; then
         debug_log "Skipping Go caches: go env GOMODCACHE timed out"
         return 0
-    elif mole_rc_timeout_or_signal "$resolver_rc"; then
+    elif void_rc_timeout_or_signal "$resolver_rc"; then
         return "$resolver_rc"
     fi
     resolver_rc=0
-    go_build_cache=$(mole_go_cache_root GOCACHE) || resolver_rc=$?
-    if mole_rc_timeout "$resolver_rc"; then
+    go_build_cache=$(void_go_cache_root GOCACHE) || resolver_rc=$?
+    if void_rc_timeout "$resolver_rc"; then
         debug_log "Skipping Go caches: go env GOCACHE timed out"
         return 0
-    elif mole_rc_timeout_or_signal "$resolver_rc"; then
+    elif void_rc_timeout_or_signal "$resolver_rc"; then
         return "$resolver_rc"
     fi
 
@@ -1484,17 +1484,17 @@ clean_dev_go() {
 get_mise_cache_path() {
     if [[ -n "${MISE_CACHE_DIR:-}" ]]; then
         local validated=""
-        validated=$(_mole_validate_custom_tool_root "$MISE_CACHE_DIR") || return 1
+        validated=$(_void_validate_custom_tool_root "$MISE_CACHE_DIR") || return 1
         printf '%s\n' "$validated"
         return 0
     fi
 
     if command -v mise > /dev/null 2>&1; then
         local mise_cache_path mise_cache_rc=0
-        mise_cache_path=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" mise cache path 2> /dev/null) || mise_cache_rc=$?
+        mise_cache_path=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" mise cache path 2> /dev/null) || mise_cache_rc=$?
         [[ $mise_cache_rc -eq 0 ]] || return "$mise_cache_rc"
         local validated=""
-        validated=$(_mole_validate_custom_tool_root "$mise_cache_path") || return 1
+        validated=$(_void_validate_custom_tool_root "$mise_cache_path") || return 1
         printf '%s\n' "$validated"
         return 0
     fi
@@ -1505,12 +1505,12 @@ get_mise_cache_path() {
 clean_dev_mise() {
     local mise_cache_path mise_cache_rc=0
     mise_cache_path=$(get_mise_cache_path) || mise_cache_rc=$?
-    mole_rc_signal "$mise_cache_rc" && return "$mise_cache_rc"
+    void_rc_signal "$mise_cache_rc" && return "$mise_cache_rc"
     [[ $mise_cache_rc -eq 0 ]] || return 0
 
     if command -v mise > /dev/null 2>&1; then
         if [[ "${DRY_RUN:-false}" != "true" ]]; then
-            clean_tool_cache "mise cache" "$mise_cache_path" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" mise cache clear || return $?
+            clean_tool_cache "mise cache" "$mise_cache_path" run_with_timeout "$VOID_TIMEOUT_PKG_CLEANUP_SEC" mise cache clear || return $?
         elif is_path_whitelisted "$mise_cache_path"; then
             echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} mise cache · would skip (whitelist)"
             note_activity
@@ -1530,7 +1530,7 @@ clean_dev_mise() {
 # Prints the normalized path and returns 0 when safe; returns 1 on relative
 # paths, traversal, control characters, symlinks, system roots, HOME itself,
 # or known user top-level folders (including APFS case and physical aliases).
-_mole_validate_custom_tool_root() {
+_void_validate_custom_tool_root() {
     local raw="${1:-}"
     [[ -n "$raw" && "$raw" == /* ]] || return 1
     case "$raw" in
@@ -1539,8 +1539,8 @@ _mole_validate_custom_tool_root() {
     [[ ! "$raw" =~ [[:cntrl:]] ]] || return 1
 
     local candidate="$raw"
-    if declare -F _mole_normalize_deletion_policy_path > /dev/null 2>&1; then
-        candidate=$(_mole_normalize_deletion_policy_path "$candidate")
+    if declare -F _void_normalize_deletion_policy_path > /dev/null 2>&1; then
+        candidate=$(_void_normalize_deletion_policy_path "$candidate")
     else
         local _slash="/" _double_slash="//"
         while [[ "$candidate" == *"$_double_slash"* ]]; do
@@ -1571,17 +1571,17 @@ _mole_validate_custom_tool_root() {
     fi
 
     local lower_home="" lower_phys_home=""
-    _mole_lower_home lower_home
+    _void_lower_home lower_home
     if [[ -d "$HOME" ]]; then
         local phys_home=""
         phys_home=$(cd -P "$HOME" 2> /dev/null && pwd -P) || phys_home=""
-        [[ -n "$phys_home" ]] && mole_ascii_lowercase lower_phys_home "${phys_home%/}"
+        [[ -n "$phys_home" ]] && void_ascii_lowercase lower_phys_home "${phys_home%/}"
     fi
 
     local form lower_candidate home_root
     for form in "${forms[@]}"; do
         lower_candidate=""
-        mole_ascii_lowercase lower_candidate "$form"
+        void_ascii_lowercase lower_candidate "$form"
         case "$lower_candidate" in
             "" | / | /system | /system/* | /library | /applications | /users | /volumes | \
                 /tmp | /private/tmp | /var | /private/var | /etc | /etc/* | \
@@ -1632,7 +1632,7 @@ resolve_tool_home() {
     local default_home="$2"
     local validated=""
 
-    if validated=$(_mole_validate_custom_tool_root "$env_value"); then
+    if validated=$(_void_validate_custom_tool_root "$env_value"); then
         printf '%s\n' "$validated"
         return 0
     fi
@@ -1642,7 +1642,7 @@ resolve_tool_home() {
 # Cargo and rustc read registry sources throughout builds. Returns the shared
 # process tri-state: 0 active, 1 idle, 2 unknown.
 rust_build_process_state() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -x cargo \
         -x rustc \
         -x rustdoc \
@@ -1656,7 +1656,7 @@ rust_build_process_state() {
 # of those names counts as a writer. Returns tri-state: 0 active, 1 idle,
 # 2 unknown.
 rustup_process_state() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -x rustup \
         -x rustup-init \
         -x cargo \
@@ -1674,23 +1674,23 @@ rustup_downloads_cleanup_state() {
 
     local physical_now
     physical_now=$(rust_cache_root_physical_path \
-        "$_MOLE_RUST_CARGO_HOME" "$_MOLE_RUST_CACHE_ROOT") || return 2
-    [[ "$physical_now" == "$_MOLE_RUST_CACHE_PHYSICAL" ]] || return 2
+        "$_VOID_RUST_CARGO_HOME" "$_VOID_RUST_CACHE_ROOT") || return 2
+    [[ "$physical_now" == "$_VOID_RUST_CACHE_PHYSICAL" ]] || return 2
 
-    local guarded_path="${_MOLE_DEV_GUARDED_PATH:-}"
+    local guarded_path="${_VOID_DEV_GUARDED_PATH:-}"
     if [[ -n "$guarded_path" ]]; then
-        _mole_snapshot_path_identity "$guarded_path" || return 2
-        [[ "$_MOLE_PATH_SNAPSHOT_PARENT" == "$physical_now" ]] || return 2
+        _void_snapshot_path_identity "$guarded_path" || return 2
+        [[ "$_VOID_PATH_SNAPSHOT_PARENT" == "$physical_now" ]] || return 2
 
         local physical_after
         physical_after=$(rust_cache_root_physical_path \
-            "$_MOLE_RUST_CARGO_HOME" "$_MOLE_RUST_CACHE_ROOT") || return 2
+            "$_VOID_RUST_CARGO_HOME" "$_VOID_RUST_CACHE_ROOT") || return 2
         [[ "$physical_after" == "$physical_now" ]] || return 2
 
-        _MOLE_SAFE_CLEAN_BOUND_PATH="$guarded_path"
-        _MOLE_SAFE_CLEAN_EXPECTED_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-        _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-        _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+        _VOID_SAFE_CLEAN_BOUND_PATH="$guarded_path"
+        _VOID_SAFE_CLEAN_EXPECTED_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+        _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+        _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
     fi
     return 1
 }
@@ -1725,27 +1725,27 @@ rust_cache_cleanup_state() {
 
     local physical_now
     physical_now=$(rust_cache_root_physical_path \
-        "$_MOLE_RUST_CARGO_HOME" "$_MOLE_RUST_CACHE_ROOT") || return 2
-    [[ "$physical_now" == "$_MOLE_RUST_CACHE_PHYSICAL" ]] || return 2
+        "$_VOID_RUST_CARGO_HOME" "$_VOID_RUST_CACHE_ROOT") || return 2
+    [[ "$physical_now" == "$_VOID_RUST_CACHE_PHYSICAL" ]] || return 2
 
     # Production safe_clean_guarded supplies the exact leaf it is about to
     # remove. Bind that object and its physical parent to safe_remove's final
     # identity check so replacing registry/src (or another Cargo cache root)
     # after this guard cannot redirect the pathname outside CARGO_HOME.
-    local guarded_path="${_MOLE_DEV_GUARDED_PATH:-}"
+    local guarded_path="${_VOID_DEV_GUARDED_PATH:-}"
     if [[ -n "$guarded_path" ]]; then
-        _mole_snapshot_path_identity "$guarded_path" || return 2
-        [[ "$_MOLE_PATH_SNAPSHOT_PARENT" == "$physical_now" ]] || return 2
+        _void_snapshot_path_identity "$guarded_path" || return 2
+        [[ "$_VOID_PATH_SNAPSHOT_PARENT" == "$physical_now" ]] || return 2
 
         local physical_after
         physical_after=$(rust_cache_root_physical_path \
-            "$_MOLE_RUST_CARGO_HOME" "$_MOLE_RUST_CACHE_ROOT") || return 2
+            "$_VOID_RUST_CARGO_HOME" "$_VOID_RUST_CACHE_ROOT") || return 2
         [[ "$physical_after" == "$physical_now" ]] || return 2
 
-        _MOLE_SAFE_CLEAN_BOUND_PATH="$guarded_path"
-        _MOLE_SAFE_CLEAN_EXPECTED_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-        _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-        _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+        _VOID_SAFE_CLEAN_BOUND_PATH="$guarded_path"
+        _VOID_SAFE_CLEAN_EXPECTED_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+        _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+        _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
     fi
     return 1
 }
@@ -1763,10 +1763,10 @@ clean_rust_dependency_cache_root() {
         return 0
     fi
 
-    local _MOLE_RUST_CARGO_HOME="$cargo_home"
-    local _MOLE_RUST_CACHE_ROOT="$cache_root"
-    local _MOLE_RUST_CACHE_PHYSICAL="$physical_root"
-    local _MOLE_DEV_PROCESS_GUARD_UNKNOWN_REASON="process or cache path state unknown"
+    local _VOID_RUST_CARGO_HOME="$cargo_home"
+    local _VOID_RUST_CACHE_ROOT="$cache_root"
+    local _VOID_RUST_CACHE_PHYSICAL="$physical_root"
+    local _VOID_DEV_PROCESS_GUARD_UNKNOWN_REASON="process or cache path state unknown"
     _dev_safe_clean_process_guarded \
         rust_cache_cleanup_state \
         "Rust" \
@@ -1779,11 +1779,11 @@ clean_rust_dependency_cache_root() {
 # root when a recording is closed without saving (one report: 14 files, 9.0
 # GB). Only that exact name directly in the getconf temp root, a regular file
 # with one link owned by the user, a day old, and only while Instruments is
-# not running; an unknown process state keeps them. Mole Mac's
+# not running; an unknown process state keeps them. Void Mac's
 # InstrumentsTracePolicy uses the same shape and age.
 clean_instruments_unsaved_traces() {
     local root resolved entry name token mtime now links
-    root=$(_mole_darwin_user_temp_dir) || return 0
+    root=$(_void_darwin_user_temp_dir) || return 0
     [[ -n "$root" && -d "$root" && ! -L "${root%/}" ]] || return 0
     resolved=$(cd -P "$root" 2> /dev/null && pwd) || return 0
     local -a traces=()
@@ -1817,7 +1817,7 @@ clean_instruments_unsaved_traces() {
 }
 
 _instruments_running() {
-    mole_pgrep_any -x Instruments -f '/Instruments[.]app/'
+    void_pgrep_any -x Instruments -f '/Instruments[.]app/'
 }
 
 # Rust/cargo caches. Honor CARGO_HOME / RUSTUP_HOME when they point at a
@@ -1830,9 +1830,9 @@ _instruments_running() {
 # registry/cache is emptied; removing both turns every previously working
 # offline build into a crates.io round trip. rust-analyzer also reads it
 # continuously and is not part of rust_build_process_state, so a deletion
-# would break IDE navigation for an editor Mole cannot see. Cargo 1.88+ owns
+# would break IDE navigation for an editor Void cannot see. Cargo 1.88+ owns
 # age-aware garbage collection for registry sources and git dependencies, so
-# Mole does not race that store with a second whole-tree policy.
+# Void does not race that store with a second whole-tree policy.
 clean_dev_rust() {
     local default_cargo_home="${HOME%/}/.cargo"
     local default_rustup_home="${HOME%/}/.rustup"
@@ -1844,12 +1844,12 @@ clean_dev_rust() {
     if [[ "$cargo_home" != "$default_cargo_home" && ! -d "${cargo_home}/registry/index" ]]; then
         cargo_home_ok=false
     fi
-    if [[ "$cargo_home_ok" == "true" ]] && mole_cleanup_targets_exist \
+    if [[ "$cargo_home_ok" == "true" ]] && void_cleanup_targets_exist \
         "${cargo_home}/registry/cache"/*; then
         local rust_state=0
         rust_build_process_state || rust_state=$?
         if [[ $rust_state -eq 0 ]]; then
-            mole_defer_cleanup_family "Rust"
+            void_defer_cleanup_family "Rust"
         elif [[ $rust_state -eq 1 ]]; then
             clean_rust_dependency_cache_root \
                 "$cargo_home" \
@@ -1865,12 +1865,12 @@ clean_dev_rust() {
     if [[ "$rustup_home" != "$default_rustup_home" && ! -d "${rustup_home}/toolchains" && ! -f "${rustup_home}/settings.toml" ]]; then
         rustup_home_ok=false
     fi
-    if [[ "$rustup_home_ok" == "true" && -d "${rustup_home}/downloads" ]] && mole_cleanup_targets_exist \
+    if [[ "$rustup_home_ok" == "true" && -d "${rustup_home}/downloads" ]] && void_cleanup_targets_exist \
         "${rustup_home}/downloads"/*; then
         local rustup_state=0
         rustup_process_state || rustup_state=$?
         if [[ $rustup_state -eq 0 ]]; then
-            mole_defer_cleanup_family "Rustup"
+            void_defer_cleanup_family "Rustup"
         elif [[ $rustup_state -eq 1 ]]; then
             local rustup_downloads_root="${rustup_home}/downloads"
             local physical_rustup_downloads
@@ -1879,10 +1879,10 @@ clean_dev_rust() {
                 note_activity
                 return 0
             fi
-            local _MOLE_RUST_CARGO_HOME="$rustup_home"
-            local _MOLE_RUST_CACHE_ROOT="$rustup_downloads_root"
-            local _MOLE_RUST_CACHE_PHYSICAL="$physical_rustup_downloads"
-            local _MOLE_DEV_PROCESS_GUARD_UNKNOWN_REASON="process or cache path state unknown"
+            local _VOID_RUST_CARGO_HOME="$rustup_home"
+            local _VOID_RUST_CACHE_ROOT="$rustup_downloads_root"
+            local _VOID_RUST_CACHE_PHYSICAL="$physical_rustup_downloads"
+            local _VOID_DEV_PROCESS_GUARD_UNKNOWN_REASON="process or cache path state unknown"
             local rustup_clean_rc=0
             _dev_safe_clean_process_guarded \
                 rustup_downloads_cleanup_state \
@@ -1927,7 +1927,7 @@ _version_dirs_besides() {
         others+=("$name")
     done
     [[ ${#others[@]} -gt 0 ]] || return 0
-    mole_join_names "${others[@]}"
+    void_join_names "${others[@]}"
 }
 
 # Helper: report a folder holding several installed versions.
@@ -1951,7 +1951,7 @@ check_multiple_versions() {
             fact=$(_version_dirs_besides "$dir" "$keep")
             [[ -n "$fact" ]] && fact+=" besides $keep"
         fi
-        mole_review_row "$tool_name" "$dir" "$count" "$fact"
+        void_review_row "$tool_name" "$dir" "$count" "$fact"
     fi
 }
 
@@ -2014,7 +2014,7 @@ _docker_prune_reclaimed_bytes() {
 # build used in the last 7 days, and dangling images (untagged layers a
 # rebuild left behind). Containers, volumes, networks and tagged images are
 # never touched. It runs only against a local engine that already answers,
-# so Mole never starts Docker Desktop or reaches a remote context (#1922).
+# so Void never starts Docker Desktop or reaches a remote context (#1922).
 # The engine serialises prune against running builds and keeps cache records
 # in use, so no process guard is needed. Docker Desktop's data folder is the
 # whitelist row that turns it off.
@@ -2024,9 +2024,9 @@ clean_docker_unused_data() {
     local whitelist_path="$HOME/Library/Containers/com.docker.docker/Data"
 
     local probe_rc=0
-    mole_docker_endpoint_is_local || probe_rc=$?
-    if mole_rc_signal "$probe_rc"; then
-        _mole_record_clean_cancellation "$probe_rc" "$description"
+    void_docker_endpoint_is_local || probe_rc=$?
+    if void_rc_signal "$probe_rc"; then
+        _void_record_clean_cancellation "$probe_rc" "$description"
         return "$probe_rc"
     fi
     if [[ $probe_rc -ne 0 ]]; then
@@ -2041,15 +2041,15 @@ clean_docker_unused_data() {
             echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $description · skipped (whitelist)"
         fi
         note_activity
-        log_operation "${MOLE_CURRENT_COMMAND:-clean}" "SKIPPED" "$whitelist_path" "whitelist"
+        log_operation "${VOID_CURRENT_COMMAND:-clean}" "SKIPPED" "$whitelist_path" "whitelist"
         return 0
     fi
 
     # A stopped engine stays stopped: the probe fails fast and nothing runs.
     probe_rc=0
-    run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" docker info --format '{{.ServerVersion}}' > /dev/null 2>&1 || probe_rc=$?
-    if mole_rc_signal "$probe_rc"; then
-        _mole_record_clean_cancellation "$probe_rc" "$description"
+    run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" docker info --format '{{.ServerVersion}}' > /dev/null 2>&1 || probe_rc=$?
+    if void_rc_signal "$probe_rc"; then
+        _void_record_clean_cancellation "$probe_rc" "$description"
         return "$probe_rc"
     fi
     if [[ $probe_rc -ne 0 ]]; then
@@ -2063,9 +2063,9 @@ clean_docker_unused_data() {
     # named after it; the legacy builder ignores the variable.
     local context_name="" steps="image"
     probe_rc=0
-    context_name=$(run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" docker context show 2> /dev/null) || probe_rc=$?
-    if mole_rc_signal "$probe_rc"; then
-        _mole_record_clean_cancellation "$probe_rc" "$description"
+    context_name=$(run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" docker context show 2> /dev/null) || probe_rc=$?
+    if void_rc_signal "$probe_rc"; then
+        _void_record_clean_cancellation "$probe_rc" "$description"
         return "$probe_rc"
     fi
     if [[ $probe_rc -eq 0 && "$context_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
@@ -2089,19 +2089,19 @@ clean_docker_unused_data() {
     for step in $steps; do
         output="" rc=0
         if [[ "$step" == "builder" ]]; then
-            output=$(run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" env BUILDX_BUILDER="$context_name" docker builder prune -f --filter until=168h 2> /dev/null) || rc=$?
+            output=$(run_with_timeout "$VOID_TIMEOUT_PKG_CLEANUP_SEC" env BUILDX_BUILDER="$context_name" docker builder prune -f --filter until=168h 2> /dev/null) || rc=$?
         else
-            output=$(run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" docker image prune -f 2> /dev/null) || rc=$?
+            output=$(run_with_timeout "$VOID_TIMEOUT_PKG_CLEANUP_SEC" docker image prune -f 2> /dev/null) || rc=$?
         fi
-        if mole_rc_signal "$rc"; then
+        if void_rc_signal "$rc"; then
             [[ -t 1 ]] && stop_section_spinner
             debug_log "$description: docker $step prune interrupted (exit $rc)"
-            _mole_record_clean_cancellation "$rc" "$description"
+            _void_record_clean_cancellation "$rc" "$description"
             return "$rc"
         fi
         if [[ $rc -ne 0 ]]; then
             debug_log "$description: docker $step prune exited $rc"
-            if mole_rc_timeout "$rc"; then
+            if void_rc_timeout "$rc"; then
                 log_warning_to_file "$description: docker $step prune timed out and was skipped"
             fi
             continue
@@ -2111,9 +2111,9 @@ clean_docker_unused_data() {
         # an unparsed total still changed the Mac, so every success is logged.
         if [[ "$bytes" =~ ^[0-9]+$ ]]; then
             total_bytes=$((total_bytes + bytes))
-            log_operation "${MOLE_CURRENT_COMMAND:-clean}" "REMOVED" "docker $step prune" "owner command: $(bytes_to_human "$bytes")"
+            log_operation "${VOID_CURRENT_COMMAND:-clean}" "REMOVED" "docker $step prune" "owner command: $(bytes_to_human "$bytes")"
         else
-            log_operation "${MOLE_CURRENT_COMMAND:-clean}" "REMOVED" "docker $step prune" "owner command"
+            log_operation "${VOID_CURRENT_COMMAND:-clean}" "REMOVED" "docker $step prune" "owner command"
         fi
     done
     [[ -t 1 ]] && stop_section_spinner
@@ -2122,7 +2122,7 @@ clean_docker_unused_data() {
     ((total_bytes > 0)) || return 0
     local freed_kb=$(((total_bytes + 1023) / 1024))
     echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $description · $(colorize_human_size "$(bytes_to_human_kb "$freed_kb")")"
-    mole_add_cleaned_row 0 "$freed_kb"
+    void_add_cleaned_row 0 "$freed_kb"
     note_activity
     return 0
 }
@@ -2138,7 +2138,7 @@ clean_dev_docker() {
         # The row is advisory and never deletes: a timed-out or failed size
         # drops the row, while a signal still stops the run.
         if [[ $size_rc -ge 128 ]]; then
-            _mole_record_clean_cancellation "$size_rc"
+            _void_record_clean_cancellation "$size_rc"
             return "$size_rc"
         fi
         if [[ $size_rc -eq 0 && "$orb_size" =~ ^[0-9]+$ && "$orb_size" -gt 0 ]]; then
@@ -2156,7 +2156,7 @@ clean_dev_docker() {
 # cache cleanup.
 clean_dev_nix() {
     command -v nix-store > /dev/null 2>&1 || return 0
-    clean_tool_cache "Nix store garbage" "/nix/store" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" nix-store --gc || return $?
+    clean_tool_cache "Nix store garbage" "/nix/store" run_with_timeout "$VOID_TIMEOUT_PKG_CLEANUP_SEC" nix-store --gc || return $?
 }
 # Cloud CLI caches. ~/.aws/cli/cache stays: it holds the temporary credentials
 # of assumed roles and SSO sessions, and removing it signs the user out. For
@@ -2175,7 +2175,7 @@ clean_dev_cloud() {
 # Zed, Trae, or standalone language servers. Returns tri-state:
 # 0 active, 1 idle, 2 unknown.
 typescript_cache_process_state() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -x "Code" \
         -x "Code - Insiders" \
         -x "Cursor" \
@@ -2239,9 +2239,9 @@ check_android_ndk() {
 _xcode_ensure_sudo_session() {
     has_sudo_session && return 0
     local auth_rc=0
-    mole_report_program_status blocked auth
+    void_report_program_status blocked auth
     ensure_sudo_session "$1" || auth_rc=$?
-    mole_report_program_status working
+    void_report_program_status working
     return "$auth_rc"
 }
 
@@ -2249,7 +2249,7 @@ clean_xcode_documentation_cache() {
     # Honor the command-wide choice before scanning or requesting credentials.
     [[ "${SYSTEM_CLEAN:-true}" == "true" ]] || return 0
     local doc_cache_root
-    doc_cache_root=$(mole_test_path_override MOLE_XCODE_DOCUMENTATION_CACHE_DIR /Library/Developer/Xcode/DocumentationCache)
+    doc_cache_root=$(void_test_path_override VOID_XCODE_DOCUMENTATION_CACHE_DIR /Library/Developer/Xcode/DocumentationCache)
     [[ -d "$doc_cache_root" ]] || return 0
 
     local -a index_entries=()
@@ -2308,7 +2308,7 @@ clean_xcode_documentation_cache() {
     for entry in "${stale_entries[@]}"; do
         [[ ! -L "$entry" ]] || continue
         # Whitelisted entries stay silent, as safe_clean keeps them; only
-        # entries Mole itself refuses count as skipped protected items.
+        # entries Void itself refuses count as skipped protected items.
         if is_path_whitelisted "$entry"; then
             continue
         fi
@@ -2332,7 +2332,7 @@ clean_xcode_documentation_cache() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode documentation cache · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Xcode"
+            void_defer_cleanup_family "Xcode"
         fi
         return 0
     fi
@@ -2386,7 +2386,7 @@ clean_xcode_documentation_cache() {
 
     if [[ $removed_count -gt 0 ]]; then
         echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Xcode documentation cache · removed ${removed_count} old indexes"
-        mole_add_cleaned_row "$removed_count" "$removed_size_kb"
+        void_add_cleaned_row "$removed_count" "$removed_size_kb"
         if [[ $skipped_count -gt 0 ]]; then
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode documentation cache · skipped ${skipped_count} protected items"
         fi
@@ -2412,12 +2412,12 @@ clean_xcode_documentation_cache() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode documentation cache · stopped (${stop_reason})"
             note_activity
         else
-            mole_defer_cleanup_family "Xcode"
+            void_defer_cleanup_family "Xcode"
         fi
     fi
 }
 
-_MOLE_XCODE_PROCESS_MATCH=""
+_VOID_XCODE_PROCESS_MATCH=""
 
 # Return 0 when a foreground owner is active, 1 when none is present, and 2
 # when the process state cannot be established. Short-lived build and simulator
@@ -2427,9 +2427,9 @@ _MOLE_XCODE_PROCESS_MATCH=""
 # their existence alone is not evidence that a simulator is active (#1319).
 _coresimulator_cache_process_running() {
     local name pid running listing probe_status=0
-    _MOLE_XCODE_PROCESS_MATCH=""
+    _VOID_XCODE_PROCESS_MATCH=""
 
-    mole_pgrep_any -x Xcode -x Simulator -x xcodebuild -x xctest \
+    void_pgrep_any -x Xcode -x Simulator -x xcodebuild -x xctest \
         -x XCTRunner -x simctl || probe_status=$?
     if [[ $probe_status -eq 1 ]]; then
         return 1
@@ -2445,13 +2445,13 @@ _coresimulator_cache_process_running() {
     for name in Xcode Simulator xcodebuild xctest XCTRunner simctl; do
         while read -r pid running; do
             if [[ "$running" == "$name" ]]; then
-                _MOLE_XCODE_PROCESS_MATCH="$name"
+                _VOID_XCODE_PROCESS_MATCH="$name"
                 break 2
             fi
         done <<< "$listing"
     done
-    _MOLE_XCODE_PROCESS_MATCH="${_MOLE_XCODE_PROCESS_MATCH:-Xcode or Simulator tools}"
-    debug_log "CoreSimulator process detected: $_MOLE_XCODE_PROCESS_MATCH"
+    _VOID_XCODE_PROCESS_MATCH="${_VOID_XCODE_PROCESS_MATCH:-Xcode or Simulator tools}"
+    debug_log "CoreSimulator process detected: $_VOID_XCODE_PROCESS_MATCH"
     return 0
 }
 
@@ -2459,11 +2459,11 @@ _coresimulator_cache_process_running() {
 # 2 when the active state cannot be established. Unknown must fail closed
 # before system CoreSimulator or XCTest data is removed.
 _coresimulator_booted_device_state() {
-    if [[ "$_MOLE_SIMCTL_RESOLUTION_STATUS" != "ready" ]]; then
+    if [[ "$_VOID_SIMCTL_RESOLUTION_STATUS" != "ready" ]]; then
         command -v xcrun > /dev/null 2>&1 || return 2
         local resolve_rc=0
         _resolve_simctl_developer_dir || resolve_rc=$?
-        mole_rc_signal "$resolve_rc" && return "$resolve_rc"
+        void_rc_signal "$resolve_rc" && return "$resolve_rc"
         if [[ $resolve_rc -ne 0 ]]; then
             debug_log "Unable to resolve simctl for booted-device check"
             return 2
@@ -2472,7 +2472,7 @@ _coresimulator_booted_device_state() {
 
     local booted_output=""
     local probe_status=0
-    booted_output=$(_run_simctl "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" list devices booted -j 2> /dev/null) || probe_status=$?
+    booted_output=$(_run_simctl "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" list devices booted -j 2> /dev/null) || probe_status=$?
     if [[ $probe_status -ne 0 ]]; then
         debug_log "Booted simulator probe failed (exit=$probe_status)"
         return 2
@@ -2482,7 +2482,7 @@ _coresimulator_booted_device_state() {
         return 2
     fi
     if [[ "$booted_output" == *'"udid"'* ]]; then
-        _MOLE_XCODE_PROCESS_MATCH="booted simulator"
+        _VOID_XCODE_PROCESS_MATCH="booted simulator"
         debug_log "CoreSimulator active state detected: booted simulator"
         return 0
     fi
@@ -2519,7 +2519,7 @@ _xcode_xctest_devices_process_running() {
 
     xcode_build_tooling_process_state || probe_status=$?
     if [[ $probe_status -eq 0 ]]; then
-        _MOLE_XCODE_PROCESS_MATCH="Xcode/build tooling"
+        _VOID_XCODE_PROCESS_MATCH="Xcode/build tooling"
         return 0
     fi
     [[ $probe_status -eq 1 ]] || return 2
@@ -2535,7 +2535,7 @@ _xcode_xctest_devices_process_running() {
     while IFS='|' read -r match_mode match_pattern match_label; do
         [[ -n "$match_pattern" ]] || continue
         if pgrep "$match_mode" "$match_pattern" > /dev/null 2>&1; then
-            _MOLE_XCODE_PROCESS_MATCH="$match_label"
+            _VOID_XCODE_PROCESS_MATCH="$match_label"
             debug_log "XCTest process detected: $match_label"
             return 0
         else
@@ -2554,11 +2554,11 @@ EOF
 }
 
 _xcode_delete_guard_allows() {
-    mole_clean_process_guard _xcode_xctest_devices_process_running "Xcode or build tools started"
+    void_clean_process_guard _xcode_xctest_devices_process_running "Xcode or build tools started"
 }
 
 _coresimulator_delete_guard_allows() {
-    mole_clean_process_guard _coresimulator_activity_state "CoreSimulator started"
+    void_clean_process_guard _coresimulator_activity_state "CoreSimulator started"
 }
 
 _xctest_devices_activity_state() {
@@ -2566,7 +2566,7 @@ _xctest_devices_activity_state() {
 }
 
 _xctest_devices_delete_guard_allows() {
-    mole_clean_process_guard _xctest_devices_activity_state "Xcode, XCTest, or Simulator started"
+    void_clean_process_guard _xctest_devices_activity_state "Xcode, XCTest, or Simulator started"
 }
 
 _dev_clean_service_worker_process_guarded() {
@@ -2575,9 +2575,9 @@ _dev_clean_service_worker_process_guarded() {
     local display_name="$3"
     local browser_name="$4"
     local cache_path="$5"
-    local _MOLE_DEV_PROCESS_GUARD_PROBE="$probe"
-    local _MOLE_DEV_PROCESS_GUARD_FAMILY="$family"
-    local _MOLE_CLEAN_GUARD_REASON="${family} started"
+    local _VOID_DEV_PROCESS_GUARD_PROBE="$probe"
+    local _VOID_DEV_PROCESS_GUARD_FAMILY="$family"
+    local _VOID_CLEAN_GUARD_REASON="${family} started"
     local guarded_rc=0
 
     clean_service_worker_cache \
@@ -2585,7 +2585,7 @@ _dev_clean_service_worker_process_guarded() {
         "$cache_path" \
         _dev_process_delete_guard_allows || guarded_rc=$?
     if [[ $guarded_rc -eq 75 ]]; then
-        _dev_report_process_guard_stop "$display_name" "$family" "$_MOLE_CLEAN_GUARD_REASON"
+        _dev_report_process_guard_stop "$display_name" "$family" "$_VOID_CLEAN_GUARD_REASON"
         return 1
     fi
     return "$guarded_rc"
@@ -2598,17 +2598,17 @@ _xcode_safe_clean_guarded() {
     local delete_guard="$1"
     local display_name="$2"
     shift 2
-    local _MOLE_CLEAN_GUARD_REASON="process state changed"
+    local _VOID_CLEAN_GUARD_REASON="process state changed"
 
     if ! declare -f safe_clean_guarded > /dev/null 2>&1; then
         if ! "$delete_guard"; then
-            if [[ "$_MOLE_CLEAN_GUARD_REASON" == "process state unknown" ]]; then
-                echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${_MOLE_CLEAN_GUARD_REASON})"
+            if [[ "$_VOID_CLEAN_GUARD_REASON" == "process state unknown" ]]; then
+                echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${_VOID_CLEAN_GUARD_REASON})"
                 note_activity
             elif [[ "$delete_guard" == "_coresimulator_delete_guard_allows" ]]; then
-                mole_defer_cleanup_family "Simulator"
+                void_defer_cleanup_family "Simulator"
             else
-                mole_defer_cleanup_family "Xcode"
+                void_defer_cleanup_family "Xcode"
             fi
             return 1
         fi
@@ -2619,13 +2619,13 @@ _xcode_safe_clean_guarded() {
     local guarded_rc=0
     safe_clean_guarded "$delete_guard" "$@" || guarded_rc=$?
     if [[ $guarded_rc -eq 75 ]]; then
-        if [[ "$_MOLE_CLEAN_GUARD_REASON" == "process state unknown" ]]; then
-            echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${_MOLE_CLEAN_GUARD_REASON})"
+        if [[ "$_VOID_CLEAN_GUARD_REASON" == "process state unknown" ]]; then
+            echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${_VOID_CLEAN_GUARD_REASON})"
             note_activity
         elif [[ "$delete_guard" == "_coresimulator_delete_guard_allows" ]]; then
-            mole_defer_cleanup_family "Simulator"
+            void_defer_cleanup_family "Simulator"
         else
-            mole_defer_cleanup_family "Xcode"
+            void_defer_cleanup_family "Xcode"
         fi
         return 1
     fi
@@ -2634,7 +2634,7 @@ _xcode_safe_clean_guarded() {
 
 clean_xcode_xctest_devices() {
     local xctest_devices_dir
-    xctest_devices_dir=$(mole_test_path_override MOLE_XCODE_XCTEST_DEVICES_DIR "$HOME/Library/Developer/XCTestDevices")
+    xctest_devices_dir=$(void_test_path_override VOID_XCODE_XCTEST_DEVICES_DIR "$HOME/Library/Developer/XCTestDevices")
     [[ -d "$xctest_devices_dir" ]] || return 0
 
     # Preserve safe_clean's skip accounting while checking eligibility before
@@ -2677,7 +2677,7 @@ clean_xcode_xctest_devices() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode XCTestDevices · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Xcode"
+            void_defer_cleanup_family "Xcode"
         fi
         return 0
     fi
@@ -2693,7 +2693,7 @@ clean_xcode_system_coresimulator_caches() {
     # Honor the command-wide choice before scanning or requesting credentials.
     [[ "${SYSTEM_CLEAN:-true}" == "true" ]] || return 0
     local cache_root
-    cache_root=$(mole_test_path_override MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR /Library/Developer/CoreSimulator/Caches)
+    cache_root=$(void_test_path_override VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR /Library/Developer/CoreSimulator/Caches)
     [[ -d "$cache_root" ]] || return 0
 
     local -a cache_entries=()
@@ -2711,7 +2711,7 @@ clean_xcode_system_coresimulator_caches() {
     for entry in "${cache_entries[@]}"; do
         [[ ! -L "$entry" ]] || continue
         # Whitelisted entries stay silent, as safe_clean keeps them; only
-        # entries Mole itself refuses count as skipped protected items.
+        # entries Void itself refuses count as skipped protected items.
         if is_path_whitelisted "$entry"; then
             continue
         fi
@@ -2731,7 +2731,7 @@ clean_xcode_system_coresimulator_caches() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode Simulator system cache · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Simulator"
+            void_defer_cleanup_family "Simulator"
         fi
         return 0
     fi
@@ -2754,7 +2754,7 @@ clean_xcode_system_coresimulator_caches() {
             local entry_size_kb=""
             local size_rc=0
             entry_size_kb=$(get_path_size_kb "$entry" "" readable 2> /dev/null) || size_rc=$?
-            mole_item_size_continues "$size_rc" || return $?
+            void_item_size_continues "$size_rc" || return $?
             local size_known=true
             [[ $size_rc -eq 0 && "$entry_size_kb" =~ ^[0-9]+$ ]] || {
                 entry_size_kb=0
@@ -2785,7 +2785,7 @@ clean_xcode_system_coresimulator_caches() {
                 echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode Simulator system cache · stopped (${stop_reason})"
                 note_activity
             else
-                mole_defer_cleanup_family "Simulator"
+                void_defer_cleanup_family "Simulator"
             fi
         fi
         return 0
@@ -2820,7 +2820,7 @@ clean_xcode_system_coresimulator_caches() {
         local entry_size_kb=""
         local size_rc=0
         entry_size_kb=$(get_path_size_kb "$entry" "" readable 2> /dev/null) || size_rc=$?
-        mole_item_size_continues "$size_rc" || return $?
+        void_item_size_continues "$size_rc" || return $?
         [[ $size_rc -eq 0 && "$entry_size_kb" =~ ^[0-9]+$ ]] || entry_size_kb=0
 
         # A bounded size probe can still overlap Simulator startup. Recheck
@@ -2853,7 +2853,7 @@ clean_xcode_system_coresimulator_caches() {
         if [[ $failed_count -gt 0 ]]; then
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode Simulator system cache · could not remove ${failed_count} entries"
         fi
-        mole_add_cleaned_row "$removed_count" "$removed_size_kb"
+        void_add_cleaned_row "$removed_count" "$removed_size_kb"
         note_activity
     elif [[ $failed_count -gt 0 ]]; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode Simulator system cache · could not remove ${failed_count} entries"
@@ -2870,7 +2870,7 @@ clean_xcode_system_coresimulator_caches() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode Simulator system cache · stopped (${stop_reason})"
             note_activity
         else
-            mole_defer_cleanup_family "Simulator"
+            void_defer_cleanup_family "Simulator"
         fi
     fi
 }
@@ -2882,7 +2882,7 @@ clean_xcode_system_coresimulator_caches() {
 clean_xcode_device_support() {
     local ds_dir="$1"
     local display_name="$2"
-    local keep_count="${MOLE_XCODE_DEVICE_SUPPORT_KEEP:-2}"
+    local keep_count="${VOID_XCODE_DEVICE_SUPPORT_KEEP:-2}"
     local -a preview_stale_dirs=()
     [[ "$keep_count" =~ ^[0-9]+$ ]] || keep_count=2
 
@@ -2894,7 +2894,7 @@ clean_xcode_device_support() {
         preflight_dirs+=("$candidate")
     done < <(command find "$ds_dir" -mindepth 1 -maxdepth 1 -type d -print0 2> /dev/null || true)
     local has_inner_cleanup_target=false
-    mole_cleanup_targets_exist \
+    void_cleanup_targets_exist \
         "$ds_dir"/*/Symbols/System/Library/Caches/* \
         "$ds_dir"/*.log && has_inner_cleanup_target=true
 
@@ -2950,7 +2950,7 @@ clean_xcode_device_support() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Xcode"
+            void_defer_cleanup_family "Xcode"
         fi
         return 0
     fi
@@ -2958,7 +2958,7 @@ clean_xcode_device_support() {
     # Collect version directories (each is a platform version like "17.5 (21F79)")
     local -a version_dirs=()
     local scan_file=""
-    scan_file=$(mktemp "${TMPDIR:-/tmp}/mole-device-support.XXXXXX") || {
+    scan_file=$(mktemp "${TMPDIR:-/tmp}/void-device-support.XXXXXX") || {
         echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · skipped (scan unavailable)"
         note_activity
         return 0
@@ -3034,7 +3034,7 @@ clean_xcode_device_support() {
                     fi
                     local size_rc=0
                     entry_size_kb=$(get_path_size_kb "$stale_entry" "" readable 2> /dev/null) || size_rc=$?
-                    mole_item_size_continues "$size_rc" || return $?
+                    void_item_size_continues "$size_rc" || return $?
                     local size_known=true
                     [[ $size_rc -eq 0 && "$entry_size_kb" =~ ^[0-9]+$ ]] || {
                         entry_size_kb=0
@@ -3049,7 +3049,7 @@ clean_xcode_device_support() {
                         break
                     fi
                     if declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
-                        mole_record_user_sink_dry_run_target "$stale_entry" "$entry_size_kb" 1 "$size_known" || continue
+                        void_record_user_sink_dry_run_target "$stale_entry" "$entry_size_kb" 1 "$size_known" || continue
                     fi
                     preview_stale_dirs+=("$stale_entry")
                     stale_size_kb=$((stale_size_kb + entry_size_kb))
@@ -3065,7 +3065,7 @@ clean_xcode_device_support() {
                         echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${dry_stop_reason})"
                         note_activity
                     else
-                        mole_defer_cleanup_family "Xcode"
+                        void_defer_cleanup_family "Xcode"
                     fi
                     return 0
                 fi
@@ -3087,7 +3087,7 @@ clean_xcode_device_support() {
                     fi
                     local size_rc=0
                     entry_size_kb=$(get_path_size_kb "$stale_entry" "" readable 2> /dev/null) || size_rc=$?
-                    mole_item_size_continues "$size_rc" || return $?
+                    void_item_size_continues "$size_rc" || return $?
                     [[ $size_rc -eq 0 && "$entry_size_kb" =~ ^[0-9]+$ ]] || entry_size_kb=0
 
                     # The size probe may consume the full disk-verification
@@ -3111,7 +3111,7 @@ clean_xcode_device_support() {
                     local line_color
                     line_color=$(cleanup_result_color_kb "$removed_size_kb")
                     echo -e "  ${line_color}${ICON_SUCCESS}${NC} ${display_name} · removed ${removed_count} old versions, $(colorize_human_size "${stale_size_human}")"
-                    mole_add_cleaned_row "$removed_count" "$removed_size_kb"
+                    void_add_cleaned_row "$removed_count" "$removed_size_kb"
                     note_activity
                 fi
                 if [[ -n "$stop_reason" ]]; then
@@ -3119,7 +3119,7 @@ clean_xcode_device_support() {
                         echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${stop_reason})"
                         note_activity
                     else
-                        mole_defer_cleanup_family "Xcode"
+                        void_defer_cleanup_family "Xcode"
                     fi
                     return 0
                 fi
@@ -3146,10 +3146,10 @@ clean_xcode_device_support() {
             done
         fi
         [[ "$skip_inner" == "true" ]] && continue
-        mole_cleanup_targets_exist "$candidate" && inner_cache_targets+=("$candidate")
+        void_cleanup_targets_exist "$candidate" && inner_cache_targets+=("$candidate")
     done
     for candidate in "$ds_dir"/*.log; do
-        mole_cleanup_targets_exist "$candidate" && log_targets+=("$candidate")
+        void_cleanup_targets_exist "$candidate" && log_targets+=("$candidate")
     done
     if [[ ${#inner_cache_targets[@]} -eq 0 && ${#log_targets[@]} -eq 0 ]]; then
         return 0
@@ -3165,7 +3165,7 @@ clean_xcode_device_support() {
                 echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${stop_reason})"
                 note_activity
             else
-                mole_defer_cleanup_family "Xcode"
+                void_defer_cleanup_family "Xcode"
             fi
             return 0
         fi
@@ -3190,18 +3190,18 @@ _sim_runtime_size_kb() {
     local target_path="$1"
     local size_kb=0
     if [[ "${SYSTEM_CLEAN:-true}" == "true" ]] && has_sudo_session; then
-        size_kb=$(run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" sudo -n du -skP "$target_path" 2> /dev/null | command awk 'NR==1 {print $1; exit}' || echo "0")
+        size_kb=$(run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" sudo -n du -skP "$target_path" 2> /dev/null | command awk 'NR==1 {print $1; exit}' || echo "0")
     else
-        size_kb=$(run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" du -skP "$target_path" 2> /dev/null | command awk 'NR==1 {print $1; exit}' || echo "0")
+        size_kb=$(run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" du -skP "$target_path" 2> /dev/null | command awk 'NR==1 {print $1; exit}' || echo "0")
     fi
 
     [[ "$size_kb" =~ ^[0-9]+$ ]] || size_kb=0
     echo "$size_kb"
 }
 
-_MOLE_SIMCTL_DEVELOPER_DIR=""
-_MOLE_SIMCTL_RESOLUTION_STATUS="unavailable"
-_MOLE_SIMCTL_XCODE_APP_ROOTS=(
+_VOID_SIMCTL_DEVELOPER_DIR=""
+_VOID_SIMCTL_RESOLUTION_STATUS="unavailable"
+_VOID_SIMCTL_XCODE_APP_ROOTS=(
     "/Applications"
     "$HOME/Applications"
 )
@@ -3210,18 +3210,18 @@ _MOLE_SIMCTL_XCODE_APP_ROOTS=(
 # -find` whenever its lookup cache (xcrun_db) misses, and the first-launch check
 # is xcodebuild itself. On an Intel Mac (i5-5350U, macOS 12.7.6, Xcode 14.2) a
 # cold xcodebuild start took 12.1s, and an xcrun lookup with its cache cleared
-# took 1.3s warm, so the old 2s and 5s bounds failed every check in a cold mo
+# took 1.3s warm, so the old 2s and 5s bounds failed every check in a cold vo
 # clean: XCTestDevices and the simulator caches were skipped as "process state
 # unknown", the unavailable-simulator step said simctl could not be resolved,
 # and a 1.3GB CoreSimulator dyld cache stayed. Warm, each takes about a second;
 # a timeout still keeps simctl off.
-_MOLE_XCODEBUILD_PROBE_SEC=30
+_VOID_XCODEBUILD_PROBE_SEC=30
 
 _simctl_developer_dir_is_usable() {
     local developer_dir="$1"
     [[ -d "$developer_dir" ]] || return 1
 
-    run_with_timeout "$_MOLE_XCODEBUILD_PROBE_SEC" \
+    run_with_timeout "$_VOID_XCODEBUILD_PROBE_SEC" \
         env "DEVELOPER_DIR=$developer_dir" xcrun --find simctl > /dev/null 2>&1
 }
 
@@ -3238,7 +3238,7 @@ _simctl_first_launch_complete() {
     local developer_dir="$1"
     local xcodebuild_bin="$developer_dir/usr/bin/xcodebuild"
     [[ -x "$xcodebuild_bin" ]] || return 0
-    run_with_timeout "$_MOLE_XCODEBUILD_PROBE_SEC" \
+    run_with_timeout "$_VOID_XCODEBUILD_PROBE_SEC" \
         env "DEVELOPER_DIR=$developer_dir" "$xcodebuild_bin" -checkFirstLaunchStatus > /dev/null 2>&1
 }
 
@@ -3247,22 +3247,22 @@ _simctl_accept_developer_dir() {
     local first_launch_rc=0
     _simctl_first_launch_complete "$developer_dir" || first_launch_rc=$?
     if [[ $first_launch_rc -ne 0 ]]; then
-        _MOLE_SIMCTL_RESOLUTION_STATUS="first-launch-pending"
-        mole_rc_signal "$first_launch_rc" && return "$first_launch_rc"
+        _VOID_SIMCTL_RESOLUTION_STATUS="first-launch-pending"
+        void_rc_signal "$first_launch_rc" && return "$first_launch_rc"
         debug_log "Xcode first-launch setup is unfinished; leaving simctl alone: $developer_dir"
         return 1
     fi
-    _MOLE_SIMCTL_DEVELOPER_DIR="$developer_dir"
-    _MOLE_SIMCTL_RESOLUTION_STATUS="ready"
+    _VOID_SIMCTL_DEVELOPER_DIR="$developer_dir"
+    _VOID_SIMCTL_RESOLUTION_STATUS="ready"
 }
 
 # Resolve simctl without changing the machine-wide xcode-select setting.
 # An explicit DEVELOPER_DIR is authoritative: if it is invalid, do not
 # silently switch the caller to a different Xcode installation.
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_DEVELOPER_DIR=""
-    _MOLE_SIMCTL_NEEDS_DEVELOPER_DIR=false
-    _MOLE_SIMCTL_RESOLUTION_STATUS="unavailable"
+    _VOID_SIMCTL_DEVELOPER_DIR=""
+    _VOID_SIMCTL_NEEDS_DEVELOPER_DIR=false
+    _VOID_SIMCTL_RESOLUTION_STATUS="unavailable"
 
     if [[ -n "${DEVELOPER_DIR:-}" ]]; then
         if _simctl_developer_dir_is_usable "$DEVELOPER_DIR"; then
@@ -3270,7 +3270,7 @@ _resolve_simctl_developer_dir() {
             return
         fi
 
-        _MOLE_SIMCTL_RESOLUTION_STATUS="explicit-invalid"
+        _VOID_SIMCTL_RESOLUTION_STATUS="explicit-invalid"
         debug_log "Explicit DEVELOPER_DIR does not provide simctl: $DEVELOPER_DIR"
         return 1
     fi
@@ -3303,7 +3303,7 @@ _resolve_simctl_developer_dir() {
     local nullglob_was_set=0
     shopt -q nullglob && nullglob_was_set=1
     shopt -s nullglob
-    for app_root in "${_MOLE_SIMCTL_XCODE_APP_ROOTS[@]}"; do
+    for app_root in "${_VOID_SIMCTL_XCODE_APP_ROOTS[@]}"; do
         [[ -d "$app_root" ]] || continue
         for candidate_app in "$app_root"/Xcode*.app; do
             [[ -d "$candidate_app" ]] || continue
@@ -3319,20 +3319,20 @@ _resolve_simctl_developer_dir() {
     fi
 
     if [[ "$selected_is_clt" == true && "$xcode_app_found" == false ]]; then
-        _MOLE_SIMCTL_RESOLUTION_STATUS="clt-only"
+        _VOID_SIMCTL_RESOLUTION_STATUS="clt-only"
         debug_log "Standalone Command Line Tools selected; no Xcode app is installed"
         return 1
     fi
 
     if [[ ${#candidates[@]} -eq 1 ]]; then
         _simctl_accept_developer_dir "${candidates[0]}" || return 1
-        _MOLE_SIMCTL_NEEDS_DEVELOPER_DIR=true
+        _VOID_SIMCTL_NEEDS_DEVELOPER_DIR=true
         debug_log "Using detected Xcode for simctl: ${candidates[0]%/Contents/Developer}"
         return 0
     fi
 
     if [[ ${#candidates[@]} -gt 1 ]]; then
-        _MOLE_SIMCTL_RESOLUTION_STATUS="ambiguous"
+        _VOID_SIMCTL_RESOLUTION_STATUS="ambiguous"
         for candidate_developer_dir in "${candidates[@]}"; do
             debug_log "simctl Xcode candidate: ${candidate_developer_dir%/Contents/Developer}"
         done
@@ -3345,9 +3345,9 @@ _run_simctl() {
     local timeout_seconds="$1"
     shift
 
-    [[ "$_MOLE_SIMCTL_RESOLUTION_STATUS" == "ready" ]] || return 127
+    [[ "$_VOID_SIMCTL_RESOLUTION_STATUS" == "ready" ]] || return 127
     run_with_timeout "$timeout_seconds" \
-        env "DEVELOPER_DIR=$_MOLE_SIMCTL_DEVELOPER_DIR" xcrun simctl "$@"
+        env "DEVELOPER_DIR=$_VOID_SIMCTL_DEVELOPER_DIR" xcrun simctl "$@"
 }
 
 _simctl_debug_excerpt() {
@@ -3410,7 +3410,7 @@ _debug_simctl_probe_stderr() {
 # the devices belong to. And udid entries are counted rather than trusting how
 # an empty array happens to be rendered.
 _simctl_orphan_runtime_rows() {
-    printf '%s\n=== MOLE RUNTIME PAYLOAD ===\n%s\n' "$1" "$2" | awk '
+    printf '%s\n=== VOID RUNTIME PAYLOAD ===\n%s\n' "$1" "$2" | awk '
         function val(line,   v) {
             v = line
             sub(/^ *"[^"]+" *: */, "", v)
@@ -3442,7 +3442,7 @@ _simctl_orphan_runtime_rows() {
             served[rid]++
             id = ""; rid = ""; ver = ""; build = ""; size = ""; del = ""; state = ""
         }
-        /^=== MOLE RUNTIME PAYLOAD ===$/ { flush_device_group(); phase = 2; next }
+        /^=== VOID RUNTIME PAYLOAD ===$/ { flush_device_group(); phase = 2; next }
         phase != 2 {
             if (!in_devices) { if ($0 ~ /^  "devices" *:/) in_devices = 1; next }
             if ($0 ~ /^    "/) { flush_device_group(); group = key($0); next }
@@ -3478,10 +3478,10 @@ _simctl_orphan_runtime_rows() {
 # Signals (>=128) still propagate so Ctrl-C stays sticky.
 check_orphaned_simulator_runtimes() {
     command -v xcrun > /dev/null 2>&1 || return 0
-    [[ "${_MOLE_SIMCTL_RESOLUTION_STATUS:-}" == "ready" ]] || return 0
+    [[ "${_VOID_SIMCTL_RESOLUTION_STATUS:-}" == "ready" ]] || return 0
 
     local runtime_json="" device_json="" probe_status=0
-    runtime_json=$(_run_simctl "$MOLE_TIMEOUT_PKG_LIST_SEC" runtime list -j 2> /dev/null) || probe_status=$?
+    runtime_json=$(_run_simctl "$VOID_TIMEOUT_PKG_LIST_SEC" runtime list -j 2> /dev/null) || probe_status=$?
     if [[ $probe_status -ne 0 ]]; then
         [[ $probe_status -ge 128 ]] && return "$probe_status"
         debug_log "Orphaned runtime review skipped: runtime probe failed (exit=$probe_status)"
@@ -3489,7 +3489,7 @@ check_orphaned_simulator_runtimes() {
     fi
 
     probe_status=0
-    device_json=$(_run_simctl "$MOLE_TIMEOUT_PKG_LIST_SEC" list devices -j 2> /dev/null) || probe_status=$?
+    device_json=$(_run_simctl "$VOID_TIMEOUT_PKG_LIST_SEC" list devices -j 2> /dev/null) || probe_status=$?
     if [[ $probe_status -ne 0 ]]; then
         [[ $probe_status -ge 128 ]] && return "$probe_status"
         debug_log "Orphaned runtime review skipped: device probe failed (exit=$probe_status)"
@@ -3504,7 +3504,7 @@ check_orphaned_simulator_runtimes() {
     if [[ -n "$previews_set" && -d "$previews_set" && ! -L "$previews_set" ]]; then
         local previews_device_json=""
         probe_status=0
-        previews_device_json=$(_run_simctl "$MOLE_TIMEOUT_PKG_LIST_SEC" --set "$previews_set" list devices -j 2> /dev/null) || probe_status=$?
+        previews_device_json=$(_run_simctl "$VOID_TIMEOUT_PKG_LIST_SEC" --set "$previews_set" list devices -j 2> /dev/null) || probe_status=$?
         if [[ $probe_status -ne 0 ]]; then
             [[ $probe_status -ge 128 ]] && return "$probe_status"
             debug_log "Orphaned runtime review skipped: Previews device probe failed (exit=$probe_status)"
@@ -3522,8 +3522,8 @@ check_orphaned_simulator_runtimes() {
         size_note=""
         [[ "$size_bytes" =~ ^[0-9]+$ ]] && size_note=", $(bytes_to_human "$size_bytes")"
         build_note="${build:+ ($build)}"
-        if [[ "${_MOLE_SIMCTL_NEEDS_DEVELOPER_DIR:-false}" == "true" && -n "${_MOLE_SIMCTL_DEVELOPER_DIR:-}" ]]; then
-            printf -v command_hint 'env DEVELOPER_DIR=%q xcrun simctl runtime delete %q' "$_MOLE_SIMCTL_DEVELOPER_DIR" "$id"
+        if [[ "${_VOID_SIMCTL_NEEDS_DEVELOPER_DIR:-false}" == "true" && -n "${_VOID_SIMCTL_DEVELOPER_DIR:-}" ]]; then
+            printf -v command_hint 'env DEVELOPER_DIR=%q xcrun simctl runtime delete %q' "$_VOID_SIMCTL_DEVELOPER_DIR" "$id"
         else
             printf -v command_hint 'xcrun simctl runtime delete %q' "$id"
         fi
@@ -3542,20 +3542,20 @@ clean_dev_mobile() {
     if command -v xcrun > /dev/null 2>&1; then
         local resolve_rc=0
         _resolve_simctl_developer_dir || resolve_rc=$?
-        mole_rc_signal "$resolve_rc" && return "$resolve_rc"
-        if [[ "$_MOLE_SIMCTL_RESOLUTION_STATUS" == "ambiguous" ]]; then
+        void_rc_signal "$resolve_rc" && return "$resolve_rc"
+        if [[ "$_VOID_SIMCTL_RESOLUTION_STATUS" == "ambiguous" ]]; then
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode unavailable simulators · multiple Xcode apps found; set DEVELOPER_DIR"
             note_activity
-        elif [[ "$_MOLE_SIMCTL_RESOLUTION_STATUS" == "explicit-invalid" ]]; then
+        elif [[ "$_VOID_SIMCTL_RESOLUTION_STATUS" == "explicit-invalid" ]]; then
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode unavailable simulators · DEVELOPER_DIR has no simctl"
             note_activity
-        elif [[ "$_MOLE_SIMCTL_RESOLUTION_STATUS" == "clt-only" ]]; then
+        elif [[ "$_VOID_SIMCTL_RESOLUTION_STATUS" == "clt-only" ]]; then
             debug_log "Skipping unavailable simulator cleanup without a full Xcode installation"
-        elif [[ "$_MOLE_SIMCTL_RESOLUTION_STATUS" == "first-launch-pending" ]]; then
+        elif [[ "$_VOID_SIMCTL_RESOLUTION_STATUS" == "first-launch-pending" ]]; then
             debug_log "Skipping simulator cleanup until Xcode finishes its first-launch setup"
-        elif [[ "$_MOLE_SIMCTL_RESOLUTION_STATUS" == "ready" ]]; then
+        elif [[ "$_VOID_SIMCTL_RESOLUTION_STATUS" == "ready" ]]; then
             debug_log "Checking for unavailable Xcode simulators"
-            debug_log "Resolved simctl DEVELOPER_DIR: $_MOLE_SIMCTL_DEVELOPER_DIR"
+            debug_log "Resolved simctl DEVELOPER_DIR: $_VOID_SIMCTL_DEVELOPER_DIR"
             local unavailable_before=0
             local unavailable_after=0
             local removed_unavailable=0
@@ -3577,8 +3577,8 @@ clean_dev_mobile() {
             local simctl_probe_retry_stderr=""
             local simctl_probe_stderr_file=""
             local simctl_probe_stderr_target="/dev/null"
-            if ensure_mole_temp_root && [[ -n "${MOLE_RESOLVED_TMPDIR:-}" ]]; then
-                simctl_probe_stderr_file=$(mktemp "$MOLE_RESOLVED_TMPDIR/mole-simctl-probe.XXXXXX" 2> /dev/null || true)
+            if ensure_void_temp_root && [[ -n "${VOID_RESOLVED_TMPDIR:-}" ]]; then
+                simctl_probe_stderr_file=$(mktemp "$VOID_RESOLVED_TMPDIR/void-simctl-probe.XXXXXX" 2> /dev/null || true)
             fi
             if [[ -n "$simctl_probe_stderr_file" ]]; then
                 simctl_probe_stderr_target="$simctl_probe_stderr_file"
@@ -3590,7 +3590,7 @@ clean_dev_mobile() {
             # spinner the last printed row looks like the run has stopped.
             start_section_spinner "Checking Xcode simulators..."
             if unavailable_devices_output=$(_run_simctl \
-                "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" list devices unavailable \
+                "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" list devices unavailable \
                 2> "$simctl_probe_stderr_target"); then
                 simctl_probe_ok=true
             else
@@ -3601,7 +3601,7 @@ clean_dev_mobile() {
                     : > "$simctl_probe_stderr_file"
                 fi
                 if unavailable_devices_output=$(_run_simctl \
-                    "$MOLE_TIMEOUT_PKG_LIST_SEC" list devices unavailable \
+                    "$VOID_TIMEOUT_PKG_LIST_SEC" list devices unavailable \
                     2> "$simctl_probe_stderr_target"); then
                     simctl_probe_ok=true
                     simctl_probe_retry_status=0
@@ -3622,11 +3622,11 @@ clean_dev_mobile() {
             fi
             if [[ "$simctl_probe_ok" != "true" ]]; then
                 stop_section_spinner
-                if mole_rc_timeout "$simctl_probe_first_status" && mole_rc_timeout "$simctl_probe_retry_status"; then
+                if void_rc_timeout "$simctl_probe_first_status" && void_rc_timeout "$simctl_probe_retry_status"; then
                     echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode unavailable simulators · simctl probe timed out"
                 else
                     local simctl_probe_exit_code=$simctl_probe_retry_status
-                    if mole_rc_timeout "$simctl_probe_exit_code"; then
+                    if void_rc_timeout "$simctl_probe_exit_code"; then
                         simctl_probe_exit_code=$simctl_probe_first_status
                     fi
                     echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode unavailable simulators · simctl probe failed (exit=${simctl_probe_exit_code})"
@@ -3652,7 +3652,7 @@ clean_dev_mobile() {
                         local simulator_size_kb="" size_known="true" size_rc=0
                         if [[ -d "$simulator_device_path" ]]; then
                             simulator_size_kb=$(get_path_size_kb "$simulator_device_path" "" readable) || size_rc=$?
-                            mole_item_size_continues "$size_rc" || return $?
+                            void_item_size_continues "$size_rc" || return $?
                             if [[ $size_rc -ne 0 || ! "$simulator_size_kb" =~ ^[0-9]+$ ]]; then
                                 simulator_size_kb=0
                                 size_known="false"
@@ -3696,13 +3696,13 @@ clean_dev_mobile() {
                         # Capture error output for diagnostics
                         local delete_output
                         local delete_exit_code=0
-                        delete_output=$(_run_simctl "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" delete unavailable 2>&1) || delete_exit_code=$?
+                        delete_output=$(_run_simctl "$VOID_TIMEOUT_PKG_CLEANUP_SEC" delete unavailable 2>&1) || delete_exit_code=$?
 
                         if [[ $delete_exit_code -eq 0 ]]; then
                             # Record the successful deletion before the recount can be interrupted.
-                            log_operation "${MOLE_CURRENT_COMMAND:-clean}" "REMOVED" "simctl delete unavailable" "owner command"
+                            log_operation "${VOID_CURRENT_COMMAND:-clean}" "REMOVED" "simctl delete unavailable" "owner command"
                             local recount_exit_code=0
-                            unavailable_devices_output=$(_run_simctl "$MOLE_TIMEOUT_PKG_LIST_SEC" list devices unavailable 2> /dev/null) || recount_exit_code=$?
+                            unavailable_devices_output=$(_run_simctl "$VOID_TIMEOUT_PKG_LIST_SEC" list devices unavailable 2> /dev/null) || recount_exit_code=$?
                             stop_section_spinner
                             if [[ $recount_exit_code -ne 0 ]]; then
                                 echo -e "  ${YELLOW}${ICON_WARNING}${NC} Xcode unavailable simulators · cleanup completed, unable to verify remaining devices"
@@ -3720,7 +3720,7 @@ clean_dev_mobile() {
                                 line_color=$(cleanup_result_color_kb "$unavailable_size_kb")
                                 if ((removed_unavailable > 0)); then
                                     echo -e "  ${line_color}${ICON_SUCCESS}${NC} Xcode unavailable simulators · removed ${removed_unavailable}, $(colorize_human_size "${unavailable_size_human}")"
-                                    mole_add_cleaned_row "$removed_unavailable" "$unavailable_size_kb"
+                                    void_add_cleaned_row "$removed_unavailable" "$unavailable_size_kb"
                                 else
                                     echo -e "  ${line_color}${ICON_SUCCESS}${NC} Xcode unavailable simulators · cleanup completed, $(colorize_human_size "${unavailable_size_human}")"
                                 fi
@@ -3728,9 +3728,9 @@ clean_dev_mobile() {
                         else
                             stop_section_spinner
 
-                            if mole_rc_signal "$delete_exit_code"; then
+                            if void_rc_signal "$delete_exit_code"; then
                                 debug_log "simctl delete unavailable interrupted (exit $delete_exit_code)"
-                                _mole_record_clean_cancellation "$delete_exit_code" "Xcode unavailable simulators"
+                                _void_record_clean_cancellation "$delete_exit_code" "Xcode unavailable simulators"
                                 return "$delete_exit_code"
                             fi
 
@@ -3752,7 +3752,7 @@ clean_dev_mobile() {
                             # Native simctl owns simulator state. A nonzero result can
                             # mean the device became active after the list, so never
                             # bypass it with direct directory removal.
-                            if mole_rc_timeout "$delete_exit_code"; then
+                            if void_rc_timeout "$delete_exit_code"; then
                                 echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode unavailable simulators · cleanup timed out"
                                 debug_log "simctl delete unavailable timed out"
                             else
@@ -3819,7 +3819,7 @@ clean_dev_mobile() {
     safe_clean ~/.expo/versions-cache/* "Expo versions cache"
 }
 # JVM ecosystem caches.
-# Gradle: Respects whitelist, cleaned when not protected via: mo clean --whitelist
+# Gradle: Respects whitelist, cleaned when not protected via: vo clean --whitelist
 clean_dev_jvm() {
     # Excluded on purpose, all for the same reason: ~/.m2/repository and
     # ~/.ivy2/cache are the stores Maven, sbt and Ivy resolve dependencies
@@ -3834,7 +3834,7 @@ clean_dev_jvm() {
     [[ -d "$gradle_root" && ! -L "$gradle_root" ]] || return 0
     local scan_dir scan_rc=0 scan_start
     scan_dir=$(create_temp_dir) || return 0
-    local scan_deadline=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))
+    local scan_deadline=$((SECONDS + VOID_TIMEOUT_HINT_SCAN_SEC))
     debug_log "Starting Gradle candidate listing"
     debug_timer_start scan_start
     start_section_spinner "Scanning Gradle caches..."
@@ -3844,7 +3844,7 @@ clean_dev_jvm() {
     # The build cache lists last: it can hold thousands of entries, so it is the
     # only group that may spend the filtering budget below.
     # shellcheck disable=SC2016 # Positional arguments expand inside the worker.
-    run_with_timeout "$MOLE_TIMEOUT_HINT_SCAN_SEC" /bin/bash --noprofile --norc -c '
+    run_with_timeout "$VOID_TIMEOUT_HINT_SCAN_SEC" /bin/bash --noprofile --norc -c '
         set -euo pipefail
         root="$1"; scratch="$2"
         for name in notifications daemon workers; do
@@ -3890,7 +3890,7 @@ clean_dev_jvm() {
         if declare -f is_path_whitelisted > /dev/null 2>&1 && is_path_whitelisted "$target" 2> /dev/null; then
             continue
         fi
-        mole_cleanup_targets_exist "$target" || continue
+        void_cleanup_targets_exist "$target" || continue
         case "$target" in
             "$gradle_root/caches/"*) build_targets+=("$target") ;;
             "$gradle_root/notifications/"*) notification_targets+=("$target") ;;
@@ -3907,7 +3907,7 @@ clean_dev_jvm() {
         debug_log "Checking Gradle daemon state"
         gradle_daemon_running || gradle_state=$?
         if [[ $gradle_state -eq 0 ]]; then
-            mole_defer_cleanup_family "Gradle"
+            void_defer_cleanup_family "Gradle"
         elif [[ $gradle_state -eq 1 ]]; then
             # Each group rechecks the probe at its deletion boundary; any
             # refusal stops the remaining Gradle cleanup.
@@ -3949,7 +3949,7 @@ clean_dev_jetbrains_toolbox() {
     local toolbox_root="$HOME/Library/Application Support/JetBrains/Toolbox/apps"
     [[ -d "$toolbox_root" ]] || return 0
 
-    local keep_previous="${MOLE_JETBRAINS_TOOLBOX_KEEP:-1}"
+    local keep_previous="${VOID_JETBRAINS_TOOLBOX_KEEP:-1}"
     [[ "$keep_previous" =~ ^[0-9]+$ ]] || keep_previous=1
 
     # Save and filter whitelist patterns for toolbox path
@@ -4062,13 +4062,13 @@ clean_dev_jetbrains_logs() {
 # plus the version pointed at by the active CLI symlink (mtime alone is
 # unreliable: Claude Code pre-downloads the next version before flipping
 # the symlink, so newest mtime is not always the active version).
-_MOLE_VERSIONED_AGENT_CLEANUP_TARGETS=()
-_MOLE_VERSIONED_AGENT_RETENTION_TARGETS=()
-_MOLE_VERSIONED_AGENT_ACTIVE_PATH=""
+_VOID_VERSIONED_AGENT_CLEANUP_TARGETS=()
+_VOID_VERSIONED_AGENT_RETENTION_TARGETS=()
+_VOID_VERSIONED_AGENT_ACTIVE_PATH=""
 
 _versioned_agent_scan_deadline() {
-    local timeout_seconds="${1:-$MOLE_TIMEOUT_DISK_VERIFY_SEC}"
-    [[ "$timeout_seconds" =~ ^[0-9]+(\.[0-9]+)?$ ]] || timeout_seconds="$MOLE_TIMEOUT_DISK_VERIFY_SEC"
+    local timeout_seconds="${1:-$VOID_TIMEOUT_DISK_VERIFY_SEC}"
+    [[ "$timeout_seconds" =~ ^[0-9]+(\.[0-9]+)?$ ]] || timeout_seconds="$VOID_TIMEOUT_DISK_VERIFY_SEC"
     local timeout_whole="${timeout_seconds%%.*}"
     local timeout_budget=$((10#$timeout_whole))
     if [[ "$timeout_seconds" == *.* && "${timeout_seconds#*.}" =~ [1-9] ]]; then
@@ -4081,7 +4081,7 @@ _versioned_agent_scan_deadline() {
 _materialize_versioned_agent_entries() {
     local versions_root="$1"
     local output_file="$2"
-    local timeout_seconds="${3:-$MOLE_TIMEOUT_DISK_VERIFY_SEC}"
+    local timeout_seconds="${3:-$VOID_TIMEOUT_DISK_VERIFY_SEC}"
     : > "$output_file" || return 1
 
     local scan_rc=0
@@ -4107,8 +4107,8 @@ _plan_versioned_agent_cleanup_targets() {
     local keep_previous="$2"
     local active_path="${3:-}"
 
-    _MOLE_VERSIONED_AGENT_CLEANUP_TARGETS=()
-    _MOLE_VERSIONED_AGENT_RETENTION_TARGETS=()
+    _VOID_VERSIONED_AGENT_CLEANUP_TARGETS=()
+    _VOID_VERSIONED_AGENT_RETENTION_TARGETS=()
 
     [[ -d "$versions_root" ]] || return 0
 
@@ -4118,8 +4118,8 @@ _plan_versioned_agent_cleanup_targets() {
     scan_deadline=$(_versioned_agent_scan_deadline)
     local scan_timeout=""
     local deadline_rc=0
-    scan_timeout=$(_mole_timeout_with_deadline \
-        "$MOLE_TIMEOUT_DISK_VERIFY_SEC" "$scan_deadline") || deadline_rc=$?
+    scan_timeout=$(_void_timeout_with_deadline \
+        "$VOID_TIMEOUT_DISK_VERIFY_SEC" "$scan_deadline") || deadline_rc=$?
     [[ $deadline_rc -eq 0 ]] || return "$deadline_rc"
     local scan_file=""
     scan_file=$(create_temp_file) || return 1
@@ -4142,8 +4142,8 @@ _plan_versioned_agent_cleanup_targets() {
         local mtime=""
         local stat_rc=0
         local stat_timeout=""
-        stat_timeout=$(_mole_timeout_with_deadline \
-            "$MOLE_TIMEOUT_DISK_VERIFY_SEC" "$scan_deadline") || stat_rc=$?
+        stat_timeout=$(_void_timeout_with_deadline \
+            "$VOID_TIMEOUT_DISK_VERIFY_SEC" "$scan_deadline") || stat_rc=$?
         if [[ $stat_rc -eq 0 ]]; then
             mtime=$(_versioned_agent_entry_mtime \
                 "$entry" "$stat_timeout") || stat_rc=$?
@@ -4157,8 +4157,8 @@ _plan_versioned_agent_cleanup_targets() {
     done < "$scan_file"
     rm -f -- "$scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
     if [[ $inventory_rc -ne 0 ]]; then
-        _MOLE_VERSIONED_AGENT_CLEANUP_TARGETS=()
-        _MOLE_VERSIONED_AGENT_RETENTION_TARGETS=()
+        _VOID_VERSIONED_AGENT_CLEANUP_TARGETS=()
+        _VOID_VERSIONED_AGENT_RETENTION_TARGETS=()
         return "$inventory_rc"
     fi
 
@@ -4190,9 +4190,9 @@ _plan_versioned_agent_cleanup_targets() {
             idx=$((idx + 1))
             continue
         fi
-        _MOLE_VERSIONED_AGENT_RETENTION_TARGETS+=("$target")
-        if mole_cleanup_targets_exist "$target"; then
-            _MOLE_VERSIONED_AGENT_CLEANUP_TARGETS+=("$target")
+        _VOID_VERSIONED_AGENT_RETENTION_TARGETS+=("$target")
+        if void_cleanup_targets_exist "$target"; then
+            _VOID_VERSIONED_AGENT_CLEANUP_TARGETS+=("$target")
         fi
         idx=$((idx + 1))
     done
@@ -4201,7 +4201,7 @@ _plan_versioned_agent_cleanup_targets() {
 _resolve_versioned_agent_active_path() {
     local versions_root="$1"
     local active_symlink="$2"
-    _MOLE_VERSIONED_AGENT_ACTIVE_PATH=""
+    _VOID_VERSIONED_AGENT_ACTIVE_PATH=""
 
     [[ -L "$active_symlink" ]] || return 1
     [[ -e "$active_symlink" ]] || return 2
@@ -4227,8 +4227,8 @@ _resolve_versioned_agent_active_path() {
     scan_deadline=$(_versioned_agent_scan_deadline)
     local scan_timeout=""
     local deadline_rc=0
-    scan_timeout=$(_mole_timeout_with_deadline \
-        "$MOLE_TIMEOUT_DISK_VERIFY_SEC" "$scan_deadline") || deadline_rc=$?
+    scan_timeout=$(_void_timeout_with_deadline \
+        "$VOID_TIMEOUT_DISK_VERIFY_SEC" "$scan_deadline") || deadline_rc=$?
     [[ $deadline_rc -eq 0 ]] || return "$deadline_rc"
     local scan_file=""
     scan_file=$(create_temp_file) || return 2
@@ -4253,7 +4253,7 @@ _resolve_versioned_agent_active_path() {
         fi
         case "$target/" in
             "$entry_resolved"/*)
-                _MOLE_VERSIONED_AGENT_ACTIVE_PATH="$entry"
+                _VOID_VERSIONED_AGENT_ACTIVE_PATH="$entry"
                 found_active=true
                 break
                 ;;
@@ -4265,34 +4265,34 @@ _resolve_versioned_agent_active_path() {
     return 2
 }
 
-_MOLE_VERSIONED_AGENT_GUARD_ROOT=""
-_MOLE_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK=""
-_MOLE_VERSIONED_AGENT_GUARD_ACTIVE_REQUIRED=false
-_MOLE_VERSIONED_AGENT_GUARD_KEEP=1
-_MOLE_CLEAN_GUARD_REASON=""
+_VOID_VERSIONED_AGENT_GUARD_ROOT=""
+_VOID_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK=""
+_VOID_VERSIONED_AGENT_GUARD_ACTIVE_REQUIRED=false
+_VOID_VERSIONED_AGENT_GUARD_KEEP=1
+_VOID_CLEAN_GUARD_REASON=""
 
 _versioned_agent_delete_guard_allows() {
     local target="${1:-}"
     local active_path=""
     local active_status=0
 
-    if [[ -n "$_MOLE_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK" ]]; then
+    if [[ -n "$_VOID_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK" ]]; then
         _resolve_versioned_agent_active_path \
-            "$_MOLE_VERSIONED_AGENT_GUARD_ROOT" \
-            "$_MOLE_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK" || active_status=$?
-        if mole_rc_timeout_or_signal "$active_status"; then
-            _MOLE_CLEAN_GUARD_REASON="inventory interrupted"
+            "$_VOID_VERSIONED_AGENT_GUARD_ROOT" \
+            "$_VOID_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK" || active_status=$?
+        if void_rc_timeout_or_signal "$active_status"; then
+            _VOID_CLEAN_GUARD_REASON="inventory interrupted"
             return "$active_status"
         fi
         if [[ $active_status -eq 0 ]]; then
-            active_path="$_MOLE_VERSIONED_AGENT_ACTIVE_PATH"
-        elif [[ $active_status -eq 1 && "$_MOLE_VERSIONED_AGENT_GUARD_ACTIVE_REQUIRED" != "true" ]]; then
+            active_path="$_VOID_VERSIONED_AGENT_ACTIVE_PATH"
+        elif [[ $active_status -eq 1 && "$_VOID_VERSIONED_AGENT_GUARD_ACTIVE_REQUIRED" != "true" ]]; then
             : # This agent currently has no active launcher symlink to preserve.
         elif [[ $active_status -eq 1 ]]; then
-            _MOLE_CLEAN_GUARD_REASON="active version changed"
+            _VOID_CLEAN_GUARD_REASON="active version changed"
             return 1
         else
-            _MOLE_CLEAN_GUARD_REASON="active version unknown"
+            _VOID_CLEAN_GUARD_REASON="active version unknown"
             return "$active_status"
         fi
     fi
@@ -4302,48 +4302,48 @@ _versioned_agent_delete_guard_allows() {
     # boundary so neither the active version nor the new retention set is lost.
     local plan_rc=0
     _plan_versioned_agent_cleanup_targets \
-        "$_MOLE_VERSIONED_AGENT_GUARD_ROOT" \
-        "$_MOLE_VERSIONED_AGENT_GUARD_KEEP" \
+        "$_VOID_VERSIONED_AGENT_GUARD_ROOT" \
+        "$_VOID_VERSIONED_AGENT_GUARD_KEEP" \
         "$active_path" || plan_rc=$?
     if [[ $plan_rc -ne 0 ]]; then
-        _MOLE_CLEAN_GUARD_REASON="inventory unknown"
-        mole_rc_timeout_or_signal "$plan_rc" && return "$plan_rc"
+        _VOID_CLEAN_GUARD_REASON="inventory unknown"
+        void_rc_timeout_or_signal "$plan_rc" && return "$plan_rc"
         return 1
     fi
 
-    if [[ -n "$_MOLE_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK" ]]; then
+    if [[ -n "$_VOID_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK" ]]; then
         local verified_active_path=""
         local verified_active_status=0
         _resolve_versioned_agent_active_path \
-            "$_MOLE_VERSIONED_AGENT_GUARD_ROOT" \
-            "$_MOLE_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK" || verified_active_status=$?
-        if mole_rc_timeout_or_signal "$verified_active_status"; then
-            _MOLE_CLEAN_GUARD_REASON="inventory interrupted"
+            "$_VOID_VERSIONED_AGENT_GUARD_ROOT" \
+            "$_VOID_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK" || verified_active_status=$?
+        if void_rc_timeout_or_signal "$verified_active_status"; then
+            _VOID_CLEAN_GUARD_REASON="inventory interrupted"
             return "$verified_active_status"
         fi
-        [[ $verified_active_status -ne 0 ]] || verified_active_path="$_MOLE_VERSIONED_AGENT_ACTIVE_PATH"
+        [[ $verified_active_status -ne 0 ]] || verified_active_path="$_VOID_VERSIONED_AGENT_ACTIVE_PATH"
         if [[ $verified_active_status -ne 0 && $verified_active_status -ne 1 ]]; then
-            _MOLE_CLEAN_GUARD_REASON="active version unknown"
+            _VOID_CLEAN_GUARD_REASON="active version unknown"
             return "$verified_active_status"
         fi
-        if [[ $verified_active_status -eq 1 && "$_MOLE_VERSIONED_AGENT_GUARD_ACTIVE_REQUIRED" == "true" ]]; then
-            _MOLE_CLEAN_GUARD_REASON="active version changed"
+        if [[ $verified_active_status -eq 1 && "$_VOID_VERSIONED_AGENT_GUARD_ACTIVE_REQUIRED" == "true" ]]; then
+            _VOID_CLEAN_GUARD_REASON="active version changed"
             return 1
         fi
         if [[ $verified_active_status -ne $active_status || "$verified_active_path" != "$active_path" ]]; then
-            _MOLE_CLEAN_GUARD_REASON="active version changed"
+            _VOID_CLEAN_GUARD_REASON="active version changed"
             return 1
         fi
     fi
 
     local planned_target planned=false
-    if [[ ${#_MOLE_VERSIONED_AGENT_CLEANUP_TARGETS[@]} -gt 0 ]]; then
-        for planned_target in "${_MOLE_VERSIONED_AGENT_CLEANUP_TARGETS[@]}"; do
+    if [[ ${#_VOID_VERSIONED_AGENT_CLEANUP_TARGETS[@]} -gt 0 ]]; then
+        for planned_target in "${_VOID_VERSIONED_AGENT_CLEANUP_TARGETS[@]}"; do
             [[ "$planned_target" == "$target" ]] && planned=true && break
         done
     fi
     if [[ "$planned" != "true" ]]; then
-        _MOLE_CLEAN_GUARD_REASON="retention changed"
+        _VOID_CLEAN_GUARD_REASON="retention changed"
         return 1
     fi
 
@@ -4351,12 +4351,12 @@ _versioned_agent_delete_guard_allows() {
     # release older than the kept ones can still be executing: on 2026-10-31
     # a session was found running 2.1.311 from the Trash. Keep a version any
     # process has open, and keep it when lsof cannot tell; either concerns
-    # this version alone, so the rest of the family still goes. Mole Mac holds
+    # this version alone, so the rest of the family still goes. Void Mac holds
     # the same releases (embeddedAgentReleases).
     local open_rc=0
-    _mole_container_cache_has_open_handle "$target" || open_rc=$?
+    _void_container_cache_has_open_handle "$target" || open_rc=$?
     [[ $open_rc -eq 1 ]] && return 0
-    if [[ $open_rc -gt 2 ]] && mole_rc_timeout_or_signal "$open_rc"; then
+    if [[ $open_rc -gt 2 ]] && void_rc_timeout_or_signal "$open_rc"; then
         return "$open_rc"
     fi
     if [[ $open_rc -eq 0 ]]; then
@@ -4364,13 +4364,13 @@ _versioned_agent_delete_guard_allows() {
     else
         debug_log "Versioned agent release kept, open-file state unknown: $target"
     fi
-    _MOLE_SAFE_CLEAN_SKIP_PATH="$target"
+    _VOID_SAFE_CLEAN_SKIP_PATH="$target"
     return 1
 }
 
 _report_versioned_agent_guard_stop() {
     local label="$1"
-    echo -e "  ${GRAY}${ICON_WARNING}${NC} ${label} · stopped (${_MOLE_CLEAN_GUARD_REASON})"
+    echo -e "  ${GRAY}${ICON_WARNING}${NC} ${label} · stopped (${_VOID_CLEAN_GUARD_REASON})"
     note_activity
 }
 
@@ -4385,28 +4385,28 @@ clean_versioned_agent_root() {
     _plan_versioned_agent_cleanup_targets \
         "$versions_root" "$keep_previous" "$active_path" || plan_rc=$?
     if [[ $plan_rc -ne 0 ]]; then
-        _MOLE_CLEAN_GUARD_REASON="inventory unknown"
-        mole_rc_timeout_or_signal "$plan_rc" && return "$plan_rc"
+        _VOID_CLEAN_GUARD_REASON="inventory unknown"
+        void_rc_timeout_or_signal "$plan_rc" && return "$plan_rc"
         # An unknown inventory keeps this family, like a guard stop below; its
         # status must not reach the strict developer step and cancel every
         # later developer cleanup.
         _report_versioned_agent_guard_stop "$label"
         return 0
     fi
-    [[ ${#_MOLE_VERSIONED_AGENT_RETENTION_TARGETS[@]} -gt 0 ]] || return 0
+    [[ ${#_VOID_VERSIONED_AGENT_RETENTION_TARGETS[@]} -gt 0 ]] || return 0
 
-    _MOLE_VERSIONED_AGENT_GUARD_ROOT="$versions_root"
-    _MOLE_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK="$active_symlink"
-    _MOLE_VERSIONED_AGENT_GUARD_ACTIVE_REQUIRED=false
-    [[ -n "$active_path" ]] && _MOLE_VERSIONED_AGENT_GUARD_ACTIVE_REQUIRED=true
-    _MOLE_VERSIONED_AGENT_GUARD_KEEP="$keep_previous"
-    _MOLE_CLEAN_GUARD_REASON="retention changed"
+    _VOID_VERSIONED_AGENT_GUARD_ROOT="$versions_root"
+    _VOID_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK="$active_symlink"
+    _VOID_VERSIONED_AGENT_GUARD_ACTIVE_REQUIRED=false
+    [[ -n "$active_path" ]] && _VOID_VERSIONED_AGENT_GUARD_ACTIVE_REQUIRED=true
+    _VOID_VERSIONED_AGENT_GUARD_KEEP="$keep_previous"
+    _VOID_CLEAN_GUARD_REASON="retention changed"
 
     if declare -f safe_clean_guarded > /dev/null 2>&1; then
         local guarded_rc=0
         safe_clean_guarded \
             _versioned_agent_delete_guard_allows \
-            "${_MOLE_VERSIONED_AGENT_RETENTION_TARGETS[@]}" \
+            "${_VOID_VERSIONED_AGENT_RETENTION_TARGETS[@]}" \
             "$label" || guarded_rc=$?
         if [[ $guarded_rc -eq 75 ]]; then
             _report_versioned_agent_guard_stop "$label"
@@ -4416,15 +4416,15 @@ clean_versioned_agent_root() {
     fi
 
     local target
-    for target in "${_MOLE_VERSIONED_AGENT_RETENTION_TARGETS[@]}"; do
+    for target in "${_VOID_VERSIONED_AGENT_RETENTION_TARGETS[@]}"; do
         local guard_rc=0
-        _MOLE_SAFE_CLEAN_SKIP_PATH=""
+        _VOID_SAFE_CLEAN_SKIP_PATH=""
         _versioned_agent_delete_guard_allows "$target" || guard_rc=$?
         if [[ $guard_rc -ne 0 ]]; then
-            mole_rc_timeout_or_signal "$guard_rc" && return "$guard_rc"
+            void_rc_timeout_or_signal "$guard_rc" && return "$guard_rc"
             # The same contract as safe_clean_guarded: a refusal that names
             # this target keeps it alone.
-            [[ "$_MOLE_SAFE_CLEAN_SKIP_PATH" == "$target" ]] && continue
+            [[ "$_VOID_SAFE_CLEAN_SKIP_PATH" == "$target" ]] && continue
             _report_versioned_agent_guard_stop "$label"
             return 0
         fi
@@ -4443,7 +4443,7 @@ count_versioned_agent_entries() {
         return 0
     }
 
-    local scan_timeout="$MOLE_TIMEOUT_DISK_VERIFY_SEC"
+    local scan_timeout="$VOID_TIMEOUT_DISK_VERIFY_SEC"
     local scan_file=""
     scan_file=$(create_temp_file) || return 1
     local scan_rc=0
@@ -4478,7 +4478,7 @@ claude_desktop_sdk_version_is_safe() {
 }
 
 claude_desktop_running() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -x "Claude" \
         -f "/Claude.app/"
 }
@@ -4495,33 +4495,33 @@ claude_desktop_sdk_version() {
     printf '%s\n' "$sdk_version"
 }
 
-_MOLE_CLAUDE_DESKTOP_GUARD_SUPPORT=""
-_MOLE_CLAUDE_DESKTOP_GUARD_SDK_VERSION=""
-_MOLE_CLAUDE_DESKTOP_GUARD_VERSIONS_ROOT=""
-_MOLE_CLAUDE_DESKTOP_GUARD_CLI_ROOT=""
-_MOLE_CLAUDE_DESKTOP_GUARD_VM_ROOT=""
-_MOLE_CLAUDE_DESKTOP_GUARD_KEEP=1
-_MOLE_CLEAN_GUARD_REASON=""
+_VOID_CLAUDE_DESKTOP_GUARD_SUPPORT=""
+_VOID_CLAUDE_DESKTOP_GUARD_SDK_VERSION=""
+_VOID_CLAUDE_DESKTOP_GUARD_VERSIONS_ROOT=""
+_VOID_CLAUDE_DESKTOP_GUARD_CLI_ROOT=""
+_VOID_CLAUDE_DESKTOP_GUARD_VM_ROOT=""
+_VOID_CLAUDE_DESKTOP_GUARD_KEEP=1
+_VOID_CLEAN_GUARD_REASON=""
 
 _claude_desktop_delete_guard_allows() {
     local target="${1:-}"
-    mole_clean_process_guard claude_desktop_running "Claude Desktop started" || return 1
+    void_clean_process_guard claude_desktop_running "Claude Desktop started" || return 1
 
     local current_sdk=""
-    current_sdk=$(claude_desktop_sdk_version "$_MOLE_CLAUDE_DESKTOP_GUARD_SUPPORT" || true)
-    if [[ -z "$current_sdk" || "$current_sdk" != "$_MOLE_CLAUDE_DESKTOP_GUARD_SDK_VERSION" ]]; then
-        _MOLE_CLEAN_GUARD_REASON="active version changed"
+    current_sdk=$(claude_desktop_sdk_version "$_VOID_CLAUDE_DESKTOP_GUARD_SUPPORT" || true)
+    if [[ -z "$current_sdk" || "$current_sdk" != "$_VOID_CLAUDE_DESKTOP_GUARD_SDK_VERSION" ]]; then
+        _VOID_CLEAN_GUARD_REASON="active version changed"
         return 1
     fi
 
     local active_root active_entry
     for active_root in \
-        "$_MOLE_CLAUDE_DESKTOP_GUARD_CLI_ROOT" \
-        "$_MOLE_CLAUDE_DESKTOP_GUARD_VM_ROOT"; do
+        "$_VOID_CLAUDE_DESKTOP_GUARD_CLI_ROOT" \
+        "$_VOID_CLAUDE_DESKTOP_GUARD_VM_ROOT"; do
         [[ -n "$active_root" ]] || continue
         active_entry="$active_root/$current_sdk"
         if [[ -L "$active_entry" || (! -f "$active_entry" && ! -d "$active_entry") ]]; then
-            _MOLE_CLEAN_GUARD_REASON="active version changed"
+            _VOID_CLEAN_GUARD_REASON="active version changed"
             return 1
         fi
     done
@@ -4530,12 +4530,12 @@ _claude_desktop_delete_guard_allows() {
     # while size is being measured. Re-plan and authorize this exact target.
     local plan_rc=0
     _plan_versioned_agent_cleanup_targets \
-        "$_MOLE_CLAUDE_DESKTOP_GUARD_VERSIONS_ROOT" \
-        "$_MOLE_CLAUDE_DESKTOP_GUARD_KEEP" \
-        "$_MOLE_CLAUDE_DESKTOP_GUARD_VERSIONS_ROOT/$current_sdk" || plan_rc=$?
+        "$_VOID_CLAUDE_DESKTOP_GUARD_VERSIONS_ROOT" \
+        "$_VOID_CLAUDE_DESKTOP_GUARD_KEEP" \
+        "$_VOID_CLAUDE_DESKTOP_GUARD_VERSIONS_ROOT/$current_sdk" || plan_rc=$?
     if [[ $plan_rc -ne 0 ]]; then
-        _MOLE_CLEAN_GUARD_REASON="inventory unknown"
-        mole_rc_timeout_or_signal "$plan_rc" && return "$plan_rc"
+        _VOID_CLEAN_GUARD_REASON="inventory unknown"
+        void_rc_timeout_or_signal "$plan_rc" && return "$plan_rc"
         return 1
     fi
 
@@ -4543,37 +4543,37 @@ _claude_desktop_delete_guard_allows() {
     # planner walks and stats every version, which gives an updater time to
     # switch the active SDK after the first evidence check.
     local verified_sdk=""
-    verified_sdk=$(claude_desktop_sdk_version "$_MOLE_CLAUDE_DESKTOP_GUARD_SUPPORT" || true)
+    verified_sdk=$(claude_desktop_sdk_version "$_VOID_CLAUDE_DESKTOP_GUARD_SUPPORT" || true)
     if [[ -z "$verified_sdk" || "$verified_sdk" != "$current_sdk" ]]; then
-        _MOLE_CLEAN_GUARD_REASON="active version changed"
+        _VOID_CLEAN_GUARD_REASON="active version changed"
         return 1
     fi
     for active_root in \
-        "$_MOLE_CLAUDE_DESKTOP_GUARD_CLI_ROOT" \
-        "$_MOLE_CLAUDE_DESKTOP_GUARD_VM_ROOT"; do
+        "$_VOID_CLAUDE_DESKTOP_GUARD_CLI_ROOT" \
+        "$_VOID_CLAUDE_DESKTOP_GUARD_VM_ROOT"; do
         [[ -n "$active_root" ]] || continue
         active_entry="$active_root/$verified_sdk"
         if [[ -L "$active_entry" || (! -f "$active_entry" && ! -d "$active_entry") ]]; then
-            _MOLE_CLEAN_GUARD_REASON="active version changed"
+            _VOID_CLEAN_GUARD_REASON="active version changed"
             return 1
         fi
     done
 
     local planned_target
-    if [[ ${#_MOLE_VERSIONED_AGENT_CLEANUP_TARGETS[@]} -gt 0 ]]; then
-        for planned_target in "${_MOLE_VERSIONED_AGENT_CLEANUP_TARGETS[@]}"; do
+    if [[ ${#_VOID_VERSIONED_AGENT_CLEANUP_TARGETS[@]} -gt 0 ]]; then
+        for planned_target in "${_VOID_VERSIONED_AGENT_CLEANUP_TARGETS[@]}"; do
             [[ "$planned_target" == "$target" ]] && return 0
         done
     fi
 
-    _MOLE_CLEAN_GUARD_REASON="retention changed"
+    _VOID_CLEAN_GUARD_REASON="retention changed"
     return 1
 }
 
 _claude_desktop_safe_clean_guarded() {
     local display_name="$1"
     shift
-    _MOLE_CLEAN_GUARD_REASON="process state changed"
+    _VOID_CLEAN_GUARD_REASON="process state changed"
 
     if ! declare -f safe_clean_guarded > /dev/null 2>&1; then
         local -a cleanup_args=("$@")
@@ -4586,11 +4586,11 @@ _claude_desktop_safe_clean_guarded() {
             local guard_rc=0
             _claude_desktop_delete_guard_allows "$target" || guard_rc=$?
             if [[ $guard_rc -ne 0 ]]; then
-                mole_rc_timeout_or_signal "$guard_rc" && return "$guard_rc"
-                if [[ "$_MOLE_CLEAN_GUARD_REASON" == "Claude Desktop started" ]]; then
-                    mole_defer_cleanup_family "Claude Desktop"
+                void_rc_timeout_or_signal "$guard_rc" && return "$guard_rc"
+                if [[ "$_VOID_CLEAN_GUARD_REASON" == "Claude Desktop started" ]]; then
+                    void_defer_cleanup_family "Claude Desktop"
                 else
-                    echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${_MOLE_CLEAN_GUARD_REASON})"
+                    echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${_VOID_CLEAN_GUARD_REASON})"
                     note_activity
                 fi
                 return 1
@@ -4603,10 +4603,10 @@ _claude_desktop_safe_clean_guarded() {
     local guarded_rc=0
     safe_clean_guarded _claude_desktop_delete_guard_allows "$@" || guarded_rc=$?
     if [[ $guarded_rc -eq 75 ]]; then
-        if [[ "$_MOLE_CLEAN_GUARD_REASON" == "Claude Desktop started" ]]; then
-            mole_defer_cleanup_family "Claude Desktop"
+        if [[ "$_VOID_CLEAN_GUARD_REASON" == "Claude Desktop started" ]]; then
+            void_defer_cleanup_family "Claude Desktop"
         else
-            echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${_MOLE_CLEAN_GUARD_REASON})"
+            echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${_VOID_CLEAN_GUARD_REASON})"
             note_activity
         fi
         return 1
@@ -4622,8 +4622,8 @@ clean_claude_desktop_bundled_versions() {
     local keep_previous="$1"
     local claude_support="$HOME/Library/Application Support/Claude"
     [[ -d "$claude_support" ]] || return 0
-    _MOLE_CLAUDE_DESKTOP_GUARD_CLI_ROOT=""
-    _MOLE_CLAUDE_DESKTOP_GUARD_VM_ROOT=""
+    _VOID_CLAUDE_DESKTOP_GUARD_CLI_ROOT=""
+    _VOID_CLAUDE_DESKTOP_GUARD_VM_ROOT=""
 
     local -a desktop_specs=(
         "$claude_support/claude-code|Claude Desktop bundled Claude Code old version"
@@ -4670,8 +4670,8 @@ clean_claude_desktop_bundled_versions() {
         fi
     done
 
-    [[ -d "$claude_support/claude-code" ]] && _MOLE_CLAUDE_DESKTOP_GUARD_CLI_ROOT="$claude_support/claude-code"
-    [[ -d "$claude_support/claude-code-vm" ]] && _MOLE_CLAUDE_DESKTOP_GUARD_VM_ROOT="$claude_support/claude-code-vm"
+    [[ -d "$claude_support/claude-code" ]] && _VOID_CLAUDE_DESKTOP_GUARD_CLI_ROOT="$claude_support/claude-code"
+    [[ -d "$claude_support/claude-code-vm" ]] && _VOID_CLAUDE_DESKTOP_GUARD_VM_ROOT="$claude_support/claude-code-vm"
 
     # Confirm at least one exact, unprotected stale version exists before the
     # process gate. Multiple directories alone are insufficient when retention
@@ -4685,10 +4685,10 @@ clean_claude_desktop_bundled_versions() {
         _plan_versioned_agent_cleanup_targets \
             "$versions_root" "$keep_previous" "$versions_root/$sdk_version" || plan_rc=$?
         [[ $plan_rc -eq 0 ]] || return "$plan_rc"
-        if [[ ${#_MOLE_VERSIONED_AGENT_RETENTION_TARGETS[@]} -gt 0 ]]; then
+        if [[ ${#_VOID_VERSIONED_AGENT_RETENTION_TARGETS[@]} -gt 0 ]]; then
             has_retention_target=true
         fi
-        if [[ ${#_MOLE_VERSIONED_AGENT_CLEANUP_TARGETS[@]} -gt 0 ]]; then
+        if [[ ${#_VOID_VERSIONED_AGENT_CLEANUP_TARGETS[@]} -gt 0 ]]; then
             has_cleanup_target=true
             break
         fi
@@ -4707,14 +4707,14 @@ clean_claude_desktop_bundled_versions() {
             _plan_versioned_agent_cleanup_targets \
                 "$versions_root" "$keep_previous" "$versions_root/$sdk_version" || plan_rc=$?
             [[ $plan_rc -eq 0 ]] || return "$plan_rc"
-            [[ ${#_MOLE_VERSIONED_AGENT_RETENTION_TARGETS[@]} -gt 0 ]] || continue
+            [[ ${#_VOID_VERSIONED_AGENT_RETENTION_TARGETS[@]} -gt 0 ]] || continue
             if declare -f safe_clean_guarded > /dev/null 2>&1; then
                 safe_clean_guarded \
                     _deny_versioned_agent_delete \
-                    "${_MOLE_VERSIONED_AGENT_RETENTION_TARGETS[@]}" \
+                    "${_VOID_VERSIONED_AGENT_RETENTION_TARGETS[@]}" \
                     "$label" > /dev/null || true
             else
-                safe_clean "${_MOLE_VERSIONED_AGENT_RETENTION_TARGETS[@]}" "$label"
+                safe_clean "${_VOID_VERSIONED_AGENT_RETENTION_TARGETS[@]}" "$label"
             fi
         done
         return 0
@@ -4727,7 +4727,7 @@ clean_claude_desktop_bundled_versions() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Claude Desktop bundled Claude Code · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Claude Desktop"
+            void_defer_cleanup_family "Claude Desktop"
         fi
         return 0
     fi
@@ -4748,16 +4748,16 @@ clean_claude_desktop_bundled_versions() {
         _plan_versioned_agent_cleanup_targets \
             "$versions_root" "$keep_previous" "$versions_root/$sdk_version" || plan_rc=$?
         [[ $plan_rc -eq 0 ]] || return "$plan_rc"
-        [[ ${#_MOLE_VERSIONED_AGENT_RETENTION_TARGETS[@]} -gt 0 ]] || continue
+        [[ ${#_VOID_VERSIONED_AGENT_RETENTION_TARGETS[@]} -gt 0 ]] || continue
 
-        _MOLE_CLAUDE_DESKTOP_GUARD_SUPPORT="$claude_support"
-        _MOLE_CLAUDE_DESKTOP_GUARD_SDK_VERSION="$sdk_version"
-        _MOLE_CLAUDE_DESKTOP_GUARD_VERSIONS_ROOT="$versions_root"
-        _MOLE_CLAUDE_DESKTOP_GUARD_KEEP="$keep_previous"
+        _VOID_CLAUDE_DESKTOP_GUARD_SUPPORT="$claude_support"
+        _VOID_CLAUDE_DESKTOP_GUARD_SDK_VERSION="$sdk_version"
+        _VOID_CLAUDE_DESKTOP_GUARD_VERSIONS_ROOT="$versions_root"
+        _VOID_CLAUDE_DESKTOP_GUARD_KEEP="$keep_previous"
         local clean_rc=0
         _claude_desktop_safe_clean_guarded \
             "$label" \
-            "${_MOLE_VERSIONED_AGENT_RETENTION_TARGETS[@]}" \
+            "${_VOID_VERSIONED_AGENT_RETENTION_TARGETS[@]}" \
             "$label" || clean_rc=$?
         [[ $clean_rc -eq 0 || $clean_rc -eq 1 ]] || return "$clean_rc"
     done
@@ -4807,7 +4807,7 @@ _automation_browser_process_matches_record() {
 
     local process_row=""
     local ps_rc=0
-    process_row=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    process_row=$(LC_ALL=C run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         ps -p "$pid" -o pid=,ppid=,etime=,lstart=,command= -ww 2> /dev/null) || ps_rc=$?
     [[ $ps_rc -eq 0 ]] || return "$ps_rc"
 
@@ -4821,9 +4821,9 @@ clean_dev_automation_browsers() {
     local -a leaked_processes=()
     local process_rows=""
     local ps_rc=0
-    process_rows=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    process_rows=$(LC_ALL=C run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         ps -Ao pid=,ppid=,etime=,lstart=,command= -ww 2> /dev/null) || ps_rc=$?
-    if mole_rc_timeout_or_signal "$ps_rc"; then
+    if void_rc_timeout_or_signal "$ps_rc"; then
         return "$ps_rc"
     elif [[ $ps_rc -eq 0 ]]; then
         local process_record
@@ -4858,11 +4858,11 @@ clean_dev_automation_browsers() {
     # A test that reaches this step without stubbing it would signal real host
     # processes, so test mode keeps the signal path shut unless the test opts
     # in (its kill is then a recording stub). It still shows the preview row,
-    # so a MOLE_TEST_NO_AUTH repro on a real Mac sees what a real run would do.
+    # so a VOID_TEST_NO_AUTH repro on a real Mac sees what a real run would do.
     local preview_only="$DRY_RUN"
     if [[ ${#leaked_processes[@]} -gt 0 && "$DRY_RUN" != "true" ]] &&
-        [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]] &&
-        [[ "${MOLE_TEST_ALLOW_PROCESS_SIGNALS:-0}" != "1" ]]; then
+        [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]] &&
+        [[ "${VOID_TEST_ALLOW_PROCESS_SIGNALS:-0}" != "1" ]]; then
         debug_log "Leaked automation browsers: test mode, ${#leaked_processes[@]} processes left unsignalled"
         preview_only=true
     fi
@@ -4880,7 +4880,7 @@ clean_dev_automation_browsers() {
                 match_rc=0
                 _automation_browser_process_matches_record \
                     "$pid" "$expected_start" || match_rc=$?
-                if mole_rc_timeout_or_signal "$match_rc"; then
+                if void_rc_timeout_or_signal "$match_rc"; then
                     return "$match_rc"
                 elif [[ $match_rc -ne 0 ]]; then
                     continue
@@ -4900,7 +4900,7 @@ clean_dev_automation_browsers() {
                     match_rc=0
                     _automation_browser_process_matches_record \
                         "$pid" "$expected_start" || match_rc=$?
-                    if mole_rc_timeout_or_signal "$match_rc"; then
+                    if void_rc_timeout_or_signal "$match_rc"; then
                         return "$match_rc"
                     elif [[ $match_rc -eq 0 ]]; then
                         kill -9 "$pid" 2> /dev/null || true
@@ -4927,13 +4927,13 @@ clean_dev_automation_browsers() {
 #   3. an abandoned working directory: folder deleted (stat reports ENOENT or
 #      ENOTDIR, or a different inode), agent worktree, temp folder, or
 #      go-build temp binary.
-# Every candidate is one mole_review_row and nothing is signalled, in dry runs
-# and real runs alike (maintainer 2026-12-08: mo clean stops no process other
+# Every candidate is one void_review_row and nothing is signalled, in dry runs
+# and real runs alike (maintainer 2026-12-08: vo clean stops no process other
 # than leaked automation browsers), so nothing reaches operations.log.
 # An unreadable/EPERM path, a stat that times out, and a missing folder under
 # /Volumes (an unmounted share answers ENOENT too) are unknown, never deleted.
 # A ps or lsof timeout skips the whole report and a stat timeout skips only
-# that process, neither cancelling mo clean; a signal still cancels.
+# that process, neither cancelling vo clean; a signal still cancels.
 # A server run from an ordinary project folder is never reported.
 # The one-hour floor keeps the scan off a process mid-handoff between parents.
 # adb's fork-server is ppid 1 for its whole normal life, so it is not a target.
@@ -5067,9 +5067,9 @@ _orphan_dev_server_cwd_reason() {
         _orphan_dev_server_has_caret_escape "$raw_cwd"; then
         caret_ambiguous=true
     fi
-    stat_out=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    stat_out=$(LC_ALL=C run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         "$STAT_BSD" -f %i "$cwd" 2>&1) || stat_rc=$?
-    if mole_rc_signal "$stat_rc"; then
+    if void_rc_signal "$stat_rc"; then
         return "$stat_rc"
     elif [[ $stat_rc -ne 0 ]]; then
         case "$stat_out" in
@@ -5114,11 +5114,11 @@ _orphan_dev_server_cwd_reason() {
 
 clean_dev_orphan_servers() {
     local process_rows="" ps_rc=0
-    process_rows=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    process_rows=$(LC_ALL=C run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         ps -Ao pid=,ppid=,uid=,etime=,rss=,lstart=,command= -ww 2> /dev/null) || ps_rc=$?
     # Read-only probe: a timeout is unknown and skips the report, a signal
     # still cancels the run.
-    if mole_rc_signal "$ps_rc"; then
+    if void_rc_signal "$ps_rc"; then
         return "$ps_rc"
     fi
     [[ $ps_rc -eq 0 && -n "$process_rows" ]] || return 0
@@ -5139,12 +5139,12 @@ clean_dev_orphan_servers() {
     # process with no cwd record is unknown and stays unreported. A timed-out
     # lsof may have printed a cut-off path, so its records are dropped.
     local cwd_rows="" lsof_rc=0
-    cwd_rows=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    cwd_rows=$(LC_ALL=C run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         lsof -a -d cwd -p "$pid_list" -Fpin 2> /dev/null) || lsof_rc=$?
-    if mole_rc_signal "$lsof_rc"; then
+    if void_rc_signal "$lsof_rc"; then
         return "$lsof_rc"
     fi
-    mole_rc_timeout "$lsof_rc" && return 0
+    void_rc_timeout "$lsof_rc" && return 0
     [[ -n "$cwd_rows" ]] || return 0
 
     local parsed_cwds=""
@@ -5175,7 +5175,7 @@ clean_dev_orphan_servers() {
         cwd="$_ORPHAN_DEV_SERVER_UNESCAPE_REPLY"
         reason_rc=0
         reason=$(_orphan_dev_server_cwd_reason "$cwd" "$inode" "$command" "$raw_cwd") || reason_rc=$?
-        if mole_rc_signal "$reason_rc"; then
+        if void_rc_signal "$reason_rc"; then
             return "$reason_rc"
         fi
         [[ $reason_rc -eq 0 && -n "$reason" ]] || continue
@@ -5205,9 +5205,9 @@ clean_dev_orphan_servers() {
         cwd="${rest#*|}"
         display_cwd="$cwd"
         if ! is_ansi_supported 2> /dev/null; then
-            mole_terminal_safe_text_into display_cwd "$display_cwd"
+            void_terminal_safe_text_into display_cwd "$display_cwd"
         fi
-        mole_review_row "Orphaned ${label}" "$display_cwd" \
+        void_review_row "Orphaned ${label}" "$display_cwd" \
             "$(bytes_to_human "$((rss_kb * 1024))")" \
             "pid ${pid} · ${age} · ${reason}"
     done
@@ -5216,7 +5216,7 @@ clean_dev_orphan_servers() {
 }
 
 clean_dev_ai_agents() {
-    local keep_previous="${MOLE_AI_AGENTS_KEEP:-1}"
+    local keep_previous="${VOID_AI_AGENTS_KEEP:-1}"
     [[ "$keep_previous" =~ ^[0-9]+$ ]] || keep_previous=1
 
     local -a agent_specs=(
@@ -5240,7 +5240,7 @@ clean_dev_ai_agents() {
             local active_status=0
             _resolve_versioned_agent_active_path "$versions_root" "$active_symlink" || active_status=$?
             if [[ $active_status -ne 0 ]]; then
-                mole_rc_timeout_or_signal "$active_status" && return "$active_status"
+                void_rc_timeout_or_signal "$active_status" && return "$active_status"
                 # Without the active version every entry is kept; the reason
                 # belongs in --debug, not in the summary.
                 if [[ ! -e "$active_symlink" ]]; then
@@ -5250,7 +5250,7 @@ clean_dev_ai_agents() {
                 fi
                 continue
             fi
-            active_path="$_MOLE_VERSIONED_AGENT_ACTIVE_PATH"
+            active_path="$_VOID_VERSIONED_AGENT_ACTIVE_PATH"
             if [[ -z "$active_path" ]]; then
                 debug_log "$label kept: active symlink broken"
                 continue
@@ -5267,7 +5267,7 @@ clean_dev_ai_agents() {
 dart_analysis_process_state() {
     # The analyzer can run as a VM snapshot or an AOT executable. Keep the
     # cache while any Dart runtime runs, including copies outside PATH.
-    mole_pgrep_any \
+    void_pgrep_any \
         -x dart \
         -x dartvm \
         -x dartaotruntime \
@@ -5306,7 +5306,7 @@ clean_dart_analysis_cache() {
 nuget_process_state() {
     # dotnet runs restores and its MSBuild nodes; mono runs nuget.exe and the
     # older msbuild.
-    mole_pgrep_any -x dotnet -x msbuild -x mono
+    void_pgrep_any -x dotnet -x msbuild -x mono
 }
 
 _nuget_cache_ancestors_safe() {
@@ -5315,7 +5315,7 @@ _nuget_cache_ancestors_safe() {
 }
 
 _nuget_cache_guard_state() {
-    local item="${_MOLE_DEV_GUARDED_PATH:-}"
+    local item="${_VOID_DEV_GUARDED_PATH:-}"
     if [[ -n "$item" ]]; then
         _nuget_cache_ancestors_safe || return 2
         local nuget_data="$HOME/.local/share/NuGet"
@@ -5366,7 +5366,7 @@ arduino_process_state() {
     # Arduino IDE 2.x spawns arduino-cli as a daemon; Arduino IDE 1.x runs as
     # Arduino. Check exact process names and app bundle paths so an active
     # board or library download is never touched.
-    mole_pgrep_any \
+    void_pgrep_any \
         -x "Arduino IDE" \
         -x "Arduino" \
         -x "arduino-cli" \
@@ -5379,7 +5379,7 @@ _arduino_staging_ancestors_safe() {
 }
 
 _arduino_staging_guard_state() {
-    local item="${_MOLE_DEV_GUARDED_PATH:-}"
+    local item="${_VOID_DEV_GUARDED_PATH:-}"
     if [[ -n "$item" ]]; then
         _arduino_staging_ancestors_safe || return 2
         local staging_root="$HOME/Library/Arduino15/staging"
@@ -5427,7 +5427,7 @@ clean_dev_other_langs() {
     safe_clean ~/.cache/bazel/* "Bazel cache"
     safe_clean ~/.cache/zig/* "Zig cache"
     # DENO_DIR mixes remote imports with origin storage and downloaded runtime
-    # payloads. The owner clean command resets the whole root, so Mole keeps it
+    # payloads. The owner clean command resets the whole root, so Void keeps it
     # review-only and the generic user-cache sweep excludes it as well.
     clean_clang_module_cache || return $?
     clean_arduino_staging_cache || return $?
@@ -5456,7 +5456,7 @@ clean_dev_database() {
     safe_clean ~/Library/Caches/com.redis.RedisInsight "Redis Insight cache"
 }
 postman_desktop_process_state() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -x Postman \
         -f '/Postman[.]app/' \
         -f '(^|/)Postman Helper([[:space:](]|$)'
@@ -5468,26 +5468,26 @@ postman_partition_cache_state() {
     postman_desktop_process_state || process_state=$?
     [[ $process_state -eq 1 ]] || return "$process_state"
 
-    local guarded_path="${_MOLE_DEV_GUARDED_PATH:-}"
+    local guarded_path="${_VOID_DEV_GUARDED_PATH:-}"
     [[ -n "$guarded_path" ]] || return 1
     local entry_index cache_index index
-    for entry_index in "${!_MOLE_POSTMAN_ENTRIES[@]}"; do
-        [[ "$guarded_path" == "${_MOLE_POSTMAN_ENTRIES[$entry_index]}" ]] || continue
-        cache_index="${_MOLE_POSTMAN_ENTRY_ROOTS[$entry_index]}"
-        codex_staging_physical_path "${_MOLE_POSTMAN_PATHS[$cache_index]}" "$_MOLE_POSTMAN_ROOT" any > /dev/null || return 2
-        for index in 0 "${_MOLE_POSTMAN_CONTAINERS[$cache_index]}" "$cache_index"; do
+    for entry_index in "${!_VOID_POSTMAN_ENTRIES[@]}"; do
+        [[ "$guarded_path" == "${_VOID_POSTMAN_ENTRIES[$entry_index]}" ]] || continue
+        cache_index="${_VOID_POSTMAN_ENTRY_ROOTS[$entry_index]}"
+        codex_staging_physical_path "${_VOID_POSTMAN_PATHS[$cache_index]}" "$_VOID_POSTMAN_ROOT" any > /dev/null || return 2
+        for index in 0 "${_VOID_POSTMAN_CONTAINERS[$cache_index]}" "$cache_index"; do
             guarded_dev_cache_root_physical_path \
-                "${_MOLE_POSTMAN_PARENTS[$index]}" "${_MOLE_POSTMAN_PATHS[$index]}" > /dev/null || return 2
-            _mole_path_matches_identity "${_MOLE_POSTMAN_PATHS[$index]}" \
-                "${_MOLE_POSTMAN_PARENTS[$index]}" "${_MOLE_POSTMAN_PARENT_IDS[$index]}" \
-                "${_MOLE_POSTMAN_IDS[$index]}" || return 2
+                "${_VOID_POSTMAN_PARENTS[$index]}" "${_VOID_POSTMAN_PATHS[$index]}" > /dev/null || return 2
+            _void_path_matches_identity "${_VOID_POSTMAN_PATHS[$index]}" \
+                "${_VOID_POSTMAN_PARENTS[$index]}" "${_VOID_POSTMAN_PARENT_IDS[$index]}" \
+                "${_VOID_POSTMAN_IDS[$index]}" || return 2
         done
-        _mole_path_matches_identity "$guarded_path" "${_MOLE_POSTMAN_ENTRY_PARENTS[$entry_index]}" \
-            "${_MOLE_POSTMAN_IDS[$cache_index]}" "${_MOLE_POSTMAN_ENTRY_IDS[$entry_index]}" || return 2
-        _MOLE_SAFE_CLEAN_BOUND_PATH="$guarded_path"
-        _MOLE_SAFE_CLEAN_EXPECTED_PARENT="${_MOLE_POSTMAN_ENTRY_PARENTS[$entry_index]}"
-        _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID="${_MOLE_POSTMAN_IDS[$cache_index]}"
-        _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID="${_MOLE_POSTMAN_ENTRY_IDS[$entry_index]}"
+        _void_path_matches_identity "$guarded_path" "${_VOID_POSTMAN_ENTRY_PARENTS[$entry_index]}" \
+            "${_VOID_POSTMAN_IDS[$cache_index]}" "${_VOID_POSTMAN_ENTRY_IDS[$entry_index]}" || return 2
+        _VOID_SAFE_CLEAN_BOUND_PATH="$guarded_path"
+        _VOID_SAFE_CLEAN_EXPECTED_PARENT="${_VOID_POSTMAN_ENTRY_PARENTS[$entry_index]}"
+        _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID="${_VOID_POSTMAN_IDS[$cache_index]}"
+        _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID="${_VOID_POSTMAN_ENTRY_IDS[$entry_index]}"
         return 1
     done
     return 2
@@ -5496,58 +5496,58 @@ postman_partition_cache_state() {
 # Each Postman partition is a Chromium session. Keep cookies, IndexedDB,
 # Local Storage, Service Worker data and every sibling outside these two caches.
 clean_postman_partition_caches() {
-    local _MOLE_POSTMAN_ROOT="$HOME/Library/Application Support/Postman"
-    local partitions="$_MOLE_POSTMAN_ROOT/Partitions"
-    codex_staging_physical_path "$partitions" "$_MOLE_POSTMAN_ROOT" any > /dev/null || return 0
-    guarded_dev_cache_root_physical_path "$_MOLE_POSTMAN_ROOT" "$partitions" > /dev/null || return 0
-    _mole_snapshot_path_identity "$partitions" || return 0
-    local -a _MOLE_POSTMAN_PATHS=("$partitions")
-    local -a _MOLE_POSTMAN_PARENTS=("$_MOLE_PATH_SNAPSHOT_PARENT")
-    local -a _MOLE_POSTMAN_PARENT_IDS=("$_MOLE_PATH_SNAPSHOT_PARENT_ID")
-    local -a _MOLE_POSTMAN_IDS=("$_MOLE_PATH_SNAPSHOT_TARGET_ID")
-    local -a _MOLE_POSTMAN_CONTAINERS=()
-    local -a _MOLE_POSTMAN_ENTRIES=()
-    local -a _MOLE_POSTMAN_ENTRY_IDS=()
-    local -a _MOLE_POSTMAN_ENTRY_PARENTS=()
-    local -a _MOLE_POSTMAN_ENTRY_ROOTS=()
+    local _VOID_POSTMAN_ROOT="$HOME/Library/Application Support/Postman"
+    local partitions="$_VOID_POSTMAN_ROOT/Partitions"
+    codex_staging_physical_path "$partitions" "$_VOID_POSTMAN_ROOT" any > /dev/null || return 0
+    guarded_dev_cache_root_physical_path "$_VOID_POSTMAN_ROOT" "$partitions" > /dev/null || return 0
+    _void_snapshot_path_identity "$partitions" || return 0
+    local -a _VOID_POSTMAN_PATHS=("$partitions")
+    local -a _VOID_POSTMAN_PARENTS=("$_VOID_PATH_SNAPSHOT_PARENT")
+    local -a _VOID_POSTMAN_PARENT_IDS=("$_VOID_PATH_SNAPSHOT_PARENT_ID")
+    local -a _VOID_POSTMAN_IDS=("$_VOID_PATH_SNAPSHOT_TARGET_ID")
+    local -a _VOID_POSTMAN_CONTAINERS=()
+    local -a _VOID_POSTMAN_ENTRIES=()
+    local -a _VOID_POSTMAN_ENTRY_IDS=()
+    local -a _VOID_POSTMAN_ENTRY_PARENTS=()
+    local -a _VOID_POSTMAN_ENTRY_ROOTS=()
 
     local partition cache_root candidate partition_index cache_index
     for partition in "$partitions"/* "$partitions"/.[!.]* "$partitions"/..?*; do
         [[ -d "$partition" && ! -L "$partition" ]] || continue
-        _mole_snapshot_path_identity "$partition" || continue
-        partition_index=${#_MOLE_POSTMAN_PATHS[@]}
-        _MOLE_POSTMAN_PATHS+=("$partition")
-        _MOLE_POSTMAN_PARENTS+=("$_MOLE_PATH_SNAPSHOT_PARENT")
-        _MOLE_POSTMAN_PARENT_IDS+=("$_MOLE_PATH_SNAPSHOT_PARENT_ID")
-        _MOLE_POSTMAN_IDS+=("$_MOLE_PATH_SNAPSHOT_TARGET_ID")
+        _void_snapshot_path_identity "$partition" || continue
+        partition_index=${#_VOID_POSTMAN_PATHS[@]}
+        _VOID_POSTMAN_PATHS+=("$partition")
+        _VOID_POSTMAN_PARENTS+=("$_VOID_PATH_SNAPSHOT_PARENT")
+        _VOID_POSTMAN_PARENT_IDS+=("$_VOID_PATH_SNAPSHOT_PARENT_ID")
+        _VOID_POSTMAN_IDS+=("$_VOID_PATH_SNAPSHOT_TARGET_ID")
 
         for cache_root in "$partition/Cache" "$partition/Code Cache"; do
-            codex_staging_physical_path "$cache_root" "$_MOLE_POSTMAN_ROOT" any > /dev/null || continue
-            _mole_snapshot_path_identity "$cache_root" || continue
-            cache_index=${#_MOLE_POSTMAN_PATHS[@]}
-            _MOLE_POSTMAN_PATHS+=("$cache_root")
-            _MOLE_POSTMAN_PARENTS+=("$_MOLE_PATH_SNAPSHOT_PARENT")
-            _MOLE_POSTMAN_PARENT_IDS+=("$_MOLE_PATH_SNAPSHOT_PARENT_ID")
-            _MOLE_POSTMAN_IDS+=("$_MOLE_PATH_SNAPSHOT_TARGET_ID")
-            _MOLE_POSTMAN_CONTAINERS[cache_index]=$partition_index
+            codex_staging_physical_path "$cache_root" "$_VOID_POSTMAN_ROOT" any > /dev/null || continue
+            _void_snapshot_path_identity "$cache_root" || continue
+            cache_index=${#_VOID_POSTMAN_PATHS[@]}
+            _VOID_POSTMAN_PATHS+=("$cache_root")
+            _VOID_POSTMAN_PARENTS+=("$_VOID_PATH_SNAPSHOT_PARENT")
+            _VOID_POSTMAN_PARENT_IDS+=("$_VOID_PATH_SNAPSHOT_PARENT_ID")
+            _VOID_POSTMAN_IDS+=("$_VOID_PATH_SNAPSHOT_TARGET_ID")
+            _VOID_POSTMAN_CONTAINERS[cache_index]=$partition_index
             for candidate in "$cache_root"/* "$cache_root"/.[!.]* "$cache_root"/..?*; do
                 [[ -e "$candidate" || -L "$candidate" ]] || continue
                 [[ ! -L "$candidate" ]] || continue
                 # Bind before sizing so a replacement entry cannot inherit approval.
-                _mole_snapshot_path_identity "$candidate" || continue
-                [[ "$_MOLE_PATH_SNAPSHOT_PARENT_ID" == "${_MOLE_POSTMAN_IDS[$cache_index]}" ]] || continue
-                _MOLE_POSTMAN_ENTRIES+=("$candidate")
-                _MOLE_POSTMAN_ENTRY_IDS+=("$_MOLE_PATH_SNAPSHOT_TARGET_ID")
-                _MOLE_POSTMAN_ENTRY_PARENTS+=("$_MOLE_PATH_SNAPSHOT_PARENT")
-                _MOLE_POSTMAN_ENTRY_ROOTS+=("$cache_index")
+                _void_snapshot_path_identity "$candidate" || continue
+                [[ "$_VOID_PATH_SNAPSHOT_PARENT_ID" == "${_VOID_POSTMAN_IDS[$cache_index]}" ]] || continue
+                _VOID_POSTMAN_ENTRIES+=("$candidate")
+                _VOID_POSTMAN_ENTRY_IDS+=("$_VOID_PATH_SNAPSHOT_TARGET_ID")
+                _VOID_POSTMAN_ENTRY_PARENTS+=("$_VOID_PATH_SNAPSHOT_PARENT")
+                _VOID_POSTMAN_ENTRY_ROOTS+=("$cache_index")
             done
         done
     done
-    [[ ${#_MOLE_POSTMAN_ENTRIES[@]} -gt 0 ]] || return 0
-    local _MOLE_DEV_PROCESS_GUARD_UNKNOWN_REASON="process or cache path state unknown"
+    [[ ${#_VOID_POSTMAN_ENTRIES[@]} -gt 0 ]] || return 0
+    local _VOID_DEV_PROCESS_GUARD_UNKNOWN_REASON="process or cache path state unknown"
     local clean_rc=0
     _dev_safe_clean_process_guarded postman_partition_cache_state "Postman" "Postman partition caches" \
-        "${_MOLE_POSTMAN_ENTRIES[@]}" "Postman partition caches" || clean_rc=$?
+        "${_VOID_POSTMAN_ENTRIES[@]}" "Postman partition caches" || clean_rc=$?
     [[ $clean_rc -eq 1 ]] && return 0
     return "$clean_rc"
 }
@@ -5586,7 +5586,7 @@ EOF
 codex_runtime_process_state() {
     local cli_state=0
     local desktop_state=0
-    mole_pgrep_any -x "codex" || cli_state=$?
+    void_pgrep_any -x "codex" || cli_state=$?
     codex_desktop_process_state || desktop_state=$?
 
     if [[ $cli_state -eq 0 || $desktop_state -eq 0 ]]; then
@@ -5599,17 +5599,17 @@ codex_runtime_process_state() {
 }
 
 _codex_desktop_cache_delete_guard_allows() {
-    mole_clean_process_guard codex_desktop_process_state "Codex started"
+    void_clean_process_guard codex_desktop_process_state "Codex started"
 }
 
 _codex_desktop_safe_clean_guarded() {
     local display_name="$1"
     shift
-    local _MOLE_CLEAN_GUARD_REASON="process state changed"
+    local _VOID_CLEAN_GUARD_REASON="process state changed"
 
     if ! declare -f safe_clean_guarded > /dev/null 2>&1; then
         if ! _codex_desktop_cache_delete_guard_allows; then
-            mole_report_guard_stop "$display_name" mole_defer_cleanup_family "Codex"
+            void_report_guard_stop "$display_name" void_defer_cleanup_family "Codex"
             return 1
         fi
         safe_clean "$@"
@@ -5619,7 +5619,7 @@ _codex_desktop_safe_clean_guarded() {
     local guarded_rc=0
     safe_clean_guarded _codex_desktop_cache_delete_guard_allows "$@" || guarded_rc=$?
     if [[ $guarded_rc -eq 75 ]]; then
-        mole_report_guard_stop "$display_name" mole_defer_cleanup_family "Codex"
+        void_report_guard_stop "$display_name" void_defer_cleanup_family "Codex"
         return 1
     fi
     return "$guarded_rc"
@@ -5661,7 +5661,7 @@ clean_codex_desktop_caches() {
         for leaf in "Cache" "Code Cache"; do
             physical_leaf=""
             if physical_leaf=$(codex_staging_physical_path "$profile/$leaf" "$cache_root" any); then
-                if mole_cleanup_targets_exist "$physical_leaf"/*; then
+                if void_cleanup_targets_exist "$physical_leaf"/*; then
                     cache_targets+=("$physical_leaf"/*)
                 fi
             else
@@ -5678,7 +5678,7 @@ clean_codex_desktop_caches() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex Desktop caches · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Codex"
+            void_defer_cleanup_family "Codex"
         fi
         return 0
     fi
@@ -5690,7 +5690,7 @@ clean_codex_desktop_caches() {
 }
 
 codex_sparkle_updater_running() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -f "org[.]sparkle-project[.]Sparkle" \
         -f "Sparkle[.]framework/.*/(Autoupdate|Installer|Downloader|Updater)"
 }
@@ -5698,8 +5698,8 @@ codex_sparkle_updater_running() {
 codex_sparkle_staging_has_open_files() {
     local staging_root="$1"
     local visibility_rc=0
-    _mole_complete_lsof_mode || visibility_rc=$?
-    if mole_rc_timeout_or_signal "$visibility_rc"; then
+    _void_complete_lsof_mode || visibility_rc=$?
+    if void_rc_timeout_or_signal "$visibility_rc"; then
         return "$visibility_rc"
     fi
     [[ $visibility_rc -eq 0 ]] || return 2
@@ -5710,10 +5710,10 @@ codex_sparkle_staging_has_open_files() {
     lsof_error_file=$(create_temp_file 2> /dev/null || true)
     [[ -n "$lsof_error_file" && -f "$lsof_error_file" && ! -L "$lsof_error_file" ]] || return 2
 
-    # MO_DEBUG=0 because the stderr file is evidence below: under --debug,
+    # VO_DEBUG=0 because the stderr file is evidence below: under --debug,
     # run_with_timeout writes its own trace line there and every idle staging
     # root would read as "could not tell".
-    if lsof_output=$(MO_DEBUG=0 _mole_run_complete_lsof "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    if lsof_output=$(VO_DEBUG=0 _void_run_complete_lsof "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         -Fn +D "$staging_root" 2> "$lsof_error_file"); then
         [[ -n "$lsof_output" ]]
         return
@@ -5722,8 +5722,8 @@ codex_sparkle_staging_has_open_files() {
     fi
 
     # An inconclusive read keeps this staging root without cancelling other cleanup.
-    mole_rc_timeout "$lsof_rc" && return 2
-    if mole_rc_timeout_or_signal "$lsof_rc"; then
+    void_rc_timeout "$lsof_rc" && return 2
+    if void_rc_timeout_or_signal "$lsof_rc"; then
         return "$lsof_rc"
     fi
 
@@ -5731,7 +5731,7 @@ codex_sparkle_staging_has_open_files() {
     # are different. Some probe errors also return 1, so stderr must contain no
     # real diagnostic (ignoring harmless unreachable SMB/NFS mount warnings)
     # before treating that status as a reliable no-match.
-    [[ "$lsof_rc" -eq 1 ]] && ! _mole_lsof_stderr_has_error "$lsof_error_file" && return 1
+    [[ "$lsof_rc" -eq 1 ]] && ! _void_lsof_stderr_has_error "$lsof_error_file" && return 1
     return 2
 }
 
@@ -5796,13 +5796,13 @@ codex_sparkle_staging_physical_path() {
         "$1" "$HOME/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation"
 }
 
-_MOLE_CODEX_STAGING_ROOT=""
-_MOLE_CODEX_STAGING_ENTRY=""
-_MOLE_CLEAN_GUARD_REASON=""
+_VOID_CODEX_STAGING_ROOT=""
+_VOID_CODEX_STAGING_ENTRY=""
+_VOID_CLEAN_GUARD_REASON=""
 
 _codex_staging_entry_is_still_stale() {
-    local staging_root="$_MOLE_CODEX_STAGING_ROOT"
-    local stale_entry="$_MOLE_CODEX_STAGING_ENTRY"
+    local staging_root="$_VOID_CODEX_STAGING_ROOT"
+    local stale_entry="$_VOID_CODEX_STAGING_ENTRY"
     [[ -n "$staging_root" && -n "$stale_entry" ]] || return 1
     [[ "${stale_entry%/*}" == "$staging_root" ]] || return 1
     [[ -d "$stale_entry" && ! -L "$stale_entry" ]] || return 1
@@ -5817,8 +5817,8 @@ _codex_staging_entry_is_still_stale() {
     # age-eligible entry re-checks its age. Mixing them would let a young
     # superseded entry be refused here, or an aged-out check authorize an
     # entry whose staged build was swapped after the scan.
-    if [[ "${_MOLE_CODEX_STAGING_MODE:-age}" == "superseded" ]]; then
-        local installed_build="${_MOLE_CODEX_INSTALLED_BUILD:-}"
+    if [[ "${_VOID_CODEX_STAGING_MODE:-age}" == "superseded" ]]; then
+        local installed_build="${_VOID_CODEX_INSTALLED_BUILD:-}"
         [[ "$installed_build" =~ ^[0-9]+$ ]] || return 1
         # The scan-time verdict rested on the installed set being unique and
         # at this build. Re-resolve at the boundary: a copy installed or
@@ -5841,32 +5841,32 @@ _codex_staging_entry_is_still_stale() {
         physical_after=$(codex_sparkle_staging_physical_path "$stale_entry") || return 1
         [[ "$physical_after" == "$physical_before" ]] || return 1
         return 0
-    done < <(command find -P "$stale_entry" -maxdepth 0 -type d -mtime +"$MOLE_ORPHAN_AGE_DAYS" -print0 2> /dev/null)
+    done < <(command find -P "$stale_entry" -maxdepth 0 -type d -mtime +"$VOID_ORPHAN_AGE_DAYS" -print0 2> /dev/null)
     return 1
 }
 
 _codex_staging_delete_guard_allows() {
-    _MOLE_CLEAN_GUARD_REASON="staging entry changed"
+    _VOID_CLEAN_GUARD_REASON="staging entry changed"
     _codex_staging_entry_is_still_stale || return 1
 
-    mole_clean_process_guard codex_desktop_process_state "Codex started" || return 1
+    void_clean_process_guard codex_desktop_process_state "Codex started" || return 1
 
-    mole_clean_process_guard codex_sparkle_updater_running "Sparkle updater started" "updater state unknown" || return 1
+    void_clean_process_guard codex_sparkle_updater_running "Sparkle updater started" "updater state unknown" || return 1
 
     local open_file_state=0
-    if codex_sparkle_staging_has_open_files "$_MOLE_CODEX_STAGING_ROOT"; then
-        _MOLE_CLEAN_GUARD_REASON="staging files opened"
+    if codex_sparkle_staging_has_open_files "$_VOID_CODEX_STAGING_ROOT"; then
+        _VOID_CLEAN_GUARD_REASON="staging files opened"
         return 1
     else
         open_file_state=$?
     fi
-    if mole_rc_timeout_or_signal "$open_file_state"; then
-        _mole_record_clean_cancellation "$open_file_state"
-        _MOLE_CLEAN_GUARD_REASON="open-file check unavailable"
+    if void_rc_timeout_or_signal "$open_file_state"; then
+        _void_record_clean_cancellation "$open_file_state"
+        _VOID_CLEAN_GUARD_REASON="open-file check unavailable"
         return 1
     fi
     if [[ $open_file_state -eq 2 ]]; then
-        _MOLE_CLEAN_GUARD_REASON="open-file check unavailable"
+        _VOID_CLEAN_GUARD_REASON="open-file check unavailable"
         return 1
     fi
 
@@ -5881,9 +5881,9 @@ _codex_staging_delete_guard_allows() {
 _codex_staging_safe_clean_guarded() {
     local staging_root="$1"
     local stale_entry="$2"
-    _MOLE_CODEX_STAGING_ROOT="$staging_root"
-    _MOLE_CODEX_STAGING_ENTRY="$stale_entry"
-    _MOLE_CODEX_STAGING_MODE="${3:-age}"
+    _VOID_CODEX_STAGING_ROOT="$staging_root"
+    _VOID_CODEX_STAGING_ENTRY="$stale_entry"
+    _VOID_CODEX_STAGING_MODE="${3:-age}"
 
     if ! declare -f safe_clean_guarded > /dev/null 2>&1; then
         if ! _codex_staging_delete_guard_allows; then
@@ -5909,12 +5909,12 @@ _codex_app_build_version() {
     local candidate="$1"
     [[ -d "$candidate" ]] || return 1
     local cand_id=""
-    cand_id=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    cand_id=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" \
         "$candidate/Contents/Info.plist" 2> /dev/null) || return 1
     [[ "$cand_id" == "com.openai.codex" ]] || return 1
     local build=""
-    build=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    build=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" \
         "$candidate/Contents/Info.plist" 2> /dev/null) || return 1
     [[ "$build" =~ ^[0-9]+$ && ${#build} -le 10 ]] || return 1
@@ -5945,7 +5945,7 @@ _codex_installed_build_version() {
     # let the caller fall back to the age rule; only a clean rc 0 with no
     # rows may mean "no other copies".
     local mdfind_out="" line
-    mdfind_out=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" mdfind \
+    mdfind_out=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" mdfind \
         "kMDItemCFBundleIdentifier == 'com.openai.codex'" 2> /dev/null) || return 1
     while IFS= read -r line; do
         [[ -d "$line" && "$line" == *.app ]] || continue
@@ -5999,7 +5999,7 @@ clean_codex_desktop_staging() {
     # Every guard between here and deletion is unchanged.
     local installed_build=""
     installed_build=$(_codex_installed_build_version) || installed_build=""
-    _MOLE_CODEX_INSTALLED_BUILD="$installed_build"
+    _VOID_CODEX_INSTALLED_BUILD="$installed_build"
 
     local -a stale_entries=()
     local -a stale_entry_modes=()
@@ -6008,7 +6008,7 @@ clean_codex_desktop_staging() {
         if ! codex_sparkle_staging_physical_path "$stale_entry" > /dev/null; then
             continue
         fi
-        if ! mole_cleanup_targets_exist "$stale_entry"; then
+        if ! void_cleanup_targets_exist "$stale_entry"; then
             continue
         fi
         local staged_build=""
@@ -6023,7 +6023,7 @@ clean_codex_desktop_staging() {
             continue
         fi
         if [[ -n "$(command find -P "$stale_entry" -maxdepth 0 -type d \
-            -mtime +"$MOLE_ORPHAN_AGE_DAYS" 2> /dev/null)" ]]; then
+            -mtime +"$VOID_ORPHAN_AGE_DAYS" 2> /dev/null)" ]]; then
             stale_entries+=("$stale_entry")
             stale_entry_modes+=("age")
         fi
@@ -6047,7 +6047,7 @@ clean_codex_desktop_staging() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex Desktop update staging · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Codex"
+            void_defer_cleanup_family "Codex"
         fi
         return 0
     fi
@@ -6059,20 +6059,20 @@ clean_codex_desktop_staging() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex Desktop update staging · skipped (updater state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Codex"
+            void_defer_cleanup_family "Codex"
         fi
         return 0
     fi
 
     local open_file_state=0
     if codex_sparkle_staging_has_open_files "$staging_root"; then
-        mole_defer_cleanup_family "Codex"
+        void_defer_cleanup_family "Codex"
         return 0
     else
         open_file_state=$?
     fi
-    if mole_rc_timeout_or_signal "$open_file_state"; then
-        _mole_record_clean_cancellation "$open_file_state"
+    if void_rc_timeout_or_signal "$open_file_state"; then
+        _void_record_clean_cancellation "$open_file_state"
         echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex Desktop update staging · skipped (open-file check unavailable)"
         note_activity
         return 0
@@ -6090,15 +6090,15 @@ clean_codex_desktop_staging() {
             "${stale_entry_modes[$stale_entry_idx]}" || guarded_rc=$?
         stale_entry_idx=$((stale_entry_idx + 1))
         if [[ $guarded_rc -eq 75 ]]; then
-            case "$_MOLE_CLEAN_GUARD_REASON" in
+            case "$_VOID_CLEAN_GUARD_REASON" in
                 "process state unknown" | "updater state unknown" | "open-file check unavailable")
-                    echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex Desktop update staging · stopped (${_MOLE_CLEAN_GUARD_REASON})"
+                    echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex Desktop update staging · stopped (${_VOID_CLEAN_GUARD_REASON})"
                     note_activity
                     ;;
                 "staging entry changed")
                     debug_log "Codex Desktop staging entry changed before cleanup: $stale_entry"
                     ;;
-                *) mole_defer_cleanup_family "Codex" ;;
+                *) void_defer_cleanup_family "Codex" ;;
             esac
             return 0
         fi
@@ -6115,10 +6115,10 @@ clean_codex_desktop_staging() {
 # release `current` resolves to, the release named in auto-update-version, any
 # release with an open file, install.lock, the marker, `current` itself and the
 # legacy standalone/ layout beside releases/.
-_MOLE_CODEX_DAEMON_ROOT=""
-_MOLE_CODEX_DAEMON_RELEASES=""
-_MOLE_CODEX_DAEMON_RELEASES_PHYSICAL=""
-_MOLE_CODEX_DAEMON_KEEP=""
+_VOID_CODEX_DAEMON_ROOT=""
+_VOID_CODEX_DAEMON_RELEASES=""
+_VOID_CODEX_DAEMON_RELEASES_PHYSICAL=""
+_VOID_CODEX_DAEMON_KEEP=""
 
 # Stable installs are <version>-<target>; every other install Codex prepares is
 # local-<package digest>-<target>.
@@ -6126,13 +6126,13 @@ _codex_daemon_release_name_ok() {
     [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+[-A-Za-z0-9._]*$ || "$1" =~ ^local-[0-9a-f]{8,}-[A-Za-z0-9._-]+$ ]]
 }
 
-# Sets _MOLE_CODEX_DAEMON_KEEP to "|current|marker|". Fails closed when
+# Sets _VOID_CODEX_DAEMON_KEEP to "|current|marker|". Fails closed when
 # `current` is missing, dangling or points outside releases/, or when the
 # marker exists but does not name a release.
 _codex_daemon_resolve_keep() {
     local root="$1"
     local releases_physical="$2"
-    _MOLE_CODEX_DAEMON_KEEP=""
+    _VOID_CODEX_DAEMON_KEEP=""
 
     [[ -L "$root/current" ]] || return 1
     local current_physical=""
@@ -6152,7 +6152,7 @@ _codex_daemon_resolve_keep() {
         _codex_daemon_release_name_ok "$marker_name" || return 1
         keep="${keep}${marker_name}|"
     fi
-    _MOLE_CODEX_DAEMON_KEEP="$keep"
+    _VOID_CODEX_DAEMON_KEEP="$keep"
 }
 
 # Takes install.lock on fd 9 without blocking. 0 = held until
@@ -6169,7 +6169,7 @@ _codex_daemon_lock_acquire() {
         exit(flock($fh, LOCK_EX | LOCK_NB) ? 0 : ($!{EWOULDBLOCK} ? 1 : 2))' 2> /dev/null || lock_rc=$?
     if [[ $lock_rc -ne 0 ]]; then
         exec 9>&-
-        if [[ $lock_rc -eq 1 ]] || mole_rc_signal "$lock_rc"; then
+        if [[ $lock_rc -eq 1 ]] || void_rc_signal "$lock_rc"; then
             return "$lock_rc"
         fi
         return 2
@@ -6186,7 +6186,7 @@ _codex_daemon_lock_release() {
 _codex_daemon_release_open_state() {
     local rc=0
     codex_sparkle_staging_has_open_files "$1" || rc=$?
-    if [[ $rc -eq 0 || $rc -eq 1 ]] || mole_rc_signal "$rc"; then
+    if [[ $rc -eq 0 || $rc -eq 1 ]] || void_rc_signal "$rc"; then
         return "$rc"
     fi
     return 2
@@ -6197,37 +6197,37 @@ _codex_daemon_release_open_state() {
 # for safe_remove. A refusal skips only this release unless `current` broke.
 _codex_daemon_release_delete_guard() {
     local path="$1"
-    _MOLE_SAFE_CLEAN_SKIP_PATH=""
-    _MOLE_CLEAN_GUARD_REASON="daemon pointer changed"
-    _codex_daemon_resolve_keep "$_MOLE_CODEX_DAEMON_ROOT" "$_MOLE_CODEX_DAEMON_RELEASES_PHYSICAL" || return 1
+    _VOID_SAFE_CLEAN_SKIP_PATH=""
+    _VOID_CLEAN_GUARD_REASON="daemon pointer changed"
+    _codex_daemon_resolve_keep "$_VOID_CODEX_DAEMON_ROOT" "$_VOID_CODEX_DAEMON_RELEASES_PHYSICAL" || return 1
 
-    _MOLE_SAFE_CLEAN_SKIP_PATH="$path"
-    [[ "$_MOLE_CODEX_DAEMON_KEEP" != *"|${path##*/}|"* ]] || return 1
-    codex_staging_physical_path "$path" "$_MOLE_CODEX_DAEMON_RELEASES" > /dev/null || return 1
+    _VOID_SAFE_CLEAN_SKIP_PATH="$path"
+    [[ "$_VOID_CODEX_DAEMON_KEEP" != *"|${path##*/}|"* ]] || return 1
+    codex_staging_physical_path "$path" "$_VOID_CODEX_DAEMON_RELEASES" > /dev/null || return 1
     if [[ "${DRY_RUN:-false}" == "true" ]]; then
-        _MOLE_SAFE_CLEAN_SKIP_PATH=""
+        _VOID_SAFE_CLEAN_SKIP_PATH=""
         return 0
     fi
 
-    _mole_snapshot_path_identity "$path" || return 1
-    [[ "$_MOLE_PATH_SNAPSHOT_PARENT" == "$_MOLE_CODEX_DAEMON_RELEASES_PHYSICAL" ]] || return 1
-    local expected_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-    local expected_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-    local expected_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+    _void_snapshot_path_identity "$path" || return 1
+    [[ "$_VOID_PATH_SNAPSHOT_PARENT" == "$_VOID_CODEX_DAEMON_RELEASES_PHYSICAL" ]] || return 1
+    local expected_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+    local expected_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+    local expected_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
     local open_rc=0
     _codex_daemon_release_open_state "$path" || open_rc=$?
-    if mole_rc_signal "$open_rc"; then
+    if void_rc_signal "$open_rc"; then
         return "$open_rc"
     fi
     [[ $open_rc -eq 1 ]] || return 1
-    _mole_path_matches_identity "$path" "$expected_parent" \
+    _void_path_matches_identity "$path" "$expected_parent" \
         "$expected_parent_id" "$expected_target_id" || return 1
 
-    _MOLE_SAFE_CLEAN_BOUND_PATH="$path"
-    _MOLE_SAFE_CLEAN_EXPECTED_PARENT="$expected_parent"
-    _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID="$expected_parent_id"
-    _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID="$expected_target_id"
-    _MOLE_SAFE_CLEAN_SKIP_PATH=""
+    _VOID_SAFE_CLEAN_BOUND_PATH="$path"
+    _VOID_SAFE_CLEAN_EXPECTED_PARENT="$expected_parent"
+    _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID="$expected_parent_id"
+    _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID="$expected_target_id"
+    _VOID_SAFE_CLEAN_SKIP_PATH=""
     return 0
 }
 
@@ -6245,13 +6245,13 @@ _clean_codex_daemon_releases_locked() {
     local entry open_rc open_unknown=false
     while IFS= read -r -d '' entry; do
         _codex_daemon_release_name_ok "${entry##*/}" || continue
-        [[ "$_MOLE_CODEX_DAEMON_KEEP" != *"|${entry##*/}|"* ]] || continue
+        [[ "$_VOID_CODEX_DAEMON_KEEP" != *"|${entry##*/}|"* ]] || continue
         codex_staging_physical_path "$entry" "$releases_dir" > /dev/null || continue
-        mole_cleanup_targets_exist "$entry" || continue
+        void_cleanup_targets_exist "$entry" || continue
         open_rc=0
         _codex_daemon_release_open_state "$entry" || open_rc=$?
-        if mole_rc_signal "$open_rc"; then
-            _mole_record_clean_cancellation "$open_rc"
+        if void_rc_signal "$open_rc"; then
+            _void_record_clean_cancellation "$open_rc"
             return "$open_rc"
         fi
         if [[ $open_rc -ne 1 ]]; then
@@ -6269,16 +6269,16 @@ _clean_codex_daemon_releases_locked() {
     fi
     [[ ${#candidates[@]} -gt 0 ]] || return 0
 
-    _MOLE_CODEX_DAEMON_ROOT="$root"
-    _MOLE_CODEX_DAEMON_RELEASES="$releases_dir"
-    _MOLE_CODEX_DAEMON_RELEASES_PHYSICAL="$releases_physical"
+    _VOID_CODEX_DAEMON_ROOT="$root"
+    _VOID_CODEX_DAEMON_RELEASES="$releases_dir"
+    _VOID_CODEX_DAEMON_RELEASES_PHYSICAL="$releases_physical"
     local clean_rc=0
     safe_clean_guarded _codex_daemon_release_delete_guard \
         "${candidates[@]}" "Codex daemon old releases" || clean_rc=$?
-    if mole_rc_signal "$clean_rc"; then
+    if void_rc_signal "$clean_rc"; then
         return "$clean_rc"
     fi
-    [[ $clean_rc -eq 75 ]] && debug_log "Codex daemon releases stopped: ${_MOLE_CLEAN_GUARD_REASON:-guard refused}"
+    [[ $clean_rc -eq 75 ]] && debug_log "Codex daemon releases stopped: ${_VOID_CLEAN_GUARD_REASON:-guard refused}"
     return 0
 }
 
@@ -6319,8 +6319,8 @@ clean_codex_daemon_releases() {
     fi
     local lock_rc=0
     _codex_daemon_lock_acquire "$root/install.lock" || lock_rc=$?
-    if mole_rc_signal "$lock_rc"; then
-        _mole_record_clean_cancellation "$lock_rc"
+    if void_rc_signal "$lock_rc"; then
+        _void_record_clean_cancellation "$lock_rc"
         return "$lock_rc"
     fi
     if [[ $lock_rc -ne 0 ]]; then
@@ -6368,7 +6368,7 @@ clean_codex_crashpad_pending() {
     # be queued for a genuine upload and stay.
     local first_candidate=""
     first_candidate=$(command find -P "$physical_root" -mindepth 1 -maxdepth 1 -type f \
-        -mtime +"$MOLE_ORPHAN_AGE_DAYS" -print 2> /dev/null | head -1) || true
+        -mtime +"$VOID_ORPHAN_AGE_DAYS" -print 2> /dev/null | head -1) || true
     [[ -n "$first_candidate" ]] || return 0
 
     local display_name="Codex crash reports"
@@ -6379,7 +6379,7 @@ clean_codex_crashpad_pending() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Codex"
+            void_defer_cleanup_family "Codex"
         fi
         return 0
     fi
@@ -6390,7 +6390,7 @@ clean_codex_crashpad_pending() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · skipped (crash handler state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Codex"
+            void_defer_cleanup_family "Codex"
         fi
         return 0
     fi
@@ -6407,8 +6407,8 @@ clean_codex_crashpad_pending() {
     else
         open_file_state=$?
     fi
-    if mole_rc_timeout_or_signal "$open_file_state"; then
-        _mole_record_clean_cancellation "$open_file_state"
+    if void_rc_timeout_or_signal "$open_file_state"; then
+        _void_record_clean_cancellation "$open_file_state"
         return "$open_file_state"
     fi
     if [[ $open_file_state -eq 2 ]]; then
@@ -6418,7 +6418,7 @@ clean_codex_crashpad_pending() {
     fi
 
     local dry_run_mode=false
-    [[ "${DRY_RUN:-false}" == "true" || "${MOLE_DRY_RUN:-0}" == "1" ]] && dry_run_mode=true
+    [[ "${DRY_RUN:-false}" == "true" || "${VOID_DRY_RUN:-0}" == "1" ]] && dry_run_mode=true
 
     local count=0 cleaned_kb=0 file_path file_size_kb size_rc remove_rc
     local guard_interval=1000 since_guard=0
@@ -6430,9 +6430,9 @@ clean_codex_crashpad_pending() {
 
         if [[ $since_guard -ge $guard_interval ]]; then
             since_guard=0
-            if ! mole_clean_process_guard codex_desktop_process_state "Codex started" ||
-                ! mole_clean_process_guard codex_crashpad_handler_process_state "crash handler started"; then
-                mole_report_guard_stop "$display_name" mole_defer_cleanup_family "Codex"
+            if ! void_clean_process_guard codex_desktop_process_state "Codex started" ||
+                ! void_clean_process_guard codex_crashpad_handler_process_state "crash handler started"; then
+                void_report_guard_stop "$display_name" void_defer_cleanup_family "Codex"
                 break
             fi
         fi
@@ -6445,15 +6445,15 @@ clean_codex_crashpad_pending() {
                 debug_log "Codex crash report sizing failed (rc=$size_rc), skipping: $file_path"
                 continue
             fi
-            _mole_record_clean_cancellation "$size_rc"
+            _void_record_clean_cancellation "$size_rc"
             return "$size_rc"
         fi
         remove_rc=1
         if [[ "$dry_run_mode" == "true" ]]; then
             if declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
-                mole_record_user_sink_dry_run_target "$file_path" "$file_size_kb" 1 true || continue
+                void_record_user_sink_dry_run_target "$file_path" "$file_size_kb" 1 true || continue
             fi
-            MOLE_DRY_RUN=1 safe_remove "$file_path" true "$file_size_kb" && remove_rc=0
+            VOID_DRY_RUN=1 safe_remove "$file_path" true "$file_size_kb" && remove_rc=0
         elif safe_remove "$file_path" true "$file_size_kb"; then
             remove_rc=0
         fi
@@ -6462,22 +6462,22 @@ clean_codex_crashpad_pending() {
             cleaned_kb=$((cleaned_kb + file_size_kb))
         fi
     done < <(command find -P "$physical_root" -mindepth 1 -maxdepth 1 -type f \
-        -mtime +"$MOLE_ORPHAN_AGE_DAYS" -print0 2> /dev/null || true)
+        -mtime +"$VOID_ORPHAN_AGE_DAYS" -print0 2> /dev/null || true)
 
     if [[ $count -gt 0 ]]; then
         local cleaned_mb
         cleaned_mb=$(echo "$cleaned_kb" | awk '{printf "%.1f", $1/1024}' || echo "0.0")
         if [[ "$dry_run_mode" == "true" ]]; then
-            echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Would clean $count stale Codex crash reports older than ${MOLE_ORPHAN_AGE_DAYS}d, about ${cleaned_mb}MB"
+            echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Would clean $count stale Codex crash reports older than ${VOID_ORPHAN_AGE_DAYS}d, about ${cleaned_mb}MB"
         else
-            echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Cleaned $count stale Codex crash reports older than ${MOLE_ORPHAN_AGE_DAYS}d, about ${cleaned_mb}MB"
+            echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Cleaned $count stale Codex crash reports older than ${VOID_ORPHAN_AGE_DAYS}d, about ${cleaned_mb}MB"
         fi
         note_activity
     fi
 }
 
 antigravity_or_gemini_running() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -x "Antigravity" \
         -f "/Antigravity.app/" \
         -x "gemini" \
@@ -6485,7 +6485,7 @@ antigravity_or_gemini_running() {
 }
 
 chrome_devtools_mcp_running() {
-    mole_pgrep_any -f "chrome-devtools-mcp"
+    void_pgrep_any -f "chrome-devtools-mcp"
 }
 
 is_codex_runtime_active() {
@@ -6516,11 +6516,11 @@ is_codex_runtime_stale() {
 }
 
 _codex_runtime_delete_guard_allows() {
-    mole_clean_process_guard codex_runtime_process_state "Codex started" || return 1
+    void_clean_process_guard codex_runtime_process_state "Codex started" || return 1
 
-    if is_codex_runtime_active "$_MOLE_CODEX_RUNTIME_GUARD_PATH" ||
-        ! is_codex_runtime_stale "$_MOLE_CODEX_RUNTIME_GUARD_PATH"; then
-        _MOLE_CLEAN_GUARD_REASON="runtime state changed"
+    if is_codex_runtime_active "$_VOID_CODEX_RUNTIME_GUARD_PATH" ||
+        ! is_codex_runtime_stale "$_VOID_CODEX_RUNTIME_GUARD_PATH"; then
+        _VOID_CLEAN_GUARD_REASON="runtime state changed"
         return 1
     fi
     return 0
@@ -6528,8 +6528,8 @@ _codex_runtime_delete_guard_allows() {
 
 _codex_runtime_safe_clean_guarded() {
     local runtime_dir="$1"
-    local _MOLE_CODEX_RUNTIME_GUARD_PATH="$runtime_dir"
-    local _MOLE_CLEAN_GUARD_REASON="Codex started"
+    local _VOID_CODEX_RUNTIME_GUARD_PATH="$runtime_dir"
+    local _VOID_CLEAN_GUARD_REASON="Codex started"
     local guarded_rc=0
 
     if ! declare -f safe_clean_guarded > /dev/null 2>&1; then
@@ -6547,10 +6547,10 @@ _codex_runtime_safe_clean_guarded() {
     fi
 
     if [[ $guarded_rc -eq 75 ]]; then
-        if [[ "$_MOLE_CLEAN_GUARD_REASON" == "Codex started" ]]; then
-            mole_defer_cleanup_family "Codex"
+        if [[ "$_VOID_CLEAN_GUARD_REASON" == "Codex started" ]]; then
+            void_defer_cleanup_family "Codex"
         else
-            echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex runtimes · stopped (${_MOLE_CLEAN_GUARD_REASON})"
+            echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex runtimes · stopped (${_VOID_CLEAN_GUARD_REASON})"
             note_activity
         fi
         return 1
@@ -6578,7 +6578,7 @@ clean_codex_runtimes() {
     while IFS= read -r -d '' runtime_dir; do
         if ! is_codex_runtime_active "$runtime_dir" &&
             is_codex_runtime_stale "$runtime_dir" &&
-            mole_cleanup_targets_exist "$runtime_dir"; then
+            void_cleanup_targets_exist "$runtime_dir"; then
             has_stale_runtime=true
             break
         fi
@@ -6593,7 +6593,7 @@ clean_codex_runtimes() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex runtimes · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Codex"
+            void_defer_cleanup_family "Codex"
         fi
         return 0
     fi
@@ -6618,8 +6618,8 @@ clean_codex_runtimes() {
         if is_codex_runtime_stale "$runtime_dir"; then
             local cleanup_rc=0
             _codex_runtime_safe_clean_guarded "$runtime_dir" || cleanup_rc=$?
-            if mole_rc_timeout_or_signal "$cleanup_rc"; then
-                _mole_record_clean_cancellation "$cleanup_rc"
+            if void_rc_timeout_or_signal "$cleanup_rc"; then
+                _void_record_clean_cancellation "$cleanup_rc"
                 return "$cleanup_rc"
             elif [[ $cleanup_rc -ne 0 ]]; then
                 break
@@ -6633,13 +6633,13 @@ clean_codex_runtimes() {
     # Measure after cleanup so the review includes every actual survivor.
     [[ -n "$(command find "$runtime_root" -mindepth 1 -maxdepth 1 -print -quit 2> /dev/null)" ]] || return 0
     local review_size=""
-    if [[ "${DRY_RUN:-false}" != "true" && "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+    if [[ "${DRY_RUN:-false}" != "true" && "${VOID_DRY_RUN:-0}" != "1" ]]; then
         local review_kb=0 size_rc=0
         review_kb=$(get_path_size_kb "$runtime_root" 2> /dev/null) || size_rc=$?
         # The row is advisory and never deletes: a timed-out or failed size
         # drops only the size, while a signal still stops the run.
         if [[ $size_rc -ge 128 ]]; then
-            _mole_record_clean_cancellation "$size_rc"
+            _void_record_clean_cancellation "$size_rc"
             return "$size_rc"
         fi
         if [[ $size_rc -eq 0 && "$review_kb" =~ ^[0-9]+$ ]]; then
@@ -6660,10 +6660,10 @@ clean_codex_cli() {
     debug_log "Codex CLI state left intact by default: $codex_root"
 }
 
-_MOLE_CODEX_MARKETPLACE_STAGING_ROOT=""
+_VOID_CODEX_MARKETPLACE_STAGING_ROOT=""
 
 _codex_marketplace_staging_entry_is_still_stale() {
-    local staging_root="$_MOLE_CODEX_MARKETPLACE_STAGING_ROOT"
+    local staging_root="$_VOID_CODEX_MARKETPLACE_STAGING_ROOT"
     local stale_entry="$1"
     [[ -n "$staging_root" && -n "$stale_entry" ]] || return 1
     [[ "${stale_entry%/*}" == "$staging_root" ]] || return 1
@@ -6674,7 +6674,7 @@ _codex_marketplace_staging_entry_is_still_stale() {
     physical_before=$(codex_staging_physical_path "$stale_entry" "$staging_root") || return 1
 
     if [[ -z "$(command find -P "$stale_entry" -maxdepth 0 -type d \
-        -mtime +"$MOLE_ORPHAN_AGE_DAYS" 2> /dev/null)" ]]; then
+        -mtime +"$VOID_ORPHAN_AGE_DAYS" 2> /dev/null)" ]]; then
         return 1
     fi
 
@@ -6690,27 +6690,27 @@ _codex_marketplace_staging_entry_is_still_stale() {
 _codex_marketplace_staging_delete_guard_allows() {
     local stale_entry="$1"
     if ! _codex_marketplace_staging_entry_is_still_stale "$stale_entry"; then
-        _MOLE_SAFE_CLEAN_SKIP_PATH="$stale_entry"
+        _VOID_SAFE_CLEAN_SKIP_PATH="$stale_entry"
         return 1
     fi
-    mole_clean_process_guard codex_runtime_process_state "Codex started" || return 1
+    void_clean_process_guard codex_runtime_process_state "Codex started" || return 1
     if codex_sparkle_staging_has_open_files "$stale_entry"; then
-        _MOLE_CLEAN_GUARD_REASON="open files"
+        _VOID_CLEAN_GUARD_REASON="open files"
         return 1
     else
         local open_file_state=$?
-        if mole_rc_timeout_or_signal "$open_file_state"; then
-            _mole_record_clean_cancellation "$open_file_state"
-            _MOLE_CLEAN_GUARD_REASON="open-file check unavailable"
+        if void_rc_timeout_or_signal "$open_file_state"; then
+            _void_record_clean_cancellation "$open_file_state"
+            _VOID_CLEAN_GUARD_REASON="open-file check unavailable"
             return 1
         fi
         if [[ "$open_file_state" -eq 2 ]]; then
-            _MOLE_CLEAN_GUARD_REASON="open-file check unavailable"
+            _VOID_CLEAN_GUARD_REASON="open-file check unavailable"
             return 1
         fi
     fi
     if ! _codex_marketplace_staging_entry_is_still_stale "$stale_entry"; then
-        _MOLE_SAFE_CLEAN_SKIP_PATH="$stale_entry"
+        _VOID_SAFE_CLEAN_SKIP_PATH="$stale_entry"
         return 1
     fi
     return 0
@@ -6719,8 +6719,8 @@ _codex_marketplace_staging_delete_guard_allows() {
 _codex_marketplace_staging_safe_clean_guarded() {
     local staging_root="$1"
     shift
-    _MOLE_CODEX_MARKETPLACE_STAGING_ROOT="$staging_root"
-    local _MOLE_CLEAN_GUARD_REASON="staging entry changed"
+    _VOID_CODEX_MARKETPLACE_STAGING_ROOT="$staging_root"
+    local _VOID_CLEAN_GUARD_REASON="staging entry changed"
 
     # No engine-absent fallback here on purpose: a second, degraded copy of the
     # delete guard is a place the guarded and unguarded verdicts can disagree,
@@ -6734,7 +6734,7 @@ _codex_marketplace_staging_safe_clean_guarded() {
 
 # Abandoned Codex marketplace staging leftovers (#1389). Completes marketplaces
 # such as openai-bundled and configured marketplace dirs are never candidates;
-# only exact staging prefixes under fixed roots, aged by MOLE_ORPHAN_AGE_DAYS.
+# only exact staging prefixes under fixed roots, aged by VOID_ORPHAN_AGE_DAYS.
 # marketplace-backup-* stays out of scope until recovery semantics are clear.
 clean_codex_marketplace_staging() {
     local tmp_root="$HOME/.codex/.tmp"
@@ -6775,11 +6775,11 @@ clean_codex_marketplace_staging() {
             if ! codex_staging_physical_path "$stale_entry" "$staging_root" > /dev/null; then
                 continue
             fi
-            if ! mole_cleanup_targets_exist "$stale_entry"; then
+            if ! void_cleanup_targets_exist "$stale_entry"; then
                 continue
             fi
             if [[ -n "$(command find -P "$stale_entry" -maxdepth 0 -type d \
-                -mtime +"$MOLE_ORPHAN_AGE_DAYS" 2> /dev/null)" ]]; then
+                -mtime +"$VOID_ORPHAN_AGE_DAYS" 2> /dev/null)" ]]; then
                 stale_entries+=("$stale_entry")
                 stale_roots+=("$staging_root")
             fi
@@ -6804,7 +6804,7 @@ clean_codex_marketplace_staging() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex marketplace staging · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Codex"
+            void_defer_cleanup_family "Codex"
         fi
         return 0
     fi
@@ -6827,13 +6827,13 @@ clean_codex_marketplace_staging() {
 
         open_file_state=0
         if codex_sparkle_staging_has_open_files "$staging_root"; then
-            mole_defer_cleanup_family "Codex"
+            void_defer_cleanup_family "Codex"
             return 0
         else
             open_file_state=$?
         fi
-        if mole_rc_timeout_or_signal "$open_file_state"; then
-            _mole_record_clean_cancellation "$open_file_state"
+        if void_rc_timeout_or_signal "$open_file_state"; then
+            _void_record_clean_cancellation "$open_file_state"
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex marketplace staging · skipped (open-file check unavailable)"
             note_activity
             return 0
@@ -6849,15 +6849,15 @@ clean_codex_marketplace_staging() {
             "$staging_root" "${root_entries[@]}" \
             "Codex marketplace staging" || guarded_rc=$?
         if [[ $guarded_rc -eq 75 ]]; then
-            case "${_MOLE_CLEAN_GUARD_REASON:-}" in
+            case "${_VOID_CLEAN_GUARD_REASON:-}" in
                 "process state unknown" | "open-file check unavailable")
-                    echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex marketplace staging · stopped (${_MOLE_CLEAN_GUARD_REASON})"
+                    echo -e "  ${GRAY}${ICON_WARNING}${NC} Codex marketplace staging · stopped (${_VOID_CLEAN_GUARD_REASON})"
                     note_activity
                     ;;
                 "staging entry changed")
                     debug_log "Codex marketplace staging changed before cleanup: $staging_root"
                     ;;
-                *) mole_defer_cleanup_family "Codex" ;;
+                *) void_defer_cleanup_family "Codex" ;;
             esac
             return 0
         fi
@@ -6901,7 +6901,7 @@ clean_antigravity_caches() {
     local ag_profile="$HOME/.gemini/antigravity-browser-profile"
     [[ -d "$ag_profile" ]] || return 0
 
-    mole_cleanup_targets_exist \
+    void_cleanup_targets_exist \
         "$ag_profile/Default/Cache"/* \
         "$ag_profile/Default/Code Cache"/* \
         "$ag_profile/Default/GPUCache"/* \
@@ -6919,7 +6919,7 @@ clean_antigravity_caches() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Antigravity/Gemini caches · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Antigravity/Gemini"
+            void_defer_cleanup_family "Antigravity/Gemini"
         fi
         return 0
     fi
@@ -6946,7 +6946,7 @@ clean_antigravity_caches() {
 }
 
 t3code_desktop_process_state() {
-    mole_pgrep_any -f "/T3 Code[^/]*[.]app/"
+    void_pgrep_any -f "/T3 Code[^/]*[.]app/"
 }
 
 # T3 Code embeds a browser for previews, one Chromium partition per browser profile.
@@ -6970,7 +6970,7 @@ clean_t3code_desktop_caches() {
             for leaf in "${leaves[@]}"; do
                 physical_leaf=""
                 if physical_leaf=$(codex_staging_physical_path "$partition/$leaf" "$profile" any); then
-                    if mole_cleanup_targets_exist "$physical_leaf"/*; then
+                    if void_cleanup_targets_exist "$physical_leaf"/*; then
                         physical_leaves+=("$physical_leaf")
                     fi
                 else
@@ -6988,7 +6988,7 @@ clean_t3code_desktop_caches() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} T3 Code caches · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "T3 Code"
+            void_defer_cleanup_family "T3 Code"
         fi
         return 0
     fi
@@ -7008,7 +7008,7 @@ clean_chrome_devtools_mcp_caches() {
     local mcp_profile="$HOME/.cache/chrome-devtools-mcp/chrome-profile"
     [[ -d "$mcp_profile" ]] || return 0
 
-    mole_cleanup_targets_exist \
+    void_cleanup_targets_exist \
         "$mcp_profile/Default/Cache"/* \
         "$mcp_profile/Default/Code Cache"/* \
         "$mcp_profile/Default/GPUCache"/* \
@@ -7029,7 +7029,7 @@ clean_chrome_devtools_mcp_caches() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Chrome DevTools MCP caches · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Chrome DevTools MCP"
+            void_defer_cleanup_family "Chrome DevTools MCP"
         fi
         return 0
     fi
@@ -7071,19 +7071,19 @@ clean_chrome_devtools_mcp_caches() {
 # them: a Chrome started with that --user-data-dir, or a SingletonLock naming
 # a live pid, keeps it. The idle ones share one row and one guard, which asks
 # again for every profile in the batch right before each delete.
-_MOLE_PLAYWRIGHT_MCP_PROFILES=()
+_VOID_PLAYWRIGHT_MCP_PROFILES=()
 
 _playwright_mcp_profile_state() {
     local profile="$1"
     app_support_dir_in_use "$profile" && return 0
     local escaped=""
-    escaped=$(_mole_regex_escape "$profile") || return 2
-    mole_pgrep_any -f "user-data-dir=${escaped}( |\$)"
+    escaped=$(_void_regex_escape "$profile") || return 2
+    void_pgrep_any -f "user-data-dir=${escaped}( |\$)"
 }
 
 playwright_mcp_profiles_process_state() {
-    [[ ${#_MOLE_PLAYWRIGHT_MCP_PROFILES[@]} -gt 0 ]] || return 2
-    local item="${_MOLE_DEV_GUARDED_PATH:-}"
+    [[ ${#_VOID_PLAYWRIGHT_MCP_PROFILES[@]} -gt 0 ]] || return 2
+    local item="${_VOID_DEV_GUARDED_PATH:-}"
     if [[ -n "$item" ]]; then
         local mcp_root="$HOME/Library/Caches/ms-playwright-mcp"
         local leaf_dir="${item%/*}"
@@ -7092,7 +7092,7 @@ playwright_mcp_profiles_process_state() {
         codex_staging_physical_path "$default_dir" "$mcp_root" any > /dev/null || return 2
     fi
     local profile state aggregate=1
-    for profile in "${_MOLE_PLAYWRIGHT_MCP_PROFILES[@]}"; do
+    for profile in "${_VOID_PLAYWRIGHT_MCP_PROFILES[@]}"; do
         state=0
         _playwright_mcp_profile_state "$profile" || state=$?
         [[ $state -ne 0 ]] || return 0
@@ -7124,7 +7124,7 @@ clean_playwright_mcp_caches() {
             debug_log "Playwright MCP profile skipped, linked cache leaf: $profile"
             continue
         fi
-        mole_cleanup_targets_exist \
+        void_cleanup_targets_exist \
             "$profile/Default/Cache"/* \
             "$profile/Default/Code Cache"/* \
             "$profile/Default/GPUCache"/* \
@@ -7143,7 +7143,7 @@ clean_playwright_mcp_caches() {
         esac
     done
 
-    [[ "$busy" == "true" ]] && mole_defer_cleanup_family "Playwright MCP"
+    [[ "$busy" == "true" ]] && void_defer_cleanup_family "Playwright MCP"
     if [[ "$unknown" == "true" ]]; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} Playwright MCP caches · skipped (process state unknown)"
         note_activity
@@ -7154,14 +7154,14 @@ clean_playwright_mcp_caches() {
     local -a targets=()
     for profile in "${idle_profiles[@]}"; do
         for leaf in "${leaves[@]}"; do
-            if mole_cleanup_targets_exist "$profile/Default/$leaf"/*; then
+            if void_cleanup_targets_exist "$profile/Default/$leaf"/*; then
                 targets+=("$profile/Default/$leaf"/*)
             fi
         done
     done
     [[ ${#targets[@]} -gt 0 ]] || return 0
 
-    local -a _MOLE_PLAYWRIGHT_MCP_PROFILES=("${idle_profiles[@]}")
+    local -a _VOID_PLAYWRIGHT_MCP_PROFILES=("${idle_profiles[@]}")
     local rc=0
     _dev_safe_clean_process_guarded playwright_mcp_profiles_process_state "Playwright MCP" \
         "Playwright MCP caches" "${targets[@]}" "Playwright MCP cache" || rc=$?
@@ -7179,11 +7179,11 @@ clean_playwright_mcp_caches() {
 # agent-browser.json is not visible here; a build it pins downloads again from
 # Chrome for Testing. Config, sessions and profiles under ~/.agent-browser are
 # never targets, and nothing moves while a Chrome from this folder runs.
-_MOLE_AGENT_BROWSER_TARGETS=()
-_MOLE_AGENT_BROWSER_GUARD_ROOT=""
+_VOID_AGENT_BROWSER_TARGETS=()
+_VOID_AGENT_BROWSER_GUARD_ROOT=""
 
 agent_browser_chrome_process_state() {
-    mole_pgrep_any -f "/.agent-browser/browsers/"
+    void_pgrep_any -f "/.agent-browser/browsers/"
 }
 
 _agent_browser_has_chrome() {
@@ -7211,13 +7211,13 @@ _agent_browser_physical_path() {
 
 _plan_agent_browser_chrome_targets() {
     local root="$1"
-    _MOLE_AGENT_BROWSER_TARGETS=()
+    _VOID_AGENT_BROWSER_TARGETS=()
     [[ -d "$root" && ! -L "$root" && ! -L "${root%/*}" ]] || return 0
 
     local scan_file=""
     scan_file=$(create_temp_file) || return 1
     local scan_rc=0
-    run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" find "$root" -mindepth 1 -maxdepth 1 \
+    run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" find "$root" -mindepth 1 -maxdepth 1 \
         -name 'chrome-*' -print0 < /dev/null > "$scan_file" 2> /dev/null || scan_rc=$?
     local -a names=()
     local entry name
@@ -7248,7 +7248,7 @@ _plan_agent_browser_chrome_targets() {
     local config_text=""
     if [[ -e "$config" || -L "$config" ]]; then
         local read_rc=0
-        config_text=$(run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" cat -- "$config" < /dev/null 2> /dev/null) || read_rc=$?
+        config_text=$(run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" cat -- "$config" < /dev/null 2> /dev/null) || read_rc=$?
         [[ $read_rc -eq 0 ]] || return "$read_rc"
     fi
     local pinned="${AGENT_BROWSER_EXECUTABLE_PATH:-}"
@@ -7282,30 +7282,30 @@ _plan_agent_browser_chrome_targets() {
         [[ "$pin_hit" == false ]] || continue
         recent=""
         local age_rc=0
-        recent=$(run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" find "$dir" -maxdepth 0 -mtime -1 -print < /dev/null 2> /dev/null) || age_rc=$?
+        recent=$(run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" find "$dir" -maxdepth 0 -mtime -1 -print < /dev/null 2> /dev/null) || age_rc=$?
         [[ $age_rc -eq 0 ]] || return "$age_rc"
         [[ -z "$recent" ]] || continue
-        _MOLE_AGENT_BROWSER_TARGETS+=("$dir")
+        _VOID_AGENT_BROWSER_TARGETS+=("$dir")
     done
     return 0
 }
 
 _agent_browser_delete_guard_allows() {
     local target="${1:-}"
-    mole_clean_process_guard agent_browser_chrome_process_state "agent-browser started" || return 1
+    void_clean_process_guard agent_browser_chrome_process_state "agent-browser started" || return 1
 
     local plan_rc=0
-    _plan_agent_browser_chrome_targets "$_MOLE_AGENT_BROWSER_GUARD_ROOT" || plan_rc=$?
+    _plan_agent_browser_chrome_targets "$_VOID_AGENT_BROWSER_GUARD_ROOT" || plan_rc=$?
     if [[ $plan_rc -ne 0 ]]; then
-        _MOLE_CLEAN_GUARD_REASON="inventory unknown"
-        mole_rc_signal "$plan_rc" && return "$plan_rc"
+        _VOID_CLEAN_GUARD_REASON="inventory unknown"
+        void_rc_signal "$plan_rc" && return "$plan_rc"
         return 1
     fi
     local planned
-    for planned in ${_MOLE_AGENT_BROWSER_TARGETS[@]+"${_MOLE_AGENT_BROWSER_TARGETS[@]}"}; do
+    for planned in ${_VOID_AGENT_BROWSER_TARGETS[@]+"${_VOID_AGENT_BROWSER_TARGETS[@]}"}; do
         [[ "$planned" != "$target" ]] || return 0
     done
-    _MOLE_CLEAN_GUARD_REASON="retention changed"
+    _VOID_CLEAN_GUARD_REASON="retention changed"
     return 1
 }
 
@@ -7317,15 +7317,15 @@ clean_agent_browser_old_chrome() {
     local plan_rc=0
     _plan_agent_browser_chrome_targets "$root" || plan_rc=$?
     if [[ $plan_rc -ne 0 ]]; then
-        mole_rc_signal "$plan_rc" && return "$plan_rc"
+        void_rc_signal "$plan_rc" && return "$plan_rc"
         debug_log "$label kept: inventory unknown"
         return 0
     fi
-    [[ ${#_MOLE_AGENT_BROWSER_TARGETS[@]} -gt 0 ]] || return 0
-    local -a targets=("${_MOLE_AGENT_BROWSER_TARGETS[@]}")
+    [[ ${#_VOID_AGENT_BROWSER_TARGETS[@]} -gt 0 ]] || return 0
+    local -a targets=("${_VOID_AGENT_BROWSER_TARGETS[@]}")
 
-    _MOLE_AGENT_BROWSER_GUARD_ROOT="$root"
-    local _MOLE_CLEAN_GUARD_REASON="agent-browser started"
+    _VOID_AGENT_BROWSER_GUARD_ROOT="$root"
+    local _VOID_CLEAN_GUARD_REASON="agent-browser started"
     local guarded_rc=0
     safe_clean_guarded _agent_browser_delete_guard_allows \
         "${targets[@]}" "$label" || guarded_rc=$?
@@ -7333,12 +7333,12 @@ clean_agent_browser_old_chrome() {
     if [[ $guarded_rc -eq 75 ]]; then
         # Only a running or unknown process is a "skipped while active" family;
         # a plan that changed or could not be re-read says so on its own row.
-        case "$_MOLE_CLEAN_GUARD_REASON" in
+        case "$_VOID_CLEAN_GUARD_REASON" in
             "agent-browser started" | "process state unknown")
-                mole_report_guard_stop "$label" mole_defer_cleanup_family "agent-browser"
+                void_report_guard_stop "$label" void_defer_cleanup_family "agent-browser"
                 ;;
             *)
-                echo -e "  ${GRAY}${ICON_WARNING}${NC} ${label} · stopped (${_MOLE_CLEAN_GUARD_REASON})"
+                echo -e "  ${GRAY}${ICON_WARNING}${NC} ${label} · stopped (${_VOID_CLEAN_GUARD_REASON})"
                 note_activity
                 ;;
         esac
@@ -7356,7 +7356,7 @@ clean_dev_misc() {
     safe_clean ~/Library/Caches/KSCrash/* "KSCrash reports"
     safe_clean ~/Library/Caches/com.crashlytics.data/* "Crashlytics data"
     if [[ -d ~/Library/Application\ Support/Antigravity ]]; then
-        mole_safe_clean_app_cache "Antigravity" \
+        void_safe_clean_app_cache "Antigravity" \
             ~/Library/Application\ Support/Antigravity/Cache/* \
             ~/Library/Application\ Support/Antigravity/Code\ Cache/* \
             ~/Library/Application\ Support/Antigravity/GPUCache/* \
@@ -7370,7 +7370,7 @@ clean_dev_misc() {
     clean_agent_browser_old_chrome
     # Filo (Electron)
     if [[ -d ~/Library/Application\ Support/Filo ]]; then
-        mole_safe_clean_app_cache "Filo" \
+        void_safe_clean_app_cache "Filo" \
             ~/Library/Application\ Support/Filo/production/Cache/* \
             ~/Library/Application\ Support/Filo/production/Code\ Cache/* \
             ~/Library/Application\ Support/Filo/production/GPUCache/* \
@@ -7380,7 +7380,7 @@ clean_dev_misc() {
     fi
     # Claude (Electron)
     if [[ -d ~/Library/Application\ Support/Claude ]]; then
-        mole_safe_clean_app_cache "Claude" \
+        void_safe_clean_app_cache "Claude" \
             ~/Library/Application\ Support/Claude/Cache/* \
             ~/Library/Application\ Support/Claude/Code\ Cache/* \
             ~/Library/Application\ Support/Claude/GPUCache/* \
@@ -7391,7 +7391,7 @@ clean_dev_misc() {
     fi
     # Qoder (VS Code fork, Electron)
     if [[ -d ~/Library/Application\ Support/Qoder ]]; then
-        mole_safe_clean_app_cache "Qoder" \
+        void_safe_clean_app_cache "Qoder" \
             ~/Library/Application\ Support/Qoder/Cache/* \
             ~/Library/Application\ Support/Qoder/CachedData/* \
             ~/Library/Application\ Support/Qoder/CachedExtensionVSIXs/* \
@@ -7429,16 +7429,16 @@ clean_dev_misc() {
     # Cursor Agent session logs (versions cleaned separately in clean_dev_ai_agents)
     if [[ -d "$HOME/.local/share/cursor-agent" ]]; then
         local cursor_logs_rc=0
-        safe_find_delete "$HOME/.local/share/cursor-agent" "*.log" "$MOLE_LOG_AGE_DAYS" "f" "Cursor Agent logs" || cursor_logs_rc=$?
-        if mole_rc_signal "$cursor_logs_rc"; then
+        safe_find_delete "$HOME/.local/share/cursor-agent" "*.log" "$VOID_LOG_AGE_DAYS" "f" "Cursor Agent logs" || cursor_logs_rc=$?
+        if void_rc_signal "$cursor_logs_rc"; then
             return "$cursor_logs_rc"
         fi
     fi
     local cursor_worker_dir="$HOME/Library/Application Support/Cursor/User/globalStorage/anysphere.cursor-agent-worker"
     if [[ -d "$cursor_worker_dir" && ! -L "$cursor_worker_dir" ]]; then
         local cursor_worker_logs_rc=0
-        safe_find_delete "$cursor_worker_dir" "cursor-agent-worker-*.log" "$MOLE_LOG_AGE_DAYS" "f" "Cursor Agent worker logs" || cursor_worker_logs_rc=$?
-        if mole_rc_signal "$cursor_worker_logs_rc"; then
+        safe_find_delete "$cursor_worker_dir" "cursor-agent-worker-*.log" "$VOID_LOG_AGE_DAYS" "f" "Cursor Agent worker logs" || cursor_worker_logs_rc=$?
+        if void_rc_signal "$cursor_worker_logs_rc"; then
             return "$cursor_worker_logs_rc"
         fi
     fi
@@ -7489,7 +7489,7 @@ clean_dev_elixir() {
 # Haskell has no cleanup stage: ~/.stack/programs holds Stack-installed GHC
 # compilers and ~/.cabal/packages is the downloaded source-tarball store cabal
 # resolves builds against, so both are toolchain or dependency state rather
-# than a redundant copy Mole can drop.
+# than a redundant copy Void can drop.
 # OCaml ecosystem.
 clean_dev_ocaml() {
     safe_clean ~/.opam/download-cache/* "Opam cache"
@@ -7502,8 +7502,8 @@ _run_developer_cleanup_step() {
         shift
     fi
 
-    local pending_clean_cancel="${MOLE_CLEAN_CANCEL_STATUS:-0}"
-    if mole_rc_timeout_or_signal "$pending_clean_cancel"; then
+    local pending_clean_cancel="${VOID_CLEAN_CANCEL_STATUS:-0}"
+    if void_rc_timeout_or_signal "$pending_clean_cancel"; then
         return "$pending_clean_cancel"
     fi
 
@@ -7514,14 +7514,14 @@ _run_developer_cleanup_step() {
     local step_rc=0
     "$@" || step_rc=$?
     debug_timer_end "developer cleanup step: $step_name" _perf_step_start
-    if mole_rc_timeout_or_signal "$step_rc"; then
-        _mole_record_clean_cancellation "$step_rc" "$step_name"
+    if void_rc_timeout_or_signal "$step_rc"; then
+        _void_record_clean_cancellation "$step_rc" "$step_name"
         return "$step_rc"
     fi
 
-    pending_clean_cancel="${MOLE_CLEAN_CANCEL_STATUS:-0}"
-    if mole_rc_timeout_or_signal "$pending_clean_cancel"; then
-        _mole_note_clean_cancel_source "$step_name"
+    pending_clean_cancel="${VOID_CLEAN_CANCEL_STATUS:-0}"
+    if void_rc_timeout_or_signal "$pending_clean_cancel"; then
+        _void_note_clean_cancel_source "$step_name"
         return "$pending_clean_cancel"
     fi
     [[ "$strict" == "true" && $step_rc -ne 0 ]] && return "$step_rc"

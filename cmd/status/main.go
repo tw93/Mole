@@ -1,4 +1,4 @@
-// Package main provides the mo status command for real-time system monitoring.
+// Package main provides the vo status command for real-time system monitoring.
 package main
 
 import (
@@ -268,7 +268,7 @@ func (m model) renderView() string {
 		termWidth = 80
 	}
 
-	header, mole := renderHeader(m.metrics, m.errMessage, m.animFrame, termWidth, m.catHidden)
+	header, void := renderHeader(m.metrics, m.errMessage, m.animFrame, termWidth, m.catHidden)
 	alertBar := renderProcessAlertBar(
 		m.metrics.ProcessAlerts,
 		m.metrics.ProcessStale,
@@ -291,8 +291,8 @@ func (m model) renderView() string {
 		if alertBar != "" {
 			blocks = append(blocks, newTextBlock(alertBar))
 		}
-		if mole != "" {
-			blocks = append(blocks, newTextBlock(mole))
+		if void != "" {
+			blocks = append(blocks, newTextBlock(void))
 		}
 		blocks = append(blocks, m.bodyCache.body)
 		output, lines := joinBlocksLeft(blocks...)
@@ -337,8 +337,8 @@ func (m model) renderView() string {
 		if alertBar != "" {
 			parts = append(parts, alertBar)
 		}
-		if mole != "" {
-			parts = append(parts, mole)
+		if void != "" {
+			parts = append(parts, void)
 		}
 		parts = append(parts, cardBody)
 		return lipgloss.JoinVertical(lipgloss.Left, parts...)
@@ -460,10 +460,10 @@ func parseWatchInterval(raw string) (time.Duration, error) {
 	return d, nil
 }
 
-// usageText is the help every other Mole subcommand prints by hand. The Go flag
+// usageText is the help every other Void subcommand prints by hand. The Go flag
 // package would otherwise render "Usage of /usr/local/bin/status-go:", naming a
 // bundled binary the user never typed, so the text is written out here instead.
-const usageText = `Usage: mo status [OPTIONS]
+const usageText = `Usage: vo status [OPTIONS]
 
 Monitor system health. Without options it opens the interactive dashboard, and
 switches to a single JSON snapshot when stdout is not a terminal.
@@ -478,17 +478,17 @@ Options:
   -h, --help                      Show this help message
 
 Examples:
-  mo status                       Interactive dashboard
-  mo status --json                One machine-readable snapshot
-  mo status --watch --interval 2s Continuous NDJSON stream
+  vo status                       Interactive dashboard
+  vo status --json                One machine-readable snapshot
+  vo status --watch --interval 2s Continuous NDJSON stream
 `
 
-// parseArgs applies Mole's CLI conventions to the flag package: help goes to
+// parseArgs applies Void's CLI conventions to the flag package: help goes to
 // stdout and exits 0, and a bad invocation goes to stderr and exits 1 the way
 // every bash subcommand does, rather than the flag package's stderr-and-2.
 // It returns the exit code and whether main should keep running.
 func parseArgs(args []string, stdout, stderr io.Writer) (int, bool) {
-	flag.CommandLine.Init("mo status", flag.ContinueOnError)
+	flag.CommandLine.Init("vo status", flag.ContinueOnError)
 	// Parse must not print: this function decides which stream each message
 	// belongs on, and the default handler writes usage to stderr for both.
 	flag.CommandLine.SetOutput(io.Discard)
@@ -505,22 +505,22 @@ func parseArgs(args []string, stdout, stderr io.Writer) (int, bool) {
 		return 0, false
 	case err != nil:
 		_, _ = fmt.Fprintln(stderr, err)
-		_, _ = fmt.Fprintln(stderr, "Use 'mo status --help' for usage information")
+		_, _ = fmt.Fprintln(stderr, "Use 'vo status --help' for usage information")
 		return 1, false
 	}
 
 	if err := validateFlags(); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
-		_, _ = fmt.Fprintln(stderr, "Use 'mo status --help' for usage information")
+		_, _ = fmt.Fprintln(stderr, "Use 'vo status --help' for usage information")
 		return 1, false
 	}
 	return 0, true
 }
 
-// statusMaxProcs is the GOMAXPROCS mo status runs with. Its work is a burst
+// statusMaxProcs is the GOMAXPROCS vo status runs with. Its work is a burst
 // of small collectors once a second, mostly waiting on the kernel and on
 // child processes, which never hold a P. With one P per core (18 on an M5
-// Pro) each burst wakes and parks many scheduler threads, a fifth of Mole's
+// Pro) each burst wakes and parks many scheduler threads, a fifth of Void's
 // own CPU time; two keep a refresh as fast as with all cores, and one does
 // not (collection and rendering then wait on each other). A GOMAXPROCS the
 // user sets is kept.
@@ -541,7 +541,7 @@ func main() {
 		interval, err := parseWatchInterval(*watchInterval)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			fmt.Fprintln(os.Stderr, "Use 'mo status --help' for usage information")
+			fmt.Fprintln(os.Stderr, "Use 'vo status --help' for usage information")
 			os.Exit(1)
 		}
 		runWatchMode(interval)

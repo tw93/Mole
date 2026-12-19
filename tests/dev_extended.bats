@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home dev-extended
+    void_test_setup_home dev-extended
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 @test "clean_dev_elixir cleans hex cache" {
@@ -42,7 +42,7 @@ EOF
 @test "Haskell has no cleanup stage at all" {
     # ~/.cabal/packages is the source-tarball store cabal resolves builds
     # against and ~/.stack/programs holds Stack-installed GHC compilers, so
-    # neither is a redundant copy Mole can drop. The stage was removed rather
+    # neither is a redundant copy Void can drop. The stage was removed rather
     # than emptied; a no-op stage would invite someone to refill it.
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
@@ -67,7 +67,7 @@ EOF
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 sed 's/#.*$//' "$PROJECT_ROOT/lib/clean/dev.sh" |
-    grep -nE '(safe_clean|mole_delete|clean_tool_cache|safe_remove)[^#]*(\.cabal/packages|\.stack/programs)' || true
+    grep -nE '(safe_clean|void_delete|clean_tool_cache|safe_remove)[^#]*(\.cabal/packages|\.stack/programs)' || true
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -135,8 +135,8 @@ EOF
     touch "$doc_root/DeveloperDocumentation.index"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" \
-        MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$simulator_root" \
+        VOID_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" \
+        VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$simulator_root" \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -181,7 +181,7 @@ EOF
     local ds_dir="$HOME/UnreadableDeviceSupport"
     mkdir -p "$ds_dir/17.0" "$ds_dir/17.1" "$ds_dir/17.2"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -208,7 +208,7 @@ EOF
     touch -t 202602010000 "$ds_dir/17.1"
     touch -t 202603010000 "$ds_dir/17.2"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -237,7 +237,7 @@ EOF
     touch -t 202603010000 "$newline_a"
     touch -t 202604010000 "$ds_dir/Current"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -287,7 +287,7 @@ EOF
     touch -t 202602010000 "$ds_dir/17.1"
     touch -t 202603010000 "$ds_dir/17.2"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -319,7 +319,7 @@ EOF
     touch -t 202603010000 "$ds_dir/17.2"
     touch -t 202604010000 "$ds_dir/17.3"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -362,7 +362,7 @@ EOF
     touch -t 202602010000 "$ds_dir/17.1"
     touch -t 202603010000 "$ds_dir/17.2"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -405,7 +405,7 @@ EOF
     touch -t 202602010000 "$ds_dir/17.1"
     touch -t 202603010000 "$ds_dir/17.2"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -447,7 +447,7 @@ EOF
     touch -t 202602010000 "$ds_dir/17.1"
     touch -t 202603010000 "$ds_dir/17.2"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -478,7 +478,7 @@ EOF
     touch -t 202602010000 "$ds_dir/17.1"
     touch -t 202603010000 "$ds_dir/17.2"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -508,7 +508,7 @@ EOF
     touch -t 202602010000 "$ds_dir/17.1"
     touch -t 202603010000 "$ds_dir/17.2"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=2 DRY_RUN=true /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=2 DRY_RUN=true /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -547,7 +547,7 @@ EOF
     touch -t 202602010000 "$ds_dir/17.1"
     touch -t 202603010000 "$ds_dir/17.2"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=2 DRY_RUN=true /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=2 DRY_RUN=true /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -581,7 +581,7 @@ EOF
     touch -t 202602010000 "$ds_dir/17.1"
     touch -t 202603010000 "$ds_dir/17.2"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -622,7 +622,7 @@ EOF
     touch -t 202602010000 "$ds_dir/17.1"
     touch -t 202603010000 "$ds_dir/17.2"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DEVICE_SUPPORT_KEEP=2 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -665,7 +665,7 @@ EOF
     touch -t 202402010000 "$doc_root/DeveloperDocumentation.index"
     touch -t 202401010000 "$doc_root/DeveloperDocumentation-16.0.index"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -699,7 +699,7 @@ EOF
     touch "$doc_root/DeveloperDocumentation.index"
     touch "$doc_root/DeveloperDocumentation-16.0.index"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -722,11 +722,11 @@ EOF
     touch -t 202602010000 "$doc_root/DeveloperDocumentation.index"
     touch -t 202601010000 "$stale"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-target="$MOLE_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation-16.0.index"
+target="$VOID_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation-16.0.index"
 should_protect_path() { return 1; }
 is_path_whitelisted() { [[ "$1" == "$target" ]]; }
 _xcode_xctest_devices_process_running() { return 0; }
@@ -753,7 +753,7 @@ EOF
     touch -t 202602010000 "$outside"
     touch -t 202601010000 "$doc_root/DeveloperDocumentation-15.0.index"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -786,7 +786,7 @@ EOF
     touch -t 202601010000 "$doc_root/DeveloperDocumentation-15.0.index"
     touch -t 202602010000 "$doc_root/$newline_index"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -796,9 +796,9 @@ has_sudo_session() { return 0; }
 _sim_runtime_size_kb() { echo 1; }
 safe_sudo_remove() { command rm -rf "$1"; }
 clean_xcode_documentation_cache
-[[ -e "$MOLE_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation.index" ]] || exit 1
-[[ ! -e "$MOLE_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation-15.0.index" ]] || exit 1
-[[ ! -e "$MOLE_XCODE_DOCUMENTATION_CACHE_DIR/$newline_index" ]] || exit 1
+[[ -e "$VOID_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation.index" ]] || exit 1
+[[ ! -e "$VOID_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation-15.0.index" ]] || exit 1
+[[ ! -e "$VOID_XCODE_DOCUMENTATION_CACHE_DIR/$newline_index" ]] || exit 1
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -812,7 +812,7 @@ EOF
     mkdir -p "$doc_root"
     touch "$doc_root/DeveloperDocumentation.index" "$doc_root/DeveloperDocumentation-16.0.index"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -837,7 +837,7 @@ EOF
     touch -t 202602010000 "$doc_root/DeveloperDocumentation.index"
     touch -t 202601010000 "$doc_root/DeveloperDocumentation-16.0.index"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -845,7 +845,7 @@ note_activity() { :; }
 is_path_whitelisted() { return 1; }
 should_protect_path() { return 1; }
 has_sudo_session() { return 1; }
-mole_report_program_status() { echo "STATUS:$*"; }
+void_report_program_status() { echo "STATUS:$*"; }
 ensure_sudo_session() { echo AUTH; touch "$HOME/xcode-started"; return 0; }
 _sim_runtime_size_kb() { echo 1; }
 _xcode_xctest_devices_process_running() {
@@ -856,7 +856,7 @@ safe_sudo_remove() { echo "UNEXPECTED_REMOVE:$1"; return 0; }
 
 rm -f "$HOME/xcode-started"
 clean_xcode_documentation_cache
-[[ -e "$MOLE_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation-16.0.index" ]] || exit 1
+[[ -e "$VOID_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation-16.0.index" ]] || exit 1
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -876,7 +876,7 @@ EOF
     touch -t 202602010000 "$doc_root/DeveloperDocumentation-16.0.index"
     touch -t 202601010000 "$doc_root/DeveloperDocumentation-15.0.index"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -896,7 +896,7 @@ safe_sudo_remove() {
 
 rm -f "$HOME/xcode-started"
 clean_xcode_documentation_cache
-remaining=$(command find "$MOLE_XCODE_DOCUMENTATION_CACHE_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+remaining=$(command find "$VOID_XCODE_DOCUMENTATION_CACHE_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
 [[ "$remaining" -eq 2 ]] || { echo "WRONG_REMAINING:$remaining"; exit 1; }
 EOF
 
@@ -916,7 +916,7 @@ EOF
     touch -t 202602010000 "$doc_root/DeveloperDocumentation-16.0.index"
     touch -t 202601010000 "$doc_root/DeveloperDocumentation-15.0.index"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -939,7 +939,7 @@ safe_sudo_remove() { echo "UNEXPECTED_REMOVE:$1"; return 0; }
 
 rm -f "$HOME/xcode-started"
 clean_xcode_documentation_cache
-remaining=$(command find "$MOLE_XCODE_DOCUMENTATION_CACHE_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+remaining=$(command find "$VOID_XCODE_DOCUMENTATION_CACHE_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
 [[ "$remaining" -eq 3 ]] || { echo "WRONG_REMAINING:$remaining"; exit 1; }
 EOF
 
@@ -964,13 +964,13 @@ EOF
         touch -t 202602010000 "$doc_root/DeveloperDocumentation-16.0.index"
         touch -t 202601010000 "$doc_root/DeveloperDocumentation-15.0.index"
 
-        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" MODE="$mode" \
+        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_DOCUMENTATION_CACHE_DIR="$doc_root" MODE="$mode" \
             /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 note_activity() { :; }
-kept="$MOLE_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation-16.0.index"
+kept="$VOID_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation-16.0.index"
 is_path_whitelisted() { [[ "$MODE" == whitelist && "$1" == "$kept" ]]; }
 should_protect_path() { [[ "$MODE" == protect && "$1" == "$kept" ]]; }
 has_sudo_session() { return 0; }
@@ -1001,13 +1001,13 @@ EOF
         rm -rf "$cache_root"
         mkdir -p "$cache_root/dyld" "$cache_root/metadata"
 
-        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" MODE="$mode" \
+        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" MODE="$mode" \
             /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 note_activity() { :; }
-kept="$MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR/metadata"
+kept="$VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR/metadata"
 is_path_whitelisted() { [[ "$MODE" == whitelist && "$1" == "$kept" ]]; }
 should_protect_path() { [[ "$MODE" == protect && "$1" == "$kept" ]]; }
 _coresimulator_activity_state() { return 1; }
@@ -1076,7 +1076,7 @@ EOF
     mkdir -p "$cache_root/dyld/runtime" "$cache_root/metadata"
     touch "$cache_root/dyld/runtime/cache" "$cache_root/metadata/index"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -1084,7 +1084,7 @@ note_activity() { :; }
 pgrep() { return 1; }
 _coresimulator_booted_device_state() { return 1; }
 has_sudo_session() { [[ "$cached" == yes ]]; }
-mole_report_program_status() { echo "STATUS:$*"; }
+void_report_program_status() { echo "STATUS:$*"; }
 ensure_sudo_session() { echo AUTH; return 1; }
 is_path_whitelisted() { return 1; }
 should_protect_path() { return 1; }
@@ -1111,7 +1111,7 @@ EOF
     local cache_root="$HOME/SystemCoreSimulatorCaches"
     mkdir -p "$cache_root/dyld"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -1135,11 +1135,11 @@ EOF
     local target="$cache_root/dyld"
     mkdir -p "$target"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-target="$MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR/dyld"
+target="$VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR/dyld"
 should_protect_path() { return 1; }
 is_path_whitelisted() { [[ "$1" == "$target" ]]; }
 _coresimulator_activity_state() { return 0; }
@@ -1162,7 +1162,7 @@ EOF
     mkdir -p "$cache_root/compiled/com.apple.e5rt.e5bundlecache" "$outside"
     ln -s "$outside" "$cache_root/symlink"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -1185,7 +1185,7 @@ EOF
     cache_root="$HOME/SystemCoreSimulatorCaches"
     mkdir -p "$cache_root/dyld"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -1218,8 +1218,8 @@ pgrep() {
 while IFS='|' read -r EXPECTED_MODE EXPECTED_PATTERN expected_label; do
     [[ -n "$EXPECTED_PATTERN" ]] || continue
     _coresimulator_cache_process_running || exit 1
-    [[ "$_MOLE_XCODE_PROCESS_MATCH" == "$expected_label" ]] || exit 2
-    printf 'matched:%s\n' "$_MOLE_XCODE_PROCESS_MATCH"
+    [[ "$_VOID_XCODE_PROCESS_MATCH" == "$expected_label" ]] || exit 2
+    printf 'matched:%s\n' "$_VOID_XCODE_PROCESS_MATCH"
 done <<'CASES'
 -x|Xcode|Xcode
 -x|Simulator|Simulator
@@ -1241,7 +1241,7 @@ EOF
     local cache_root="$HOME/SystemCoreSimulatorCachesPersistentServices"
     mkdir -p "$cache_root/dyld"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -1277,7 +1277,7 @@ EOF
     local cache_root="$HOME/SystemCoreSimulatorCachesForegroundTooling"
     mkdir -p "$cache_root/dyld"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -1303,7 +1303,7 @@ EOF
     local cache_root="$HOME/SystemCoreSimulatorCachesBootedState"
     mkdir -p "$cache_root/dyld"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -1329,7 +1329,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 debug_log() { :; }
-_MOLE_SIMCTL_RESOLUTION_STATUS="ready"
+_VOID_SIMCTL_RESOLUTION_STATUS="ready"
 _run_simctl() {
     case "$PROBE_CASE" in
         active) printf '%s\n' '{"devices":{"runtime":[{"udid":"ABC"}]}}' ;;
@@ -1387,7 +1387,7 @@ EOF
     local cache_root="$HOME/PartialSystemCoreSimulatorCaches"
     mkdir -p "$cache_root/first" "$cache_root/second"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -1409,7 +1409,7 @@ _coresimulator_cache_process_running() {
 _coresimulator_booted_device_state() { return 1; }
 
 clean_xcode_system_coresimulator_caches
-remaining=$(command find "$MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
+remaining=$(command find "$VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
 [[ "$remaining" -eq 1 ]] || { echo "WRONG_REMAINING:$remaining"; exit 1; }
 EOF
 
@@ -1425,7 +1425,7 @@ EOF
     local cache_root="$HOME/PostSizeSystemCoreSimulatorCaches"
     mkdir -p "$cache_root/entry"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -1443,7 +1443,7 @@ _coresimulator_booted_device_state() { return 1; }
 
 rm -f "$HOME/simulator-started"
 clean_xcode_system_coresimulator_caches
-[[ -d "$MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR/entry" ]] || { echo "WRONG: cache removed"; exit 1; }
+[[ -d "$VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR/entry" ]] || { echo "WRONG: cache removed"; exit 1; }
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -1458,7 +1458,7 @@ EOF
     local cache_root="$HOME/FailedSystemCoreSimulatorCaches"
     mkdir -p "$cache_root/entry"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$cache_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -1471,7 +1471,7 @@ _coresimulator_cache_process_running() { return 1; }
 _coresimulator_booted_device_state() { return 1; }
 safe_sudo_remove() { return 1; }
 clean_xcode_system_coresimulator_caches
-[[ -d "$MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR/entry" ]] || exit 1
+[[ -d "$VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR/entry" ]] || exit 1
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -1565,14 +1565,14 @@ EOF
     local xctest_root="$HOME/EmptyXCTestDevices"
     mkdir -p "$xctest_root"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_XCTEST_DEVICES_DIR="$xctest_root" \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_XCTEST_DEVICES_DIR="$xctest_root" \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 note_activity() { :; }
 _xctest_devices_activity_state() { echo "UNEXPECTED_PROBE"; return 2; }
-mole_defer_cleanup_family() { echo "UNEXPECTED_DEFER:$1"; }
+void_defer_cleanup_family() { echo "UNEXPECTED_DEFER:$1"; }
 safe_clean() { echo "UNEXPECTED_SAFE_CLEAN"; }
 clean_xcode_xctest_devices
 EOF
@@ -1592,7 +1592,7 @@ EOF
     mkdir -p "$xctest_root/device"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_XCODE_XCTEST_DEVICES_DIR="$xctest_root" MOLE_TEST_NO_AUTH=1 \
+        VOID_XCODE_XCTEST_DEVICES_DIR="$xctest_root" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -1605,7 +1605,7 @@ safe_remove() { echo "UNEXPECTED_REMOVE:$1"; command rm -rf "$1"; }
 
 rm -f "$HOME/xctest-started"
 clean_xcode_xctest_devices
-[[ -d "$MOLE_XCODE_XCTEST_DEVICES_DIR/device" ]] || { echo "WRONG: XCTestDevices removed"; exit 1; }
+[[ -d "$VOID_XCODE_XCTEST_DEVICES_DIR/device" ]] || { echo "WRONG: XCTestDevices removed"; exit 1; }
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -1622,7 +1622,7 @@ EOF
         "$xctest_root/66666666-7777-8888-9999-000000000000"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_XCODE_XCTEST_DEVICES_DIR="$xctest_root" MOLE_TEST_NO_AUTH=1 \
+        VOID_XCODE_XCTEST_DEVICES_DIR="$xctest_root" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -1658,7 +1658,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=true
-MOLE_DRY_RUN=1
+VOID_DRY_RUN=1
 pgrep() { return 1; }
 _coresimulator_booted_device_state() { return 1; }
 clean_xcode_xctest_devices
@@ -1697,12 +1697,12 @@ EOF
     mkdir -p "$xctest_root"
     touch "$xctest_root/test-device"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_XCTEST_DEVICES_DIR="$xctest_root" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_XCTEST_DEVICES_DIR="$xctest_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 should_protect_path() { return 1; }
-is_path_whitelisted() { [[ "$1" == "$MOLE_XCODE_XCTEST_DEVICES_DIR" ]]; }
+is_path_whitelisted() { [[ "$1" == "$VOID_XCODE_XCTEST_DEVICES_DIR" ]]; }
 _xctest_devices_activity_state() { return 0; }
 defer_cleanup_family() { echo "UNEXPECTED_DEFER:$1"; }
 safe_clean() { echo "UNEXPECTED_CLEAN:$1"; }
@@ -1758,7 +1758,7 @@ safe_clean() {
     done
     echo "$target"
 }
-MOLE_JETBRAINS_TOOLBOX_KEEP=1
+VOID_JETBRAINS_TOOLBOX_KEEP=1
 clean_dev_jetbrains_toolbox
 EOF
 
@@ -1779,7 +1779,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 note_activity() { :; }
 safe_clean() { echo "$1"; }
-MOLE_JETBRAINS_TOOLBOX_KEEP=1
+VOID_JETBRAINS_TOOLBOX_KEEP=1
 clean_dev_jetbrains_toolbox
 EOF
 
@@ -1790,7 +1790,7 @@ EOF
 
 @test "jetbrains_legacy_plugin_dirs lists pre-2020 plugin folders no installed IDE names" {
     run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
-        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -1855,7 +1855,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 # Idle: these cases cover retention, not the open-file hold.
-_mole_container_cache_has_open_handle() { return 1; }
+_void_container_cache_has_open_handle() { return 1; }
 note_activity() { :; }
 safe_clean() { echo "$1|$2"; }
 clean_dev_ai_agents
@@ -1874,7 +1874,7 @@ EOF
 
 @test "clean_dev_ai_agents keeps an old release a running session still has open" {
     # Claude Code keeps each session on the binary it started from; a session
-    # was found running 2.1.311 from the Trash after Mole removed it.
+    # was found running 2.1.311 from the Trash after Void removed it.
     local claude_root="$HOME/.local/share/claude/versions"
     rm -rf "$HOME/.local/share/claude" "$HOME/.local/share/cursor-agent" "$HOME/.copilot"
     mkdir -p "$claude_root"
@@ -1889,7 +1889,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 note_activity() { :; }
 safe_clean() { echo "$1|$2"; }
-_mole_container_cache_has_open_handle() {
+_void_container_cache_has_open_handle() {
     case "${1##*/}" in
         2.1.111) return 0 ;; # a session runs it
         2.1.110) return 2 ;; # lsof could not tell
@@ -1919,7 +1919,7 @@ EOF
     touch -t 202604180000 "$claude_root/2.1.112"
     touch -t 202604190000 "$claude_root/2.1.113"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -1935,7 +1935,7 @@ note_activity() { :; }
 is_path_whitelisted() { return 1; }
 get_cleanup_path_size_kb() { echo 1; }
 safe_remove() { echo "REMOVE|$1"; return 0; }
-_mole_container_cache_has_open_handle() {
+_void_container_cache_has_open_handle() {
     case "${1##*/}" in
         2.1.111) return 0 ;;
         2.1.110) return 2 ;;
@@ -1978,7 +1978,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 # Idle: these cases cover retention, not the open-file hold.
-_mole_container_cache_has_open_handle() { return 1; }
+_void_container_cache_has_open_handle() { return 1; }
 note_activity() { :; }
 safe_clean() { echo "$1|$2"; }
 clean_dev_ai_agents
@@ -2009,7 +2009,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_mole_container_cache_has_open_handle() { return 1; }
+_void_container_cache_has_open_handle() { return 1; }
 note_activity() { :; }
 safe_clean() { echo "$1|$2"; }
 clean_dev_ai_agents
@@ -2051,7 +2051,7 @@ EOF
     rm -f "$bin_dir/claude"
 }
 
-@test "clean_dev_ai_agents respects MOLE_AI_AGENTS_KEEP and skips missing roots" {
+@test "clean_dev_ai_agents respects VOID_AI_AGENTS_KEEP and skips missing roots" {
     local claude_root="$HOME/.local/share/claude/versions"
     # Earlier cases in this file seed versions under the shared HOME; without a
     # reset this sees five versions instead of three and KEEP=2 sweeps 2.1.101 too.
@@ -2066,10 +2066,10 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 # Idle: these cases cover retention, not the open-file hold.
-_mole_container_cache_has_open_handle() { return 1; }
+_void_container_cache_has_open_handle() { return 1; }
 note_activity() { :; }
 safe_clean() { echo "$1"; }
-MOLE_AI_AGENTS_KEEP=2 clean_dev_ai_agents
+VOID_AI_AGENTS_KEEP=2 clean_dev_ai_agents
 EOF
 
     [ "$status" -eq 0 ]
@@ -2191,7 +2191,7 @@ EOF
     mkdir -p "$worker_dir"
     touch -t 202601010000 "$worker_dir/cursor-agent-worker-old.log"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_LOG_AGE_DAYS=7 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_LOG_AGE_DAYS=7 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -2208,7 +2208,7 @@ EOF
 @test "developer cleanup stops after a Cursor log scan signal but not a timeout" {
     for scan_rc in 0 1 124 130 143; do
         run env HOME="$HOME/cursor-scan-$scan_rc" PROJECT_ROOT="$PROJECT_ROOT" SCAN_RC="$scan_rc" \
-            MOLE_TEST_NO_AUTH=1 MOLE_CURRENT_COMMAND=clean /bin/bash --noprofile --norc <<'EOF'
+            VOID_TEST_NO_AUTH=1 VOID_CURRENT_COMMAND=clean /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -2226,7 +2226,7 @@ clean_codex_cli() { :; }
 safe_find_delete() { echo SCAN_REACHED; return "$SCAN_RC"; }
 clean_chrome_devtools_mcp_caches() { echo NEXT_CACHE; }
 rc=0; _run_developer_cleanup_step clean_dev_misc || rc=$?
-printf 'RC=%s STICKY=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+printf 'RC=%s STICKY=%s\n' "$rc" "${VOID_CLEAN_CANCEL_STATUS:-0}"
 EOF
         [ "$status" -eq 0 ] || return 1
         [[ "$output" == *SCAN_REACHED* ]] || return 1
@@ -2244,7 +2244,7 @@ EOF
 }
 
 @test "clean_dev_mobile leaves an idle section when no unavailable simulator exists" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 DRY_RUN=true \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 DRY_RUN=true \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -2256,8 +2256,8 @@ clean_xcode_device_support() { :; }
 _xcode_safe_clean_guarded() { :; }
 xcrun() { :; }
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_RESOLUTION_STATUS="ready"
-    _MOLE_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
+    _VOID_SIMCTL_RESOLUTION_STATUS="ready"
+    _VOID_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
 }
 _run_simctl() { return 0; }
 debug_log() { :; }
@@ -2293,8 +2293,8 @@ note_activity() { :; }
 debug_log() { :; }
 xcrun() { :; }
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_RESOLUTION_STATUS="ready"
-    _MOLE_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
+    _VOID_SIMCTL_RESOLUTION_STATUS="ready"
+    _VOID_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
 }
 _run_simctl() {
     shift
@@ -2354,8 +2354,8 @@ xcrun() { :; }
 start_section_spinner() { printf 'spin:%s\n' "$1" >> "$EVENT_LOG"; }
 stop_section_spinner() { printf 'stop\n' >> "$EVENT_LOG"; }
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_RESOLUTION_STATUS="ready"
-    _MOLE_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
+    _VOID_SIMCTL_RESOLUTION_STATUS="ready"
+    _VOID_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
 }
 _run_simctl() {
     shift
@@ -2415,8 +2415,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 
-_MOLE_SIMCTL_XCODE_APP_ROOTS=("$HOME/EmptyApplications")
-mkdir -p "${_MOLE_SIMCTL_XCODE_APP_ROOTS[0]}"
+_VOID_SIMCTL_XCODE_APP_ROOTS=("$HOME/EmptyApplications")
+mkdir -p "${_VOID_SIMCTL_XCODE_APP_ROOTS[0]}"
 check_android_ndk() { :; }
 clean_xcode_documentation_cache() { :; }
 clean_xcode_system_coresimulator_caches() { :; }
@@ -2428,7 +2428,7 @@ note_activity() { echo "ACTIVITY"; }
 debug_log() { :; }
 
 clean_dev_mobile
-echo "RESOLUTION_STATUS:$_MOLE_SIMCTL_RESOLUTION_STATUS"
+echo "RESOLUTION_STATUS:$_VOID_SIMCTL_RESOLUTION_STATUS"
 EOF
 
     [ "$status" -eq 0 ] || return 1
@@ -2540,8 +2540,8 @@ safe_clean() { :; }
 note_activity() { :; }
 debug_log() { echo "DEBUG:$*"; }
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
-    _MOLE_SIMCTL_RESOLUTION_STATUS="ready"
+    _VOID_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
+    _VOID_SIMCTL_RESOLUTION_STATUS="ready"
 }
 
 _run_simctl() {
@@ -2594,8 +2594,8 @@ safe_clean() { :; }
 note_activity() { :; }
 debug_log() { echo "DEBUG:$*"; }
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
-    _MOLE_SIMCTL_RESOLUTION_STATUS="ready"
+    _VOID_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
+    _VOID_SIMCTL_RESOLUTION_STATUS="ready"
 }
 
 _run_simctl() {
@@ -2691,7 +2691,7 @@ debug_log() { :; }
 state=0
 _coresimulator_booted_device_state || state=$?
 echo "booted_state=$state"
-_MOLE_SIMCTL_RESOLUTION_STATUS=""
+_VOID_SIMCTL_RESOLUTION_STATUS=""
 mobile_rc=0
 clean_dev_mobile || mobile_rc=$?
 echo "mobile_rc=$mobile_rc"
@@ -2782,8 +2782,8 @@ run_with_timeout() {
 
 state=0
 _coresimulator_booted_device_state || state=$?
-echo "booted_state=$state resolution=$_MOLE_SIMCTL_RESOLUTION_STATUS"
-_MOLE_SIMCTL_RESOLUTION_STATUS=""
+echo "booted_state=$state resolution=$_VOID_SIMCTL_RESOLUTION_STATUS"
+_VOID_SIMCTL_RESOLUTION_STATUS=""
 mobile_rc=0
 clean_dev_mobile || mobile_rc=$?
 echo "mobile_rc=$mobile_rc"
@@ -2833,7 +2833,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 
-_MOLE_SIMCTL_XCODE_APP_ROOTS=("$HOME/Applications")
+_VOID_SIMCTL_XCODE_APP_ROOTS=("$HOME/Applications")
 check_android_ndk() { :; }
 clean_xcode_documentation_cache() { :; }
 clean_xcode_system_coresimulator_caches() { :; }
@@ -2885,7 +2885,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 
-_MOLE_SIMCTL_XCODE_APP_ROOTS=("$HOME/Applications")
+_VOID_SIMCTL_XCODE_APP_ROOTS=("$HOME/Applications")
 check_android_ndk() { :; }
 clean_xcode_documentation_cache() { :; }
 clean_xcode_system_coresimulator_caches() { :; }
@@ -2936,7 +2936,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 
-_MOLE_SIMCTL_XCODE_APP_ROOTS=("$HOME/Applications")
+_VOID_SIMCTL_XCODE_APP_ROOTS=("$HOME/Applications")
 check_android_ndk() { :; }
 clean_xcode_documentation_cache() { :; }
 clean_xcode_system_coresimulator_caches() { :; }
@@ -2991,7 +2991,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 
-_MOLE_SIMCTL_XCODE_APP_ROOTS=("$HOME/Applications")
+_VOID_SIMCTL_XCODE_APP_ROOTS=("$HOME/Applications")
 check_android_ndk() { :; }
 clean_xcode_documentation_cache() { :; }
 clean_xcode_system_coresimulator_caches() { :; }
@@ -3146,8 +3146,8 @@ stop_section_spinner() { :; }
 cleanup_result_color_kb() { printf '%s' "$GREEN"; }
 xcrun() { return 0; }
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
-    _MOLE_SIMCTL_RESOLUTION_STATUS="ready"
+    _VOID_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
+    _VOID_SIMCTL_RESOLUTION_STATUS="ready"
 }
 
 scenario="list-timeout"
@@ -3202,7 +3202,7 @@ EOF
         mkdir -p "$case_home/Library/Developer/CoreSimulator/Devices/$udid"
 
         run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-            MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 MOLE_CLEAN_SIZING_TIMEOUTS=0 \
+            VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 VOID_CLEAN_SIZING_TIMEOUTS=0 \
             SIMCTL_CALL_LOG="$case_home/simctl-calls.log" SIZE_STATUS="$size_status" \
             /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
@@ -3218,8 +3218,8 @@ note_activity() { :; }
 debug_log() { :; }
 xcrun() { :; }
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
-    _MOLE_SIMCTL_RESOLUTION_STATUS="ready"
+    _VOID_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
+    _VOID_SIMCTL_RESOLUTION_STATUS="ready"
 }
 _run_simctl() {
     shift
@@ -3237,7 +3237,7 @@ get_path_size_kb() { return "$SIZE_STATUS"; }
 
 rc=0
 clean_dev_mobile || rc=$?
-printf 'RC=%s CANCEL=%s PARTIAL=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$MOLE_CLEAN_SIZING_TIMEOUTS"
+printf 'RC=%s CANCEL=%s PARTIAL=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS" "$VOID_CLEAN_SIZING_TIMEOUTS"
 EOF
 
         [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -3261,7 +3261,7 @@ EOF
     mkdir -p "$case_home/Library/Developer/CoreSimulator/Devices/$udid"
 
     run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-        MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
+        VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
         SIMCTL_DELETED="$case_home/simctl-deleted" \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
@@ -3281,8 +3281,8 @@ stop_section_spinner() { :; }
 cleanup_result_color_kb() { printf '%s' "$GREEN"; }
 xcrun() { :; }
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
-    _MOLE_SIMCTL_RESOLUTION_STATUS="ready"
+    _VOID_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
+    _VOID_SIMCTL_RESOLUTION_STATUS="ready"
 }
 _run_simctl() {
     shift
@@ -3335,8 +3335,8 @@ cleanup_result_color_kb() { printf '%s' "$GREEN"; }
 log_operation() { echo "OPLOG:$2|$3|$4"; }
 xcrun() { :; }
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
-    _MOLE_SIMCTL_RESOLUTION_STATUS="ready"
+    _VOID_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
+    _VOID_SIMCTL_RESOLUTION_STATUS="ready"
 }
 _run_simctl() {
     shift
@@ -3358,7 +3358,7 @@ clean_dev_mobile
 EOF
 
     run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-        MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
+        VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
         SIMCTL_DELETED="$case_home/simctl-deleted" SIMCTL_DELETE_RC=0 \
         /bin/bash --noprofile --norc "$script"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -3367,7 +3367,7 @@ EOF
 
     rm -f "$case_home/simctl-deleted"
     run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-        MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
+        VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
         SIMCTL_DELETED="$case_home/simctl-deleted" SIMCTL_DELETE_RC=1 \
         /bin/bash --noprofile --norc "$script"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -3379,10 +3379,10 @@ EOF
     local fixture_home="$BATS_TEST_TMPDIR/simctl-recount"
     mkdir -p "$fixture_home"
     run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" SUDO_USER= \
-        MOLE_TEST_NO_AUTH=1 MOLE_DRY_RUN=0 MO_NO_OPLOG=0 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 VOID_DRY_RUN=0 VO_NO_OPLOG=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
-[[ "$MOLE_USER_HOME" == "$HOME" && "$DRY_RUN" == false ]] || exit 90
+[[ "$VOID_USER_HOME" == "$HOME" && "$DRY_RUN" == false ]] || exit 90
 
 check_android_ndk() { :; }
 clean_xcode_documentation_cache() { :; }
@@ -3396,8 +3396,8 @@ start_section_spinner() { :; }
 stop_section_spinner() { :; }
 xcrun() { return 91; }
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_DEVELOPER_DIR="$HOME/fake-Xcode"
-    _MOLE_SIMCTL_RESOLUTION_STATUS=ready
+    _VOID_SIMCTL_DEVELOPER_DIR="$HOME/fake-Xcode"
+    _VOID_SIMCTL_RESOLUTION_STATUS=ready
 }
 _run_simctl() {
     shift
@@ -3423,7 +3423,7 @@ clean_dev_mobile
 EOF
     [ "$status" -eq 143 ] || { printf '%s\n' "$output"; return 1; }
     [[ "$(cat "$fixture_home/simctl.trace")" == $'delete succeeded\nrecount interrupted' ]] || return 1
-    local op_log="$fixture_home/Library/Logs/mole/operations.log"
+    local op_log="$fixture_home/Library/Logs/void/operations.log"
     [ -f "$op_log" ] || return 1
     [ "$(grep -Fc 'REMOVED simctl delete unavailable (owner command)' "$op_log")" -eq 1 ]
 }
@@ -3437,7 +3437,7 @@ EOF
     mkdir -p "$case_home/Library/Developer/CoreSimulator/Devices/$udid"
 
     run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-        MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
+        VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -3456,8 +3456,8 @@ stop_section_spinner() { :; }
 cleanup_result_color_kb() { printf '%s' "$GREEN"; }
 xcrun() { :; }
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
-    _MOLE_SIMCTL_RESOLUTION_STATUS="ready"
+    _VOID_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
+    _VOID_SIMCTL_RESOLUTION_STATUS="ready"
 }
 _run_simctl() {
     shift
@@ -3492,7 +3492,7 @@ EOF
         mkdir -p "$case_home/Library/Developer/CoreSimulator/Devices/$udid"
 
         run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-            MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
+            VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
             SIMCTL_CALL_LOG="$case_home/simctl-calls.log" DELETE_STATUS="$delete_status" \
             /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
@@ -3512,8 +3512,8 @@ stop_section_spinner() { :; }
 cleanup_result_color_kb() { printf '%s' "$GREEN"; }
 xcrun() { :; }
 _resolve_simctl_developer_dir() {
-    _MOLE_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
-    _MOLE_SIMCTL_RESOLUTION_STATUS="ready"
+    _VOID_SIMCTL_DEVELOPER_DIR="$HOME/Xcode.app/Contents/Developer"
+    _VOID_SIMCTL_RESOLUTION_STATUS="ready"
 }
 _run_simctl() {
     shift
@@ -3530,7 +3530,7 @@ _run_simctl() {
 
 rc=0
 clean_dev_mobile || rc=$?
-printf 'RC=%s CANCEL=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS"
+printf 'RC=%s CANCEL=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS"
 EOF
 
         [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -3578,7 +3578,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 # Idle: these cases cover retention, not the open-file hold.
-_mole_container_cache_has_open_handle() { return 1; }
+_void_container_cache_has_open_handle() { return 1; }
 note_activity() { :; }
 safe_clean() { echo "$1|$2"; }
 clean_dev_ai_agents
@@ -3592,7 +3592,7 @@ EOF
 
 @test "developer debug identifies the active step before it can stall" {
     run env HOME="$HOME/developer-step-debug" PROJECT_ROOT="$PROJECT_ROOT" \
-        MO_DEBUG=1 MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 /bin/bash --noprofile --norc <<'EOF'
+        VO_DEBUG=1 VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -3603,7 +3603,7 @@ stalled_step() {
 }
 rc=0
 _run_developer_cleanup_step --strict stalled_step || rc=$?
-printf 'RC=%s CANCEL=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS"
+printf 'RC=%s CANCEL=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -3613,7 +3613,7 @@ EOF
 
 @test "developer step start diagnostics stay quiet outside debug mode" {
     run env HOME="$HOME/developer-step-quiet" PROJECT_ROOT="$PROJECT_ROOT" \
-        MO_DEBUG=0 /bin/bash --noprofile --norc <<'EOF'
+        VO_DEBUG=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -3628,7 +3628,7 @@ EOF
 
 @test "developer cleanup stops before later tools after agent inventory cancellation" {
     run env HOME="$HOME/developer-aggregate-timeout" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_CURRENT_COMMAND=clean /bin/bash --noprofile --norc << 'EOF'
+        VOID_CURRENT_COMMAND=clean /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -3643,7 +3643,7 @@ for fn in \
     eval "$fn() { :; }"
 done
 clean_dev_ai_agents() {
-    _mole_record_clean_cancellation 124
+    _void_record_clean_cancellation 124
     return 124
 }
 clean_dev_automation_browsers() { echo "UNEXPECTED_LATER_DELETE"; }
@@ -3653,8 +3653,8 @@ set +e
 clean_developer_tools
 rc=$?
 set -e
-printf 'DEVELOPER_RC:%s CANCEL:%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS"
-[[ $rc -eq 124 && $MOLE_CLEAN_CANCEL_STATUS -eq 124 ]]
+printf 'DEVELOPER_RC:%s CANCEL:%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS"
+[[ $rc -eq 124 && $VOID_CLEAN_CANCEL_STATUS -eq 124 ]]
 EOF
 
     [ "$status" -eq 0 ]
@@ -3666,7 +3666,7 @@ EOF
     local override="$HOME/xctest-override"
     mkdir -p "$override/11111111-2222-3333-4444-555555555555"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_XCODE_XCTEST_DEVICES_DIR="$override" \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_XCODE_XCTEST_DEVICES_DIR="$override" \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -3675,22 +3675,22 @@ note_activity() { :; }
 pgrep() { return 1; }
 _coresimulator_booted_device_state() { return 1; }
 safe_clean() { for target in "$@"; do printf 'SAFE:%s\n' "$target"; done; }
-MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 clean_xcode_xctest_devices
+VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 clean_xcode_xctest_devices
 echo "REAL_DONE"
-for seam in MOLE_XCODE_DOCUMENTATION_CACHE_DIR MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR; do
+for seam in VOID_XCODE_DOCUMENTATION_CACHE_DIR VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR; do
     export "$seam=$HOME/fake-system-root"
-    printf 'REAL:%s:%s\n' "$seam" "$(MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 mole_test_path_override "$seam" /Library/default)"
-    printf 'TEST:%s:%s\n' "$seam" "$(MOLE_TEST_MODE=1 mole_test_path_override "$seam" /Library/default)"
+    printf 'REAL:%s:%s\n' "$seam" "$(VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 void_test_path_override "$seam" /Library/default)"
+    printf 'TEST:%s:%s\n' "$seam" "$(VOID_TEST_MODE=1 void_test_path_override "$seam" /Library/default)"
 done
-MOLE_TEST_MODE=1 clean_xcode_xctest_devices
+VOID_TEST_MODE=1 clean_xcode_xctest_devices
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     local real_part="${output%%REAL_DONE*}"
     [[ "$real_part" != *"$override"* ]] || { echo "override used outside test mode: $output"; return 1; }
-    [[ "$output" == *"REAL:MOLE_XCODE_DOCUMENTATION_CACHE_DIR:/Library/default"* ]] || return 1
-    [[ "$output" == *"REAL:MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR:/Library/default"* ]] || return 1
-    [[ "$output" == *"TEST:MOLE_XCODE_DOCUMENTATION_CACHE_DIR:$HOME/fake-system-root"* ]] || return 1
+    [[ "$output" == *"REAL:VOID_XCODE_DOCUMENTATION_CACHE_DIR:/Library/default"* ]] || return 1
+    [[ "$output" == *"REAL:VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR:/Library/default"* ]] || return 1
+    [[ "$output" == *"TEST:VOID_XCODE_DOCUMENTATION_CACHE_DIR:$HOME/fake-system-root"* ]] || return 1
     # Positive control: in test mode the same override reaches the cleaner.
     [[ "$output" == *"SAFE:$override/11111111-2222-3333-4444-555555555555"* ]]
 }
@@ -3700,15 +3700,15 @@ EOF
 import pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
 seams = [
-    "MOLE_XCODE_DOCUMENTATION_CACHE_DIR",
-    "MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR",
-    "MOLE_XCODE_XCTEST_DEVICES_DIR",
-    "MOLE_CHROME_APP_PATHS",
-    "MOLE_EDGE_APP_PATHS",
-    "MOLE_BRAVE_APP_PATHS",
-    "MOLE_EXTERNAL_VOLUMES_ROOT",
+    "VOID_XCODE_DOCUMENTATION_CACHE_DIR",
+    "VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR",
+    "VOID_XCODE_XCTEST_DEVICES_DIR",
+    "VOID_CHROME_APP_PATHS",
+    "VOID_EDGE_APP_PATHS",
+    "VOID_BRAVE_APP_PATHS",
+    "VOID_EXTERNAL_VOLUMES_ROOT",
 ]
-files = [root / "mole"] + sorted((root / "lib").rglob("*.sh")) + sorted((root / "bin").rglob("*.sh"))
+files = [root / "void"] + sorted((root / "lib").rglob("*.sh")) + sorted((root / "bin").rglob("*.sh"))
 guarded = {s: 0 for s in seams}
 bad = []
 for path in files:
@@ -3720,7 +3720,7 @@ for path in files:
         for seam in seams:
             if re.search(r"\$\{?" + seam + r"\b", code):
                 bad.append(f"{path.relative_to(root)}:{lineno}: {line.strip()}")
-            if re.search(r"\bmole_test_path_override\s+\"?" + seam + r"\b", code):
+            if re.search(r"\bvoid_test_path_override\s+\"?" + seam + r"\b", code):
                 guarded[seam] += 1
 missing = [s for s, n in guarded.items() if n == 0]
 for b in bad:

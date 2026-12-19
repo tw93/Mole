@@ -8,8 +8,8 @@ CHILD_PID_FILE="$2"
 # shellcheck source=lib/core/timeout.sh
 source "$PROJECT_ROOT/lib/core/timeout.sh"
 
-MO_TIMEOUT_BIN=""
-MO_TIMEOUT_PERL_BIN="/usr/bin/perl"
+VO_TIMEOUT_BIN=""
+VO_TIMEOUT_PERL_BIN="/usr/bin/perl"
 
 # shellcheck disable=SC2016  # The inner bash expands $$ and $1.
 run_with_timeout 30 /bin/bash --noprofile --norc -c '

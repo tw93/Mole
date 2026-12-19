@@ -120,14 +120,14 @@ func TestGetDirectorySizeFromDuMeasuresUserLibraryInOneTraversal(t *testing.T) {
 	operandLog := filepath.Join(binDir, "du-operands")
 	stub := "#!/bin/sh\n" +
 		"for operand; do :; done\n" +
-		"printf '%s\\n' \"$operand\" >> \"$MOLE_TEST_DU_OPERANDS\"\n" +
+		"printf '%s\\n' \"$operand\" >> \"$VOID_TEST_DU_OPERANDS\"\n" +
 		"exec /usr/bin/du \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(binDir, "du"), []byte(stub), 0o755); err != nil {
 		t.Fatalf("write du stub: %v", err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	useDuStub(t, filepath.Join(binDir, "du"))
-	t.Setenv("MOLE_TEST_DU_OPERANDS", operandLog)
+	t.Setenv("VOID_TEST_DU_OPERANDS", operandLog)
 
 	size, err := getDirectorySizeFromDuWithExcludeAndIgnores(context.Background(), library, "", overviewIgnoreNamesForPath(library), duTimeout)
 	if err != nil {
@@ -703,7 +703,7 @@ func TestHomeOverviewDeduplicatesHardlinks(t *testing.T) {
 			if tc.fallback {
 				// Exceed Darwin's exec argument/environment limit without
 				// creating thousands of directories. No du process can start.
-				t.Setenv("MOLE_TEST_OVERSIZED_ENV", strings.Repeat("x", 1<<20))
+				t.Setenv("VOID_TEST_OVERSIZED_ENV", strings.Repeat("x", 1<<20))
 			}
 			got, err := measureOverviewSize(context.Background(), home)
 			if err != nil {

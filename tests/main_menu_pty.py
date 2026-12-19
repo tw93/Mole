@@ -18,18 +18,18 @@ root = Path(__file__).resolve().parents[1]
 
 
 def check_exit(key):
-    with tempfile.TemporaryDirectory(prefix="mole-menu-") as home:
+    with tempfile.TemporaryDirectory(prefix="void-menu-") as home:
         master, slave = pty.openpty()
         original = termios.tcgetattr(slave)
         env = dict(os.environ, HOME=home, TERM="xterm-256color",
-                   MOLE_TEST_MODE="1", MOLE_SKIP_MAIN="1", MOLE_TEST_NO_AUTH="1",
+                   VOID_TEST_MODE="1", VOID_SKIP_MAIN="1", VOID_TEST_NO_AUTH="1",
                    TEST_ROOT=str(root))
 
         def own_terminal():
             os.setsid()
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
-        child_script = 'source "$TEST_ROOT/mole"; interactive_main_menu'
+        child_script = 'source "$TEST_ROOT/void"; interactive_main_menu'
         # Keep the controlling terminal alive after Bash exits so Darwin still
         # allows tcgetattr. The keeper must survive the same foreground Ctrl-C.
         keeper = (
@@ -79,7 +79,7 @@ check_exit(b'\x03')
 def instrument_router(needle, replacement):
     rewrite = (f"import sys; s=sys.stdin.read(); assert s.count({needle!r}) == 1; "
                f"print(s.replace({needle!r}, {replacement!r}))")
-    return f'eval "$(declare -f run_mole_command | {shlex.quote(sys.executable)} -c {shlex.quote(rewrite)})"\n'
+    return f'eval "$(declare -f run_void_command | {shlex.quote(sys.executable)} -c {shlex.quote(rewrite)})"\n'
 
 
 def notice_diagnostics(process, home, parent_signal, repeat_signal, keys, wait_marker, sent, repeated):
@@ -105,11 +105,11 @@ def notice_diagnostics(process, home, parent_signal, repeat_signal, keys, wait_m
 
 
 def check_notice(script, expected_status=0, wait_marker=None, keys=b'', required=(), forbidden=(), parent_signal=None, repeat_signal=None, block_term=False):
-    with tempfile.TemporaryDirectory(prefix="mole-update-terminal-") as home:
+    with tempfile.TemporaryDirectory(prefix="void-update-terminal-") as home:
         master, slave = pty.openpty()
         env = dict(os.environ, HOME=home, TERM="xterm-256color", TEST_ROOT=str(root),
-                   MOLE_TEST_MODE="1", MOLE_SKIP_MAIN="1", MOLE_TEST_NO_AUTH="1")
-        child = 'source "$TEST_ROOT/mole"; mkdir -p "$HOME/.cache/mole"; ' + script
+                   VOID_TEST_MODE="1", VOID_SKIP_MAIN="1", VOID_TEST_NO_AUTH="1")
+        child = 'source "$TEST_ROOT/void"; mkdir -p "$HOME/.cache/void"; ' + script
         inherited_mask = 'signal.pthread_sigmask(signal.SIG_BLOCK,{signal.SIGTERM}); ' if block_term else ''
         keeper = ('import subprocess,time,signal; signal.signal(signal.SIGINT,lambda *a:None); '
                   + inherited_mask
@@ -129,7 +129,7 @@ def check_notice(script, expected_status=0, wait_marker=None, keys=b'', required
         sent = False
         repeated = False
         try:
-            # Only hang detection: a loaded machine can delay sourcing mole and
+            # Only hang detection: a loaded machine can delay sourcing void and
             # the one-second child cleanup well past ten seconds.
             deadline = time.monotonic() + 30
             while b'CASE_EXIT=' not in output:
@@ -176,7 +176,7 @@ interactive_main_menu
 print('PASS: idle menu refreshes a delayed update without a keypress')
 
 setup = '''
-check_for_updates(){ echo CHECK_CALLED; printf 'Update 9.8.7 available, run mo update' > "$HOME/.cache/mole/update_message"; }
+check_for_updates(){ echo CHECK_CALLED; printf 'Update 9.8.7 available, run vo update' > "$HOME/.cache/void/update_message"; }
 SCRIPT_DIR="$HOME/commands"
 mkdir -p "$SCRIPT_DIR/bin"
 '''
@@ -201,7 +201,7 @@ wait "$spinner"
 printf 'SPINNER_STOPPED\n'
 CHILD
 chmod +x "$HOME/masked-term-child"
-run_mole_command "$HOME/masked-term-child"
+run_void_command "$HOME/masked-term-child"
 ''', block_term=True, required=(b'SPINNER_STOPPED',))
 
 
@@ -221,16 +221,16 @@ print('PASS: all seven interactive subcommands retain their status and show the 
 
 for flag in ['--json', '-json', '--json=true', '-json=true', '--ndjson', '--watch', '-watch', '--watch=true',
              '-watch=true', '--help', '-h', '--version', '-V', '--list', '--list=x']:
-    check_notice(setup + f'''run_mole_command /bin/bash -c 'printf "JSON_OUTPUT\\n"' test {flag}''',
+    check_notice(setup + f'''run_void_command /bin/bash -c 'printf "JSON_OUTPUT\\n"' test {flag}''',
                  required=(b'JSON_OUTPUT',), forbidden=(b'CHECK_CALLED', b'Update 9.8.7'))
 # Each of the three standard streams alone is enough to skip the notice. The
 # all-terminal runs above are the positive control for CHECK_CALLED.
 for redirect in ['> "$HOME/output"', '< /dev/null', '2> "$HOME/errors"']:
-    check_notice(setup + f"""run_mole_command /bin/bash -c 'exit 0' {redirect}""",
+    check_notice(setup + f"""run_void_command /bin/bash -c 'exit 0' {redirect}""",
                  forbidden=(b'CHECK_CALLED', b'Update 9.8.7'))
 print('PASS: machine-readable flags, help, lists and any redirected stream stay silent')
 
-check_notice(setup + '''run_mole_command /bin/bash -c 'trap "exit 130" INT; echo CHILD_READY; while :; do :; done' ''',
+check_notice(setup + '''run_void_command /bin/bash -c 'trap "exit 130" INT; echo CHILD_READY; while :; do :; done' ''',
              expected_status=130, wait_marker=b'CHILD_READY', keys=b'\x03',
              forbidden=(b'Update 9.8.7',))
 print('PASS: Ctrl-C preserves cancellation without printing an update notice')
@@ -254,11 +254,11 @@ router_trace += instrument_router('[[ "$observed_generation" -eq "$signal_genera
                                   '_fixture_trace_router after_wait; [[ "$observed_generation" -eq "$signal_generation" ]]')
 
 for sig in [signal.SIGHUP, signal.SIGINT, signal.SIGTERM]:
-    check_notice(setup + router_trace + '''echo WRAPPER_PID=$$; run_mole_command /bin/bash -c 'trap "exit 130" INT; trap "exit 143" TERM; echo CHILD_READY; while :; do :; done' ''',
+    check_notice(setup + router_trace + '''echo WRAPPER_PID=$$; run_void_command /bin/bash -c 'trap "exit 130" INT; trap "exit 143" TERM; echo CHILD_READY; while :; do :; done' ''',
                  expected_status=128 + sig, wait_marker=b'CHILD_READY', parent_signal=sig,
                  forbidden=(b'Update 9.8.7',))
 print('PASS: signals sent only to the router are forwarded to its child')
-check_notice(setup + '''run_mole_command /bin/bash -c 'echo READ_READY; IFS= read -r text; echo GOT:$text' ''',
+check_notice(setup + '''run_void_command /bin/bash -c 'echo READ_READY; IFS= read -r text; echo GOT:$text' ''',
              wait_marker=b'READ_READY', keys=b'hello\n', required=(b'GOT:hello',))
 print('PASS: interactive child keeps terminal stdin')
 
@@ -276,7 +276,7 @@ while :; do :; done
 CHILD
 chmod +x "$HOME/signal-child"
 echo WRAPPER_PID=$$
-run_mole_command "$HOME/signal-child"
+run_void_command "$HOME/signal-child"
 """,
                           expected_status=128 + first, wait_marker=b'CHILD_READY', parent_signal=first,
                           repeat_signal=repeat, required=(b'CLEANUP_DONE',), forbidden=(b'Update 9.8.7',))
@@ -284,7 +284,7 @@ run_mole_command "$HOME/signal-child"
 print('PASS: repeated signals preserve the first cancellation and wait for child cleanup')
 
 # A target bash cannot launch keeps the diagnostic and status that a plain exec
-# gives in the mole environment (the redirected-output path: 1, or 126 for a
+# gives in the void environment (the redirected-output path: 1, or 126 for a
 # directory), instead of the perl wrapper's silent 127.
 unlaunchable = setup + '''
 printf '#!/bin/bash\\nexit 0\\n' > "$HOME/plain.sh"
@@ -295,12 +295,12 @@ chmod 755 "$HOME/bad-interp.sh"
 '''
 for target, message, status in [('nope.sh', b'No such file or directory', 1), ('plain.sh', b'Permission denied', 1),
                                 ('adir', b'is a directory', 126)]:
-    check_notice(unlaunchable + f'run_mole_command "$HOME/{target}"', expected_status=status,
+    check_notice(unlaunchable + f'run_void_command "$HOME/{target}"', expected_status=status,
                  required=(message,), forbidden=(b'CHECK_CALLED', b'Update 9.8.7'))
 # A #! line naming a missing interpreter is caught before the wrapper spawns
 # anything, so bash names the interpreter ('bad interpreter') instead of the
 # wrapper blaming the script, and no update check starts.
-check_notice(unlaunchable + 'run_mole_command "$HOME/bad-interp.sh"', expected_status=1,
+check_notice(unlaunchable + 'run_void_command "$HOME/bad-interp.sh"', expected_status=1,
              required=(b'bad interpreter',), forbidden=(b'CHECK_CALLED', b'Update 9.8.7'))
 print('PASS: an unlaunchable target keeps the diagnostic and status of a plain exec')
 
@@ -308,14 +308,14 @@ print('PASS: an unlaunchable target keeps the diagnostic and status of a plain e
 # only the notice is lost. The function text is rewritten to point at a missing
 # perl, because the real one cannot be removed for a test.
 check_notice(setup + """
-eval "$(declare -f run_mole_command | sed 's|/usr/bin/perl|/nonexistent/perl|g')"
-run_mole_command /bin/bash -c 'printf "COMMAND_DONE\\\\n"; exit 7'
+eval "$(declare -f run_void_command | sed 's|/usr/bin/perl|/nonexistent/perl|g')"
+run_void_command /bin/bash -c 'printf "COMMAND_DONE\\\\n"; exit 7'
 """, expected_status=7, required=(b'COMMAND_DONE',), forbidden=(b'nonexistent', b'Update 9.8.7'))
 print('PASS: a missing perl falls back to a plain exec with the command status')
 
 # A child killed by a signal must not surface bash's job-status line, which
 # quotes the internal perl one-liner; the status still reports the signal.
-check_notice(setup + '''run_mole_command /bin/bash -c 'echo CHILD_READY; kill -KILL $$' ''',
+check_notice(setup + '''run_void_command /bin/bash -c 'echo CHILD_READY; kill -KILL $$' ''',
              expected_status=137, required=(b'CHILD_READY',), forbidden=(b'perl', b'Killed', b'Update 9.8.7'))
 print('PASS: a child killed by a signal keeps its status without bash job-status text')
 
@@ -326,7 +326,7 @@ print('PASS: a child killed by a signal keeps its status without bash job-status
 after_launch = instrument_router('command_pid=$!',
                                  'command_pid=$!; local launch_deadline=$((SECONDS + 2)); '
                                  'while ((SECONDS < launch_deadline)); do :; done; /bin/echo > /dev/null')
-check_notice(setup + after_launch + '''run_mole_command /bin/bash -c 'echo CHILD_READY; kill -KILL $$' ''',
+check_notice(setup + after_launch + '''run_void_command /bin/bash -c 'echo CHILD_READY; kill -KILL $$' ''',
              expected_status=137, required=(b'CHILD_READY',), forbidden=(b'perl', b'Killed', b'Update 9.8.7'))
 print('PASS: a child that dies before the wait starts leaves no job-status line')
 
@@ -346,7 +346,7 @@ echo "INT_COUNT=$n"
 CHILD
 chmod +x "$HOME/count-child"
 echo WRAPPER_PID=$$
-run_mole_command "$HOME/count-child"
+run_void_command "$HOME/count-child"
 """
 
 
@@ -372,7 +372,7 @@ print('PASS: cancellation survives the child-launch PID assignment window')
 # until the launcher is ready, not just reflected in the router's exit code.
 before_reset = instrument_router('$SIG{INT}="DEFAULT";',
                                  '$|=1; print "BEFORE_RESET\\n"; select undef,undef,undef,1; $SIG{INT}="DEFAULT";')
-early_child = """echo WRAPPER_PID=$$; run_mole_command /bin/bash -c 'trap "exit 130" INT; end=$((SECONDS+2)); while ((SECONDS<end)); do :; done; echo CHILD_COMPLETED'"""
+early_child = """echo WRAPPER_PID=$$; run_void_command /bin/bash -c 'trap "exit 130" INT; end=$((SECONDS+2)); while ((SECONDS<end)); do :; done; echo CHILD_COMPLETED'"""
 check_notice(setup + before_reset + early_child, expected_status=130,
              wait_marker=b'BEFORE_RESET', parent_signal=signal.SIGINT,
              forbidden=(b'CHILD_COMPLETED', b'Update 9.8.7'))
@@ -389,7 +389,7 @@ print('PASS: cancellation before fork skips command launch')
 
 ready_pause = instrument_router('kill "USR1", getppid();',
                                 'kill "USR1", getppid(); select undef,undef,undef,1;')
-check_notice(setup + ready_pause + "run_mole_command /bin/bash -c 'echo CHILD_COMPLETED; exit 7'",
+check_notice(setup + ready_pause + "run_void_command /bin/bash -c 'echo CHILD_COMPLETED; exit 7'",
              expected_status=7, required=(b'CHILD_COMPLETED',))
 print('PASS: launcher readiness cannot replace the command exit status')
 
@@ -397,14 +397,14 @@ print('PASS: launcher readiness cannot replace the command exit status')
 # Keep that handler active with builtins while the real child reports ready.
 ready_handler_window = instrument_router('command_ready=true;',
                                         'command_ready=true; local ready_deadline=$((SECONDS+1)); while ((SECONDS<ready_deadline)); do :; done;')
-check_notice(setup + ready_handler_window + """echo WRAPPER_PID=$$; run_mole_command /bin/bash -c 'trap "exit 130" INT; echo CHILD_READY; while :; do :; done' """,
+check_notice(setup + ready_handler_window + """echo WRAPPER_PID=$$; run_void_command /bin/bash -c 'trap "exit 130" INT; echo CHILD_READY; while :; do :; done' """,
              expected_status=130, wait_marker=b'CHILD_READY', parent_signal=signal.SIGINT,
              forbidden=(b'Update 9.8.7',))
 print('PASS: INT during launcher readiness reaches the child')
 
 for launcher_exit, expected_status in [('exit 7;', 7), ('kill "KILL", $$;', 137)]:
     failed_launcher = instrument_router('$SIG{INT}="DEFAULT";', launcher_exit + '$SIG{INT}="DEFAULT";')
-    check_notice(setup + failed_launcher + "run_mole_command /bin/bash -c 'echo CHILD_COMPLETED'",
+    check_notice(setup + failed_launcher + "run_void_command /bin/bash -c 'echo CHILD_COMPLETED'",
                  expected_status=expected_status, forbidden=(b'CHILD_COMPLETED',))
 print('PASS: a launcher that exits before readiness does not block the router')
 

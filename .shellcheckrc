@@ -1,4 +1,4 @@
-# Mole project shellcheck configuration
+# Void project shellcheck configuration
 
 disable=SC2155  # Declare and assign separately
 # SC2034 stays off: ShellCheck reads one file at a time, so the constants and

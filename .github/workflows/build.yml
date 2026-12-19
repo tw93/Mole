@@ -1,0 +1,126 @@
+name: build
+
+# Builds and releases are manual: nothing runs on a plain commit.
+# Trigger from the Actions tab (or `gh workflow run build.yml`), or by
+# pushing a version tag such as V1.0.1.
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Create/update a GitHub release with the dmg"
+        type: boolean
+        default: true
+      release_type:
+        description: "patch = bug fixes (x.x.1), minor = small features/UI (x.1.x), major = large features (1.x.x), auto = VERSION if higher"
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+          - auto
+  push:
+    tags:
+      - "V*"
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    permissions:
+      contents: write       # needed to create the release tag and assets
+      id-token: write       # needed for the build-provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # Set the build version before compiling so the app's version, the
+      # engine's `void --version` and the release tag all match. Tag pushes
+      # use the pushed tag as the version.
+      - name: Plan the release version
+        if: github.event_name == 'push' || github.event.inputs.publish_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            python3 scripts/make_release.py --plan-only --tag "${{ github.ref_name }}" --repo "${{ github.repository }}"
+          else
+            python3 scripts/make_release.py --plan-only --bump "${{ github.event.inputs.release_type || 'patch' }}" --repo "${{ github.repository }}"
+          fi
+
+      # macos-26 ships Xcode 26 with the macOS 26 SDK. That SDK has the Liquid
+      # Glass API (glassEffect) the app uses when it is available. Print the
+      # versions so failures are easy to read.
+      - name: Show toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+          xcrun --sdk macosx --show-sdk-version
+          go version
+
+      - name: Build the Go helpers
+        run: make build
+
+      - name: Run the Go tests
+        run: go test ./...
+
+      - name: Check shell syntax
+        run: |
+          find . -type f \( -name "*.sh" -o -name "void" -o -name "vo" \) \
+            -not -path "./.git/*" \
+            -not -path "./.build/*" \
+            -not -path "./tests/tmp-*/*" -print0 |
+            xargs -0 -n1 bash -n
+          echo "Shell syntax passed"
+
+      - name: Bundle Void.app
+        run: ./build.sh
+
+      - name: Package Void.dmg
+        run: ./scripts/make_dmg.sh
+
+      # The CLI install script and `void update` look for these release
+      # assets, so every app release ships them too.
+      - name: Build the release CLI binaries
+        run: |
+          make release-arm64 release-amd64
+          ./scripts/check_release_minos.sh
+          cd bin
+          tar -czf binaries-darwin-arm64.tar.gz analyze-darwin-arm64 status-darwin-arm64
+          tar -czf binaries-darwin-amd64.tar.gz analyze-darwin-amd64 status-darwin-amd64
+          shasum -a 256 analyze-darwin-* status-darwin-* binaries-darwin-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Generate artifact attestation
+        if: github.event_name == 'push' || github.event.inputs.publish_release == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            bin/analyze-darwin-*
+            bin/status-darwin-*
+            bin/binaries-darwin-*.tar.gz
+            bin/SHA256SUMS
+
+      - name: Upload the dmg as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: void-dmg
+          path: Void.dmg
+
+      - name: Publish a release with an auto changelog
+        if: github.event_name == 'push' || github.event.inputs.publish_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/make_release.py \
+            --dmg Void.dmg \
+            --assets bin/analyze-darwin-arm64 bin/analyze-darwin-amd64 \
+                     bin/status-darwin-arm64 bin/status-darwin-amd64 \
+                     bin/binaries-darwin-arm64.tar.gz bin/binaries-darwin-amd64.tar.gz \
+                     bin/SHA256SUMS \
+            --tag "${RELEASE_TAG:-}" \
+            --repo "${{ github.repository }}" \
+            --sha "${{ github.sha }}"

@@ -10,7 +10,7 @@ purge_test_setup_case() {
 	fi
 	mkdir -p "$HOME/www"
 	mkdir -p "$HOME/dev"
-	mkdir -p "$HOME/.cache/mole"
+	mkdir -p "$HOME/.cache/void"
 
 	rm -rf "${HOME:?}/www"/* "${HOME:?}/dev"/* # SAFE: confined to verified tests/tmp-* HOME
 	rm -rf "${HOME:?}/Library/CloudStorage" "${HOME:?}/Library/Mobile Documents" # SAFE: confined to verified tests/tmp-* HOME

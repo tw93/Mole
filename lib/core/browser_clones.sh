@@ -1,7 +1,7 @@
 #!/bin/bash
 # Current-user Chromium signing clones. Sizes are unknown because APFS shares extents.
 
-_mole_browser_clone_root() {
+_void_browser_clone_root() {
     local root
     root=$(/usr/bin/getconf DARWIN_USER_DIR 2> /dev/null) || return 1
     case "$root" in /var/folders/*) root="/private$root" ;; esac
@@ -10,7 +10,7 @@ _mole_browser_clone_root() {
     printf '%s/X\n' "${root%/0}"
 }
 
-_mole_browser_clones_idle() {
+_void_browser_clones_idle() {
     local output rc=0 line
     output=$(run_with_timeout 2 /bin/ps -axo comm= 2>&1) || rc=$?
     [[ $rc -lt 128 ]] || return "$rc"
@@ -38,9 +38,9 @@ _mole_browser_clones_idle() {
     done <<< "$output"
 }
 
-_mole_browser_clone_snapshot() {
+_void_browser_clone_snapshot() {
     local path="$1" root rest id app component uid bundle plist exe stats
-    root=$(_mole_browser_clone_root) || return 1
+    root=$(_void_browser_clone_root) || return 1
     [[ "$path" == "$root/"* ]] || return 1
     rest=${path#"$root/"}
     id=${rest%%/*}
@@ -50,7 +50,7 @@ _mole_browser_clone_snapshot() {
         com.google.Chrome.dev.code_sign_clone) app="Google Chrome Dev" ;;
         com.google.Chrome.canary.code_sign_clone) app="Google Chrome Canary" ;;
         org.chromium.Chromium.code_sign_clone) app="Chromium" ;;
-        # Helium: 20 idle clones left on a Mac (2026-10-19). Mole Mac parity:
+        # Helium: 20 idle clones left on a Mac (2026-10-19). Void Mac parity:
         # BrowserClonePolicy.browsers.
         net.imput.helium.code_sign_clone) app="Helium" ;;
         # Brave and Brave Origin: 112 idle clones of 19 versions left on a Mac
@@ -62,7 +62,7 @@ _mole_browser_clone_snapshot() {
         com.brave.Browser.origin.beta.code_sign_clone) app="Brave Origin Beta" ;;
         com.brave.Browser.origin.nightly.code_sign_clone) app="Brave Origin Nightly" ;;
         # Edge and ego lite (2026-10-27): a user's Edge root held 2.2 GB of clones
-        # and ego lite left 1.3 GB behind a newer version. Mole Mac parity:
+        # and ego lite left 1.3 GB behind a newer version. Void Mac parity:
         # BrowserClonePolicy.browsers.
         com.microsoft.edgemac.code_sign_clone) app="Microsoft Edge" ;;
         com.citrolabs.ego.lite.code_sign_clone) app="ego lite" ;;
@@ -106,21 +106,21 @@ _mole_browser_clone_snapshot() {
     printf '%s\n' "$stats"
 }
 
-_mole_browser_clone_final_guard() {
+_void_browser_clone_final_guard() {
     local current
-    _mole_browser_clones_idle || return $?
-    current=$(_mole_browser_clone_snapshot "$1") || return $?
-    [[ "$current" == "${_MOLE_BROWSER_CLONE_REVIEW:-}" ]] || return 1
-    _mole_browser_clones_idle
+    _void_browser_clones_idle || return $?
+    current=$(_void_browser_clone_snapshot "$1") || return $?
+    [[ "$current" == "${_VOID_BROWSER_CLONE_REVIEW:-}" ]] || return 1
+    _void_browser_clones_idle
 }
 
 clean_browser_code_sign_clones() {
     local deadline="${1:-}" root id path rc=0
-    root=$(_mole_browser_clone_root) || return 0
-    _mole_browser_clones_idle || rc=$?
+    root=$(_void_browser_clone_root) || return 0
+    _void_browser_clones_idle || rc=$?
     [[ $rc -lt 128 ]] || return "$rc"
     [[ $rc -eq 0 ]] || return 0
-    local _MOLE_BROWSER_CLONE_REVIEW="" _MOLE_SAFE_REMOVE_FINAL_GUARD=_mole_browser_clone_final_guard
+    local _VOID_BROWSER_CLONE_REVIEW="" _VOID_SAFE_REMOVE_FINAL_GUARD=_void_browser_clone_final_guard
     for id in com.google.Chrome com.google.Chrome.beta com.google.Chrome.dev com.google.Chrome.canary org.chromium.Chromium net.imput.helium \
         com.brave.Browser com.brave.Browser.beta com.brave.Browser.nightly \
         com.brave.Browser.origin com.brave.Browser.origin.beta com.brave.Browser.origin.nightly \
@@ -129,18 +129,18 @@ clean_browser_code_sign_clones() {
             [[ -d "$path" && ! -L "$path" ]] || continue
             system_cleanup_budget_reached "$deadline" && return 0
             rc=0
-            _MOLE_BROWSER_CLONE_REVIEW=$(_mole_browser_clone_snapshot "$path") || rc=$?
+            _VOID_BROWSER_CLONE_REVIEW=$(_void_browser_clone_snapshot "$path") || rc=$?
             [[ $rc -lt 128 ]] || return "$rc"
             [[ $rc -eq 0 ]] || continue
-            _mole_snapshot_path_identity "$path" || continue
-            local parent="$_MOLE_PATH_SNAPSHOT_PARENT" parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID" target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+            _void_snapshot_path_identity "$path" || continue
+            local parent="$_VOID_PATH_SNAPSHOT_PARENT" parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID" target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
             rc=0
-            _mole_browser_clone_final_guard "$path" || rc=$?
+            _void_browser_clone_final_guard "$path" || rc=$?
             [[ $rc -lt 128 ]] || return "$rc"
             [[ $rc -eq 0 ]] || continue
             rc=0
             safe_remove "$path" true unknown "$deadline" "$parent" "$parent_id" "$target_id" || rc=$?
-            mole_rc_timeout_or_signal "$rc" && return "$rc"
+            void_rc_timeout_or_signal "$rc" && return "$rc"
             [[ $rc -ne 0 ]] || code_sign_cleaned=$((code_sign_cleaned + 1))
         done
     done

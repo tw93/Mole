@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mole - Purge command.
+# Void - Purge command.
 # Cleans heavy project build artifacts.
 # Interactive selection by project.
 
@@ -8,7 +8,7 @@ set -euo pipefail
 # User state and installed tools must never run with inherited root privileges.
 # Individual maintenance operations request administrator access themselves.
 if [[ "$EUID" -eq 0 ]]; then
-    printf '%s\n' 'Run Mole without sudo; it requests administrator access when needed.' >&2
+    printf '%s\n' 'Run Void without sudo; it requests administrator access when needed.' >&2
     exit 1
 fi
 
@@ -32,7 +32,7 @@ source "$SCRIPT_DIR/../lib/clean/project.sh"
 
 # Purge ends at safe_remove just like clean, so initialize the invoking user's
 # whitelist before project discovery or the interactive selection begins.
-load_mole_whitelist || exit 1
+load_void_whitelist || exit 1
 
 # Configuration
 CURRENT_SECTION=""
@@ -111,7 +111,7 @@ compact_purge_scan_path() {
 # Main purge function
 start_purge() {
     # Set current command for operation logging
-    export MOLE_CURRENT_COMMAND="purge"
+    export VOID_CURRENT_COMMAND="purge"
     log_operation_session_start "purge"
 
     # Clear screen for better UX
@@ -120,7 +120,7 @@ start_purge() {
     fi
 
     # Initialize stats file in user cache directory
-    local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mole"
+    local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/void"
     ensure_user_dir "$stats_dir"
     ensure_user_file "$stats_dir/purge_stats"
     ensure_user_file "$stats_dir/purge_count"
@@ -132,7 +132,7 @@ start_purge() {
 
 # Perform the purge
 perform_purge() {
-    local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mole"
+    local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/void"
     local monitor_pid=""
 
     # Cleanup function - use flag to prevent duplicate execution
@@ -206,13 +206,13 @@ perform_purge() {
 
                 if [[ -n "$current_path" ]]; then
                     local display_path
-                    display_path=$(mole_tilde_path "$current_path")
+                    display_path=$(void_tilde_path "$current_path")
                     display_path=$(compact_purge_scan_path "$display_path" "$max_path_len")
                     last_path="$display_path"
                 fi
 
-                local spin_char="${MO_SPINNER_FRAMES[$spinner_idx]}"
-                spinner_idx=$(((spinner_idx + 1) % ${#MO_SPINNER_FRAMES[@]}))
+                local spin_char="${VO_SPINNER_FRAMES[$spinner_idx]}"
+                spinner_idx=$(((spinner_idx + 1) % ${#VO_SPINNER_FRAMES[@]}))
 
                 # Write directly to /dev/tty: \033[2K clears entire current line, \r goes to start
                 if [[ -n "$last_path" ]]; then
@@ -245,7 +245,7 @@ perform_purge() {
     case "$purge_outcome" in
         no_candidates | cancelled | scan_failed)
             # start_purge already wrote the start marker; without the end
-            # marker mo history lists this finished run as never ended.
+            # marker vo history lists this finished run as never ended.
             log_operation_session_end "purge" 0 0
             [[ "$purge_outcome" != "scan_failed" ]] || return 1
             return 0
@@ -275,12 +275,12 @@ perform_purge() {
         rm -f "$stats_dir/purge_count"
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         summary_heading="Dry run complete - no changes made"
     fi
     if [[ "$purge_outcome" == "incomplete" ]]; then
         summary_heading="Purge incomplete"
-        [[ "${MOLE_DRY_RUN:-0}" == "1" ]] && summary_heading="Dry run incomplete - no changes made"
+        [[ "${VOID_DRY_RUN:-0}" == "1" ]] && summary_heading="Dry run incomplete - no changes made"
     fi
 
     if [[ $total_items_cleaned -gt 0 ]]; then
@@ -288,7 +288,7 @@ perform_purge() {
         freed_size_human=$(bytes_to_human_kb "$total_size_cleaned")
 
         local summary_line="Estimated space freed: $(colorize_human_size "$freed_size_human")"
-        if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+        if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
             summary_line="Would free approximately: $(colorize_human_size "$freed_size_human")"
         fi
         if [[ ${PURGE_UNKNOWN_SIZE_COUNT:-0} -gt 0 ]]; then
@@ -315,9 +315,9 @@ perform_purge() {
 
 # Show help message
 show_help() {
-    echo -e "${PURPLE_BOLD}Mole Purge${NC}, Clean old project build artifacts"
+    echo -e "${PURPLE_BOLD}Void Purge${NC}, Clean old project build artifacts"
     echo ""
-    echo -e "${YELLOW}Usage:${NC} mo purge [options]"
+    echo -e "${YELLOW}Usage:${NC} vo purge [options]"
     echo ""
     echo -e "${YELLOW}Options:${NC}"
     echo "  --paths         Edit custom scan directories"
@@ -348,27 +348,27 @@ main() {
                 exit 0
                 ;;
             "--debug")
-                export MO_DEBUG=1
+                export VO_DEBUG=1
                 ;;
             "--dry-run" | "-n")
-                export MOLE_DRY_RUN=1
+                export VOID_DRY_RUN=1
                 ;;
             "--yes")
-                export MOLE_PURGE_YES=1
+                export VOID_PURGE_YES=1
                 ;;
             "--include-empty")
-                export MOLE_PURGE_INCLUDE_EMPTY=1
+                export VOID_PURGE_INCLUDE_EMPTY=1
                 ;;
             *)
                 echo "Unknown option: $arg" >&2
-                echo "Use 'mo purge --help' for usage information" >&2
+                echo "Use 'vo purge --help' for usage information" >&2
                 exit 1
                 ;;
         esac
     done
 
     start_purge
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         echo -e "${YELLOW}${ICON_DRY_RUN} DRY RUN MODE${NC}, No project artifacts will be removed"
         printf '\n'
     fi
@@ -376,7 +376,7 @@ main() {
     perform_purge
 }
 
-if [[ "${MOLE_SKIP_MAIN:-0}" == "1" ]]; then
+if [[ "${VOID_SKIP_MAIN:-0}" == "1" ]]; then
     if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
         return 0
     else

@@ -3,11 +3,11 @@
 load helpers/common
 
 # Steam's macOS shortcut for a game is a tiny shell launcher whose bundle
-# size is not the installed game size. Mole should label these bundles as
+# size is not the installed game size. Void should label these bundles as
 # Steam-managed instead of presenting the shortcut size as the app size.
 
 setup_file() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
 }
 
 setup() {
@@ -237,7 +237,7 @@ selected_apps=()
 drain_pending_input() { :; }
 paginated_multi_select() {
     printf '%s\n' "$2"
-    MOLE_SELECTION_RESULT=""
+    VOID_SELECTION_RESULT=""
     return 1
 }
 
@@ -276,7 +276,7 @@ CACHE
     sourceable_uninstall_sh "$src"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APPS_CACHE_FILE="$apps_cache" SRC_PATH="$src" \
-        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$SRC_PATH"
 
@@ -322,7 +322,7 @@ sudo_apps=()
 brew_cask_apps=()
 total_estimated_size=8
 
-printf '\n' | MOLE_TEST_MODE=1 _batch_preview_and_confirm
+printf '\n' | VOID_TEST_MODE=1 _batch_preview_and_confirm
 EOF
 
     [ "$status" -eq 0 ] || return 1

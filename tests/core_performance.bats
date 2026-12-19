@@ -3,7 +3,7 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
 
     TEST_DATA_DIR="$(mktemp -d "${BATS_TEST_DIRNAME}/tmp-perf.XXXXXX")"
     export TEST_DATA_DIR
@@ -21,13 +21,13 @@ setup() {
     [[ -x /usr/bin/perl ]] || skip "Perl fallback unavailable"
     run /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
-export MO_TIMEOUT_INITIALIZED=1 MO_TIMEOUT_BIN="" MO_TIMEOUT_PERL_BIN=/usr/bin/perl
+export VO_TIMEOUT_INITIALIZED=1 VO_TIMEOUT_BIN="" VO_TIMEOUT_PERL_BIN=/usr/bin/perl
 source "$PROJECT_ROOT/lib/core/timeout.sh"
 probe_dir=$(mktemp -d "$TEST_DATA_DIR/poll.XXXXXX")
 # SAFE: exact mktemp-created test fixture, removed after the bounded probe exits.
 trap 'rm -rf "$probe_dir"' EXIT
-cat > "$probe_dir/MolePollProbe.pm" <<'PERL'
-package MolePollProbe;
+cat > "$probe_dir/VoidPollProbe.pm" <<'PERL'
+package VoidPollProbe;
 use strict;
 use warnings;
 use Time::HiRes ();
@@ -36,12 +36,12 @@ my $polls = 0;
 {
     no warnings 'redefine';
     *Time::HiRes::sleep = sub (;@) {
-        open my $log, '>>', "$ENV{MOLE_POLL_FIXTURE}/intervals" or die $!;
+        open my $log, '>>', "$ENV{VOID_POLL_FIXTURE}/intervals" or die $!;
         print {$log} "$_[0]\n";
         close $log or die $!;
         # The child cannot exit before six polls, even on a busy runner.
         if (++$polls == 6) {
-            open my $release, '>', "$ENV{MOLE_POLL_FIXTURE}/release" or die $!;
+            open my $release, '>', "$ENV{VOID_POLL_FIXTURE}/release" or die $!;
             close $release or die $!;
         }
         return $real_sleep->(@_);
@@ -49,12 +49,12 @@ my $polls = 0;
 }
 1;
 PERL
-export PERL5LIB="$probe_dir" PERL5OPT=-MMolePollProbe MOLE_POLL_FIXTURE="$probe_dir"
+export PERL5LIB="$probe_dir" PERL5OPT=-MVoidPollProbe VOID_POLL_FIXTURE="$probe_dir"
 rc=0
 # Both helper and child have a deadline, so a broken handshake cannot hang.
 run_with_timeout 10 /bin/bash --noprofile --norc -c '
     deadline=$((SECONDS + 10))
-    while [[ ! -f "$MOLE_POLL_FIXTURE/release" ]]; do
+    while [[ ! -f "$VOID_POLL_FIXTURE/release" ]]; do
         [[ $SECONDS -lt $deadline ]] || exit 99
         sleep 0.01
     done
@@ -85,7 +85,7 @@ trap 'touch "$release"; wait "$slow" 2>/dev/null || true' EXIT
 fast=$!
 finished=""
 rc=0
-mole_wait_for_any_worker finished "$slow" "$fast" || rc=$?
+void_wait_for_any_worker finished "$slow" "$fast" || rc=$?
 [[ "$finished" == "$fast" && "$rc" == 7 ]] || exit 1
 kill -0 "$slow" || exit 1
 touch "$release"
@@ -108,7 +108,7 @@ trap 'kill "$w1" "$w2" 2>/dev/null || true; wait "$w1" "$w2" 2>/dev/null || true
 sleep() { return 130; }
 finished=""
 rc=0
-mole_wait_for_any_worker finished "$w1" "$w2" || rc=$?
+void_wait_for_any_worker finished "$w1" "$w2" || rc=$?
 [[ "$rc" == 130 && -z "$finished" ]] || exit 1
 printf 'interruption-propagated\n'
 EOF
@@ -116,7 +116,7 @@ EOF
     [[ "$output" == *"interruption-propagated"* ]] || return 1
 }
 
-@test "mole_wait_for_any_worker propagates trapped signal on single worker" {
+@test "void_wait_for_any_worker propagates trapped signal on single worker" {
     run /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/base.sh"
@@ -132,7 +132,7 @@ trap 'kill "$worker" 2>/dev/null || true; wait "$worker" 2>/dev/null || true' EX
 killer=$!
 finished=""
 rc=0
-mole_wait_for_any_worker finished "$worker" || rc=$?
+void_wait_for_any_worker finished "$worker" || rc=$?
 wait "$killer" 2>/dev/null || true
 [[ "$rc" == 143 && "$trap_seen" == 143 && -z "$finished" ]] || exit 1
 printf 'single-worker-signal-propagated\n'
@@ -145,7 +145,7 @@ EOF
     # Measured in a plain child shell, not in this Bats process: Bats installs a
     # DEBUG trap that inflates 1000 calls to 1-2.5s, which hid a real regression.
     # ~40ms here; the 300ms budget still catches one added fork per call.
-    local limit_ms="${MOLE_PERF_BYTES_TO_HUMAN_LIMIT_MS:-300}"
+    local limit_ms="${VOID_PERF_BYTES_TO_HUMAN_LIMIT_MS:-300}"
     local elapsed
 
     elapsed=$(
@@ -232,9 +232,9 @@ EOF
 
 @test "create_temp_file and cleanup_temp_files work efficiently" {
     local start end elapsed
-    local limit_ms="${MOLE_PERF_CREATE_TEMP_FILE_LIMIT_MS:-3000}"
+    local limit_ms="${VOID_PERF_CREATE_TEMP_FILE_LIMIT_MS:-3000}"
 
-    declare -a MOLE_TEMP_DIRS=()
+    declare -a VOID_TEMP_DIRS=()
 
     start=$(date +%s%N)
     for i in {1..50}; do
@@ -246,7 +246,7 @@ EOF
 
     [ "$elapsed" -lt "$limit_ms" ]
 
-    [ "${#MOLE_TEMP_FILES[@]}" -eq 50 ]
+    [ "${#VOID_TEMP_FILES[@]}" -eq 50 ]
 
     start=$(date +%s%N)
     cleanup_temp_files
@@ -255,7 +255,7 @@ EOF
     elapsed=$(( (end - start) / 1000000 ))
     [ "$elapsed" -lt "$limit_ms" ]
 
-    [ "${#MOLE_TEMP_FILES[@]}" -eq 0 ]
+    [ "${#VOID_TEMP_FILES[@]}" -eq 0 ]
 }
 
 @test "mktemp_file creates files with correct prefix" {
@@ -288,10 +288,10 @@ EOF
 
 @test "get_optimal_parallel_jobs caps io and scan concurrency at 8 on high-core machines" {
     local io_jobs scan_jobs compute_jobs default_jobs
-    io_jobs=$(MOLE_CPU_CORES_CACHE=16 MOLE_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs "io")
-    scan_jobs=$(MOLE_CPU_CORES_CACHE=16 MOLE_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs "scan")
-    compute_jobs=$(MOLE_CPU_CORES_CACHE=16 MOLE_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs "compute")
-    default_jobs=$(MOLE_CPU_CORES_CACHE=16 MOLE_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs)
+    io_jobs=$(VOID_CPU_CORES_CACHE=16 VOID_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs "io")
+    scan_jobs=$(VOID_CPU_CORES_CACHE=16 VOID_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs "scan")
+    compute_jobs=$(VOID_CPU_CORES_CACHE=16 VOID_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs "compute")
+    default_jobs=$(VOID_CPU_CORES_CACHE=16 VOID_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs)
 
     [ "$io_jobs" -eq 8 ]
     [ "$scan_jobs" -eq 8 ]
@@ -299,9 +299,9 @@ EOF
     [ "$default_jobs" -eq 8 ]
 
     local low_io low_compute low_default
-    low_io=$(MOLE_CPU_CORES_CACHE=2 MOLE_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs "io")
-    low_compute=$(MOLE_CPU_CORES_CACHE=2 MOLE_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs "compute")
-    low_default=$(MOLE_CPU_CORES_CACHE=2 MOLE_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs)
+    low_io=$(VOID_CPU_CORES_CACHE=2 VOID_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs "io")
+    low_compute=$(VOID_CPU_CORES_CACHE=2 VOID_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs "compute")
+    low_default=$(VOID_CPU_CORES_CACHE=2 VOID_MEM_BYTES_CACHE=34359738368 get_optimal_parallel_jobs)
 
     [ "$low_io" -eq 4 ]
     [ "$low_compute" -eq 2 ]
@@ -310,10 +310,10 @@ EOF
 
 @test "get_optimal_parallel_jobs tightens concurrency to 4 on 8 GiB or smaller machines" {
     local io_8g scan_8g compute_8g default_8g
-    io_8g=$(MOLE_CPU_CORES_CACHE=8 MOLE_MEM_BYTES_CACHE=8589934592 get_optimal_parallel_jobs "io")
-    scan_8g=$(MOLE_CPU_CORES_CACHE=8 MOLE_MEM_BYTES_CACHE=8589934592 get_optimal_parallel_jobs "scan")
-    compute_8g=$(MOLE_CPU_CORES_CACHE=8 MOLE_MEM_BYTES_CACHE=8589934592 get_optimal_parallel_jobs "compute")
-    default_8g=$(MOLE_CPU_CORES_CACHE=8 MOLE_MEM_BYTES_CACHE=8589934592 get_optimal_parallel_jobs)
+    io_8g=$(VOID_CPU_CORES_CACHE=8 VOID_MEM_BYTES_CACHE=8589934592 get_optimal_parallel_jobs "io")
+    scan_8g=$(VOID_CPU_CORES_CACHE=8 VOID_MEM_BYTES_CACHE=8589934592 get_optimal_parallel_jobs "scan")
+    compute_8g=$(VOID_CPU_CORES_CACHE=8 VOID_MEM_BYTES_CACHE=8589934592 get_optimal_parallel_jobs "compute")
+    default_8g=$(VOID_CPU_CORES_CACHE=8 VOID_MEM_BYTES_CACHE=8589934592 get_optimal_parallel_jobs)
 
     [ "$io_8g" -eq 4 ]
     [ "$scan_8g" -eq 4 ]
@@ -321,7 +321,7 @@ EOF
     [ "$default_8g" -eq 4 ]
 
     local io_16g
-    io_16g=$(MOLE_CPU_CORES_CACHE=8 MOLE_MEM_BYTES_CACHE=17179869184 get_optimal_parallel_jobs "io")
+    io_16g=$(VOID_CPU_CORES_CACHE=8 VOID_MEM_BYTES_CACHE=17179869184 get_optimal_parallel_jobs "io")
     [ "$io_16g" -eq 8 ]
 }
 
@@ -348,6 +348,6 @@ EOF
 
     elapsed=$(( (end - start) / 1000000 ))
 
-    local limit_ms="${MOLE_PERF_SECTION_LIMIT_MS:-2000}"
+    local limit_ms="${VOID_PERF_SECTION_LIMIT_MS:-2000}"
     [ "$elapsed" -lt "$limit_ms" ]
 }

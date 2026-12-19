@@ -686,9 +686,9 @@ func TestCorrectAPFSDiskUsageReportsFinderPurgeable(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("APFS Finder corrections are macOS-only")
 	}
-	// scripts/test.sh exports MOLE_TEST_NO_AUTH=1, which skips the Finder tier.
-	t.Setenv("MOLE_TEST_MODE", "")
-	t.Setenv("MOLE_TEST_NO_AUTH", "")
+	// scripts/test.sh exports VOID_TEST_NO_AUTH=1, which skips the Finder tier.
+	t.Setenv("VOID_TEST_MODE", "")
+	t.Setenv("VOID_TEST_NO_AUTH", "")
 
 	origRunCmd := runCmd
 	origCommandExists := commandExists
@@ -731,9 +731,9 @@ func TestCorrectAPFSDiskUsageClampsPurgeableToZero(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("APFS Finder corrections are macOS-only")
 	}
-	// scripts/test.sh exports MOLE_TEST_NO_AUTH=1, which skips the Finder tier.
-	t.Setenv("MOLE_TEST_MODE", "")
-	t.Setenv("MOLE_TEST_NO_AUTH", "")
+	// scripts/test.sh exports VOID_TEST_NO_AUTH=1, which skips the Finder tier.
+	t.Setenv("VOID_TEST_MODE", "")
+	t.Setenv("VOID_TEST_NO_AUTH", "")
 
 	origRunCmd := runCmd
 	origCommandExists := commandExists
@@ -765,10 +765,10 @@ func TestCorrectAPFSDiskUsageClampsPurgeableToZero(t *testing.T) {
 }
 
 func TestCorrectAPFSDiskUsageSkipsFinderUnderTestMode(t *testing.T) {
-	for _, env := range []string{"MOLE_TEST_MODE", "MOLE_TEST_NO_AUTH"} {
+	for _, env := range []string{"VOID_TEST_MODE", "VOID_TEST_NO_AUTH"} {
 		t.Run(env, func(t *testing.T) {
-			t.Setenv("MOLE_TEST_MODE", "")
-			t.Setenv("MOLE_TEST_NO_AUTH", "")
+			t.Setenv("VOID_TEST_MODE", "")
+			t.Setenv("VOID_TEST_NO_AUTH", "")
 			t.Setenv(env, "1")
 
 			origRunCmd := runCmd
@@ -883,7 +883,7 @@ func TestCollectDisksReadsMetadataFromVolumePlist(t *testing.T) {
 		runCmd, commandExists = origRunCmd, origCommandExists
 		diskMetadataCache, lastDiskCacheAt = origCache, origCacheAt
 	})
-	t.Setenv("MOLE_TEST_NO_AUTH", "1")
+	t.Setenv("VOID_TEST_NO_AUTH", "1")
 
 	const total = uint64(500) << 30
 	plists := map[string]string{

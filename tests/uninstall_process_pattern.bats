@@ -10,11 +10,11 @@ load helpers/common
 # that cannot be probed safely.
 
 setup_file() {
-	mole_test_setup_home uninstall-process-pattern
+	void_test_setup_home uninstall-process-pattern
 }
 
 teardown_file() {
-	mole_test_teardown_home
+	void_test_teardown_home
 }
 
 setup() {
@@ -46,7 +46,7 @@ PLIST
 	local app="$HOME/Applications/Probe.app"
 	make_app_fixture "$app" '.*' 'com.example.Probe'
 
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 
@@ -99,7 +99,7 @@ EOF
 	local app="$HOME/Applications/NormalApp.app"
 	make_app_fixture "$app" 'NormalApp' 'com.example.NormalApp'
 
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 
@@ -143,7 +143,7 @@ EOF
 }
 
 @test "uninstall preview probes the executable name as a literal" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
@@ -185,19 +185,19 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 
-[[ "$(_mole_process_pattern_literal '.*')" == '\.\*' ]] || exit 1
-[[ "$(_mole_process_pattern_literal 'NormalApp')" == 'NormalApp' ]] || exit 1
+[[ "$(_void_process_pattern_literal '.*')" == '\.\*' ]] || exit 1
+[[ "$(_void_process_pattern_literal 'NormalApp')" == 'NormalApp' ]] || exit 1
 
 empty_rc=0
-_mole_process_pattern_literal "" > /dev/null || empty_rc=$?
+_void_process_pattern_literal "" > /dev/null || empty_rc=$?
 [[ "$empty_rc" -ne 0 ]] || exit 1
 
 tab_rc=0
-_mole_process_pattern_literal $'bad\tname' > /dev/null || tab_rc=$?
+_void_process_pattern_literal $'bad\tname' > /dev/null || tab_rc=$?
 [[ "$tab_rc" -ne 0 ]] || exit 1
 
 newline_rc=0
-_mole_process_pattern_literal $'bad\nname' > /dev/null || newline_rc=$?
+_void_process_pattern_literal $'bad\nname' > /dev/null || newline_rc=$?
 [[ "$newline_rc" -ne 0 ]] || exit 1
 
 printf 'pattern-helper:guarded\n'

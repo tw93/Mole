@@ -3,7 +3,7 @@
 load helpers/common
 
 setup_file() {
-	mole_test_setup_project_root
+	void_test_setup_project_root
 }
 
 @test "optimize outcomes record one result per task" {
@@ -13,7 +13,7 @@ source "$PROJECT_ROOT/lib/optimize/outcomes.sh"
 
 optimize_outcomes_reset
 optimize_task_start
-optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
 optimize_task_finish network_optimization
 
 [[ "$(optimize_outcome_count applied)" == "1" ]] || exit 1
@@ -31,7 +31,7 @@ source "$PROJECT_ROOT/lib/optimize/outcomes.sh"
 
 optimize_outcomes_reset
 optimize_task_start
-optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_ATTENTION"
+optimize_task_result "$VOID_OPTIMIZE_OUTCOME_ATTENTION"
 optimize_task_finish login_items_audit
 
 [[ "$(optimize_outcome_count attention)" == "1" ]] || exit 1
@@ -64,12 +64,12 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/optimize/outcomes.sh"
 
 optimize_task_start
-optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_ATTENTION"
+optimize_task_result "$VOID_OPTIMIZE_OUTCOME_ATTENTION"
 optimize_task_finish login_items_audit
 optimize_outcomes_succeeded || exit 1
 
 optimize_task_start
-optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
 optimize_task_finish periodic_maintenance
 if optimize_outcomes_succeeded; then
     exit 1
@@ -90,8 +90,8 @@ if optimize_task_result invented; then
 fi
 
 optimize_task_start
-optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
-if optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"; then
+optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
+if optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"; then
     echo "second task outcome accepted"
     exit 1
 fi
@@ -107,7 +107,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/optimize/outcomes.sh"
 
-if optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"; then
+if optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"; then
     echo "inactive task outcome accepted"
     exit 1
 fi
@@ -128,10 +128,10 @@ if optimize_task_finish periodic_maintenance; then
     exit 1
 fi
 
-optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE"
 optimize_task_finish periodic_maintenance
 optimize_task_start
-optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
 if optimize_task_finish periodic_maintenance; then
     echo "duplicate task record accepted"
     exit 1
@@ -158,7 +158,7 @@ done
 
 expected=$(printf 'disk_verify\nperiodic_maintenance\n')
 [[ "$(optimize_failed_actions)" == "$expected" ]] || exit 1
-if grep -q 'MOLE_OPTIMIZE_RESULT_' "$PROJECT_ROOT/bin/optimize.sh"; then
+if grep -q 'VOID_OPTIMIZE_RESULT_' "$PROJECT_ROOT/bin/optimize.sh"; then
     echo "optimize command reads private outcome storage"
     exit 1
 fi

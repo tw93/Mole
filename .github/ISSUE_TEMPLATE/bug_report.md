@@ -1,6 +1,6 @@
 ---
-name: CLI Bug Report
-about: Report a bug in the Mole command-line tool
+name: Bug report
+about: Report a bug in the Void app or the void command
 title: '[BUG] '
 labels: bug
 assignees: ''
@@ -8,52 +8,44 @@ assignees: ''
 
 ## Before submitting
 
-Run `mo update` to install the latest stable version, then check `mo --version`. Reproduce the problem with that version. If updating itself fails, report that failure and your installed version.
+Update to the latest release, then check the version with `void --version`.
 
-- [ ] I updated and reproduced the problem, or this report explains why I cannot update.
+- [ ] I reproduced the problem on the latest release.
 
-## Describe the bug
+## What happened?
 
-Describe what happened. English is preferred so more contributors can help triage.
-
-If you believe the issue may allow unsafe deletion, path validation bypass, privilege boundary bypass, or release/install integrity issues, do not file a public bug report. Report it privately using the contact details in [SECURITY.md](https://github.com/tw93/Mole/blob/main/SECURITY.md).
+Describe the bug. If it could cause unsafe deletion or a privilege problem, please do not post it publicly.
 
 ## Steps to reproduce
 
-1. Run command: `mo ...`
+1. Run: `void ...`
 2. ...
-3. See error
+3. See the result
 
 ## Expected behavior
 
-What did you expect to happen instead?
+What should have happened instead?
 
-## Debug logs
+## Environment
+
+- Void version (`void --version`):
+- macOS version:
+- Mac: Apple Silicon / Intel
+- Are you using the app, the CLI, or both?
+
+## Debug output
 
 Run the command with `--debug` and paste the output:
 
 ```bash
-mo <command> --debug
-# Example: mo clean --debug
+void <command> --dry-run --debug
 ```
 
 <details>
-<summary>Debug output</summary>
+<summary>Output</summary>
 
 ```text
-Paste debug output here
+Paste output here
 ```
 
 </details>
-
-## Environment
-
-Paste the output of `mo --version` from the version used to reproduce the problem:
-
-```text
-Paste mo --version output here
-```
-
-## Additional context
-
-Screenshots, error messages, or related details (optional).

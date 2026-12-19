@@ -6,7 +6,7 @@ load helpers/common
 # stdout that is not a terminal.
 
 setup_file() {
-	mole_test_setup_project_root
+	void_test_setup_project_root
 }
 
 setup() {
@@ -29,28 +29,28 @@ EOF
 }
 
 @test "NO_COLOR wins over the test-mode force" {
-	run env NO_COLOR=1 MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 PROJECT_ROOT="$PROJECT_ROOT" \
+	run env NO_COLOR=1 VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 PROJECT_ROOT="$PROJECT_ROOT" \
 		/bin/bash --noprofile --norc "$PROBE"
 	[ "$status" -eq 0 ]
 	[ "$output" = "[<x>]" ]
 }
 
 @test "empty NO_COLOR keeps ANSI escapes per spec" {
-	run env NO_COLOR="" MOLE_TEST_MODE=1 PROJECT_ROOT="$PROJECT_ROOT" \
+	run env NO_COLOR="" VOID_TEST_MODE=1 PROJECT_ROOT="$PROJECT_ROOT" \
 		/bin/bash --noprofile --norc "$PROBE"
 	[ "$status" -eq 0 ]
 	[ "$output" = "[<"$'\033'"[0;32mx"$'\033'"[0m>]" ]
 }
 
 @test "test mode keeps ANSI escapes without a terminal" {
-	run env -u NO_COLOR MOLE_TEST_MODE=1 PROJECT_ROOT="$PROJECT_ROOT" \
+	run env -u NO_COLOR VOID_TEST_MODE=1 PROJECT_ROOT="$PROJECT_ROOT" \
 		/bin/bash --noprofile --norc "$PROBE"
 	[ "$status" -eq 0 ]
 	[ "$output" = "[<"$'\033'"[0;32mx"$'\033'"[0m>]" ]
 }
 
 @test "stdout that is not a terminal drops ANSI escapes" {
-	run env -u NO_COLOR -u MOLE_TEST_MODE -u MOLE_TEST_NO_AUTH \
+	run env -u NO_COLOR -u VOID_TEST_MODE -u VOID_TEST_NO_AUTH \
 		TERM=xterm-256color PROJECT_ROOT="$PROJECT_ROOT" \
 		/bin/bash --noprofile --norc "$PROBE"
 	[ "$status" -eq 0 ]

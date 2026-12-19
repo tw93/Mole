@@ -3,7 +3,7 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home installers-home
+    void_test_setup_home installers-home
 
     if command -v fd > /dev/null 2>&1; then
         export FD_AVAILABLE=1
@@ -13,7 +13,7 @@ setup_file() {
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -23,7 +23,7 @@ setup() {
         return 1
     fi
     export TERM="xterm-256color"
-    export MO_DEBUG=0
+    export VO_DEBUG=0
 
     # Create standard scan directories
     mkdir -p "$HOME/Downloads"
@@ -45,14 +45,14 @@ require_fd() {
 @test "installer discovery discards fd and find output when the producer fails" {
     touch "$HOME/Downloads/incomplete.dmg"
     # shellcheck disable=SC2016 # Expanded by the fake command at execution time.
-    mole_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/incomplete.dmg"; exit 74'
+    void_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/incomplete.dmg"; exit 74'
     # shellcheck disable=SC2016 # Expanded by the fake command at execution time.
-    mole_test_fake_command find 'printf "%s\0" "$HOME/Downloads/incomplete.dmg"; exit 74'
+    void_test_fake_command find 'printf "%s\0" "$HOME/Downloads/incomplete.dmg"; exit 74'
 
     local backend
     for backend in fd find; do
         run /bin/bash --noprofile --norc -c '
-            export MOLE_TEST_MODE=1
+            export VOID_TEST_MODE=1
             source "$1"
             backend="$3"
             command() {
@@ -72,9 +72,9 @@ require_fd() {
 @test "failed installer discovery never reaches selection or reports an empty scan" {
     touch "$HOME/Downloads/incomplete.dmg"
     # shellcheck disable=SC2016 # Expanded by the fake command at execution time.
-    mole_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/incomplete.dmg"; exit 74'
+    void_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/incomplete.dmg"; exit 74'
     run /bin/bash --noprofile --norc -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_all_installers() { scan_installers_in_path "$HOME/Downloads"; }
         show_installer_menu() { echo SELECTED; return 0; }
@@ -98,7 +98,7 @@ require_fd() {
     touch "$HOME/Downloads/Chrome.dmg"
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2"
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -118,7 +118,7 @@ require_fd() {
     touch "$HOME/Downloads/App.mpkg"
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2"
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -142,7 +142,7 @@ require_fd() {
     touch "$HOME/Downloads/level1/level2/level3/too-deep.dmg"
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2"
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -155,7 +155,7 @@ require_fd() {
     [[ "$output" != *"/level1/level2/level3/too-deep.dmg"* ]]
 }
 
-@test "scan_installers_in_path (fd): honors MOLE_INSTALLER_SCAN_MAX_DEPTH" {
+@test "scan_installers_in_path (fd): honors VOID_INSTALLER_SCAN_MAX_DEPTH" {
     if ! require_fd; then
         return 0
     fi
@@ -164,8 +164,8 @@ require_fd() {
     touch "$HOME/Downloads/top.dmg"
     touch "$HOME/Downloads/level1/nested.dmg"
 
-    run env MOLE_INSTALLER_SCAN_MAX_DEPTH=1 /bin/bash -euo pipefail -c "
-        export MOLE_TEST_MODE=1
+    run env VOID_INSTALLER_SCAN_MAX_DEPTH=1 /bin/bash -euo pipefail -c "
+        export VOID_TEST_MODE=1
         source \"\$1\"
         scan_installers_in_path \"\$2\"
     " bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -181,7 +181,7 @@ require_fd() {
     fi
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2"
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/NonExistent"
@@ -201,7 +201,7 @@ require_fd() {
     touch "$HOME/Downloads/Installer.dmg"
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2"
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -221,7 +221,7 @@ require_fd() {
     touch "$HOME/Downloads/My App Installer.dmg"
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2"
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -238,7 +238,7 @@ require_fd() {
     touch "$HOME/Downloads/App-v1.2.3_beta.pkg"
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2"
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -257,7 +257,7 @@ require_fd() {
     touch "$HOME/Downloads/image.png"
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2"
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -276,7 +276,7 @@ require_fd() {
     ln -s /nonexistent "$HOME/Downloads/dangling.lnk"
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2"
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -294,7 +294,7 @@ require_fd() {
     for scan_path in "$PATH" "/usr/bin:/bin"; do
         # shellcheck disable=SC2016 # The child shell evaluates this script.
         run env PATH="$scan_path" /bin/bash --noprofile --norc -c '
-            export MOLE_TEST_MODE=1
+            export VOID_TEST_MODE=1
             source "$1"
             scan_all_installers() {
                 scan_installers_in_path "$HOME/Downloads" || return $?
@@ -314,9 +314,9 @@ require_fd() {
 @test "installer collection discards output from failed sorting" {
     touch "$HOME/Downloads/valid.dmg"
     # shellcheck disable=SC2016 # Expanded by the fake command at execution time.
-    mole_test_fake_command sort 'printf "%s\0" "$HOME/Downloads/valid.dmg"; exit 74'
+    void_test_fake_command sort 'printf "%s\0" "$HOME/Downloads/valid.dmg"; exit 74'
     run /bin/bash --noprofile --norc -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_all_installers() { scan_installers_in_path "$HOME/Downloads"; }
         rc=0
@@ -330,14 +330,14 @@ require_fd() {
 @test "installer discovery times out a stalled producer without publishing its prefix" {
     touch "$HOME/Downloads/incomplete.dmg"
     # shellcheck disable=SC2016 # Expanded by the fake command at execution time.
-    mole_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/incomplete.dmg"; exec sleep 30'
+    void_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/incomplete.dmg"; exec sleep 30'
     # shellcheck disable=SC2016 # The child shell evaluates this script.
-    run env MOLE_TIMEOUT_DISK_VERIFY_SEC=2 /bin/bash --noprofile --norc -c '
-        export MOLE_TEST_MODE=1
+    run env VOID_TIMEOUT_DISK_VERIFY_SEC=2 /bin/bash --noprofile --norc -c '
+        export VOID_TEST_MODE=1
         source "$1"
         rc=0
         scan_installers_in_path "$HOME/Downloads" > "$2" || rc=$?
-        mole_rc_timeout "$rc" || exit 1
+        void_rc_timeout "$rc" || exit 1
         [[ ! -s "$2" ]] || exit 1
         [[ -f "$HOME/Downloads/incomplete.dmg" ]] || exit 1
         [[ $SECONDS -lt 6 ]] || exit 1
@@ -348,16 +348,16 @@ require_fd() {
 @test "expired installer scan budget does not start another directory producer" {
     export INSTALLER_TRACE="$BATS_TEST_TMPDIR/producer-started"
     # shellcheck disable=SC2016 # Expanded by the fake command at execution time.
-    mole_test_fake_command fd 'touch "$INSTALLER_TRACE"; exit 0'
+    void_test_fake_command fd 'touch "$INSTALLER_TRACE"; exit 0'
     run /bin/bash --noprofile --norc -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$HOME/Downloads"
         [[ -f "$INSTALLER_TRACE" ]] || exit 1
         /bin/rm -f "$INSTALLER_TRACE"
         rc=0
         scan_installers_in_path "$HOME/Downloads" "$SECONDS" || rc=$?
-        mole_rc_timeout "$rc" || exit 1
+        void_rc_timeout "$rc" || exit 1
         [[ ! -e "$INSTALLER_TRACE" ]] || exit 1
     ' bash "$PROJECT_ROOT/bin/installer.sh"
     [ "$status" -eq 0 ]
@@ -366,9 +366,9 @@ require_fd() {
 @test "installer collection never publishes metadata from a vanished candidate" {
     touch "$HOME/Downloads/first.dmg"
     # shellcheck disable=SC2016 # Expanded by the fake command at execution time.
-    mole_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/first.dmg" "$HOME/Downloads/vanished.dmg"'
+    void_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/first.dmg" "$HOME/Downloads/vanished.dmg"'
     run /bin/bash --noprofile --norc -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_all_installers() { scan_installers_in_path "$HOME/Downloads" "$1"; }
         rc=0
@@ -389,7 +389,7 @@ require_fd() {
         for cancel_status in 130 124; do
             [[ "$boundary" != size || $cancel_status -eq 130 ]] || continue
             run /bin/bash --noprofile --norc -c '
-                export MOLE_TEST_MODE=1
+                export VOID_TEST_MODE=1
                 source "$1"
                 INSTALLER_PATHS=("$HOME/Downloads/first.dmg" "$HOME/Downloads/second.dmg")
                 INSTALLER_SIZES=(0 0)
@@ -402,7 +402,7 @@ require_fd() {
                         printf "%s\n" "$1" >> "$interruption_trace"
                         /usr/bin/stat -f "$2" "$1"
                     } ;;
-                    delete) mole_delete() {
+                    delete) void_delete() {
                         [[ "$1" == "$HOME/Downloads/first.dmg" ]] && return "$cancel_status"
                         printf "%s\n" "$1" >> "$interruption_trace"
                         return 0
@@ -424,11 +424,11 @@ require_fd() {
     touch "$fixture"
     # shellcheck disable=SC2016 # The child shell evaluates this script.
     run /bin/bash --noprofile --norc -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         INSTALLER_PATHS=("$2")
         INSTALLER_SIZES=(0)
-        MOLE_SELECTION_RESULT=0
+        VOID_SELECTION_RESULT=0
         rc=0
         delete_selected_installers <<< q > "$3" || rc=$?
         [[ $rc -eq 1 && -f "$2" ]] || exit 1
@@ -442,9 +442,9 @@ require_fd() {
 }
 
 @test "installer command preserves producer cancellation and never opens selection" {
-    mole_test_fake_command fd 'kill -TERM "$$"'
+    void_test_fake_command fd 'kill -TERM "$$"'
     run /bin/bash --noprofile --norc -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_all_installers() { scan_installers_in_path "$HOME/Downloads" "$1"; }
         show_installer_menu() { echo SELECTED; return 0; }
@@ -470,7 +470,7 @@ require_fd() {
         [[ "$backend" == find ]] && scan_path="/usr/bin:/bin"
         # shellcheck disable=SC2016 # The child shell evaluates this script.
         run env PATH="$scan_path" /bin/bash --noprofile --norc -c '
-            export MOLE_TEST_MODE=1
+            export VOID_TEST_MODE=1
             source "$1"
             rc=0
             scan_installers_in_path "$HOME/Downloads" > "$2" || rc=$?
@@ -490,10 +490,10 @@ require_fd() {
 @test "a traversal diagnostic other than a permission refusal still rejects the scan" {
     touch "$HOME/Downloads/visible.dmg"
     # shellcheck disable=SC2016 # Expanded by the fake command at execution time.
-    mole_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/visible.dmg"; echo "[fd error]: $HOME/Downloads/disk: Input/output error (os error 5)" >&2; exit 0'
+    void_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/visible.dmg"; echo "[fd error]: $HOME/Downloads/disk: Input/output error (os error 5)" >&2; exit 0'
     # shellcheck disable=SC2016 # The child shell evaluates this script.
     run /bin/bash --noprofile --norc -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         rc=0
         scan_installers_in_path "$HOME/Downloads" > "$2" || rc=$?
@@ -506,12 +506,12 @@ require_fd() {
 @test "debug traces do not turn healthy installer discovery into a failed scan" {
     touch "$HOME/Downloads/healthy.dmg"
     local backend
-    local debug_log="$HOME/Library/Logs/mole/mole_debug_session.log"
+    local debug_log="$HOME/Library/Logs/void/void_debug_session.log"
     for backend in fd find; do
         rm -f "$debug_log" # SAFE: test-owned debug log under the temporary HOME
         # shellcheck disable=SC2016 # The child shell evaluates this script.
-        run env MO_DEBUG=1 /bin/bash --noprofile --norc -c '
-            export MOLE_TEST_MODE=1
+        run env VO_DEBUG=1 /bin/bash --noprofile --norc -c '
+            export VOID_TEST_MODE=1
             source "$1"
             backend="$2"
             command() {
@@ -541,7 +541,7 @@ require_fd() {
     for backend in fd find; do
         # shellcheck disable=SC2016 # The child shell evaluates this script.
         run /bin/bash --noprofile --norc -c '
-            export MOLE_TEST_MODE=1
+            export VOID_TEST_MODE=1
             source "$1"
             backend="$2"
             command() {
@@ -565,15 +565,15 @@ require_fd() {
     local cancel_status
     for cancel_status in 124 130; do
         run /bin/bash --noprofile --norc -c '
-            export MOLE_TEST_MODE=1
+            export VOID_TEST_MODE=1
             source "$1"
             root="$2"
             cancel_status="$3"
             trace="$root/$cancel_status.trace"
             INSTALLER_PATHS=("$root/first.dmg" "$root/second.dmg")
             INSTALLER_SIZES=(0 0)
-            MOLE_SELECTION_RESULT=0,1
-            mole_deletion_identity() {
+            VOID_SELECTION_RESULT=0,1
+            void_deletion_identity() {
                 [[ "$1" != "$root/first.dmg" ]] || return "$cancel_status"
                 printf "%s\n" "$1" >> "$trace"
                 "$STAT_BSD" -f%d:%i:%m "$1"

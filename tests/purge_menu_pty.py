@@ -15,15 +15,15 @@ import unicodedata
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-fixture = tempfile.TemporaryDirectory(prefix="mole-purge-menu-")
+fixture = tempfile.TemporaryDirectory(prefix="void-purge-menu-")
 home = Path(fixture.name)
 env = dict(
     os.environ,
     HOME=str(home),
     TEST_ROOT=str(root),
     TERM='xterm-256color',
-    MOLE_TEST_NO_AUTH='1',
-    MOLE_DRY_RUN='1',
+    VOID_TEST_NO_AUTH='1',
+    VOID_DRY_RUN='1',
     XDG_CACHE_HOME=str(home / '.cache'),
 )
 setup = r'''
@@ -159,11 +159,11 @@ print('PASS: focus survives resize; rows fit; paging/project jumps work; quit an
 
 def check_activity_poll_interrupt(root: Path) -> None:
     import sys
-    with tempfile.TemporaryDirectory(prefix='mole-purge-activity-pty-') as directory:
+    with tempfile.TemporaryDirectory(prefix='void-purge-activity-pty-') as directory:
         case_home = Path(directory)
         case_env = dict(os.environ, HOME=directory, TEST_ROOT=str(root),
-                        TERM='xterm-256color', MOLE_TEST_NO_AUTH='1',
-                        MOLE_DRY_RUN='1', XDG_CACHE_HOME=str(case_home / '.cache'))
+                        TERM='xterm-256color', VOID_TEST_NO_AUTH='1',
+                        VOID_DRY_RUN='1', XDG_CACHE_HOME=str(case_home / '.cache'))
         case_script = r'''
 set -euo pipefail
 source "$TEST_ROOT/lib/clean/project.sh"

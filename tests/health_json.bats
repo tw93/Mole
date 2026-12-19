@@ -7,7 +7,7 @@ load helpers/common
 # status JSON reads 4x low on Apple Silicon.
 
 setup_file() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
 }
 
 @test "get_memory_info reads total memory without /usr/sbin in PATH (#1804)" {

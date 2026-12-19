@@ -8,14 +8,14 @@ load helpers/common
 # weaken the corpus.
 
 setup_file() {
-    mole_test_setup_home path-fuzz
+    void_test_setup_home path-fuzz
 
     CORPUS="$BATS_TEST_DIRNAME/fuzz_corpus/dangerous_paths.txt"
     export CORPUS
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {

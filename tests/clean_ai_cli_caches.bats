@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home ai-cli-caches
+    void_test_setup_home ai-cli-caches
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -110,7 +110,7 @@ EOF
 }
 
 @test "clean_codex_desktop_caches removes only measured fixed cache leaves through the real sink" {
-    run env HOME="$HOME/codex-cache-positive" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/codex-cache-positive" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 cache_root="$HOME/Library/Caches/Codex"
 support_root="$HOME/Library/Application Support/Codex"
@@ -136,7 +136,7 @@ touch \
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_codex_desktop_caches
 
 for removed in \
@@ -159,7 +159,7 @@ EOF
 }
 
 @test "clean_codex_desktop_caches previews one row across every profile and partition" {
-    run env HOME="$HOME/codex-cache-rows" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/codex-cache-rows" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 cache_root="$HOME/Library/Caches/Codex"
 for profile in \
@@ -176,7 +176,7 @@ done
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=true
-MOLE_DRY_RUN=1
+VOID_DRY_RUN=1
 rows=$(clean_codex_desktop_caches 2>&1)
 printf 'ROWS=%s;\n' "$(printf '%s\n' "$rows" | grep -c 'Codex Desktop' || true)"
 printf 'ITEMS=%s;\n' "$(printf '%s\n' "$rows" | grep -c '10 items' || true)"
@@ -191,7 +191,7 @@ EOF
 }
 
 @test "clean_codex_desktop_caches cleans dynamic MCP sandbox partitions and preserves durable state" {
-    run env HOME="$HOME/codex-cache-mcp" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/codex-cache-mcp" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 cache_root="$HOME/Library/Caches/Codex"
 mcp_shared="$cache_root/Default/Partitions/codex-mcp-app-sandbox%3Ashared"
@@ -220,7 +220,7 @@ touch \
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_codex_desktop_caches
 
 for removed in \
@@ -312,7 +312,7 @@ EOF
 }
 
 @test "clean_t3code_desktop_caches removes only preview partition caches through the real sink" {
-    run env HOME="$HOME/t3-cache-positive" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/t3-cache-positive" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 support="$HOME/Library/Application Support"
 current="$support/t3code-v2"
@@ -354,7 +354,7 @@ touch \
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_t3code_desktop_caches
 
 for removed in \
@@ -388,7 +388,7 @@ EOF
 }
 
 @test "clean_t3code_desktop_caches dry run removes nothing" {
-    run env HOME="$HOME/t3-cache-dry-run" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/t3-cache-dry-run" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 cache_file="$HOME/Library/Application Support/t3code-v2/Partitions/t3code-preview-a/Cache/Cache_Data/owned.bin"
 mkdir -p "$(dirname "$cache_file")"
@@ -396,7 +396,7 @@ echo data > "$cache_file"
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=true
-MOLE_DRY_RUN=1
+VOID_DRY_RUN=1
 clean_t3code_desktop_caches
 [[ -f "$cache_file" ]] || exit 1
 EOF
@@ -408,7 +408,7 @@ EOF
 @test "clean_t3code_desktop_caches refuses a link at any component of the cache path" {
     local link_at
     for link_at in profile Partitions partition Cache; do
-        run env HOME="$HOME/t3-cache-link-$link_at" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        run env HOME="$HOME/t3-cache-link-$link_at" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
             LINK_AT="$link_at" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 profile="$HOME/Library/Application Support/t3code-v2"
@@ -439,7 +439,7 @@ touch "$user_file"
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_t3code_desktop_caches
 [[ -f "$user_file" ]] || { echo "LOST:$LINK_AT"; exit 1; }
 EOF
@@ -453,7 +453,7 @@ EOF
 @test "clean_t3code_desktop_caches keeps caches while any T3 Code channel runs" {
     local channel
     for channel in "T3 Code" "T3 Code (Alpha)" "T3 Code (Beta)"; do
-        run env HOME="$HOME/t3-cache-running" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        run env HOME="$HOME/t3-cache-running" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
             T3_PROCESS="/Applications/$channel.app/Contents/MacOS/$channel" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 cache_file="$HOME/Library/Application Support/t3code-v2/Partitions/t3code-preview-a/Cache/Cache_Data/owned.bin"
@@ -462,7 +462,7 @@ echo data > "$cache_file"
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { [[ "$1" == "-f" ]] && printf '%s\n' "$T3_PROCESS" | grep -Eq "$2"; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_t3code_desktop_caches
 [[ -f "$cache_file" ]] || exit 1
 EOF
@@ -473,7 +473,7 @@ EOF
 }
 
 @test "clean_t3code_desktop_caches stops when T3 Code starts after the initial probe" {
-    run env HOME="$HOME/t3-cache-start-race" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/t3-cache-start-race" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 cache_file="$HOME/Library/Application Support/t3code-v2/Partitions/t3code-preview-a/Cache/Cache_Data/owned.bin"
 mkdir -p "$(dirname "$cache_file")"
@@ -486,7 +486,7 @@ pgrep() {
     [[ $probe_count -ge 2 ]]
 }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 
 clean_t3code_desktop_caches || true
 [[ $probe_count -ge 2 ]] || exit 1
@@ -499,7 +499,7 @@ EOF
 }
 
 @test "clean_t3code_desktop_caches skips when its process probe fails" {
-    run env HOME="$HOME/t3-cache-probe-error" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/t3-cache-probe-error" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 cache_file="$HOME/Library/Application Support/t3code-v2/Partitions/t3code-preview-a/Cache/Cache_Data/owned.bin"
 mkdir -p "$(dirname "$cache_file")"
@@ -515,7 +515,7 @@ EOF
 }
 
 @test "clean_codex_desktop_caches stops when Codex starts after the initial probe" {
-    run env HOME="$HOME/codex-cache-start-race" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/codex-cache-start-race" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 target="$HOME/Library/Caches/Codex/Default/Cache/owned.bin"
 mkdir -p "$(dirname "$target")"
@@ -542,7 +542,7 @@ EOF
 }
 
 @test "clean_codex_desktop_caches skips while ChatGPT owns the Codex app cache" {
-    run env HOME="$HOME/codex-cache-running" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/codex-cache-running" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 target="$HOME/Library/Caches/Codex/Default/Cache/owned.bin"
 mkdir -p "$(dirname "$target")"
@@ -558,7 +558,7 @@ EOF
 }
 
 @test "clean_codex_desktop_caches skips when its process probe fails" {
-    run env HOME="$HOME/codex-cache-probe-error" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/codex-cache-probe-error" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 target="$HOME/Library/Caches/Codex/Default/Cache/owned.bin"
 mkdir -p "$(dirname "$target")"
@@ -574,7 +574,7 @@ EOF
 }
 
 @test "clean_codex_desktop_caches skips when pgrep is unavailable" {
-    run env HOME="$HOME/codex-cache-probe-missing" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/codex-cache-probe-missing" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 target="$HOME/Library/Caches/Codex/Default/Cache/owned.bin"
 mkdir -p "$(dirname "$target")"
@@ -590,7 +590,7 @@ EOF
 }
 
 @test "clean_codex_desktop_caches rejects symlinked Library and Caches ancestors" {
-    run env HOME="$HOME/codex-cache-ancestor-links" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/codex-cache-ancestor-links" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 for component in Library Caches; do
     case_home="$HOME/$component-case"
@@ -620,7 +620,7 @@ EOF
 }
 
 @test "clean_codex_desktop_caches rejects a symlinked Codex root" {
-    run env HOME="$HOME/codex-cache-root-link" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/codex-cache-root-link" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 outside="$HOME/outside-codex"
 target="$outside/Default/Cache/external.bin"
@@ -637,7 +637,7 @@ EOF
 }
 
 @test "clean_codex_desktop_caches rejects a symlinked fixed profile" {
-    run env HOME="$HOME/codex-cache-profile-link" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/codex-cache-profile-link" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 cache_root="$HOME/Library/Caches/Codex"
 outside="$HOME/outside-profile"
@@ -655,7 +655,7 @@ EOF
 }
 
 @test "clean_codex_desktop_caches rejects a symlinked cache leaf" {
-    run env HOME="$HOME/codex-cache-leaf-link" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/codex-cache-leaf-link" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 profile="$HOME/Library/Caches/Codex/Default"
 outside="$HOME/outside-leaf"
@@ -1041,10 +1041,10 @@ source "$PROJECT_ROOT/lib/clean/dev.sh"
 root="$HOME/versions"
 newline_version=$'2.0\njunk'
 _plan_versioned_agent_cleanup_targets "$root" 1 "$root/3.0"
-[[ ${#_MOLE_VERSIONED_AGENT_RETENTION_TARGETS[@]} -eq 2 ]] || exit 1
+[[ ${#_VOID_VERSIONED_AGENT_RETENTION_TARGETS[@]} -eq 2 ]] || exit 1
 found_old=false
 found_newline=false
-for target in "${_MOLE_VERSIONED_AGENT_RETENTION_TARGETS[@]}"; do
+for target in "${_VOID_VERSIONED_AGENT_RETENTION_TARGETS[@]}"; do
     [[ "$target" != "$root/2.0" ]] || { echo "WRONG_PLANNED_KEEP:$target"; exit 1; }
     [[ "$target" == "$root/1.0" ]] && found_old=true
     [[ "$target" == "$root/$newline_version" ]] && found_newline=true
@@ -1146,10 +1146,10 @@ _materialize_versioned_agent_entries() {
     command find "$versions_root" -mindepth 1 -maxdepth 1 \
         \( -type f -o -type d \) -print0 > "$output_file"
 }
-_MOLE_VERSIONED_AGENT_GUARD_ROOT="$root"
-_MOLE_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK="$HOME/bin/agent"
-_MOLE_VERSIONED_AGENT_GUARD_ACTIVE_REQUIRED=false
-_MOLE_VERSIONED_AGENT_GUARD_KEEP=1
+_VOID_VERSIONED_AGENT_GUARD_ROOT="$root"
+_VOID_VERSIONED_AGENT_GUARD_ACTIVE_SYMLINK="$HOME/bin/agent"
+_VOID_VERSIONED_AGENT_GUARD_ACTIVE_REQUIRED=false
+_VOID_VERSIONED_AGENT_GUARD_KEEP=1
 set +e
 _versioned_agent_delete_guard_allows "$root/1.0"
 rc=$?
@@ -1175,7 +1175,7 @@ EOF
 
     local started=$SECONDS
     run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" \
-        PATH="$fake_bin:/usr/bin:/bin" MOLE_TIMEOUT_DISK_VERIFY_SEC=1 \
+        PATH="$fake_bin:/usr/bin:/bin" VOID_TIMEOUT_DISK_VERIFY_SEC=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1207,12 +1207,12 @@ EOF
 
     local started=$SECONDS
     run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" \
-        PATH="$fake_bin:/usr/bin:/bin" MOLE_TIMEOUT_DISK_VERIFY_SEC=1 \
+        PATH="$fake_bin:/usr/bin:/bin" VOID_TIMEOUT_DISK_VERIFY_SEC=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-STAT_BSD="$HOME/fake-bin/stat"  # Mole calls stat through STAT_BSD
+STAT_BSD="$HOME/fake-bin/stat"  # Void calls stat through STAT_BSD
 set +e
 _plan_versioned_agent_cleanup_targets "$HOME/versions" 1
 rc=$?
@@ -1238,7 +1238,7 @@ EOF
     touch -t 202604200000 "$versions_root/3.0"
     ln -s "$versions_root/3.0/claude" "$bin_dir/claude"
 
-    run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 get_cleanup_path_size_kb() {
@@ -1267,7 +1267,7 @@ EOF
     touch -t 202604200000 "$versions_root/3.0"
     ln -s "$versions_root/3.0/claude" "$bin_dir/claude"
 
-    run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 get_cleanup_path_size_kb() {
@@ -1302,7 +1302,7 @@ EOF
     touch -t 202604150000 "$claude_support/claude-code/2.1.142" "$claude_support/claude-code-vm/2.1.142"
     touch -t 202604250000 "$claude_support/claude-code/2.1.150" "$claude_support/claude-code-vm/2.1.150"
 
-    run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() {
@@ -1336,7 +1336,7 @@ EOF
     touch -t 202604150000 "$claude_support/claude-code/2.1.142" "$claude_support/claude-code-vm/2.1.142"
     touch -t 202604250000 "$claude_support/claude-code/2.1.150" "$claude_support/claude-code-vm/2.1.150"
 
-    run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
@@ -1368,7 +1368,7 @@ EOF
     touch -t 202604150000 "$claude_support/claude-code/2.1.142" "$claude_support/claude-code-vm/2.1.142"
     touch -t 202604250000 "$claude_support/claude-code/2.1.150" "$claude_support/claude-code-vm/2.1.150"
 
-    run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
@@ -1404,7 +1404,7 @@ EOF
     touch -t 202604150000 "$claude_support/claude-code/2.1.142" "$claude_support/claude-code-vm/2.1.142"
     touch -t 202604250000 "$claude_support/claude-code/2.1.150" "$claude_support/claude-code-vm/2.1.150"
 
-    run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
@@ -1550,7 +1550,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 pgrep() { return 1; }
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
@@ -1563,9 +1563,9 @@ safe_clean_guarded() {
     shift
     local label="${*: -1}" path
     for path in "${@:1:$#-1}"; do
-        _MOLE_SAFE_CLEAN_SKIP_PATH=""
+        _VOID_SAFE_CLEAN_SKIP_PATH=""
         if ! "$guard" "$path"; then
-            [[ "$_MOLE_SAFE_CLEAN_SKIP_PATH" == "$path" ]] && continue
+            [[ "$_VOID_SAFE_CLEAN_SKIP_PATH" == "$path" ]] && continue
             return 75
         fi
         echo "SAFE_CLEAN:$label|$path"
@@ -1602,10 +1602,10 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 staging="$HOME/.codex/.tmp/marketplaces/.staging"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 pgrep() { return 1; }
 lsof() { echo "${*: -1}" >> "$HOME/lsof-targets"; return 1; }
-_mole_run_complete_lsof() { shift; lsof "$@"; }
+_void_run_complete_lsof() { shift; lsof "$@"; }
 run_with_timeout() { shift; "$@"; }
 is_path_whitelisted() { return 1; }
 note_activity() { :; }
@@ -1618,9 +1618,9 @@ safe_clean_guarded() {
     for path in "${@:1:$#-1}"; do
         # Entry 7 is touched by a new Codex run between sizing and removal.
         [[ "$path" == "$staging/marketplace-upgrade-7" ]] && touch "$path"
-        _MOLE_SAFE_CLEAN_SKIP_PATH=""
+        _VOID_SAFE_CLEAN_SKIP_PATH=""
         if ! "$guard" "$path"; then
-            [[ "$_MOLE_SAFE_CLEAN_SKIP_PATH" == "$path" ]] && continue
+            [[ "$_VOID_SAFE_CLEAN_SKIP_PATH" == "$path" ]] && continue
             return 75
         fi
         cleaned=$((cleaned + 1))
@@ -1658,7 +1658,7 @@ pgrep() {
 }
 lsof() { return 1; }
 safe_clean() { echo "UNEXPECTED:$1"; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 note_activity() { :; }
 clean_codex_marketplace_staging
 INNER
@@ -1694,7 +1694,7 @@ codex_daemon_run() {
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 run_with_timeout() { shift; "$@"; }
 lsof() {
     if [[ -n "$BUSY_RELEASE" && "$*" == *"/releases/$BUSY_RELEASE"* ]]; then
@@ -1719,7 +1719,7 @@ safe_clean_guarded() {
         if [[ $rc -eq 0 ]]; then
             echo "REMOVE:$label|${path##*/}"
             [[ "$DRY_RUN" == "true" ]] || rm -rf "$path" # SAFE: test fixture under the temp HOME.
-        elif [[ "$_MOLE_SAFE_CLEAN_SKIP_PATH" == "$path" ]]; then
+        elif [[ "$_VOID_SAFE_CLEAN_SKIP_PATH" == "$path" ]]; then
             echo "SKIP:${path##*/}"
         else
             return 75
@@ -1862,8 +1862,8 @@ time.sleep(20)' "$lock" "$ready" &
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-_MOLE_COMPLETE_LSOF_MODE=unknown
-_mole_complete_lsof_mode() { return 2; }
+_VOID_COMPLETE_LSOF_MODE=unknown
+_void_complete_lsof_mode() { return 2; }
 is_path_whitelisted() { return 1; }
 note_activity() { :; }
 safe_clean_guarded() { echo "UNEXPECTED:$*"; }
@@ -1879,7 +1879,7 @@ INNER
     codex_daemon_fixture
     local releases="$HOME/.codex/packages/app-server-daemon/releases"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'INNER'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -1894,7 +1894,7 @@ start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
 note_activity() { :; }
 is_path_whitelisted() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 run_with_timeout() { shift; "$@"; }
 lsof() { return 1; }
 clean_codex_daemon_releases
@@ -1910,7 +1910,7 @@ INNER
 }
 
 @test "clean_agent_browser_old_chrome removes superseded builds and keeps the one agent-browser launches (#1748)" {
-    run env HOME="$HOME/agent-browser-positive" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/agent-browser-positive" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 root="$HOME/.agent-browser/browsers"
 app="Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
@@ -1936,7 +1936,7 @@ printf '{"executablePath": "%s"}\n' "$root/chrome-149.0.7827.54/chrome-mac-arm64
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_agent_browser_old_chrome
 
 for gone in chrome-152.0.7977.64 chrome-151.0.7922.47; do
@@ -1956,7 +1956,7 @@ EOF
 }
 
 @test "clean_agent_browser_old_chrome keeps builds pinned through a symlink" {
-    run env HOME="$HOME/agent-browser-symlink-pin" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/agent-browser-symlink-pin" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 root="$HOME/.agent-browser/browsers"
 app="Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
@@ -1976,7 +1976,7 @@ export AGENT_BROWSER_EXECUTABLE_PATH="$HOME/bin/chrome"
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_agent_browser_old_chrome
 
 [[ ! -e "$root/chrome-151.0.7922.47" ]] || { echo "STILL_PRESENT:chrome-151.0.7922.47"; exit 1; }
@@ -1993,23 +1993,23 @@ EOF
 }
 
 @test "clean_agent_browser_old_chrome names a changed plan instead of deferring as active" {
-    run env HOME="$HOME/agent-browser-plan-changed" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/agent-browser-plan-changed" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 root="$HOME/.agent-browser/browsers"
 mkdir -p "$root/chrome-151.0.7922.47"
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 plan_calls=0
 # The recheck at the delete boundary sees a different retention set.
 _plan_agent_browser_chrome_targets() {
     plan_calls=$((plan_calls + 1))
-    _MOLE_AGENT_BROWSER_TARGETS=()
-    [[ $plan_calls -gt 1 ]] || _MOLE_AGENT_BROWSER_TARGETS=("$root/chrome-151.0.7922.47")
+    _VOID_AGENT_BROWSER_TARGETS=()
+    [[ $plan_calls -gt 1 ]] || _VOID_AGENT_BROWSER_TARGETS=("$root/chrome-151.0.7922.47")
     return 0
 }
-mole_defer_cleanup_family() { echo "DEFERRED_AS_ACTIVE:$1"; }
+void_defer_cleanup_family() { echo "DEFERRED_AS_ACTIVE:$1"; }
 clean_agent_browser_old_chrome
 [[ -d "$root/chrome-151.0.7922.47" ]] || { echo "REMOVED"; exit 1; }
 EOF
@@ -2021,7 +2021,7 @@ EOF
 }
 
 @test "clean_agent_browser_old_chrome keeps every build while its Chrome runs" {
-    run env HOME="$HOME/agent-browser-running" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/agent-browser-running" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 root="$HOME/.agent-browser/browsers"
 app="Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
@@ -2033,7 +2033,7 @@ done
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { [[ "$1" == "-f" && "$2" == "/.agent-browser/browsers/" ]]; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_agent_browser_old_chrome
 [[ -d "$root/chrome-151.0.7922.47" ]] || { echo "REMOVED_WHILE_RUNNING"; exit 1; }
 echo "AGENT_BROWSER_RUNNING_KEPT"
@@ -2045,7 +2045,7 @@ EOF
 }
 
 @test "clean_agent_browser_old_chrome keeps every build when its process probe fails" {
-    run env HOME="$HOME/agent-browser-unknown" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME/agent-browser-unknown" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 root="$HOME/.agent-browser/browsers"
 app="Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
@@ -2057,7 +2057,7 @@ done
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 2; }
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 clean_agent_browser_old_chrome
 [[ -d "$root/chrome-151.0.7922.47" ]] || { echo "REMOVED_WITH_UNKNOWN_STATE"; exit 1; }
 echo "AGENT_BROWSER_UNKNOWN_KEPT"

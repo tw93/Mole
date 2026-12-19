@@ -413,8 +413,8 @@ func TestValidateTrashTargetAllowsChildrenOfCriticalRoots(t *testing.T) {
 		"/Applications/Example.app",
 		"/Library/Caches/com.example.app",
 		"/Volumes/External/old-artifact",
-		"/private/tmp/mole-user-artifact",
-		"/private/var/tmp/mole-user-artifact",
+		"/private/tmp/void-user-artifact",
+		"/private/var/tmp/void-user-artifact",
 	}
 
 	for _, path := range tests {
@@ -462,7 +462,7 @@ func TestValidateTrashTargetAllowsNonEDRDarwinCache(t *testing.T) {
 }
 
 func TestValidateTrashTargetRejectsEndpointSecurityCachesWithoutHOME(t *testing.T) {
-	// The EDR check must not depend on HOME (e.g. `env -u HOME mo analyze`).
+	// The EDR check must not depend on HOME (e.g. `env -u HOME vo analyze`).
 	t.Setenv("HOME", "")
 	path := "/private/var/folders/zz/aa/C/com.crowdstrike.falcon.App/com.apple.metalfe"
 	if err := validateTrashTarget(path); err == nil || !strings.Contains(err.Error(), "protected path") {
@@ -637,7 +637,7 @@ func TestMoveToTrashViaBinaryMovesFile(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	probe, err := os.CreateTemp(dir, "mole-trash-binary-probe-*.txt")
+	probe, err := os.CreateTemp(dir, "void-trash-binary-probe-*.txt")
 	if err != nil {
 		t.Fatalf("failed to create unique target: %v", err)
 	}
@@ -1029,8 +1029,8 @@ func TestAnalyzeDeleteRefusesParentsOfExistingICloudState(t *testing.T) {
 	}
 }
 
-// Mole Mac's canTrashFromAnalyze refuses the head of the user's own tree and
-// keeps everything inside it movable; mo analyze follows the same rule.
+// Void Mac's canTrashFromAnalyze refuses the head of the user's own tree and
+// keeps everything inside it movable; vo analyze follows the same rule.
 func TestAnalyzeDeleteRefusesHeadFoldersButNotTheirContents(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

@@ -1,42 +1,42 @@
 #!/bin/bash
-# Mole - Logging System
+# Void - Logging System
 # Centralized logging with rotation support
 
 set -euo pipefail
 
 # Prevent multiple sourcing
-if [[ -n "${MOLE_LOG_LOADED:-}" ]]; then
+if [[ -n "${VOID_LOG_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_LOG_LOADED=1
+readonly VOID_LOG_LOADED=1
 
 # Ensure base.sh is loaded for colors and icons
-if [[ -z "${MOLE_BASE_LOADED:-}" ]]; then
-    if [[ -z "${_MOLE_CORE_DIR:-}" ]]; then
-        _mole_src="${BASH_SOURCE[0]}"
-        _mole_dir="${_mole_src%/*}"
-        [[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
-        _MOLE_CORE_DIR="$(cd "$_mole_dir" && pwd)"
-        unset _mole_src _mole_dir
+if [[ -z "${VOID_BASE_LOADED:-}" ]]; then
+    if [[ -z "${_VOID_CORE_DIR:-}" ]]; then
+        _void_src="${BASH_SOURCE[0]}"
+        _void_dir="${_void_src%/*}"
+        [[ "$_void_dir" == "$_void_src" ]] && _void_dir="."
+        _VOID_CORE_DIR="$(cd "$_void_dir" && pwd)"
+        unset _void_src _void_dir
     fi
     # shellcheck source=lib/core/base.sh
-    source "$_MOLE_CORE_DIR/base.sh"
+    source "$_VOID_CORE_DIR/base.sh"
 fi
 
 # ============================================================================
 # Logging Configuration
 # ============================================================================
 
-readonly LOG_FILE="${HOME}/Library/Logs/mole/mole.log"
-readonly DEBUG_LOG_FILE="${HOME}/Library/Logs/mole/mole_debug_session.log"
-readonly OPERATIONS_LOG_FILE="${HOME}/Library/Logs/mole/operations.log"
+readonly LOG_FILE="${HOME}/Library/Logs/void/void.log"
+readonly DEBUG_LOG_FILE="${HOME}/Library/Logs/void/void_debug_session.log"
+readonly OPERATIONS_LOG_FILE="${HOME}/Library/Logs/void/operations.log"
 readonly LOG_MAX_SIZE_DEFAULT=1048576   # 1MB
 readonly OPLOG_MAX_SIZE_DEFAULT=5242880 # 5MB
 
 # Strip group/other permissions from existing regular audit log files without
 # adding owner-write bits, so an intentionally read-only 0444 log stays
 # unwritable (0400) and write failures still surface.
-_mole_restrict_audit_log_permissions() {
+_void_restrict_audit_log_permissions() {
     local -a targets=()
     local path
     for path in "$@"; do
@@ -51,7 +51,7 @@ _mole_restrict_audit_log_permissions() {
 
 # Ensure a private user-owned audit log exists (0600 on creation) and strip
 # group/other bits on existing files without adding owner-write bits.
-_mole_ensure_private_file() {
+_void_ensure_private_file() {
     local raw_path="$1"
     [[ -n "$raw_path" ]] || return 0
 
@@ -77,7 +77,7 @@ _mole_ensure_private_file() {
     fi
 
     ensure_user_file "$target_path"
-    _mole_restrict_audit_log_permissions "$target_path"
+    _void_restrict_audit_log_permissions "$target_path"
 }
 
 # Ensure log directory and file exist with correct ownership.
@@ -93,12 +93,12 @@ ensure_user_file "$LOG_FILE"
 # Existing writable logs need no mkdir/touch before each synchronous append.
 # Missing files and privileged ownership repair retain the original setup path.
 # EUID avoids forking id(1) once per log line.
-_mole_prepare_log_append() {
+_void_prepare_log_append() {
     if [[ -f "$1" && -w "$1" && ${EUID:-0} -ne 0 ]]; then
         return 0
     fi
     if [[ "$1" == "$OPERATIONS_LOG_FILE" ]]; then
-        _mole_ensure_private_file "$1"
+        _void_ensure_private_file "$1"
     else
         ensure_user_file "$1"
     fi
@@ -108,10 +108,10 @@ _mole_prepare_log_append() {
 # deletions.log are what support reads after a reported deletion; a write
 # that fails quietly (root-owned file from an earlier sudo run, ENOSPC, a
 # read-only volume) leaves no trail and no hint that it is missing.
-_mole_warn_log_broken() {
-    [[ -n "${_MOLE_DELETE_LOG_WARNED:-}" ]] && return 0
-    _MOLE_DELETE_LOG_WARNED=1
-    export _MOLE_DELETE_LOG_WARNED
+_void_warn_log_broken() {
+    [[ -n "${_VOID_DELETE_LOG_WARNED:-}" ]] && return 0
+    _VOID_DELETE_LOG_WARNED=1
+    export _VOID_DELETE_LOG_WARNED
     printf 'Warning: audit log unavailable (%s). Forensic trail incomplete this session.\n' "$1" >&2
 }
 
@@ -119,7 +119,7 @@ _mole_warn_log_broken() {
 # Avoids forking a subshell on the hot path when the log already exists
 # (umask only affects file creation); falls back to a umask 077 subshell only
 # when the file does not exist yet (first write or right after rotation).
-_mole_append_private_lines() {
+_void_append_private_lines() {
     local file_path="$1"
     shift
 
@@ -142,16 +142,16 @@ append_log_line() {
 
     if [[ "$file_path" == "$OPERATIONS_LOG_FILE" ]]; then
         if [[ -L "$file_path" ]]; then
-            _mole_warn_log_broken "symlink: $file_path"
+            _void_warn_log_broken "symlink: $file_path"
             return 0
         fi
-        _mole_escape_log_value line "$line"
-        _mole_prepare_log_append "$file_path" 2> /dev/null || true
-        _mole_append_private_lines "$file_path" "$line" ||
-            _mole_warn_log_broken "write to: $file_path"
+        _void_escape_log_value line "$line"
+        _void_prepare_log_append "$file_path" 2> /dev/null || true
+        _void_append_private_lines "$file_path" "$line" ||
+            _void_warn_log_broken "write to: $file_path"
         return 0
     fi
-    _mole_prepare_log_append "$file_path"
+    _void_prepare_log_append "$file_path"
     printf '%s\n' "$line" >> "$file_path" 2> /dev/null || true
 }
 
@@ -161,21 +161,21 @@ append_log_lines() {
 
     if [[ "$file_path" == "$OPERATIONS_LOG_FILE" ]]; then
         if [[ -L "$file_path" ]]; then
-            _mole_warn_log_broken "symlink: $file_path"
+            _void_warn_log_broken "symlink: $file_path"
             return 0
         fi
-        _mole_prepare_log_append "$file_path" 2> /dev/null || true
+        _void_prepare_log_append "$file_path" 2> /dev/null || true
         local record
         local -a operation_records=()
         for record in "$@"; do
-            _mole_escape_log_value record "$record"
+            _void_escape_log_value record "$record"
             operation_records+=("$record")
         done
-        _mole_append_private_lines "$file_path" "${operation_records[@]+"${operation_records[@]}"}" ||
-            _mole_warn_log_broken "write to: $file_path"
+        _void_append_private_lines "$file_path" "${operation_records[@]+"${operation_records[@]}"}" ||
+            _void_warn_log_broken "write to: $file_path"
         return 0
     fi
-    _mole_prepare_log_append "$file_path"
+    _void_prepare_log_append "$file_path"
     printf '%s\n' "$@" >> "$file_path" 2> /dev/null || true
 }
 
@@ -185,7 +185,7 @@ append_log_lines() {
 # .old archive never prompts on a PTY, and does not eagerly recreate a 0-byte
 # replacement file so concurrent rotations hit ENOENT instead of clobbering
 # .old; the next write creates the log at 0600.
-_mole_rotate_audit_log() {
+_void_rotate_audit_log() {
     local log_file="$1"
     local max_size="$2"
 
@@ -199,14 +199,14 @@ _mole_rotate_audit_log() {
         fi
     fi
 
-    _mole_restrict_audit_log_permissions "$log_file" "${log_file}.old"
+    _void_restrict_audit_log_permissions "$log_file" "${log_file}.old"
 }
 
 # Rotate log file if it exceeds maximum size
 rotate_log_once() {
     # Skip if already checked this session
-    [[ -n "${MOLE_LOG_ROTATED:-}" ]] && return 0
-    export MOLE_LOG_ROTATED=1
+    [[ -n "${VOID_LOG_ROTATED:-}" ]] && return 0
+    export VOID_LOG_ROTATED=1
 
     local max_size="$LOG_MAX_SIZE_DEFAULT"
     if [[ -s "$LOG_FILE" ]]; then
@@ -219,16 +219,16 @@ rotate_log_once() {
     fi
 
     # Rotate operations log (5MB limit)
-    if [[ "${MO_NO_OPLOG:-}" != "1" ]]; then
-        _mole_rotate_audit_log "$OPERATIONS_LOG_FILE" "$OPLOG_MAX_SIZE_DEFAULT"
+    if [[ "${VO_NO_OPLOG:-}" != "1" ]]; then
+        _void_rotate_audit_log "$OPERATIONS_LOG_FILE" "$OPLOG_MAX_SIZE_DEFAULT"
     fi
 
     # Rotate deletions log (5MB limit, same cap as operations.log).
     # Never create deletions.log eagerly when it does not exist yet.
-    local deletions_log="${MOLE_DELETE_LOG:-${HOME}/Library/Logs/mole/deletions.log}"
+    local deletions_log="${VOID_DELETE_LOG:-${HOME}/Library/Logs/void/deletions.log}"
     if [[ -e "$deletions_log" || -e "${deletions_log}.old" ]]; then
-        _mole_rotate_audit_log "$deletions_log" "$OPLOG_MAX_SIZE_DEFAULT"
-        export _MOLE_DELETE_LOG_ROTATED_PATH="$deletions_log"
+        _void_rotate_audit_log "$deletions_log" "$OPLOG_MAX_SIZE_DEFAULT"
+        export _VOID_DELETE_LOG_ROTATED_PATH="$deletions_log"
     fi
 }
 
@@ -260,7 +260,7 @@ log_info() {
     local timestamp
     timestamp=$(get_timestamp)
     append_log_line "$LOG_FILE" "[$timestamp] INFO: $1"
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         append_log_line "$DEBUG_LOG_FILE" "[$timestamp] INFO: $1"
     fi
 }
@@ -272,7 +272,7 @@ log_success() {
     local timestamp
     timestamp=$(get_timestamp)
     append_log_line "$LOG_FILE" "[$timestamp] SUCCESS: $1"
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         append_log_line "$DEBUG_LOG_FILE" "[$timestamp] SUCCESS: $1"
     fi
 }
@@ -284,18 +284,18 @@ log_warning() {
     local timestamp
     timestamp=$(get_timestamp)
     append_log_line "$LOG_FILE" "[$timestamp] WARNING: $1"
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         append_log_line "$DEBUG_LOG_FILE" "[$timestamp] WARNING: $1"
     fi
 }
 
-# Record a warning in mole.log without printing it, for diagnostics the
+# Record a warning in void.log without printing it, for diagnostics the
 # terminal deliberately stays quiet about, such as a skipped owner timeout.
 log_warning_to_file() {
     local timestamp
     timestamp=$(get_timestamp)
     append_log_line "$LOG_FILE" "[$timestamp] WARNING: $1"
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         append_log_line "$DEBUG_LOG_FILE" "[$timestamp] WARNING: $1"
     fi
 }
@@ -307,14 +307,14 @@ log_error() {
     local timestamp
     timestamp=$(get_timestamp)
     append_log_line "$LOG_FILE" "[$timestamp] ERROR: $1"
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         append_log_line "$DEBUG_LOG_FILE" "[$timestamp] ERROR: $1"
     fi
 }
 
 # shellcheck disable=SC2329
 debug_log() {
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         printf '%b%s\n' "${GRAY}[DEBUG]${NC} " "$*" >&2
         local timestamp
         timestamp=$(get_timestamp)
@@ -330,7 +330,7 @@ debug_log() {
 # isolates, word joiner and BOM go; ZWJ and ZWNJ stay, since emoji sequences and
 # Persian names need them. Byte escapes, because /bin/bash 3.2 leaves $'\u...'
 # as literal text.
-readonly _MOLE_INVISIBLE_MARKS=(
+readonly _VOID_INVISIBLE_MARKS=(
     $'\xe2\x80\x8b' $'\xe2\x80\x8e' $'\xe2\x80\x8f' $'\xd8\x9c'
     $'\xe2\x80\xaa' $'\xe2\x80\xab' $'\xe2\x80\xac' $'\xe2\x80\xad' $'\xe2\x80\xae'
     $'\xe2\x81\xa0' $'\xe2\x81\xa6' $'\xe2\x81\xa7' $'\xe2\x81\xa8' $'\xe2\x81\xa9'
@@ -338,13 +338,13 @@ readonly _MOLE_INVISIBLE_MARKS=(
 )
 
 # Sets the variable named by $1 to $2 without those marks, for rendering only
-# (mole_terminal_safe_text applies it to everything it returns);
+# (void_terminal_safe_text applies it to everything it returns);
 # stored names, matching and caches keep the bytes the bundle gave. A name that
 # is nothing but marks keeps them, so a row never renders empty. No subshell.
-mole_strip_invisible_marks() {
+void_strip_invisible_marks() {
     local _strip_value="$2" _strip_mark
     if [[ "$_strip_value" == *[![:ascii:]]* ]]; then
-        for _strip_mark in "${_MOLE_INVISIBLE_MARKS[@]}"; do
+        for _strip_mark in "${_VOID_INVISIBLE_MARKS[@]}"; do
             _strip_value="${_strip_value//"$_strip_mark"/}"
         done
         [[ -n "$_strip_value" ]] || _strip_value="$2"
@@ -352,29 +352,29 @@ mole_strip_invisible_marks() {
     printf -v "$1" '%s' "$_strip_value"
 }
 
-mole_terminal_safe_text_into() {
-    local _mole_mts_dest="$1"
-    local _mole_mts_val="${2:-}"
+void_terminal_safe_text_into() {
+    local _void_mts_dest="$1"
+    local _void_mts_val="${2:-}"
     # Most names hold no control byte; skip the two tr processes for them.
-    if [[ "$_mole_mts_val" == *[[:cntrl:]]* ]]; then
-        _mole_mts_val=$(printf '%s' "$_mole_mts_val" |
+    if [[ "$_void_mts_val" == *[[:cntrl:]]* ]]; then
+        _void_mts_val=$(printf '%s' "$_void_mts_val" |
             LC_ALL=C tr '\r\n\t' '   ' |
-            LC_ALL=C tr '\001-\010\013\014\016-\037\177' '?') || _mole_mts_val=""
+            LC_ALL=C tr '\001-\010\013\014\016-\037\177' '?') || _void_mts_val=""
     fi
-    mole_strip_invisible_marks _mole_mts_val "$_mole_mts_val"
-    printf -v "$_mole_mts_dest" '%s' "$_mole_mts_val"
+    void_strip_invisible_marks _void_mts_val "$_void_mts_val"
+    printf -v "$_void_mts_dest" '%s' "$_void_mts_val"
 }
 
-mole_terminal_safe_text() {
-    local _mole_mts_out=""
-    mole_terminal_safe_text_into _mole_mts_out "${1:-}"
-    printf '%s' "$_mole_mts_out"
+void_terminal_safe_text() {
+    local _void_mts_out=""
+    void_terminal_safe_text_into _void_mts_out "${1:-}"
+    printf '%s' "$_void_mts_out"
 }
 
-# Phase-level performance timing, gated behind MO_DEBUG=1.
+# Phase-level performance timing, gated behind VO_DEBUG=1.
 # Uses perl for millisecond precision; falls back to date +%s.
 debug_timer_start() {
-    [[ "${MO_DEBUG:-}" != "1" ]] && return 0
+    [[ "${VO_DEBUG:-}" != "1" ]] && return 0
     local varname="$1"
     local ts
     ts=$(perl -MTime::HiRes -e 'printf "%.3f\n", Time::HiRes::time()' 2> /dev/null || date +%s)
@@ -383,7 +383,7 @@ debug_timer_start() {
 }
 
 debug_timer_end() {
-    [[ "${MO_DEBUG:-}" != "1" ]] && return 0
+    [[ "${VO_DEBUG:-}" != "1" ]] && return 0
     local label="$1"
     local start_var="$2"
     local start_ts
@@ -401,32 +401,32 @@ debug_timer_end() {
 # Operation Logging (Enabled by default)
 # ============================================================================
 # Records all file operations for user troubleshooting
-# Disable with MO_NO_OPLOG=1
+# Disable with VO_NO_OPLOG=1
 
 oplog_enabled() {
-    [[ "${MO_NO_OPLOG:-}" != "1" ]]
+    [[ "${VO_NO_OPLOG:-}" != "1" ]]
 }
 
 # Session ownership is exported by the invoking shell. Workers that source
 # common.sh inherit it; a new session always replaces it, including in a
 # child shell. Marker-less commands retain their existing log format.
-_MOLE_OPLOG_RUN_ID="${_MOLE_OPLOG_RUN_ID:-}"
-_MOLE_OPLOG_RUN_COMMAND="${_MOLE_OPLOG_RUN_COMMAND:-}"
-_MOLE_OPLOG_RUN_DRY="${_MOLE_OPLOG_RUN_DRY:-}"
+_VOID_OPLOG_RUN_ID="${_VOID_OPLOG_RUN_ID:-}"
+_VOID_OPLOG_RUN_COMMAND="${_VOID_OPLOG_RUN_COMMAND:-}"
+_VOID_OPLOG_RUN_DRY="${_VOID_OPLOG_RUN_DRY:-}"
 
 # Write the command field into the caller's variable without a per-record
 # subshell. Session markers and batched operations share this same format.
 # A dry-run session names its command `<command>-dry-run`, so a preview never
-# reads as a real run in mo history, Mole Mac or a support diagnostic. Every
+# reads as a real run in vo history, Void Mac or a support diagnostic. Every
 # reader accepts that token as a command name; a word added anywhere else in
 # the marker would break their fixed marker grammar.
 operation_log_command() {
-    local _mole_log_output="$1" _mole_log_command="$2"
-    if [[ "$_mole_log_command" == "$_MOLE_OPLOG_RUN_COMMAND" && -n "$_MOLE_OPLOG_RUN_ID" ]]; then
-        [[ "$_MOLE_OPLOG_RUN_DRY" == "1" ]] && _mole_log_command+="-dry-run"
-        printf -v "$_mole_log_output" '%s run=%s' "$_mole_log_command" "$_MOLE_OPLOG_RUN_ID"
+    local _void_log_output="$1" _void_log_command="$2"
+    if [[ "$_void_log_command" == "$_VOID_OPLOG_RUN_COMMAND" && -n "$_VOID_OPLOG_RUN_ID" ]]; then
+        [[ "$_VOID_OPLOG_RUN_DRY" == "1" ]] && _void_log_command+="-dry-run"
+        printf -v "$_void_log_output" '%s run=%s' "$_void_log_command" "$_VOID_OPLOG_RUN_ID"
     else
-        printf -v "$_mole_log_output" '%s' "$_mole_log_command"
+        printf -v "$_void_log_output" '%s' "$_void_log_command"
     fi
 }
 
@@ -455,23 +455,39 @@ log_operation() {
     local log_line="[$timestamp] [$log_command] $action $path"
     [[ -n "$detail" ]] && log_line+=" ($detail)"
 
+    # Machine-readable stream for front ends: one line per removed item, with
+    # the path and the human size recorded in the audit log. Tabs and newlines
+    # in a path are folded to spaces so one item is always one line.
+    if [[ -n "${VOID_PROGRESS_STREAM:-}" && "$action" == "REMOVED" ]]; then
+        local event_path="$path" event_detail="$detail"
+        if [[ "$event_path" == *$'\t'* || "$event_path" == *$'\n'* ]]; then
+            event_path="${event_path//$'\t'/ }"
+            event_path="${event_path//$'\n'/ }"
+        fi
+        if [[ "$event_detail" == *$'\t'* || "$event_detail" == *$'\n'* ]]; then
+            event_detail="${event_detail//$'\t'/ }"
+            event_detail="${event_detail//$'\n'/ }"
+        fi
+        printf '@@VOID_REMOVED\t%s\t%s\n' "$event_path" "$event_detail" >&2 || true
+    fi
+
     append_log_line "$OPERATIONS_LOG_FILE" "$log_line"
 }
 
 # Log session start marker
 # Usage: log_operation_session_start <command>
 log_operation_session_start() {
-    export _MOLE_OPLOG_RUN_ID="" _MOLE_OPLOG_RUN_COMMAND="" _MOLE_OPLOG_RUN_DRY=""
+    export _VOID_OPLOG_RUN_ID="" _VOID_OPLOG_RUN_COMMAND="" _VOID_OPLOG_RUN_DRY=""
     oplog_enabled || return 0
 
-    local command="${1:-mole}"
+    local command="${1:-void}"
     local timestamp
     timestamp=$(get_timestamp)
     # Timestamp, shell pid and native random values avoid a new dependency or
     # scratch file. The identity remains opaque to readers.
-    export _MOLE_OPLOG_RUN_ID="${timestamp//[!0-9]/}-$$-$RANDOM-$RANDOM"
-    export _MOLE_OPLOG_RUN_COMMAND="$command"
-    [[ "${MOLE_DRY_RUN:-0}" == "1" ]] && export _MOLE_OPLOG_RUN_DRY=1
+    export _VOID_OPLOG_RUN_ID="${timestamp//[!0-9]/}-$$-$RANDOM-$RANDOM"
+    export _VOID_OPLOG_RUN_COMMAND="$command"
+    [[ "${VOID_DRY_RUN:-0}" == "1" ]] && export _VOID_OPLOG_RUN_DRY=1
     local log_command
     operation_log_command log_command "$command"
 
@@ -483,11 +499,11 @@ log_operation_session_start() {
 
 # shellcheck disable=SC2329
 log_operation_session_end() {
-    local command="${1:-mole}" log_command
+    local command="${1:-void}" log_command
     operation_log_command log_command "$command"
     # Ownership ends even when the optional end marker is disabled or fails.
-    if [[ "$command" == "$_MOLE_OPLOG_RUN_COMMAND" ]]; then
-        export _MOLE_OPLOG_RUN_ID="" _MOLE_OPLOG_RUN_COMMAND="" _MOLE_OPLOG_RUN_DRY=""
+    if [[ "$command" == "$_VOID_OPLOG_RUN_COMMAND" ]]; then
+        export _VOID_OPLOG_RUN_ID="" _VOID_OPLOG_RUN_COMMAND="" _VOID_OPLOG_RUN_DRY=""
     fi
     oplog_enabled || return 0
 
@@ -503,6 +519,10 @@ log_operation_session_end() {
         size_human="0B"
     fi
 
+    if [[ -n "${VOID_PROGRESS_STREAM:-}" ]]; then
+        printf '@@VOID_DONE\t%s\t%s\n' "${items:-0}" "$size_human" >&2 || true
+    fi
+
     append_log_line \
         "$OPERATIONS_LOG_FILE" \
         "# ========== $log_command session ended at $timestamp, $items items, $size_human =========="
@@ -513,7 +533,7 @@ debug_operation_start() {
     local operation_name="$1"
     local operation_desc="${2:-}"
 
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         # Output to stderr for immediate feedback
         echo -e "${GRAY}[DEBUG] === $operation_name ===${NC}" >&2
         [[ -n "$operation_desc" ]] && echo -e "${GRAY}[DEBUG] $operation_desc${NC}" >&2
@@ -539,7 +559,7 @@ debug_operation_detail() {
     local detail_type="$1" # e.g., "Method", "Target", "Expected Outcome"
     local detail_value="$2"
 
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         # Output to stderr
         echo -e "${GRAY}[DEBUG] $detail_type: $detail_value${NC}" >&2
 
@@ -555,7 +575,7 @@ debug_file_action() {
     local file_size="${3:-}"
     local file_age="${4:-}"
 
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         local msg="  * $file_path"
         [[ -n "$file_size" ]] && msg+=", $file_size"
         [[ -n "$file_age" ]] && msg+=", ${file_age} days old"
@@ -573,7 +593,7 @@ debug_risk_level() {
     local risk_level="$1" # LOW, MEDIUM, HIGH
     local reason="$2"
 
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         local color="$GRAY"
         case "$risk_level" in
             LOW) color="$GREEN" ;;
@@ -592,8 +612,8 @@ debug_risk_level() {
 # Log system information for debugging
 log_system_info() {
     # Only allow once per session
-    [[ -n "${MOLE_SYS_INFO_LOGGED:-}" ]] && return 0
-    export MOLE_SYS_INFO_LOGGED=1
+    [[ -n "${VOID_SYS_INFO_LOGGED:-}" ]] && return 0
+    export VOID_SYS_INFO_LOGGED=1
 
     # Reset debug log file for this new session
     ensure_user_file "$DEBUG_LOG_FILE"
@@ -604,7 +624,7 @@ log_system_info() {
     # Start block in debug log file
     {
         echo "----------------------------------------------------------------------"
-        echo "Mole Debug Session, $(date '+%Y-%m-%d %H:%M:%S')"
+        echo "Void Debug Session, $(date '+%Y-%m-%d %H:%M:%S')"
         echo "----------------------------------------------------------------------"
         echo "User: $USER"
         echo "Hostname: $(hostname)"
@@ -616,7 +636,7 @@ log_system_info() {
         echo "Shell: ${SHELL:-unknown}, ${TERM:-unknown}"
 
         # Check sudo status non-interactively (skip in test mode)
-        if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+        if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
             echo "Sudo Access: Skipped (test mode)"
         elif sudo -n true 2> /dev/null; then
             echo "Sudo Access: Active"
@@ -672,7 +692,7 @@ print_summary_block() {
     echo "$divider"
 
     # If debug mode is on, remind user about the log file location
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         echo -e "${GRAY}Debug session log saved to:${NC} ${DEBUG_LOG_FILE}"
     fi
 }
@@ -682,15 +702,15 @@ print_summary_block() {
 # ============================================================================
 
 # Perform log rotation check on module load. When a child shell inherits
-# MOLE_LOG_ROTATED=1 (possibly under a new HOME), still tighten an existing
+# VOID_LOG_ROTATED=1 (possibly under a new HOME), still tighten an existing
 # operations.log without duplicating the chmod run during rotate_log_once.
-if [[ -z "${MOLE_LOG_ROTATED:-}" ]]; then
+if [[ -z "${VOID_LOG_ROTATED:-}" ]]; then
     rotate_log_once
-elif [[ "${MO_NO_OPLOG:-}" != "1" ]]; then
-    _mole_restrict_audit_log_permissions "$OPERATIONS_LOG_FILE"
+elif [[ "${VO_NO_OPLOG:-}" != "1" ]]; then
+    _void_restrict_audit_log_permissions "$OPERATIONS_LOG_FILE"
 fi
 
 # If debug mode is enabled, log system info immediately
-if [[ "${MO_DEBUG:-}" == "1" ]]; then
+if [[ "${VO_DEBUG:-}" == "1" ]]; then
     log_system_info
 fi

@@ -29,8 +29,8 @@ const (
 	diskWarnThreshold = 80.0
 	diskCritThreshold = 93.0
 	// A disk is critical at 90% used with under 30 GB free, roughly a macOS
-	// update plus swap: a 2 TB disk at 90% still has 200 GB free. Mole Mac and
-	// Mole for Windows use the same rule.
+	// update plus swap: a 2 TB disk at 90% still has 200 GB free. Void Mac and
+	// Void for Windows use the same rule.
 	diskCriticalPercent   = 90.0
 	diskCriticalFreeBytes = 30_000_000_000
 

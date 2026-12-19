@@ -3,7 +3,7 @@
 load helpers/common
 
 setup_file() {
-	mole_test_setup_project_root
+	void_test_setup_project_root
 }
 
 setup() {
@@ -21,7 +21,7 @@ teardown() {
 	esac
 }
 
-make_manual_mole_install() {
+make_manual_void_install() {
 	local install_dir="$1"
 	local config_dir="$2"
 	local version="$3"
@@ -29,23 +29,23 @@ make_manual_mole_install() {
 	sed \
 		-e "s|^SCRIPT_DIR=.*|SCRIPT_DIR=\"$config_dir\"|" \
 		-e "s/^VERSION=\".*\"$/VERSION=\"$version\"/" \
-		"$PROJECT_ROOT/mole" > "$install_dir/mole"
-	cp "$PROJECT_ROOT/mo" "$install_dir/mo"
+		"$PROJECT_ROOT/void" > "$install_dir/void"
+	cp "$PROJECT_ROOT/vo" "$install_dir/vo"
 	cp -R "$PROJECT_ROOT/lib" "$config_dir/lib"
 	printf '#!/bin/bash\nexit 0\n' > "$config_dir/bin/analyze-go"
 	printf '#!/bin/bash\nexit 0\n' > "$config_dir/bin/status-go"
-	chmod +x "$install_dir/mole" "$install_dir/mo" "$config_dir/bin/analyze-go" "$config_dir/bin/status-go"
+	chmod +x "$install_dir/void" "$install_dir/vo" "$config_dir/bin/analyze-go" "$config_dir/bin/status-go"
 }
 
 make_homebrew_shadow() {
 	local bin_dir="$1"
-	local cellar_mole="$2"
-	mkdir -p "$bin_dir" "$(dirname "$cellar_mole")"
-	cp "$PROJECT_ROOT/mole" "$cellar_mole"
+	local cellar_void="$2"
+	mkdir -p "$bin_dir" "$(dirname "$cellar_void")"
+	cp "$PROJECT_ROOT/void" "$cellar_void"
 	cp -R "$PROJECT_ROOT/lib" "$bin_dir/lib"
-	chmod +x "$cellar_mole"
-	ln -sf "$cellar_mole" "$bin_dir/mole"
-	ln -sf "$cellar_mole" "$bin_dir/mo"
+	chmod +x "$cellar_void"
+	ln -sf "$cellar_void" "$bin_dir/void"
+	ln -sf "$cellar_void" "$bin_dir/vo"
 
 	cat > "$bin_dir/brew" << 'SCRIPT'
 #!/usr/bin/env bash
@@ -53,7 +53,7 @@ printf '%s\n' "$*" >> "$BREW_LOG"
 case "${1:-}" in
 	list)
 		if [[ "${2:-}" == "--versions" ]]; then
-			printf 'mole 9.9.9\n'
+			printf 'void 9.9.9\n'
 		fi
 		exit 0
 		;;
@@ -112,9 +112,9 @@ if [[ -n "\$out" ]]; then
 	cat > "\$out" <<'INSTALLER'
 #!/usr/bin/env bash
 printf '%s\n' "\$*" > "\$INSTALLER_ARGS_LOG"
-printf '%s\n' "\${MOLE_VERSION:-}" > "\$INSTALLER_VERSION_LOG"
+printf '%s\n' "\${VOID_VERSION:-}" > "\$INSTALLER_VERSION_LOG"
 if [[ -n "\${INSTALLER_SUDO_AUTH_LOG:-}" ]]; then
-	printf '%s\n' "\${MOLE_ASSUME_SUDO_AUTH:-}" > "\$INSTALLER_SUDO_AUTH_LOG"
+	printf '%s\n' "\${VOID_ASSUME_SUDO_AUTH:-}" > "\$INSTALLER_SUDO_AUTH_LOG"
 fi
 prefix=""
 config=""
@@ -128,18 +128,18 @@ done
 # A handed-over sudo session means root would write regardless of the
 # directory's mode bits; emulate that by unlocking the prefix the test
 # made read-only to trigger the sudo path in the first place.
-if [[ "\${MOLE_ASSUME_SUDO_AUTH:-0}" == "1" ]]; then
+if [[ "\${VOID_ASSUME_SUDO_AUTH:-0}" == "1" ]]; then
 	chmod u+w "\$prefix" 2>/dev/null || true
 fi
 mkdir -p "\$prefix" "\$config/bin"
-printf '#!/bin/bash\necho "Mole version %s"\n' "\${MOLE_VERSION#V}" > "\$prefix/mole.next"
+printf '#!/bin/bash\necho "Void version %s"\n' "\${VOID_VERSION#V}" > "\$prefix/void.next"
 printf '#!/bin/bash\nexit 0\n' > "\$config/bin/analyze-go"
 cp "\$config/bin/analyze-go" "\$config/bin/status-go"
-chmod +x "\$prefix/mole.next" "\$config/bin/analyze-go" "\$config/bin/status-go"
-mv "\$prefix/mole.next" "\$prefix/mole"
-printf 'CHANNEL=stable\nINSTALL_RECEIPT=%s\n' "\${MOLE_INSTALL_RECEIPT:-}" > "\$config/install_channel"
+chmod +x "\$prefix/void.next" "\$config/bin/analyze-go" "\$config/bin/status-go"
+mv "\$prefix/void.next" "\$prefix/void"
+printf 'CHANNEL=stable\nINSTALL_RECEIPT=%s\n' "\${VOID_INSTALL_RECEIPT:-}" > "\$config/install_channel"
 rm -f "\$config/.helper_install_incomplete"
-echo "Updated to latest version, \${MOLE_VERSION#V}"
+echo "Updated to latest version, \${VOID_VERSION#V}"
 INSTALLER
 	exit 0
 fi
@@ -182,12 +182,12 @@ if [[ -n "\$out" ]]; then
 	cat > "\$out" <<'INSTALLER'
 #!/usr/bin/env bash
 printf '%s\n' "\$*" > "\$INSTALLER_ARGS_LOG"
-printf '%s\n' "\${MOLE_VERSION:-}" > "\$INSTALLER_VERSION_LOG"
+printf '%s\n' "\${VOID_VERSION:-}" > "\$INSTALLER_VERSION_LOG"
 if [[ -n "\${INSTALLER_COMMIT_LOG:-}" ]]; then
-	printf '%s\n' "\${MOLE_INSTALL_COMMIT:-}" > "\$INSTALLER_COMMIT_LOG"
+	printf '%s\n' "\${VOID_INSTALL_COMMIT:-}" > "\$INSTALLER_COMMIT_LOG"
 fi
 if [[ -n "\${INSTALLER_SUDO_AUTH_LOG:-}" ]]; then
-	printf '%s\n' "\${MOLE_ASSUME_SUDO_AUTH:-}" > "\$INSTALLER_SUDO_AUTH_LOG"
+	printf '%s\n' "\${VOID_ASSUME_SUDO_AUTH:-}" > "\$INSTALLER_SUDO_AUTH_LOG"
 fi
 prefix=""
 config=""
@@ -199,20 +199,20 @@ while [[ \$# -gt 0 ]]; do
 	esac
 done
 mkdir -p "\$prefix" "\$config/bin"
-printf '#!/bin/bash\necho "Mole version nightly"\n' > "\$prefix/mole.next"
+printf '#!/bin/bash\necho "Void version nightly"\n' > "\$prefix/void.next"
 printf '#!/bin/bash\nexit 0\n' > "\$config/bin/analyze-go"
 cp "\$config/bin/analyze-go" "\$config/bin/status-go"
-chmod +x "\$prefix/mole.next" "\$config/bin/analyze-go" "\$config/bin/status-go"
-mv "\$prefix/mole.next" "\$prefix/mole"
+chmod +x "\$prefix/void.next" "\$config/bin/analyze-go" "\$config/bin/status-go"
+mv "\$prefix/void.next" "\$prefix/void"
 printf 'CHANNEL=nightly\nCOMMIT_HASH=%s\nINSTALL_RECEIPT=%s\n' \
-	"\${MOLE_INSTALL_COMMIT:0:7}" "\${MOLE_INSTALL_RECEIPT:-}" > "\$config/install_channel"
+	"\${VOID_INSTALL_COMMIT:0:7}" "\${VOID_INSTALL_RECEIPT:-}" > "\$config/install_channel"
 rm -f "\$config/.helper_install_incomplete"
-echo "Updated to latest version, \${MOLE_VERSION#V}"
+echo "Updated to latest version, \${VOID_VERSION#V}"
 INSTALLER
 	exit 0
 fi
 
-if [[ "\$url" == *"api.github.com/repos/tw93/mole/commits/main"* ]]; then
+if [[ "\$url" == *"api.github.com/repos/PandaUprising/void/commits/main"* ]]; then
 	printf '{"sha":"%s"}\n' "$latest_commit"
 	exit 0
 fi
@@ -248,7 +248,7 @@ if [[ -n "$out" ]]; then
 	cat > "$out" <<'INSTALLER'
 #!/usr/bin/env bash
 printf '%s\n' "$*" > "$INSTALLER_ARGS_LOG"
-printf '%s\n' "${MOLE_INSTALL_COMMIT:-}" > "$INSTALLER_COMMIT_LOG"
+printf '%s\n' "${VOID_INSTALL_COMMIT:-}" > "$INSTALLER_COMMIT_LOG"
 prefix=""
 config=""
 while [[ $# -gt 0 ]]; do
@@ -259,17 +259,17 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 mkdir -p "$prefix" "$config/bin"
-printf '#!/bin/bash\necho "Mole version nightly"\n' > "$prefix/mole.next"
+printf '#!/bin/bash\necho "Void version nightly"\n' > "$prefix/void.next"
 printf '#!/bin/bash\nexit 0\n' > "$config/bin/analyze-go"
 cp "$config/bin/analyze-go" "$config/bin/status-go"
-chmod +x "$prefix/mole.next" "$config/bin/analyze-go" "$config/bin/status-go"
-mv "$prefix/mole.next" "$prefix/mole"
+chmod +x "$prefix/void.next" "$config/bin/analyze-go" "$config/bin/status-go"
+mv "$prefix/void.next" "$prefix/void"
 # Nightly success is bound to a per-attempt receipt plus the resolved commit.
 # A stub that skips them is rejected by _update_verify_installed_generation.
 printf 'CHANNEL=nightly\nCOMMIT_HASH=%s\nINSTALL_RECEIPT=%s\n' \
-	"${MOLE_INSTALL_COMMIT:0:7}" "${MOLE_INSTALL_RECEIPT:-}" > "$config/install_channel"
+	"${VOID_INSTALL_COMMIT:0:7}" "${VOID_INSTALL_RECEIPT:-}" > "$config/install_channel"
 rm -f "$config/.helper_install_incomplete"
-echo "Updated to latest version, ${MOLE_VERSION#V}"
+echo "Updated to latest version, ${VOID_VERSION#V}"
 INSTALLER
 	exit 0
 fi
@@ -303,7 +303,7 @@ SCRIPT
 	chmod +x "$bin_dir/curl" "$bin_dir/git"
 }
 
-@test "mo update repairs missing helpers at the current stable version (#1193)" {
+@test "vo update repairs missing helpers at the current stable version (#1193)" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -312,9 +312,9 @@ SCRIPT
 	local curl_url_log="$TEST_ROOT/curl.urls"
 	local current_version
 
-	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/mole" | head -1)"
+	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/void" | head -1)"
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "$current_version"
+	make_manual_void_install "$manual_bin" "$manual_config" "$current_version"
 	make_update_curl_stub "$fake_bin" "$current_version"
 	rm -f "$manual_config/bin/analyze-go"
 	touch "$manual_config/.helper_install_incomplete"
@@ -326,22 +326,22 @@ SCRIPT
 		CURL_URL_LOG="$curl_url_log" \
 		INSTALLER_ARGS_LOG="$installer_args_log" \
 		INSTALLER_VERSION_LOG="$installer_version_log" \
-		"$manual_bin/mo" update
+		"$manual_bin/vo" update
 
 	[ "$status" -eq 0 ]
-	[[ "$output" == *"Mole installation needs repair"* ]] || return 1
+	[[ "$output" == *"Void installation needs repair"* ]] || return 1
 	[[ "$output" == *"missing analyze-go"* ]] || return 1
 	[ -f "$installer_args_log" ]
 	if grep -q -- "--update" "$installer_args_log"; then
 		return 1
 	fi
 	[ "$(cat "$installer_version_log")" = "V$current_version" ] || return 1
-	grep -Fq "[update] REBUILT $manual_bin/mo" "$HOME/Library/Logs/mole/operations.log" ||
-		grep -Fq "[update] REBUILT $manual_bin/mole" "$HOME/Library/Logs/mole/operations.log" || return 1
-	grep -Fq "(updated to $current_version)" "$HOME/Library/Logs/mole/operations.log" || return 1
+	grep -Fq "[update] REBUILT $manual_bin/vo" "$HOME/Library/Logs/void/operations.log" ||
+		grep -Fq "[update] REBUILT $manual_bin/void" "$HOME/Library/Logs/void/operations.log" || return 1
+	grep -Fq "(updated to $current_version)" "$HOME/Library/Logs/void/operations.log" || return 1
 }
 
-@test "mo update retries transient installer download failures" {
+@test "vo update retries transient installer download failures" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -351,9 +351,9 @@ SCRIPT
 	local curl_attempt_log="$TEST_ROOT/curl.attempts"
 	local current_version
 
-	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/mole" | head -1)"
+	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/void" | head -1)"
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "0.0.1"
+	make_manual_void_install "$manual_bin" "$manual_config" "0.0.1"
 	make_update_curl_stub "$fake_bin" "$current_version"
 	printf '#!/bin/bash\nexit 0\n' > "$fake_bin/sleep"
 	chmod +x "$fake_bin/sleep"
@@ -368,7 +368,7 @@ SCRIPT
 		CURL_TRANSIENT_STATUS=35 \
 		INSTALLER_ARGS_LOG="$installer_args_log" \
 		INSTALLER_VERSION_LOG="$installer_version_log" \
-		"$manual_bin/mo" update
+		"$manual_bin/vo" update
 
 	[ "$status" -eq 0 ] || return 1
 	[ -f "$installer_args_log" ] || return 1
@@ -376,7 +376,7 @@ SCRIPT
 	[ "$(cat "$installer_version_log")" = "V$current_version" ]
 }
 
-@test "mo update reports unreachable version discovery instead of exiting silently" {
+@test "vo update reports unreachable version discovery instead of exiting silently" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -384,11 +384,11 @@ SCRIPT
 	local git_attempt_log="$TEST_ROOT/discovery.git-attempts"
 
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "0.0.1"
+	make_manual_void_install "$manual_bin" "$manual_config" "0.0.1"
 
 	# Every request fails the way a flaky local proxy fails. Version discovery
 	# runs inside `latest=$(...)`, so before the fix the nonzero pipeline tripped
-	# errexit and killed `mo update` with an empty screen and no diagnosis.
+	# errexit and killed `vo update` with an empty screen and no diagnosis.
 	cat > "$fake_bin/curl" << 'SCRIPT'
 #!/usr/bin/env bash
 printf 'x\n' >> "$CURL_ATTEMPT_LOG"
@@ -408,7 +408,7 @@ SCRIPT
 		PATH="$fake_bin:/usr/bin:/bin" \
 		CURL_ATTEMPT_LOG="$curl_attempt_log" \
 		GIT_ATTEMPT_LOG="$git_attempt_log" \
-		"$manual_bin/mo" update
+		"$manual_bin/vo" update
 
 	[ "$status" -eq 1 ] || return 1
 	[[ "$output" == *"Unable to check for updates"* ]] || return 1
@@ -421,7 +421,7 @@ SCRIPT
 	[ "$(wc -l < "$git_attempt_log" | tr -d ' ')" -eq 3 ]
 }
 
-@test "mo update announces the check before the bounded retry, not after it" {
+@test "vo update announces the check before the bounded retry, not after it" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -429,7 +429,7 @@ SCRIPT
 	local out_file="$TEST_ROOT/announce.out"
 
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "0.0.1"
+	make_manual_void_install "$manual_bin" "$manual_config" "0.0.1"
 	cat > "$fake_bin/curl" << 'SCRIPT'
 #!/usr/bin/env bash
 printf 'x\n' >> "$CURL_ATTEMPT_LOG"
@@ -448,7 +448,7 @@ SCRIPT
 	# sampling window.
 	env HOME="$HOME" PATH="$fake_bin:/usr/bin:/bin" \
 		CURL_ATTEMPT_LOG="$curl_attempt_log" \
-		"$manual_bin/mo" update > "$out_file" 2>&1 &
+		"$manual_bin/vo" update > "$out_file" 2>&1 &
 	local update_pid=$!
 
 	local waited=0
@@ -470,11 +470,11 @@ SCRIPT
 	[[ "$mid_output" != *"Unable to check for updates"* ]]
 }
 
-@test "mo update targets the invoked manual install, not another Homebrew mole in PATH" {
+@test "vo update targets the invoked manual install, not another Homebrew void in PATH" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_brew_bin="$TEST_ROOT/homebrew/bin"
-	local fake_brew_mole="$TEST_ROOT/homebrew/Cellar/mole/9.9.9/bin/mole"
+	local fake_brew_void="$TEST_ROOT/homebrew/Cellar/void/9.9.9/bin/void"
 	local brew_log="$TEST_ROOT/brew.log"
 	local installer_args_log="$TEST_ROOT/installer.args"
 	local installer_version_log="$TEST_ROOT/installer.version"
@@ -482,9 +482,9 @@ SCRIPT
 	local current_version
 	local stale_version="0.0.1"
 
-	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/mole" | head -1)"
-	make_manual_mole_install "$manual_bin" "$manual_config" "$stale_version"
-	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_mole"
+	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/void" | head -1)"
+	make_manual_void_install "$manual_bin" "$manual_config" "$stale_version"
+	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_void"
 	make_update_curl_stub "$fake_brew_bin" "$current_version"
 	: > "$brew_log"
 	: > "$curl_url_log"
@@ -496,23 +496,23 @@ SCRIPT
 		CURL_URL_LOG="$curl_url_log" \
 		INSTALLER_ARGS_LOG="$installer_args_log" \
 		INSTALLER_VERSION_LOG="$installer_version_log" \
-		"$manual_bin/mo" update
+		"$manual_bin/vo" update
 
 	[ "$status" -eq 0 ]
 	[ -f "$installer_args_log" ]
 	grep -q -- "--prefix" "$installer_args_log"
 	grep -q -- "$manual_bin" "$installer_args_log"
 	[ "$(cat "$installer_version_log")" = "V$current_version" ]
-	grep -q "raw.githubusercontent.com/tw93/mole/V${current_version#V}/install.sh" "$curl_url_log"
-	if grep -q "raw.githubusercontent.com/tw93/mole/main/install.sh" "$curl_url_log"; then
+	grep -q "raw.githubusercontent.com/PandaUprising/void/V${current_version#V}/install.sh" "$curl_url_log"
+	if grep -q "raw.githubusercontent.com/PandaUprising/void/main/install.sh" "$curl_url_log"; then
 		return 1
 	fi
-	if grep -q '^upgrade mole$' "$brew_log"; then
+	if grep -q '^upgrade void$' "$brew_log"; then
 		return 1
 	fi
 }
 
-@test "mo update --nightly skips reinstall when the installed commit is current" {
+@test "vo update --nightly skips reinstall when the installed commit is current" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -522,7 +522,7 @@ SCRIPT
 	local latest_commit="e31d46faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "1.41.0"
+	make_manual_void_install "$manual_bin" "$manual_config" "1.41.0"
 	make_nightly_update_curl_stub "$fake_bin" "$latest_commit"
 	printf 'CHANNEL=nightly\nCOMMIT_HASH=e31d46f\n' > "$manual_config/install_channel"
 	: > "$curl_url_log"
@@ -533,18 +533,18 @@ SCRIPT
 		CURL_URL_LOG="$curl_url_log" \
 		INSTALLER_ARGS_LOG="$installer_args_log" \
 		INSTALLER_VERSION_LOG="$installer_version_log" \
-		"$manual_bin/mo" update --nightly
+		"$manual_bin/vo" update --nightly
 
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"Already on latest nightly, e31d46f"* ]] || return 1
 	[ ! -e "$installer_args_log" ]
-	grep -q "api.github.com/repos/tw93/mole/commits/main" "$curl_url_log"
-	if grep -q "raw.githubusercontent.com/tw93/mole/main/install.sh" "$curl_url_log"; then
+	grep -q "api.github.com/repos/PandaUprising/void/commits/main" "$curl_url_log"
+	if grep -q "raw.githubusercontent.com/PandaUprising/void/main/install.sh" "$curl_url_log"; then
 		return 1
 	fi
 }
 
-@test "mo update --nightly falls back to git when the commit API is unavailable" {
+@test "vo update --nightly falls back to git when the commit API is unavailable" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -556,7 +556,7 @@ SCRIPT
 	local latest_commit="e31d46faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "1.41.0"
+	make_manual_void_install "$manual_bin" "$manual_config" "1.41.0"
 	make_nightly_api_failure_stubs "$fake_bin" "$latest_commit"
 	printf 'CHANNEL=nightly\nCOMMIT_HASH=e31d46f\n' > "$manual_config/install_channel"
 	: > "$curl_url_log"
@@ -572,17 +572,17 @@ SCRIPT
 		GIT_CONFIG_PARAMETERS=poison-rewrite \
 		GIT_EXEC_PATH="$TEST_ROOT/untrusted-git-exec" \
 		INSTALLER_ARGS_LOG="$installer_args_log" \
-		"$manual_bin/mo" update --nightly
+		"$manual_bin/vo" update --nightly
 
 	[ "$status" -eq 0 ] || return 1
 	[[ "$output" == *"Already on latest nightly, e31d46f"* ]] || return 1
 	[ ! -e "$installer_args_log" ] || return 1
 	[ ! -e "$git_poison_log" ] || return 1
-	grep -qF 'ls-remote https://github.com/tw93/mole.git refs/heads/main' "$git_args_log" || return 1
+	grep -qF 'ls-remote https://github.com/PandaUprising/void.git refs/heads/main' "$git_args_log" || return 1
 	[ "$(cat "$git_env_log")" = '0|/usr/bin/false|/usr/bin/false|1|/dev/null|0|C' ] || return 1
 	grep -qF -- '-c credential.helper= -c core.askPass=/usr/bin/false' "$git_args_log" || return 1
 	grep -qF -- '-c protocol.allow=never -c protocol.https.allow=always -c http.sslVerify=true -C /' "$git_args_log" || return 1
-	if grep -q 'raw.githubusercontent.com/tw93/mole/main/install.sh' "$curl_url_log"; then
+	if grep -q 'raw.githubusercontent.com/PandaUprising/void/main/install.sh' "$curl_url_log"; then
 		return 1
 	fi
 }
@@ -604,7 +604,7 @@ commit_response_file="$HOME/large-commit.json"
 	printf '\n  ]\n}\n'
 } > "$commit_response_file"
 curl() { cat "$commit_response_file"; }
-mole_git_runs_quietly() {
+void_git_runs_quietly() {
 	touch "$HOME/git-fallback"
 	return 1
 }
@@ -655,7 +655,7 @@ background_commit=$(get_latest_commit_from_github api-only)
 
 explicit_commit=$(get_latest_commit_from_github)
 [[ "$explicit_commit" == "$LATEST_COMMIT" ]] || exit 1
-grep -qF 'ls-remote https://github.com/tw93/mole.git refs/heads/main' "$GIT_ARGS_LOG"
+grep -qF 'ls-remote https://github.com/PandaUprising/void.git refs/heads/main' "$GIT_ARGS_LOG"
 
 get_install_channel() {
 	printf 'nightly\n'
@@ -683,7 +683,7 @@ INNER
 	}
 }
 
-@test "mo update --nightly refuses an unforced reinstall when HEAD is unknown" {
+@test "vo update --nightly refuses an unforced reinstall when HEAD is unknown" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -692,7 +692,7 @@ INNER
 	local installer_args_log="$TEST_ROOT/installer.args"
 
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "1.41.0"
+	make_manual_void_install "$manual_bin" "$manual_config" "1.41.0"
 	make_nightly_api_failure_stubs "$fake_bin" ""
 	printf 'CHANNEL=nightly\n' > "$manual_config/install_channel"
 	: > "$curl_url_log"
@@ -704,19 +704,19 @@ INNER
 		CURL_URL_LOG="$curl_url_log" \
 		GIT_ARGS_LOG="$git_args_log" \
 		INSTALLER_ARGS_LOG="$installer_args_log" \
-		"$manual_bin/mo" update --nightly
+		"$manual_bin/vo" update --nightly
 
 	[ "$status" -eq 1 ] || return 1
 	[[ "$output" == *"Unable to resolve latest nightly commit"* ]] || return 1
-	[[ "$output" == *"mo update --nightly --force"* ]] || return 1
+	[[ "$output" == *"vo update --nightly --force"* ]] || return 1
 	[ ! -e "$installer_args_log" ] || return 1
-	grep -qF 'ls-remote https://github.com/tw93/mole.git refs/heads/main' "$git_args_log" || return 1
-	if grep -q 'raw.githubusercontent.com/tw93/mole/main/install.sh' "$curl_url_log"; then
+	grep -qF 'ls-remote https://github.com/PandaUprising/void.git refs/heads/main' "$git_args_log" || return 1
+	if grep -q 'raw.githubusercontent.com/PandaUprising/void/main/install.sh' "$curl_url_log"; then
 		return 1
 	fi
 }
 
-@test "mo update --nightly rejects partial output from a failed or timed-out git probe" {
+@test "vo update --nightly rejects partial output from a failed or timed-out git probe" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -727,7 +727,7 @@ INNER
 	local mode start elapsed
 
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "1.41.0"
+	make_manual_void_install "$manual_bin" "$manual_config" "1.41.0"
 	make_nightly_api_failure_stubs "$fake_bin" "$latest_commit"
 	printf 'CHANNEL=nightly\nCOMMIT_HASH=deadbee\n' > "$manual_config/install_channel"
 
@@ -739,12 +739,12 @@ INNER
 		run env \
 			HOME="$HOME" \
 			PATH="$fake_bin:/usr/bin:/bin" \
-			MOLE_TIMEOUT_MEDIUM_PROBE_SEC=0.2 \
+			VOID_TIMEOUT_MEDIUM_PROBE_SEC=0.2 \
 			GIT_STUB_MODE="$mode" \
 			CURL_URL_LOG="$curl_url_log" \
 			GIT_ARGS_LOG="$git_args_log" \
 			INSTALLER_ARGS_LOG="$installer_args_log" \
-			"$manual_bin/mo" update --nightly
+			"$manual_bin/vo" update --nightly
 		elapsed=$((SECONDS - start))
 
 		[ "$status" -eq 1 ] || return 1
@@ -754,7 +754,7 @@ INNER
 	done
 }
 
-@test "mo update --nightly forwards the git-resolved commit to the installer" {
+@test "vo update --nightly forwards the git-resolved commit to the installer" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -765,7 +765,7 @@ INNER
 	local latest_commit="f42c0debbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "1.41.0"
+	make_manual_void_install "$manual_bin" "$manual_config" "1.41.0"
 	make_nightly_api_failure_stubs "$fake_bin" "$latest_commit"
 	printf 'CHANNEL=nightly\nCOMMIT_HASH=deadbee\n' > "$manual_config/install_channel"
 	: > "$curl_url_log"
@@ -778,15 +778,15 @@ INNER
 		GIT_ARGS_LOG="$git_args_log" \
 		INSTALLER_ARGS_LOG="$installer_args_log" \
 		INSTALLER_COMMIT_LOG="$installer_commit_log" \
-		"$manual_bin/mo" update --nightly
+		"$manual_bin/vo" update --nightly
 
 	[ "$status" -eq 0 ] || return 1
 	[ -f "$installer_args_log" ] || return 1
 	[ "$(cat "$installer_commit_log")" = "$latest_commit" ] || return 1
-	grep -q 'raw.githubusercontent.com/tw93/mole/main/install.sh' "$curl_url_log" || return 1
+	grep -q 'raw.githubusercontent.com/PandaUprising/void/main/install.sh' "$curl_url_log" || return 1
 }
 
-@test "mo update --nightly --force reinstalls even when the installed commit is current" {
+@test "vo update --nightly --force reinstalls even when the installed commit is current" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -797,7 +797,7 @@ INNER
 	local latest_commit="e31d46faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "1.41.0"
+	make_manual_void_install "$manual_bin" "$manual_config" "1.41.0"
 	make_nightly_update_curl_stub "$fake_bin" "$latest_commit"
 	printf 'CHANNEL=nightly\nCOMMIT_HASH=e31d46f\n' > "$manual_config/install_channel"
 	: > "$curl_url_log"
@@ -809,17 +809,17 @@ INNER
 		INSTALLER_ARGS_LOG="$installer_args_log" \
 		INSTALLER_VERSION_LOG="$installer_version_log" \
 		INSTALLER_COMMIT_LOG="$installer_commit_log" \
-		"$manual_bin/mo" update --nightly --force
+		"$manual_bin/vo" update --nightly --force
 
 	[ "$status" -eq 0 ]
 	[ -f "$installer_args_log" ]
 	grep -q -- "--prefix" "$installer_args_log"
 	[ "$(cat "$installer_version_log")" = "main" ]
 	[ "$(cat "$installer_commit_log")" = "$latest_commit" ] || return 1
-	grep -q "raw.githubusercontent.com/tw93/mole/main/install.sh" "$curl_url_log"
+	grep -q "raw.githubusercontent.com/PandaUprising/void/main/install.sh" "$curl_url_log"
 }
 
-@test "mo update tells installer to reuse sudo after parent authentication" {
+@test "vo update tells installer to reuse sudo after parent authentication" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -830,9 +830,9 @@ INNER
 	local sudo_log="$TEST_ROOT/sudo.log"
 	local current_version
 
-	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/mole" | head -1)"
+	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/void" | head -1)"
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "1.41.0"
+	make_manual_void_install "$manual_bin" "$manual_config" "1.41.0"
 	make_update_curl_stub "$fake_bin" "$current_version"
 	chmod a-w "$manual_bin"
 	cat > "$fake_bin/sudo" << 'SCRIPT'
@@ -846,15 +846,15 @@ SCRIPT
 
 	run env \
 		HOME="$HOME" \
-		MOLE_TEST_MODE=0 \
-		MOLE_TEST_NO_AUTH=0 \
+		VOID_TEST_MODE=0 \
+		VOID_TEST_NO_AUTH=0 \
 		PATH="$fake_bin:/usr/bin:/bin" \
 		CURL_URL_LOG="$curl_url_log" \
 		INSTALLER_ARGS_LOG="$installer_args_log" \
 		INSTALLER_VERSION_LOG="$installer_version_log" \
 		INSTALLER_SUDO_AUTH_LOG="$installer_sudo_auth_log" \
 		SUDO_LOG="$sudo_log" \
-		"$manual_bin/mo" update --force
+		"$manual_bin/vo" update --force
 
 	chmod u+w "$manual_bin"
 
@@ -862,10 +862,10 @@ SCRIPT
 	[ -f "$installer_sudo_auth_log" ]
 	[ "$(cat "$installer_sudo_auth_log")" = "1" ]
 	grep -q -- "-n true" "$sudo_log"
-	grep -q "raw.githubusercontent.com/tw93/mole/V${current_version#V}/install.sh" "$curl_url_log"
+	grep -q "raw.githubusercontent.com/PandaUprising/void/V${current_version#V}/install.sh" "$curl_url_log"
 }
 
-@test "mo update aborts when the sudo session cannot reach the installer child" {
+@test "vo update aborts when the sudo session cannot reach the installer child" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -875,9 +875,9 @@ SCRIPT
 	local sudo_count="$TEST_ROOT/sudo.count"
 	local current_version
 
-	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/mole" | head -1)"
+	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/void" | head -1)"
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "1.41.0"
+	make_manual_void_install "$manual_bin" "$manual_config" "1.41.0"
 	make_update_curl_stub "$fake_bin" "$current_version"
 	chmod a-w "$manual_bin"
 
@@ -905,28 +905,28 @@ SCRIPT
 
 	run env \
 		HOME="$HOME" \
-		MOLE_TEST_MODE=0 \
-		MOLE_TEST_NO_AUTH=0 \
+		VOID_TEST_MODE=0 \
+		VOID_TEST_NO_AUTH=0 \
 		PATH="$fake_bin:/usr/bin:/bin" \
 		CURL_URL_LOG="$curl_url_log" \
 		INSTALLER_ARGS_LOG="$installer_args_log" \
 		SUDO_LOG="$sudo_log" \
 		SUDO_COUNT="$sudo_count" \
-		"$manual_bin/mo" update --force
+		"$manual_bin/vo" update --force
 
 	chmod u+w "$manual_bin"
 
 	[ "$status" -eq 1 ] || return 1
 	[[ "$output" == *"Admin access cannot be handed to the installer"* ]] || return 1
-	[[ "$output" == *"sudo -v && mo update"* ]] || return 1
+	[[ "$output" == *"sudo -v && vo update"* ]] || return 1
 	[ ! -e "$installer_args_log" ] || return 1
 	[ "$(cat "$sudo_count")" -ge 2 ] || return 1
 }
 
 @test "installer sudo reuse uses non-interactive sudo checks" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc << 'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
-mole_source_installer
+void_source_installer
 
 INSTALL_DIR="$HOME/install"
 CONFIG_DIR="$HOME/config"
@@ -945,11 +945,11 @@ sudo() {
 	return 0
 }
 
-MOLE_ASSUME_SUDO_AUTH=1 ensure_sudo_ready
+VOID_ASSUME_SUDO_AUTH=1 ensure_sudo_ready
 grep -qx -- "-n -v" "$SUDO_LOG" || { echo "WRONG: sudo validation was interactive"; cat "$SUDO_LOG"; exit 1; }
 
 : > "$SUDO_LOG"
-MOLE_ASSUME_SUDO_AUTH=1 maybe_sudo true
+VOID_ASSUME_SUDO_AUTH=1 maybe_sudo true
 grep -qx -- "-n true" "$SUDO_LOG" || { echo "WRONG: sudo command was interactive"; cat "$SUDO_LOG"; exit 1; }
 
 chmod u+w "$INSTALL_DIR"
@@ -958,42 +958,42 @@ EOF
 	[ "$status" -eq 0 ]
 }
 
-@test "mo update keeps Homebrew installs on the Homebrew update path" {
+@test "vo update keeps Homebrew installs on the Homebrew update path" {
 	local fake_brew_bin="$TEST_ROOT/homebrew/bin"
-	local fake_brew_mole="$TEST_ROOT/homebrew/Cellar/mole/9.9.9/bin/mole"
+	local fake_brew_void="$TEST_ROOT/homebrew/Cellar/void/9.9.9/bin/void"
 	local brew_log="$TEST_ROOT/brew.log"
 
-	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_mole"
+	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_void"
 	: > "$brew_log"
 
 	run env \
 		HOME="$HOME" \
 		PATH="$fake_brew_bin:/usr/bin:/bin" \
 		BREW_LOG="$brew_log" \
-		"$fake_brew_bin/mo" update
+		"$fake_brew_bin/vo" update
 
 	[ "$status" -eq 0 ]
 	grep -q '^update$' "$brew_log"
-	grep -q '^upgrade mole$' "$brew_log"
+	grep -q '^upgrade void$' "$brew_log"
 }
 
-@test "mo update --nightly sends Homebrew installs to the formula's main build" {
+@test "vo update --nightly sends Homebrew installs to the formula's main build" {
 	local fake_brew_bin="$TEST_ROOT/homebrew/bin"
-	local fake_brew_mole="$TEST_ROOT/homebrew/Cellar/mole/9.9.9/bin/mole"
+	local fake_brew_void="$TEST_ROOT/homebrew/Cellar/void/9.9.9/bin/void"
 	local brew_log="$TEST_ROOT/brew.log"
 
-	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_mole"
+	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_void"
 	: > "$brew_log"
 
 	run env \
 		HOME="$HOME" \
 		PATH="$fake_brew_bin:/usr/bin:/bin" \
 		BREW_LOG="$brew_log" \
-		"$fake_brew_bin/mo" update --nightly
+		"$fake_brew_bin/vo" update --nightly
 
 	[ "$status" -eq 1 ] || { echo "$output"; return 1; }
-	[[ "$output" == *"brew install --HEAD mole"* ]] || { echo "$output"; return 1; }
-	# The script install refuses while Homebrew owns mole.
+	[[ "$output" == *"brew install --HEAD void"* ]] || { echo "$output"; return 1; }
+	# The script install refuses while Homebrew owns void.
 	[[ "$output" != *"via script"* ]] || { echo "$output"; return 1; }
 	if grep -q '^upgrade' "$brew_log"; then
 		cat "$brew_log"
@@ -1013,18 +1013,18 @@ run_with_timeout() {
 	shift
 	printf '%s|%s\n' "$timeout" "$*" >> "$trace"
 	case "$*" in
-		"brew upgrade mole") printf 'already installed\n' ;;
-		"mo --version") printf 'Mole version 9.9.9\n' ;;
+		"brew upgrade void") printf 'already installed\n' ;;
+		"vo --version") printf 'Void version 9.9.9\n' ;;
 	esac
 }
-mo() {
+vo() {
 	printf 'UNEXPECTED_DIRECT_MO\n'
 	return 1
 }
-export -f mo
+export -f vo
 
 update_via_homebrew "1.0.0"
-grep -qFx "$MOLE_TIMEOUT_QUICK_DETECT_SEC|mo --version" "$trace"
+grep -qFx "$VOID_TIMEOUT_QUICK_DETECT_SEC|vo --version" "$trace"
 EOF
 
 	[ "$status" -eq 0 ] || {
@@ -1043,11 +1043,11 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 run_with_timeout() {
 	shift
 	case "$*" in
-		"brew upgrade mole") printf '%s\n' "${UPGRADE_OUTPUT:-==> Upgrading mole}" ;;
-		"brew list --versions mole") printf 'mole 9.9.9\n' ;;
+		"brew upgrade void") printf '%s\n' "${UPGRADE_OUTPUT:-==> Upgrading void}" ;;
+		"brew list --versions void") printf 'void 9.9.9\n' ;;
 	esac
 }
-UPGRADE_OUTPUT="Warning: mole 9.9.9 already installed" update_via_homebrew "9.9.9"
+UPGRADE_OUTPUT="Warning: void 9.9.9 already installed" update_via_homebrew "9.9.9"
 # Its own scratch files are not cleanup and must not be logged as such.
 [[ ! -s "$OPERATIONS_LOG_FILE" ]] || exit 1
 update_via_homebrew "1.0.0"
@@ -1058,7 +1058,7 @@ EOF
 		echo "$output"
 		return 1
 	}
-	[[ "$output" == *"[update] REBUILT Homebrew mole (updated to 9.9.9)"* ]]
+	[[ "$output" == *"[update] REBUILT Homebrew void (updated to 9.9.9)"* ]]
 }
 
 @test "Homebrew update reads already installed from an upgrade output larger than a pipe buffer" {
@@ -1069,13 +1069,13 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 run_with_timeout() {
 	shift
 	case "$*" in
-		"brew upgrade mole")
-			printf 'Warning: mole 9.9.9 already installed\n'
+		"brew upgrade void")
+			printf 'Warning: void 9.9.9 already installed\n'
 			# Over the 64KB pipe buffer: an echo piped into grep -q took SIGPIPE
 			# after the first match and pipefail read the match as absent.
 			awk 'BEGIN { for (i = 0; i < 70000; i++) print "==> filler line" }'
 			;;
-		"brew list --versions mole") printf 'mole 9.9.9\n' ;;
+		"brew list --versions void") printf 'void 9.9.9\n' ;;
 	esac
 }
 update_via_homebrew "9.9.9" > "$HOME/update.out" 2>&1
@@ -1122,7 +1122,7 @@ mkdir -p "$HOME"
 set -m
 (
 	source "$PROJECT_ROOT/lib/core/common.sh"
-	MO_TIMEOUT_BIN="$FAKEBIN/fake-timeout"
+	VO_TIMEOUT_BIN="$FAKEBIN/fake-timeout"
 	update_via_homebrew "1.0.0"
 ) &
 pid=$!
@@ -1164,12 +1164,12 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 run_with_timeout() {
 	shift
 	case "$*" in
-		"brew upgrade mole") printf '==> Upgrading mole\n' ;;
-		"brew list --versions mole") printf 'mole 9.9.9\n' ;;
+		"brew upgrade void") printf '==> Upgrading void\n' ;;
+		"brew list --versions void") printf 'void 9.9.9\n' ;;
 	esac
 }
 # Ctrl-C during the network fetch ends the run after brew already upgraded.
-mole_print_release_highlights() { exit 130; }
+void_print_release_highlights() { exit 130; }
 (update_via_homebrew "1.0.0") || true
 cat "$OPERATIONS_LOG_FILE"
 EOF
@@ -1178,17 +1178,17 @@ EOF
 		echo "$output"
 		return 1
 	}
-	[[ "$output" == *"[update] REBUILT Homebrew mole (updated to 9.9.9)"* ]]
+	[[ "$output" == *"[update] REBUILT Homebrew void (updated to 9.9.9)"* ]]
 }
 
-@test "mo update preserves actionable Homebrew diagnostics on failure (#1247)" {
+@test "vo update preserves actionable Homebrew diagnostics on failure (#1247)" {
 	local fake_brew_bin="$TEST_ROOT/homebrew/bin"
-	local fake_brew_mole="$TEST_ROOT/homebrew/Cellar/mole/9.9.9/bin/mole"
+	local fake_brew_void="$TEST_ROOT/homebrew/Cellar/void/9.9.9/bin/void"
 	local brew_log="$TEST_ROOT/brew.log"
 	local brew_upgrade_output
 	brew_upgrade_output=$'Error: Your Xcode (26.0.1) at /Applications/Xcode.app is too outdated.\nPlease update to Xcode 27.0 (or delete it).\nXcode can be updated from:\n  https://developer.apple.com/download/all/'
 
-	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_mole"
+	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_void"
 	: > "$brew_log"
 
 	run env \
@@ -1197,7 +1197,7 @@ EOF
 		BREW_LOG="$brew_log" \
 		BREW_UPGRADE_OUTPUT="$brew_upgrade_output" \
 		BREW_UPGRADE_STATUS=1 \
-		"$fake_brew_bin/mo" update
+		"$fake_brew_bin/vo" update
 
 	[ "$status" -ne 0 ]
 	[[ "$output" == *"Homebrew upgrade failed"* ]] || return 1
@@ -1205,12 +1205,12 @@ EOF
 	[[ "$output" == *"https://developer.apple.com/download/all/"* ]]
 }
 
-@test "mo update trusts a nonzero Homebrew exit without Error text (#1247)" {
+@test "vo update trusts a nonzero Homebrew exit without Error text (#1247)" {
 	local fake_brew_bin="$TEST_ROOT/homebrew/bin"
-	local fake_brew_mole="$TEST_ROOT/homebrew/Cellar/mole/9.9.9/bin/mole"
+	local fake_brew_void="$TEST_ROOT/homebrew/Cellar/void/9.9.9/bin/void"
 	local brew_log="$TEST_ROOT/brew.log"
 
-	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_mole"
+	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_void"
 	: > "$brew_log"
 
 	run env \
@@ -1219,7 +1219,7 @@ EOF
 		BREW_LOG="$brew_log" \
 		BREW_UPGRADE_OUTPUT="The upgrade command was interrupted" \
 		BREW_UPGRADE_STATUS=124 \
-		"$fake_brew_bin/mo" update
+		"$fake_brew_bin/vo" update
 
 	[ "$status" -ne 0 ]
 	[[ "$output" == *"Homebrew upgrade failed"* ]] || return 1
@@ -1227,12 +1227,12 @@ EOF
 	[[ "$output" != *"Updated to latest version"* ]]
 }
 
-@test "mo update does not report the latest version when brew update failed" {
+@test "vo update does not report the latest version when brew update failed" {
 	local fake_brew_bin="$TEST_ROOT/homebrew/bin"
-	local fake_brew_mole="$TEST_ROOT/homebrew/Cellar/mole/9.9.9/bin/mole"
+	local fake_brew_void="$TEST_ROOT/homebrew/Cellar/void/9.9.9/bin/void"
 	local brew_log="$TEST_ROOT/brew.log"
 
-	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_mole"
+	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_void"
 	: > "$brew_log"
 
 	# With HOMEBREW_NO_AUTO_UPDATE set, brew upgrade compares against the
@@ -1243,24 +1243,24 @@ EOF
 		BREW_LOG="$brew_log" \
 		BREW_UPDATE_OUTPUT="Error: Failed to download https://formulae.brew.sh/api/formula.jws.json" \
 		BREW_UPDATE_STATUS=1 \
-		BREW_UPGRADE_OUTPUT="Warning: mole 9.9.9 already installed" \
-		"$fake_brew_bin/mo" update
+		BREW_UPGRADE_OUTPUT="Warning: void 9.9.9 already installed" \
+		"$fake_brew_bin/vo" update
 
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 	[[ "$output" != *"Already on latest version"* ]] || return 1
 	[[ "$output" == *"Could not refresh Homebrew"* ]] || return 1
 	[[ "$output" == *"Failed to download https://formulae.brew.sh/api/formula.jws.json"* ]] || return 1
-	[[ "$output" == *"then run mo update again"* ]] || return 1
+	[[ "$output" == *"then run vo update again"* ]] || return 1
 	# The stale-launcher repair still runs (it starts with brew --prefix).
 	grep -qx -- '--prefix' "$brew_log"
 }
 
-@test "mo update does not call an upgrade the latest version when brew update failed" {
+@test "vo update does not call an upgrade the latest version when brew update failed" {
 	local fake_brew_bin="$TEST_ROOT/homebrew/bin"
-	local fake_brew_mole="$TEST_ROOT/homebrew/Cellar/mole/9.9.9/bin/mole"
+	local fake_brew_void="$TEST_ROOT/homebrew/Cellar/void/9.9.9/bin/void"
 	local brew_log="$TEST_ROOT/brew.log"
 
-	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_mole"
+	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_void"
 	: > "$brew_log"
 
 	# The formula data on disk is newer than the install, so the upgrade
@@ -1271,8 +1271,8 @@ EOF
 		BREW_LOG="$brew_log" \
 		BREW_UPDATE_OUTPUT="Error: Failed to download https://formulae.brew.sh/api/formula.jws.json" \
 		BREW_UPDATE_STATUS=1 \
-		BREW_UPGRADE_OUTPUT="==> Upgrading mole" \
-		"$fake_brew_bin/mo" update
+		BREW_UPGRADE_OUTPUT="==> Upgrading void" \
+		"$fake_brew_bin/vo" update
 
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 	[[ "$output" != *"Updated to latest version"* ]] || return 1
@@ -1281,14 +1281,14 @@ EOF
 	[[ "$output" == *"Failed to download https://formulae.brew.sh/api/formula.jws.json"* ]]
 }
 
-@test "mo update never treats mixed failure output as already installed" {
+@test "vo update never treats mixed failure output as already installed" {
 	local fake_brew_bin="$TEST_ROOT/homebrew/bin"
-	local fake_brew_mole="$TEST_ROOT/homebrew/Cellar/mole/9.9.9/bin/mole"
+	local fake_brew_void="$TEST_ROOT/homebrew/Cellar/void/9.9.9/bin/void"
 	local brew_log="$TEST_ROOT/brew.log"
 	local brew_upgrade_output
-	brew_upgrade_output=$'mole 1.48.0 already installed\nError: simulated upgrade failure'
+	brew_upgrade_output=$'void 1.48.0 already installed\nError: simulated upgrade failure'
 
-	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_mole"
+	make_homebrew_shadow "$fake_brew_bin" "$fake_brew_void"
 	: > "$brew_log"
 
 	run env \
@@ -1297,7 +1297,7 @@ EOF
 		BREW_LOG="$brew_log" \
 		BREW_UPGRADE_OUTPUT="$brew_upgrade_output" \
 		BREW_UPGRADE_STATUS=1 \
-		"$fake_brew_bin/mo" update
+		"$fake_brew_bin/vo" update
 
 	[ "$status" -ne 0 ]
 	[[ "$output" == *"Homebrew upgrade failed"* ]] || return 1
@@ -1362,15 +1362,15 @@ while [[ \$# -gt 0 ]]; do
 			;;
 	esac
 done
-printf '%s|%s|%s\n' "\${MOLE_VERSION:-}" "\$prefix" "\$config" >> "\$HEAL_LOG"
+printf '%s|%s|%s\n' "\${VOID_VERSION:-}" "\$prefix" "\$config" >> "\$HEAL_LOG"
 mkdir -p "\$prefix" "\$config/bin"
-printf '#!/bin/bash\necho "Mole version %s"\n' "\${MOLE_VERSION#V}" > "\$prefix/mole.healed"
+printf '#!/bin/bash\necho "Void version %s"\n' "\${VOID_VERSION#V}" > "\$prefix/void.healed"
 printf '#!/bin/bash\nexit 0\n' > "\$config/bin/analyze-go"
 cp "\$config/bin/analyze-go" "\$config/bin/status-go"
-chmod +x "\$prefix/mole.healed"
+chmod +x "\$prefix/void.healed"
 chmod +x "\$config/bin/analyze-go" "\$config/bin/status-go"
-mv "\$prefix/mole.healed" "\$prefix/mole"
-printf 'CHANNEL=stable\nINSTALL_RECEIPT=%s\n' "\${MOLE_INSTALL_RECEIPT:-}" > "\$config/install_channel"
+mv "\$prefix/void.healed" "\$prefix/void"
+printf 'CHANNEL=stable\nINSTALL_RECEIPT=%s\n' "\${VOID_INSTALL_RECEIPT:-}" > "\$config/install_channel"
 rm -f "\$config/.helper_install_incomplete"
 HEAL
 	exit 0
@@ -1403,13 +1403,13 @@ done
 if [[ -n "$out" ]]; then
 	cat > "$out" <<'INSTALLER'
 #!/usr/bin/env bash
-echo "Updated to latest version, ${MOLE_VERSION#V}"
+echo "Updated to latest version, ${VOID_VERSION#V}"
 exit 0
 INSTALLER
 	exit 0
 fi
 
-if [[ "$url" == *"api.github.com/repos/tw93/mole/commits/main"* ]]; then
+if [[ "$url" == *"api.github.com/repos/PandaUprising/void/commits/main"* ]]; then
 	printf '{"sha":"%s"}\n' "$FALSE_SUCCESS_COMMIT"
 	exit 0
 fi
@@ -1425,43 +1425,43 @@ SCRIPT
 	chmod +x "$bin_dir/curl"
 }
 
-@test "mo update rejects staged installer success when the stable generation did not change" {
+@test "vo update rejects staged installer success when the stable generation did not change" {
 	local manual_bin="$TEST_ROOT/false-stable/bin"
 	local manual_config="$TEST_ROOT/false-stable/config"
 	local fake_bin="$TEST_ROOT/false-stable/fake-bin"
 	local current_version
-	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/mole" | head -1)"
+	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/void" | head -1)"
 
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "0.0.1"
+	make_manual_void_install "$manual_bin" "$manual_config" "0.0.1"
 	make_false_success_curl_stub "$fake_bin"
 
 	run env HOME="$HOME" PATH="$fake_bin:/usr/bin:/bin" \
 		FALSE_SUCCESS_VERSION="$current_version" \
 		FALSE_SUCCESS_COMMIT="abc1234aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" \
-		"$manual_bin/mo" update
+		"$manual_bin/vo" update
 
 	[ "$status" -ne 0 ]
 	[[ "$output" == *"Retrying with a direct reinstall"* ]] || return 1
 	[[ "$output" == *"Update failed"* ]] || return 1
 	[[ "$output" != *"Updated to latest version"* ]] || return 1
-	[ "$("$manual_bin/mole" --version | awk 'NF {print $NF; exit}')" = "0.0.1" ]
+	[ "$("$manual_bin/void" --version | awk 'NF {print $NF; exit}')" = "0.0.1" ]
 }
 
-@test "mo update rejects staged installer success when nightly receipt and commit stay stale" {
+@test "vo update rejects staged installer success when nightly receipt and commit stay stale" {
 	local manual_bin="$TEST_ROOT/false-nightly/bin"
 	local manual_config="$TEST_ROOT/false-nightly/config"
 	local fake_bin="$TEST_ROOT/false-nightly/fake-bin"
 	local latest_commit="abc1234aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "1.41.0"
+	make_manual_void_install "$manual_bin" "$manual_config" "1.41.0"
 	printf 'CHANNEL=nightly\nCOMMIT_HASH=deadbee\nINSTALL_RECEIPT=old-receipt\n' > "$manual_config/install_channel"
 	make_false_success_curl_stub "$fake_bin"
 
 	run env HOME="$HOME" PATH="$fake_bin:/usr/bin:/bin" \
 		FALSE_SUCCESS_VERSION="1.49.0" FALSE_SUCCESS_COMMIT="$latest_commit" \
-		"$manual_bin/mo" update --nightly
+		"$manual_bin/vo" update --nightly
 
 	[ "$status" -ne 0 ]
 	[[ "$output" == *"Retrying with a direct reinstall"* ]] || return 1
@@ -1470,7 +1470,7 @@ SCRIPT
 	grep -qFx 'COMMIT_HASH=deadbee' "$manual_config/install_channel"
 }
 
-@test "mo update self-heals with a direct reinstall when the staged installer fails (#1297)" {
+@test "vo update self-heals with a direct reinstall when the staged installer fails (#1297)" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -1479,9 +1479,9 @@ SCRIPT
 	local curl_url_log="$TEST_ROOT/curl.urls"
 	local current_version
 
-	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/mole" | head -1)"
+	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/void" | head -1)"
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "0.0.1"
+	make_manual_void_install "$manual_bin" "$manual_config" "0.0.1"
 	make_self_heal_curl_stub "$fake_bin" "$current_version" "heal"
 	: > "$curl_url_log"
 	: > "$installer_args_log"
@@ -1493,18 +1493,18 @@ SCRIPT
 		CURL_URL_LOG="$curl_url_log" \
 		INSTALLER_ARGS_LOG="$installer_args_log" \
 		HEAL_LOG="$heal_log" \
-		"$manual_bin/mo" update
+		"$manual_bin/vo" update
 
 	[ "$status" -eq 0 ] || return 1
 	grep -q -- "--update" "$installer_args_log" || return 1
 	[[ "$output" == *"Retrying with a direct reinstall"* ]] || return 1
 	[[ "$output" == *"Updated to latest version, $current_version"* ]] || return 1
 	[ "$(cat "$heal_log")" = "V$current_version|$manual_bin|$manual_config" ] || return 1
-	grep -Fq "] [update] REBUILT " "$HOME/Library/Logs/mole/operations.log" || return 1
-	grep -Fq "(updated to $current_version)" "$HOME/Library/Logs/mole/operations.log" || return 1
+	grep -Fq "] [update] REBUILT " "$HOME/Library/Logs/void/operations.log" || return 1
+	grep -Fq "(updated to $current_version)" "$HOME/Library/Logs/void/operations.log" || return 1
 }
 
-@test "mo update prints the manual reinstall command when self-heal fails too" {
+@test "vo update prints the manual reinstall command when self-heal fails too" {
 	local manual_bin="$TEST_ROOT/manual/bin"
 	local manual_config="$TEST_ROOT/manual/config"
 	local fake_bin="$TEST_ROOT/fake-bin"
@@ -1513,9 +1513,9 @@ SCRIPT
 	local curl_url_log="$TEST_ROOT/curl.urls"
 	local current_version
 
-	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/mole" | head -1)"
+	current_version="$(sed -n 's/^VERSION="\([^"]*\)"$/\1/p' "$PROJECT_ROOT/void" | head -1)"
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "0.0.1"
+	make_manual_void_install "$manual_bin" "$manual_config" "0.0.1"
 	make_self_heal_curl_stub "$fake_bin" "$current_version" "fail"
 	: > "$curl_url_log"
 	: > "$installer_args_log"
@@ -1527,12 +1527,12 @@ SCRIPT
 		CURL_URL_LOG="$curl_url_log" \
 		INSTALLER_ARGS_LOG="$installer_args_log" \
 		HEAL_LOG="$heal_log" \
-		"$manual_bin/mo" update
+		"$manual_bin/vo" update
 
 	[ "$status" -ne 0 ] || return 1
 	[[ "$output" == *"Retrying with a direct reinstall"* ]] || return 1
 	[[ "$output" == *"Update failed"* ]] || return 1
-	[[ "$output" == *"MOLE_VERSION=V$current_version"* ]] || return 1
+	[[ "$output" == *"VOID_VERSION=V$current_version"* ]] || return 1
 	[[ "$output" == *"--prefix $manual_bin"* ]] || return 1
 	[[ "$output" == *"--config $manual_config"* ]]
 }
@@ -1568,7 +1568,7 @@ INSTALLER
 	exit 0
 fi
 
-if [[ "\$url" == *"api.github.com/repos/tw93/mole/commits/main"* ]]; then
+if [[ "\$url" == *"api.github.com/repos/PandaUprising/void/commits/main"* ]]; then
 	printf '{"sha":"%s"}\n' "$latest_commit"
 	exit 0
 fi
@@ -1593,11 +1593,11 @@ while [[ \$# -gt 0 ]]; do
 done
 mkdir -p "\$config"
 printf 'CHANNEL=nightly\nCOMMIT_HASH=%s\n' "\${LATEST_COMMIT:0:7}" > "\$config/install_channel"
-printf '%s|%s|%s\n' "\${MOLE_VERSION:-}" "\$prefix" "\$config" > "\$HEAL_LOG"
-[[ "\${MOLE_INSTALL_COMMIT:-}" == "$latest_commit" ]] || exit 1
-[[ "\${MOLE_INSTALL_RECEIPT:-}" == heal-* ]] || exit 1
+printf '%s|%s|%s\n' "\${VOID_VERSION:-}" "\$prefix" "\$config" > "\$HEAL_LOG"
+[[ "\${VOID_INSTALL_COMMIT:-}" == "$latest_commit" ]] || exit 1
+[[ "\${VOID_INSTALL_RECEIPT:-}" == heal-* ]] || exit 1
 printf 'CHANNEL=nightly\nCOMMIT_HASH=%s\nINSTALL_RECEIPT=%s\n' \
-	"\${MOLE_INSTALL_COMMIT:0:7}" "\$MOLE_INSTALL_RECEIPT" > "\$config/install_channel"
+	"\${VOID_INSTALL_COMMIT:0:7}" "\$VOID_INSTALL_RECEIPT" > "\$config/install_channel"
 HEAL
 	exit 0
 fi
@@ -1607,7 +1607,7 @@ SCRIPT
 	chmod +x "$bin_dir/curl"
 }
 
-@test "mo update --nightly self-heals the selected install and verifies the main commit" {
+@test "vo update --nightly self-heals the selected install and verifies the main commit" {
 	local manual_bin="$TEST_ROOT/manual-nightly/bin"
 	local manual_config="$TEST_ROOT/manual-nightly/config"
 	local fake_bin="$TEST_ROOT/nightly-fake-bin"
@@ -1615,7 +1615,7 @@ SCRIPT
 	local latest_commit="abc1234aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 	mkdir -p "$fake_bin"
-	make_manual_mole_install "$manual_bin" "$manual_config" "0.0.1"
+	make_manual_void_install "$manual_bin" "$manual_config" "0.0.1"
 	make_nightly_self_heal_curl_stub "$fake_bin" "$latest_commit"
 
 	run env \
@@ -1623,7 +1623,7 @@ SCRIPT
 		PATH="$fake_bin:/usr/bin:/bin" \
 		LATEST_COMMIT="$latest_commit" \
 		HEAL_LOG="$heal_log" \
-		"$manual_bin/mo" update --nightly
+		"$manual_bin/vo" update --nightly
 
 	[ "$status" -eq 0 ] || {
 		echo "$output"
@@ -1631,7 +1631,7 @@ SCRIPT
 	}
 	[[ "$output" == *"Retrying with a direct reinstall"* ]] || return 1
 	[[ "$output" == *"Updated to nightly build, abc1234"* ]] || return 1
-	grep -Fq "(updated to abc1234" "$HOME/Library/Logs/mole/operations.log" || return 1
+	grep -Fq "(updated to abc1234" "$HOME/Library/Logs/void/operations.log" || return 1
 	[ "$(cat "$heal_log")" = "main|$manual_bin|$manual_config" ] || return 1
 	grep -qFx 'CHANNEL=nightly' "$manual_config/install_channel" || return 1
 	grep -qFx 'COMMIT_HASH=abc1234' "$manual_config/install_channel"
@@ -1759,11 +1759,11 @@ unlink "$lock_path"
 	_update_release_lock "$lock_path" false "$UPDATE_LOCK_CONTROL" "$UPDATE_LOCK_HOLDER_PID" "$UPDATE_LOCK_ACQUIRED"
 )
 
-! compgen -G "$HOME/install/bin/.mole-update.lock/control.*" > /dev/null || exit 1
+! compgen -G "$HOME/install/bin/.void-update.lock/control.*" > /dev/null || exit 1
 
 declare -f _update_acquire_lock | grep -q '/usr/bin/lockf'
-declare -f update_mole | grep -q 'local UPDATE_LOCK_CONTROL=""'
-if _update_lock_remove_control "/tmp/not-a-mole-control" false "$lock_path"; then
+declare -f update_void | grep -q 'local UPDATE_LOCK_CONTROL=""'
+if _update_lock_remove_control "/tmp/not-a-void-control" false "$lock_path"; then
 	echo "UNEXPECTED_AMBIENT_CONTROL_REMOVAL"
 	exit 1
 fi
@@ -1787,10 +1787,10 @@ INNER
 	run env HOME="$HOME/wget-self-heal" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 mkdir -p "$HOME/config/bin" "$HOME/bin"
-printf '#!/bin/bash\necho "Mole version 0.0.1"\n' > "$HOME/bin/mole"
+printf '#!/bin/bash\necho "Void version 0.0.1"\n' > "$HOME/bin/void"
 printf '#!/bin/bash\nexit 0\n' > "$HOME/config/bin/analyze-go"
 cp "$HOME/config/bin/analyze-go" "$HOME/config/bin/status-go"
-chmod +x "$HOME/bin/mole" "$HOME/config/bin/analyze-go" "$HOME/config/bin/status-go"
+chmod +x "$HOME/bin/void" "$HOME/config/bin/analyze-go" "$HOME/config/bin/status-go"
 source "$PROJECT_ROOT/lib/core/common.sh"
 VERSION="0.0.1"
 SCRIPT_DIR="$HOME/config"
@@ -1805,7 +1805,7 @@ command() {
 	builtin command "$@"
 }
 wget() {
-	if [[ "$*" == *"api.github.com/repos/tw93/mole/commits/main"* ]]; then
+	if [[ "$*" == *"api.github.com/repos/PandaUprising/void/commits/main"* ]]; then
 		printf '{"sha":"%s"}\n' "$expected_commit"
 		return 0
 	fi
@@ -1822,14 +1822,14 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 mkdir -p "$config"
-[[ "${MOLE_INSTALL_COMMIT:-}" == "$expected_commit" ]] || exit 1
-[[ "${MOLE_INSTALL_RECEIPT:-}" == heal-* ]] || exit 1
-printf 'CHANNEL=nightly\nCOMMIT_HASH=def5678\nINSTALL_RECEIPT=%s\n' "$MOLE_INSTALL_RECEIPT" > "$config/install_channel"
+[[ "${VOID_INSTALL_COMMIT:-}" == "$expected_commit" ]] || exit 1
+[[ "${VOID_INSTALL_RECEIPT:-}" == heal-* ]] || exit 1
+printf 'CHANNEL=nightly\nCOMMIT_HASH=def5678\nINSTALL_RECEIPT=%s\n' "$VOID_INSTALL_RECEIPT" > "$config/install_channel"
 INSTALLER
 }
 
 [[ "$(get_latest_commit_from_github)" == "$expected_commit" ]] || exit 1
-_update_self_heal_reinstall 0 main "$HOME/bin" "$HOME/config" "$HOME/bin/mole" "nightly build" "$expected_commit"
+_update_self_heal_reinstall 0 main "$HOME/bin" "$HOME/config" "$HOME/bin/void" "nightly build" "$expected_commit"
 INNER
 
 	[ "$status" -eq 0 ] || {
@@ -1843,10 +1843,10 @@ INNER
 	run env HOME="$HOME/unknown-head-self-heal" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 mkdir -p "$HOME/config/bin" "$HOME/bin"
-printf '#!/bin/bash\necho "Mole version 0.0.1"\n' > "$HOME/bin/mole"
+printf '#!/bin/bash\necho "Void version 0.0.1"\n' > "$HOME/bin/void"
 printf '#!/bin/bash\nexit 0\n' > "$HOME/config/bin/analyze-go"
 cp "$HOME/config/bin/analyze-go" "$HOME/config/bin/status-go"
-chmod +x "$HOME/bin/mole" "$HOME/config/bin/analyze-go" "$HOME/config/bin/status-go"
+chmod +x "$HOME/bin/void" "$HOME/config/bin/analyze-go" "$HOME/config/bin/status-go"
 printf 'CHANNEL=nightly\nCOMMIT_HASH=deadbee\nINSTALL_RECEIPT=old-receipt\n' > "$HOME/config/install_channel"
 source "$PROJECT_ROOT/lib/core/common.sh"
 VERSION="0.0.1"
@@ -1867,15 +1867,15 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 mkdir -p "$config"
-[[ -z "${MOLE_INSTALL_COMMIT:-}" ]] || exit 1
-[[ "${MOLE_INSTALL_RECEIPT:-}" == heal-* ]] || exit 1
-printf 'CHANNEL=nightly\nINSTALL_RECEIPT=%s\n' "$MOLE_INSTALL_RECEIPT" > "$config/install_channel"
+[[ -z "${VOID_INSTALL_COMMIT:-}" ]] || exit 1
+[[ "${VOID_INSTALL_RECEIPT:-}" == heal-* ]] || exit 1
+printf 'CHANNEL=nightly\nINSTALL_RECEIPT=%s\n' "$VOID_INSTALL_RECEIPT" > "$config/install_channel"
 INSTALLER
 }
 
 # A GitHub API rate limit leaves the expected commit empty. The verified
 # reinstall must still report success instead of "Nightly update failed".
-_update_self_heal_reinstall 0 main "$HOME/bin" "$HOME/config" "$HOME/bin/mole" "nightly build" ""
+_update_self_heal_reinstall 0 main "$HOME/bin" "$HOME/config" "$HOME/bin/void" "nightly build" ""
 INNER
 
 	[ "$status" -eq 0 ] || {
@@ -1892,8 +1892,8 @@ INNER
 	run env HOME="$HOME/stale-receipt-self-heal" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 mkdir -p "$HOME/config" "$HOME/bin"
-printf '#!/bin/bash\necho "Mole version 0.0.1"\n' > "$HOME/bin/mole"
-chmod +x "$HOME/bin/mole"
+printf '#!/bin/bash\necho "Void version 0.0.1"\n' > "$HOME/bin/void"
+chmod +x "$HOME/bin/void"
 printf 'CHANNEL=nightly\nCOMMIT_HASH=deadbee\nINSTALL_RECEIPT=old-receipt\n' > "$HOME/config/install_channel"
 source "$PROJECT_ROOT/lib/core/common.sh"
 VERSION="0.0.1"
@@ -1904,7 +1904,7 @@ curl() {
 	printf '%s\n' '#!/usr/bin/env bash' 'exit 0'
 }
 
-if _update_self_heal_reinstall 0 main "$HOME/bin" "$HOME/config" "$HOME/bin/mole" "nightly build" ""; then
+if _update_self_heal_reinstall 0 main "$HOME/bin" "$HOME/config" "$HOME/bin/void" "nightly build" ""; then
 	exit 1
 fi
 exit 0
@@ -1925,11 +1925,11 @@ INNER
 	# The inner 0.1-second probe is the behavior under test. Keep the outer
 	# timeout as a generous deadman for a real regression so a loaded parallel
 	# CI runner cannot fail the correct path merely from scheduling delay.
-	run "$timeout_cmd" 10 env HOME="$HOME/bounded-version-self-heal" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TIMEOUT_QUICK_DETECT_SEC=0.1 /bin/bash --noprofile --norc << 'INNER'
+	run "$timeout_cmd" 10 env HOME="$HOME/bounded-version-self-heal" PROJECT_ROOT="$PROJECT_ROOT" VOID_TIMEOUT_QUICK_DETECT_SEC=0.1 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 mkdir -p "$HOME/config" "$HOME/bin"
-printf '#!/bin/bash\nsleep 30\n' > "$HOME/bin/mole"
-chmod +x "$HOME/bin/mole"
+printf '#!/bin/bash\nsleep 30\n' > "$HOME/bin/void"
+chmod +x "$HOME/bin/void"
 source "$PROJECT_ROOT/lib/core/common.sh"
 VERSION="0.0.1"
 SCRIPT_DIR="$HOME/config"
@@ -1946,11 +1946,11 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 mkdir -p "$config"
-printf 'CHANNEL=nightly\nCOMMIT_HASH=fee1bad\nINSTALL_RECEIPT=%s\n' "$MOLE_INSTALL_RECEIPT" > "$config/install_channel"
+printf 'CHANNEL=nightly\nCOMMIT_HASH=fee1bad\nINSTALL_RECEIPT=%s\n' "$VOID_INSTALL_RECEIPT" > "$config/install_channel"
 INSTALLER
 }
 
-if _update_self_heal_reinstall 0 main "$HOME/bin" "$HOME/config" "$HOME/bin/mole" "nightly build" ""; then
+if _update_self_heal_reinstall 0 main "$HOME/bin" "$HOME/config" "$HOME/bin/void" "nightly build" ""; then
 	exit 1
 fi
 exit 0
@@ -1991,7 +1991,7 @@ INSTALLER
 
 # The registry claims success but no binary exists at the install path.
 # Success asserted from installer output alone is the V1.47.1 shape.
-if _update_self_heal_reinstall 0 main "$HOME/bin" "$HOME/config" "$HOME/bin/mole" "nightly build" ""; then
+if _update_self_heal_reinstall 0 main "$HOME/bin" "$HOME/config" "$HOME/bin/void" "nightly build" ""; then
 	exit 1
 fi
 exit 0
@@ -2035,11 +2035,11 @@ fi
 if update_install_requires_sudo "$root/locked-bin/bin"; then
     echo "UNWRITABLE_DIR=needs-sudo"
 fi
-mkdir -p "$root/readonly-mole/bin"
-touch "$root/readonly-mole/bin/mole"
-chmod 444 "$root/readonly-mole/bin/mole"
-if ! update_install_requires_sudo "$root/readonly-mole/bin"; then
-    echo "READONLY_MOLE=no-sudo"
+mkdir -p "$root/readonly-void/bin"
+touch "$root/readonly-void/bin/void"
+chmod 444 "$root/readonly-void/bin/void"
+if ! update_install_requires_sudo "$root/readonly-void/bin"; then
+    echo "READONLY_VOID=no-sudo"
 fi
 EOF
 
@@ -2052,15 +2052,15 @@ EOF
 	[[ "$output" == *"UNWRITABLE_DIR=needs-sudo"* ]] || return 1
 	# A read-only entry script in a writable dir is replaced by atomic mv,
 	# which needs directory write only; the installer never sudos for it.
-	[[ "$output" == *"READONLY_MOLE=no-sudo"* ]] || return 1
+	[[ "$output" == *"READONLY_VOID=no-sudo"* ]] || return 1
 }
 
 @test "a Cellar symlink is a Homebrew install even when brew cannot confirm (#1488)" {
 	local case_root="$TEST_ROOT/cellar-evidence"
-	local cellar_mole="$case_root/Cellar/mole/9.9.9/bin/mole"
-	mkdir -p "$(dirname "$cellar_mole")" "$case_root/bin"
-	: > "$cellar_mole"
-	ln -s "$cellar_mole" "$case_root/bin/mole"
+	local cellar_void="$case_root/Cellar/void/9.9.9/bin/void"
+	mkdir -p "$(dirname "$cellar_void")" "$case_root/bin"
+	: > "$cellar_void"
+	ln -s "$cellar_void" "$case_root/bin/void"
 
 	run env PROJECT_ROOT="$PROJECT_ROOT" CASE_ROOT="$case_root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
@@ -2068,9 +2068,9 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
 # A flaky or absent brew must not flip the on-disk evidence to "manual":
 # that verdict is what let the manual updater overwrite brew's symlinks.
-brew_mole_formula_installed() { return 1; }
-is_homebrew_mole_path "$CASE_ROOT/bin/mole" false || exit 1
-is_homebrew_mole_path "$CASE_ROOT/bin/mole" true || exit 1
+brew_void_formula_installed() { return 1; }
+is_homebrew_void_path "$CASE_ROOT/bin/void" false || exit 1
+is_homebrew_void_path "$CASE_ROOT/bin/void" true || exit 1
 echo "CELLAR_EVIDENCE_OK"
 EOF
 
@@ -2083,7 +2083,7 @@ EOF
 
 @test "brew update repairs only launchers pinning a removed keg (#1488)" {
 	local prefix="$TEST_ROOT/heal-prefix"
-	mkdir -p "$prefix/bin" "$prefix/Cellar/mole/9.9.9/libexec"
+	mkdir -p "$prefix/bin" "$prefix/Cellar/void/9.9.9/libexec"
 	local brew_log="$TEST_ROOT/heal-brew.log"
 	: > "$brew_log"
 
@@ -2100,28 +2100,28 @@ brew() {
 }
 
 # 1. Stale brew wrapper: SCRIPT_DIR pins a Cellar keg that no longer exists.
-printf "#!/bin/bash\nSCRIPT_DIR='%s'\n" "$PREFIX/Cellar/mole/1.49.1/libexec" > "$PREFIX/bin/mole"
-_mole_repair_stale_brew_entries
-grep -q "link --overwrite mole" "$BREW_LOG" || { echo "MISSING_REPAIR"; exit 1; }
+printf "#!/bin/bash\nSCRIPT_DIR='%s'\n" "$PREFIX/Cellar/void/1.49.1/libexec" > "$PREFIX/bin/void"
+_void_repair_stale_brew_entries
+grep -q "link --overwrite void" "$BREW_LOG" || { echo "MISSING_REPAIR"; exit 1; }
 
 # 2. Healthy brew wrapper: keg exists, no relink.
 : > "$BREW_LOG"
-printf "#!/bin/bash\nSCRIPT_DIR='%s'\n" "$PREFIX/Cellar/mole/9.9.9/libexec" > "$PREFIX/bin/mole"
-_mole_repair_stale_brew_entries
+printf "#!/bin/bash\nSCRIPT_DIR='%s'\n" "$PREFIX/Cellar/void/9.9.9/libexec" > "$PREFIX/bin/void"
+_void_repair_stale_brew_entries
 grep -q "link --overwrite" "$BREW_LOG" && { echo "UNEXPECTED_REPAIR_HEALTHY"; exit 1; }
 
 # 3. Manual launcher: SCRIPT_DIR points at the config dir, never touched.
 : > "$BREW_LOG"
-printf '#!/bin/bash\nSCRIPT_DIR="%s"\n' "$HOME/.config/mole" > "$PREFIX/bin/mole"
-_mole_repair_stale_brew_entries
+printf '#!/bin/bash\nSCRIPT_DIR="%s"\n' "$HOME/.config/void" > "$PREFIX/bin/void"
+_void_repair_stale_brew_entries
 grep -q "link --overwrite" "$BREW_LOG" && { echo "UNEXPECTED_REPAIR_MANUAL"; exit 1; }
 
 # 4. Dangling symlink into a removed keg is evidence too.
 : > "$BREW_LOG"
-rm -f "$PREFIX/bin/mole"
-ln -s "$PREFIX/Cellar/mole/1.49.1/bin/mole" "$PREFIX/bin/mole"
-_mole_repair_stale_brew_entries
-grep -q "link --overwrite mole" "$BREW_LOG" || { echo "MISSING_REPAIR_DANGLING"; exit 1; }
+rm -f "$PREFIX/bin/void"
+ln -s "$PREFIX/Cellar/void/1.49.1/bin/void" "$PREFIX/bin/void"
+_void_repair_stale_brew_entries
+grep -q "link --overwrite void" "$BREW_LOG" || { echo "MISSING_REPAIR_DANGLING"; exit 1; }
 
 echo "HEAL_SHAPE_OK"
 EOF
@@ -2139,8 +2139,8 @@ EOF
 	# earlier default install decide which channel a relocated install updates
 	# from, which is how a stable install could silently start taking nightlies.
 	local relocated="$TEST_ROOT/relocated"
-	mkdir -p "$relocated" "$HOME/.config/mole"
-	printf 'CHANNEL=nightly\n' > "$HOME/.config/mole/install_channel"
+	mkdir -p "$relocated" "$HOME/.config/void"
+	printf 'CHANNEL=nightly\n' > "$HOME/.config/void/install_channel"
 	printf 'CHANNEL=stable\n' > "$relocated/install_channel"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" RELOCATED="$relocated" \
@@ -2162,7 +2162,7 @@ INNER
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
-curl() { printf 'https://github.com/tw93/Mole/releases/tag/V9.8.7\n'; }
+curl() { printf 'https://github.com/PandaUprising/Void/releases/tag/V9.8.7\n'; }
 [[ "$(get_latest_version)" == 9.8.7 ]] || exit 1
 SCRIPT
  [ "$status" -eq 0 ]
@@ -2174,7 +2174,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
 curl() { printf '{"versions":{"stable":"9.8.7","head":"HEAD"}}\n'; }
-brew() { echo 'mole: stable 1.0.0'; }
+brew() { echo 'void: stable 1.0.0'; }
 [[ "$(get_homebrew_latest_version)" == 9.8.7 ]] || exit 1
 SCRIPT
  [ "$status" -eq 0 ]
@@ -2186,15 +2186,15 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
 VERSION=1.0.0
-mkdir -p "$HOME/.cache/mole"
-printf 'Update 9.8.7 available\n' > "$HOME/.cache/mole/update_message"
+mkdir -p "$HOME/.cache/void"
+printf 'Update 9.8.7 available\n' > "$HOME/.cache/void/update_message"
 get_install_channel() { echo stable; }
 is_homebrew_install() { return 1; }
 get_latest_version_from_github() { echo ''; }
 get_latest_version() { echo ''; }
 check_for_updates
 sleep 1
-[[ "$(cat "$HOME/.cache/mole/update_message")" == 'Update 9.8.7 available' ]] || exit 1
+[[ "$(cat "$HOME/.cache/void/update_message")" == 'Update 9.8.7 available' ]] || exit 1
 SCRIPT
  [ "$status" -eq 0 ]
 }
@@ -2213,7 +2213,7 @@ sleep 1
 check_for_updates
 sleep 1
 [[ "$(wc -l < "$HOME/calls" | tr -d ' ')" == 1 ]] || exit 1
-[[ "$(cat "$HOME/.cache/mole/update_message")" == *9.8.7* ]] || exit 1
+[[ "$(cat "$HOME/.cache/void/update_message")" == *9.8.7* ]] || exit 1
 SCRIPT
  [ "$status" -eq 0 ]
 }
@@ -2221,15 +2221,15 @@ SCRIPT
 @test "main menu refreshes a notice arriving after its first draw" {
  run /bin/bash <<'SCRIPT'
 set -euo pipefail
-export MOLE_TEST_MODE=1 MOLE_SKIP_MAIN=1
-source "$PROJECT_ROOT/mole"
-mkdir -p "$HOME/.cache/mole"
+export VOID_TEST_MODE=1 VOID_SKIP_MAIN=1
+source "$PROJECT_ROOT/void"
+mkdir -p "$HOME/.cache/void"
 hide_cursor() { :; }; show_cursor() { :; }; drain_pending_input() { :; }
 show_main_menu() { echo "visible=${MAIN_MENU_SHOW_UPDATE}"; }
 read_key() {
  if [[ ! -f "$HOME/first" ]]; then
   touch "$HOME/first"
-  printf 'Update 9.8.7 available\n' > "$HOME/.cache/mole/update_message"
+  printf 'Update 9.8.7 available\n' > "$HOME/.cache/void/update_message"
   echo DOWN
  else echo QUIT
  fi
@@ -2244,8 +2244,8 @@ SCRIPT
 @test "update shortcut remains visible alongside Touch ID setup" {
  run /bin/bash <<'SCRIPT'
 set -euo pipefail
-export MOLE_TEST_MODE=1 MOLE_SKIP_MAIN=1
-source "$PROJECT_ROOT/mole"
+export VOID_TEST_MODE=1 VOID_SKIP_MAIN=1
+source "$PROJECT_ROOT/void"
 _main_menu_controls_line false true
 SCRIPT
  [ "$status" -eq 0 ]
@@ -2277,18 +2277,18 @@ ANSWER=9.8.7
 check_for_updates
 sleep 1
 [[ "$(wc -l < "$HOME/calls" | tr -d ' ')" == 2 ]] || exit 1
-[[ "$(cat "$HOME/.cache/mole/update_message")" == *9.8.7* ]] || exit 1
+[[ "$(cat "$HOME/.cache/void/update_message")" == *9.8.7* ]] || exit 1
 VERSION=9.8.7
 check_for_updates
 sleep 1
 [[ "$(wc -l < "$HOME/calls" | tr -d ' ')" == 3 ]] || exit 1
-[[ ! -s "$HOME/.cache/mole/update_message" ]] || exit 1
+[[ ! -s "$HOME/.cache/void/update_message" ]] || exit 1
 CLOCK=190002
 ANSWER=9.9.0
 check_for_updates
 sleep 1
 [[ "$(wc -l < "$HOME/calls" | tr -d ' ')" == 4 ]] || exit 1
-[[ "$(cat "$HOME/.cache/mole/update_message")" == *9.9.0* ]] || exit 1
+[[ "$(cat "$HOME/.cache/void/update_message")" == *9.9.0* ]] || exit 1
 SCRIPT
  [ "$status" -eq 0 ]
 }
@@ -2306,7 +2306,7 @@ get_homebrew_latest_version() { echo 9.8.7; }
 check_for_updates
 sleep 1
 [[ ! -e "$HOME/wrong-provider" ]] || exit 1
-[[ "$(cat "$HOME/.cache/mole/update_message")" == *9.8.7* ]] || exit 1
+[[ "$(cat "$HOME/.cache/void/update_message")" == *9.8.7* ]] || exit 1
 SCRIPT
  [ "$status" -eq 0 ]
 }
@@ -2316,7 +2316,7 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
-curl() { echo 'https://raw.githubusercontent.com/tw93/mole/main/mole'; }
+curl() { echo 'https://raw.githubusercontent.com/PandaUprising/void/main/void'; }
 [[ -z "$(get_latest_version)" ]] || exit 1
 curl() { echo '{"tag_name":"V1.60.0-beta.1"}'; }
 [[ -z "$(get_latest_version_from_github)" ]] || exit 1
@@ -2378,8 +2378,8 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
-MOLE_SYSTEM_GIT_STUB="$FAKE_BIN/git"
-MOLE_XCODE_SELECT_BIN="$FAKE_BIN/xcode-select"
+VOID_SYSTEM_GIT_STUB="$FAKE_BIN/git"
+VOID_XCODE_SELECT_BIN="$FAKE_BIN/xcode-select"
 printf 'version=%s\n' "$(get_latest_version_from_git)"
 SCRIPT
 		[ "$status" -eq 0 ] || return 1
@@ -2404,7 +2404,7 @@ get_install_channel() { echo stable; }
 is_homebrew_install() { return 1; }
 get_latest_version_from_github() { echo ''; }
 get_latest_version() { echo ''; }
-cache="$HOME/.cache/mole"
+cache="$HOME/.cache/void"
 mkdir -p "$cache"
 
 # Read-only cache directory: the atomic write cannot create its scratch file.
@@ -2437,9 +2437,9 @@ is_homebrew_install() { return 1; }
 get_latest_version_from_github() { echo ''; }
 get_latest_version() { echo ''; }
 SCRIPT_DIR="$HOME/no-install"
-mkdir -p "$HOME/.config/mole"
-printf 'CHANNEL=stable\nCOMMIT_HASH=abc\n' > "$HOME/.config/mole/install_channel"
-chmod 000 "$HOME/.config/mole/install_channel"
+mkdir -p "$HOME/.config/void"
+printf 'CHANNEL=stable\nCOMMIT_HASH=abc\n' > "$HOME/.config/void/install_channel"
+chmod 000 "$HOME/.config/void/install_channel"
 # Control: the receipt probes do print when nothing silences them.
 get_install_channel > /dev/null 2> "$HOME/control" || true
 [[ -s "$HOME/control" ]] || exit 1
@@ -2447,19 +2447,19 @@ check_for_updates 2> "$HOME/stderr"
 sleep 1
 [[ ! -s "$HOME/stderr" ]] || { cat "$HOME/stderr"; exit 1; }
 SCRIPT
- chmod 644 "$HOME/.config/mole/install_channel"
+ chmod 644 "$HOME/.config/void/install_channel"
  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "update throttle is shared by every name that starts one install" {
  mkdir -p "$TEST_ROOT/bin"
- ln -s "$PROJECT_ROOT/mole" "$TEST_ROOT/bin/mole"
- ln -s "$PROJECT_ROOT/mole" "$TEST_ROOT/bin/mo-alias"
+ ln -s "$PROJECT_ROOT/void" "$TEST_ROOT/bin/void"
+ ln -s "$PROJECT_ROOT/void" "$TEST_ROOT/bin/vo-alias"
  run /bin/bash <<'SCRIPT'
 set -euo pipefail
 probe() {
  /bin/bash --noprofile --norc -c '
-export MOLE_TEST_MODE=1 MOLE_SKIP_MAIN=1
+export VOID_TEST_MODE=1 VOID_SKIP_MAIN=1
 source "$1"
 [[ -z "${2:-}" ]] || SCRIPT_DIR="$2"
 VERSION=1.0.0
@@ -2471,14 +2471,14 @@ sleep 1
 ' _ "$@"
 }
 calls() { wc -l < "$HOME/calls" | tr -d ' '; }
-probe "$TEST_ROOT/bin/mole"
+probe "$TEST_ROOT/bin/void"
 [[ "$(calls)" == 1 ]] || exit 1
 # The same install under another name reuses the daily result and its notice.
-probe "$TEST_ROOT/bin/mo-alias"
+probe "$TEST_ROOT/bin/vo-alias"
 [[ "$(calls)" == 1 ]] || { echo "lookups after switching names: $(calls)"; exit 1; }
-[[ "$(cat "$HOME/.cache/mole/update_message")" == *9.8.7* ]] || exit 1
+[[ "$(cat "$HOME/.cache/void/update_message")" == *9.8.7* ]] || exit 1
 # Control: a different install directory still looks up on its own.
-probe "$TEST_ROOT/bin/mole" "$TEST_ROOT/other-install"
+probe "$TEST_ROOT/bin/void" "$TEST_ROOT/other-install"
 [[ "$(calls)" == 2 ]] || { echo "lookups for another install: $(calls)"; exit 1; }
 SCRIPT
  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -2489,26 +2489,26 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
-mkdir -p "$HOME/.cache/mole"
-msg="$HOME/.cache/mole/update_message"
+mkdir -p "$HOME/.cache/void"
+msg="$HOME/.cache/void/update_message"
 VERSION=1.59.0
 # V1.58.x wrote the notice with a leading newline and a colored command; a
 # package manager upgrade leaves it in place with its old mtime.
 printf '\nUpdate 1.59.0 available, run %smo update%s\n\n' "$GREEN" "$NC" > "$msg"
 [[ -z "$(read_update_message_cache "$msg")" ]] || exit 1
-printf 'Update 1.58.0 available, run mo update\n' > "$msg"
+printf 'Update 1.58.0 available, run vo update\n' > "$msg"
 [[ -z "$(read_update_message_cache "$msg")" ]] || exit 1
 # Controls: newer releases and nightly notices are still shown, and versions
 # compare numerically rather than as text.
-printf 'Update 1.59.1 available, run mo update\n' > "$msg"
-[[ "$(read_update_message_cache "$msg")" == 'Update 1.59.1 available, run mo update' ]] || exit 1
-printf 'Update 1.100.0 available, run mo update\n' > "$msg"
+printf 'Update 1.59.1 available, run vo update\n' > "$msg"
+[[ "$(read_update_message_cache "$msg")" == 'Update 1.59.1 available, run vo update' ]] || exit 1
+printf 'Update 1.100.0 available, run vo update\n' > "$msg"
 [[ "$(read_update_message_cache "$msg")" == *1.100.0* ]] || exit 1
-printf 'New nightly commit abc1234 available, run mo update --nightly\n' > "$msg"
+printf 'New nightly commit abc1234 available, run vo update --nightly\n' > "$msg"
 [[ "$(read_update_message_cache "$msg")" == *abc1234* ]] || exit 1
 # The first check after the upgrade has no version_check yet and its lookup is
 # still in flight, so the stale text must already be hidden when it returns.
-printf 'Update 1.59.0 available, run mo update\n' > "$msg"
+printf 'Update 1.59.0 available, run vo update\n' > "$msg"
 get_install_channel() { echo stable; }
 is_homebrew_install() { return 1; }
 get_latest_version_from_github() {
@@ -2536,12 +2536,12 @@ date() { echo "$CLOCK"; }
 get_install_channel() { echo nightly; }
 get_install_commit() { echo "$INSTALLED"; }
 get_latest_commit_from_github() { echo "$LATEST"; }
-msg="$HOME/.cache/mole/update_message"
+msg="$HOME/.cache/void/update_message"
 # Each step starts more than a day after the previous one so the daily
 # throttle never hides a lookup.
 check_for_updates
 sleep 1
-[[ "$(cat "$msg")" == 'New nightly commit bbbbbbb available, run mo update --nightly' ]] || { echo "new commit: $(cat "$msg")"; exit 1; }
+[[ "$(cat "$msg")" == 'New nightly commit bbbbbbb available, run vo update --nightly' ]] || { echo "new commit: $(cat "$msg")"; exit 1; }
 CLOCK=190000
 LATEST=$INSTALLED
 check_for_updates
@@ -2573,10 +2573,10 @@ get_install_channel() { echo stable; }
 is_homebrew_install() { return 1; }
 get_latest_version_from_github() { echo ''; }
 get_latest_version() { echo ''; }
-cache="$HOME/.cache/mole"
+cache="$HOME/.cache/void"
 msg="$cache/update_message"
 mkdir -p "$cache"
-printf 'Update 9.8.7 available, run mo update' > "$msg"
+printf 'Update 9.8.7 available, run vo update' > "$msg"
 # A throttle record from another install, version or channel: its key differs.
 printf '1 199000 86400\n' > "$cache/version_check"
 check_for_updates
@@ -2585,7 +2585,7 @@ check_for_updates
 sleep 1
 [[ ! -s "$msg" ]] || exit 1
 # Control: with an unchanged key an unknown lookup keeps a known notice.
-printf 'Update 9.8.7 available, run mo update' > "$msg"
+printf 'Update 9.8.7 available, run vo update' > "$msg"
 CLOCK=204000
 check_for_updates
 sleep 1
@@ -2594,7 +2594,7 @@ SCRIPT
  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
-@test "run_mole_command keeps its stderr redirect off the wait builtin" {
+@test "run_void_command keeps its stderr redirect off the wait builtin" {
 	# On bash 3.2 a TERM or HUP trap followed within a fraction of a millisecond
 	# by INT can leave a redirected wait looping at full CPU, so the redirect that
 	# hides the job-status line of a signaled child sits on a group instead.
@@ -2614,9 +2614,9 @@ SCRIPT
     run /bin/bash <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/manage/update.sh"
-SCRIPT_DIR=/nix/store/0123456789-mole-1.59.0/share/mole
+SCRIPT_DIR=/nix/store/0123456789-void-1.59.0/share/void
 is_nix_install || exit 1
-for SCRIPT_DIR in "$HOME/nix/store/mole" /nix/store-backup/mole /opt/homebrew/Cellar/mole/1.59.0 "$PROJECT_ROOT" ''; do
+for SCRIPT_DIR in "$HOME/nix/store/void" /nix/store-backup/void /opt/homebrew/Cellar/void/1.59.0 "$PROJECT_ROOT" ''; do
     if is_nix_install; then exit 1; fi
 done
 SCRIPT
@@ -2629,14 +2629,14 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
-SCRIPT_DIR=/nix/store/0123456789-mole/share/mole
+SCRIPT_DIR=/nix/store/0123456789-void/share/void
 curl() { touch "$HOME/download-called"; return 97; }
 ensure_sudo_session() { touch "$HOME/auth-called"; return 97; }
 # Deliberate splitting of this fixed pair of boolean fixture arguments.
-update_mole $UPDATE_ARGS
+update_void $UPDATE_ARGS
 SCRIPT
         [ "$status" -eq 1 ] || { echo "$output"; return 1; }
-        [[ "$output" == *'nix profile upgrade mole'* ]] || return 1
+        [[ "$output" == *'nix profile upgrade void'* ]] || return 1
         [ ! -e "$HOME/download-called" ] || return 1
         [ ! -e "$HOME/auth-called" ] || return 1
     done
@@ -2648,19 +2648,19 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
 VERSION=1.59.0
-mkdir -p "$HOME/.cache/mole"
-notice="$HOME/.cache/mole/update_message"
-printf '%s\n' 'Update 9.9.9 available, run mo update' > "$notice"
-SCRIPT_DIR=/nix/store/0123456789-mole/share/mole
+mkdir -p "$HOME/.cache/void"
+notice="$HOME/.cache/void/update_message"
+printf '%s\n' 'Update 9.9.9 available, run vo update' > "$notice"
+SCRIPT_DIR=/nix/store/0123456789-void/share/void
 curl() { touch "$HOME/download-called"; return 97; }
 check_for_updates
 [[ -z "$(read_update_message_cache "$notice")" ]] || exit 1
-[[ "$(cat "$notice")" == 'Update 9.9.9 available, run mo update' ]] || exit 1
+[[ "$(cat "$notice")" == 'Update 9.9.9 available, run vo update' ]] || exit 1
 [[ ! -e "$HOME/download-called" ]] || exit 1
-[[ ! -e "$HOME/.cache/mole/version_check" ]] || exit 1
+[[ ! -e "$HOME/.cache/void/version_check" ]] || exit 1
 SCRIPT_DIR="$PROJECT_ROOT"
-mole_update_message_cache_is_current() { return 0; }
-[[ "$(read_update_message_cache "$notice")" == 'Update 9.9.9 available, run mo update' ]] || exit 1
+void_update_message_cache_is_current() { return 0; }
+[[ "$(read_update_message_cache "$notice")" == 'Update 9.9.9 available, run vo update' ]] || exit 1
 SCRIPT
     [ "$status" -eq 0 ]
 }
@@ -2670,20 +2670,20 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
-MOLE_SCUTIL_BIN="$HOME/scutil"
-fixture() { printf '#!/bin/bash\ncat <<D\n<dictionary> {\n%s\n}\nD\n' "$1" > "$MOLE_SCUTIL_BIN"; chmod +x "$MOLE_SCUTIL_BIN"; }
+VOID_SCUTIL_BIN="$HOME/scutil"
+fixture() { printf '#!/bin/bash\ncat <<D\n<dictionary> {\n%s\n}\nD\n' "$1" > "$VOID_SCUTIL_BIN"; chmod +x "$VOID_SCUTIL_BIN"; }
 fixture $'  HTTPEnable : 1\n  HTTPPort : 8080\n  HTTPProxy : 10.0.0.2\n  HTTPSEnable : 1\n  HTTPSPort : 7890\n  HTTPSProxy : 127.0.0.1'
-[[ "$(mole_system_proxy_url)" == http://127.0.0.1:7890 ]] || exit 1
+[[ "$(void_system_proxy_url)" == http://127.0.0.1:7890 ]] || exit 1
 fixture $'  HTTPEnable : 1\n  HTTPPort : 8080\n  HTTPProxy : proxy.local\n  HTTPSEnable : 0'
-[[ "$(mole_system_proxy_url)" == http://proxy.local:8080 ]] || exit 2
+[[ "$(void_system_proxy_url)" == http://proxy.local:8080 ]] || exit 2
 fixture $'  SOCKSEnable : 1\n  SOCKSPort : 1080\n  SOCKSProxy : 127.0.0.1'
-[[ "$(mole_system_proxy_url)" == socks5h://127.0.0.1:1080 ]] || exit 3
+[[ "$(void_system_proxy_url)" == socks5h://127.0.0.1:1080 ]] || exit 3
 fixture $'  HTTPSEnable : 0\n  HTTPSPort : 7890\n  HTTPSProxy : 127.0.0.1'
-[[ -z "$(mole_system_proxy_url)" ]] || exit 4
+[[ -z "$(void_system_proxy_url)" ]] || exit 4
 fixture $'  HTTPSEnable : 1\n  HTTPSPort : 7890\n  HTTPSProxy : bad;host'
-[[ -z "$(mole_system_proxy_url)" ]] || exit 5
+[[ -z "$(void_system_proxy_url)" ]] || exit 5
 https_proxy=http://env.example:3128
-mole_use_system_proxy_if_unset
+void_use_system_proxy_if_unset
 [[ "$https_proxy" == http://env.example:3128 ]] || exit 6
 SCRIPT
  [ "$status" -eq 0 ]
@@ -2695,16 +2695,16 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
 VERSION=1.0.0
-MOLE_SCUTIL_BIN="$HOME/scutil"
-printf '#!/bin/bash\nprintf "  HTTPSEnable : 1\\n  HTTPSPort : 7890\\n  HTTPSProxy : 127.0.0.1\\n"\n' > "$MOLE_SCUTIL_BIN"
-chmod +x "$MOLE_SCUTIL_BIN"
+VOID_SCUTIL_BIN="$HOME/scutil"
+printf '#!/bin/bash\nprintf "  HTTPSEnable : 1\\n  HTTPSPort : 7890\\n  HTTPSProxy : 127.0.0.1\\n"\n' > "$VOID_SCUTIL_BIN"
+chmod +x "$VOID_SCUTIL_BIN"
 get_install_channel() { echo stable; }
 is_homebrew_install() { return 1; }
 curl() { printf '%s proxy=%s\n' "$*" "${https_proxy:-}" >> "$HOME/curl-calls"; printf '{"tag_name":"V9.8.7"}\n'; }
 check_for_updates
-for _ in $(seq 1 30); do [[ -s "$HOME/.cache/mole/update_message" ]] && break; sleep 0.1; done
+for _ in $(seq 1 30); do [[ -s "$HOME/.cache/void/update_message" ]] && break; sleep 0.1; done
 grep -q -- '--max-time 6 .*proxy=http://127.0.0.1:7890' "$HOME/curl-calls" || exit 1
-[[ "$(cat "$HOME/.cache/mole/update_message")" == *9.8.7* ]] || exit 2
+[[ "$(cat "$HOME/.cache/void/update_message")" == *9.8.7* ]] || exit 2
 : > "$HOME/curl-calls"
 get_latest_version_from_github > /dev/null
 grep -q -- '--max-time 3 .*proxy=$' "$HOME/curl-calls" || exit 3
@@ -2716,11 +2716,11 @@ SCRIPT
  run /bin/bash <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-body=$'Intro\r\n### Changelog\r\n\r\n1. Clearer clean output: Rows say what they hold.\r\n2. `mo slim` is safer: detail\r\n3. Plain item without a colon\r\n4. Fourth: x\r\n5. Fifth: y\r\n\r\n### 更新日志\r\n1. 中文: 不应出现'
-got=$(mole_release_highlight_titles "$body" 4)
-want=$'Clearer clean output\n`mo slim` is safer\nPlain item without a colon\nFourth'
+body=$'Intro\r\n### Changelog\r\n\r\n1. Clearer clean output: Rows say what they hold.\r\n2. `vo slim` is safer: detail\r\n3. Plain item without a colon\r\n4. Fourth: x\r\n5. Fifth: y\r\n\r\n### 更新日志\r\n1. 中文: 不应出现'
+got=$(void_release_highlight_titles "$body" 4)
+want=$'Clearer clean output\n`vo slim` is safer\nPlain item without a colon\nFourth'
 [[ "$got" == "$want" ]] || { printf 'got: %s\n' "$got"; exit 1; }
-[[ -z "$(mole_release_highlight_titles 'no list here' 4)" ]] || exit 1
+[[ -z "$(void_release_highlight_titles 'no list here' 4)" ]] || exit 1
 SCRIPT
  [ "$status" -eq 0 ]
 }
@@ -2730,7 +2730,7 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 curl() { touch "$HOME/fetched"; printf '{"body":"### Changelog\\n1. A: b"}\n'; }
-out=$(mole_print_release_highlights 9.8.7)
+out=$(void_print_release_highlights 9.8.7)
 [[ -z "$out" ]] || { echo "printed: $out"; exit 1; }
 [[ ! -e "$HOME/fetched" ]] || exit 1
 SCRIPT

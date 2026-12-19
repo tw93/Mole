@@ -18,8 +18,8 @@ func skipIfFinderUnavailable(t *testing.T) {
 	if os.Getenv("CI") != "" {
 		t.Skip("Skipping Finder-dependent test in CI")
 	}
-	if os.Getenv("MOLE_SKIP_FINDER_TESTS") == "1" {
-		t.Skip("Skipping Finder-dependent test via MOLE_SKIP_FINDER_TESTS")
+	if os.Getenv("VOID_SKIP_FINDER_TESTS") == "1" {
+		t.Skip("Skipping Finder-dependent test via VOID_SKIP_FINDER_TESTS")
 	}
 	if _, err := exec.LookPath("osascript"); err != nil {
 		t.Skipf("Skipping Finder-dependent test, osascript unavailable: %v", err)
@@ -60,7 +60,7 @@ func useDuStub(t *testing.T, stub string) {
 // all passed. This cleanup retries until that write has finished.
 func scanHome(t *testing.T) string {
 	t.Helper()
-	home, err := os.MkdirTemp("", "mole-analyze-home-")
+	home, err := os.MkdirTemp("", "void-analyze-home-")
 	if err != nil {
 		t.Fatal(err)
 	}

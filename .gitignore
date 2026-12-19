@@ -1,3 +1,10 @@
+# Build artefacts
+.build/
+Void.app/
+Void.dmg
+dist/
+Icons/Void.icns
+
 # macOS
 .DS_Store
 .DS_Store?
@@ -12,19 +19,16 @@ Thumbs.db
 *.swp
 *.swo
 .idea/
-.vscode/*.code-workspace
-.vscode/settings.json
+.vscode/
+CLAUDE.local.md
 
-# Logs
+# Logs and temporary files
 *.log
 logs/
-
-# Temporary files
 tmp/
 temp/
 *.tmp
 *.temp
-*.dmg
 tests/tmp-*
 
 # Cache
@@ -36,52 +40,23 @@ tests/tmp-*
 # Backup files
 *.bak
 *.backup
-
-# System files
 *.pid
 *.lock
-!flake.lock
-
-# Local AI Assistant Instructions
-# AGENTS.md is the shared, tracked guide; Claude Code reads it directly.
-# Personal overrides go in *.local.md, which stay gitignored.
-CLAUDE.local.md
-AGENTS.local.md
-AGENTS.override.md
-.claude/*
-!.claude/agents/
-!.claude/hooks/
-!.claude/references/
-!.claude/rules/
-!.claude/skills/
-!.claude/settings.json
-.claude/settings.local.json
-.agents/settings.local.json
-.gemini/
-.kiro/
-GEMINI.md
-ANTIGRAVITY.md
-WARP.md
-journal/
-.cursorrules
 
 # Go build artifacts (development)
 cmd/analyze/analyze
 cmd/status/status
 /status
 /analyze
-mole-analyze
-# Go binaries
+void-analyze
 bin/analyze-go
 bin/status-go
 bin/analyze-darwin-*
 bin/status-darwin-*
-
-# Local research clones and scratch output (oss-linux study clones, sync reviews)
-/.artifacts/
+bin/binaries-darwin-*
+bin/SHA256SUMS
 
 # Test artifacts
-tests/tmp-*/
 tests/*.tmp
 tests/*.log
 
@@ -89,11 +64,3 @@ tests/*.log
 *.out
 coverage.out
 coverage.html
-
-session.json
-run_tests.ps1
-mole_guidelines.md
-
-# Nix build output symlinks
-/result
-/result-*

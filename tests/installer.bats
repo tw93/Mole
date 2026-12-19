@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-	mole_test_setup_home installers-home
+	void_test_setup_home installers-home
 }
 
 teardown_file() {
-	mole_test_teardown_home
+	void_test_teardown_home
 }
 
 setup() {
@@ -17,7 +17,7 @@ setup() {
 		return 1
 	fi
 	export TERM="xterm-256color"
-	export MO_DEBUG=0
+	export VO_DEBUG=0
 
 	# Create standard scan directories
 	mkdir -p "$HOME/Downloads"
@@ -36,9 +36,9 @@ setup() {
     touch "$HOME/Downloads/first.dmg" "$HOME/Downloads/second.pkg" "$HOME/Downloads/third.iso"
     export INSTALLER_WIDTH_TRACE="$BATS_TEST_TMPDIR/terminal-width"
     # shellcheck disable=SC2016 # The fake command runs in a child shell.
-    mole_test_fake_command tput 'if [[ "$1" == cols ]]; then printf "%s\n" cols >> "$INSTALLER_WIDTH_TRACE"; echo 61; fi'
+    void_test_fake_command tput 'if [[ "$1" == cols ]]; then printf "%s\n" cols >> "$INSTALLER_WIDTH_TRACE"; echo 61; fi'
 
-    run env MOLE_TEST_MODE=1 /bin/bash -euo pipefail -s -- "$PROJECT_ROOT/bin/installer.sh" << 'EOF'
+    run env VOID_TEST_MODE=1 /bin/bash -euo pipefail -s -- "$PROJECT_ROOT/bin/installer.sh" << 'EOF'
 source "$1"
 collect_installers
 printf "%s\n" "${DISPLAY_NAMES[@]}"
@@ -86,7 +86,7 @@ EOF
 
 	[ "$status" -eq 0 ] || return 1
 	[[ "$output" == *"Foo-1.2.dmg"* ]] || return 1
-	[[ "$output" == *"Run mo installer in a terminal to choose files."* ]] || return 1
+	[[ "$output" == *"Run vo installer in a terminal to choose files."* ]] || return 1
 	[[ "$output" != *"Select Installers"* ]] || return 1
 	[[ -f "$HOME/Downloads/Foo-1.2.dmg" ]]
 }
@@ -110,7 +110,7 @@ EOF
 	touch "$HOME/Downloads/Chrome.dmg"
 
 	run env PATH="/usr/bin:/bin" /bin/bash -euo pipefail -c "
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source \"\$1\"
         scan_installers_in_path \"\$2\"
     " bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -126,7 +126,7 @@ EOF
 	touch "$HOME/Downloads/App.mpkg"
 
 	run env PATH="/usr/bin:/bin" /bin/bash -euo pipefail -c "
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source \"\$1\"
         scan_installers_in_path \"\$2\"
     " bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -146,7 +146,7 @@ EOF
 	touch "$HOME/Downloads/level1/level2/level3/too-deep.dmg"
 
 	run env PATH="/usr/bin:/bin" /bin/bash -euo pipefail -c "
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source \"\$1\"
         scan_installers_in_path \"\$2\"
     " bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -161,13 +161,13 @@ EOF
 	[[ "$output" != *"/level1/level2/level3/too-deep.dmg"* ]]
 }
 
-@test "scan_installers_in_path (fallback find): honors MOLE_INSTALLER_SCAN_MAX_DEPTH" {
+@test "scan_installers_in_path (fallback find): honors VOID_INSTALLER_SCAN_MAX_DEPTH" {
 	mkdir -p "$HOME/Downloads/level1"
 	touch "$HOME/Downloads/top.dmg"
 	touch "$HOME/Downloads/level1/nested.dmg"
 
-	run env PATH="/usr/bin:/bin" MOLE_INSTALLER_SCAN_MAX_DEPTH=1 /bin/bash -euo pipefail -c "
-        export MOLE_TEST_MODE=1
+	run env PATH="/usr/bin:/bin" VOID_INSTALLER_SCAN_MAX_DEPTH=1 /bin/bash -euo pipefail -c "
+        export VOID_TEST_MODE=1
         source \"\$1\"
         scan_installers_in_path \"\$2\"
     " bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -179,7 +179,7 @@ EOF
 
 @test "scan_installers_in_path (fallback find): handles non-existent directory" {
 	run env PATH="/usr/bin:/bin" /bin/bash -euo pipefail -c "
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source \"\$1\"
         scan_installers_in_path \"\$2\"
     " bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/NonExistent"
@@ -195,7 +195,7 @@ EOF
 	touch "$HOME/Downloads/Installer.dmg"
 
 	run env PATH="/usr/bin:/bin" /bin/bash -euo pipefail -c "
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source \"\$1\"
         scan_installers_in_path \"\$2\"
     " bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -221,7 +221,7 @@ EOF
 	touch "$HOME/Downloads/test.dmg"
 
 	run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_all_installers
     ' bash "$PROJECT_ROOT/bin/installer.sh"
@@ -238,7 +238,7 @@ EOF
 	touch "$HOME/Downloads/My App Installer.dmg"
 
 	run env PATH="/usr/bin:/bin" /bin/bash -euo pipefail -c "
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source \"\$1\"
         scan_installers_in_path \"\$2\"
     " bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -251,7 +251,7 @@ EOF
 	touch "$HOME/Downloads/App-v1.2.3_beta.pkg"
 
 	run env PATH="/usr/bin:/bin" /bin/bash -euo pipefail -c "
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source \"\$1\"
         scan_installers_in_path \"\$2\"
     " bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -266,7 +266,7 @@ EOF
 	touch "$HOME/Downloads/image.png"
 
 	run env PATH="/usr/bin:/bin" /bin/bash -euo pipefail -c "
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source \"\$1\"
         scan_installers_in_path \"\$2\"
     " bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -283,7 +283,7 @@ EOF
 	ln -s /nonexistent "$HOME/Downloads/dangling.lnk"
 
 	run env PATH="/usr/bin:/bin" /bin/bash -euo pipefail -c "
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source \"\$1\"
         scan_installers_in_path \"\$2\"
     " bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -297,7 +297,7 @@ EOF
 @test "installer selection EOF never confirms the menu or deletion" {
 	printf fixture > "$HOME/Downloads/Fixture.dmg"
 	# shellcheck disable=SC2016
-	run env HOME="$HOME" TERM="$TERM" MOLE_TEST_MODE=1 /bin/bash -c '
+	run env HOME="$HOME" TERM="$TERM" VOID_TEST_MODE=1 /bin/bash -c '
 		source "$1"
 		INSTALLER_PATHS=("$HOME/Downloads/Fixture.dmg")
 		INSTALLER_SIZES=(7)
@@ -317,11 +317,11 @@ EOF
 @test "installer final confirmation refuses EOF after a valid selection" {
 	printf fixture > "$HOME/Downloads/Fixture.dmg"
 	# shellcheck disable=SC2016
-	run env HOME="$HOME" TERM="$TERM" MOLE_TEST_MODE=1 /bin/bash -c '
+	run env HOME="$HOME" TERM="$TERM" VOID_TEST_MODE=1 /bin/bash -c '
 		source "$1"
 		INSTALLER_PATHS=("$HOME/Downloads/Fixture.dmg")
 		INSTALLER_SIZES=(7)
-		MOLE_SELECTION_RESULT=0
+		VOID_SELECTION_RESULT=0
 		execute_installer_delete_plan() { echo SINK_REACHED; }
 		delete_selected_installers </dev/null
 	' bash "$PROJECT_ROOT/bin/installer.sh"
@@ -337,20 +337,20 @@ EOF
 
 	# shellcheck disable=SC2016
 	run env HOME="$HOME" TERM="$TERM" /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
-        export MOLE_TEST_NO_AUTH=1
-        export MOLE_DELETE_LOG="$HOME/deletions.log"
+        export VOID_TEST_MODE=1
+        export VOID_TEST_NO_AUTH=1
+        export VOID_DELETE_LOG="$HOME/deletions.log"
         source "$1"
 
         INSTALLER_PATHS=("$2" "$3")
         INSTALLER_SIZES=(3 3)
-        MOLE_SELECTION_RESULT="0,1"
+        VOID_SELECTION_RESULT="0,1"
 
         delete_selected_installers < <(printf "\n")
         printf "deleted=%s failed=%s freed=%s\n" "$total_deleted" "${total_delete_failed:-0}" "$estimated_freed_bytes"
         [[ ! -e "$2" ]] || return 1
         [[ ! -e "$3" ]] || return 1
-        grep -F "[installer] REMOVED $2" "$HOME/Library/Logs/mole/operations.log" > /dev/null
+        grep -F "[installer] REMOVED $2" "$HOME/Library/Logs/void/operations.log" > /dev/null
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$first" "$second"
 
 	[ "$status" -eq 0 ]
@@ -363,15 +363,15 @@ EOF
 
 	# shellcheck disable=SC2016
 	run env HOME="$HOME" TERM="$TERM" /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
-        export MOLE_TEST_NO_AUTH=1
-        export MOLE_DELETE_LOG="$HOME/deletions.log"
+        export VOID_TEST_MODE=1
+        export VOID_TEST_NO_AUTH=1
+        export VOID_DELETE_LOG="$HOME/deletions.log"
         source "$1"
 
         system_size=$(get_file_size "/System")
         INSTALLER_PATHS=("$2" "/System")
         INSTALLER_SIZES=(4 "$system_size")
-        MOLE_SELECTION_RESULT="0,1"
+        VOID_SELECTION_RESULT="0,1"
 
         set +e
         delete_selected_installers < <(printf "\n")
@@ -397,8 +397,8 @@ EOF
 
 	# shellcheck disable=SC2016
 	run env HOME="$HOME" TERM="$TERM" /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
-        export MOLE_TEST_NO_AUTH=1
+        export VOID_TEST_MODE=1
+        export VOID_TEST_NO_AUTH=1
         source "$1"
 
         INSTALLER_PATHS=("$2")
@@ -428,8 +428,8 @@ EOF
 
 	# shellcheck disable=SC2016
 	run env HOME="$HOME" TERM="$TERM" /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
-        export MOLE_TEST_NO_AUTH=1
+        export VOID_TEST_MODE=1
+        export VOID_TEST_NO_AUTH=1
         source "$1"
 
         INSTALLER_PATHS=("$2")
@@ -460,11 +460,11 @@ EOF
     [ "$expected_bytes" -lt 1048576 ] || return 1
 
     # shellcheck disable=SC2016 # The child shell reads positional arguments and its fixture HOME.
-    run env HOME="$HOME" NO_COLOR=1 MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 MOLE_DRY_RUN=1 /bin/bash -euo pipefail -c '
+    run env HOME="$HOME" NO_COLOR=1 VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 VOID_DRY_RUN=1 /bin/bash -euo pipefail -c '
         source "$1"
         INSTALLER_PATHS=("$2")
         INSTALLER_SIZES=(1073741824)
-        MOLE_SELECTION_RESULT=0
+        VOID_SELECTION_RESULT=0
         delete_selected_installers < <(printf "\n")
         show_summary
         printf "expected allocation: %s\n" "$(bytes_to_human "$3")"
@@ -488,11 +488,11 @@ EOF
     [ "$expected_bytes" -gt 0 ] || return 1
 
     # shellcheck disable=SC2016 # The child shell reads positional arguments.
-    run env MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 MOLE_DRY_RUN=1 /bin/bash -euo pipefail -c '
+    run env VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 VOID_DRY_RUN=1 /bin/bash -euo pipefail -c '
         source "$1"
         INSTALLER_PATHS=("$2" "$3")
         INSTALLER_SIZES=(16384 16384)
-        MOLE_SELECTION_RESULT="0,1"
+        VOID_SELECTION_RESULT="0,1"
         delete_selected_installers < <(printf "\n")
         [[ $total_deleted -eq 2 && $estimated_freed_bytes -eq $4 ]]
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$ordinary" "$linked" "$expected_bytes"
@@ -504,7 +504,7 @@ EOF
 @test "show_summary reports installer delete failures" {
 	# shellcheck disable=SC2016
 	run env HOME="$HOME" TERM="$TERM" /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
 
         total_deleted=1
@@ -531,9 +531,9 @@ EOF
 
 	# shellcheck disable=SC2016
 	run env HOME="$HOME" TERM="$TERM" /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
-        export MOLE_TEST_NO_AUTH=1
-        export MOLE_DELETE_LOG="$HOME/deletions.log"
+        export VOID_TEST_MODE=1
+        export VOID_TEST_NO_AUTH=1
+        export VOID_DELETE_LOG="$HOME/deletions.log"
         source "$1"
         test_removable="$2"
 
@@ -547,7 +547,7 @@ EOF
         }
 
         show_installer_menu() {
-            MOLE_SELECTION_RESULT="0,1"
+            VOID_SELECTION_RESULT="0,1"
             return 0
         }
 
@@ -573,9 +573,9 @@ EOF
 	# incomplete-cleanup summary is printed.
 	# shellcheck disable=SC2016
 	run env HOME="$HOME" TERM="$TERM" /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
-        export MOLE_TEST_NO_AUTH=1
-        export MOLE_DELETE_LOG="$HOME/deletions.log"
+        export VOID_TEST_MODE=1
+        export VOID_TEST_NO_AUTH=1
+        export VOID_DELETE_LOG="$HOME/deletions.log"
         source "$1"
         test_removable="$2"
 
@@ -589,7 +589,7 @@ EOF
         }
 
         show_installer_menu() {
-            MOLE_SELECTION_RESULT="0,1"
+            VOID_SELECTION_RESULT="0,1"
             return 0
         }
 
@@ -610,9 +610,9 @@ EOF
 
 	# shellcheck disable=SC2016
 	run env HOME="$HOME" TERM="$TERM" /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
-        export MOLE_TEST_NO_AUTH=1
-        export MOLE_DELETE_LOG="$HOME/deletions.log"
+        export VOID_TEST_MODE=1
+        export VOID_TEST_NO_AUTH=1
+        export VOID_DELETE_LOG="$HOME/deletions.log"
         source "$1"
         test_first="$2"
         test_second="$3"
@@ -625,11 +625,11 @@ EOF
         }
 
         show_installer_menu() {
-            MOLE_SELECTION_RESULT="0,1"
+            VOID_SELECTION_RESULT="0,1"
             return 0
         }
 
-        mole_delete() {
+        void_delete() {
             [[ "$1" == "$test_second" ]] && return 124
             /bin/rm -f -- "$1"
         }
@@ -660,14 +660,14 @@ EOF
         printf 'new' > "$fixture_root/replacement.dmg"
         # shellcheck disable=SC2016 # The child shell evaluates this script.
         run /bin/bash --noprofile --norc -c '
-            export MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 MOLE_DELETE_MODE=permanent
+            export VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 VOID_DELETE_MODE=permanent
             source "$1"
             target="$2/selected.dmg"
-            export MOLE_DELETE_LOG="$2/deletions.log"
+            export VOID_DELETE_LOG="$2/deletions.log"
             INSTALLER_PATHS=("$target")
             INSTALLER_SIZES=(3)
             build_installer_delete_plan 0
-            [[ "$3" != dry ]] || export MOLE_DRY_RUN=1
+            [[ "$3" != dry ]] || export VOID_DRY_RUN=1
             installer_file_stat() {
                 /bin/mv "$target" "${target}.original"
                 /bin/mv "${target%/*}/replacement.dmg" "$target"
@@ -680,7 +680,7 @@ EOF
             [[ -f "$target" && -f "${target}.original" ]] || exit 1
             [[ "$(cat "$target")" == new ]] || exit 1
             [[ "$(cat "${target}.original")" == old ]] || exit 1
-            grep -F "identity-changed" "$MOLE_DELETE_LOG" >/dev/null
+            grep -F "identity-changed" "$VOID_DELETE_LOG" >/dev/null
         ' bash "$PROJECT_ROOT/bin/installer.sh" "$fixture_root" "$mode"
         [ "$status" -eq 0 ] || return 1
     done
@@ -690,7 +690,7 @@ EOF
     local key
     for key in $'\n' q; do
         # shellcheck disable=SC2016
-        run env HOME="$HOME" TERM="$TERM" MOLE_TEST_MODE=1 /bin/bash -c '
+        run env HOME="$HOME" TERM="$TERM" VOID_TEST_MODE=1 /bin/bash -c '
             source "$1"
             INSTALLER_SIZES=(7)
             caller_exit() { echo CALLER_EXIT_RAN; }

@@ -1,49 +1,49 @@
 #!/bin/bash
-# Mole self-removal: Homebrew formula, manual binaries, config and cache.
-# Extracted from the `mole` dispatcher, which now only routes.
+# Void self-removal: Homebrew formula, manual binaries, config and cache.
+# Extracted from the `void` dispatcher, which now only routes.
 
 set -euo pipefail
 
-if [[ -n "${MOLE_MANAGE_REMOVE_LOADED:-}" ]]; then
+if [[ -n "${VOID_MANAGE_REMOVE_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_MANAGE_REMOVE_LOADED=1
+readonly VOID_MANAGE_REMOVE_LOADED=1
 
 # Read the shipped launcher signatures, never execute a discovered command.
-# Both main headers and common.sh locations are used by released Mole builds.
+# Both main headers and common.sh locations are used by released Void builds.
 # Read bytes, not characters: a non-ASCII config path pinned by a UTF-8 printf
 # %q is a raw lead byte plus \NNN escapes, and a UTF-8 awk rejects that record,
 # which would hide an installed launcher from removal.
-_remove_is_mole_launcher() {
+_remove_is_void_launcher() {
     [[ -f "$1" ]] || return 1
     LC_ALL=C /usr/bin/awk '
         NR == 1 { bash = ($0 == "#!/bin/bash") }
-        $0 == "# Mole - Main CLI entrypoint." || $0 == "# Mole - Main Entry Point" { main = 1 }
+        $0 == "# Void - Main CLI entrypoint." || $0 == "# Void - Main Entry Point" { main = 1 }
         /^VERSION=/ { version = 1 }
         $0 == "source \"$SCRIPT_DIR/lib/core/common.sh\"" || $0 == "source \"$SCRIPT_DIR/lib/common.sh\"" { library = 1 }
-        $0 == "# Lightweight alias to run Mole via `mo`" { alias = 1 }
-        $0 == "exec \"$SCRIPT_DIR/mole\" \"$@\"" { dispatch = 1 }
+        $0 == "# Lightweight alias to run Void via `vo`" { alias = 1 }
+        $0 == "exec \"$SCRIPT_DIR/void\" \"$@\"" { dispatch = 1 }
         NR >= 256 { exit }
         END { exit !(bash && ((main && version && library) || (alias && dispatch))) }
     ' "$1" 2> /dev/null
 }
 
-# Every removal performed by `mo remove` is a change to the Mac and has to
+# Every removal performed by `vo remove` is a change to the Mac and has to
 # leave one operations.log row (the logs themselves are kept).
 _remove_log_removed() {
     local path="$1"
     local detail="${2:-}"
     if declare -f log_operation > /dev/null 2>&1; then
-        log_operation "${MOLE_CURRENT_COMMAND:-remove}" "REMOVED" "$path" "$detail"
+        log_operation "${VOID_CURRENT_COMMAND:-remove}" "REMOVED" "$path" "$detail"
     fi
 }
 
-# Shell integration written by `mo completion`: one marker line in a shell rc
+# Shell integration written by `vo completion`: one marker line in a shell rc
 # file, and generated Fish completion files. Only these exact paths and this
-# exact marker pattern (MOLE_COMPLETION_LINE_PATTERN, shared with
+# exact marker pattern (VOID_COMPLETION_LINE_PATTERN, shared with
 # bin/completion.sh) are touched; every other rc line is kept.
 
-# Rc files that still carry a Mole completion entry.
+# Rc files that still carry a Void completion entry.
 _remove_completion_rc_files() {
     local candidate
     for candidate in \
@@ -51,9 +51,9 @@ _remove_completion_rc_files() {
         "$HOME/.config/fish/config.fish"; do
         [[ -e "$candidate" || -L "$candidate" ]] || continue
         local target
-        target=$(mole_resolve_link_chain "$candidate") || continue
+        target=$(void_resolve_link_chain "$candidate") || continue
         [[ -f "$target" ]] || continue
-        if grep -Eq "$MOLE_COMPLETION_LINE_PATTERN" "$target"; then
+        if grep -Eq "$VOID_COMPLETION_LINE_PATTERN" "$target"; then
             printf '%s\n' "$candidate"
         fi
     done
@@ -62,21 +62,21 @@ _remove_completion_rc_files() {
 _remove_completion_fish_files() {
     local candidate
     for candidate in \
-        "$HOME/.config/fish/completions/mole.fish" \
-        "$HOME/.config/fish/completions/mo.fish"; do
+        "$HOME/.config/fish/completions/void.fish" \
+        "$HOME/.config/fish/completions/vo.fish"; do
         [[ -e "$candidate" || -L "$candidate" ]] || continue
         printf '%s\n' "$candidate"
     done
 }
 
-# Remove only Mole's own completion entries. A symlinked rc file is rewritten
+# Remove only Void's own completion entries. A symlinked rc file is rewritten
 # through its target so the user's dotfile link survives, and the original mode
 # is preserved. Returns nonzero when anything could not be cleaned.
 _remove_completion_integration() {
     local rc_file target target_dir original_mode temp_file redirect_rc grep_rc check_rc helper_rc=0
     while IFS= read -r rc_file; do
         [[ -n "$rc_file" ]] || continue
-        if ! target=$(mole_resolve_link_chain "$rc_file"); then
+        if ! target=$(void_resolve_link_chain "$rc_file"); then
             log_warning "Could not resolve shell completion file: $rc_file"
             helper_rc=1
             continue
@@ -85,7 +85,7 @@ _remove_completion_integration() {
         target_dir="${target%/*}"
         [[ "$target_dir" != "$target" ]] || target_dir="."
         # Beside the target so the final mv is a rename within one file system.
-        temp_file=$(mktemp "${target_dir}/.mole-completion-clean.XXXXXX") || {
+        temp_file=$(mktemp "${target_dir}/.void-completion-clean.XXXXXX") || {
             log_warning "Could not prepare a temporary file to clean shell completion in $rc_file"
             helper_rc=1
             continue
@@ -94,13 +94,13 @@ _remove_completion_integration() {
         grep_rc=0
         # Use >| because mktemp already created the file and noclobber may be set.
         # Redirecting the compound command keeps a redirect open failure distinct
-        # from grep exiting 1 when no non-Mole lines remain.
+        # from grep exiting 1 when no non-Void lines remain.
         {
-            grep -Ev "$MOLE_COMPLETION_LINE_PATTERN" "$target" || grep_rc=$?
+            grep -Ev "$VOID_COMPLETION_LINE_PATTERN" "$target" || grep_rc=$?
         } >| "$temp_file" || redirect_rc=$?
         if [[ "$redirect_rc" -eq 0 && "$grep_rc" -eq 1 ]]; then
             check_rc=0
-            grep -Eqv "$MOLE_COMPLETION_LINE_PATTERN" "$target" || check_rc=$?
+            grep -Eqv "$VOID_COMPLETION_LINE_PATTERN" "$target" || check_rc=$?
             if [[ "$check_rc" -ne 1 ]]; then
                 grep_rc=2
             fi
@@ -130,7 +130,7 @@ _remove_completion_integration() {
     local fish_file
     while IFS= read -r fish_file; do
         [[ -n "$fish_file" ]] || continue
-        if rm -f "$fish_file"; then # SAFE: exact Fish completion files written by mo completion
+        if rm -f "$fish_file"; then # SAFE: exact Fish completion files written by vo completion
             _remove_log_removed "$fish_file" "fish completion"
             log_success "Removed Fish completions: $fish_file"
         else
@@ -146,9 +146,9 @@ _remove_completion_integration() {
 # Source checkouts and Homebrew keep settings at the default path; install.sh
 # records the chosen config in SCRIPT_DIR, including colocated installations.
 _remove_config_dir() {
-    local candidate="${MOLE_CONFIG_DIR:-${SCRIPT_DIR:-}}"
+    local candidate="${VOID_CONFIG_DIR:-${SCRIPT_DIR:-}}"
     local launcher="${SCRIPT_PATH:-}"
-    if [[ -z "${MOLE_CONFIG_DIR:-}" ]]; then
+    if [[ -z "${VOID_CONFIG_DIR:-}" ]]; then
         if declare -f is_homebrew_install > /dev/null 2>&1 && is_homebrew_install; then
             candidate=""
         elif [[ "${candidate%/}" == "${launcher%/*}" &&
@@ -157,36 +157,36 @@ _remove_config_dir() {
             candidate=""
         fi
     fi
-    candidate="${candidate:-${HOME%/}/.config/mole}"
+    candidate="${candidate:-${HOME%/}/.config/void}"
     printf '%s\n' "${candidate%/}"
 }
 
 # Remove flow (Homebrew + manual + config/cache).
-remove_mole() {
+remove_void() {
     local dry_run_mode="${1:-false}"
     # The router loads update.sh before remove.sh; isolated helper tests may not.
     if declare -f is_nix_install > /dev/null 2>&1 && is_nix_install; then
         local review_icon="${ICON_REVIEW:-⊙}"
-        log_error "Mole was installed via Nix. Self-removal is disabled."
-        printf '%s To remove Mole: nix profile remove mole or remove from your Nix configuration\n' "$review_icon"
+        log_error "Void was installed via Nix. Self-removal is disabled."
+        printf '%s To remove Void: nix profile remove void or remove from your Nix configuration\n' "$review_icon"
         exit 1
     fi
 
     local remove_config_dir
     local test_mode=false
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" == "1" ]]; then
         test_mode=true
     fi
 
     if [[ -t 1 ]]; then
-        start_inline_spinner "Detecting Mole installations..."
+        start_inline_spinner "Detecting Void installations..."
     else
         echo "Detecting installations..."
     fi
 
     local is_homebrew=false
     local brew_cmd=""
-    local brew_has_mole="false"
+    local brew_has_void="false"
     local -a manual_installs=()
     local -a alias_installs=()
 
@@ -200,41 +200,41 @@ remove_mole() {
         fi
 
         if [[ -n "$brew_cmd" ]]; then
-            if brew_mole_formula_installed "$brew_cmd"; then
-                brew_has_mole="true"
+            if brew_void_formula_installed "$brew_cmd"; then
+                brew_has_void="true"
             fi
         fi
 
-        if [[ "$brew_has_mole" == "true" ]] || is_homebrew_install; then
+        if [[ "$brew_has_void" == "true" ]] || is_homebrew_install; then
             is_homebrew=true
         fi
     fi
 
-    local found_mole
-    found_mole=""
+    local found_void
+    found_void=""
     if [[ "$test_mode" != "true" ]]; then
-        found_mole=$(command -v mole 2> /dev/null || true)
-        if [[ -n "$found_mole" ]] && _remove_is_mole_launcher "$found_mole"; then
-            if [[ ! -L "$found_mole" ]] || ! grep -q "Cellar/mole" < <(readlink "$found_mole"); then
-                manual_installs+=("$found_mole")
+        found_void=$(command -v void 2> /dev/null || true)
+        if [[ -n "$found_void" ]] && _remove_is_void_launcher "$found_void"; then
+            if [[ ! -L "$found_void" ]] || ! grep -q "Cellar/void" < <(readlink "$found_void"); then
+                manual_installs+=("$found_void")
             fi
         fi
     fi
 
     local -a fallback_paths=()
     if [[ "$test_mode" == "true" ]]; then
-        fallback_paths=("$HOME/.local/bin/mole")
+        fallback_paths=("$HOME/.local/bin/void")
     else
         fallback_paths=(
-            "/usr/local/bin/mole"
-            "$HOME/.local/bin/mole"
-            "/opt/local/bin/mole"
+            "/usr/local/bin/void"
+            "$HOME/.local/bin/void"
+            "/opt/local/bin/void"
         )
     fi
 
     for path in "${fallback_paths[@]}"; do
-        if [[ "$path" != "$found_mole" ]] && _remove_is_mole_launcher "$path"; then
-            if [[ ! -L "$path" ]] || ! grep -q "Cellar/mole" < <(readlink "$path"); then
+        if [[ "$path" != "$found_void" ]] && _remove_is_void_launcher "$path"; then
+            if [[ ! -L "$path" ]] || ! grep -q "Cellar/void" < <(readlink "$path"); then
                 manual_installs+=("$path")
             fi
         fi
@@ -243,9 +243,9 @@ remove_mole() {
     local found_mo
     found_mo=""
     if [[ "$test_mode" != "true" ]]; then
-        found_mo=$(command -v mo 2> /dev/null || true)
-        if [[ -n "$found_mo" ]] && _remove_is_mole_launcher "$found_mo"; then
-            if [[ ! -L "$found_mo" ]] || ! grep -q "Cellar/mole" < <(readlink "$found_mo"); then
+        found_mo=$(command -v vo 2> /dev/null || true)
+        if [[ -n "$found_mo" ]] && _remove_is_void_launcher "$found_mo"; then
+            if [[ ! -L "$found_mo" ]] || ! grep -q "Cellar/void" < <(readlink "$found_mo"); then
                 alias_installs+=("$found_mo")
             fi
         fi
@@ -253,18 +253,18 @@ remove_mole() {
 
     local -a alias_fallback=()
     if [[ "$test_mode" == "true" ]]; then
-        alias_fallback=("$HOME/.local/bin/mo")
+        alias_fallback=("$HOME/.local/bin/vo")
     else
         alias_fallback=(
-            "/usr/local/bin/mo"
-            "$HOME/.local/bin/mo"
-            "/opt/local/bin/mo"
+            "/usr/local/bin/vo"
+            "$HOME/.local/bin/vo"
+            "/opt/local/bin/vo"
         )
     fi
 
     for alias in "${alias_fallback[@]}"; do
-        if [[ "$alias" != "$found_mo" ]] && _remove_is_mole_launcher "$alias"; then
-            if [[ ! -L "$alias" ]] || ! grep -q "Cellar/mole" < <(readlink "$alias"); then
+        if [[ "$alias" != "$found_mo" ]] && _remove_is_void_launcher "$alias"; then
+            if [[ ! -L "$alias" ]] || ! grep -q "Cellar/void" < <(readlink "$alias"); then
                 alias_installs+=("$alias")
             fi
         fi
@@ -281,7 +281,7 @@ remove_mole() {
     local manual_count=${#manual_installs[@]}
     local alias_count=${#alias_installs[@]}
     if [[ "$is_homebrew" == "false" && ${manual_count:-0} -eq 0 && ${alias_count:-0} -eq 0 ]]; then
-        printf '%s\n\n' "${YELLOW}No Mole installation detected${NC}"
+        printf '%s\n\n' "${YELLOW}No Void installation detected${NC}"
         exit 0
     fi
 
@@ -289,9 +289,9 @@ remove_mole() {
     if [[ "$dry_run_mode" == "true" ]]; then
         echo -e "${YELLOW}${ICON_DRY_RUN} DRY RUN MODE${NC}, no files will be removed"
         echo ""
-        echo -e "${YELLOW}Remove Mole${NC}, would delete the following:"
+        echo -e "${YELLOW}Remove Void${NC}, would delete the following:"
         if [[ "$is_homebrew" == "true" ]]; then
-            echo -e "  ${GRAY}${ICON_LIST} Would run: brew uninstall --force mole${NC}"
+            echo -e "  ${GRAY}${ICON_LIST} Would run: brew uninstall --force void${NC}"
         fi
         if [[ ${manual_count:-0} -gt 0 ]]; then
             for install in "${manual_installs[@]}"; do
@@ -306,30 +306,30 @@ remove_mole() {
         local completion_rc
         while IFS= read -r completion_rc; do
             [[ -n "$completion_rc" ]] || continue
-            echo -e "  ${GRAY}${ICON_LIST} Would remove: Mole shell completion from $completion_rc${NC}"
+            echo -e "  ${GRAY}${ICON_LIST} Would remove: Void shell completion from $completion_rc${NC}"
         done < <(_remove_completion_rc_files)
         local completion_fish
         while IFS= read -r completion_fish; do
             [[ -n "$completion_fish" ]] || continue
             echo -e "  ${GRAY}${ICON_LIST} Would remove: $completion_fish${NC}"
         done < <(_remove_completion_fish_files)
-        [[ -d "$HOME/.cache/mole" ]] && echo -e "  ${GRAY}${ICON_LIST} Would remove: $HOME/.cache/mole${NC}"
+        [[ -d "$HOME/.cache/void" ]] && echo -e "  ${GRAY}${ICON_LIST} Would remove: $HOME/.cache/void${NC}"
         if [[ -d "$remove_config_dir" ]]; then
-            if [[ "$remove_config_dir" == "${HOME%/}/.config/mole" ]]; then
+            if [[ "$remove_config_dir" == "${HOME%/}/.config/void" ]]; then
                 echo -e "  ${GRAY}${ICON_LIST} Would move to Trash: $remove_config_dir${NC}"
             else
                 echo "  ${ICON_LIST} $remove_config_dir (kept for manual review)"
             fi
         fi
-        [[ -d "$HOME/Library/Logs/mole" ]] && echo "  ${ICON_LIST} $HOME/Library/Logs/mole (kept, operation history)"
+        [[ -d "$HOME/Library/Logs/void" ]] && echo "  ${ICON_LIST} $HOME/Library/Logs/void (kept, operation history)"
 
         printf '\n%s\n\n' "${GREEN}${ICON_SUCCESS}${NC} Dry run complete, no changes made"
         exit 0
     fi
 
-    echo -e "${YELLOW}Remove Mole${NC}, will delete the following:"
+    echo -e "${YELLOW}Remove Void${NC}, will delete the following:"
     if [[ "$is_homebrew" == "true" ]]; then
-        echo "  ${ICON_LIST} Mole via Homebrew"
+        echo "  ${ICON_LIST} Void via Homebrew"
     fi
     for install in ${manual_installs[@]+"${manual_installs[@]}"} ${alias_installs[@]+"${alias_installs[@]}"}; do
         echo "  ${ICON_LIST} $install"
@@ -337,28 +337,28 @@ remove_mole() {
     local completion_rc
     while IFS= read -r completion_rc; do
         [[ -n "$completion_rc" ]] || continue
-        echo "  ${ICON_LIST} Mole shell completion in $completion_rc"
+        echo "  ${ICON_LIST} Void shell completion in $completion_rc"
     done < <(_remove_completion_rc_files)
     local completion_fish
     while IFS= read -r completion_fish; do
         [[ -n "$completion_fish" ]] || continue
         echo "  ${ICON_LIST} $completion_fish"
     done < <(_remove_completion_fish_files)
-    if [[ "$remove_config_dir" == "${HOME%/}/.config/mole" ]]; then
-        echo "  ${ICON_LIST} ~/.config/mole (to Trash)"
+    if [[ "$remove_config_dir" == "${HOME%/}/.config/void" ]]; then
+        echo "  ${ICON_LIST} ~/.config/void (to Trash)"
     elif [[ -d "$remove_config_dir" ]]; then
         echo "  ${ICON_LIST} $remove_config_dir (kept for manual review)"
     fi
-    echo "  ${ICON_LIST} ~/.cache/mole"
-    [[ -d "$HOME/Library/Logs/mole" ]] && echo "  ${ICON_LIST} ~/Library/Logs/mole (kept, operation history)"
+    echo "  ${ICON_LIST} ~/.cache/void"
+    [[ -d "$HOME/Library/Logs/void" ]] && echo "  ${ICON_LIST} ~/Library/Logs/void (kept, operation history)"
     # A read from a non-terminal fails and becomes an empty key, which the
     # case below treats as Enter: a script or background runner could confirm
     # removal without user consent. Only a real terminal may answer; tests
-    # opt in through MOLE_TEST_MODE and drive the prompt explicitly.
-    if [[ ! -t 0 && "${MOLE_TEST_MODE:-0}" != "1" ]]; then
+    # opt in through VOID_TEST_MODE and drive the prompt explicitly.
+    if [[ ! -t 0 && "${VOID_TEST_MODE:-0}" != "1" ]]; then
         echo ""
-        log_error "Removal confirmation needs an interactive terminal; Mole was not removed."
-        log_info "Run mo remove from an interactive terminal, or use mo remove --dry-run to preview"
+        log_error "Removal confirmation needs an interactive terminal; Void was not removed."
+        log_info "Run vo remove from an interactive terminal, or use vo remove --dry-run to preview"
         exit 1
     fi
 
@@ -371,12 +371,12 @@ remove_mole() {
         # Test fixtures drive the prompt through a pipe and may have
         # already consumed it; production only reaches here on a real
         # terminal, where EOF is not consent.
-        if [[ "${MOLE_TEST_MODE:-0}" == "1" ]]; then
+        if [[ "${VOID_TEST_MODE:-0}" == "1" ]]; then
             key=""
         else
             echo ""
-            log_error "Could not read the removal confirmation; Mole was not removed."
-            log_info "Run mo remove from an interactive terminal; nothing was changed"
+            log_error "Could not read the removal confirmation; Void was not removed."
+            log_info "Run vo remove from an interactive terminal; nothing was changed"
             exit 1
         fi
     fi
@@ -397,31 +397,31 @@ remove_mole() {
     if [[ "$is_homebrew" == "true" ]]; then
         if [[ -z "$brew_cmd" ]]; then
             log_error "Homebrew command not found. Please ensure Homebrew is installed and in your PATH."
-            log_warning "Manual step: brew uninstall --force mole"
+            log_warning "Manual step: brew uninstall --force void"
             exit 1
         fi
 
-        log_info "Attempting to uninstall Mole via Homebrew..."
+        log_info "Attempting to uninstall Void via Homebrew..."
         local brew_uninstall_output
-        if ! brew_uninstall_output=$("$brew_cmd" uninstall --force mole 2>&1); then
+        if ! brew_uninstall_output=$("$brew_cmd" uninstall --force void 2>&1); then
             has_error=true
             log_error "Homebrew uninstallation failed:"
             printf "%s\n" "$brew_uninstall_output" | sed "s/^/${RED}  | ${NC}/" >&2
-            log_warning "Manual step: ${YELLOW}brew uninstall --force mole${NC}"
+            log_warning "Manual step: ${YELLOW}brew uninstall --force void${NC}"
             echo "" # Add a blank line for readability
         else
-            log_success "Mole uninstalled via Homebrew."
+            log_success "Void uninstalled via Homebrew."
         fi
     fi
-    # Aliases can be links to mole, so remove them while their target can
+    # Aliases can be links to void, so remove them while their target can
     # still prove ownership. Recheck after confirmation in case it changed.
     local install
     for install in ${alias_installs[@]+"${alias_installs[@]}"} ${manual_installs[@]+"${manual_installs[@]}"}; do
-        if ! _remove_is_mole_launcher "$install"; then
+        if ! _remove_is_void_launcher "$install"; then
             continue
         fi
         if [[ ! -w "$(dirname "$install")" ]]; then
-            if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+            if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
                 log_warning "Could not remove $install: admin access is unavailable in test mode"
                 has_error=true
             elif ! sudo rm -f "$install"; then
@@ -442,27 +442,27 @@ remove_mole() {
     if ! _remove_completion_integration; then
         has_error=true
     fi
-    if [[ -d "$HOME/.cache/mole" ]]; then
-        if ! rm -rf "$HOME/.cache/mole"; then # SAFE: hardcoded Mole-owned dir, -d guarded
-            log_warning "Could not remove $HOME/.cache/mole"
+    if [[ -d "$HOME/.cache/void" ]]; then
+        if ! rm -rf "$HOME/.cache/void"; then # SAFE: hardcoded Void-owned dir, -d guarded
+            log_warning "Could not remove $HOME/.cache/void"
             has_error=true
         else
-            _remove_log_removed "$HOME/.cache/mole" "cache"
+            _remove_log_removed "$HOME/.cache/void" "cache"
         fi
     fi
     # --config can merge into a shared tree such as ~/.local. Neither known
     # top-level names nor a recursive filename inventory proves ownership.
     # Only the reserved default config root can be moved as a whole.
-    if [[ "$remove_config_dir" == "${HOME%/}/.config/mole" && -d "$remove_config_dir" ]]; then
+    if [[ "$remove_config_dir" == "${HOME%/}/.config/void" && -d "$remove_config_dir" ]]; then
         # The config dir holds user-authored state (whitelist, purge config),
         # which is the one thing here a reinstall cannot rebuild. Move it to
         # Trash so it stays recoverable (#1346); the cache around it is
         # rebuildable and stays a permanent removal. On failure leave it in
         # place rather than falling back to deletion.
-        local config_trash="$HOME/.Trash/mole-config"
+        local config_trash="$HOME/.Trash/void-config"
         local config_trash_n=1
         while [[ -e "$config_trash" || -L "$config_trash" ]]; do
-            config_trash="$HOME/.Trash/mole-config-$config_trash_n"
+            config_trash="$HOME/.Trash/void-config-$config_trash_n"
             config_trash_n=$((config_trash_n + 1))
         done
         if ! mkdir -p "$HOME/.Trash" 2> /dev/null ||
@@ -471,15 +471,15 @@ remove_mole() {
             log_warning "Could not move $remove_config_dir to Trash; left in place"
         fi
     fi
-    # ~/Library/Logs/mole stays. operations.log and deletions.log are the
-    # only record of what Mole removed, support answers deletion reports from
-    # them, and Mole Mac reads the same folder for its own history.
+    # ~/Library/Logs/void stays. operations.log and deletions.log are the
+    # only record of what Void removed, support answers deletion reports from
+    # them, and Void Mac reads the same folder for its own history.
 
     local final_message
     if [[ "$has_error" == "true" ]]; then
-        final_message="${YELLOW}${ICON_ERROR} Mole uninstalled with some errors, thank you for using Mole!${NC}"
+        final_message="${YELLOW}${ICON_ERROR} Void uninstalled with some errors, thank you for using Void!${NC}"
     else
-        final_message="${GREEN}${ICON_SUCCESS} Mole uninstalled successfully, thank you for using Mole!${NC}"
+        final_message="${GREEN}${ICON_SUCCESS} Void uninstalled successfully, thank you for using Void!${NC}"
     fi
     printf '\n%s\n\n' "$final_message"
 

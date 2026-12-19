@@ -5,20 +5,20 @@
 set -euo pipefail
 
 # Get script directory and source dependencies
-_MOLE_MANAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$_MOLE_MANAGE_DIR/../core/common.sh"
+_VOID_MANAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$_VOID_MANAGE_DIR/../core/common.sh"
 # Only source project.sh if not already loaded (has readonly vars)
 if [[ -z "${PURGE_TARGETS:-}" ]]; then
-    source "$_MOLE_MANAGE_DIR/../clean/project.sh"
+    source "$_VOID_MANAGE_DIR/../clean/project.sh"
 fi
 
 # Config file path (prefer the shared project constant when available)
-PURGE_PATHS_CONFIG="${PURGE_PATHS_CONFIG:-${PURGE_CONFIG_FILE:-$HOME/.config/mole/purge_paths}}"
+PURGE_PATHS_CONFIG="${PURGE_PATHS_CONFIG:-${PURGE_CONFIG_FILE:-$HOME/.config/void/purge_paths}}"
 
 # Ensure config file exists with helpful template
 ensure_config_template() {
     if [[ ! -f "$PURGE_PATHS_CONFIG" ]]; then
-        if ! write_purge_config "# Mole Purge Paths - Directories to scan for project artifacts
+        if ! write_purge_config "# Void Purge Paths - Directories to scan for project artifacts
 # Add one path per line (supports ~ for home directory)
 # Delete all paths to use defaults
 #
@@ -27,7 +27,7 @@ ensure_config_template() {
 # ~/Work/ClientA
 # ~/Work/ClientB
 "; then
-            echo -e "${YELLOW}${ICON_WARNING}${NC} Could not initialize $(mole_tilde_path "$PURGE_PATHS_CONFIG")" >&2
+            echo -e "${YELLOW}${ICON_WARNING}${NC} Could not initialize $(void_tilde_path "$PURGE_PATHS_CONFIG")" >&2
         fi
     fi
 }
@@ -37,7 +37,7 @@ manage_purge_paths() {
     ensure_config_template
 
     local display_config
-    display_config=$(mole_tilde_path "$PURGE_PATHS_CONFIG")
+    display_config=$(void_tilde_path "$PURGE_PATHS_CONFIG")
 
     # Clear screen
     if [[ -t 1 ]]; then
@@ -56,7 +56,7 @@ manage_purge_paths() {
     if [[ ${#PURGE_SEARCH_PATHS[@]} -gt 0 ]]; then
         for path in "${PURGE_SEARCH_PATHS[@]}"; do
             local display_path
-            display_path=$(mole_tilde_path "$path")
+            display_path=$(void_tilde_path "$path")
             if [[ -d "$path" ]]; then
                 echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $display_path"
             else
@@ -95,7 +95,7 @@ manage_purge_paths() {
         covered=true
         if [[ $custom_count -gt 0 && -d "$path" ]]; then
             covered=false
-            resolved_default=$(mole_purge_resolve_path_case "$path")
+            resolved_default=$(void_purge_resolve_path_case "$path")
             for configured_path in "${PURGE_SEARCH_PATHS[@]+"${PURGE_SEARCH_PATHS[@]}"}"; do
                 if [[ "$resolved_default" == "$configured_path" || "$resolved_default" == "${configured_path%/}/"* ]]; then
                     covered=true
@@ -104,9 +104,9 @@ manage_purge_paths() {
             done
         fi
         if [[ "$covered" == "true" ]]; then
-            echo -e "  ${GRAY}-${NC} $(mole_tilde_path "$path")"
+            echo -e "  ${GRAY}-${NC} $(void_tilde_path "$path")"
         else
-            echo -e "  ${GRAY}-${NC} $(mole_tilde_path "$path")${GRAY}, not in your config${NC}"
+            echo -e "  ${GRAY}-${NC} $(void_tilde_path "$path")${GRAY}, not in your config${NC}"
         fi
     done
 
@@ -128,7 +128,7 @@ manage_purge_paths() {
     if command -v "$editor" > /dev/null 2>&1; then
         "$editor" "$PURGE_PATHS_CONFIG" || return $?
     else
-        /bin/bash -c "$editor \"\$@\"" mole-editor "$PURGE_PATHS_CONFIG" || return $?
+        /bin/bash -c "$editor \"\$@\"" void-editor "$PURGE_PATHS_CONFIG" || return $?
     fi
 
     # Reload and show updated status
@@ -136,7 +136,7 @@ manage_purge_paths() {
 
     echo ""
     echo -e "${GREEN}${ICON_SUCCESS}${NC} Configuration updated"
-    echo -e "${GRAY}Run 'mo purge' to clean with new paths${NC}"
+    echo -e "${GRAY}Run 'vo purge' to clean with new paths${NC}"
     echo ""
 }
 

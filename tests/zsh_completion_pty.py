@@ -22,7 +22,7 @@ def wait_for_terminal(fd, ready):
 
 
 root = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix="mole-zsh-completion-") as directory:
+with tempfile.TemporaryDirectory(prefix="void-zsh-completion-") as directory:
     fixture = Path(directory)
     (fixture / "--json-folder").mkdir()
     (fixture / ".zshrc").write_text('''
@@ -34,7 +34,7 @@ save_buffer() { print -r -- "$BUFFER" > "$HOME/observed"; }
 zle -N save_buffer
 bindkey "^X^B" save_buffer
 ''')
-    env = dict(os.environ, HOME=directory, ZDOTDIR=directory, TERM="xterm-256color", MOLE_TEST_NO_AUTH="1")
+    env = dict(os.environ, HOME=directory, ZDOTDIR=directory, TERM="xterm-256color", VOID_TEST_NO_AUTH="1")
     generated = subprocess.check_output([root / "bin/completion.sh", "zsh"], env=env, timeout=15)
     (fixture / "generated").write_bytes(generated)
 
@@ -46,9 +46,9 @@ bindkey "^X^B" save_buffer
         wait_for_terminal(fd, lambda output: b"READY> " in output)
         observed = fixture / "observed"
         for line, expected in [
-            (b"mo analyze --j", "mo analyze --json"),
-            (b"mo analyze -- --j", "mo analyze -- --json-folder/"),
-            (b"mo history -- --l", "mo history -- --l"),
+            (b"vo analyze --j", "vo analyze --json"),
+            (b"vo analyze -- --j", "vo analyze -- --json-folder/"),
+            (b"vo history -- --l", "vo history -- --l"),
         ]:
             observed.unlink(missing_ok=True)
             os.write(fd, line + b"\t\x18\x02")

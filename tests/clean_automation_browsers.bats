@@ -6,12 +6,12 @@ load helpers/common
 # touched, dry-run never kills, and in-use profiles are never deleted.
 
 setup_file() {
-    mole_test_setup_home automation-browsers
+    void_test_setup_home automation-browsers
     mkdir -p "$HOME"
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 # Stub binaries: ps emits one playwright-cli session daemon (ppid 1 by design,
@@ -51,7 +51,7 @@ run_cleanup() {
     # kill is a recording stub here, so these cases opt in to the signal path
     # that test mode otherwise keeps shut.
     run env HOME="$HOME" PATH="$HOME/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_ALLOW_PROCESS_SIGNALS=1 \
+        VOID_TEST_ALLOW_PROCESS_SIGNALS=1 \
         DRY="$dry_run" TRACE="$HOME/kill.trace" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -60,7 +60,7 @@ DRY_RUN="$DRY"
 # These cases exercise process identity, not timeout backend scheduling.
 # Keep the real ps fixtures and PID rebind checks behind the same call boundary.
 run_with_timeout() {
-    [[ $# -ge 2 && "$1" == "$MOLE_TIMEOUT_QUICK_DETECT_SEC" && "$2" == ps ]] || return 99
+    [[ $# -ge 2 && "$1" == "$VOID_TIMEOUT_QUICK_DETECT_SEC" && "$2" == ps ]] || return 99
     shift
     "$@"
 }
@@ -119,7 +119,7 @@ SCRIPT
     chmod +x "$HOME/bin/ps"
 
     run env HOME="$HOME" PATH="$HOME/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_ALLOW_PROCESS_SIGNALS=1 \
+        VOID_TEST_ALLOW_PROCESS_SIGNALS=1 \
         DRY=false TRACE="$HOME/kill.trace" TERM_MARKER="$TERM_MARKER" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -163,11 +163,11 @@ EOF
 @test "test mode sends no signal unless the test opts in" {
     make_process_stubs
     local mode
-    for mode in MOLE_TEST_MODE MOLE_TEST_NO_AUTH; do
+    for mode in VOID_TEST_MODE VOID_TEST_NO_AUTH; do
         : > "$HOME/kill.trace"
         # kill records here, but a test that forgot to stub it would signal
         # real host processes, so the guard must hold before kill is reached.
-        run env -u MOLE_TEST_MODE -u MOLE_TEST_NO_AUTH -u MOLE_TEST_ALLOW_PROCESS_SIGNALS \
+        run env -u VOID_TEST_MODE -u VOID_TEST_NO_AUTH -u VOID_TEST_ALLOW_PROCESS_SIGNALS \
             "$mode=1" HOME="$HOME" PATH="$HOME/bin:/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
             TRACE="$HOME/kill.trace" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -226,7 +226,7 @@ EOF
     mkdir -p "$HOME/tmproot/playwright_chromiumdev_profile-stale"
     touch -t 202601010000 "$HOME/tmproot/playwright_chromiumdev_profile-stale"
     # GNU coreutils reads -f as "file system status": it prints a File: block
-    # and fails on the format operand, which aborted mo clean under set -u.
+    # and fails on the format operand, which aborted vo clean under set -u.
     cat > "$HOME/bin/stat" <<'SCRIPT'
 #!/bin/bash
 printf '  File: "%s"\n    ID: 0 Namelen: ? Type: apfs\n' "${@: -1}"

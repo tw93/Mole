@@ -1,11 +1,11 @@
 #!/bin/bash
-# Mole - Centralized timeout constants for run_with_timeout calls.
+# Void - Centralized timeout constants for run_with_timeout calls.
 #
 # Goal: when someone needs to tune "all quick command-availability probes"
 # or "all package-manager cleanup ceilings", they edit ONE place instead
 # of grepping 100+ call sites.
 #
-# Naming: MOLE_TIMEOUT_<CATEGORY>_SEC. All values are seconds (integer or
+# Naming: VOID_TIMEOUT_<CATEGORY>_SEC. All values are seconds (integer or
 # fractional). All are overridable via the same-named env var so operators
 # can lengthen them for slow disks / cold Spotlight / etc.
 #
@@ -53,30 +53,30 @@
 
 set -euo pipefail
 
-if [[ -n "${MOLE_TIMEOUTS_LOADED:-}" ]]; then
+if [[ -n "${VOID_TIMEOUTS_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_TIMEOUTS_LOADED=1
+readonly VOID_TIMEOUTS_LOADED=1
 
-readonly MOLE_TIMEOUT_QUICK_DETECT_SEC="${MOLE_TIMEOUT_QUICK_DETECT_SEC:-2}"
-readonly MOLE_TIMEOUT_SHORT_QUERY_SEC="${MOLE_TIMEOUT_SHORT_QUERY_SEC:-3}"
-readonly MOLE_TIMEOUT_MEDIUM_PROBE_SEC="${MOLE_TIMEOUT_MEDIUM_PROBE_SEC:-5}"
-readonly MOLE_TIMEOUT_PKG_LIST_SEC="${MOLE_TIMEOUT_PKG_LIST_SEC:-10}"
-readonly MOLE_TIMEOUT_BREW_INFO_SPLIT_SEC=3
-readonly MOLE_TIMEOUT_PKG_CLEANUP_SEC="${MOLE_TIMEOUT_PKG_CLEANUP_SEC:-20}"
-readonly MOLE_TIMEOUT_DISK_VERIFY_SEC="${MOLE_TIMEOUT_DISK_VERIFY_SEC:-30}"
-readonly MOLE_TIMEOUT_HINT_SCAN_SEC="${MOLE_TIMEOUT_HINT_SCAN_SEC:-15}"
-readonly MOLE_CLOUD_OFFICE_SECTION_BUDGET_SEC="${MOLE_CLOUD_OFFICE_SECTION_BUDGET_SEC:-300}"
+readonly VOID_TIMEOUT_QUICK_DETECT_SEC="${VOID_TIMEOUT_QUICK_DETECT_SEC:-2}"
+readonly VOID_TIMEOUT_SHORT_QUERY_SEC="${VOID_TIMEOUT_SHORT_QUERY_SEC:-3}"
+readonly VOID_TIMEOUT_MEDIUM_PROBE_SEC="${VOID_TIMEOUT_MEDIUM_PROBE_SEC:-5}"
+readonly VOID_TIMEOUT_PKG_LIST_SEC="${VOID_TIMEOUT_PKG_LIST_SEC:-10}"
+readonly VOID_TIMEOUT_BREW_INFO_SPLIT_SEC=3
+readonly VOID_TIMEOUT_PKG_CLEANUP_SEC="${VOID_TIMEOUT_PKG_CLEANUP_SEC:-20}"
+readonly VOID_TIMEOUT_DISK_VERIFY_SEC="${VOID_TIMEOUT_DISK_VERIFY_SEC:-30}"
+readonly VOID_TIMEOUT_HINT_SCAN_SEC="${VOID_TIMEOUT_HINT_SCAN_SEC:-15}"
+readonly VOID_CLOUD_OFFICE_SECTION_BUDGET_SEC="${VOID_CLOUD_OFFICE_SECTION_BUDGET_SEC:-300}"
 # Sandbox and Group Container cache sweeps each get their own wall-clock budget.
 # It bounds blocked directory listings (#1973) without cutting short a normal
 # sweep: 800 readable containers took about 14 seconds to offer.
-readonly MOLE_CONTAINER_CACHE_SECTION_BUDGET_SEC="${MOLE_CONTAINER_CACHE_SECTION_BUDGET_SEC:-120}"
+readonly VOID_CONTAINER_CACHE_SECTION_BUDGET_SEC="${VOID_CONTAINER_CACHE_SECTION_BUDGET_SEC:-120}"
 
 # True when a cooperative clean-section wall clock has elapsed (#1513).
-_mole_clean_section_budget_spent() {
-    [[ -n "${_MOLE_CLEAN_SECTION_DEADLINE:-}" &&
-        "$_MOLE_CLEAN_SECTION_DEADLINE" =~ ^[0-9]+$ &&
-        $SECONDS -ge $_MOLE_CLEAN_SECTION_DEADLINE ]]
+_void_clean_section_budget_spent() {
+    [[ -n "${_VOID_CLEAN_SECTION_DEADLINE:-}" &&
+        "$_VOID_CLEAN_SECTION_DEADLINE" =~ ^[0-9]+$ &&
+        $SECONDS -ge $_VOID_CLEAN_SECTION_DEADLINE ]]
 }
 
 # Clamp a per-command timeout to an overall wall-clock deadline. Kept beside
@@ -89,7 +89,7 @@ _mole_clean_section_budget_spent() {
 # boundary", so the budget can collapse to almost nothing and this returns 124
 # before the command ever runs. Every constant above is >= 2 for that reason;
 # keep new budgets there too, and never assert on a one-second bound in tests.
-_mole_timeout_with_deadline() {
+_void_timeout_with_deadline() {
     local requested="$1"
     local deadline="${2:-}"
     if [[ -z "$deadline" ]]; then

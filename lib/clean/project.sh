@@ -1,13 +1,13 @@
 #!/bin/bash
-# Project Purge Module (mo purge).
+# Project Purge Module (vo purge).
 # Removes heavy project build artifacts and dependencies.
 set -euo pipefail
 
-_mole_src="${BASH_SOURCE[0]}"
-_mole_dir="${_mole_src%/*}"
-[[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
-PROJECT_LIB_DIR="$(cd "$_mole_dir" && pwd)"
-unset _mole_src _mole_dir
+_void_src="${BASH_SOURCE[0]}"
+_void_dir="${_void_src%/*}"
+[[ "$_void_dir" == "$_void_src" ]] && _void_dir="."
+PROJECT_LIB_DIR="$(cd "$_void_dir" && pwd)"
+unset _void_src _void_dir
 CORE_LIB_DIR="${PROJECT_LIB_DIR%/*}/core"
 if ! command -v ensure_user_dir > /dev/null 2>&1; then
     # shellcheck disable=SC1090
@@ -16,17 +16,17 @@ fi
 # shellcheck disable=SC1090
 source "$PROJECT_LIB_DIR/purge_shared.sh"
 
-readonly PURGE_TARGETS=("${MOLE_PURGE_TARGETS[@]}")
+readonly PURGE_TARGETS=("${VOID_PURGE_TARGETS[@]}")
 # Minimum age in days before considering for cleanup.
 readonly MIN_AGE_DAYS=7
 # Scan depth defaults (relative to search root).
 readonly PURGE_MIN_DEPTH_DEFAULT=1
 readonly PURGE_MAX_DEPTH_DEFAULT=6
 # Search paths (default, can be overridden via config file).
-readonly DEFAULT_PURGE_SEARCH_PATHS=("${MOLE_PURGE_DEFAULT_SEARCH_PATHS[@]}")
+readonly DEFAULT_PURGE_SEARCH_PATHS=("${VOID_PURGE_DEFAULT_SEARCH_PATHS[@]}")
 
 # Config file for custom purge paths.
-readonly PURGE_CONFIG_FILE="$HOME/.config/mole/purge_paths"
+readonly PURGE_CONFIG_FILE="$HOME/.config/void/purge_paths"
 
 # Resolved search paths.
 PURGE_SEARCH_PATHS=()
@@ -37,8 +37,8 @@ PURGE_CATEGORY_SIZE_UNKNOWN_FLAGS_ARRAY=()
 
 # Project indicators for container detection.
 # Monorepo indicators (higher priority)
-readonly MONOREPO_INDICATORS=("${MOLE_PURGE_MONOREPO_INDICATORS[@]}")
-readonly PROJECT_INDICATORS=("${MOLE_PURGE_PROJECT_INDICATORS[@]}")
+readonly MONOREPO_INDICATORS=("${VOID_PURGE_MONOREPO_INDICATORS[@]}")
+readonly PROJECT_INDICATORS=("${VOID_PURGE_PROJECT_INDICATORS[@]}")
 
 # Check if a directory contains projects (directly or in subdirectories).
 is_project_container() {
@@ -56,8 +56,8 @@ is_project_container() {
     [[ "$basename" == "Music" ]] && return 1
     [[ "$basename" == "Pictures" ]] && return 1
     [[ "$basename" == "Public" ]] && return 1
-    mole_is_home_sync_folder_name "$basename" && return 1
-    mole_path_in_home_sync_folder "$dir" && return 1
+    void_is_home_sync_folder_name "$basename" && return 1
+    void_path_in_home_sync_folder "$dir" && return 1
 
     # A purge target is an artifact, never a container. A stray ~/node_modules
     # is otherwise globbed as one: every npm package ships package.json, the
@@ -69,7 +69,7 @@ is_project_container() {
     # up to date, and recovery needs a network restore, which purge must never
     # require (#1459). Same shape for vendor/ and Pods/. A container that
     # happens to share an artifact name stays reachable through
-    # ~/.config/mole/purge_paths, which bypasses discovery.
+    # ~/.config/void/purge_paths, which bypasses discovery.
     local purge_target
     for purge_target in "${PURGE_TARGETS[@]}"; do
         if [[ "$basename" == "$purge_target" ]]; then
@@ -91,10 +91,10 @@ is_project_container() {
     find_args+=(")" "-print" "-quit")
 
     local probe_timeout probe_output probe_status=0
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline") || return $?
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline") || return $?
     probe_output=$(run_with_timeout "$probe_timeout" find "${find_args[@]}" 2> /dev/null) || probe_status=$?
     if [[ $probe_status -ne 0 ]]; then
-        mole_rc_timeout_or_signal "$probe_status" && return "$probe_status"
+        void_rc_timeout_or_signal "$probe_status" && return "$probe_status"
         return 2
     fi
     [[ -n "$probe_output" ]]
@@ -103,14 +103,14 @@ is_project_container() {
 # Discover project directories in $HOME.
 discover_project_dirs() {
     local -a discovered=()
-    local deadline=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))
+    local deadline=$((SECONDS + VOID_TIMEOUT_HINT_SCAN_SEC))
     local discovery_status=0
 
     for path in "${DEFAULT_PURGE_SEARCH_PATHS[@]}"; do
         if [[ -d "$path" ]]; then
             # Resolve to canonical casing to avoid duplicates on
             # case-insensitive filesystems (macOS APFS).
-            discovered+=("$(mole_purge_resolve_path_case "$path")")
+            discovered+=("$(void_purge_resolve_path_case "$path")")
         fi
     done
 
@@ -124,7 +124,7 @@ discover_project_dirs() {
         [[ ! -d "$dir" ]] && continue
         dir="${dir%/}" # Remove trailing slash
         # Resolve casing so that ~/code and ~/Code compare equal.
-        dir=$(mole_purge_resolve_path_case "$dir")
+        dir=$(void_purge_resolve_path_case "$dir")
 
         local already_found=false
         for existing in "${discovered[@]+"${discovered[@]}"}"; do
@@ -166,7 +166,7 @@ write_purge_config() {
     prepare_purge_config_path
 
     local tmp_file
-    tmp_file=$(mktemp_file "mole-purge-paths") || return 1
+    tmp_file=$(mktemp_file "void-purge-paths") || return 1
 
     # mktemp already created the file, so >| keeps an inherited noclobber
     # (exported SHELLOPTS or BASH_ENV) from refusing the first write.
@@ -176,11 +176,11 @@ write_purge_config() {
     fi
 
     # Guard empty-array expansion under `set -u` on bash 3.2 (first-run case
-    # from `mo purge --paths` passes only the header with no paths).
+    # from `vo purge --paths` passes only the header with no paths).
     if [[ ${#paths[@]} -gt 0 ]]; then
         for path in "${paths[@]}"; do
             # Convert $HOME to ~ for portability
-            path=$(mole_tilde_path "$path")
+            path=$(void_tilde_path "$path")
             if ! printf '%s\n' "$path" >> "$tmp_file"; then
                 rm -f "$tmp_file" 2> /dev/null || true
                 return 1
@@ -199,14 +199,14 @@ write_purge_config() {
 warn_purge_config_write_failure() {
     [[ -t 1 ]] || return 0
     [[ -z "${_PURGE_DISCOVERY_SILENT:-}" ]] || return 0
-    echo -e "${YELLOW}${ICON_WARNING}${NC} Could not save purge paths to $(mole_tilde_path "$PURGE_CONFIG_FILE"), using discovered paths for this run" >&2
+    echo -e "${YELLOW}${ICON_WARNING}${NC} Could not save purge paths to $(void_tilde_path "$PURGE_CONFIG_FILE"), using discovered paths for this run" >&2
 }
 
 # Save discovered paths to config.
 save_discovered_paths() {
     local -a paths=("$@")
-    write_purge_config "# Mole Purge Paths - Auto-discovered project directories
-# Edit this file to customize, or run: mo purge --paths
+    write_purge_config "# Void Purge Paths - Auto-discovered project directories
+# Edit this file to customize, or run: vo purge --paths
 # Add one path per line (supports ~ for home directory)
 " "${paths[@]}"
 }
@@ -219,21 +219,21 @@ load_purge_config() {
     # Only a confirmed missing file may fall back to discovery, which rewrites
     # the config. Anything else that cannot be read keeps the user's scope.
     local config_state=0
-    mole_whitelist_file_state "$PURGE_CONFIG_FILE" "purge paths" || config_state=$?
+    void_whitelist_file_state "$PURGE_CONFIG_FILE" "purge paths" || config_state=$?
     [[ $config_state -ne 2 ]] || return 1
 
     # Process substitution would lose the status of a failure after the probe.
     local config_paths config_status=0
-    config_paths=$(mole_purge_read_paths_config "$PURGE_CONFIG_FILE" 2> /dev/null) || config_status=$?
+    config_paths=$(void_purge_read_paths_config "$PURGE_CONFIG_FILE" 2> /dev/null) || config_status=$?
     if [[ $config_status -ne 0 ]]; then
-        [[ $config_status -ge 128 ]] || mole_report_unreadable_whitelist "$PURGE_CONFIG_FILE" "purge paths"
+        [[ $config_status -ge 128 ]] || void_report_unreadable_whitelist "$PURGE_CONFIG_FILE" "purge paths"
         return "$config_status"
     fi
 
     local line existing_path already_found
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
-        # mole_purge_read_paths_config already folds case variants to the
+        # void_purge_read_paths_config already folds case variants to the
         # on-disk path, so a config listing ~/code and ~/Code yields the
         # same resolved string twice. Drop the duplicate here so downstream
         # scans and the menu show each path once (#1416).
@@ -250,7 +250,7 @@ load_purge_config() {
 
     if [[ ${#PURGE_SEARCH_PATHS[@]} -eq 0 ]]; then
         # A file the user kept with no active paths asks for the defaults, as
-        # its template and `mo purge --paths` say; discovery would replace it.
+        # its template and `vo purge --paths` say; discovery would replace it.
         if [[ $config_state -eq 0 ]]; then
             PURGE_SEARCH_PATHS=("${DEFAULT_PURGE_SEARCH_PATHS[@]}")
             return 0
@@ -268,7 +268,7 @@ load_purge_config() {
             [[ -n "$path" ]] && discovered+=("$path")
         done <<< "$discovery_output"
         if [[ $PURGE_DISCOVERY_STATUS -ne 0 && -z "${_PURGE_DISCOVERY_SILENT:-}" ]]; then
-            echo -e "${YELLOW}${ICON_WARNING}${NC} Project discovery was incomplete; using completed roots without saving them. Run mo purge --paths to review search paths." >&2
+            echo -e "${YELLOW}${ICON_WARNING}${NC} Project discovery was incomplete; using completed roots without saving them. Run vo purge --paths to review search paths." >&2
         fi
 
         if [[ ${#discovered[@]} -gt 0 ]]; then
@@ -293,7 +293,7 @@ load_purge_config
 
 format_purge_target_path() {
     local path="$1"
-    mole_tilde_path "$path"
+    void_tilde_path "$path"
 }
 
 compact_purge_menu_path() {
@@ -365,7 +365,7 @@ compact_purge_menu_path() {
 # This is used to safely allow cleaning direct-child artifacts when
 # users configure a single project directory as a purge search path.
 is_purge_project_root() {
-    mole_purge_is_project_root "$1"
+    void_purge_is_project_root "$1"
 }
 
 # Args: $1 - path to check
@@ -575,7 +575,7 @@ purge_artifact_has_authored_content() {
     # Do not follow links or read key contents. This walks the whole artifact
     # when nothing matches, so it takes the tree-walk budget, not the
     # command-probe one.
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
     local probe_rc=0
     local node_marker="${_PURGE_CHECK_NODE_MARKER:-}"
     if [[ -n "$node_marker" ]]; then
@@ -614,7 +614,7 @@ purge_artifact_has_authored_content() {
     [[ -z "$node_marker" ]] || _PURGE_NODE_MODULES_NEWER_CLEAN="$path"
 
     local tracked_rc=0
-    mole_path_has_git_tracked_files "$path" "$deadline" || tracked_rc=$?
+    void_path_has_git_tracked_files "$path" "$deadline" || tracked_rc=$?
     return "$tracked_rc"
 }
 
@@ -665,7 +665,7 @@ _purge_path_regex() {
             esac
             case "$spelling" in
                 *'['* | *']'* | *'('* | *')'* | *'{'* | *'}'* | *'.'* | *'^'* | *'$'* | *'*'* | *'+'* | *'?'* | *'|'* | *\\*)
-                    escaped=$(_mole_regex_escape "$spelling")
+                    escaped=$(_void_regex_escape "$spelling")
                     ;;
                 *) escaped="$spelling" ;;
             esac
@@ -673,24 +673,24 @@ _purge_path_regex() {
             [[ "$spelling" == *[!\ -~]* ]] || continue
             for conversion in "UTF-8-MAC UTF-8" "UTF-8 UTF-8-MAC"; do
                 form=$(printf '%s' "$spelling" | /usr/bin/iconv -f "${conversion% *}" -t "${conversion#* }" 2> /dev/null) || continue
-                [[ -z "$form" || "$form" == "$spelling" ]] || regex+="|$(_mole_regex_escape "$form")"
+                [[ -z "$form" || "$form" == "$spelling" ]] || regex+="|$(_void_regex_escape "$form")"
             done
         done
     done
     printf '(%s)([^[:alnum:]._-]|$)' "$regex"
 }
 
-# Is any of these pids, which a probe just saw, a live process other than Mole?
-# Mole is itself, what it started, and the unbroken chain of shells that started
-# it, such as the shell that ran `mo purge` from a project. The first ancestor
+# Is any of these pids, which a probe just saw, a live process other than Void?
+# Void is itself, what it started, and the unbroken chain of shells that started
+# it, such as the shell that ran `vo purge` from a project. The first ancestor
 # that is not a shell ends the chain, so a dev server or an Electron app whose
-# terminal runs Mole still counts. The table is read after the probe, so a pid
-# missing from it has exited, as Mole's own polling sleeps do. A match that names
+# terminal runs Void still counts. The table is read after the probe, so a pid
+# missing from it has exited, as Void's own polling sleeps do. A match that names
 # no pid is still a match. Same statuses as the probes that call it.
 _purge_outside_process_among() {
     local pids="$1" deadline="${2:-}" probe_timeout table rc=0
     [[ -n "$pids" ]] || return 0
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
     table=$(LC_ALL=C run_with_timeout "$probe_timeout" /bin/ps -axo pid=,ppid=,comm= 2> /dev/null) || rc=$?
     [[ $rc -le 128 ]] || return "$rc"
     [[ $rc -eq 0 && -n "$table" ]] || return 2
@@ -730,7 +730,7 @@ _purge_outside_process_among() {
 
 _purge_other_process_matches() {
     local pattern="$1" deadline="${2:-}" probe_timeout rc=0 matched_pids=""
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
     # Case-blind: the default volume is, so a command line may spell it either way.
     matched_pids=$(run_with_timeout "$probe_timeout" pgrep -if "$pattern" 2> /dev/null) || rc=$?
     [[ $rc -le 128 ]] || return "$rc"
@@ -744,7 +744,7 @@ _purge_other_process_matches() {
 # within the current wall-clock second answers again, so the delete loop and
 # its final guard ask lsof once per second for a whole batch instead of twice
 # per folder each (four machine-wide lsof per folder before, about 15 s for
-# twenty folders). The window matches Mole Mac's sink: anything opened after
+# twenty folders). The window matches Void Mac's sink: anything opened after
 # the listing returned stays unseen for under a second. SECONDS ticks with the
 # wall clock, so an equal stamp, taken when lsof returned, is younger than one
 # second; bash 3.2 has no cheaper monotonic clock, so a clock stepped back by
@@ -767,15 +767,15 @@ _purge_open_listing() {
     fi
     _PURGE_SINK_LISTING=""
     _PURGE_SINK_LISTING_SECOND=""
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
     local error_file="" returned_second
-    # Removed below on every path; the temp root prunes it if Mole dies first.
-    error_file=$(mktemp "$(mole_temp_path_template mole-purge-lsof)" 2> /dev/null) || return 2
+    # Removed below on every path; the temp root prunes it if Void dies first.
+    error_file=$(mktemp "$(void_temp_path_template void-purge-lsof)" 2> /dev/null) || return 2
     # From /, so lsof and its wrappers never list themselves in the project.
     # stderr stays apart: merged into a pipe it can split a name line in two.
     listing=$(cd / && run_with_timeout "$probe_timeout" /usr/sbin/lsof -nP -a -u "$(id -u)" -Fn 2> "$error_file") || rc=$?
     returned_second="$SECONDS"
-    if _mole_lsof_stderr_has_error "$error_file"; then
+    if _void_lsof_stderr_has_error "$error_file"; then
         rm -f "$error_file" # SAFE: mktemp file this function created
         [[ $rc -le 128 ]] || return "$rc"
         return 2 # A warning means some processes went unseen.
@@ -841,7 +841,7 @@ purge_node_modules_is_protected() {
         return 0
     fi
     if [[ "${_PURGE_NODE_MODULES_NEWER_CLEAN:-}" != "$path" ]]; then
-        probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
+        probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
         # Finder view metadata and the tool caches kept at the top of node_modules
         # are not package edits: .cache, Vite's cacheDir .vite (vitest keeps its
         # results there), Vite's bundled configs in .vite-temp, and vitest's module
@@ -858,7 +858,7 @@ purge_node_modules_is_protected() {
 }
 
 # Same statuses as the process probes (0 in use, 1 idle, 2 unknown, >128 signal).
-# Does a current-user process other than Mole hold a descriptor, mapped binary or
+# Does a current-user process other than Void hold a descriptor, mapped binary or
 # cwd inside the artifact, or name it on a command line?
 purge_artifact_in_use() {
     local artifact="${1%/}" deadline="${2:-}" rc=0
@@ -915,7 +915,7 @@ _purge_take_lsof_snapshots() {
 # LaunchAgent plist snapshot state for purge protection. User LaunchAgents
 # (idle, scheduled, or restarting) may depend on a project's runtime or build
 # artifacts even when no process is running during the purge scan.
-_MOLE_PURGE_LAUNCH_AGENTS_DIR=""
+_VOID_PURGE_LAUNCH_AGENTS_DIR=""
 _PURGE_LAUNCH_AGENT_DIRECT_SNAPSHOT=""
 _PURGE_LAUNCH_AGENT_PROJECT_SNAPSHOT=""
 _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE=""
@@ -961,7 +961,7 @@ _purge_canonicalize_existing_path() {
 }
 
 _purge_launch_agent_path_is_trivial() {
-    local path="${1%/}" physical_home="${MOLE_PURGE_PHYSICAL_HOME%/}"
+    local path="${1%/}" physical_home="${VOID_PURGE_PHYSICAL_HOME%/}"
     case "$path" in
         "" | / | /bin | /bin/* | /sbin | /sbin/* | /usr | /usr/bin | /usr/bin/* | /usr/sbin | /usr/sbin/* | \
             /usr/local | /usr/local/bin | /opt | /opt/homebrew | /opt/homebrew/bin | \
@@ -985,12 +985,12 @@ _purge_launch_agent_runtime_artifact_name() {
 _purge_extract_launch_agent_paths() {
     local plist="$1" deadline="${2:-}"
     local probe_timeout xml_out rc=0
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 124
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 124
     xml_out=$(run_with_timeout "$probe_timeout" /usr/bin/plutil -convert xml1 -o - "$plist" 2> /dev/null) || rc=$?
-    if mole_rc_signal "$rc"; then
+    if void_rc_signal "$rc"; then
         return "$rc"
     fi
-    if mole_rc_timeout "$rc"; then
+    if void_rc_timeout "$rc"; then
         return 124
     fi
     # One malformed third-party plist must not abort scanning valid LaunchAgents.
@@ -1063,13 +1063,13 @@ _purge_extract_launch_agent_paths() {
 # stat does, which callers treat as changed.
 _purge_launch_agent_fingerprint() {
     local deadline="${1:-}"
-    local launch_agents_dir="${_MOLE_PURGE_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
+    local launch_agents_dir="${_VOID_PURGE_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
     if [[ ! -e "$launch_agents_dir" && ! -L "$launch_agents_dir" ]]; then
         printf 'absent\n'
         return 0
     fi
     local probe_timeout=""
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline") || return $?
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline") || return $?
     local -a plists=() existing_plists=() dangling_plists=()
     local nullglob_was_set=0
     shopt -q nullglob && nullglob_was_set=1
@@ -1094,7 +1094,7 @@ _purge_launch_agent_fingerprint() {
 
 _purge_take_launch_agent_snapshots() {
     local deadline="${1:-}"
-    local launch_agents_dir="${_MOLE_PURGE_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
+    local launch_agents_dir="${_VOID_PURGE_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
     _PURGE_LAUNCH_AGENT_DIRECT_SNAPSHOT=""
     _PURGE_LAUNCH_AGENT_PROJECT_SNAPSHOT=""
     _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="ok"
@@ -1109,7 +1109,7 @@ _purge_take_launch_agent_snapshots() {
     fi
     if [[ $fp_rc -ne 0 ]]; then
         _PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT=""
-        if mole_rc_timeout "$fp_rc"; then
+        if void_rc_timeout "$fp_rc"; then
             _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="error"
             return 0
         fi
@@ -1164,12 +1164,12 @@ _purge_take_launch_agent_snapshots() {
         fi
         extract_rc=0
         extracted=$(_purge_extract_launch_agent_paths "$plist" "$deadline") || extract_rc=$?
-        if mole_rc_signal "$extract_rc"; then
+        if void_rc_signal "$extract_rc"; then
             [[ $nullglob_was_set -eq 1 ]] || shopt -u nullglob
             _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="error"
             return "$extract_rc"
         fi
-        if mole_rc_timeout "$extract_rc"; then
+        if void_rc_timeout "$extract_rc"; then
             _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="error"
             break
         fi
@@ -1220,7 +1220,7 @@ purge_artifact_launch_agent_protected() {
         local fingerprint="" fingerprint_rc=0
         fingerprint=$(_purge_launch_agent_fingerprint "$deadline") || fingerprint_rc=$?
         [[ $fingerprint_rc -le 128 ]] || return "$fingerprint_rc"
-        if mole_rc_timeout "$fingerprint_rc"; then
+        if void_rc_timeout "$fingerprint_rc"; then
             _PURGE_LAUNCH_AGENT_SNAPSHOT_STATE="error"
             _PURGE_LAUNCH_AGENT_SNAPSHOT_FINGERPRINT=""
             return 2
@@ -1261,9 +1261,9 @@ purge_artifact_launch_agent_protected() {
             project_root="${physical_artifact%/*}"
         fi
 
-        local physical_home="${MOLE_PURGE_PHYSICAL_HOME%/}"
+        local physical_home="${VOID_PURGE_PHYSICAL_HOME%/}"
         if [[ -n "$project_root" && "$project_root" != "/" && "$project_root" != "$HOME" && "$project_root" != "$physical_home" ]] &&
-            mole_purge_is_project_root "$project_root"; then
+            void_purge_is_project_root "$project_root"; then
             while IFS= read -r ref; do
                 [[ -n "$ref" ]] || continue
                 if [[ "$ref" == "$project_root" || "$ref" == "$project_root/"* ]]; then
@@ -1302,10 +1302,10 @@ _is_swiftpm_scratch_root() {
     base="${base##*/}"
     [[ -d "$dir" && ! -L "$dir" ]] || return 1
     [[ "$base" != ".build" ]] || return 0
-    for target in "${MOLE_PURGE_TARGETS[@]}"; do
+    for target in "${VOID_PURGE_TARGETS[@]}"; do
         [[ "$base" != "$target" ]] || return 1
     done
-    tag="$dir/$MOLE_CACHEDIR_TAG_NAME"
+    tag="$dir/$VOID_CACHEDIR_TAG_NAME"
     [[ -f "$tag" && ! -L "$tag" ]] || return 1
     LC_ALL=C /usr/bin/grep -q 'Swift Package Manager' "$tag" 2> /dev/null
 }
@@ -1339,7 +1339,7 @@ is_swiftpm_build_output_artifact() {
     local parent="${path%/*}"
     [[ -n "$parent" && "$parent" != "$path" ]] || return 1
     local output_name
-    for output_name in "${MOLE_SWIFTPM_BUILD_OUTPUT_DIRS[@]}"; do
+    for output_name in "${VOID_SWIFTPM_BUILD_OUTPUT_DIRS[@]}"; do
         if [[ "$base" == "$output_name" ]]; then
             is_swiftpm_packaged_scratch_dir "$parent"
             return $?
@@ -1397,10 +1397,10 @@ lake_package_build_dirs() {
     [[ -d "$lake_dir" && ! -L "$lake_dir" && -d "$packages" && ! -L "$packages" ]] || return 0
     [[ -f "$project/lakefile.lean" || -f "$project/lakefile.toml" ]] || return 0
     [[ -f "$manifest" && ! -L "$manifest" ]] || return 0
-    ! mole_purge_is_cloud_synced_path "$project" || return 0
+    ! void_purge_is_cloud_synced_path "$project" || return 0
 
     local probe_timeout="" packages_dir="" count="" rc=0
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline") || return 0
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline") || return 0
     packages_dir=$(run_with_timeout "$probe_timeout" /usr/bin/plutil \
         -extract packagesDir raw -expect string -o - "$manifest" 2> /dev/null) || rc=$?
     [[ $rc -le 128 ]] || return "$rc"
@@ -1412,7 +1412,7 @@ lake_package_build_dirs() {
     # Each name is then read on its own; cap at 256 (far above any real
     # dependency count). A timeout or exhausted deadline drops the names read so
     # far instead of offering a partial list.
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline") || return 0
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline") || return 0
     rc=0
     count=$(run_with_timeout "$probe_timeout" /usr/bin/plutil \
         -extract packages raw -expect array -o - "$manifest" 2> /dev/null) || rc=$?
@@ -1422,7 +1422,7 @@ lake_package_build_dirs() {
 
     local index=0 name package listed=$'\n'
     while [[ $index -lt $count ]]; do
-        if ! probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline"); then
+        if ! probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline"); then
             _PURGE_LAKE_PACKAGE_BUILDS=()
             return 0
         fi
@@ -1430,7 +1430,7 @@ lake_package_build_dirs() {
         name=$(run_with_timeout "$probe_timeout" /usr/bin/plutil \
             -extract "packages.$index.name" raw -expect string -o - "$manifest" 2> /dev/null) || rc=$?
         [[ $rc -le 128 ]] || return "$rc"
-        if mole_rc_timeout "$rc"; then
+        if void_rc_timeout "$rc"; then
             _PURGE_LAKE_PACKAGE_BUILDS=()
             return 0
         fi
@@ -1463,7 +1463,7 @@ emit_purge_candidate_or_swiftpm_outputs() {
     local deadline="${3:-}"
     if is_swiftpm_packaged_scratch_dir "$item"; then
         local output_name output_dir
-        for output_name in "${MOLE_SWIFTPM_BUILD_OUTPUT_DIRS[@]}"; do
+        for output_name in "${VOID_SWIFTPM_BUILD_OUTPUT_DIRS[@]}"; do
             output_dir="$item/$output_name"
             if [[ -d "$output_dir" && ! -L "$output_dir" ]] && is_safe_project_artifact "$output_dir" "$search_path"; then
                 emit_purge_candidate_or_swiftpm_outputs "$output_dir" "$search_path" "$deadline"
@@ -1617,22 +1617,22 @@ is_protected_purge_artifact() {
 # and the walk would descend into online-only cloud folders. One binary for the
 # probe, the root listing and the walk keeps the probe's answer true for both.
 # Not readonly so a test can point it at a fixture stub after sourcing.
-_MOLE_PURGE_FIND="/usr/bin/find"
+_VOID_PURGE_FIND="/usr/bin/find"
 
 # 0 when this find accepts `-flags +dataless`. Probed once per process on a
 # directory that is never dataless; any failure means "unknown", not "dataless".
 _purge_find_knows_dataless() {
-    if [[ -z "${_MOLE_PURGE_FIND_DATALESS:-}" ]]; then
+    if [[ -z "${_VOID_PURGE_FIND_DATALESS:-}" ]]; then
         local probe_rc=0
-        run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$_MOLE_PURGE_FIND" "$HOME" -maxdepth 0 -flags +dataless > /dev/null 2>&1 || probe_rc=$?
-        mole_rc_signal "$probe_rc" && return "$probe_rc"
+        run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$_VOID_PURGE_FIND" "$HOME" -maxdepth 0 -flags +dataless > /dev/null 2>&1 || probe_rc=$?
+        void_rc_signal "$probe_rc" && return "$probe_rc"
         if [[ $probe_rc -eq 0 ]]; then
-            _MOLE_PURGE_FIND_DATALESS="yes"
+            _VOID_PURGE_FIND_DATALESS="yes"
         else
-            _MOLE_PURGE_FIND_DATALESS="no"
+            _VOID_PURGE_FIND_DATALESS="no"
         fi
     fi
-    [[ "$_MOLE_PURGE_FIND_DATALESS" == "yes" ]]
+    [[ "$_VOID_PURGE_FIND_DATALESS" == "yes" ]]
 }
 
 # Directories every purge walk prunes by name.
@@ -1671,28 +1671,28 @@ _PURGE_SCAN_UNITS=()
 _purge_list_scan_units() {
     local root="$1"
     _PURGE_SCAN_UNITS=()
-    if mole_purge_is_project_root "$root"; then
+    if void_purge_is_project_root "$root"; then
         _PURGE_SCAN_UNITS=("$root")
         return 0
     fi
     local dataless_rc=0 with_dataless=no
     _purge_find_knows_dataless || dataless_rc=$?
-    if mole_rc_signal "$dataless_rc"; then
+    if void_rc_signal "$dataless_rc"; then
         return "$dataless_rc"
     fi
     [[ $dataless_rc -ne 0 ]] || with_dataless=yes
     _purge_walk_expressions "$with_dataless"
 
     local list_output=""
-    list_output=$(mktemp_file "mole-purge-units") || list_output=""
+    list_output=$(mktemp_file "void-purge-units") || list_output=""
     local list_rc=1
     if [[ -n "$list_output" ]]; then
         list_rc=0
-        run_with_timeout "$(_purge_scan_timeout_seconds)" "$_MOLE_PURGE_FIND" "$root" -mindepth 1 -maxdepth 1 \
+        run_with_timeout "$(_purge_scan_timeout_seconds)" "$_VOID_PURGE_FIND" "$root" -mindepth 1 -maxdepth 1 \
             \( "${_PURGE_PRUNE_EXPR[@]}" -o "${_PURGE_TARGET_EXPR[@]}" \) -prune -o \
             -type d -print0 2> /dev/null > "$list_output" || list_rc=$?
     fi
-    if mole_rc_signal "$list_rc"; then
+    if void_rc_signal "$list_rc"; then
         rm -f "$list_output" 2> /dev/null || true # SAFE: exact scratch file created above
         return "$list_rc"
     fi
@@ -1712,9 +1712,9 @@ _purge_list_scan_units() {
     return 0
 }
 
-# Whole-second discovery budget for one scan unit, from MO_PURGE_SCAN_TIMEOUT_SEC.
+# Whole-second discovery budget for one scan unit, from VO_PURGE_SCAN_TIMEOUT_SEC.
 _purge_scan_timeout_seconds() {
-    local scan_timeout="${MO_PURGE_SCAN_TIMEOUT_SEC:-60}"
+    local scan_timeout="${VO_PURGE_SCAN_TIMEOUT_SEC:-60}"
     [[ "$scan_timeout" =~ ^[1-9][0-9]*$ ]] || scan_timeout=60
     [[ "$scan_timeout" -ge 2 ]] || scan_timeout=2
     printf '%s\n' "$scan_timeout"
@@ -1787,7 +1787,7 @@ scan_purge_targets() {
     local scan_stage_timeout=""
 
     # Update current scanning path
-    local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mole"
+    local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/void"
     echo "$walk_path" > "$stats_dir/purge_scanning" 2> /dev/null || true
 
     emit_valid_cachedir_tag_dirs() {
@@ -1798,7 +1798,7 @@ scan_purge_targets() {
             fi
             [[ -n "$tag_file" ]] || continue
             local cache_dir="${tag_file%/*}"
-            if [[ -n "$cache_dir" ]] && mole_cachedir_tag_proves_build_output "$cache_dir"; then
+            if [[ -n "$cache_dir" ]] && void_cachedir_tag_proves_build_output "$cache_dir"; then
                 printf '%s\n' "$cache_dir"
             fi
         done
@@ -1816,7 +1816,7 @@ scan_purge_targets() {
             fi
             local process_status=0
             local nested_filter_timeout=""
-            nested_filter_timeout=$(_mole_timeout_with_deadline "$scan_timeout" "$deadline") || process_status=$?
+            nested_filter_timeout=$(_void_timeout_with_deadline "$scan_timeout" "$deadline") || process_status=$?
             if [[ $process_status -ne 0 ]]; then
                 return "$process_status"
             fi
@@ -1860,11 +1860,11 @@ scan_purge_targets() {
 
     local use_find=true
 
-    # Allow forcing find via MO_USE_FIND environment variable
-    if [[ "${MO_USE_FIND:-0}" == "1" ]]; then
-        debug_log "MO_USE_FIND=1: Forcing find instead of fd"
+    # Allow forcing find via VO_USE_FIND environment variable
+    if [[ "${VO_USE_FIND:-0}" == "1" ]]; then
+        debug_log "VO_USE_FIND=1: Forcing find instead of fd"
         use_find=true
-    elif mole_purge_is_cloud_synced_path "$search_path" || mole_purge_is_cloud_synced_path "$walk_path"; then
+    elif void_purge_is_cloud_synced_path "$search_path" || void_purge_is_cloud_synced_path "$walk_path"; then
         # Only find can skip online-only (dataless) directories, see below.
         use_find=true
     elif command -v fd > /dev/null 2>&1; then
@@ -1912,18 +1912,18 @@ scan_purge_targets() {
         # Empty scans are common in healthy project trees; falling back to find
         # doubles the scan cost and can make "nothing to clean" feel slow.
         local fd_status=0
-        scan_stage_timeout=$(_mole_timeout_with_deadline "$scan_timeout" "$scan_deadline") || fd_status=$?
+        scan_stage_timeout=$(_void_timeout_with_deadline "$scan_timeout" "$scan_deadline") || fd_status=$?
         if [[ $fd_status -eq 0 ]]; then
             # Only fd diagnostics may determine scan completeness; timeout
             # wrapper tracing must not look like a filesystem error in debug mode.
-            MO_DEBUG=0 run_with_timeout "$scan_stage_timeout" fd "${fd_args[@]}" "$pattern" "$walk_path" \
+            VO_DEBUG=0 run_with_timeout "$scan_stage_timeout" fd "${fd_args[@]}" "$pattern" "$walk_path" \
                 2> "$error_output" > "$target_output" || fd_status=$?
         fi
         if [[ $fd_status -eq 0 ]]; then
-            scan_stage_timeout=$(_mole_timeout_with_deadline "$scan_timeout" "$scan_deadline") || fd_status=$?
+            scan_stage_timeout=$(_void_timeout_with_deadline "$scan_timeout" "$scan_deadline") || fd_status=$?
         fi
         if [[ $fd_status -eq 0 ]]; then
-            MO_DEBUG=0 run_with_timeout "$scan_stage_timeout" fd "${fd_tag_args[@]}" "^${MOLE_CACHEDIR_TAG_NAME}$" "$walk_path" \
+            VO_DEBUG=0 run_with_timeout "$scan_stage_timeout" fd "${fd_tag_args[@]}" "^${VOID_CACHEDIR_TAG_NAME}$" "$walk_path" \
                 2>> "$error_output" > "$tag_output" || fd_status=$?
         fi
         if [[ $fd_status -eq 0 && -s "$error_output" ]]; then
@@ -1962,7 +1962,7 @@ scan_purge_targets() {
     if [[ "$use_find" == "true" ]]; then
         # Pruned find avoids descending into heavy and online-only directories.
         local find_status=0
-        scan_stage_timeout=$(_mole_timeout_with_deadline "$scan_timeout" "$scan_deadline") || find_status=$?
+        scan_stage_timeout=$(_void_timeout_with_deadline "$scan_timeout" "$scan_deadline") || find_status=$?
         if [[ $find_status -ne 0 ]]; then
             cleanup_scan_outputs
             debug_log "Purge discovery budget exhausted before find (status $find_status): $walk_path"
@@ -1973,7 +1973,7 @@ scan_purge_targets() {
         # when it does not.
         local dataless_rc=0 with_dataless=no
         _purge_find_knows_dataless || dataless_rc=$?
-        if mole_rc_signal "$dataless_rc"; then
+        if void_rc_signal "$dataless_rc"; then
             cleanup_scan_outputs
             return "$dataless_rc"
         elif [[ $dataless_rc -eq 0 ]]; then
@@ -1989,15 +1989,15 @@ scan_purge_targets() {
             # replaced. Prune rules now apply at depth 1 for tags too, so a tag
             # inside a top-level .git, Library or online-only folder is no
             # longer listed (#1666).
-            run_with_timeout "$scan_stage_timeout" "$_MOLE_PURGE_FIND" "$walk_path" -mindepth "$min_depth" -maxdepth "$cachedir_tag_max_depth" \
+            run_with_timeout "$scan_stage_timeout" "$_VOID_PURGE_FIND" "$walk_path" -mindepth "$min_depth" -maxdepth "$cachedir_tag_max_depth" \
                 \( -type d \( "${prune_expr[@]}" \) \) -prune -o \
                 \( "${target_expr[@]}" \) -print -prune -o \
-                -type f -name "$MOLE_CACHEDIR_TAG_NAME" -print \
+                -type f -name "$VOID_CACHEDIR_TAG_NAME" -print \
                 2> /dev/null > "$walk_output" || find_status=$?
         fi
         if [[ $find_status -eq 0 ]]; then
             # shellcheck disable=SC2016 # Awk expands its own variables.
-            WALK_BASE="${walk_path%/}" TAG_NAME="$MOLE_CACHEDIR_TAG_NAME" TARGET_OUT="$target_output" TAG_OUT="$tag_output" \
+            WALK_BASE="${walk_path%/}" TAG_NAME="$VOID_CACHEDIR_TAG_NAME" TARGET_OUT="$target_output" TAG_OUT="$tag_output" \
                 awk -v target_max="$max_depth" -v tag_min="$cachedir_tag_min_depth" '
                     BEGIN {
                         base = ENVIRON["WALK_BASE"]; tag = ENVIRON["TAG_NAME"]
@@ -2088,7 +2088,7 @@ filter_protected_artifacts() {
         results="${verified_file}.probes"
         : > "$results" 2> /dev/null || true
     else
-        results=$(mktemp_file "mole-purge-probes") || return 1
+        results=$(mktemp_file "void-purge-probes") || return 1
     fi
 
     local _PURGE_OPEN_SNAPSHOT=""
@@ -2130,10 +2130,10 @@ filter_protected_artifacts() {
         fi
         # Asked once, before the first worker inside a repository forks, so the
         # workers share one answer. A failed answer is left to each probe.
-        if [[ "$developer_dir_asked" == false ]] && mole_find_git_repo_root "$item"; then
+        if [[ "$developer_dir_asked" == false ]] && void_find_git_repo_root "$item"; then
             developer_dir_asked=true
             developer_dir_rc=0
-            mole_git_selected_developer_dir "$deadline" || developer_dir_rc=$?
+            void_git_selected_developer_dir "$deadline" || developer_dir_rc=$?
             if [[ $developer_dir_rc -gt 128 ]]; then
                 stop_status=$developer_dir_rc
                 break
@@ -2150,7 +2150,7 @@ filter_protected_artifacts() {
         probe_pids+=("$!")
         if [[ ${#probe_pids[@]} -ge $max_probe_jobs ]]; then
             wait_status=0
-            mole_wait_for_any_worker done_pid "${probe_pids[@]}" || wait_status=$?
+            void_wait_for_any_worker done_pid "${probe_pids[@]}" || wait_status=$?
             if [[ $wait_status -ge 128 ]]; then
                 stop_status=$wait_status
                 break
@@ -2256,9 +2256,9 @@ classify_purge_activity() {
         return 0
     fi
 
-    local probe_timeout="${MO_PURGE_ACTIVITY_TIMEOUT_SEC:-$MOLE_TIMEOUT_MEDIUM_PROBE_SEC}"
+    local probe_timeout="${VO_PURGE_ACTIVITY_TIMEOUT_SEC:-$VOID_TIMEOUT_MEDIUM_PROBE_SEC}"
     if [[ ! "$probe_timeout" =~ ^[1-9][0-9]*$ ]]; then
-        probe_timeout="$MOLE_TIMEOUT_MEDIUM_PROBE_SEC"
+        probe_timeout="$VOID_TIMEOUT_MEDIUM_PROBE_SEC"
     fi
 
     # clean_project_artifacts sets one deadline for the whole classification
@@ -2284,7 +2284,7 @@ classify_purge_activity() {
 
     if [[ $probe_status -ne 0 ]]; then
         debug_log "Purge activity scan failed closed (exit $probe_status): $path"
-        if mole_rc_timeout_or_signal "$probe_status"; then
+        if void_rc_timeout_or_signal "$probe_status"; then
             return "$probe_status"
         fi
         return 0
@@ -2318,7 +2318,7 @@ purge_target_activity_still_safe() {
     local activity_status=0
     is_recently_modified "$path" "$(get_epoch_seconds)" || activity_status=$?
     [[ $activity_status -eq 1 ]] && return 0
-    if mole_rc_timeout_or_signal "$activity_status"; then
+    if void_rc_timeout_or_signal "$activity_status"; then
         return "$activity_status"
     fi
     return 1
@@ -2328,37 +2328,37 @@ purge_target_activity_still_safe() {
 # candidate identities through dynamically scoped locals. Recheck them after
 # the stateful activity probe so no filesystem walk separates identity proof
 # from safe_remove's deletion sink.
-_mole_purge_final_remove_guard() {
+_void_purge_final_remove_guard() {
     local path="$1"
     is_safe_configured_purge_artifact "$path" || return 1
     # Activity scanning can take the full tree-walk budget. Run it before
     # protection's final project-process probe, then rebind identities below.
-    purge_target_activity_still_safe "$path" "${_MOLE_PURGE_FINAL_ACTIVITY_STATE:-uncertain}" || return $?
+    purge_target_activity_still_safe "$path" "${_VOID_PURGE_FINAL_ACTIVITY_STATE:-uncertain}" || return $?
     local protection_rc=0
     is_protected_purge_artifact "$path" || protection_rc=$?
     [[ $protection_rc -le 128 ]] || return "$protection_rc"
     [[ $protection_rc -ne 0 ]] || return 1
 
-    _mole_path_matches_identity \
-        "${_MOLE_PURGE_FINAL_SCAN_ROOT:-}" \
-        "${_MOLE_PURGE_FINAL_SCAN_ROOT_PARENT:-}" \
-        "${_MOLE_PURGE_FINAL_SCAN_ROOT_PARENT_ID:-}" \
-        "${_MOLE_PURGE_FINAL_SCAN_ROOT_TARGET_ID:-}" || return 1
-    _mole_path_matches_identity \
-        "${_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL:-}" \
-        "${_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT:-}" \
-        "${_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT_ID:-}" \
-        "${_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL_TARGET_ID:-}" || return 1
-    _mole_path_matches_identity \
+    _void_path_matches_identity \
+        "${_VOID_PURGE_FINAL_SCAN_ROOT:-}" \
+        "${_VOID_PURGE_FINAL_SCAN_ROOT_PARENT:-}" \
+        "${_VOID_PURGE_FINAL_SCAN_ROOT_PARENT_ID:-}" \
+        "${_VOID_PURGE_FINAL_SCAN_ROOT_TARGET_ID:-}" || return 1
+    _void_path_matches_identity \
+        "${_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL:-}" \
+        "${_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT:-}" \
+        "${_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT_ID:-}" \
+        "${_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL_TARGET_ID:-}" || return 1
+    _void_path_matches_identity \
         "$path" \
-        "${_MOLE_PURGE_FINAL_EXPECTED_PARENT:-}" \
-        "${_MOLE_PURGE_FINAL_EXPECTED_PARENT_ID:-}" \
-        "${_MOLE_PURGE_FINAL_EXPECTED_TARGET_ID:-}" || return 1
+        "${_VOID_PURGE_FINAL_EXPECTED_PARENT:-}" \
+        "${_VOID_PURGE_FINAL_EXPECTED_PARENT_ID:-}" \
+        "${_VOID_PURGE_FINAL_EXPECTED_TARGET_ID:-}" || return 1
 
-    local current_physical_path="${_MOLE_PATH_SNAPSHOT_PARENT%/}/${path##*/}"
-    [[ "$_MOLE_PATH_SNAPSHOT_PARENT" == "/" ]] && current_physical_path="/${path##*/}"
+    local current_physical_path="${_VOID_PATH_SNAPSHOT_PARENT%/}/${path##*/}"
+    [[ "$_VOID_PATH_SNAPSHOT_PARENT" == "/" ]] && current_physical_path="/${path##*/}"
     is_safe_project_artifact_under_root \
-        "$current_physical_path" "${_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL:-}"
+        "$current_physical_path" "${_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL:-}"
 }
 
 # Args: $1 - path, $2 - optional shared deadline in SECONDS
@@ -2371,12 +2371,12 @@ get_dir_size_kb() {
         return
     fi
 
-    local timeout_seconds="${MO_PURGE_SIZE_TIMEOUT_SEC:-15}"
+    local timeout_seconds="${VO_PURGE_SIZE_TIMEOUT_SEC:-15}"
     if [[ ! "$timeout_seconds" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
         timeout_seconds=15
     fi
     if [[ -n "$deadline" ]]; then
-        timeout_seconds=$(_mole_timeout_with_deadline "$timeout_seconds" "$deadline") || {
+        timeout_seconds=$(_void_timeout_with_deadline "$timeout_seconds" "$deadline") || {
             debug_log "Size calculation budget exhausted before: $path"
             echo "TIMEOUT"
             return
@@ -2394,7 +2394,7 @@ get_dir_size_kb() {
     fi
     rm -f "$du_tmp"
 
-    if mole_rc_timeout "$du_exit"; then
+    if void_rc_timeout "$du_exit"; then
         debug_log "Size calculation timed out (${timeout_seconds}s): $path"
         echo "TIMEOUT"
         return
@@ -2416,8 +2416,8 @@ get_dir_size_kb() {
     fi
 }
 
-_mole_purge_size_budget_seconds() {
-    mole_purge_timeout_budget_seconds "${1:-$MOLE_TIMEOUT_DISK_VERIFY_SEC}" 30
+_void_purge_size_budget_seconds() {
+    void_purge_timeout_budget_seconds "${1:-$VOID_TIMEOUT_DISK_VERIFY_SEC}" 30
 }
 
 # Resolve the owning project for a purge artifact. Monorepo indicators take
@@ -3009,7 +3009,7 @@ confirm_purge_cleanup() {
     if [[ $cloud_count -gt 0 ]]; then
         echo ""
         echo -e "${YELLOW}${ICON_WARNING}${NC} Cloud-synced artifacts may also be removed from other devices."
-        echo -e "${GRAY}Use 'mo purge --paths' to exclude cloud storage roots.${NC}"
+        echo -e "${GRAY}Use 'vo purge --paths' to exclude cloud storage roots.${NC}"
     fi
 
     echo -ne "${PURPLE}${ICON_ARROW}${NC} Remove ${item_count} ${item_text}, ${size_display}${unknown_hint}  ${GREEN}Enter${NC} confirm, ${GRAY}ESC${NC} cancel: "
@@ -3039,9 +3039,9 @@ confirm_purge_cleanup() {
 # loop ends only the artifact it hit.
 # PURGE_RUN_OUTCOME: completed, incomplete, no_candidates, cancelled, scan_failed.
 clean_project_artifacts() {
-    if [[ ! -t 0 && "${MOLE_DRY_RUN:-0}" != "1" && "${MOLE_PURGE_YES:-0}" != "1" ]]; then
+    if [[ ! -t 0 && "${VOID_DRY_RUN:-0}" != "1" && "${VOID_PURGE_YES:-0}" != "1" ]]; then
         PURGE_RUN_OUTCOME="cancelled"
-        echo "Purge requires confirmation. Run mo purge in a terminal, or use --dry-run to preview and --yes to confirm unattended cleanup." >&2
+        echo "Purge requires confirmation. Run vo purge in a terminal, or use --dry-run to preview and --yes to confirm unattended cleanup." >&2
         return 1
     fi
     PURGE_RUN_OUTCOME="completed"
@@ -3084,7 +3084,7 @@ clean_project_artifacts() {
                 "${temp}.verified" "${temp}.verified.probes" 2> /dev/null || true
         done
         # Clean up purge scanning file
-        local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mole"
+        local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/void"
         rm -f "$stats_dir/purge_scanning" 2> /dev/null || true
         echo ""
         exit 130
@@ -3170,7 +3170,7 @@ clean_project_artifacts() {
     # Every root is scanned first as one unit, exactly as before. Only a root
     # that is not itself a project and whose single scan timed out is scanned
     # again, one direct child at a time (_purge_list_scan_units), each child
-    # with its own MO_PURGE_SCAN_TIMEOUT_SEC budget, so one slow project skips
+    # with its own VO_PURGE_SCAN_TIMEOUT_SEC budget, so one slow project skips
     # only itself (#1666). The re-scan is capped at that budget times the scan
     # slots; a child that cannot start before the cap is reported as skipped
     # by its own path. A root that completes keeps its speed and its output.
@@ -3199,7 +3199,7 @@ clean_project_artifacts() {
         scan_temps+=("$scan_output")
         unit_temps[unit_index]="$scan_output"
         # Launch scan in background for true parallelism
-        MO_PURGE_SCAN_TIMEOUT_SEC="$unit_timeout" \
+        VO_PURGE_SCAN_TIMEOUT_SEC="$unit_timeout" \
             scan_purge_targets "$path" "$scan_output" "${scan_output}.verified" "$unit_path" < /dev/null &
         scan_pids+=("$!")
         active_scan_indexes+=("$unit_index")
@@ -3213,16 +3213,16 @@ clean_project_artifacts() {
         _reap_purge_scans false || scan_interrupt_status=$?
         [[ $scan_interrupt_status -ge 128 ]] && break
         if [[ -d "$path" ]]; then
-            if ! _mole_snapshot_path_identity "$path"; then
+            if ! _void_snapshot_path_identity "$path"; then
                 failed_scan_count=$((failed_scan_count + 1))
                 failed_scan_roots+=("$path")
                 failed_scan_statuses+=("1")
                 debug_log "Purge scan root identity unavailable: $path"
                 continue
             fi
-            local scan_root_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-            local scan_root_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-            local scan_root_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+            local scan_root_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+            local scan_root_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+            local scan_root_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
             local scan_root_physical_path=""
             scan_root_physical_path=$(cd -P "$path" 2> /dev/null && pwd -P) || {
                 failed_scan_count=$((failed_scan_count + 1))
@@ -3231,7 +3231,7 @@ clean_project_artifacts() {
                 debug_log "Purge scan root physical path unavailable: $path"
                 continue
             }
-            if ! _mole_snapshot_path_identity "$scan_root_physical_path"; then
+            if ! _void_snapshot_path_identity "$scan_root_physical_path"; then
                 failed_scan_count=$((failed_scan_count + 1))
                 failed_scan_roots+=("$path")
                 failed_scan_statuses+=("1")
@@ -3243,9 +3243,9 @@ clean_project_artifacts() {
             scan_root_parent_ids+=("$scan_root_parent_id")
             scan_root_target_ids+=("$scan_root_target_id")
             scan_root_physical_paths+=("$scan_root_physical_path")
-            scan_root_physical_parents+=("$_MOLE_PATH_SNAPSHOT_PARENT")
-            scan_root_physical_parent_ids+=("$_MOLE_PATH_SNAPSHOT_PARENT_ID")
-            scan_root_physical_target_ids+=("$_MOLE_PATH_SNAPSHOT_TARGET_ID")
+            scan_root_physical_parents+=("$_VOID_PATH_SNAPSHOT_PARENT")
+            scan_root_physical_parent_ids+=("$_VOID_PATH_SNAPSHOT_PARENT_ID")
+            scan_root_physical_target_ids+=("$_VOID_PATH_SNAPSHOT_TARGET_ID")
             _launch_purge_scan_unit "$((${#scan_roots[@]} - 1))" "$path" "$path" "$scan_unit_timeout" ||
                 scan_interrupt_status=$?
             [[ $scan_interrupt_status -ge 128 ]] && break
@@ -3261,7 +3261,7 @@ clean_project_artifacts() {
     local fallback_index
     for ((fallback_index = 0; fallback_index < first_pass_units; fallback_index++)); do
         [[ $scan_interrupt_status -lt 128 ]] || break
-        mole_rc_timeout "${unit_statuses[$fallback_index]:-1}" || continue
+        void_rc_timeout "${unit_statuses[$fallback_index]:-1}" || continue
         local fallback_root_index="${unit_root_indexes[$fallback_index]}"
         local fallback_root="${scan_roots[$fallback_root_index]}"
         local list_status=0
@@ -3301,7 +3301,7 @@ clean_project_artifacts() {
             wait "$interrupted_pid" 2> /dev/null || true
         done
         scan_pids=()
-        local interrupted_stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mole"
+        local interrupted_stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/void"
         rm -f "$interrupted_stats_dir/purge_scanning" 2> /dev/null || true
         local interrupted_temp
         for interrupted_temp in "${scan_temps[@]+"${scan_temps[@]}"}"; do
@@ -3317,7 +3317,7 @@ clean_project_artifacts() {
     fi
 
     # Stop the scanning monitor (removes purge_scanning file to signal completion)
-    local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mole"
+    local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/void"
     rm -f "$stats_dir/purge_scanning" 2> /dev/null || true
 
     # Give monitor process time to exit and clear its output
@@ -3328,7 +3328,7 @@ clean_project_artifacts() {
     # Collect all results and deduplicate once. This avoids an O(N²) shell loop
     # when overlapping search roots produce the same artifact many times.
     local dedupe_output
-    dedupe_output=$(mktemp_file "mole-purge-dedupe") || return 1
+    dedupe_output=$(mktemp_file "void-purge-dedupe") || return 1
     # Candidates a completed discovery probe already found clean. The review
     # below walks only the rest: a repeat walk of every artifact tree was the
     # largest serial step of a purge, and deletion still rechecks each target.
@@ -3339,14 +3339,14 @@ clean_project_artifacts() {
     for ((scan_index = 0; scan_index < ${#scan_roots[@]}; scan_index++)); do
         root_changed[scan_index]=false
         root_completed[scan_index]=false
-        if ! _mole_path_matches_identity \
+        if ! _void_path_matches_identity \
             "${scan_roots[$scan_index]}" \
             "${scan_root_parents[$scan_index]}" \
             "${scan_root_parent_ids[$scan_index]}" \
             "${scan_root_target_ids[$scan_index]}"; then
             root_changed[scan_index]=true
             debug_log "Purge scan root changed before results were collected: ${scan_roots[$scan_index]}"
-        elif ! _mole_path_matches_identity \
+        elif ! _void_path_matches_identity \
             "${scan_root_physical_paths[$scan_index]}" \
             "${scan_root_physical_parents[$scan_index]}" \
             "${scan_root_physical_parent_ids[$scan_index]}" \
@@ -3426,13 +3426,13 @@ clean_project_artifacts() {
         local failed_shown_limit=10
         for ((scan_index = 0; scan_index < ${#failed_scan_roots[@]} && scan_index < failed_shown_limit; scan_index++)); do
             local display_root
-            display_root=$(mole_tilde_path "${failed_scan_roots[$scan_index]}")
+            display_root=$(void_tilde_path "${failed_scan_roots[$scan_index]}")
             echo -e "  ${GRAY}${display_root}${NC} (status ${failed_scan_statuses[$scan_index]:-1})"
         done
         if [[ ${#failed_scan_roots[@]} -gt $failed_shown_limit ]]; then
             echo -e "  ${GRAY}and $((${#failed_scan_roots[@]} - failed_shown_limit)) more${NC}"
         fi
-        echo -e "${GRAY}Re-run with 'mo purge --debug' to inspect the scan failure.${NC}"
+        echo -e "${GRAY}Re-run with 'vo purge --debug' to inspect the scan failure.${NC}"
         if [[ $completed_scan_count -eq 0 ]]; then
             printf '\n'
             PURGE_RUN_OUTCOME="scan_failed"
@@ -3490,12 +3490,12 @@ clean_project_artifacts() {
                 candidate_root_indexes+=("$root_index")
             done
         fi
-        if [[ ! -d "$item" || -L "$item" ]] || ! _mole_snapshot_path_identity "$item"; then
+        if [[ ! -d "$item" || -L "$item" ]] || ! _void_snapshot_path_identity "$item"; then
             continue
         fi
-        candidate_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-        candidate_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-        candidate_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+        candidate_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+        candidate_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+        candidate_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
         local candidate_physical_path="${candidate_parent%/}/${item##*/}"
         [[ "$candidate_parent" == "/" ]] && candidate_physical_path="/${item##*/}"
         local candidate_scan_root_index=-1
@@ -3553,12 +3553,12 @@ clean_project_artifacts() {
             root_index="${safe_scan_root_indexes[$bound_index]}"
             if [[ -z "${bound_root_states[$root_index]:-}" ]]; then
                 bound_root_states[root_index]=changed
-                if _mole_path_matches_identity \
+                if _void_path_matches_identity \
                     "${scan_roots[$root_index]}" \
                     "${scan_root_parents[$root_index]}" \
                     "${scan_root_parent_ids[$root_index]}" \
                     "${scan_root_target_ids[$root_index]}" &&
-                    _mole_path_matches_identity \
+                    _void_path_matches_identity \
                         "${scan_root_physical_paths[$root_index]}" \
                         "${scan_root_physical_parents[$root_index]}" \
                         "${scan_root_physical_parent_ids[$root_index]}" \
@@ -3583,7 +3583,7 @@ clean_project_artifacts() {
         safe_scan_root_indexes=("${kept_root_indexes[@]+"${kept_root_indexes[@]}"}")
     fi
     for item in "${uninspected_paths[@]+"${uninspected_paths[@]}"}"; do
-        echo -e "${YELLOW}${ICON_WARNING}${NC} Could not inspect $(mole_tilde_path "$item"); kept" >&2
+        echo -e "${YELLOW}${ICON_WARNING}${NC} Could not inspect $(void_tilde_path "$item"); kept" >&2
     done
     if [[ ${#safe_to_clean[@]} -eq 0 ]]; then
         echo -e "${GRAY}No eligible project artifacts to purge${NC}"
@@ -3595,9 +3595,9 @@ clean_project_artifacts() {
     fi
     local _now_epoch
     _now_epoch=$(get_epoch_seconds)
-    local _activity_total_timeout="${MO_PURGE_ACTIVITY_TOTAL_TIMEOUT_SEC:-$MOLE_TIMEOUT_HINT_SCAN_SEC}"
+    local _activity_total_timeout="${VO_PURGE_ACTIVITY_TOTAL_TIMEOUT_SEC:-$VOID_TIMEOUT_HINT_SCAN_SEC}"
     if [[ ! "$_activity_total_timeout" =~ ^[1-9][0-9]*$ ]]; then
-        _activity_total_timeout="$MOLE_TIMEOUT_HINT_SCAN_SEC"
+        _activity_total_timeout="$VOID_TIMEOUT_HINT_SCAN_SEC"
     fi
     local _PURGE_ACTIVITY_DEADLINE_EPOCH=$((_now_epoch + _activity_total_timeout))
     # A few slow artifacts must not consume every later artifact's opportunity.
@@ -3728,7 +3728,7 @@ clean_project_artifacts() {
     local -a _size_tmpfiles=()
     local -a _size_pids=()
     local _size_total_timeout
-    _size_total_timeout=$(_mole_purge_size_budget_seconds "$MOLE_TIMEOUT_DISK_VERIFY_SEC")
+    _size_total_timeout=$(_void_purge_size_budget_seconds "$VOID_TIMEOUT_DISK_VERIFY_SEC")
     local _size_deadline=$((SECONDS + _size_total_timeout))
     local _max_size_jobs
     _max_size_jobs=$(get_optimal_parallel_jobs io)
@@ -3741,7 +3741,7 @@ clean_project_artifacts() {
     # Keep the sliding window full on Bash 3.2 as well as newer shells.
     _reap_one_size_pid() {
         local completed_pid="" size_slot worker_rc=0
-        mole_wait_for_any_worker completed_pid "${_size_pids[@]}" || worker_rc=$?
+        void_wait_for_any_worker completed_pid "${_size_pids[@]}" || worker_rc=$?
         if [[ $worker_rc -ge 128 ]]; then
             [[ $_size_interrupt_status -ge 128 ]] || _size_interrupt_status=$worker_rc
             _cleanup_purge_size_workers
@@ -3873,7 +3873,7 @@ clean_project_artifacts() {
                     project_root="${project_root%/*}"
                 fi
             fi
-            project_identity=$(mole_path_identity "$project_root")
+            project_identity=$(void_path_identity "$project_root")
         fi
         project_roots[_pre_idx]="$project_root"
         _cached_project_identities[_pre_idx]="$project_identity"
@@ -3891,7 +3891,7 @@ clean_project_artifacts() {
         local item_index=$_sz_idx
         local project_root="${project_roots[$item_index]}"
         local project_path
-        project_path=$(mole_tilde_path "$project_root")
+        project_path=$(void_tilde_path "$project_root")
         local artifact_type="${item#"$project_root/"}"
         # Builtin reads keep the old cat mapping: an unreadable result is 0,
         # an empty one or a second line is invalid. The files are removed
@@ -3917,7 +3917,7 @@ clean_project_artifacts() {
             size_human="unknown"
         elif [[ "$size_raw" =~ ^[0-9]+$ ]]; then
             size_kb="$size_raw"
-            if [[ $size_kb -eq 0 && "${MOLE_PURGE_INCLUDE_EMPTY:-0}" != "1" ]]; then
+            if [[ $size_kb -eq 0 && "${VOID_PURGE_INCLUDE_EMPTY:-0}" != "1" ]]; then
                 continue
             fi
             size_human=$(bytes_to_human "$((size_kb * 1024))")
@@ -3931,7 +3931,7 @@ clean_project_artifacts() {
         local is_recent="${safe_recent_flags[$item_index]:-true}"
         local activity_state="${safe_activity_states[$item_index]:-uncertain}"
         local is_cloud=false
-        if mole_purge_is_cloud_synced_path "$item"; then
+        if void_purge_is_cloud_synced_path "$item"; then
             is_cloud=true
         fi
         local display_project_path="$project_path"
@@ -3970,7 +3970,7 @@ clean_project_artifacts() {
         elif [[ $_age_d -lt 30 ]]; then
             item_age_labels+=("${_age_d}d")
         elif [[ $_age_d -lt 365 ]]; then
-            item_age_labels+=("$((_age_d / 30))mo")
+            item_age_labels+=("$((_age_d / 30))vo")
         else
             item_age_labels+=("$((_age_d / 365))y")
         fi
@@ -4098,7 +4098,7 @@ clean_project_artifacts() {
         stop_inline_spinner
     fi
     for item in "${size_failed_paths[@]+"${size_failed_paths[@]}"}"; do
-        echo -e "${YELLOW}${ICON_WARNING}${NC} Could not measure $(mole_tilde_path "$item"); skipped" >&2
+        echo -e "${YELLOW}${ICON_WARNING}${NC} Could not measure $(void_tilde_path "$item"); skipped" >&2
     done
     # Exit early if no artifacts were found to avoid unbound variable errors
     # when expanding empty arrays with set -u active.
@@ -4146,7 +4146,7 @@ clean_project_artifacts() {
         # Non-interactive: select all non-recent items
         local skipped_cloud_count=0
         for ((i = 0; i < ${#menu_options[@]}; i++)); do
-            if [[ "${item_cloud_flags[i]:-false}" == "true" && "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+            if [[ "${item_cloud_flags[i]:-false}" == "true" && "${VOID_DRY_RUN:-0}" != "1" ]]; then
                 skipped_cloud_count=$((skipped_cloud_count + 1))
                 continue
             fi
@@ -4212,9 +4212,9 @@ clean_project_artifacts() {
 
     # Clean selected items
     echo ""
-    local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mole"
+    local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/void"
     local cleaned_count=0
-    local dry_run_mode="${MOLE_DRY_RUN:-0}"
+    local dry_run_mode="${VOID_DRY_RUN:-0}"
     for idx in "${selected_indices[@]}"; do
         local item_path="${item_paths[idx]}"
         local display_item_path="${item_display_paths[idx]}"
@@ -4233,7 +4233,7 @@ clean_project_artifacts() {
         local expected_scan_root_index="${item_scan_root_indexes[idx]}"
         local expected_scan_root="${scan_roots[$expected_scan_root_index]}"
         local expected_scan_root_physical="${scan_root_physical_paths[$expected_scan_root_index]}"
-        if ! _mole_path_matches_identity \
+        if ! _void_path_matches_identity \
             "$expected_scan_root" \
             "${scan_root_parents[$expected_scan_root_index]}" \
             "${scan_root_parent_ids[$expected_scan_root_index]}" \
@@ -4241,7 +4241,7 @@ clean_project_artifacts() {
             echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (scan root changed after review)"
             continue
         fi
-        if ! _mole_path_matches_identity \
+        if ! _void_path_matches_identity \
             "$expected_scan_root_physical" \
             "${scan_root_physical_parents[$expected_scan_root_index]}" \
             "${scan_root_physical_parent_ids[$expected_scan_root_index]}" \
@@ -4249,13 +4249,13 @@ clean_project_artifacts() {
             echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (scan root target changed after review)"
             continue
         fi
-        if ! _mole_path_matches_identity \
+        if ! _void_path_matches_identity \
             "$item_path" "$expected_parent" "$expected_parent_id" "$expected_target_id"; then
             echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (path changed after review)"
             continue
         fi
-        local current_item_physical_path="${_MOLE_PATH_SNAPSHOT_PARENT%/}/${item_path##*/}"
-        [[ "$_MOLE_PATH_SNAPSHOT_PARENT" == "/" ]] && current_item_physical_path="/${item_path##*/}"
+        local current_item_physical_path="${_VOID_PATH_SNAPSHOT_PARENT%/}/${item_path##*/}"
+        [[ "$_VOID_PATH_SNAPSHOT_PARENT" == "/" ]] && current_item_physical_path="/${item_path##*/}"
         if ! is_safe_project_artifact_under_root "$current_item_physical_path" "$expected_scan_root_physical"; then
             debug_log "Skipping purge target outside configured safe roots: ${item_path:-<empty>}"
             continue
@@ -4269,11 +4269,11 @@ clean_project_artifacts() {
         fi
         if [[ $protection_rc -eq 0 ]]; then
             if [[ "$PURGE_PROTECTION_UNVERIFIED" == "true" ]]; then
-                echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (could not inspect contents; re-run mo purge to review it again)"
+                echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (could not inspect contents; re-run vo purge to review it again)"
             elif [[ "${PURGE_PROTECTION_REASON:-}" == "in_use" ]]; then
-                echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (in use; stop what has it open, then run mo purge again)"
+                echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (in use; stop what has it open, then run vo purge again)"
             elif [[ "${PURGE_PROTECTION_REASON:-}" == "launch_agent" ]]; then
-                echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (referenced by a LaunchAgent; unload or update the plist, then run mo purge again)"
+                echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (referenced by a LaunchAgent; unload or update the plist, then run vo purge again)"
             else
                 debug_log "Skipping purge target that became protected after review: $item_path"
             fi
@@ -4287,8 +4287,8 @@ clean_project_artifacts() {
             return "$activity_status"
         fi
         # A timeout is not an interrupt: keep this artifact, go on with the rest.
-        if mole_rc_timeout "$activity_status"; then
-            echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (activity check timed out; re-run mo purge to review it again)"
+        if void_rc_timeout "$activity_status"; then
+            echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (activity check timed out; re-run vo purge to review it again)"
             continue
         fi
         if [[ $activity_status -ne 0 ]]; then
@@ -4300,20 +4300,20 @@ clean_project_artifacts() {
         fi
         local removal_recorded=false
         if [[ -e "$item_path" ]]; then
-            local _MOLE_PURGE_FINAL_ACTIVITY_STATE="${item_activity_states[idx]:-uncertain}"
-            local _MOLE_PURGE_FINAL_SCAN_ROOT="$expected_scan_root"
-            local _MOLE_PURGE_FINAL_SCAN_ROOT_PARENT="${scan_root_parents[$expected_scan_root_index]}"
-            local _MOLE_PURGE_FINAL_SCAN_ROOT_PARENT_ID="${scan_root_parent_ids[$expected_scan_root_index]}"
-            local _MOLE_PURGE_FINAL_SCAN_ROOT_TARGET_ID="${scan_root_target_ids[$expected_scan_root_index]}"
-            local _MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL="$expected_scan_root_physical"
-            local _MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT="${scan_root_physical_parents[$expected_scan_root_index]}"
-            local _MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT_ID="${scan_root_physical_parent_ids[$expected_scan_root_index]}"
-            local _MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL_TARGET_ID="${scan_root_physical_target_ids[$expected_scan_root_index]}"
-            local _MOLE_PURGE_FINAL_EXPECTED_PARENT="$expected_parent"
-            local _MOLE_PURGE_FINAL_EXPECTED_PARENT_ID="$expected_parent_id"
-            local _MOLE_PURGE_FINAL_EXPECTED_TARGET_ID="$expected_target_id"
-            local _MOLE_SAFE_REMOVE_FINAL_GUARD="_mole_purge_final_remove_guard"
-            local removal_timeouts_before="${MOLE_CLEAN_REMOVAL_TIMEOUTS:-0}"
+            local _VOID_PURGE_FINAL_ACTIVITY_STATE="${item_activity_states[idx]:-uncertain}"
+            local _VOID_PURGE_FINAL_SCAN_ROOT="$expected_scan_root"
+            local _VOID_PURGE_FINAL_SCAN_ROOT_PARENT="${scan_root_parents[$expected_scan_root_index]}"
+            local _VOID_PURGE_FINAL_SCAN_ROOT_PARENT_ID="${scan_root_parent_ids[$expected_scan_root_index]}"
+            local _VOID_PURGE_FINAL_SCAN_ROOT_TARGET_ID="${scan_root_target_ids[$expected_scan_root_index]}"
+            local _VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL="$expected_scan_root_physical"
+            local _VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT="${scan_root_physical_parents[$expected_scan_root_index]}"
+            local _VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT_ID="${scan_root_physical_parent_ids[$expected_scan_root_index]}"
+            local _VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL_TARGET_ID="${scan_root_physical_target_ids[$expected_scan_root_index]}"
+            local _VOID_PURGE_FINAL_EXPECTED_PARENT="$expected_parent"
+            local _VOID_PURGE_FINAL_EXPECTED_PARENT_ID="$expected_parent_id"
+            local _VOID_PURGE_FINAL_EXPECTED_TARGET_ID="$expected_target_id"
+            local _VOID_SAFE_REMOVE_FINAL_GUARD="_void_purge_final_remove_guard"
+            local removal_timeouts_before="${VOID_CLEAN_REMOVAL_TIMEOUTS:-0}"
             if safe_remove "$item_path" true "$size_kb" "" \
                 "$expected_parent" "$expected_parent_id" "$expected_target_id"; then
                 if [[ "$dry_run_mode" == "1" || ! -e "$item_path" ]]; then
@@ -4338,14 +4338,14 @@ clean_project_artifacts() {
                 fi
                 # Only an rm that ran out of time raises this counter; a final
                 # check that timed out removed nothing and is reported below.
-                if [[ ${MOLE_CLEAN_REMOVAL_TIMEOUTS:-0} -gt $removal_timeouts_before ]]; then
-                    echo -e "${YELLOW}${ICON_WARNING}${NC} Could not finish removing $display_item_path (stopped after ${MOLE_TIMEOUT_DISK_VERIFY_SEC}s, may be partly removed; delete the rest by hand)"
+                if [[ ${VOID_CLEAN_REMOVAL_TIMEOUTS:-0} -gt $removal_timeouts_before ]]; then
+                    echo -e "${YELLOW}${ICON_WARNING}${NC} Could not finish removing $display_item_path (stopped after ${VOID_TIMEOUT_DISK_VERIFY_SEC}s, may be partly removed; delete the rest by hand)"
                 elif [[ "${PURGE_PROTECTION_REASON:-}" == "in_use" ]]; then
-                    echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (in use; stop what has it open, then run mo purge again)"
+                    echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (in use; stop what has it open, then run vo purge again)"
                 elif [[ "${PURGE_PROTECTION_REASON:-}" == "launch_agent" ]]; then
-                    echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (referenced by a LaunchAgent; unload or update the plist, then run mo purge again)"
+                    echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (referenced by a LaunchAgent; unload or update the plist, then run vo purge again)"
                 else
-                    echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (final removal check failed; re-run mo purge to review it again)"
+                    echo -e "${YELLOW}${ICON_WARNING}${NC} Skipped $display_item_path (final removal check failed; re-run vo purge to review it again)"
                 fi
             fi
         fi

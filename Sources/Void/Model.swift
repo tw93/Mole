@@ -1,0 +1,974 @@
+import AppKit
+import Foundation
+import SwiftUI
+
+/*
+  The tools the app can drive. Each case maps to a subcommand of the Void
+  engine (the shell + Go code in lib/ and cmd/). Destructive tools run with
+  --dry-run in the console; a real run opens Terminal so the engine can ask
+  its questions directly.
+*/
+enum VoidTool: String, CaseIterable, Identifiable {
+    case clean
+    case uninstall
+    case optimize
+    case analyze
+    case purge
+    case installer
+    case slim
+    case status
+    case history
+    case touchid
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .clean: return "Clean"
+        case .uninstall: return "Uninstall"
+        case .optimize: return "Optimize"
+        case .analyze: return "Analyze"
+        case .purge: return "Purge"
+        case .installer: return "Installer"
+        case .slim: return "Slim"
+        case .status: return "Status"
+        case .history: return "History"
+        case .touchid: return "Touch ID"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .clean: return "Caches, logs and leftovers from removed apps."
+        case .uninstall: return "Remove apps together with their leftover files."
+        case .optimize: return "Refresh caches and services, repair safe issues."
+        case .analyze: return "Measure disk usage and find the big folders."
+        case .purge: return "Project build artifacts such as node_modules."
+        case .installer: return "Old installers, disk images and archives."
+        case .slim: return "Remove Intel code from universal apps."
+        case .status: return "A live snapshot of CPU, memory, disk and power."
+        case .history: return "Undo log of cleanup and uninstall operations."
+        case .touchid: return "Touch ID for sudo, with a dry-run preview."
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .clean: return "sparkles"
+        case .uninstall: return "trash"
+        case .optimize: return "wand.and.stars"
+        case .analyze: return "chart.pie"
+        case .purge: return "shippingbox"
+        case .installer: return "archivebox"
+        case .slim: return "scissors"
+        case .status: return "waveform.path.ecg"
+        case .history: return "clock.arrow.circlepath"
+        case .touchid: return "touchid"
+        }
+    }
+
+    /// Tools that change files or settings. They need a real terminal for a
+    /// non-preview run so the engine can ask before it removes anything.
+    var isDestructive: Bool {
+        switch self {
+        case .clean, .uninstall, .optimize, .purge, .installer, .slim:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var supportsDryRun: Bool { isDestructive }
+
+    /// Arguments for the built-in console. Read-only tools ask for JSON where
+    /// the engine provides it, so the output is plain text with no TUI.
+    func arguments(dryRun: Bool) -> [String] {
+        switch self {
+        case .analyze: return ["analyze", "--json"]
+        case .status: return ["status", "--json"]
+        case .history: return ["history", "--json"]
+        case .touchid: return ["touchid", "status"]
+        default:
+            return [rawValue] + (dryRun ? ["--dry-run"] : [])
+        }
+    }
+
+    /// Arguments for an interactive run in Terminal.
+    var interactiveArguments: [String] {
+        switch self {
+        case .touchid: return ["touchid"]
+        default: return [rawValue]
+        }
+    }
+}
+
+struct SystemFact: Identifiable {
+    let id = UUID()
+    let icon: String
+    let text: String
+}
+
+/// One item the engine reported as removed during a live clean.
+struct VoidRemovedItem: Identifiable, Equatable {
+    let id = UUID()
+    let name: String
+    let path: String
+    let sizeText: String
+    let bytes: Int64
+}
+
+enum VoidRunPhase: Equatable {
+    case idle
+    case running
+    case finished
+}
+
+/// State the engine reports over the progress stream.
+enum VoidRunState: Equatable {
+    case working
+    case blocked(String)
+    case waiting
+    case finished
+    case failed
+
+    /// Plain words for the stage, the list header and VoiceOver.
+    var statusText: String {
+        switch self {
+        case .working: return "Sending to Void\u{2026}"
+        case .blocked(let kind):
+            switch kind {
+            case "auth": return "Waiting for admin access\u{2026}"
+            case "permission": return "Waiting for permission\u{2026}"
+            default: return "Waiting for the engine\u{2026}"
+            }
+        case .waiting: return "Waiting\u{2026}"
+        case .finished: return "Done"
+        case .failed: return "Finished with errors"
+        }
+    }
+}
+
+/// The result of one live clean, shown on the result screen.
+struct VoidLiveResult: Equatable {
+    let bytes: Int64
+    let items: Int
+    let optimizations: Int
+    let elapsed: Double
+    let exitCode: Int32
+    let cancelled: Bool
+    let failed: Bool
+}
+
+@MainActor
+final class VoidModel: ObservableObject {
+    // MARK: Selection and options
+    @Published var selected: VoidTool = .clean
+    @Published var dryRun = true
+
+    // MARK: Run state
+    @Published var running = false
+    @Published var output = ""
+    @Published var exitCode: Int32?
+    @Published var elapsed: Double = 0
+
+    // MARK: Live clean ("the Void")
+    @Published var voidPhase: VoidRunPhase = .idle
+    @Published var voidStatus: VoidRunState = .working
+    @Published var removedItems: [VoidRemovedItem] = []
+    /// Every progress event, including batch markers ("owner command: ...").
+    /// The stage spawns one chip per event.
+    @Published var removedEvents: Int = 0
+    /// Items the engine removed. Batch markers are not counted, so the running
+    /// counter matches the engine's final item count.
+    @Published var removedCount: Int = 0
+    @Published var removedBytes: Int64 = 0
+    @Published var finalBytes: Int64 = 0
+    @Published var finalItems: Int = 0
+    @Published var showVoidResult = false
+    @Published var confirmLiveClean = false
+    @Published var confirmVoidBatch = false
+    @Published var liveResult: VoidLiveResult?
+
+    // MARK: Scan
+    @Published var showScan = true
+    @Published var scanPhase: VoidScanPhase = .idle
+    @Published var scanClean: VoidCleanScan?
+    @Published var scanOptimize: VoidOptimizeScan?
+    @Published var scanCleanSelected = false
+    @Published var scanOptimizeSelected = false
+    @Published var scanError: String?
+
+    // MARK: Environment
+    @Published var facts: [SystemFact] = []
+    @Published var engineError: String?
+
+    private var process: Process?
+    private var startedAt: Date?
+    private var timer: Timer?
+    private let maxOutputCharacters = 240_000
+    private var outBuffer: [UInt8] = []
+    private var errBuffer: [UInt8] = []
+    private var stopRequested = false
+    private var doneBytes: Int64 = 0
+    private var doneItems: Int = 0
+    private var batchTools: [VoidTool] = []
+    private var batchIndex = 0
+    private var batchBytes: Int64 = 0
+    private var batchItems: Int = 0
+    private var batchOptimizations = 0
+    private var toolBaseBytes: Int64 = 0
+    private var toolBaseItems = 0
+    private var scanTask: Task<Void, Never>?
+
+    var version: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
+    }
+
+    /// True when Run should hand off to Terminal instead of running in the app.
+    /// Clean is the exception: a live clean runs in the app behind the Void
+    /// stage, because the engine works non-interactively when stdin is closed.
+    var runOpensTerminal: Bool {
+        selected.isDestructive && selected != .clean && !dryRun
+    }
+
+    var actionTitle: String {
+        if running { return "Stop" }
+        if selected == .clean && !dryRun { return "Send to Void" }
+        return runOpensTerminal ? "Run in Terminal" : "Run"
+    }
+
+    // MARK: - Engine location
+
+    /// The engine lives in Void.app/Contents/Resources/engine/void. When the
+    /// app runs from a checkout (`swift run`), fall back to the repository
+    /// root so development works without a bundle.
+    var engineURL: URL? {
+        if let env = ProcessInfo.processInfo.environment["VOID_ENGINE"], FileManager.default.isExecutableFile(atPath: env) {
+            return URL(fileURLWithPath: env)
+        }
+        if let resources = Bundle.main.resourceURL {
+            let bundled = resources.appendingPathComponent("engine/void")
+            if FileManager.default.isExecutableFile(atPath: bundled.path) {
+                return bundled
+            }
+        }
+        let local = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("void")
+        if FileManager.default.isExecutableFile(atPath: local.path) {
+            return local
+        }
+        return nil
+    }
+
+    // MARK: - Lifecycle
+
+    func startup() {
+        if facts.isEmpty { refreshFacts() }
+        guard engineURL != nil else {
+            let message = "The Void engine was not found. Run ./build.sh to build Void.app, or set VOID_ENGINE to the void script."
+            engineError = message
+            if scanPhase == .idle {
+                scanPhase = .failed
+                scanError = message
+            }
+            return
+        }
+        engineError = nil
+        if scanPhase == .idle, !running {
+            startScan()
+        }
+    }
+
+    func select(_ tool: VoidTool) {
+        guard selected != tool else { return }
+        if running { stop() }
+        selected = tool
+        showScan = false
+        output = ""
+        exitCode = nil
+        elapsed = 0
+        resetVoidRun()
+        // Destructive tools start in preview mode; read-only tools do not use it.
+        if tool.supportsDryRun { dryRun = true }
+    }
+
+    func refreshFacts() {
+        var items: [SystemFact] = []
+
+        let os = Self.capture("/usr/bin/sw_vers", ["-productVersion"])
+        if !os.isEmpty {
+            items.append(SystemFact(icon: "apple.logo", text: "macOS \(os)"))
+        }
+
+        #if arch(arm64)
+        items.append(SystemFact(icon: "cpu", text: "Apple Silicon"))
+        #else
+        items.append(SystemFact(icon: "cpu", text: "Intel"))
+        #endif
+
+        if let free = Self.freeDiskSpace() {
+            items.append(SystemFact(icon: "internaldrive", text: "\(free) free"))
+        }
+
+        facts = items
+    }
+
+    // MARK: - Run in the console
+
+    /// Start or stop the current tool. A live clean asks for confirmation and
+    /// then runs behind the Void stage in this app. Other destructive tools
+    /// with dry run turned off are sent to Terminal so the engine can prompt.
+    func run() {
+        if running {
+            stop()
+            return
+        }
+        if selected == .clean {
+            if dryRun {
+                startConsoleRun()
+            } else {
+                confirmLiveClean = true
+            }
+            return
+        }
+        if runOpensTerminal {
+            openInTerminal()
+            return
+        }
+        startConsoleRun()
+    }
+
+    private func startConsoleRun() {
+        guard let engine = engineURL else {
+            startup()
+            return
+        }
+
+        startup()
+        let args = selected.arguments(dryRun: dryRun)
+
+        output = ""
+        exitCode = nil
+        elapsed = 0
+        running = true
+        startedAt = Date()
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+        proc.arguments = [engine.path] + args
+        proc.currentDirectoryURL = engine.deletingLastPathComponent()
+
+        var env = ProcessInfo.processInfo.environment
+        env["NO_COLOR"] = "1"
+        env["TERM"] = "dumb"
+        let path = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(path)"
+        proc.environment = env
+
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        proc.standardInput = FileHandle.nullDevice
+
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            let text = String(decoding: data, as: UTF8.self)
+            Task { @MainActor [weak self] in
+                self?.append(text)
+            }
+        }
+
+        proc.terminationHandler = { [weak self] finished in
+            pipe.fileHandleForReading.readabilityHandler = nil
+            let rest = pipe.fileHandleForReading.readDataToEndOfFile()
+            let text = String(decoding: rest, as: UTF8.self)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !text.isEmpty { self.append(text) }
+                self.finish(process: finished)
+            }
+        }
+
+        do {
+            try proc.run()
+        } catch {
+            pipe.fileHandleForReading.readabilityHandler = nil
+            running = false
+            exitCode = -1
+            output = "Could not start the Void engine: \(error.localizedDescription)\n"
+            return
+        }
+
+        process = proc
+        startTimer()
+    }
+
+    func stop() {
+        guard let proc = process, proc.isRunning else { return }
+        if voidPhase == .running { stopRequested = true }
+        proc.terminate()
+    }
+
+    func clearOutput() {
+        if running { return }
+        output = ""
+        exitCode = nil
+        elapsed = 0
+    }
+
+    private func append(_ text: String) {
+        output += text
+        if output.count > maxOutputCharacters {
+            output = String(output.suffix(maxOutputCharacters))
+        }
+    }
+
+    private func finish(process proc: Process) {
+        timer?.invalidate()
+        timer = nil
+        if let startedAt {
+            elapsed = Date().timeIntervalSince(startedAt)
+        }
+        exitCode = proc.terminationStatus
+        running = false
+        self.process = nil
+        refreshFacts()
+    }
+
+    private func startTimer() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let startedAt = self.startedAt else { return }
+                self.elapsed = Date().timeIntervalSince(startedAt)
+            }
+        }
+    }
+
+    // MARK: - Scan
+
+    /// A read-only scan. Clean and Optimize run their preview modes, so the
+    /// screen can show real sizes and counts without touching a file.
+    func startScan() {
+        guard !running, scanPhase != .scanning else { return }
+        scanTask?.cancel()
+        scanPhase = .scanning
+        scanError = nil
+        scanClean = nil
+        scanOptimize = nil
+        scanCleanSelected = false
+        scanOptimizeSelected = false
+        guard let engine = engineURL else {
+            scanPhase = .failed
+            scanError = engineError ?? "The Void engine was not found."
+            return
+        }
+
+        scanTask = Task { [weak self] in
+            let cleanRun = await Task.detached(priority: .userInitiated) {
+                VoidScanRunner.run(engine: engine, arguments: ["clean", "--dry-run"])
+            }.value
+            if Task.isCancelled { return }
+            let optimizeRun = await Task.detached(priority: .userInitiated) {
+                VoidScanRunner.run(engine: engine, arguments: ["optimize", "--dry-run"])
+            }.value
+            if Task.isCancelled { return }
+            guard let self else { return }
+            self.applyScan(cleanRun: cleanRun, optimizeRun: optimizeRun)
+        }
+    }
+
+    private func applyScan(cleanRun: VoidScanRunner.Result, optimizeRun: VoidScanRunner.Result) {
+        let clean = VoidScanParser.parseClean(cleanRun.output)
+        let optimize = VoidScanParser.parseOptimize(output: optimizeRun.output, exitCode: optimizeRun.code)
+        scanClean = clean
+        scanOptimize = optimize
+        scanCleanSelected = (clean?.items ?? 0) > 0
+        scanOptimizeSelected = (optimize?.tasks ?? 0) > 0
+
+        if clean == nil && optimize == nil {
+            scanPhase = .failed
+            let detail = VoidScanParser.lastLine(cleanRun.output) ?? "The engine gave no output."
+            scanError = "Void could not read a scan. \(detail)"
+        } else {
+            scanPhase = .ready
+        }
+    }
+
+    /// The tools that Send to Void will run, in order.
+    func selectedBatchTools() -> [VoidTool] {
+        var tools: [VoidTool] = []
+        if scanCleanSelected, (scanClean?.items ?? 0) > 0 {
+            tools.append(.clean)
+        }
+        if scanOptimizeSelected, let optimize = scanOptimize, optimize.available, optimize.tasks > 0 {
+            tools.append(.optimize)
+        }
+        return tools
+    }
+
+    var hasVoidSelection: Bool { !selectedBatchTools().isEmpty }
+
+    func requestVoidBatch() {
+        guard !running, hasVoidSelection else { return }
+        confirmVoidBatch = true
+    }
+
+    func startSelectedVoidBatch() {
+        let tools = selectedBatchTools()
+        guard !running, !tools.isEmpty else { return }
+        showScan = false
+        startVoidBatch(tools)
+    }
+
+    var batchSummaryText: String {
+        var parts: [String] = []
+        if scanCleanSelected, let clean = scanClean, clean.items > 0 {
+            parts.append("Clean \(clean.items) \(clean.items == 1 ? "item" : "items") (\(Self.formatVoidSize(clean.bytes)))")
+        }
+        if scanOptimizeSelected, let optimize = scanOptimize, optimize.available, optimize.tasks > 0 {
+            parts.append("Optimize \(optimize.tasks) \(optimize.tasks == 1 ? "task" : "tasks")")
+        }
+        let list = parts.joined(separator: " and ")
+        return (list.isEmpty ? "Nothing is selected." : list + ".") + " Void checks every item again at run time."
+    }
+
+    /// Back from the result screen to a fresh read-only scan.
+    func returnToScan() {
+        resetVoidRun()
+        showScan = true
+        startScan()
+    }
+
+    /// Slim has its own button. Open its read-only preview in the console.
+    func openSlimPreview() {
+        resetVoidRun()
+        showScan = false
+        selected = .slim
+        dryRun = true
+        output = ""
+        exitCode = nil
+        elapsed = 0
+        run()
+    }
+
+    // MARK: - Live clean ("the Void")
+
+    /// Run a batch of tools in order behind the Void stage. The engine does the
+    /// deleting in its own process; this app only reads the progress stream.
+    /// Totals add up across tools, and the chips keep coming.
+    func startVoidBatch(_ tools: [VoidTool]) {
+        guard !running, !tools.isEmpty else { return }
+        guard let engine = engineURL else {
+            startup()
+            return
+        }
+
+        if scanPhase == .scanning {
+            scanTask?.cancel()
+            scanPhase = .idle
+        }
+        resetVoidRun()
+        output = ""
+        exitCode = nil
+        elapsed = 0
+        running = true
+        startedAt = Date()
+        stopRequested = false
+        voidPhase = .running
+        voidStatus = .working
+        batchTools = tools
+        batchIndex = 0
+        batchBytes = 0
+        batchItems = 0
+        batchOptimizations = 0
+        launchVoidTool(tools[0], engine: engine)
+        if running { startTimer() }
+    }
+
+    /// A plain live Clean still uses this path.
+    func startLiveClean() {
+        startVoidBatch([.clean])
+    }
+
+    private func launchVoidTool(_ tool: VoidTool, engine: URL) {
+        doneBytes = 0
+        doneItems = 0
+        toolBaseBytes = removedBytes
+        toolBaseItems = removedCount
+        voidStatus = .working
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+        proc.arguments = [engine.path, tool.rawValue]
+        proc.currentDirectoryURL = engine.deletingLastPathComponent()
+
+        var env = ProcessInfo.processInfo.environment
+        env["NO_COLOR"] = "1"
+        env["TERM"] = "dumb"
+        env["VOID_PROGRESS_STREAM"] = "1"
+        let path = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(path)"
+        proc.environment = env
+
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        // Closed stdin keeps the engine in non-interactive mode: no prompts,
+        // no terminal control codes, and no sudo request from the app.
+        proc.standardInput = FileHandle.nullDevice
+
+        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            Task { @MainActor [weak self] in self?.consume(data, isError: false) }
+        }
+        errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            Task { @MainActor [weak self] in self?.consume(data, isError: true) }
+        }
+
+        proc.terminationHandler = { [weak self] finished in
+            outPipe.fileHandleForReading.readabilityHandler = nil
+            errPipe.fileHandleForReading.readabilityHandler = nil
+            let outRest = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let errRest = errPipe.fileHandleForReading.readDataToEndOfFile()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !outRest.isEmpty { self.consume(outRest, isError: false) }
+                if !errRest.isEmpty { self.consume(errRest, isError: true) }
+                self.flushBuffers()
+                self.finishVoidTool(process: finished)
+            }
+        }
+
+        do {
+            try proc.run()
+        } catch {
+            outPipe.fileHandleForReading.readabilityHandler = nil
+            errPipe.fileHandleForReading.readabilityHandler = nil
+            running = false
+            exitCode = -1
+            stopRequested = false
+            let message = "Could not start the Void engine: \(error.localizedDescription)"
+            engineError = message
+            output = message + "\n"
+            finishVoidBatch(failed: true)
+            return
+        }
+
+        process = proc
+    }
+
+    /// Leave the stage or result screen and return to the Clean console view.
+    func resetVoidRun() {
+        voidPhase = .idle
+        voidStatus = .working
+        removedItems = []
+        removedEvents = 0
+        removedCount = 0
+        removedBytes = 0
+        doneBytes = 0
+        doneItems = 0
+        finalBytes = 0
+        finalItems = 0
+        showVoidResult = false
+        liveResult = nil
+        outBuffer = []
+        errBuffer = []
+        stopRequested = false
+        batchTools = []
+        batchIndex = 0
+        batchBytes = 0
+        batchItems = 0
+        batchOptimizations = 0
+        toolBaseBytes = 0
+        toolBaseItems = 0
+    }
+
+    /// Open the History tool from the result screen.
+    func showHistory() {
+        resetVoidRun()
+        if running { stop() }
+        showScan = false
+        selected = .history
+        output = ""
+        exitCode = nil
+        elapsed = 0
+        run()
+    }
+
+    private func consume(_ data: Data, isError: Bool) {
+        let bytes = [UInt8](data)
+        if isError {
+            errBuffer.append(contentsOf: bytes)
+        } else {
+            outBuffer.append(contentsOf: bytes)
+        }
+        var buffer = isError ? errBuffer : outBuffer
+        while let newline = buffer.firstIndex(of: 10) {
+            let lineBytes = buffer[..<newline]
+            buffer.removeFirst(newline + 1)
+            let line = String(decoding: lineBytes, as: UTF8.self).replacingOccurrences(of: "\r", with: "")
+            if isError {
+                handleErrorLine(line)
+            } else {
+                append(line + "\n")
+            }
+        }
+        if isError {
+            errBuffer = buffer
+        } else {
+            outBuffer = buffer
+        }
+    }
+
+    private func flushBuffers() {
+        if !errBuffer.isEmpty {
+            let line = String(decoding: errBuffer, as: UTF8.self).replacingOccurrences(of: "\r", with: "")
+            errBuffer = []
+            if !line.isEmpty { handleErrorLine(line) }
+        }
+        if !outBuffer.isEmpty {
+            let rest = String(decoding: outBuffer, as: UTF8.self)
+            outBuffer = []
+            if !rest.isEmpty {
+                append(rest.hasSuffix("\n") ? rest : rest + "\n")
+            }
+        }
+    }
+
+    /// Engine events arrive on stderr as tab-separated lines that start with
+    /// @@VOID_. Everything else is ordinary engine output for the console.
+    private func handleErrorLine(_ line: String) {
+        guard line.hasPrefix("@@VOID_") else {
+            append(line + "\n")
+            return
+        }
+        let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        switch parts.first ?? "" {
+        case "@@VOID_STATUS":
+            handleStatus(parts.count > 1 ? parts[1] : "", parts.count > 2 ? parts[2] : "")
+        case "@@VOID_REMOVED":
+            handleRemoved(path: parts.count > 1 ? parts[1] : "", detail: parts.count > 2 ? parts[2] : "")
+        case "@@VOID_DONE":
+            doneItems = parts.count > 1 ? (Int(parts[1]) ?? 0) : 0
+            doneBytes = parts.count > 2 ? Self.parseHumanSize(parts[2]) : 0
+        default:
+            break
+        }
+    }
+
+    private func handleStatus(_ state: String, _ kind: String) {
+        switch state {
+        case "working": voidStatus = .working
+        case "blocked": voidStatus = .blocked(kind)
+        case "idle": voidStatus = .waiting
+        case "done": voidStatus = .finished
+        case "error": voidStatus = .failed
+        default: break
+        }
+    }
+
+    private func handleRemoved(path: String, detail: String) {
+        guard !path.isEmpty else { return }
+        let url = URL(fileURLWithPath: path)
+        var name = url.lastPathComponent
+        if name.isEmpty || name == "/" { name = path }
+        let item = VoidRemovedItem(name: name, path: path, sizeText: detail, bytes: Self.parseHumanSize(detail))
+        removedItems.append(item)
+        if removedItems.count > 400 {
+            removedItems.removeFirst(removedItems.count - 400)
+        }
+        removedEvents += 1
+        // "owner command: ..." marks a batch (a tool cache) rather than a
+        // single item; the engine's final item count leaves those out too.
+        if !detail.hasPrefix("owner command") {
+            removedCount += 1
+        }
+        removedBytes += item.bytes
+    }
+
+    private func finishVoidTool(process proc: Process) {
+        timer?.invalidate()
+        timer = nil
+        if let startedAt {
+            elapsed = Date().timeIntervalSince(startedAt)
+        }
+        exitCode = proc.terminationStatus
+        running = false
+        process = nil
+        refreshFacts()
+
+        // The user moved to another tool while the engine was stopping.
+        guard voidPhase == .running else { return }
+
+        // The engine's session total is authoritative. If a tool does not
+        // write one, use what its own removed events added.
+        let tool = batchTools[batchIndex]
+        batchBytes += doneBytes > 0 ? doneBytes : max(0, removedBytes - toolBaseBytes)
+        if tool == .clean {
+            batchItems += doneItems > 0 ? doneItems : max(0, removedCount - toolBaseItems)
+        } else {
+            // Optimize reports maintenance tasks, not removed items.
+            batchOptimizations += doneItems
+        }
+        let cancelled = stopRequested
+        let failed = proc.terminationStatus != 0 && !cancelled
+
+        if !cancelled, !failed, batchIndex + 1 < batchTools.count, let engine = engineURL {
+            batchIndex += 1
+            running = true
+            launchVoidTool(batchTools[batchIndex], engine: engine)
+            if running { startTimer() }
+            return
+        }
+
+        finishVoidBatch(failed: failed)
+    }
+
+    private func finishVoidBatch(failed: Bool) {
+        let bytes = batchBytes > 0 ? batchBytes : removedBytes
+        let items = batchItems > 0 ? batchItems : removedCount
+        finalBytes = bytes
+        finalItems = items
+        let cancelled = stopRequested
+        liveResult = VoidLiveResult(
+            bytes: bytes,
+            items: items,
+            optimizations: batchOptimizations,
+            elapsed: elapsed,
+            exitCode: exitCode ?? 0,
+            cancelled: cancelled,
+            failed: failed && !cancelled
+        )
+        voidStatus = (failed && !cancelled) ? .failed : .finished
+        voidPhase = .finished
+
+        if failed || cancelled {
+            showVoidResult = true
+        } else {
+            // Let the ring give its soft pulse before the result screen.
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 950_000_000)
+                guard let self, self.voidPhase == .finished else { return }
+                self.showVoidResult = true
+            }
+        }
+    }
+
+    /// Parse the human sizes the engine writes ("3.1MB", "41KB", "512B",
+    /// "1.00GB"). Text that is not a size ("owner command: npm cache",
+    /// "symlink") counts as zero bytes; the item still counts as an item.
+    nonisolated static func parseHumanSize(_ text: String) -> Int64 {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !trimmed.isEmpty else { return 0 }
+        var number = ""
+        var unit = ""
+        var seenUnit = false
+        for ch in trimmed {
+            if !seenUnit, ch.isNumber || ch == "." || ch == "," {
+                if ch != "," { number.append(ch) }
+            } else if !seenUnit, ch == " " {
+                continue
+            } else {
+                seenUnit = true
+                unit.append(ch)
+            }
+        }
+        guard let value = Double(number), value > 0 else { return 0 }
+        let multiplier: Double
+        switch unit {
+        case "TB", "T": multiplier = 1_000_000_000_000
+        case "GB", "G": multiplier = 1_000_000_000
+        case "MB", "M": multiplier = 1_000_000
+        case "KB", "K": multiplier = 1_000
+        default: multiplier = 1
+        }
+        return Int64((value * multiplier).rounded())
+    }
+
+    /// Display sizes in the same decimal units the engine uses.
+    nonisolated static func formatVoidSize(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "0 B" }
+        let value = Double(bytes)
+        if value >= 1_000_000_000_000 { return trimZeros(String(format: "%.2f", value / 1_000_000_000_000)) + " TB" }
+        if value >= 1_000_000_000 { return trimZeros(String(format: "%.2f", value / 1_000_000_000)) + " GB" }
+        if value >= 1_000_000 { return trimZeros(String(format: "%.1f", value / 1_000_000)) + " MB" }
+        if value >= 1_000 { return String(format: "%.0f KB", value / 1_000) }
+        return String(format: "%.0f B", value)
+    }
+
+    nonisolated private static func trimZeros(_ text: String) -> String {
+        var value = text
+        while value.hasSuffix("0") { value.removeLast() }
+        if value.hasSuffix(".") { value.removeLast() }
+        return value
+    }
+
+    // MARK: - Run in Terminal
+
+    /// Open Terminal with the tool's interactive command. This is how a real
+    /// clean, uninstall or analyze run starts, because those commands ask
+    /// questions on the terminal and draw their own interfaces.
+    func openInTerminal() {
+        if running { stop() }
+        guard let engine = engineURL else {
+            startup()
+            return
+        }
+
+        let args = selected.interactiveArguments.map(Self.shellQuote).joined(separator: " ")
+        let script = """
+        #!/bin/bash
+        # Generated by Void.app
+        clear
+        exec \(Self.shellQuote(engine.path)) \(args)
+        """
+
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Void-\(selected.rawValue)-\(UUID().uuidString.prefix(6)).command")
+        do {
+            try script.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+            NSWorkspace.shared.open(file)
+        } catch {
+            engineError = "Could not open Terminal: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Helpers
+
+    static func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    static func capture(_ path: String, _ arguments: [String]) -> String {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: path)
+        proc.arguments = arguments
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch {
+            return ""
+        }
+    }
+
+    static func freeDiskSpace() -> String? {
+        let url = URL(fileURLWithPath: NSHomeDirectory())
+        guard let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+              let bytes = values.volumeAvailableCapacityForImportantUsage else { return nil }
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useGB, .useTB]
+        return formatter.string(fromByteCount: bytes)
+    }
+}

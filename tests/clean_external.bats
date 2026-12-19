@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home clean-external
+    void_test_setup_home clean-external
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 @test "external metadata scans preserve system roots in preview and cleanup" {
@@ -72,7 +72,7 @@ run_external_scan_error() {
     mkdir -p "$test_home/External"
     touch "$test_home/External/.DS_Store" "$test_home/External/._partial"
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" FAIL_SCAN="$1" \
-        MO_DEBUG="$2" TEST_DRY_RUN="$3" NO_COLOR=1 /bin/bash --noprofile --norc << 'EOF'
+        VO_DEBUG="$2" TEST_DRY_RUN="$3" NO_COLOR=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 EXTERNAL_VOLUME_TARGET="$HOME/External"
@@ -350,7 +350,7 @@ clean_external_volume_target() {
             if [[ "$DRY_RUN" == true ]]; then
                 record_dry_run_cleanup_target "$EXTERNAL_VOLUME_TARGET" 1024 1 true
             else
-                mole_add_cleaned_row 1 1024
+                void_add_cleaned_row 1 1024
             fi ;;
     esac
 }

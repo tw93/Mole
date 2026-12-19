@@ -1,21 +1,21 @@
 #!/bin/bash
-# Mole - History parsing and rendering.
+# Void - History parsing and rendering.
 
 set -euo pipefail
 
-if [[ -n "${MOLE_HISTORY_LOADED:-}" ]]; then
+if [[ -n "${VOID_HISTORY_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_HISTORY_LOADED=1
+readonly VOID_HISTORY_LOADED=1
 
-if [[ -z "${MOLE_BASE_LOADED:-}" ]]; then
-    _MOLE_CORE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${VOID_BASE_LOADED:-}" ]]; then
+    _VOID_CORE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     # shellcheck source=lib/core/base.sh
-    source "$_MOLE_CORE_DIR/base.sh"
+    source "$_VOID_CORE_DIR/base.sh"
 fi
 
-readonly MOLE_HISTORY_DEFAULT_LIMIT=20
-readonly MOLE_HISTORY_MAX_LIMIT=200
+readonly VOID_HISTORY_DEFAULT_LIMIT=20
+readonly VOID_HISTORY_MAX_LIMIT=200
 
 declare -a HISTORY_SESSION_COMMANDS=()
 declare -a HISTORY_SESSION_RUN_IDS=()
@@ -60,32 +60,32 @@ HISTORY_ACTIVE_START_SEQ=0
 HISTORY_START_SEQ_COUNTER=0
 
 history_operations_log_file() {
-    printf '%s\n' "${OPERATIONS_LOG_FILE:-$HOME/Library/Logs/mole/operations.log}"
+    printf '%s\n' "${OPERATIONS_LOG_FILE:-$HOME/Library/Logs/void/operations.log}"
 }
 
 history_deletions_log_file() {
-    printf '%s\n' "${MOLE_DELETE_LOG:-$HOME/Library/Logs/mole/deletions.log}"
+    printf '%s\n' "${VOID_DELETE_LOG:-$HOME/Library/Logs/void/deletions.log}"
 }
 
 history_normalize_limit() {
-    local value="${1:-$MOLE_HISTORY_DEFAULT_LIMIT}"
+    local value="${1:-$VOID_HISTORY_DEFAULT_LIMIT}"
     local normalized max_digits
 
     if ! normalized=$(history_normalize_decimal "$value"); then
-        printf '%s\n' "$MOLE_HISTORY_DEFAULT_LIMIT"
+        printf '%s\n' "$VOID_HISTORY_DEFAULT_LIMIT"
         return 0
     fi
     if [[ "$normalized" == "0" ]]; then
-        printf '%s\n' "$MOLE_HISTORY_DEFAULT_LIMIT"
+        printf '%s\n' "$VOID_HISTORY_DEFAULT_LIMIT"
         return 0
     fi
-    max_digits=${#MOLE_HISTORY_MAX_LIMIT}
+    max_digits=${#VOID_HISTORY_MAX_LIMIT}
     if [[ "${#normalized}" -gt "$max_digits" ]]; then
-        printf '%s\n' "$MOLE_HISTORY_MAX_LIMIT"
+        printf '%s\n' "$VOID_HISTORY_MAX_LIMIT"
         return 0
     fi
-    if [[ "$normalized" -gt "$MOLE_HISTORY_MAX_LIMIT" ]]; then
-        printf '%s\n' "$MOLE_HISTORY_MAX_LIMIT"
+    if [[ "$normalized" -gt "$VOID_HISTORY_MAX_LIMIT" ]]; then
+        printf '%s\n' "$VOID_HISTORY_MAX_LIMIT"
         return 0
     fi
     printf '%s\n' "$normalized"
@@ -107,9 +107,9 @@ history_parse_limit() {
 
     normalized=$(history_normalize_decimal "$value") || return 1
     [[ "$normalized" != "0" ]] || return 1
-    max_digits=${#MOLE_HISTORY_MAX_LIMIT}
+    max_digits=${#VOID_HISTORY_MAX_LIMIT}
     [[ "${#normalized}" -le "$max_digits" ]] || return 1
-    [[ "$normalized" -le "$MOLE_HISTORY_MAX_LIMIT" ]] || return 1
+    [[ "$normalized" -le "$VOID_HISTORY_MAX_LIMIT" ]] || return 1
     printf '%s\n' "$normalized"
 }
 
@@ -730,7 +730,7 @@ history_load_deletions() {
         next=0
         for part in "$log_file.old" "$log_file"; do
             [[ -f "$part" && ! -L "$part" ]] || continue
-            mole_file_openable "$part" || continue
+            void_file_openable "$part" || continue
             if [[ "$source" == full ]]; then
                 { history_read_deletion_rows full < "$part"; } 2> /dev/null || true
                 continue
@@ -897,7 +897,7 @@ history_json_number_field() {
 
 history_render_text() {
     local limit
-    limit=$(history_normalize_limit "${1:-$MOLE_HISTORY_DEFAULT_LIMIT}")
+    limit=$(history_normalize_limit "${1:-$VOID_HISTORY_DEFAULT_LIMIT}")
 
     local operations_log deletions_log session_count deletion_count
     operations_log=$(history_operations_log_file)
@@ -907,7 +907,7 @@ history_render_text() {
 
     # Logs from V1.58.0 and earlier can still hold raw control bytes. Every
     # field read from them is printed escaped; --json keeps the stored value.
-    printf '\n%sMole History%s\n\n' "$BLUE" "$NC"
+    printf '\n%sVoid History%s\n\n' "$BLUE" "$NC"
 
     if [[ "$session_count" -eq 0 ]]; then
         printf 'Recent sessions\n'
@@ -931,10 +931,10 @@ history_render_text() {
             local other="${HISTORY_SESSION_OTHER[$idx]}"
             local failed_tasks="${HISTORY_SESSION_FAILED_TASKS[$idx]}"
             local count_text
-            _mole_escape_log_value command "$command"
-            _mole_escape_log_value started "$started"
-            _mole_escape_log_value ended "$ended"
-            _mole_escape_log_value size "$size"
+            _void_escape_log_value command "$command"
+            _void_escape_log_value started "$started"
+            _void_escape_log_value ended "$ended"
+            _void_escape_log_value size "$size"
             history_join_counts "$removed" "$trashed" "$skipped" "$failed" "$rebuilt" "$other" count_text
             if [[ "$failed_tasks" -gt 0 ]]; then
                 count_text+=", $failed_tasks optimize tasks failed"
@@ -963,10 +963,10 @@ history_render_text() {
             local status="${HISTORY_DELETE_STATUSES[$idx]}"
             local path="${HISTORY_DELETE_PATHS[$idx]}"
             local size_label
-            _mole_escape_log_value timestamp "$timestamp"
-            _mole_escape_log_value mode "$mode"
-            _mole_escape_log_value status "$status"
-            _mole_escape_log_value path "$path"
+            _void_escape_log_value timestamp "$timestamp"
+            _void_escape_log_value mode "$mode"
+            _void_escape_log_value status "$status"
+            _void_escape_log_value path "$path"
             size_label=$(history_size_label "$size_kb")
             printf '  %-24s %-9s %-16s %8s  %s\n' "$timestamp" "$mode" "$status" "$size_label" "$path"
             idx=$((idx - 1))
@@ -1050,7 +1050,7 @@ history_render_json_deletions() {
 
 history_render_json() {
     local limit
-    limit=$(history_normalize_limit "${1:-$MOLE_HISTORY_DEFAULT_LIMIT}")
+    limit=$(history_normalize_limit "${1:-$VOID_HISTORY_DEFAULT_LIMIT}")
 
     local operations_log deletions_log
     operations_log=$(history_operations_log_file)

@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home xcode-dd
+    void_test_setup_home xcode-dd
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 @test "clean_xcode_derived_data reports project count and size" {
@@ -385,7 +385,7 @@ should_protect_path() { return 1; }
 is_path_whitelisted() { [[ "$1" == "$excluded" ]]; }
 
 clean_xcode_derived_data
-echo "COVERED=${_MOLE_DERIVED_DATA_COVERED:-}"
+echo "COVERED=${_VOID_DERIVED_DATA_COVERED:-}"
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -480,7 +480,7 @@ is_path_whitelisted() { return 1; }
 dd_dir="$HOME/Library/Developer/Xcode/DerivedData"
 mkdir -p "$dd_dir/One" "$dd_dir/Two"
 clean_xcode_derived_data
-echo "COVERED=${_MOLE_DERIVED_DATA_COVERED:-}"
+echo "COVERED=${_VOID_DERIVED_DATA_COVERED:-}"
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"COVERED=true"* ]] || { echo "$output"; return 1; }

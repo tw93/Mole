@@ -494,7 +494,7 @@ func (m model) viewContent() string {
 				colorGray, colorReset)
 		}
 		if deleteCount > 1 && hasAppBundle {
-			fmt.Fprintf(&b, "%sOnly the app bundle moves to Trash. Use mo uninstall <App> to also remove support files.%s\n",
+			fmt.Fprintf(&b, "%sOnly the app bundle moves to Trash. Use vo uninstall <App> to also remove support files.%s\n",
 				colorYellow, colorReset)
 		} else if deleteCount <= 1 && isAppBundleEntry(*m.deleteTarget) {
 			fmt.Fprintf(&b, "%sApp bundle: only the bundle moves to Trash. Use %s to also remove its support files.%s\n",
@@ -554,7 +554,7 @@ func isAppBundleEntry(entry dirEntry) bool {
 	return entry.IsDir && strings.EqualFold(filepath.Ext(entry.Name), ".app")
 }
 
-// uninstallCommandForApp renders a shell-safe mo uninstall invocation for an
+// uninstallCommandForApp renders a shell-safe vo uninstall invocation for an
 // app bundle name. Simple names stay unquoted; other printable names use POSIX
 // single-quote escaping. Names that look like flags or contain control
 // characters fall back to the generic placeholder.
@@ -564,12 +564,12 @@ func uninstallCommandForApp(name string) string {
 		appName = name
 	}
 	if appName == "" || strings.HasPrefix(appName, "-") || strings.IndexFunc(appName, unicode.IsControl) >= 0 {
-		return "mo uninstall <App>"
+		return "vo uninstall <App>"
 	}
 	if isShellSafeUnquotedAppName(appName) {
-		return "mo uninstall " + appName
+		return "vo uninstall " + appName
 	}
-	return "mo uninstall '" + strings.ReplaceAll(appName, "'", `'\''`) + "'"
+	return "vo uninstall '" + strings.ReplaceAll(appName, "'", `'\''`) + "'"
 }
 
 func isShellSafeUnquotedAppName(name string) bool {

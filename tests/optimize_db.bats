@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-	mole_test_setup_home optimize-db
+	void_test_setup_home optimize-db
 }
 
 teardown_file() {
-	mole_test_teardown_home
+	void_test_teardown_home
 }
 
 create_logical_file() {
@@ -113,7 +113,7 @@ EOF
 }
 
 @test "opt_notification_cleanup keeps notifications delivered in the last 30 days" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -148,7 +148,7 @@ run_with_timeout() { printf '%s\n' "$*" > "$trace"; }
 # A name-based kill would also reach an unrelated program named NotificationCenter.
 killall() { echo "UNSAFE_NAME_KILL" > "$trace"; }
 execute_optimization notification_cleanup
-[[ "$(cat "$trace")" == "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC /bin/launchctl kill SIGTERM gui/$UID/com.apple.notificationcenterui.agent" ]] || exit 1
+[[ "$(cat "$trace")" == "$VOID_TIMEOUT_MEDIUM_PROBE_SEC /bin/launchctl kill SIGTERM gui/$UID/com.apple.notificationcenterui.agent" ]] || exit 1
 [[ "$(optimize_outcome_count applied)" == "1" ]] || exit 1
 EOF
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -166,7 +166,7 @@ trace="$HOME/notification-refused.trace"
 run_with_timeout() { printf '%s\n' "$*" >> "$trace"; return 3; }
 killall() { echo "UNSAFE_NAME_KILL" >> "$trace"; }
 execute_optimization notification_cleanup
-[[ "$(cat "$trace")" == "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC /bin/launchctl kill SIGTERM gui/$UID/com.apple.notificationcenterui.agent" ]] || exit 1
+[[ "$(cat "$trace")" == "$VOID_TIMEOUT_MEDIUM_PROBE_SEC /bin/launchctl kill SIGTERM gui/$UID/com.apple.notificationcenterui.agent" ]] || exit 1
 # SQL succeeded: a missing/not-running service does not undo database maintenance.
 [[ "$(optimize_outcome_count applied)" == "1" ]] || exit 1
 EOF
@@ -174,7 +174,7 @@ EOF
 }
 
 @test "notification cleanup dry run never refreshes the service" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -331,7 +331,7 @@ mkdir -p "$(dirname "$db")"
 touch "$db"
 pgrep() { return 1; }
 file() { echo "SQLite 3.x database"; }
-# 200 MiB > MOLE_SQLITE_MAX_SIZE (100 MiB).
+# 200 MiB > VOID_SQLITE_MAX_SIZE (100 MiB).
 get_file_size() { echo 209715200; }
 should_protect_path() { return 1; }
 bytes_to_human() { echo "200.0MB"; }
@@ -377,13 +377,13 @@ os._exit(0)
 PYSQL
 	[[ -s "$db-wal" ]] || return 1
 	# Cross only the size threshold; all database operations remain real.
-	mole_test_fake_command du "printf '112640 total\n'"
+	void_test_fake_command du "printf '112640 total\n'"
 	run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 # The fixture writer exited. Supply its known idle state without host lsof/sudo.
-_mole_paths_have_open_handle() { return 1; }
+_void_paths_have_open_handle() { return 1; }
 execute_optimization coreduet_cleanup
 [[ "$(optimize_outcome_count applied)" == "1" ]] || exit 1
 rows=$(sqlite3 "$HOME/Library/Application Support/Knowledge/knowledgeC.db" 'SELECT value FROM ZOBJECT ORDER BY value;')

@@ -25,7 +25,7 @@ _preference_plist_is_protected() {
 # Lint through the system binary by absolute path: a PATH shim must never
 # decide whether a user preference file is corrupt. Tests replace this
 # function to count probes.
-_mole_plutil_lint() {
+_void_plutil_lint() {
     /usr/bin/plutil -lint "$@"
 }
 
@@ -41,7 +41,7 @@ _repair_preference_plists_lint_batch() {
         return 2
     fi
 
-    if _mole_plutil_lint "${batch[@]}" > /dev/null 2>&1; then
+    if _void_plutil_lint "${batch[@]}" > /dev/null 2>&1; then
         return 0
     fi
 
@@ -67,7 +67,7 @@ _repair_preference_plists_lint_batch() {
         fi
         return 0
     fi
-    _mole_plutil_lint "$candidate" > /dev/null 2>&1 && return 0
+    _void_plutil_lint "$candidate" > /dev/null 2>&1 && return 0
     if declare -f should_protect_path > /dev/null 2>&1 && should_protect_path "$candidate"; then
         return 0
     fi
@@ -109,7 +109,7 @@ _repair_preference_plists_in_dir() {
     # fail plutil -lint on its own, and pass the protection and whitelist checks
     # right before removal. Stopping early only leaves later files for the next
     # run. Returns 1 when it stopped early so callers can report partial results.
-    local deadline=$((SECONDS + ${MOLE_TIMEOUT_HINT_SCAN_SEC:-15}))
+    local deadline=$((SECONDS + ${VOID_TIMEOUT_HINT_SCAN_SEC:-15}))
     local partial=0
     local batch_size=512
     local -a batch=()

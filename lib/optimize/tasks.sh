@@ -3,23 +3,23 @@
 
 set -euo pipefail
 
-if [[ -n "${MOLE_OPTIMIZE_TASKS_LOADED:-}" ]]; then
+if [[ -n "${VOID_OPTIMIZE_TASKS_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_OPTIMIZE_TASKS_LOADED=1
+readonly VOID_OPTIMIZE_TASKS_LOADED=1
 
-_MOLE_OPTIMIZE_TASKS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-readonly _MOLE_OPTIMIZE_TASKS_DIR
-source "$_MOLE_OPTIMIZE_TASKS_DIR/catalog.sh"
-source "$_MOLE_OPTIMIZE_TASKS_DIR/outcomes.sh"
+_VOID_OPTIMIZE_TASKS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly _VOID_OPTIMIZE_TASKS_DIR
+source "$_VOID_OPTIMIZE_TASKS_DIR/catalog.sh"
+source "$_VOID_OPTIMIZE_TASKS_DIR/outcomes.sh"
 
 # Config constants (override via env).
-readonly MOLE_SQLITE_MAX_SIZE=104857600 # 100MB
+readonly VOID_SQLITE_MAX_SIZE=104857600 # 100MB
 
 # Dry-run aware output.
 opt_msg() {
     local message="$1"
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} $message"
     else
         echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $message"
@@ -33,14 +33,14 @@ opt_numeric_kb() {
 
 # Whether the current optimize run can use sudo without re-prompting.
 # Set by bin/optimize.sh after the upfront ensure_sudo_session call.
-# Test-mode env vars hard-deny so ad-hoc task calls under MOLE_TEST_NO_AUTH=1
+# Test-mode env vars hard-deny so ad-hoc task calls under VOID_TEST_NO_AUTH=1
 # (e.g. ./scripts/test.sh, manual repro) cannot reach a real sudo invocation
 # even when this helper is invoked outside the optimize entrypoint.
 optimize_sudo_available() {
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
         return 1
     fi
-    [[ "${MOLE_OPTIMIZE_SUDO_AVAILABLE:-true}" == "true" ]]
+    [[ "${VOID_OPTIMIZE_SUDO_AVAILABLE:-true}" == "true" ]]
 }
 
 opt_existing_path_size_kb() {
@@ -53,7 +53,7 @@ opt_existing_path_size_kb() {
     local size_kb=0
     local size_rc=0
     size_kb=$(get_path_size_kb "$path" 2> /dev/null) || size_rc=$?
-    mole_rc_signal "$size_rc" && return "$size_rc"
+    void_rc_signal "$size_rc" && return "$size_rc"
     [[ $size_rc -eq 0 ]] || size_kb=0
     opt_numeric_kb "$size_kb"
 }
@@ -95,7 +95,7 @@ is_ac_power() {
 # Return 0 when a VPN is active, 1 when probes completed without finding one,
 # and 2 when the VPN state could not be determined safely.
 has_active_vpn_interface() {
-    case "${MOLE_ASSUME_VPN_ACTIVE:-}" in
+    case "${VOID_ASSUME_VPN_ACTIVE:-}" in
         1 | true | TRUE | yes | YES)
             return 0
             ;;
@@ -122,7 +122,7 @@ has_active_vpn_interface() {
     fi
     local scutil_output=""
     local scutil_status=0
-    scutil_output=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" scutil --nc list 2> /dev/null) || scutil_status=$?
+    scutil_output=$(LC_ALL=C run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" scutil --nc list 2> /dev/null) || scutil_status=$?
     if [[ $scutil_status -ne 0 ]]; then
         return 2
     fi
@@ -135,7 +135,7 @@ has_active_vpn_interface() {
     fi
     local route_output=""
     local route_status=0
-    route_output=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" route -n get default 2>&1) || route_status=$?
+    route_output=$(LC_ALL=C run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" route -n get default 2>&1) || route_status=$?
     if [[ $route_status -ne 0 ]]; then
         # No default route at all (offline): no full-tunnel VPN can be
         # routing traffic, so that is a known "none", not an unknown state.
@@ -170,7 +170,7 @@ flush_dns_cache() {
         *) return 3 ;;
     esac
 
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         return 0
     fi
 
@@ -219,14 +219,14 @@ opt_cache_refresh() {
         "$HOME/Library/Caches/com.apple.iconservices.store"
         "$HOME/Library/Caches/com.apple.iconservices"
     )
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         debug_operation_start "Finder Cache Refresh" "Refresh QuickLook thumbnails and icon services"
         debug_operation_detail "Method" "Remove cache files and rebuild via qlmanage"
         debug_operation_detail "Expected outcome" "Faster Finder preview generation, fixed icon display issues"
         debug_risk_level "LOW" "Caches are automatically rebuilt"
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         quicklook_refreshed=1
         icons_refreshed=1
     else
@@ -253,13 +253,13 @@ opt_cache_refresh() {
         local size_kb=0
         local size_rc=0
         size_kb=$(opt_existing_path_size_kb "$target_path") || size_rc=$?
-        mole_rc_signal "$size_rc" && return "$size_rc"
+        void_rc_signal "$size_rc" && return "$size_rc"
         [[ $size_rc -eq 0 ]] || size_kb=0
         removable_targets+=("$target_path")
         removable_sizes+=("$size_kb")
     done
 
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         if [[ ${#removable_targets[@]} -eq 0 ]]; then
             debug_operation_detail "Files to be removed" "none"
         else
@@ -280,7 +280,7 @@ opt_cache_refresh() {
         local remove_rc=0
         safe_remove "${removable_targets[$index]}" true \
             "${removable_sizes[$index]}" > /dev/null 2>&1 || remove_rc=$?
-        if mole_rc_timeout_or_signal "$remove_rc"; then
+        if void_rc_timeout_or_signal "$remove_rc"; then
             return "$remove_rc"
         elif [[ $remove_rc -eq 0 ]]; then
             removed_count=$((removed_count + 1))
@@ -314,9 +314,9 @@ opt_cache_refresh() {
 
 # Old saved states cleanup.
 opt_saved_state_cleanup() {
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         debug_operation_start "App Saved State Cleanup" "Remove old application saved states"
-        debug_operation_detail "Method" "Find and remove .savedState folders older than $MOLE_SAVED_STATE_AGE_DAYS days"
+        debug_operation_detail "Method" "Find and remove .savedState folders older than $VOID_SAVED_STATE_AGE_DAYS days"
         debug_operation_detail "Location" "$HOME/Library/Saved Application State"
         debug_operation_detail "Expected outcome" "Reduced disk usage, apps start with clean state"
         debug_risk_level "LOW" "Old saved states, apps will create new ones"
@@ -331,18 +331,18 @@ opt_saved_state_cleanup() {
         local scan_file=""
         if ! scan_file=$(mktemp_file "optimize-saved-states"); then
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to prepare saved state scan"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
             return 0
         fi
         local scan_rc=0
-        run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" find "$state_dir" \
+        run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" find "$state_dir" \
             -type d -name "*.savedState" \
-            -mtime "+$MOLE_SAVED_STATE_AGE_DAYS" -print0 \
+            -mtime "+$VOID_SAVED_STATE_AGE_DAYS" -print0 \
             > "$scan_file" 2> /dev/null || scan_rc=$?
         if [[ $scan_rc -ne 0 ]]; then
             : > "$scan_file" || true
             # A scan timeout fails only this task; a signal still cancels.
-            mole_rc_signal "$scan_rc" && return "$scan_rc"
+            void_rc_signal "$scan_rc" && return "$scan_rc"
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to scan old saved states"
             scan_failed=1
         fi
@@ -352,7 +352,7 @@ opt_saved_state_cleanup() {
             fi
             local remove_rc=0
             safe_remove "$state_path" true > /dev/null 2>&1 || remove_rc=$?
-            if mole_rc_timeout_or_signal "$remove_rc"; then
+            if void_rc_timeout_or_signal "$remove_rc"; then
                 return "$remove_rc"
             elif [[ $remove_rc -eq 0 ]]; then
                 removed=$((removed + 1))
@@ -380,7 +380,7 @@ opt_saved_state_cleanup() {
 # Removed: opt_local_snapshots - Deletes user Time Machine recovery points, breaks backup continuity
 
 opt_fix_broken_configs() {
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         debug_operation_start "Broken Config Repair" "Detect and reset corrupted preference files"
         debug_operation_detail "Method" "Lint third-party plists in ~/Library/Preferences via plutil and remove corrupted ones"
         debug_operation_detail "Expected outcome" "Apps reload with fresh preferences instead of failing on a corrupt plist"
@@ -389,7 +389,7 @@ opt_fix_broken_configs() {
 
     local spinner_started="false"
     if [[ -t 1 ]]; then
-        MOLE_SPINNER_PREFIX="  " start_inline_spinner "Checking preferences..."
+        VOID_SPINNER_PREFIX="  " start_inline_spinner "Checking preferences..."
         spinner_started="true"
     fi
 
@@ -402,7 +402,7 @@ opt_fix_broken_configs() {
         stop_inline_spinner
     fi
 
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         debug_operation_detail "Files repaired" "$broken_prefs"
     fi
 
@@ -423,16 +423,16 @@ opt_fix_broken_configs() {
 
 # DNS cache refresh.
 opt_network_optimization() {
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         debug_operation_start "Network Optimization" "Refresh DNS cache"
         debug_operation_detail "Method" "dscacheutil -flushcache, then SIGHUP to mDNSResponder (skipped under an active VPN)"
         debug_operation_detail "Expected outcome" "Faster DNS resolution, fixed network connectivity issues"
         debug_risk_level "LOW" "DNS cache is automatically rebuilt"
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" != "1" ]] && ! optimize_sudo_available; then
+    if [[ "${VOID_DRY_RUN:-0}" != "1" ]] && ! optimize_sudo_available; then
         opt_msg "Network cache refresh skipped (admin access required)"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
         return 0
     fi
 
@@ -441,30 +441,30 @@ opt_network_optimization() {
     case "$dns_status" in
         0)
             opt_msg "DNS cache refreshed"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
             ;;
         2)
             opt_msg "DNS cache refresh skipped, active VPN detected"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
             ;;
         3)
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect active VPN state"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
             ;;
         4)
             opt_msg "DNS cache refresh skipped, macOS does not allow signaling mDNSResponder"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
             ;;
         *)
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to refresh DNS cache"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
             ;;
     esac
 }
 
 # Quarantine database cleanup (Gatekeeper download history).
 opt_quarantine_cleanup() {
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         debug_operation_start "Quarantine Database Cleanup" "Clear Gatekeeper download tracking history"
         debug_operation_detail "Method" "DELETE + VACUUM on QuarantineEventsV2 SQLite database"
         debug_operation_detail "Safety" "Only clears download tracking metadata, does not affect file quarantine flags"
@@ -474,7 +474,7 @@ opt_quarantine_cleanup() {
 
     if ! command -v sqlite3 > /dev/null 2>&1; then
         echo -e "  ${GRAY}-${NC} Quarantine cleanup skipped, sqlite3 unavailable"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE"
         return 0
     fi
 
@@ -482,52 +482,52 @@ opt_quarantine_cleanup() {
 
     if [[ ! -f "$quarantine_db" ]]; then
         opt_msg "Quarantine database already clean"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
     if should_protect_path "$quarantine_db"; then
         opt_msg "Quarantine database already clean"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
     # Check if database has any entries worth cleaning.
     local row_count=""
     local count_status=0
-    row_count=$(run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" sqlite3 "$quarantine_db" "SELECT COUNT(*) FROM LSQuarantineEvent;" 2> /dev/null) || count_status=$?
+    row_count=$(run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" sqlite3 "$quarantine_db" "SELECT COUNT(*) FROM LSQuarantineEvent;" 2> /dev/null) || count_status=$?
 
     if [[ $count_status -ne 0 || ! "$row_count" =~ ^[0-9]+$ ]]; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect quarantine database"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         return 0
     fi
     if [[ "$row_count" -eq 0 ]]; then
         opt_msg "Quarantine database already clean"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
         local exit_code=0
-        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" sqlite3 "$quarantine_db" "DELETE FROM LSQuarantineEvent; VACUUM;" 2> /dev/null || exit_code=$?
+        run_with_timeout "$VOID_TIMEOUT_PKG_LIST_SEC" sqlite3 "$quarantine_db" "DELETE FROM LSQuarantineEvent; VACUUM;" 2> /dev/null || exit_code=$?
 
         if [[ $exit_code -eq 0 ]]; then
             opt_msg "Quarantine history cleared ($row_count entries)"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
         else
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to clean quarantine database"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         fi
     else
         opt_msg "Quarantine history cleared ($row_count entries)"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
     fi
 }
 
 # SQLite vacuum for Mail/Messages/Safari (safety checks applied).
 opt_sqlite_vacuum() {
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         debug_operation_start "Database Optimization" "Vacuum SQLite databases for Mail, Safari, and Messages"
         debug_operation_detail "Method" "Run VACUUM command on databases after integrity check"
         debug_operation_detail "Safety checks" "Skip if apps are running, verify integrity first, 20s timeout"
@@ -537,7 +537,7 @@ opt_sqlite_vacuum() {
 
     if ! command -v pgrep > /dev/null 2>&1; then
         echo -e "  ${GRAY}-${NC} Database optimization unavailable, process probe unavailable"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE"
         return 0
     fi
 
@@ -551,7 +551,7 @@ opt_sqlite_vacuum() {
             probe_status=$?
             if [[ $probe_status -ne 1 ]]; then
                 echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect active apps before database optimization"
-                optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+                optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
                 return 0
             fi
         fi
@@ -559,19 +559,19 @@ opt_sqlite_vacuum() {
 
     if [[ ${#busy_apps[@]} -gt 0 ]]; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Close these apps before database optimization: ${busy_apps[*]}"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
         return 0
     fi
 
     if ! command -v sqlite3 > /dev/null 2>&1; then
         echo -e "  ${GRAY}-${NC} Database optimization already optimal, sqlite3 unavailable"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE"
         return 0
     fi
 
     local spinner_started="false"
-    if [[ "${MOLE_DRY_RUN:-0}" != "1" && -t 1 ]]; then
-        MOLE_SPINNER_PREFIX="  " start_inline_spinner "Optimizing databases..."
+    if [[ "${VOID_DRY_RUN:-0}" != "1" && -t 1 ]]; then
+        VOID_SPINNER_PREFIX="  " start_inline_spinner "Optimizing databases..."
         spinner_started="true"
     fi
 
@@ -606,7 +606,7 @@ opt_sqlite_vacuum() {
             # Skip large DBs (>100MB).
             local file_size
             file_size=$(get_file_size "$db_file")
-            if [[ "$file_size" -gt "$MOLE_SQLITE_MAX_SIZE" ]]; then
+            if [[ "$file_size" -gt "$VOID_SQLITE_MAX_SIZE" ]]; then
                 policy_skipped=$((policy_skipped + 1))
                 policy_skipped_paths+=("$db_file")
                 continue
@@ -615,7 +615,7 @@ opt_sqlite_vacuum() {
             # Skip if freelist is tiny (already compact).
             local page_info=""
             local page_status=0
-            page_info=$(run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" sqlite3 "$db_file" "PRAGMA page_count; PRAGMA freelist_count;" 2> /dev/null) || page_status=$?
+            page_info=$(run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" sqlite3 "$db_file" "PRAGMA page_count; PRAGMA freelist_count;" 2> /dev/null) || page_status=$?
             if [[ $page_status -ne 0 ]]; then
                 failed=$((failed + 1))
                 continue
@@ -635,10 +635,10 @@ opt_sqlite_vacuum() {
             fi
 
             # Verify integrity before VACUUM.
-            if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+            if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
                 local integrity_check=""
                 local integrity_status=0
-                integrity_check=$(run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" sqlite3 "$db_file" "PRAGMA integrity_check;" 2> /dev/null) || integrity_status=$?
+                integrity_check=$(run_with_timeout "$VOID_TIMEOUT_PKG_LIST_SEC" sqlite3 "$db_file" "PRAGMA integrity_check;" 2> /dev/null) || integrity_status=$?
 
                 if [[ $integrity_status -ne 0 || "$integrity_check" != "ok" ]]; then
                     failed=$((failed + 1))
@@ -647,12 +647,12 @@ opt_sqlite_vacuum() {
             fi
 
             local exit_code=0
-            if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
-                run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" sqlite3 "$db_file" "VACUUM;" 2> /dev/null || exit_code=$?
+            if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
+                run_with_timeout "$VOID_TIMEOUT_PKG_CLEANUP_SEC" sqlite3 "$db_file" "VACUUM;" 2> /dev/null || exit_code=$?
 
                 if [[ $exit_code -eq 0 ]]; then
                     vacuumed=$((vacuumed + 1))
-                elif mole_rc_timeout "$exit_code"; then
+                elif void_rc_timeout "$exit_code"; then
                     timed_out=$((timed_out + 1))
                 else
                     failed=$((failed + 1))
@@ -697,7 +697,7 @@ opt_sqlite_vacuum() {
             else
                 skipped_display="unknown size"
             fi
-            echo -e "  ${GRAY}${ICON_SUBLIST}${NC} $(mole_tilde_path "$skipped_path") · ${skipped_display}"
+            echo -e "  ${GRAY}${ICON_SUBLIST}${NC} $(void_tilde_path "$skipped_path") · ${skipped_display}"
         done
     fi
 
@@ -731,13 +731,13 @@ opt_network_stack_optimize() {
     case "$vpn_status" in
         0)
             opt_msg "Network stack refresh skipped, active VPN detected"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
             return 0
             ;;
         1) ;;
         *)
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect active VPN state"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
             return 0
             ;;
     esac
@@ -747,25 +747,25 @@ opt_network_stack_optimize() {
     local route_status=0
     local dns_status=0
 
-    if run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" route -n get default > /dev/null 2>&1; then
+    if run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" route -n get default > /dev/null 2>&1; then
         route_status=0
     else
         route_status=$?
     fi
-    if run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" dscacheutil -q host -a name "example.com" > /dev/null 2>&1; then
+    if run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" dscacheutil -q host -a name "example.com" > /dev/null 2>&1; then
         dns_status=0
     else
         dns_status=$?
     fi
 
-    if mole_rc_timeout "$route_status" || mole_rc_timeout "$dns_status"; then
+    if void_rc_timeout "$route_status" || void_rc_timeout "$dns_status"; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Network health check timed out"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         return 0
     fi
     if [[ $route_status -gt 1 || $dns_status -gt 1 ]]; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect network health"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         return 0
     fi
 
@@ -778,14 +778,14 @@ opt_network_stack_optimize() {
 
     if [[ "$route_ok" == "true" && "$dns_ok" == "true" ]]; then
         opt_msg "Network stack already optimal"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
         if ! optimize_sudo_available; then
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Network stack refresh · skipped (admin access required)"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
             return 0
         fi
 
@@ -824,7 +824,7 @@ opt_network_stack_optimize() {
 
 # User directory permissions repair.
 opt_disk_permissions_repair() {
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         debug_operation_start "Disk Permissions Repair" "Reset user directory permissions"
         debug_operation_detail "Method" "Run diskutil resetUserPermissions on user home directory"
         debug_operation_detail "Condition" "Only runs if permissions issues are detected"
@@ -837,14 +837,14 @@ opt_disk_permissions_repair() {
 
     if ! needs_permissions_repair; then
         opt_msg "User directory permissions already optimal"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
         if ! optimize_sudo_available; then
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Disk permissions repair · skipped (admin access required)"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
             return 0
         fi
 
@@ -864,15 +864,15 @@ opt_disk_permissions_repair() {
         if [[ "$success" == "true" ]]; then
             opt_msg "User directory permissions repaired"
             opt_msg "File access issues resolved"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
         else
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to repair permissions, may not be needed"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         fi
     else
         opt_msg "User directory permissions repaired"
         opt_msg "File access issues resolved"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
     fi
 }
 
@@ -880,17 +880,17 @@ opt_disk_permissions_repair() {
 opt_spotlight_index_optimize() {
     local spotlight_status=""
     local spotlight_status_code=0
-    spotlight_status=$(run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" mdutil -s / 2> /dev/null) || spotlight_status_code=$?
+    spotlight_status=$(run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" mdutil -s / 2> /dev/null) || spotlight_status_code=$?
 
     if [[ $spotlight_status_code -ne 0 ]]; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect Spotlight index (exit=$spotlight_status_code)"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         return 0
     fi
 
     if grep -qi "Indexing disabled" <<< "$spotlight_status"; then
         echo -e "  ${GRAY}${ICON_EMPTY}${NC} Spotlight indexing is disabled"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
         return 0
     fi
 
@@ -899,18 +899,18 @@ opt_spotlight_index_optimize() {
         # battery instead of measuring a result that would be discarded.
         if ! is_ac_power; then
             opt_msg "Spotlight index already optimal"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
             return 0
         fi
 
-        local slow_threshold="${MOLE_OPTIMIZE_SPOTLIGHT_SLOW_SEC:-3}"
+        local slow_threshold="${VOID_OPTIMIZE_SPOTLIGHT_SLOW_SEC:-3}"
         if [[ ! "$slow_threshold" =~ ^-?[0-9]+$ ]]; then
             slow_threshold=3
         fi
 
         local spinner_started="false"
         if [[ -t 1 ]]; then
-            MOLE_SPINNER_PREFIX="  " start_inline_spinner "Checking Spotlight speed..."
+            VOID_SPINNER_PREFIX="  " start_inline_spinner "Checking Spotlight speed..."
             spinner_started="true"
         fi
 
@@ -922,10 +922,10 @@ opt_spotlight_index_optimize() {
             # A timeout counts as slow: an mdfind that cannot answer within
             # the probe ceiling is exactly the sluggishness being measured.
             probe_status=0
-            run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" mdfind "kMDItemFSName == 'Applications'" > /dev/null 2>&1 || probe_status=$?
+            run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" mdfind "kMDItemFSName == 'Applications'" > /dev/null 2>&1 || probe_status=$?
             test_end=$(get_epoch_seconds)
             test_duration=$((test_end - test_start))
-            if mole_rc_timeout "$probe_status"; then
+            if void_rc_timeout "$probe_status"; then
                 slow_count=$((slow_count + 1))
             elif [[ $probe_status -ne 0 ]]; then
                 probe_failed=$((probe_failed + 1))
@@ -943,37 +943,37 @@ opt_spotlight_index_optimize() {
 
         if [[ $probe_failed -gt 0 ]]; then
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Spotlight speed check failed ($probe_failed probe(s))"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
             return 0
         fi
 
         if [[ $slow_count -ge 2 ]]; then
-            if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+            if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
                 if ! optimize_sudo_available; then
                     echo -e "  ${YELLOW}${ICON_WARNING}${NC} Spotlight index rebuild · skipped (admin access required)"
-                    optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+                    optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
                     return 0
                 fi
                 echo -e "  ${BLUE}${ICON_ADMIN}${NC} Spotlight search is slow, rebuilding index, may take 1-2 hours"
                 if sudo mdutil -E / > /dev/null 2>&1; then
                     opt_msg "Spotlight index rebuild started"
                     echo -e "  ${GRAY}Indexing will continue in background${NC}"
-                    optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+                    optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
                 else
                     echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to rebuild Spotlight index"
-                    optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+                    optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
                 fi
             else
                 opt_msg "Spotlight index rebuild started"
-                optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+                optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
             fi
         else
             opt_msg "Spotlight index already optimal"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         fi
     else
         opt_msg "Spotlight index verified"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
     fi
 }
 
@@ -991,7 +991,7 @@ opt_prune_spotlight_orphan_rules() {
 
     if ! defaults read "$domain" EnabledPreferenceRules &> /dev/null; then
         opt_msg "Spotlight search rules already clean"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
@@ -1003,7 +1003,7 @@ opt_prune_spotlight_orphan_rules() {
         ! count=$(printf '%s' "$snapshot" | /usr/bin/plutil -extract EnabledPreferenceRules raw -expect array -o - - 2> /dev/null) ||
         [[ ! "$count" =~ ^[0-9]+$ ]]; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect Spotlight search rules"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         return 0
     fi
     # Stream root EnabledPreferenceRules string items via NUL-delimited process
@@ -1056,7 +1056,7 @@ opt_prune_spotlight_orphan_rules() {
                 printf '\001'
             ); then
                 echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect Spotlight search rules"
-                optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+                optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
                 return 0
             fi
             entry="${entry%$'\001'}"
@@ -1079,14 +1079,14 @@ opt_prune_spotlight_orphan_rules() {
                 # Custom.relatedContents (Show Related Content), which pass the
                 # reverse-DNS shape but name no app; removing one flips the
                 # switch back on (#1878). Only a lowercase first label, the
-                # shape Mole Mac's spotlightRuleNamesAnApp accepts, can be an app.
-                if ! mole_is_reverse_dns_bundle_id "$entry" ||
+                # shape Void Mac's spotlightRuleNamesAnApp accepts, can be an app.
+                if ! void_is_reverse_dns_bundle_id "$entry" ||
                     [[ ! "${entry%%.*}" =~ ^[a-z0-9]+$ ]]; then
                     keep+=("$entry")
                 else
                     local resolver_rc=0
                     bundle_has_installed_app "$entry" \
-                        "$((SECONDS + MOLE_TIMEOUT_MEDIUM_PROBE_SEC))" || resolver_rc=$?
+                        "$((SECONDS + VOID_TIMEOUT_MEDIUM_PROBE_SEC))" || resolver_rc=$?
                     if [[ $resolver_rc -eq 1 ]]; then
                         removed+=("$entry")
                     elif [[ $resolver_rc -ge 128 ]]; then
@@ -1101,13 +1101,13 @@ opt_prune_spotlight_orphan_rules() {
 
     if [[ ${#removed[@]} -eq 0 ]]; then
         opt_msg "Spotlight search rules already clean"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         opt_msg "Would remove ${#removed[@]} orphan Spotlight rule(s)"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
         return 0
     fi
 
@@ -1118,7 +1118,7 @@ opt_prune_spotlight_orphan_rules() {
     if ! current_snapshot=$(/usr/bin/plutil -convert xml1 -o - "$plist" 2> /dev/null) ||
         [[ "$current_snapshot" != "$snapshot" ]]; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Spotlight search rules changed or could not be read; kept"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         return 0
     fi
     local write_status=0
@@ -1130,10 +1130,10 @@ opt_prune_spotlight_orphan_rules() {
 
     if [[ $write_status -eq 0 ]]; then
         opt_msg "Removed ${#removed[@]} orphan Spotlight rule(s)"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
     else
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to remove orphan Spotlight rules"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
     fi
 }
 
@@ -1156,7 +1156,7 @@ opt_prevent_network_dsstore() {
             continue
         fi
 
-        if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+        if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
             changed=$((changed + 1))
             continue
         fi
@@ -1191,7 +1191,7 @@ opt_prevent_network_dsstore() {
 # override key, restoring automatic macOS behavior; it never writes a
 # replacement preference and never touches the plist file itself.
 opt_legacy_overrides_audit() {
-    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+    if [[ "${VO_DEBUG:-}" == "1" ]]; then
         debug_operation_start "Legacy Overrides" "Detect App Nap and disk-image verification overrides"
         debug_operation_detail "Method" "defaults read -g NSAppSleepDisabled; defaults read com.apple.frameworks.diskimages skip-verify*"
         debug_operation_detail "Expected outcome" "Overrides removed so macOS defaults apply again"
@@ -1229,7 +1229,7 @@ opt_legacy_overrides_audit() {
 
     if [[ ${#found_keys[@]} -eq 0 ]]; then
         opt_msg "No legacy App Nap or disk-image overrides found"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
@@ -1240,7 +1240,7 @@ opt_legacy_overrides_audit() {
             skipped=$((skipped + 1))
             continue
         fi
-        if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+        if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
             echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Would remove override: ${found_labels[$idx]}"
             changed=$((changed + 1))
             continue
@@ -1282,7 +1282,7 @@ opt_launch_agents_cleanup() {
 
     if [[ ! -d "$agents_dir" ]]; then
         opt_msg "Launch Agents all healthy"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
@@ -1294,21 +1294,21 @@ opt_launch_agents_cleanup() {
 
         local binary=""
         local plist_rc=0
-        binary=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        binary=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
             /usr/libexec/PlistBuddy -c "Print :Program" \
             "$plist" 2> /dev/null) || plist_rc=$?
-        mole_rc_signal "$plist_rc" && return "$plist_rc"
-        if mole_rc_timeout "$plist_rc"; then
+        void_rc_signal "$plist_rc" && return "$plist_rc"
+        if void_rc_timeout "$plist_rc"; then
             timed_out_count=$((timed_out_count + 1))
             continue
         fi
         if [[ -z "$binary" ]]; then
             plist_rc=0
-            binary=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+            binary=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
                 /usr/libexec/PlistBuddy -c "Print :ProgramArguments:0" \
                 "$plist" 2> /dev/null) || plist_rc=$?
-            mole_rc_signal "$plist_rc" && return "$plist_rc"
-            if mole_rc_timeout "$plist_rc"; then
+            void_rc_signal "$plist_rc" && return "$plist_rc"
+            if void_rc_timeout "$plist_rc"; then
                 timed_out_count=$((timed_out_count + 1))
                 continue
             fi
@@ -1322,15 +1322,15 @@ opt_launch_agents_cleanup() {
             launch_agent_volume_mounted "$binary"; then
             local label=""
             plist_rc=0
-            label=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+            label=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
                 /usr/libexec/PlistBuddy -c "Print :Label" \
                 "$plist" 2> /dev/null) || plist_rc=$?
-            mole_rc_signal "$plist_rc" && return "$plist_rc"
+            void_rc_signal "$plist_rc" && return "$plist_rc"
             [[ -n "$label" ]] || label="$(basename "$plist" .plist)"
             # Label and Program come from a third-party plist, so escape
             # sequences in them must not reach the terminal.
             printf '  %b %s\n' "${YELLOW}${ICON_WARNING}${NC}" \
-                "Launch Agent $(mole_terminal_safe_text "$label"): program missing at $(mole_terminal_safe_text "$(mole_tilde_path "$binary")")"
+                "Launch Agent $(void_terminal_safe_text "$label"): program missing at $(void_terminal_safe_text "$(void_tilde_path "$binary")")"
             broken_count=$((broken_count + 1))
         fi
     done
@@ -1339,7 +1339,7 @@ opt_launch_agents_cleanup() {
     # healthy, and the task counts as failed in the summary line.
     if [[ $broken_count -eq 0 && $timed_out_count -eq 0 ]]; then
         opt_msg "Launch Agents all healthy"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
@@ -1347,24 +1347,24 @@ opt_launch_agents_cleanup() {
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} $broken_count Launch Agent(s) point at a missing program · left in ~/Library/LaunchAgents"
     fi
     if [[ $timed_out_count -gt 0 ]]; then
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         return 0
     fi
-    optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_ATTENTION"
+    optimize_task_result "$VOID_OPTIMIZE_OUTCOME_ATTENTION"
 }
 
 # macOS periodic maintenance scripts (daily/weekly/monthly).
-# Log path is configurable via MOLE_PERIODIC_LOG for testing; defaults to /var/log/daily.out.
+# Log path is configurable via VOID_PERIODIC_LOG for testing; defaults to /var/log/daily.out.
 # A missing log file is treated as stale and triggers maintenance.
 opt_periodic_maintenance() {
     # Check if periodic command exists (removed in macOS 26+)
     if ! command -v periodic > /dev/null 2>&1; then
         opt_msg "Periodic maintenance skipped (not available on this macOS version)"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE"
         return 0
     fi
 
-    local daily_log="${MOLE_PERIODIC_LOG:-/var/log/daily.out}"
+    local daily_log="${VOID_PERIODIC_LOG:-/var/log/daily.out}"
     local stale_days=7
 
     if [[ -f "$daily_log" ]]; then
@@ -1375,15 +1375,15 @@ opt_periodic_maintenance() {
 
         if [[ $age_days -lt $stale_days ]]; then
             opt_msg "Periodic maintenance already current (${age_days}d ago)"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
             return 0
         fi
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
-        if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]] || ! optimize_sudo_available; then
+    if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
+        if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]] || ! optimize_sudo_available; then
             opt_msg "Periodic maintenance skipped (requires sudo)"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
             return 0
         fi
         # Capture stderr so --debug can surface the real failure reason
@@ -1391,18 +1391,18 @@ opt_periodic_maintenance() {
         local periodic_output rc
         if periodic_output=$(sudo periodic daily weekly monthly 2>&1); then
             opt_msg "Periodic maintenance triggered"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
         else
             rc=$?
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to run periodic maintenance (exit=$rc)"
             if [[ -n "$periodic_output" ]]; then
                 debug_log "periodic stderr: $periodic_output"
             fi
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         fi
     else
         opt_msg "Periodic maintenance triggered"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
     fi
 }
 
@@ -1411,7 +1411,7 @@ opt_shared_file_list_repair() {
     local sfl_dir="$HOME/Library/Application Support/com.apple.sharedfilelist"
     if [[ ! -d "$sfl_dir" ]]; then
         opt_msg "Shared file lists directory not found"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
@@ -1421,21 +1421,21 @@ opt_shared_file_list_repair() {
     local scan_file=""
     if ! scan_file=$(mktemp_file "optimize-shared-file-lists"); then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to prepare shared file list scan"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         return 0
     fi
     local scan_rc=0
     local scan_err_file=""
     scan_err_file=$(mktemp_file "optimize-shared-file-lists-errors" 2> /dev/null) || scan_err_file=""
-    run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" find "$sfl_dir" \
+    run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" find "$sfl_dir" \
         \( -name "*.sfl2" -o -name "*.sfl3" -o -name "*.sfl4" \) -type f \
         ! -path "*ApplicationRecentDocuments*" -print0 \
         > "$scan_file" 2> "${scan_err_file:-/dev/null}" || scan_rc=$?
     if [[ $scan_rc -ne 0 ]]; then
         : > "$scan_file" || true
         # A scan timeout fails only this task; a signal still cancels.
-        mole_rc_signal "$scan_rc" && return "$scan_rc"
-        if mole_rc_timeout "$scan_rc"; then
+        void_rc_signal "$scan_rc" && return "$scan_rc"
+        if void_rc_timeout "$scan_rc"; then
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to scan shared file lists"
             scan_failed=1
         else
@@ -1454,7 +1454,7 @@ opt_shared_file_list_repair() {
             fi
             if [[ "$permission_only" == "true" ]]; then
                 echo -e "  ${GRAY}-${NC} Shared file lists not readable (check directory permissions and Full Disk Access)"
-                optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+                optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE"
                 return 0
             fi
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to scan shared file lists"
@@ -1480,17 +1480,17 @@ opt_shared_file_list_repair() {
             continue
         fi
         local lint_rc=0
-        if declare -f _mole_plutil_lint > /dev/null 2>&1; then
-            _mole_plutil_lint "$sfl_file" > /dev/null 2>&1 || lint_rc=$?
+        if declare -f _void_plutil_lint > /dev/null 2>&1; then
+            _void_plutil_lint "$sfl_file" > /dev/null 2>&1 || lint_rc=$?
         else
             /usr/bin/plutil -lint "$sfl_file" > /dev/null 2>&1 || lint_rc=$?
         fi
         if [[ $lint_rc -ne 0 ]]; then
             local remove_rc=0
-            if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+            if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
                 safe_remove "$sfl_file" true > /dev/null 2>&1 || remove_rc=$?
             fi
-            if mole_rc_timeout_or_signal "$remove_rc"; then
+            if void_rc_timeout_or_signal "$remove_rc"; then
                 return "$remove_rc"
             elif [[ $remove_rc -eq 0 ]]; then
                 repaired=$((repaired + 1))
@@ -1541,7 +1541,7 @@ opt_notification_cleanup() {
         # Unavailable, not a healthy empty state: the success "not found" line
         # made a missed Sequoia path look like a no-op (issue #1368).
         echo -e "  ${GRAY}-${NC} Notification Center database unavailable (no supported path)"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE"
         return 0
     fi
     debug_log "Notification Center database: $nc_db"
@@ -1549,18 +1549,18 @@ opt_notification_cleanup() {
     local db_size=""
     if ! db_size=$(opt_existing_file_size_kb_strict "$nc_db"); then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect Notification Center database size"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         return 0
     fi
 
     # Only clean if database exceeds 50MB (51200 KB)
     if [[ $db_size -lt 51200 ]]; then
         opt_msg "Notification Center database is healthy ($(bytes_to_human $((db_size * 1024))))"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
         if command -v sqlite3 > /dev/null 2>&1; then
             local sql_ok=0
             # delivered_date is a Cocoa timestamp (seconds since 2001-01-01),
@@ -1570,66 +1570,66 @@ opt_notification_cleanup() {
                 2> /dev/null || sql_ok=$?
             if [[ $sql_ok -eq 0 ]]; then
                 # Let launchd signal its own service instance, never every process with this name.
-                run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" /bin/launchctl kill SIGTERM \
+                run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" /bin/launchctl kill SIGTERM \
                     "gui/$UID/com.apple.notificationcenterui.agent" > /dev/null 2>&1 || true
                 opt_msg "Notification Center database cleaned (was $(bytes_to_human $((db_size * 1024))))"
-                optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+                optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
             else
                 echo -e "  ${YELLOW}${ICON_WARNING}${NC} Notification Center cleanup skipped (database busy or locked)"
-                optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+                optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
             fi
         else
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} sqlite3 not available"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE"
         fi
     else
         opt_msg "Notification Center database cleaned (was $(bytes_to_human $((db_size * 1024))))"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
     fi
 }
 
 # Verify filesystem integrity via diskutil.
 # Disabled by default: diskutil verifyVolume triggers kernel-level I/O that
 # cannot be interrupted by SIGKILL when the volume has APFS inconsistencies,
-# causing the system to freeze. Set MOLE_ENABLE_DISK_VERIFY=1 to opt in.
+# causing the system to freeze. Set VOID_ENABLE_DISK_VERIFY=1 to opt in.
 opt_disk_verify() {
-    if [[ "${MOLE_ENABLE_DISK_VERIFY:-0}" != "1" ]]; then
+    if [[ "${VOID_ENABLE_DISK_VERIFY:-0}" != "1" ]]; then
         opt_msg "Disk verify skipped"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
         return 0
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         opt_msg "Disk verify · skipped in dry-run"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
         return 0
     fi
 
     if [[ -t 1 ]]; then
-        MOLE_SPINNER_PREFIX="  " start_inline_spinner "Verifying disk filesystem..."
+        VOID_SPINNER_PREFIX="  " start_inline_spinner "Verifying disk filesystem..."
     fi
     local output=""
     local verify_status=0
-    output=$(run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" diskutil verifyVolume / 2>&1) || verify_status=$?
+    output=$(run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" diskutil verifyVolume / 2>&1) || verify_status=$?
     if [[ -t 1 ]]; then
         stop_inline_spinner
     fi
 
-    if mole_rc_timeout "$verify_status"; then
+    if void_rc_timeout "$verify_status"; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Disk verification timed out"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
     elif [[ $verify_status -ne 0 ]]; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Disk verification failed (exit=$verify_status)"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
     elif grep -qi "appears to be OK\|volume appears to be ok" <<< "$output"; then
         opt_msg "Disk filesystem verified OK"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
     elif grep -qi "error\|corrupt\|invalid" <<< "$output"; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Disk issues detected · run: sudo diskutil repairVolume /"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_ATTENTION"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_ATTENTION"
     else
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Disk verification result was not recognized"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
     fi
 }
 
@@ -1640,7 +1640,7 @@ opt_coreduet_cleanup() {
 
     if [[ ! -f "$knowledge_db" ]]; then
         opt_msg "Knowledge database not found"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
@@ -1656,10 +1656,10 @@ opt_coreduet_cleanup() {
 
     if [[ ${#knowledge_files[@]} -gt 0 ]]; then
         local size_status=0
-        total_size=$(run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" du -skcP "${knowledge_files[@]}" 2> /dev/null | awk 'END {print $1 + 0}') || size_status=$?
+        total_size=$(run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" du -skcP "${knowledge_files[@]}" 2> /dev/null | awk 'END {print $1 + 0}') || size_status=$?
         if [[ $size_status -ne 0 || ! "$total_size" =~ ^[0-9]+$ ]]; then
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect Knowledge database size"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
             return 0
         fi
     fi
@@ -1667,14 +1667,14 @@ opt_coreduet_cleanup() {
     # Skip if combined size < 100MB (102400 KB)
     if [[ $total_size -lt 102400 ]]; then
         opt_msg "Knowledge database is healthy ($(bytes_to_human $((total_size * 1024))))"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
-    if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
         if ! command -v sqlite3 > /dev/null 2>&1; then
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} sqlite3 not available"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE"
             return 0
         fi
 
@@ -1700,7 +1700,7 @@ opt_coreduet_cleanup() {
         optimize_task_result_from_counts "$sql_applied" "$sql_failed"
     else
         opt_msg "Knowledge database cleaned (was $(bytes_to_human $((total_size * 1024))))"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"
     fi
 }
 
@@ -1709,7 +1709,7 @@ opt_coreduet_cleanup() {
 # POSIX path. Display names can differ from the on-disk bundle name, so the
 # audit needs both pieces before deciding an item is broken.
 _login_items_snapshot() {
-    local timeout_seconds="${1:-$MOLE_TIMEOUT_MEDIUM_PROBE_SEC}"
+    local timeout_seconds="${1:-$VOID_TIMEOUT_MEDIUM_PROBE_SEC}"
     run_with_timeout "$timeout_seconds" osascript << 'APPLESCRIPT'
 set oldDelimiters to AppleScript's text item delimiters
 set tabChar to ASCII character 9
@@ -1745,7 +1745,7 @@ APPLESCRIPT
 }
 
 _login_item_debug() {
-    if [[ "${MO_DEBUG:-}" == "1" ]] && declare -f debug_log > /dev/null 2>&1; then
+    if [[ "${VO_DEBUG:-}" == "1" ]] && declare -f debug_log > /dev/null 2>&1; then
         debug_log "Login item audit: $*"
     fi
 }
@@ -1776,8 +1776,8 @@ _login_item_build_metadata_inventory() {
     local metadata_file="$2"
     local deadline_seconds="$3"
     local probe_timeout=""
-    probe_timeout=$(_mole_timeout_with_deadline \
-        "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline_seconds") || return $?
+    probe_timeout=$(_void_timeout_with_deadline \
+        "$VOID_TIMEOUT_HINT_SCAN_SEC" "$deadline_seconds") || return $?
 
     : > "$metadata_file" || return 2
     local metadata_rc=0
@@ -1934,9 +1934,9 @@ _login_item_build_app_inventory() {
 
     : > "$inventory_file" || return 2
     local -a inventory_roots=("$HOME/Applications" "/Applications")
-    if declare -p _MOLE_BUNDLE_RESOLVER_APP_ROOTS > /dev/null 2>&1; then
+    if declare -p _VOID_BUNDLE_RESOLVER_APP_ROOTS > /dev/null 2>&1; then
         local configured_root already_listed
-        for configured_root in "${_MOLE_BUNDLE_RESOLVER_APP_ROOTS[@]}"; do
+        for configured_root in "${_VOID_BUNDLE_RESOLVER_APP_ROOTS[@]}"; do
             already_listed=false
             local listed_root
             for listed_root in "${inventory_roots[@]}"; do
@@ -1970,14 +1970,14 @@ _login_item_build_app_inventory() {
         [[ "$covered_by_parent" == "true" ]] && continue
         scanned_roots+=("$roots")
         : > "$app_scan_file" || return 2
-        probe_timeout=$(_mole_timeout_with_deadline \
-            "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return $?
+        probe_timeout=$(_void_timeout_with_deadline \
+            "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return $?
         probe_rc=0
         run_with_timeout "$probe_timeout" find "$roots" -maxdepth 6 \
             -type d -iname "*.app" -print0 > "$app_scan_file" 2> /dev/null || probe_rc=$?
         if [[ $probe_rc -ne 0 ]]; then
             : > "$inventory_file" || true
-            if mole_rc_timeout_or_signal "$probe_rc"; then
+            if void_rc_timeout_or_signal "$probe_rc"; then
                 return "$probe_rc"
             fi
             return 2
@@ -1989,7 +1989,7 @@ _login_item_build_app_inventory() {
             "$deadline_seconds" || metadata_rc=$?
         if [[ $metadata_rc -ne 0 ]]; then
             : > "$inventory_file" || true
-            if mole_rc_timeout_or_signal "$metadata_rc"; then
+            if void_rc_timeout_or_signal "$metadata_rc"; then
                 return "$metadata_rc"
             fi
             return 2
@@ -2008,7 +2008,7 @@ _login_item_build_app_inventory() {
 _login_item_app_exists() {
     local name="$1"
     local item_path="${2:-}"
-    local deadline_seconds="${3:-$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))}"
+    local deadline_seconds="${3:-$((SECONDS + VOID_TIMEOUT_HINT_SCAN_SEC))}"
     local app_inventory_file="${4:-}"
 
     if [[ -n "$item_path" ]]; then
@@ -2035,13 +2035,13 @@ _login_item_app_exists() {
     local lookup_name spotlight_output probe_timeout probe_rc
     for lookup_name in "${lookup_names[@]}"; do
         [[ "$lookup_name" != *"'"* ]] || continue
-        probe_timeout=$(_mole_timeout_with_deadline \
-            "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return $?
+        probe_timeout=$(_void_timeout_with_deadline \
+            "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return $?
         spotlight_output=""
         probe_rc=0
         spotlight_output=$(run_with_timeout "$probe_timeout" \
             mdfind "kMDItemFSName == '${lookup_name}.app'" 2> /dev/null) || probe_rc=$?
-        if mole_rc_timeout_or_signal "$probe_rc"; then
+        if void_rc_timeout_or_signal "$probe_rc"; then
             return "$probe_rc"
         elif [[ $probe_rc -ne 0 ]]; then
             probe_uncertain=true
@@ -2109,31 +2109,31 @@ _login_item_app_exists() {
     #    make changes" admin-password dialog, so without an active sudo
     #    session this fallback is skipped rather than prompting.
     local btm_path=""
-    if [[ "${MOLE_TEST_MODE:-0}" != "1" && "${MOLE_TEST_NO_AUTH:-0}" != "1" ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" != "1" && "${VOID_TEST_NO_AUTH:-0}" != "1" ]]; then
         local sudo_ready_rc=0
-        probe_timeout=$(_mole_timeout_with_deadline \
-            "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || return $?
+        probe_timeout=$(_void_timeout_with_deadline \
+            "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || return $?
         run_with_timeout "$probe_timeout" sudo -n true 2> /dev/null || sudo_ready_rc=$?
-        if mole_rc_timeout_or_signal "$sudo_ready_rc"; then
+        if void_rc_timeout_or_signal "$sudo_ready_rc"; then
             return "$sudo_ready_rc"
         elif [[ $sudo_ready_rc -eq 0 ]]; then
             local btm_output=""
-            if [[ "${_MOLE_LOGIN_ITEM_BTM_READY:-0}" == "1" ]]; then
-                probe_rc="${_MOLE_LOGIN_ITEM_BTM_RC:-0}"
-                btm_output="${_MOLE_LOGIN_ITEM_BTM_OUT:-}"
+            if [[ "${_VOID_LOGIN_ITEM_BTM_READY:-0}" == "1" ]]; then
+                probe_rc="${_VOID_LOGIN_ITEM_BTM_RC:-0}"
+                btm_output="${_VOID_LOGIN_ITEM_BTM_OUT:-}"
             else
-                probe_timeout=$(_mole_timeout_with_deadline \
-                    "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return $?
+                probe_timeout=$(_void_timeout_with_deadline \
+                    "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return $?
                 probe_rc=0
                 btm_output=$(run_with_timeout "$probe_timeout" \
                     sudo -n sfltool dumpbtm 2> /dev/null) || probe_rc=$?
-                if ! mole_rc_timeout_or_signal "$probe_rc"; then
-                    _MOLE_LOGIN_ITEM_BTM_READY=1
-                    _MOLE_LOGIN_ITEM_BTM_RC="$probe_rc"
-                    _MOLE_LOGIN_ITEM_BTM_OUT="$btm_output"
+                if ! void_rc_timeout_or_signal "$probe_rc"; then
+                    _VOID_LOGIN_ITEM_BTM_READY=1
+                    _VOID_LOGIN_ITEM_BTM_RC="$probe_rc"
+                    _VOID_LOGIN_ITEM_BTM_OUT="$btm_output"
                 fi
             fi
-            if mole_rc_timeout_or_signal "$probe_rc"; then
+            if void_rc_timeout_or_signal "$probe_rc"; then
                 return "$probe_rc"
             elif [[ $probe_rc -ne 0 ]]; then
                 probe_uncertain=true
@@ -2163,33 +2163,33 @@ _login_item_app_exists() {
 }
 
 opt_login_items_audit() {
-    if [[ "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+    if [[ "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
         opt_msg "Login items audit · skipped in test mode"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
         return 0
     fi
 
-    local audit_deadline=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))
+    local audit_deadline=$((SECONDS + VOID_TIMEOUT_HINT_SCAN_SEC))
     local snapshot_timeout=""
     local snapshot_status=0
-    snapshot_timeout=$(_mole_timeout_with_deadline \
-        "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$audit_deadline") || snapshot_status=$?
+    snapshot_timeout=$(_void_timeout_with_deadline \
+        "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" "$audit_deadline") || snapshot_status=$?
     local items_output=""
     if [[ $snapshot_status -eq 0 ]]; then
         items_output=$(_login_items_snapshot "$snapshot_timeout" 2> /dev/null) || snapshot_status=$?
     fi
 
     if [[ $snapshot_status -ne 0 ]]; then
-        if mole_rc_timeout "$snapshot_status"; then
+        if void_rc_timeout "$snapshot_status"; then
             echo -e "  ${GRAY}-${NC} Login items unavailable (snapshot timed out)"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE"
             return 0
         elif [[ $snapshot_status -ge 128 ]]; then
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect login items (snapshot interrupted)"
         else
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect login items"
         fi
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         if [[ $snapshot_status -ge 128 ]]; then
             return "$snapshot_status"
         fi
@@ -2198,7 +2198,7 @@ opt_login_items_audit() {
 
     if [[ -z "$items_output" ]]; then
         opt_msg "No login items found"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
         return 0
     fi
 
@@ -2224,23 +2224,23 @@ opt_login_items_audit() {
     if [[ "$inventory_needed" == "true" ]]; then
         if ! app_inventory_file=$(mktemp_file "optimize-login-item-inventory"); then
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Login items audit incomplete (could not prepare app inventory; no conclusions published)"
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
             return 0
         fi
         local inventory_status=0
         _login_item_build_app_inventory \
             "$app_inventory_file" "$audit_deadline" || inventory_status=$?
         if [[ $inventory_status -ne 0 ]]; then
-            if mole_rc_timeout "$inventory_status"; then
+            if void_rc_timeout "$inventory_status"; then
                 echo -e "  ${YELLOW}${ICON_WARNING}${NC} Login items audit incomplete (app inventory timed out; no conclusions published)"
-                optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+                optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE"
                 return 0
             elif [[ $inventory_status -ge 128 ]]; then
                 echo -e "  ${YELLOW}${ICON_WARNING}${NC} Login items audit incomplete (app inventory interrupted; no conclusions published)"
             else
                 echo -e "  ${YELLOW}${ICON_WARNING}${NC} Login items audit incomplete (app inventory unavailable; no conclusions published)"
             fi
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
             if [[ $inventory_status -ge 128 ]]; then
                 return "$inventory_status"
             fi
@@ -2248,7 +2248,7 @@ opt_login_items_audit() {
         fi
     fi
 
-    local _MOLE_LOGIN_ITEM_BTM_READY=0 _MOLE_LOGIN_ITEM_BTM_RC=0 _MOLE_LOGIN_ITEM_BTM_OUT=""
+    local _VOID_LOGIN_ITEM_BTM_READY=0 _VOID_LOGIN_ITEM_BTM_RC=0 _VOID_LOGIN_ITEM_BTM_OUT=""
     local broken=0
     local checked=0
     local audit_status=0
@@ -2273,19 +2273,19 @@ opt_login_items_audit() {
     done
 
     if [[ $audit_status -ne 0 ]]; then
-        if mole_rc_timeout "$audit_status"; then
+        if void_rc_timeout "$audit_status"; then
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Login items audit incomplete (time limit reached; no conclusions published)"
             # A time ceiling is not a failed operation: the audit published no
             # conclusions either way. Reporting FAILED here turned one slow or
             # broken login item into a machine-wide failure badge on every run.
-            optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+            optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNAVAILABLE"
             return 0
         elif [[ $audit_status -ge 128 ]]; then
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Login items audit incomplete (probe interrupted; no conclusions published)"
         else
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Login items audit incomplete (owner state unknown; no conclusions published)"
         fi
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_FAILED"
         if [[ $audit_status -ge 128 ]]; then
             return "$audit_status"
         fi
@@ -2301,10 +2301,10 @@ opt_login_items_audit() {
 
     if [[ $broken -eq 0 ]]; then
         opt_msg "Login items all healthy ($checked checked)"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_UNCHANGED"
     else
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} $broken broken login item(s) · remove via System Settings > General > Login Items"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_ATTENTION"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_ATTENTION"
     fi
 }
 
@@ -2331,7 +2331,7 @@ execute_optimization() {
         { is_whitelisted "$action" || { [[ -n "$legacy_action" ]] && is_whitelisted "$legacy_action"; }; }; then
         optimize_task_start
         opt_msg "Skipped (whitelisted): $health_name"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+        optimize_task_result "$VOID_OPTIMIZE_OUTCOME_SKIPPED"
         optimize_task_finish "$action"
         return 0
     fi

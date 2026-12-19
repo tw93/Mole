@@ -6,16 +6,16 @@ set -euo pipefail
 # sites only sanitize the text they print; stored names and every matching or
 # removal decision keep the original bytes.
 _uninstall_display_text() {
-    mole_terminal_safe_text "${1:-}"
+    void_terminal_safe_text "${1:-}"
 }
 
 # Ensure common.sh is loaded.
-_mole_src="${BASH_SOURCE[0]}"
-_mole_dir="${_mole_src%/*}"
-[[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
-SCRIPT_DIR="$(cd "$_mole_dir/../.." && pwd)"
-unset _mole_src _mole_dir
-[[ -z "${MOLE_COMMON_LOADED:-}" ]] && source "$SCRIPT_DIR/lib/core/common.sh"
+_void_src="${BASH_SOURCE[0]}"
+_void_dir="${_void_src%/*}"
+[[ "$_void_dir" == "$_void_src" ]] && _void_dir="."
+SCRIPT_DIR="$(cd "$_void_dir/../.." && pwd)"
+unset _void_src _void_dir
+[[ -z "${VOID_COMMON_LOADED:-}" ]] && source "$SCRIPT_DIR/lib/core/common.sh"
 
 # Load Homebrew cask support (provides get_brew_cask_name, brew_uninstall_cask)
 [[ -f "$SCRIPT_DIR/lib/uninstall/brew.sh" ]] && source "$SCRIPT_DIR/lib/uninstall/brew.sh"
@@ -29,7 +29,7 @@ source "$SCRIPT_DIR/lib/uninstall/config_refs.sh"
 # Batch uninstall with a single confirmation.
 
 is_uninstall_dry_run() {
-    [[ "${MOLE_DRY_RUN:-0}" == "1" ]]
+    [[ "${VOID_DRY_RUN:-0}" == "1" ]]
 }
 
 # High-performance sensitive data detection (pure Bash, no subprocess)
@@ -115,7 +115,7 @@ decode_file_list() {
 # leading-slash check there would reject every id, print a misleading
 # "Invalid path" warning, and blank the whole list, silently skipping the
 # launchctl bootout of the app's login item helpers. Per-line validation
-# stays in bootout_login_item_helpers via mole_is_reverse_dns_bundle_id.
+# stays in bootout_login_item_helpers via void_is_reverse_dns_bundle_id.
 decode_bundle_id_list() {
     local encoded="$1"
     local app_name="$2"
@@ -167,12 +167,12 @@ decode_bundle_id_list() {
 # Args: $1 - app bundle id, $2 - newline-separated helper bundle ids.
 # Returns 0 when any of the labels is still loaded in the user's launchd
 # domain. In test mode report "not loaded" so summaries stay quiet; unit
-# tests exercise the real branch with MOLE_TEST_MODE=0 and a launchctl mock.
+# tests exercise the real branch with VOID_TEST_MODE=0 and a launchctl mock.
 _uninstall_background_job_loaded() {
     local bundle_id="$1"
     local helper_ids="${2:-}"
 
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
         return 1
     fi
 
@@ -180,7 +180,7 @@ _uninstall_background_job_loaded() {
     uid=$(id -u)
     while IFS= read -r label; do
         [[ -n "$label" ]] || continue
-        mole_is_reverse_dns_bundle_id "$label" || continue
+        void_is_reverse_dns_bundle_id "$label" || continue
         if launchctl print "gui/$uid/$label" > /dev/null 2>&1; then
             return 0
         fi
@@ -263,7 +263,7 @@ format_uninstall_preview_path() {
     local path="$1"
     local size_kb="${2:-0}"
     local display_path
-    display_path=$(mole_tilde_path "$path")
+    display_path=$(void_tilde_path "$path")
 
     if [[ "$size_kb" =~ ^[0-9]+$ && "$size_kb" -gt 0 ]]; then
         printf '%s %s· %s%s' "$display_path" "$GRAY" "$(bytes_to_human "$((size_kb * 1024))")" "$NC"
@@ -278,9 +278,9 @@ _uninstall_measure_preview_path_line() {
     local path="$1"
     local size_kb="0"
     local size_rc=0
-    if ! mole_sizing_would_ask_for_app_data "$path"; then
+    if ! void_sizing_would_ask_for_app_data "$path"; then
         size_kb=$(get_path_size_kb "$path" 2> /dev/null) || size_rc=$?
-        mole_rc_timeout_or_signal "$size_rc" && return "$size_rc"
+        void_rc_timeout_or_signal "$size_rc" && return "$size_rc"
         [[ $size_rc -eq 0 ]] || size_kb="0"
     fi
     local formatted=""
@@ -290,10 +290,10 @@ _uninstall_measure_preview_path_line() {
 
 _uninstall_preview_cache_lookup() {
     local path="$1" i=0
-    local count=${#_MOLE_PREVIEW_SIZE_KEYS[@]}
+    local count=${#_VOID_PREVIEW_SIZE_KEYS[@]}
     while ((i < count)); do
-        if [[ "${_MOLE_PREVIEW_SIZE_KEYS[$i]}" == "$path" ]]; then
-            printf '%s\n' "${_MOLE_PREVIEW_SIZE_VALS[$i]}"
+        if [[ "${_VOID_PREVIEW_SIZE_KEYS[$i]}" == "$path" ]]; then
+            printf '%s\n' "${_VOID_PREVIEW_SIZE_VALS[$i]}"
             return 0
         fi
         i=$((i + 1))
@@ -302,7 +302,7 @@ _uninstall_preview_cache_lookup() {
 }
 
 # Sizes are reused within one confirmation screen only: the caller declares
-# _MOLE_PREVIEW_SIZE_KEYS/_VALS local (_batch_preview_and_confirm does), so a
+# _VOID_PREVIEW_SIZE_KEYS/_VALS local (_batch_preview_and_confirm does), so a
 # redraw after personal-data review reuses that screen's sizes and the next
 # invocation measures every path afresh. Rows publish in the reviewed order.
 # Workers only prepare display text; deletion authority is never shared here.
@@ -321,8 +321,8 @@ _uninstall_print_preview_paths() {
             else
                 measured_line=$(_uninstall_measure_preview_path_line "$path") || return $?
                 text="${measured_line#*$'\t'}"
-                _MOLE_PREVIEW_SIZE_KEYS+=("$path")
-                _MOLE_PREVIEW_SIZE_VALS+=("${measured_line%%$'\t'*}")
+                _VOID_PREVIEW_SIZE_KEYS+=("$path")
+                _VOID_PREVIEW_SIZE_VALS+=("${measured_line%%$'\t'*}")
             fi
             printf '%b%s\n' "$prefix" "$text"
         done
@@ -352,7 +352,7 @@ _uninstall_print_preview_paths() {
         if [[ ${#pids[@]} -ge 4 ]]; then
             worker_rc=0
             finished=""
-            mole_wait_for_any_worker finished "${pids[@]}" || worker_rc=$?
+            void_wait_for_any_worker finished "${pids[@]}" || worker_rc=$?
             [[ $rc -ne 0 || $worker_rc -eq 0 ]] || rc=$worker_rc
             for pid in "${!pids[@]}"; do
                 [[ "${pids[$pid]}" != "$finished" ]] || unset 'pids[pid]'
@@ -380,8 +380,8 @@ _uninstall_print_preview_paths() {
                 break
             fi
             text=$(< "$result_dir/$w_slot")
-            _MOLE_PREVIEW_SIZE_KEYS+=("${worker_paths[$w_i]}")
-            _MOLE_PREVIEW_SIZE_VALS+=("${text%%$'\t'*}")
+            _VOID_PREVIEW_SIZE_KEYS+=("${worker_paths[$w_i]}")
+            _VOID_PREVIEW_SIZE_VALS+=("${text%%$'\t'*}")
             outputs[w_slot]="${text#*$'\t'}"
             w_i=$((w_i + 1))
         done
@@ -402,13 +402,13 @@ _uninstall_print_preview_paths() {
 discover_login_item_helper_bundle_ids() {
     local app_path="$1"
     local login_items_root="$app_path/Contents/Library/LoginItems"
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))}"
     [[ -d "$login_items_root" ]] || return 0
 
     local scan_file=""
     scan_file=$(create_temp_file) || return 1
     local scan_rc=0
-    _mole_uninstall_materialize_find0 "$scan_file" \
+    _void_uninstall_materialize_find0 "$scan_file" \
         "$login_items_root" -maxdepth 1 -iname "*.app" \
         -print0 || scan_rc=$?
     if [[ $scan_rc -ne 0 ]]; then
@@ -423,19 +423,19 @@ discover_login_item_helper_bundle_ids() {
         [[ -f "$info" ]] || continue
         local plist_rc=0
         local plist_timeout=""
-        plist_timeout=$(_mole_timeout_with_deadline \
-            "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
-            "$_MOLE_UNINSTALL_DISCOVERY_DEADLINE") || plist_rc=$?
+        plist_timeout=$(_void_timeout_with_deadline \
+            "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
+            "$_VOID_UNINSTALL_DISCOVERY_DEADLINE") || plist_rc=$?
         if [[ $plist_rc -eq 0 ]]; then
             bundle_id=$(run_with_timeout "$plist_timeout" plutil \
                 -extract CFBundleIdentifier raw "$info" \
                 2> /dev/null) || plist_rc=$?
         fi
-        if mole_rc_timeout_or_signal "$plist_rc"; then
+        if void_rc_timeout_or_signal "$plist_rc"; then
             result_rc=$plist_rc
             break
         fi
-        if mole_is_reverse_dns_bundle_id "$bundle_id"; then
+        if void_is_reverse_dns_bundle_id "$bundle_id"; then
             printf '%s\n' "$bundle_id"
         fi
     done < "$scan_file"
@@ -449,7 +449,7 @@ discover_login_item_helper_bundle_ids() {
 bootout_login_item_helpers() {
     local helper_ids="$1"
     [[ -n "$helper_ids" ]] || return 0
-    if is_uninstall_dry_run || [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+    if is_uninstall_dry_run || [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
         debug_log "[DRY RUN] Would bootout login item helpers"
         return 0
     fi
@@ -458,18 +458,18 @@ bootout_login_item_helpers() {
     uid=$(id -u)
     while IFS= read -r helper_id; do
         [[ -n "$helper_id" ]] || continue
-        mole_is_reverse_dns_bundle_id "$helper_id" || continue
+        void_is_reverse_dns_bundle_id "$helper_id" || continue
         # A third-party helper's Info.plist could claim an Apple label; never
         # boot out the protected namespace regardless of what the bundle says.
         case "$helper_id" in
             com.apple.*) continue ;;
         esac
         local bootout_rc=0
-        run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" launchctl \
+        run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" launchctl \
             bootout "gui/$uid/$helper_id" > /dev/null 2>&1 || bootout_rc=$?
-        mole_rc_timeout_or_signal "$bootout_rc" && return "$bootout_rc"
+        void_rc_timeout_or_signal "$bootout_rc" && return "$bootout_rc"
         if [[ $bootout_rc -eq 0 ]]; then
-            log_operation "${MOLE_CURRENT_COMMAND:-uninstall}" "REMOVED" \
+            log_operation "${VOID_CURRENT_COMMAND:-uninstall}" "REMOVED" \
                 "gui/$uid/$helper_id" "launchctl bootout"
         fi
     done <<< "$helper_ids"
@@ -492,36 +492,36 @@ unload_launch_plist() {
     local deadline="${3:-}"
     local bundle_id="${4:-}"
     local app_path="${5:-}"
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${deadline:-${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-}}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${deadline:-${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-}}"
     can_unload_launch_plist "$plist" || return 0
     [[ -f "$plist" && ! -L "$plist" ]] || return 0
-    _mole_snapshot_path_identity "$plist" || return 0
-    local expected_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-    local expected_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-    local expected_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+    _void_snapshot_path_identity "$plist" || return 0
+    local expected_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+    local expected_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+    local expected_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
     local expected_sha256="" hash_rc=0
-    expected_sha256=$(mole_file_sha256 "$plist" "$deadline") || hash_rc=$?
-    mole_rc_timeout_or_signal "$hash_rc" && return "$hash_rc"
+    expected_sha256=$(void_file_sha256 "$plist" "$deadline") || hash_rc=$?
+    void_rc_timeout_or_signal "$hash_rc" && return "$hash_rc"
     [[ $hash_rc -eq 0 ]] || return 0
     local owner_rc=0
-    mole_uninstall_launch_agent_owned_by_app "$plist" \
+    void_uninstall_launch_agent_owned_by_app "$plist" \
         "$bundle_id" "$app_path" || owner_rc=$?
-    mole_rc_timeout_or_signal "$owner_rc" && return "$owner_rc"
+    void_rc_timeout_or_signal "$owner_rc" && return "$owner_rc"
     [[ $owner_rc -eq 0 ]] || return 0
 
-    local unload_timeout="$MOLE_TIMEOUT_MEDIUM_PROBE_SEC"
+    local unload_timeout="$VOID_TIMEOUT_MEDIUM_PROBE_SEC"
     if [[ -n "$deadline" ]]; then
-        unload_timeout=$(_mole_timeout_with_deadline "$unload_timeout" \
+        unload_timeout=$(_void_timeout_with_deadline "$unload_timeout" \
             "$deadline") || return $?
     fi
 
     # plutil reads a file descriptor, while launchctl later opens this path.
     # Rebind both content and identity after the owner probe.
     local bound_rc=0
-    _mole_owned_path_still_valid "$plist" "$expected_sha256" "" \
+    _void_owned_path_still_valid "$plist" "$expected_sha256" "" \
         "$expected_parent" "$expected_parent_id" "$expected_target_id" \
         "$deadline" || bound_rc=$?
-    mole_rc_timeout_or_signal "$bound_rc" && return "$bound_rc"
+    void_rc_timeout_or_signal "$bound_rc" && return "$bound_rc"
     [[ $bound_rc -eq 0 ]] || return 0
     if [[ "$needs_sudo" == "true" ]]; then
         local unload_rc=0
@@ -532,9 +532,9 @@ unload_launch_plist() {
         run_with_timeout "$unload_timeout" launchctl \
             unload "$plist" > /dev/null 2>&1 || unload_rc=$?
     fi
-    mole_rc_timeout_or_signal "$unload_rc" && return "$unload_rc"
+    void_rc_timeout_or_signal "$unload_rc" && return "$unload_rc"
     if [[ $unload_rc -eq 0 ]]; then
-        log_operation "${MOLE_CURRENT_COMMAND:-uninstall}" "REMOVED" "$plist" "launchctl unload"
+        log_operation "${VOID_CURRENT_COMMAND:-uninstall}" "REMOVED" "$plist" "launchctl unload"
     fi
     return 0
 }
@@ -544,17 +544,17 @@ _uninstall_unload_launch_plists() {
     local needs_sudo="$2"
     local bundle_id="${3:-}"
     local app_path="${4:-}"
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))}"
     [[ -d "$root" ]] || return 0
 
     local scan_file=""
     scan_file=$(create_temp_file) || return 1
     local scan_rc=0
     if [[ -n "$app_path" ]]; then
-        _mole_uninstall_materialize_find0 "$scan_file" "$root" \
+        _void_uninstall_materialize_find0 "$scan_file" "$root" \
             -maxdepth 1 -name '*.plist' -print0 || scan_rc=$?
     elif [[ -n "$bundle_id" ]]; then
-        _mole_uninstall_materialize_find0 "$scan_file" "$root" \
+        _void_uninstall_materialize_find0 "$scan_file" "$root" \
             -maxdepth 1 \( -name "${bundle_id}.plist" -o \
             -name "${bundle_id}.*.plist" \) -print0 || scan_rc=$?
     else
@@ -586,13 +586,13 @@ _uninstall_unload_launch_plists() {
             [[ "$phase" == path && "$bundle_candidate" == true ]] && continue
             local unload_rc=0
             unload_launch_plist "$plist" "$needs_sudo" \
-                "$_MOLE_UNINSTALL_DISCOVERY_DEADLINE" \
+                "$_VOID_UNINSTALL_DISCOVERY_DEADLINE" \
                 "$bundle_id" "$app_path" || unload_rc=$?
             if [[ $unload_rc -ge 128 ]]; then
                 result_rc=$unload_rc
                 break
             fi
-            mole_rc_timeout "$unload_rc" && result_rc=$unload_rc
+            void_rc_timeout "$unload_rc" && result_rc=$unload_rc
         done < "$scan_file"
         [[ $result_rc -ge 128 ]] && break
     done
@@ -610,7 +610,7 @@ _stop_launch_services_root() {
     _uninstall_unload_launch_plists "$@" || root_rc=$?
     [[ $root_rc -ge 128 ]] && return "$root_rc"
     # shellcheck disable=SC2034 # unload_timeout_rc belongs to stop_launch_services via dynamic scope.
-    mole_rc_timeout "$root_rc" && unload_timeout_rc=$root_rc
+    void_rc_timeout "$root_rc" && unload_timeout_rc=$root_rc
     return 0
 }
 
@@ -633,7 +633,7 @@ stop_launch_services() {
     local bundle_id_usable=true
     if [[ -z "$bundle_id" || "$bundle_id" == "unknown" ]]; then
         bundle_id_usable=false
-    elif ! mole_is_reverse_dns_bundle_id "$bundle_id"; then
+    elif ! void_is_reverse_dns_bundle_id "$bundle_id"; then
         # Validate bundle_id format: must be reverse-DNS style (e.g.,
         # com.example.app). This prevents glob injection attacks if bundle_id
         # contains special characters.
@@ -656,7 +656,7 @@ stop_launch_services() {
             "$HOME/Library/LaunchAgents" false "$launch_bundle_id" "$app_path" || return $?
     fi
 
-    if [[ "$has_system_files" == "true" && "${MOLE_TEST_MODE:-0}" != "1" && "${MOLE_TEST_NO_AUTH:-0}" != "1" ]]; then
+    if [[ "$has_system_files" == "true" && "${VOID_TEST_MODE:-0}" != "1" && "${VOID_TEST_NO_AUTH:-0}" != "1" ]]; then
         if [[ -d /Library/LaunchAgents ]]; then
             _stop_launch_services_root \
                 /Library/LaunchAgents true "$launch_bundle_id" "$app_path" || return $?
@@ -681,12 +681,12 @@ unregister_app_bundle() {
     lsregister=$(get_lsregister_path)
     [[ -x "$lsregister" ]] || return 0
 
-    [[ "${MOLE_DRY_RUN:-0}" == "1" ]] && return 0
+    [[ "${VOID_DRY_RUN:-0}" == "1" ]] && return 0
 
     local unregister_rc=0
-    run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$lsregister" \
+    run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" "$lsregister" \
         -u "$app_path" > /dev/null 2>&1 || unregister_rc=$?
-    mole_rc_timeout_or_signal "$unregister_rc" && return "$unregister_rc"
+    void_rc_timeout_or_signal "$unregister_rc" && return "$unregister_rc"
     return 0
 }
 
@@ -698,11 +698,11 @@ refresh_launch_services_after_uninstall() {
     lsregister=$(get_lsregister_path)
     [[ -x "$lsregister" ]] || return 0
 
-    [[ "${MOLE_DRY_RUN:-0}" == "1" ]] && return 0
+    [[ "${VOID_DRY_RUN:-0}" == "1" ]] && return 0
 
     # Best-effort and bounded: stale records are collected, while the targeted
     # -u call above handles the app bundle that was actually removed.
-    run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" "$lsregister" -gc > /dev/null 2>&1 || true
+    run_with_timeout "$VOID_TIMEOUT_PKG_LIST_SEC" "$lsregister" -gc > /dev/null 2>&1 || true
     return 0
 }
 
@@ -725,14 +725,14 @@ remove_login_item() {
     # Remove from Login Items using index-based deletion (handles broken items)
     if [[ -n "$clean_name" ]]; then
         # Skip AppleScript during tests to avoid permission dialogs
-        if [[ "${MOLE_TEST_MODE:-0}" != "1" && "${MOLE_TEST_NO_AUTH:-0}" != "1" ]]; then
+        if [[ "${VOID_TEST_MODE:-0}" != "1" && "${VOID_TEST_NO_AUTH:-0}" != "1" ]]; then
             # Escape double quotes and backslashes for AppleScript
             local escaped_name=""
-            mole_applescript_escape escaped_name "$clean_name"
+            void_applescript_escape escaped_name "$clean_name"
 
             local login_item_rc=0 deleted_count=""
             deleted_count=$(
-                run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" osascript 2> /dev/null <<- EOF
+                run_with_timeout "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" osascript 2> /dev/null <<- EOF
 				set deletedCount to 0
 				tell application "System Events"
 				    try
@@ -752,9 +752,9 @@ remove_login_item() {
 				return deletedCount
 			EOF
             ) || login_item_rc=$?
-            mole_rc_timeout_or_signal "$login_item_rc" && return "$login_item_rc"
+            void_rc_timeout_or_signal "$login_item_rc" && return "$login_item_rc"
             if [[ $login_item_rc -eq 0 && "$deleted_count" =~ ^[1-9][0-9]*$ ]]; then
-                log_operation "${MOLE_CURRENT_COMMAND:-uninstall}" "REMOVED" "$clean_name" "login item"
+                log_operation "${VOID_CURRENT_COMMAND:-uninstall}" "REMOVED" "$clean_name" "login item"
             fi
         fi
     fi
@@ -769,10 +769,10 @@ _uninstall_container_is_stub() {
     local container="$1"
     [[ -f "$container/.com.apple.containermanagerd.metadata.plist" ]] || return 1
     local entry="" scan_rc=0
-    entry=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" find "$container" \
+    entry=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" find "$container" \
         -mindepth 1 -maxdepth 1 ! -name ".com.apple.containermanagerd.metadata.plist" \
         -print -quit 2> /dev/null) || scan_rc=$?
-    mole_rc_signal "$scan_rc" && return "$scan_rc"
+    void_rc_signal "$scan_rc" && return "$scan_rc"
     [[ $scan_rc -eq 0 && -z "$entry" ]]
 }
 
@@ -783,7 +783,7 @@ _uninstall_container_is_stub() {
 # cannot prove protection (timeout, any other error) answers no. The system
 # find by full path: a GNU find earlier in PATH rejects these predicates.
 _uninstall_find_system_protected() {
-    LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/find "$1" -maxdepth 4 \
+    LC_ALL=C run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/find "$1" -maxdepth 4 \
         \( -flags +restricted -o -flags +sunlnk -o -xattrname com.apple.rootless \) \
         -print -quit
 }
@@ -794,7 +794,7 @@ _uninstall_tree_holds_system_protected_entry() {
     hit=$(_uninstall_find_system_protected "$1" 2> "$errors") || scan_rc=$?
     refusals=$(cat "$errors" 2> /dev/null) || refusals=""
     rm -f -- "$errors" 2> /dev/null || true # SAFE: exact tracked temp file created above
-    mole_rc_signal "$scan_rc" && return "$scan_rc"
+    void_rc_signal "$scan_rc" && return "$scan_rc"
     [[ -n "$hit" ]] && return 0
     while IFS= read -r line; do
         [[ "$line" == "find: "*": Operation not permitted" ]] && return 0
@@ -818,7 +818,7 @@ _uninstall_container_holds_system_protected_entry() {
 
 # Remove files (handles symlinks, optional sudo).
 # Security: All paths pass validate_path_for_deletion() before any deletion.
-# Performance: when MOLE_DELETE_MODE=trash and the batch is sudo-free and
+# Performance: when VOID_DELETE_MODE=trash and the batch is sudo-free and
 # symlink-free, eligible paths share one guarded helper invocation. The helper
 # binds physical parent/target identities and uses direct Trash renames, avoiding
 # Finder/AppleScript startup per item without trusting a stale lexical batch.
@@ -828,7 +828,7 @@ remove_file_list() {
     local bundle_id="${3:-}"
     local app_path="${4:-}"
     local count=0
-    local mode="${MOLE_DELETE_MODE:-permanent}"
+    local mode="${VOID_DELETE_MODE:-permanent}"
 
     # The app move can take long enough for another installation to appear.
     # Recheck at the leftover boundary, not only at preview or before moving
@@ -846,7 +846,7 @@ remove_file_list() {
         if ! is_uninstall_dry_run && [[ -e "$app_path" || -L "$app_path" ]]; then
             owner_rc=0
             owner_reason="app-reappeared"
-        elif mole_is_reverse_dns_bundle_id "$bundle_id"; then
+        elif void_is_reverse_dns_bundle_id "$bundle_id"; then
             owner_rc=0
             uninstall_live_bundle_has_other_install "$bundle_id" "$app_path" || owner_rc=$?
             [[ $owner_rc -ge 128 ]] && return "$owner_rc"
@@ -862,66 +862,66 @@ remove_file_list() {
             while IFS= read -r retained_path; do
                 [[ -n "$retained_path" ]] || continue
                 if [[ "$owner_reason" == "app-reappeared" ]]; then
-                    _mole_report_unverified_delete "$retained_path" "$mode" unknown "$MOLE_ERR_APP_REAPPEARED"
+                    _void_report_unverified_delete "$retained_path" "$mode" unknown "$VOID_ERR_APP_REAPPEARED"
                 else
-                    _mole_record_uninstall_refusal "$retained_path" "$owner_reason"
+                    _void_record_uninstall_refusal "$retained_path" "$owner_reason"
                 fi
             done <<< "$file_list"
             printf '0\n'
-            return "$MOLE_ERR_OWNER_UNVERIFIED"
+            return "$VOID_ERR_OWNER_UNVERIFIED"
         fi
     fi
 
     local -a trash_batch=()
     local -a fallback_paths=()
-    _MOLE_TRASH_BATCH_SNAPSHOT_PATHS=()
-    _MOLE_TRASH_BATCH_SNAPSHOT_PARENTS=()
-    _MOLE_TRASH_BATCH_SNAPSHOT_PARENT_IDS=()
-    _MOLE_TRASH_BATCH_SNAPSHOT_TARGET_IDS=()
+    _VOID_TRASH_BATCH_SNAPSHOT_PATHS=()
+    _VOID_TRASH_BATCH_SNAPSHOT_PARENTS=()
+    _VOID_TRASH_BATCH_SNAPSHOT_PARENT_IDS=()
+    _VOID_TRASH_BATCH_SNAPSHOT_TARGET_IDS=()
 
     while IFS= read -r file; do
         [[ -n "$file" && -e "$file" ]] || continue
 
         local validation_rc=0
         validate_path_for_deletion "$file" || validation_rc=$?
-        mole_rc_timeout_or_signal "$validation_rc" && return "$validation_rc"
+        void_rc_timeout_or_signal "$validation_rc" && return "$validation_rc"
         if [[ $validation_rc -ne 0 ]]; then
-            log_operation "${MOLE_CURRENT_COMMAND:-uninstall}" "SKIPPED" "$file" "${_MOLE_VALIDATION_REASON:-protected}"
+            log_operation "${VOID_CURRENT_COMMAND:-uninstall}" "SKIPPED" "$file" "${_VOID_VALIDATION_REASON:-protected}"
             continue
         fi
 
         local system_protected_rc=0
         _uninstall_container_holds_system_protected_entry "$file" || system_protected_rc=$?
-        mole_rc_signal "$system_protected_rc" && return "$system_protected_rc"
+        void_rc_signal "$system_protected_rc" && return "$system_protected_rc"
         if [[ $system_protected_rc -eq 0 ]]; then
-            log_operation "${MOLE_CURRENT_COMMAND:-uninstall}" "SKIPPED" "$file" "system protected"
-            _mole_record_uninstall_refusal "$file" "access-denied"
+            log_operation "${VOID_CURRENT_COMMAND:-uninstall}" "SKIPPED" "$file" "system protected"
+            _void_record_uninstall_refusal "$file" "access-denied"
             continue
         fi
 
         # UUID containers cannot use the generic Trash batch: the metadata
         # must still name this bundle at the final move/remove boundary.
-        local _MOLE_UNINSTALL_UUID_PATH="" _MOLE_UNINSTALL_UUID_OWNER=""
+        local _VOID_UNINSTALL_UUID_PATH="" _VOID_UNINSTALL_UUID_OWNER=""
         if [[ "${file%/*}" == "$HOME/Library/Containers" &&
             "${file##*/}" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
             local container_rc=0 container_identity="" container_absent=""
-            mole_uninstall_uuid_container_owned "$file" "$bundle_id" || container_rc=$?
-            mole_rc_timeout_or_signal "$container_rc" && return "$container_rc"
+            void_uninstall_uuid_container_owned "$file" "$bundle_id" || container_rc=$?
+            void_rc_timeout_or_signal "$container_rc" && return "$container_rc"
             if [[ $container_rc -ne 0 ]]; then
-                _mole_report_unverified_delete "$file" "$mode" unknown
+                _void_report_unverified_delete "$file" "$mode" unknown
                 continue
             fi
-            container_identity=$(mole_deletion_identity "$file") || container_rc=$?
-            mole_rc_timeout_or_signal "$container_rc" && return "$container_rc"
+            container_identity=$(void_deletion_identity "$file") || container_rc=$?
+            void_rc_timeout_or_signal "$container_rc" && return "$container_rc"
             if [[ $container_rc -ne 0 ]]; then
-                _mole_report_unverified_delete "$file" "$mode" unknown
+                _void_report_unverified_delete "$file" "$mode" unknown
                 continue
             fi
-            _MOLE_UNINSTALL_UUID_PATH="$file"
-            _MOLE_UNINSTALL_UUID_OWNER="$bundle_id"
+            _VOID_UNINSTALL_UUID_PATH="$file"
+            _VOID_UNINSTALL_UUID_OWNER="$bundle_id"
             is_uninstall_dry_run || container_absent="$app_path"
-            mole_delete "$file" "$use_sudo" "$container_identity" "" "$container_absent" || container_rc=$?
-            mole_rc_timeout_or_signal "$container_rc" && return "$container_rc"
+            void_delete "$file" "$use_sudo" "$container_identity" "" "$container_absent" || container_rc=$?
+            void_rc_timeout_or_signal "$container_rc" && return "$container_rc"
             [[ $container_rc -ne 0 ]] || count=$((count + 1))
             continue
         fi
@@ -938,37 +938,37 @@ remove_file_list() {
                 # original bundle has already moved before leftover removal.
                 if [[ -n "$app_path" && (-e "$app_path" || -L "$app_path") ]] &&
                     ! is_uninstall_dry_run; then
-                    _mole_report_unverified_delete "$file" "$mode" "unknown" \
-                        "$MOLE_ERR_APP_REAPPEARED"
+                    _void_report_unverified_delete "$file" "$mode" "unknown" \
+                        "$VOID_ERR_APP_REAPPEARED"
                     continue
                 fi
                 if ! is_uninstall_dry_run; then
                     launch_absent_path="$app_path"
                 fi
                 local identity_rc=0
-                launch_agent_identity=$(mole_deletion_identity "$file") || identity_rc=$?
-                mole_rc_timeout_or_signal "$identity_rc" && return "$identity_rc"
+                launch_agent_identity=$(void_deletion_identity "$file") || identity_rc=$?
+                void_rc_timeout_or_signal "$identity_rc" && return "$identity_rc"
                 if [[ $identity_rc -ne 0 ]]; then
-                    _mole_report_unverified_delete "$file" "$mode" "unknown"
+                    _void_report_unverified_delete "$file" "$mode" "unknown"
                     continue
                 fi
                 local hash_rc=0
-                launch_agent_sha256=$(mole_file_sha256 "$file") || hash_rc=$?
-                mole_rc_timeout_or_signal "$hash_rc" && return "$hash_rc"
+                launch_agent_sha256=$(void_file_sha256 "$file") || hash_rc=$?
+                void_rc_timeout_or_signal "$hash_rc" && return "$hash_rc"
                 if [[ $hash_rc -ne 0 ]]; then
-                    _mole_report_unverified_delete "$file" "$mode" "unknown"
+                    _void_report_unverified_delete "$file" "$mode" "unknown"
                     continue
                 fi
                 local owner_rc=0
                 if [[ "${file%/*}" == */NativeMessagingHosts ]]; then
-                    mole_uninstall_native_manifest_owned "$file" "$app_path" || owner_rc=$?
+                    void_uninstall_native_manifest_owned "$file" "$app_path" || owner_rc=$?
                 else
-                    mole_uninstall_launch_agent_owned_by_app "$file" \
+                    void_uninstall_launch_agent_owned_by_app "$file" \
                         "$bundle_id" "$app_path" || owner_rc=$?
                 fi
-                mole_rc_timeout_or_signal "$owner_rc" && return "$owner_rc"
+                void_rc_timeout_or_signal "$owner_rc" && return "$owner_rc"
                 if [[ $owner_rc -ne 0 ]]; then
-                    _mole_report_unverified_delete "$file" "$mode" "unknown"
+                    _void_report_unverified_delete "$file" "$mode" "unknown"
                     continue
                 fi
                 ;;
@@ -984,28 +984,28 @@ remove_file_list() {
         # queue it behind unrelated Trash batch work after that check.
         if [[ "$launch_agent" == true ]]; then
             local delete_rc=0
-            mole_delete "$file" "$use_sudo" "$launch_agent_identity" \
+            void_delete "$file" "$use_sudo" "$launch_agent_identity" \
                 "$launch_agent_sha256" "$launch_absent_path" || delete_rc=$?
-            mole_rc_timeout_or_signal "$delete_rc" && return "$delete_rc"
+            void_rc_timeout_or_signal "$delete_rc" && return "$delete_rc"
             [[ $delete_rc -eq 0 ]] && count=$((count + 1))
             continue
         fi
 
         # Symlinks, sudo-required paths, app bundles, and TCC-managed app data
-        # stay on the per-file mole_delete path. The latter targets bypass
-        # third-party Trash tools and Finder inside _mole_move_to_trash.
+        # stay on the per-file void_delete path. The latter targets bypass
+        # third-party Trash tools and Finder inside _void_move_to_trash.
         if [[ "$mode" == "trash" && "$use_sudo" != "true" && ! -L "$file" ]] &&
-            ! _mole_path_requires_direct_trash "$file" &&
+            ! _void_path_requires_direct_trash "$file" &&
             ! is_uninstall_dry_run; then
-            if _mole_snapshot_path_identity "$file"; then
+            if _void_snapshot_path_identity "$file"; then
                 trash_batch+=("$file")
-                _MOLE_TRASH_BATCH_SNAPSHOT_PATHS+=("$file")
-                _MOLE_TRASH_BATCH_SNAPSHOT_PARENTS+=("$_MOLE_PATH_SNAPSHOT_PARENT")
-                _MOLE_TRASH_BATCH_SNAPSHOT_PARENT_IDS+=("$_MOLE_PATH_SNAPSHOT_PARENT_ID")
-                _MOLE_TRASH_BATCH_SNAPSHOT_TARGET_IDS+=("$_MOLE_PATH_SNAPSHOT_TARGET_ID")
+                _VOID_TRASH_BATCH_SNAPSHOT_PATHS+=("$file")
+                _VOID_TRASH_BATCH_SNAPSHOT_PARENTS+=("$_VOID_PATH_SNAPSHOT_PARENT")
+                _VOID_TRASH_BATCH_SNAPSHOT_PARENT_IDS+=("$_VOID_PATH_SNAPSHOT_PARENT_ID")
+                _VOID_TRASH_BATCH_SNAPSHOT_TARGET_IDS+=("$_VOID_PATH_SNAPSHOT_TARGET_ID")
             else
                 debug_log "Skipped Trash batch path with unstable identity: $file"
-                log_operation "${MOLE_CURRENT_COMMAND:-uninstall}" "SKIPPED" "$file" "path identity unavailable"
+                log_operation "${VOID_CURRENT_COMMAND:-uninstall}" "SKIPPED" "$file" "path identity unavailable"
             fi
         else
             fallback_paths+=("$file")
@@ -1014,18 +1014,18 @@ remove_file_list() {
 
     if [[ ${#trash_batch[@]} -gt 0 ]]; then
         local batch_rc=0
-        _mole_move_to_trash_batch "${trash_batch[@]}" || batch_rc=$?
-        if [[ $batch_rc -eq 0 && ${#_MOLE_TRASH_BATCH_MOVED_PATHS[@]} -eq 0 ]]; then
+        _void_move_to_trash_batch "${trash_batch[@]}" || batch_rc=$?
+        if [[ $batch_rc -eq 0 && ${#_VOID_TRASH_BATCH_MOVED_PATHS[@]} -eq 0 ]]; then
             # Test doubles and compatible older helpers report all-or-nothing
             # success without populating the optional moved-path ledger.
-            _MOLE_TRASH_BATCH_MOVED_PATHS=("${trash_batch[@]}")
+            _VOID_TRASH_BATCH_MOVED_PATHS=("${trash_batch[@]}")
         fi
         local _bp _bsize
-        if [[ ${#_MOLE_TRASH_BATCH_MOVED_PATHS[@]} -gt 0 ]]; then
-            for _bp in "${_MOLE_TRASH_BATCH_MOVED_PATHS[@]}"; do
+        if [[ ${#_VOID_TRASH_BATCH_MOVED_PATHS[@]} -gt 0 ]]; then
+            for _bp in "${_VOID_TRASH_BATCH_MOVED_PATHS[@]}"; do
                 _bsize="unknown"
-                _mole_delete_log "trash" "$_bsize" "ok" "$_bp"
-                log_operation "${MOLE_CURRENT_COMMAND:-uninstall}" "TRASHED" "$_bp" "batch"
+                _void_delete_log "trash" "$_bsize" "ok" "$_bp"
+                log_operation "${VOID_CURRENT_COMMAND:-uninstall}" "TRASHED" "$_bp" "batch"
                 count=$((count + 1))
             done
         fi
@@ -1034,18 +1034,18 @@ remove_file_list() {
             # A failed direct move leaves that item in place for manual review.
             debug_log "Trash batch stopped; unmoved paths were preserved"
         fi
-        mole_rc_timeout_or_signal "$batch_rc" && return "$batch_rc"
+        void_rc_timeout_or_signal "$batch_rc" && return "$batch_rc"
     fi
 
     if [[ ${#fallback_paths[@]} -gt 0 ]]; then
         local fb
         for fb in "${fallback_paths[@]}"; do
-            # mole_delete routes through Trash when MOLE_DELETE_MODE=trash
+            # void_delete routes through Trash when VOID_DELETE_MODE=trash
             # (uninstall default) and only uses safe_* permanent removal when
             # the caller explicitly selected permanent mode. See #723.
             local delete_rc=0
-            mole_delete "$fb" "$use_sudo" || delete_rc=$?
-            mole_rc_timeout_or_signal "$delete_rc" && return "$delete_rc"
+            void_delete "$fb" "$use_sudo" || delete_rc=$?
+            void_rc_timeout_or_signal "$delete_rc" && return "$delete_rc"
             [[ $delete_rc -eq 0 ]] && count=$((count + 1))
         done
     fi
@@ -1077,12 +1077,12 @@ remove_file_list() {
 # differs only in case slip the guard, and the uninstall then wiped the data
 # both apps share.
 #
-# `mole_ascii_lowercase` rather than `${var,,}`: this repo still supports bash
+# `void_ascii_lowercase` rather than `${var,,}`: this repo still supports bash
 # 3.2. It folds exactly the bytes `LC_ALL=C tr` did, without the fork that cost
 # a few milliseconds per candidate in the sibling scans.
 uninstall_normalize_bundle_id() {
     local normalized
-    mole_ascii_lowercase normalized "$1"
+    void_ascii_lowercase normalized "$1"
     printf '%s' "$normalized"
 }
 
@@ -1094,26 +1094,26 @@ uninstall_normalize_bundle_id() {
 uninstall_bundles_share_remnants() {
     local selected_id="$1" other_id="$2" selected_path="$3" other_path="$4"
     local selected_lower other_lower
-    mole_ascii_lowercase selected_lower "$selected_id"
-    mole_ascii_lowercase other_lower "$other_id"
+    void_ascii_lowercase selected_lower "$selected_id"
+    void_ascii_lowercase other_lower "$other_id"
     if [[ "$selected_lower" == "$other_lower" ||
         "$selected_lower" == "$other_lower."* || "$other_lower" == "$selected_lower."* ]]; then
         return 0
     fi
     if [[ "$selected_lower" == com.jetbrains.* && "$other_lower" == com.jetbrains.* ]]; then
         local selected_selector="" other_selector="" selector_rc=0
-        if [[ "$selected_path" == "${_MOLE_UNINSTALL_SELECTOR_APP:-}" ]]; then
-            selected_selector="${_MOLE_UNINSTALL_SELECTED_SELECTOR:-}"
+        if [[ "$selected_path" == "${_VOID_UNINSTALL_SELECTOR_APP:-}" ]]; then
+            selected_selector="${_VOID_UNINSTALL_SELECTED_SELECTOR:-}"
         else
-            selected_selector=$(mole_uninstall_jetbrains_selector "$selected_path" "$selected_id") || selector_rc=$?
+            selected_selector=$(void_uninstall_jetbrains_selector "$selected_path" "$selected_id") || selector_rc=$?
         fi
-        mole_rc_signal "$selector_rc" && return "$selector_rc"
+        void_rc_signal "$selector_rc" && return "$selector_rc"
         # Without a selected selector no selector-derived paths were claimed.
         # Once claimed, an unreadable survivor cannot prove exclusive ownership.
         if [[ $selector_rc -eq 0 && -n "$selected_selector" ]]; then
             selector_rc=0
-            other_selector=$(mole_uninstall_jetbrains_selector "$other_path" "$other_id") || selector_rc=$?
-            mole_rc_signal "$selector_rc" && return "$selector_rc"
+            other_selector=$(void_uninstall_jetbrains_selector "$other_path" "$other_id") || selector_rc=$?
+            void_rc_signal "$selector_rc" && return "$selector_rc"
             [[ $selector_rc -eq 0 ]] || return 0
             [[ "$selected_selector" != "$other_selector" ]] || return 0
         fi
@@ -1124,8 +1124,8 @@ uninstall_bundles_share_remnants() {
     _uninstall_strip_version_suffix_into selected_name "$selected_name"
     _uninstall_strip_version_suffix_into other_name "$other_name"
     [[ ${#selected_name} -ge 2 && ${#other_name} -ge 2 ]] || return 1
-    mole_ascii_lowercase selected_name "$selected_name"
-    mole_ascii_lowercase other_name "$other_name"
+    void_ascii_lowercase selected_name "$selected_name"
+    void_ascii_lowercase other_name "$other_name"
     [[ "$selected_name" == "$other_name" ]]
 }
 
@@ -1134,7 +1134,7 @@ uninstall_bundles_share_remnants() {
 # open. This bounded scan is deliberately stricter than UI discovery. Every
 # root must complete, and every candidate bundle id must be readable, before
 # absence is trusted.
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=(
+_VOID_UNINSTALL_LIVE_APP_ROOTS=(
     "/Applications"
     "$HOME/Applications"
     "/System/Applications"
@@ -1145,18 +1145,18 @@ _MOLE_UNINSTALL_LIVE_APP_ROOTS=(
     "/opt/homebrew/Caskroom"
     "/usr/local/Caskroom"
 )
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="/Volumes"
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="/Volumes"
 
 # A same-bundle scan that ran but could not read every path. Distinct from both
 # success and failure on purpose: the listing it produced is real, so it can
 # still prove a sibling exists, but it can never prove one does not. Callers
 # must treat it as "a sibling may be there" and narrow the plan accordingly.
 # 3 is safe to add to the 0/1/124/128+ set these scans already speak.
-readonly MOLE_UNINSTALL_SCAN_PARTIAL=3
+readonly VOID_UNINSTALL_SCAN_PARTIAL=3
 
 # The first path a partial same-bundle scan could not read, so the preview can
 # name it instead of saying "some paths". One per app; reset by the caller.
-_MOLE_UNINSTALL_SCAN_UNREADABLE=""
+_VOID_UNINSTALL_SCAN_UNREADABLE=""
 
 # Prints the path from the first "find: <path>: Permission denied" (or
 # "Operation not permitted") line of a find error file, ignoring the
@@ -1190,7 +1190,7 @@ _uninstall_materialize_complete_find0() {
     : > "$output_file" || return 1
     local scan_timeout=""
     local scan_rc=0
-    scan_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
+    scan_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" \
         "$deadline_seconds") || scan_rc=$?
     if [[ $scan_rc -eq 0 ]]; then
         # Keep find's stderr. It is the only way to tell "could not read one
@@ -1204,7 +1204,7 @@ _uninstall_materialize_complete_find0() {
         scan_errors=$(create_temp_file) || return 2
         run_with_timeout "$scan_timeout" "$FIND_BSD" "$@" -print0 \
             < /dev/null > "$output_file" 2> "$scan_errors" || scan_rc=$?
-        if [[ "${MO_DEBUG:-0}" == "1" && $scan_rc -ne 0 ]]; then
+        if [[ "${VO_DEBUG:-0}" == "1" && $scan_rc -ne 0 ]]; then
             local scan_error_detail=""
             # Timeout-backend startup messages precede find's actual error.
             # Keep the first cause line instead of reporting that preamble.
@@ -1218,19 +1218,19 @@ _uninstall_materialize_complete_find0() {
                 [[ -z "$scan_error_detail" ]] || break
             done < "$scan_errors"
             # A caller that passes several start points names them as one.
-            debug_log "Sibling application listing failed (exit $scan_rc): $(mole_terminal_safe_text "${_mole_find0_label:-$1}"): $(mole_terminal_safe_text "${scan_error_detail:0:512}")"
+            debug_log "Sibling application listing failed (exit $scan_rc): $(void_terminal_safe_text "${_void_find0_label:-$1}"): $(void_terminal_safe_text "${scan_error_detail:0:512}")"
         fi
         if [[ $scan_rc -eq 1 && -s "$scan_errors" ]]; then
             # Partial view: the listing is real but not exhaustive, so it can
             # support "something is there" and never "nothing is there".
-            scan_rc="$MOLE_UNINSTALL_SCAN_PARTIAL"
-            if [[ -z "$_MOLE_UNINSTALL_SCAN_UNREADABLE" ]]; then
-                _MOLE_UNINSTALL_SCAN_UNREADABLE=$(_uninstall_first_unreadable_path "$scan_errors") || true
+            scan_rc="$VOID_UNINSTALL_SCAN_PARTIAL"
+            if [[ -z "$_VOID_UNINSTALL_SCAN_UNREADABLE" ]]; then
+                _VOID_UNINSTALL_SCAN_UNREADABLE=$(_uninstall_first_unreadable_path "$scan_errors") || true
             fi
         fi
         rm -f -- "$scan_errors" 2> /dev/null || true # SAFE: exact tracked temp file created above
     fi
-    if [[ $scan_rc -ne 0 && $scan_rc -ne $MOLE_UNINSTALL_SCAN_PARTIAL ]]; then
+    if [[ $scan_rc -ne 0 && $scan_rc -ne $VOID_UNINSTALL_SCAN_PARTIAL ]]; then
         : > "$output_file" || true
         return "$scan_rc"
     fi
@@ -1272,8 +1272,8 @@ _uninstall_live_candidate_is_nested_app() {
 # sorted set of base64(path):app-identity:Info.plist-identity records. Paths stay
 # separately available so the preview can prove that every live sibling was
 # represented in the inventory used to build its deletion plan.
-_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-_MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
+_VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+_VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
 
 _uninstall_insert_sorted_live_record() {
     local record="$1"
@@ -1315,8 +1315,8 @@ _uninstall_live_sibling_record() {
     local deadline_seconds="$3"
     local identity_timeout=""
     local identity_rc=0
-    identity_timeout=$(_mole_timeout_with_deadline \
-        "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || identity_rc=$?
+    identity_timeout=$(_void_timeout_with_deadline \
+        "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || identity_rc=$?
 
     local app_identity=""
     local info_identity=""
@@ -1325,8 +1325,8 @@ _uninstall_live_sibling_record() {
             -f%d:%i:%m "$app" 2> /dev/null) || identity_rc=$?
     fi
     if [[ $identity_rc -eq 0 ]]; then
-        identity_timeout=$(_mole_timeout_with_deadline \
-            "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || identity_rc=$?
+        identity_timeout=$(_void_timeout_with_deadline \
+            "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || identity_rc=$?
     fi
     if [[ $identity_rc -eq 0 ]]; then
         info_identity=$(run_with_timeout "$identity_timeout" "$STAT_BSD" \
@@ -1349,8 +1349,8 @@ _uninstall_materialize_complete_pkg_apps() {
 
     local remaining=""
     local remaining_rc=0
-    remaining=$(_mole_timeout_with_deadline \
-        "$MOLE_TIMEOUT_DISK_VERIFY_SEC" "$deadline_seconds") || remaining_rc=$?
+    remaining=$(_void_timeout_with_deadline \
+        "$VOID_TIMEOUT_DISK_VERIFY_SEC" "$deadline_seconds") || remaining_rc=$?
     [[ $remaining_rc -eq 0 ]] || return "$remaining_rc"
 
     # Allow the on-disk receipt cache (#1383). A cold walk of every non-Apple
@@ -1359,11 +1359,11 @@ _uninstall_materialize_complete_pkg_apps() {
     # receipt plist's mtime, so an install, upgrade or reinstall invalidates
     # it; only a scan that read every receipt is written, and it keeps every
     # receipt-owned .app path, present or not. A stale miss is still fail-closed:
-    # timeout/incomplete paths degrade to MOLE_UNINSTALL_SCAN_PARTIAL and
+    # timeout/incomplete paths degrade to VOID_UNINSTALL_SCAN_PARTIAL and
     # narrow the plan rather than deleting shared leftovers.
     local producer_rc=0
-    MOLE_PKG_RECEIPT_LIST_TIMEOUT="$remaining" \
-        MOLE_PKG_RECEIPT_SCAN_TIMEOUT="$remaining" \
+    VOID_PKG_RECEIPT_LIST_TIMEOUT="$remaining" \
+        VOID_PKG_RECEIPT_SCAN_TIMEOUT="$remaining" \
         pkg_receipt_nonstandard_app_paths \
         --require-complete > "$output_file" || producer_rc=$?
     if [[ $producer_rc -ne 0 ]]; then
@@ -1381,7 +1381,7 @@ _uninstall_resolve_candidate_info_plist() {
     local info="$app/Contents/Info.plist"
     _UNINSTALL_INFO_PLIST_REPLY=""
     # PlayCover bundles are flat, with the plist at the bundle root (#1715).
-    mole_is_playcover_app "$app" && info="$app/Info.plist"
+    void_is_playcover_app "$app" && info="$app/Info.plist"
     if [[ -f "$info" ]]; then
         _UNINSTALL_INFO_PLIST_REPLY="$info"
         return 0
@@ -1410,7 +1410,7 @@ _uninstall_collect_live_sibling_candidate() {
     local info=""
     if ! _uninstall_resolve_candidate_info_plist "$app"; then
         if [[ "$missing_info_is_unknown" == true ]]; then
-            debug_log "Sibling receipt app has no verifiable Info.plist: $(mole_terminal_safe_text "$app")"
+            debug_log "Sibling receipt app has no verifiable Info.plist: $(void_terminal_safe_text "$app")"
             return 2
         fi
         return 1
@@ -1421,8 +1421,8 @@ _uninstall_collect_live_sibling_candidate() {
     local plist_rc=0
     local app_bundle="$pre_bundle"
     if [[ -z "$app_bundle" ]]; then
-        plist_timeout=$(_mole_timeout_with_deadline \
-            "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || plist_rc=$?
+        plist_timeout=$(_void_timeout_with_deadline \
+            "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || plist_rc=$?
         if [[ $plist_rc -eq 0 ]]; then
             app_bundle=$(run_with_timeout "$plist_timeout" plutil \
                 -extract CFBundleIdentifier raw "$info" \
@@ -1430,8 +1430,8 @@ _uninstall_collect_live_sibling_candidate() {
         fi
     fi
     if [[ $plist_rc -ne 0 || -z "$app_bundle" ]]; then
-        if mole_rc_timeout_or_signal "$plist_rc"; then
-            debug_log "Sibling bundle ID probe incomplete (exit $plist_rc): $(mole_terminal_safe_text "$info")"
+        if void_rc_timeout_or_signal "$plist_rc"; then
+            debug_log "Sibling bundle ID probe incomplete (exit $plist_rc): $(void_terminal_safe_text "$info")"
             return "$plist_rc"
         fi
         # A plist that parses and simply carries no CFBundleIdentifier is a
@@ -1444,24 +1444,24 @@ _uninstall_collect_live_sibling_candidate() {
         local lint_rc=0
         local lint_timeout=""
         local lint_budget_rc=0
-        lint_timeout=$(_mole_timeout_with_deadline \
-            "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || lint_budget_rc=$?
+        lint_timeout=$(_void_timeout_with_deadline \
+            "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || lint_budget_rc=$?
         if [[ $lint_budget_rc -eq 0 ]]; then
             run_with_timeout "$lint_timeout" plutil -lint "$info" \
                 > /dev/null 2>&1 || lint_rc=$?
-            if mole_rc_timeout_or_signal "$lint_rc"; then
-                debug_log "Sibling plist validation incomplete (exit $lint_rc): $(mole_terminal_safe_text "$info")"
+            if void_rc_timeout_or_signal "$lint_rc"; then
+                debug_log "Sibling plist validation incomplete (exit $lint_rc): $(void_terminal_safe_text "$info")"
                 return "$lint_rc"
             fi
             [[ $lint_rc -eq 0 ]] && return 1
-            debug_log "Sibling plist cannot be validated (exit $lint_rc): $(mole_terminal_safe_text "$info")"
+            debug_log "Sibling plist cannot be validated (exit $lint_rc): $(void_terminal_safe_text "$info")"
         else
-            debug_log "Sibling plist validation budget exhausted (exit $lint_budget_rc): $(mole_terminal_safe_text "$info")"
+            debug_log "Sibling plist validation budget exhausted (exit $lint_budget_rc): $(void_terminal_safe_text "$info")"
         fi
         return 2
     fi
     local family_rc=0
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="$deadline_seconds"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="$deadline_seconds"
     uninstall_bundles_share_remnants "$bundle_id_lower" "$app_bundle" "$selected_path" "$app" || family_rc=$?
     [[ $family_rc -eq 0 ]] || return "$family_rc"
     _uninstall_live_sibling_path_is_duplicate "$app" && return 1
@@ -1471,7 +1471,7 @@ _uninstall_collect_live_sibling_candidate() {
     live_record=$(_uninstall_live_sibling_record \
         "$app" "$info" "$deadline_seconds") || record_rc=$?
     if [[ $record_rc -ne 0 ]]; then
-        debug_log "Sibling identity snapshot failed (exit $record_rc): $(mole_terminal_safe_text "$app")"
+        debug_log "Sibling identity snapshot failed (exit $record_rc): $(void_terminal_safe_text "$app")"
         return "$record_rc"
     fi
     # shellcheck disable=SC2154 # live_paths/live_records are caller-owned snapshot arrays.
@@ -1498,7 +1498,7 @@ _uninstall_volume_is_unreachable_share() {
     done
     [[ "$listed" == true ]] || return 1
     local probe_timeout="" probe_rc=0
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return 1
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return 1
     # shellcheck disable=SC2016 # Perl expands $ARGV and $! itself.
     run_with_timeout "$probe_timeout" /usr/bin/perl -e \
         'lstat($ARGV[0]) and exit 1; exit($!{ENOENT} ? 0 : 1)' "$entry" \
@@ -1518,9 +1518,9 @@ _uninstall_volume_is_unmounted_unreadable_folder() {
     [[ -d "$entry" && ! -L "$entry" ]] || return 1
     [[ ! -r "$entry" || ! -x "$entry" ]] || return 1
     local probe_timeout="" devices="" probe_rc=0
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return 1
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return 1
     devices=$(run_with_timeout "$probe_timeout" "$STAT_BSD" -f '%d' \
-        "$entry" "$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT" < /dev/null 2> /dev/null) || probe_rc=$?
+        "$entry" "$_VOID_UNINSTALL_LIVE_VOLUMES_ROOT" < /dev/null 2> /dev/null) || probe_rc=$?
     [[ $probe_rc -ge 128 ]] && return "$probe_rc"
     [[ $probe_rc -eq 0 && "$devices" == *$'\n'* ]] || return 1
     local entry_device="${devices%%$'\n'*}"
@@ -1535,7 +1535,7 @@ _uninstall_volume_is_unmounted_unreadable_folder() {
 _uninstall_apfs_volume_list() {
     local deadline_seconds="$1"
     local probe_timeout="" probe_rc=0
-    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return $?
+    probe_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || return $?
     local output=""
     output=$(run_with_timeout "$probe_timeout" /usr/sbin/diskutil apfs list < /dev/null 2> /dev/null) || probe_rc=$?
     [[ $probe_rc -ge 128 ]] && return "$probe_rc"
@@ -1558,8 +1558,8 @@ _uninstall_volume_is_apfs_backup() {
     while [[ "$target" != "/" && "$target" == */ ]]; do
         target="${target%/}"
     done
-    MOLE_APFS_TARGET_MP="$target" /usr/bin/awk '
-        BEGIN { target = ENVIRON["MOLE_APFS_TARGET_MP"] }
+    VOID_APFS_TARGET_MP="$target" /usr/bin/awk '
+        BEGIN { target = ENVIRON["VOID_APFS_TARGET_MP"] }
         /APFS Volume Disk \(Role\):/ {
             is_backup = ($0 ~ /\(Backup\)[[:space:]]*$/)
             next
@@ -1586,19 +1586,19 @@ _uninstall_volume_is_apfs_backup() {
 
 # Return 0 for one or more other live installs, 1 only for a complete
 # proof of absence, 2 for incomplete/unknown state, and preserve signals.
-# A deadline timeout degrades to MOLE_UNINSTALL_SCAN_PARTIAL: out of budget
+# A deadline timeout degrades to VOID_UNINSTALL_SCAN_PARTIAL: out of budget
 # means the scan is incomplete, not that the user cancelled, and machine-wide
 # work such as receipt enumeration can outlive the budget on a healthy Mac
 # (#1340). A successful scan always refreshes the fingerprint globals.
 uninstall_live_bundle_has_other_install() {
     local bundle_id="$1"
     local selected_path="$2"
-    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
-    _MOLE_UNINSTALL_SCAN_UNREADABLE=""
-    mole_is_reverse_dns_bundle_id "$bundle_id" || return 1
+    _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+    _VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
+    _VOID_UNINSTALL_SCAN_UNREADABLE=""
+    void_is_reverse_dns_bundle_id "$bundle_id" || return 1
 
-    local deadline_seconds=$((SECONDS + (2 * MOLE_TIMEOUT_DISK_VERIFY_SEC)))
+    local deadline_seconds=$((SECONDS + (2 * VOID_TIMEOUT_DISK_VERIFY_SEC)))
     local bundle_id_lower
     bundle_id_lower=$(uninstall_normalize_bundle_id "$bundle_id")
     local scan_indeterminate=false
@@ -1613,7 +1613,7 @@ uninstall_live_bundle_has_other_install() {
     local pkg_scan_rc=0
     _uninstall_materialize_complete_pkg_apps "$pkg_paths_file" \
         "$deadline_seconds" || pkg_scan_rc=$?
-    if mole_rc_timeout "$pkg_scan_rc"; then
+    if void_rc_timeout "$pkg_scan_rc"; then
         debug_log "Sibling package receipt scan timed out (exit $pkg_scan_rc)"
         # Receipt enumeration walks every pkgutil receipt on the machine, and
         # a single vendor receipt can hold tens of thousands of paths, so it
@@ -1630,26 +1630,26 @@ uninstall_live_bundle_has_other_install() {
 
     local -a live_roots=()
     local configured_root
-    for configured_root in "${_MOLE_UNINSTALL_LIVE_APP_ROOTS[@]+"${_MOLE_UNINSTALL_LIVE_APP_ROOTS[@]}"}"; do
+    for configured_root in "${_VOID_UNINSTALL_LIVE_APP_ROOTS[@]+"${_VOID_UNINSTALL_LIVE_APP_ROOTS[@]}"}"; do
         live_roots+=("$configured_root")
     done
-    if [[ -d "$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT" ]]; then
+    if [[ -d "$_VOID_UNINSTALL_LIVE_VOLUMES_ROOT" ]]; then
         local volume_roots_file=""
         volume_roots_file=$(create_temp_file) || {
             rm -f -- "$scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
             return 2
         }
         local volume_scan_rc=0
-        local snapshot_root="$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT/com.apple.TimeMachine.localsnapshots"
+        local snapshot_root="$_VOID_UNINSTALL_LIVE_VOLUMES_ROOT/com.apple.TimeMachine.localsnapshots"
         local skip_snapshot_root=false
-        if [[ -d "$snapshot_root" && ! -L "$snapshot_root" && ! -L "$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT" ]]; then
+        if [[ -d "$snapshot_root" && ! -L "$snapshot_root" && ! -L "$_VOID_UNINSTALL_LIVE_VOLUMES_ROOT" ]]; then
             # Only exclude Apple's internal snapshot namespace, not a mounted
             # disk with the same name. Unknown metadata keeps the normal scan.
             local snapshot_metadata="" snapshot_rc=0 metadata_timeout
-            metadata_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || snapshot_rc=$?
+            metadata_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || snapshot_rc=$?
             if [[ $snapshot_rc -eq 0 ]]; then
                 snapshot_metadata=$(run_with_timeout "$metadata_timeout" "$STAT_BSD" -f '%u:%d' \
-                    "$snapshot_root" "$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT" < /dev/null 2> /dev/null) || snapshot_rc=$?
+                    "$snapshot_root" "$_VOID_UNINSTALL_LIVE_VOLUMES_ROOT" < /dev/null 2> /dev/null) || snapshot_rc=$?
             fi
             if [[ $snapshot_rc -ge 128 ]]; then
                 rm -f -- "$volume_roots_file" "$scan_file" "$pkg_paths_file" 2> /dev/null || true # SAFE: exact tracked temp files created above
@@ -1671,7 +1671,7 @@ uninstall_live_bundle_has_other_install() {
         # still makes the scan incomplete. An unknown mount table excludes
         # nothing.
         local network_mounts="" mount_rc=0 mount_timeout
-        mount_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || mount_rc=$?
+        mount_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || mount_rc=$?
         if [[ $mount_rc -eq 0 ]]; then
             network_mounts=$(run_with_timeout "$mount_timeout" /sbin/mount -t smbfs,nfs,afpfs,webdav \
                 < /dev/null 2> /dev/null) || mount_rc=$?
@@ -1688,14 +1688,14 @@ uninstall_live_bundle_has_other_install() {
         local volume_entry restore_glob_options="" share_rc=0
         local apfs_list_loaded=false
         local apfs_list=""
-        if [[ ! -r "$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT" || ! -x "$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT" ]]; then
+        if [[ ! -r "$_VOID_UNINSTALL_LIVE_VOLUMES_ROOT" || ! -x "$_VOID_UNINSTALL_LIVE_VOLUMES_ROOT" ]]; then
             # An empty glob here would read as "no volumes" and prove absence.
-            debug_log "Sibling volumes root cannot be listed: $(mole_terminal_safe_text "$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT")"
+            debug_log "Sibling volumes root cannot be listed: $(void_terminal_safe_text "$_VOID_UNINSTALL_LIVE_VOLUMES_ROOT")"
             scan_indeterminate=true
         else
             restore_glob_options=$(shopt -p dotglob nullglob || true)
             shopt -s dotglob nullglob
-            for volume_entry in "$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT"/*; do
+            for volume_entry in "$_VOID_UNINSTALL_LIVE_VOLUMES_ROOT"/*; do
                 if [[ "$skip_snapshot_root" == true && "$volume_entry" == "$snapshot_root" ]]; then
                     continue
                 fi
@@ -1703,7 +1703,7 @@ uninstall_live_bundle_has_other_install() {
                 _uninstall_volume_is_unreachable_share "$volume_entry" "$network_mounts" \
                     "$deadline_seconds" || share_rc=$?
                 if [[ $share_rc -eq 0 ]]; then
-                    debug_log "Skipping unreachable network share: $(mole_terminal_safe_text "$volume_entry")"
+                    debug_log "Skipping unreachable network share: $(void_terminal_safe_text "$volume_entry")"
                     continue
                 elif [[ $share_rc -ge 128 ]]; then
                     eval "$restore_glob_options"
@@ -1714,7 +1714,7 @@ uninstall_live_bundle_has_other_install() {
                 _uninstall_volume_is_unmounted_unreadable_folder "$volume_entry" \
                     "$deadline_seconds" || share_rc=$?
                 if [[ $share_rc -eq 0 ]]; then
-                    debug_log "Skipping unreadable folder that is not a mounted volume: $(mole_terminal_safe_text "$volume_entry")"
+                    debug_log "Skipping unreadable folder that is not a mounted volume: $(void_terminal_safe_text "$volume_entry")"
                     continue
                 elif [[ $share_rc -ge 128 ]]; then
                     eval "$restore_glob_options"
@@ -1734,7 +1734,7 @@ uninstall_live_bundle_has_other_install() {
                         [[ $apfs_rc -eq 0 ]] || apfs_list=""
                     fi
                     if _uninstall_volume_is_apfs_backup "$volume_entry" "$apfs_list"; then
-                        debug_log "Skipping unreadable APFS Backup volume: $(mole_terminal_safe_text "$volume_entry")"
+                        debug_log "Skipping unreadable APFS Backup volume: $(void_terminal_safe_text "$volume_entry")"
                         continue
                     fi
                 fi
@@ -1743,7 +1743,7 @@ uninstall_live_bundle_has_other_install() {
             eval "$restore_glob_options"
         fi
         if [[ ${#volume_starts[@]} -gt 0 ]]; then
-            local _mole_find0_label="$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT"
+            local _void_find0_label="$_VOID_UNINSTALL_LIVE_VOLUMES_ROOT"
             _uninstall_materialize_complete_find0 "$volume_roots_file" \
                 "$deadline_seconds" "${volume_starts[@]}" \
                 -mindepth 1 -maxdepth 1 \
@@ -1752,7 +1752,7 @@ uninstall_live_bundle_has_other_install() {
                 \( \( -type d -o -type l \) -iname '*.app' \) \
                 \) || volume_scan_rc=$?
         fi
-        if [[ $volume_scan_rc -eq $MOLE_UNINSTALL_SCAN_PARTIAL ]] || mole_rc_timeout "$volume_scan_rc"; then
+        if [[ $volume_scan_rc -eq $VOID_UNINSTALL_SCAN_PARTIAL ]] || void_rc_timeout "$volume_scan_rc"; then
             debug_log "Sibling volume discovery incomplete (exit $volume_scan_rc)"
             # Some volume was unreadable, or the budget ran out before every
             # volume was listed. Keep the roots we did see and carry the
@@ -1766,7 +1766,7 @@ uninstall_live_bundle_has_other_install() {
         fi
         local volume_root
         while IFS= read -r -d '' volume_root; do
-            local volume_relative="${volume_root#"$_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT"/}"
+            local volume_relative="${volume_root#"$_VOID_UNINSTALL_LIVE_VOLUMES_ROOT"/}"
             [[ "$volume_relative" != "$volume_root" && "$volume_relative" == */* ]] || continue
             live_roots+=("$volume_root")
         done < "$volume_roots_file"
@@ -1781,13 +1781,13 @@ uninstall_live_bundle_has_other_install() {
         # Default find does not traverse a symlink used as its starting root.
         # An empty listing there cannot prove that no sibling app survives.
         if [[ -L "$root" ]]; then
-            debug_log "Sibling application root is a symlink; installation state is unknown: $(mole_terminal_safe_text "$root")"
+            debug_log "Sibling application root is a symlink; installation state is unknown: $(void_terminal_safe_text "$root")"
             result=2
             break
         fi
         [[ -e "$root" ]] || continue
         if [[ ! -d "$root" || ! -r "$root" ]]; then
-            debug_log "Sibling application root is not a readable directory: $(mole_terminal_safe_text "$root")"
+            debug_log "Sibling application root is not a readable directory: $(void_terminal_safe_text "$root")"
             result=2
             break
         fi
@@ -1798,15 +1798,15 @@ uninstall_live_bundle_has_other_install() {
             "$deadline_seconds" "$root" -maxdepth 3 \
             \( -type d -name '.*' ! -iname '*.app' ! -path "$root" -prune \) -o \
             \( \( -type d -o -type l \) -iname '*.app' -prune \) || scan_rc=$?
-        if [[ $scan_rc -eq $MOLE_UNINSTALL_SCAN_PARTIAL ]]; then
-            debug_log "Sibling application root scan incomplete (exit $scan_rc): $(mole_terminal_safe_text "$root")"
+        if [[ $scan_rc -eq $VOID_UNINSTALL_SCAN_PARTIAL ]]; then
+            debug_log "Sibling application root scan incomplete (exit $scan_rc): $(void_terminal_safe_text "$root")"
             # Unreadable subpaths under an app root. The apps this listing did
             # find are still real, so keep going and let the doubt decide the
             # verdict at the end rather than discarding the whole scan.
             scan_indeterminate=true
         elif [[ $scan_rc -ne 0 ]]; then
-            debug_log "Sibling application root scan failed (exit $scan_rc): $(mole_terminal_safe_text "$root")"
-            mole_rc_timeout_or_signal "$scan_rc" && result=$scan_rc || result=2
+            debug_log "Sibling application root scan failed (exit $scan_rc): $(void_terminal_safe_text "$root")"
+            void_rc_timeout_or_signal "$scan_rc" && result=$scan_rc || result=2
             break
         fi
 
@@ -1833,7 +1833,7 @@ uninstall_live_bundle_has_other_install() {
                 result=2
                 break
             }
-            _mole_plutil_batch_extract_cfbundle_ids "$_sib_batch_file" "$deadline_seconds" "${_sib_infos[@]}" || _sib_batch_rc=$?
+            _void_plutil_batch_extract_cfbundle_ids "$_sib_batch_file" "$deadline_seconds" "${_sib_infos[@]}" || _sib_batch_rc=$?
             if [[ $_sib_batch_rc -eq 0 && -f "$_sib_batch_file" ]]; then
                 local _sib_bid="" _sib_bi=0
                 while IFS= read -r _sib_bid && [[ $_sib_bi -lt ${#_sib_app_slot[@]} ]]; do
@@ -1842,7 +1842,7 @@ uninstall_live_bundle_has_other_install() {
                 done < "$_sib_batch_file"
             fi
             rm -f -- "$_sib_batch_file" 2> /dev/null || true # SAFE: exact temporary batch plutil output file
-            if mole_rc_timeout_or_signal "$_sib_batch_rc"; then
+            if void_rc_timeout_or_signal "$_sib_batch_rc"; then
                 result=$_sib_batch_rc
                 break
             elif [[ $_sib_batch_rc -ne 0 ]]; then
@@ -1860,15 +1860,15 @@ uninstall_live_bundle_has_other_install() {
             if [[ $candidate_rc -eq 0 ]]; then
                 result=0
             elif [[ $candidate_rc -ne 1 ]]; then
-                mole_rc_timeout_or_signal "$candidate_rc" && result=$candidate_rc || result=2
+                void_rc_timeout_or_signal "$candidate_rc" && result=$candidate_rc || result=2
                 break
             fi
             _sib_i=$((_sib_i + 1))
         done
-        { [[ $result -eq 2 ]] || mole_rc_timeout_or_signal "$result"; } && break
+        { [[ $result -eq 2 ]] || void_rc_timeout_or_signal "$result"; } && break
     done
 
-    if [[ $result -ne 2 ]] && ! mole_rc_timeout_or_signal "$result"; then
+    if [[ $result -ne 2 ]] && ! void_rc_timeout_or_signal "$result"; then
         local pkg_app
         local -a _pkg_apps=() _pkg_infos=() _pkg_bundles=() _pkg_app_slot=()
         while IFS= read -r pkg_app; do
@@ -1889,7 +1889,7 @@ uninstall_live_bundle_has_other_install() {
             local _pkg_batch_file="" _pkg_batch_rc=0
             _pkg_batch_file=$(create_temp_file) || result=2
             if [[ $result -ne 2 ]]; then
-                _mole_plutil_batch_extract_cfbundle_ids "$_pkg_batch_file" "$deadline_seconds" "${_pkg_infos[@]}" || _pkg_batch_rc=$?
+                _void_plutil_batch_extract_cfbundle_ids "$_pkg_batch_file" "$deadline_seconds" "${_pkg_infos[@]}" || _pkg_batch_rc=$?
                 if [[ $_pkg_batch_rc -eq 0 && -f "$_pkg_batch_file" ]]; then
                     local _pkg_bid="" _pkg_bi=0
                     while IFS= read -r _pkg_bid && [[ $_pkg_bi -lt ${#_pkg_app_slot[@]} ]]; do
@@ -1898,7 +1898,7 @@ uninstall_live_bundle_has_other_install() {
                     done < "$_pkg_batch_file"
                 fi
                 rm -f -- "$_pkg_batch_file" 2> /dev/null || true # SAFE: exact temporary batch plutil output file
-                if mole_rc_timeout_or_signal "$_pkg_batch_rc"; then
+                if void_rc_timeout_or_signal "$_pkg_batch_rc"; then
                     result=$_pkg_batch_rc
                 elif [[ $_pkg_batch_rc -ne 0 ]]; then
                     result=2
@@ -1906,7 +1906,7 @@ uninstall_live_bundle_has_other_install() {
             fi
         fi
 
-        if [[ $result -ne 2 ]] && ! mole_rc_timeout_or_signal "$result"; then
+        if [[ $result -ne 2 ]] && ! void_rc_timeout_or_signal "$result"; then
             local _pkg_i=0
             while ((_pkg_i < ${#_pkg_apps[@]})); do
                 local candidate_rc=0
@@ -1916,7 +1916,7 @@ uninstall_live_bundle_has_other_install() {
                 if [[ $candidate_rc -eq 0 ]]; then
                     result=0
                 elif [[ $candidate_rc -ne 1 ]]; then
-                    mole_rc_timeout_or_signal "$candidate_rc" && result=$candidate_rc || result=2
+                    void_rc_timeout_or_signal "$candidate_rc" && result=$candidate_rc || result=2
                     break
                 fi
                 _pkg_i=$((_pkg_i + 1))
@@ -1927,20 +1927,20 @@ uninstall_live_bundle_has_other_install() {
     rm -f -- "$scan_file" "$pkg_paths_file" 2> /dev/null || true # SAFE: exact tracked temp files created above
     if [[ $result -eq 0 ]]; then
         local IFS=$'\n'
-        _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT="${live_records[*]}"
-        _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=("${live_paths[@]}")
+        _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT="${live_records[*]}"
+        _VOID_UNINSTALL_LIVE_SIBLING_PATHS=("${live_paths[@]}")
     fi
     # Absence is a claim only an exhaustive scan can make. A partial one that
     # found nothing means "not seen", which for a delete decision has to read
     # as "may exist" so the caller keeps the narrow plan.
     if [[ "$scan_indeterminate" == true && "$result" -eq 1 ]]; then
-        result="$MOLE_UNINSTALL_SCAN_PARTIAL"
+        result="$VOID_UNINSTALL_SCAN_PARTIAL"
     fi
     # A per-root or per-candidate probe that ran out of budget is the same
     # incomplete scan, not a user cancellation: nothing above maps 124 to a
     # key press. Signals returned earlier stay untouched.
-    if mole_rc_timeout "$result"; then
-        result="$MOLE_UNINSTALL_SCAN_PARTIAL"
+    if void_rc_timeout "$result"; then
+        result="$VOID_UNINSTALL_SCAN_PARTIAL"
     fi
     return "$result"
 }
@@ -1985,7 +1985,7 @@ _uninstall_live_fingerprint_without_successful_paths() {
 }
 
 uninstall_bundle_id_has_surviving_sibling() {
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))}"
     local bundle_id="$1"
     local app_path="$2"
 
@@ -2000,7 +2000,7 @@ uninstall_bundle_id_has_surviving_sibling() {
         IFS='|' read -r _ other_path _ other_bundle _ _ _ <<< "$row"
         local family_rc=0
         uninstall_bundles_share_remnants "$bundle_id_lower" "$other_bundle" "$app_path" "$other_path" || family_rc=$?
-        mole_rc_signal "$family_rc" && return "$family_rc"
+        void_rc_signal "$family_rc" && return "$family_rc"
         [[ $family_rc -eq 0 ]] || continue
         [[ "$other_path" == "$app_path" ]] && continue
         [[ -d "$other_path" ]] || continue
@@ -2026,7 +2026,7 @@ uninstall_bundle_id_has_surviving_sibling() {
 # one per line. Used to detect when the selected app's own names collide with
 # the survivor's, in which case name-derived cleanup must be suppressed too.
 uninstall_surviving_sibling_names() {
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))}"
     local bundle_id="$1"
     local app_path="$2"
 
@@ -2040,7 +2040,7 @@ uninstall_surviving_sibling_names() {
         IFS='|' read -r _ other_path other_name other_bundle _ _ _ <<< "$row"
         local family_rc=0
         uninstall_bundles_share_remnants "$bundle_id_lower" "$other_bundle" "$app_path" "$other_path" || family_rc=$?
-        mole_rc_signal "$family_rc" && return "$family_rc"
+        void_rc_signal "$family_rc" && return "$family_rc"
         [[ $family_rc -eq 0 ]] || continue
         [[ "$other_path" == "$app_path" ]] && continue
         [[ -d "$other_path" ]] || continue
@@ -2109,8 +2109,8 @@ _uninstall_app_running_by_executable() {
     local exec_name="$2"
     local escaped=""
 
-    mole_is_shared_runtime_executable "$exec_name" && return 1
-    escaped=$(_mole_process_pattern_literal "${exec_name:-$app_name}") || return 1
+    void_is_shared_runtime_executable "$exec_name" && return 1
+    escaped=$(_void_process_pattern_literal "${exec_name:-$app_name}") || return 1
     pgrep -qx "$escaped" 2> /dev/null
 }
 
@@ -2145,7 +2145,7 @@ _batch_selected_app_identity() {
     local app_path="$1"
     local identity=""
     local identity_rc=0
-    identity=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    identity=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         "$STAT_BSD" -f%d:%i:%m "$app_path" 2> /dev/null) || identity_rc=$?
     [[ $identity_rc -eq 0 ]] || return "$identity_rc"
     [[ "$identity" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]] || return 1
@@ -2155,7 +2155,7 @@ _batch_selected_app_identity() {
 _batch_selected_app_info_identity() {
     local app_path="$1"
     local info="$app_path/Contents/Info.plist"
-    mole_is_playcover_app "$app_path" && info="$app_path/Info.plist"
+    void_is_playcover_app "$app_path" && info="$app_path/Info.plist"
     if [[ ! -e "$info" && ! -L "$info" ]]; then
         printf '%s\n' "missing"
         return 0
@@ -2163,7 +2163,7 @@ _batch_selected_app_info_identity() {
 
     local identity=""
     local identity_rc=0
-    identity=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    identity=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         "$STAT_BSD" -f%d:%i:%m "$info" 2> /dev/null) || identity_rc=$?
     [[ $identity_rc -eq 0 ]] || return "$identity_rc"
     [[ "$identity" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]] || return 1
@@ -2190,15 +2190,15 @@ _batch_selected_app_plan_matches() {
 }
 
 _batch_scan_app_details() {
-    local _MOLE_BREW_BATCH_LIST_READY=0 _MOLE_BREW_BATCH_LIST="" _MOLE_BREW_BATCH_LIST_RC=0
-    local _MOLE_BREW_BATCH_ROOM_READY=0 _MOLE_BREW_BATCH_ROOM_FILE="" _MOLE_BREW_BATCH_ROOM_RC=0
-    local _MOLE_BREW_BATCH_INFO_READY=0 _MOLE_BREW_BATCH_INFO_DIR=""
+    local _VOID_BREW_BATCH_LIST_READY=0 _VOID_BREW_BATCH_LIST="" _VOID_BREW_BATCH_LIST_RC=0
+    local _VOID_BREW_BATCH_ROOM_READY=0 _VOID_BREW_BATCH_ROOM_FILE="" _VOID_BREW_BATCH_ROOM_RC=0
+    local _VOID_BREW_BATCH_INFO_READY=0 _VOID_BREW_BATCH_INFO_DIR=""
     local inventory_dir="" scan_rc=0
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE=$((SECONDS + (2 * MOLE_TIMEOUT_DISK_VERIFY_SEC)))
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE=$((SECONDS + (2 * VOID_TIMEOUT_DISK_VERIFY_SEC)))
     if [[ ${#selected_apps[@]} -gt 1 ]] && is_homebrew_available; then
         inventory_dir=$(create_temp_dir) || return 1
-        _MOLE_BREW_BATCH_ROOM_FILE="$inventory_dir/caskroom"
-        _mole_brew_prepare_batch_inventory || scan_rc=$?
+        _VOID_BREW_BATCH_ROOM_FILE="$inventory_dir/caskroom"
+        _void_brew_prepare_batch_inventory || scan_rc=$?
         if [[ $scan_rc -eq 0 ]]; then
             local -a _batch_brew_paths=()
             local _batch_sel _batch_app_path
@@ -2207,10 +2207,10 @@ _batch_scan_app_details() {
                 IFS='|' read -r _ _batch_app_path _ <<< "$_batch_sel"
                 [[ -n "$_batch_app_path" ]] && _batch_brew_paths+=("$_batch_app_path")
             done
-            _MOLE_BREW_BATCH_INFO_DIR="$inventory_dir/info"
-            mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR" || _MOLE_BREW_BATCH_INFO_DIR=""
-            if [[ -n "$_MOLE_BREW_BATCH_INFO_DIR" && ${#_batch_brew_paths[@]} -gt 0 ]]; then
-                _mole_brew_prefetch_cask_info --timeout-to-probe "${_batch_brew_paths[@]}" || scan_rc=$?
+            _VOID_BREW_BATCH_INFO_DIR="$inventory_dir/info"
+            mkdir -p "$_VOID_BREW_BATCH_INFO_DIR" || _VOID_BREW_BATCH_INFO_DIR=""
+            if [[ -n "$_VOID_BREW_BATCH_INFO_DIR" && ${#_batch_brew_paths[@]} -gt 0 ]]; then
+                _void_brew_prefetch_cask_info --timeout-to-probe "${_batch_brew_paths[@]}" || scan_rc=$?
             fi
         fi
     fi
@@ -2226,7 +2226,7 @@ _batch_scan_app_details() {
 _batch_scan_app_details_impl() {
     # All selected-app discovery shares one wall-clock budget. Individual
     # producer probes clamp themselves to this deadline.
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + (2 * MOLE_TIMEOUT_DISK_VERIFY_SEC)))}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + (2 * VOID_TIMEOUT_DISK_VERIFY_SEC)))}"
     # Cache current user outside loop
     local current_user=$(whoami)
 
@@ -2257,7 +2257,7 @@ _batch_scan_app_details_impl() {
         local app_identity=""
         local app_identity_rc=0
         app_identity=$(_batch_selected_app_identity "$app_path") || app_identity_rc=$?
-        if mole_rc_timeout_or_signal "$app_identity_rc"; then
+        if void_rc_timeout_or_signal "$app_identity_rc"; then
             return "$app_identity_rc"
         elif [[ $app_identity_rc -ne 0 ]]; then
             manual_removal_apps+=("$app_name")
@@ -2267,7 +2267,7 @@ _batch_scan_app_details_impl() {
         local app_info_identity_rc=0
         app_info_identity=$(_batch_selected_app_info_identity \
             "$app_path") || app_info_identity_rc=$?
-        if mole_rc_timeout_or_signal "$app_info_identity_rc"; then
+        if void_rc_timeout_or_signal "$app_info_identity_rc"; then
             return "$app_info_identity_rc"
         elif [[ $app_info_identity_rc -ne 0 ]]; then
             manual_removal_apps+=("$app_name")
@@ -2300,19 +2300,19 @@ _batch_scan_app_details_impl() {
             live_sibling_present=true
         elif [[ $live_sibling_rc -eq 1 ]]; then
             : # Complete absence proof; the empty fingerprint is authoritative.
-        elif [[ $live_sibling_rc -eq $MOLE_UNINSTALL_SCAN_PARTIAL ]]; then
+        elif [[ $live_sibling_rc -eq $VOID_UNINSTALL_SCAN_PARTIAL ]]; then
             # The scan ran but could not read every path, so it cannot rule a
             # sibling out. Treat that exactly like finding one: narrow the plan
-            # and keep going. Aborting here is what left `mo uninstall` exiting
+            # and keep going. Aborting here is what left `vo uninstall` exiting
             # 1 with a debug-only line for apps whose scan touched anything TCC
             # protects (#1339, #1340).
             live_sibling_present=true
             # Printed with this app's preview, not here: the scan spinner owns
             # this line, and the note belongs next to the plan it explains.
             local unreadable_what="some paths unreadable"
-            if [[ -n "${_MOLE_UNINSTALL_SCAN_UNREADABLE:-}" ]]; then
+            if [[ -n "${_VOID_UNINSTALL_SCAN_UNREADABLE:-}" ]]; then
                 # The note is printed with echo -e, so a backslash in the path stays literal.
-                unreadable_what="cannot read $(mole_terminal_safe_text "$_MOLE_UNINSTALL_SCAN_UNREADABLE")"
+                unreadable_what="cannot read $(void_terminal_safe_text "$_VOID_UNINSTALL_SCAN_UNREADABLE")"
                 unreadable_what="${unreadable_what//\\/\\\\}"
             fi
             leftover_notes+=("$app_path|Shared leftovers kept ($unreadable_what)")
@@ -2330,23 +2330,23 @@ _batch_scan_app_details_impl() {
             leftover_notes+=("$app_path|Shared leftovers kept (other copies unchecked)")
             debug_log "Could not complete the live same-bundle scan for $app_name (exit $live_sibling_rc)"
         fi
-        local preview_live_sibling_fingerprint="$_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT"
+        local preview_live_sibling_fingerprint="$_VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT"
 
         # Receipt enumeration is machine-wide and can consume the whole shared
         # discovery budget on an Xcode Mac (#1383). Guarantee a minimum floor
         # for the selected-app remnant walk so a long sibling scan cannot
         # starve leftover matching and hard-abort the batch with 124.
-        local remnant_floor=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))
-        if ((_MOLE_UNINSTALL_DISCOVERY_DEADLINE < remnant_floor)); then
-            debug_log "Extending uninstall discovery deadline by ${MOLE_TIMEOUT_HINT_SCAN_SEC}s for remnant scan of $app_name"
-            _MOLE_UNINSTALL_DISCOVERY_DEADLINE=$remnant_floor
+        local remnant_floor=$((SECONDS + VOID_TIMEOUT_HINT_SCAN_SEC))
+        if ((_VOID_UNINSTALL_DISCOVERY_DEADLINE < remnant_floor)); then
+            debug_log "Extending uninstall discovery deadline by ${VOID_TIMEOUT_HINT_SCAN_SEC}s for remnant scan of $app_name"
+            _VOID_UNINSTALL_DISCOVERY_DEADLINE=$remnant_floor
         fi
 
         local sibling_guard="none" row_sibling_rc=1
         if [[ "$live_sibling_present" != true ]]; then
             row_sibling_rc=0
             uninstall_bundle_id_has_surviving_sibling "$bundle_id" "$app_path" || row_sibling_rc=$?
-            mole_rc_signal "$row_sibling_rc" && return "$row_sibling_rc"
+            void_rc_signal "$row_sibling_rc" && return "$row_sibling_rc"
         fi
         if [[ "$live_sibling_present" == true ]]; then
             sibling_guard="guard_login"
@@ -2364,7 +2364,7 @@ _batch_scan_app_details_impl() {
             local survivor_names
             local survivor_names_rc=0
             survivor_names=$(uninstall_surviving_sibling_names "$bundle_id" "$app_path") || survivor_names_rc=$?
-            mole_rc_signal "$survivor_names_rc" && return "$survivor_names_rc"
+            void_rc_signal "$survivor_names_rc" && return "$survivor_names_rc"
             local discovery_lower discovery_base_lower display_lower
             discovery_lower=$(printf '%s' "$discovery_app_name" | LC_ALL=C tr '[:upper:]' '[:lower:]')
             discovery_base_lower=$(uninstall_strip_version_suffix "$discovery_app_name" | LC_ALL=C tr '[:upper:]' '[:lower:]')
@@ -2408,7 +2408,7 @@ _batch_scan_app_details_impl() {
         # Check running app by bundle executable if available
         local exec_name=""
         local info_plist="$app_path/Contents/Info.plist"
-        mole_is_playcover_app "$app_path" && info_plist="$app_path/Info.plist"
+        void_is_playcover_app "$app_path" && info_plist="$app_path/Info.plist"
         if [[ -e "$info_plist" ]]; then
             exec_name=$(plutil -extract CFBundleExecutable raw "$info_plist" 2> /dev/null || echo "")
         fi
@@ -2424,7 +2424,7 @@ _batch_scan_app_details_impl() {
             local detected_cask=""
             local cask_detect_rc=0
             detected_cask=$(get_brew_cask_name "$app_path" 2> /dev/null) || cask_detect_rc=$?
-            if mole_rc_timeout_or_signal "$cask_detect_rc"; then
+            if void_rc_timeout_or_signal "$cask_detect_rc"; then
                 return "$cask_detect_rc"
             elif [[ $cask_detect_rc -ne 0 && $cask_detect_rc -ne 1 ]]; then
                 # A cask brew cannot parse still lists cleanly under
@@ -2450,7 +2450,7 @@ _batch_scan_app_details_impl() {
         # Permanent removal still treats foreign ownership as requiring sudo.
         local needs_sudo=false
         local app_owner=$(get_file_owner "$app_path")
-        local delete_mode="${MOLE_DELETE_MODE:-permanent}"
+        local delete_mode="${VOID_DELETE_MODE:-permanent}"
         if [[ ! -w "$(dirname "$app_path")" ]] ||
             { [[ "$delete_mode" != "trash" ]] &&
                 { [[ "$app_owner" == "root" ]] ||
@@ -2464,7 +2464,7 @@ _batch_scan_app_details_impl() {
         # any launch/login/process teardown. Homebrew casks stay on their
         # package-manager path and never use this direct-app preflight.
         if [[ "$needs_sudo" == true && "$is_brew_cask" != "true" ]] &&
-            _mole_privileged_path_has_mutable_ancestor "$app_path"; then
+            _void_privileged_path_has_mutable_ancestor "$app_path"; then
             manual_removal_apps+=("$app_name")
             continue
         fi
@@ -2472,17 +2472,17 @@ _batch_scan_app_details_impl() {
         _batch_scan_stage="application size check"
         local app_size_kb="0"
         local app_size_rc=0
-        if ! mole_sizing_would_ask_for_app_data "$app_path"; then
+        if ! void_sizing_would_ask_for_app_data "$app_path"; then
             app_size_kb=$(get_path_size_kb "$app_path") || app_size_rc=$?
         fi
-        mole_rc_timeout_or_signal "$app_size_rc" && return "$app_size_rc"
+        void_rc_timeout_or_signal "$app_size_rc" && return "$app_size_rc"
         [[ $app_size_rc -eq 0 && "$app_size_kb" =~ ^[0-9]+$ ]] || app_size_kb=0
         local preview_selector="" preview_selector_rc=0
         local selector_bundle_id
-        mole_ascii_lowercase selector_bundle_id "$bundle_id"
+        void_ascii_lowercase selector_bundle_id "$bundle_id"
         if [[ "$selector_bundle_id" == com.jetbrains.* ]]; then
-            preview_selector=$(mole_uninstall_jetbrains_selector "$app_path" "$bundle_id") || preview_selector_rc=$?
-            mole_rc_signal "$preview_selector_rc" && return "$preview_selector_rc"
+            preview_selector=$(void_uninstall_jetbrains_selector "$app_path" "$bundle_id") || preview_selector_rc=$?
+            void_rc_signal "$preview_selector_rc" && return "$preview_selector_rc"
         fi
         local related_files="" diag_user="" diag_system=""
         # system_files is a newline-separated string, not an array.
@@ -2502,12 +2502,12 @@ _batch_scan_app_details_impl() {
             [[ "$sibling_guard" != "none" ]] && sibling_survives=1
             _batch_scan_stage="leftover scan"
             local discovery_rc=0
-            related_files=$(MOLE_UNINSTALL_SIBLING_SURVIVES="$sibling_survives" \
-                _MOLE_UNINSTALL_SELECTOR_APP="$app_path" \
-                _MOLE_UNINSTALL_SELECTED_SELECTOR="$preview_selector" \
+            related_files=$(VOID_UNINSTALL_SIBLING_SURVIVES="$sibling_survives" \
+                _VOID_UNINSTALL_SELECTOR_APP="$app_path" \
+                _VOID_UNINSTALL_SELECTED_SELECTOR="$preview_selector" \
                 find_app_files "$bundle_id" "$discovery_app_name" \
                 "$app_path") || discovery_rc=$?
-            if mole_rc_timeout "$discovery_rc"; then
+            if void_rc_timeout "$discovery_rc"; then
                 # Out of budget after a heavy machine-wide probe (#1383): keep
                 # the selected app removable and leave leftovers alone rather
                 # than aborting the whole batch with "nothing was removed".
@@ -2524,13 +2524,13 @@ _batch_scan_app_details_impl() {
             # which name is passed in. Leaving crash logs behind is the
             # fail-safe direction. Skip follow-on probes when leftover
             # discovery already timed out so we do not burn the floor budget.
-            if [[ "$sibling_guard" == "none" ]] && ! mole_rc_timeout "$discovery_rc"; then
+            if [[ "$sibling_guard" == "none" ]] && ! void_rc_timeout "$discovery_rc"; then
                 _batch_scan_stage="diagnostic report scan"
                 local diag_rc=0
                 diag_user=$(get_diagnostic_report_paths_for_app "$app_path" \
                     "$discovery_app_name" \
                     "$HOME/Library/Logs/DiagnosticReports") || diag_rc=$?
-                if mole_rc_timeout "$diag_rc"; then
+                if void_rc_timeout "$diag_rc"; then
                     diag_user=""
                     debug_log "Diagnostic report scan timed out for $app_name"
                 elif [[ $diag_rc -ne 0 ]]; then
@@ -2543,19 +2543,19 @@ _batch_scan_app_details_impl() {
                 diag_rc=0
                 diag_system=$(get_diagnostic_report_paths_for_app "$app_path" \
                     "$discovery_app_name" "/Library/Logs/DiagnosticReports") || diag_rc=$?
-                if mole_rc_timeout "$diag_rc"; then
+                if void_rc_timeout "$diag_rc"; then
                     diag_system=""
                     debug_log "System diagnostic report scan timed out for $app_name"
                 elif [[ $diag_rc -ne 0 ]]; then
                     return "$diag_rc"
                 fi
             fi
-            if ! mole_rc_timeout "$discovery_rc"; then
+            if ! void_rc_timeout "$discovery_rc"; then
                 _batch_scan_stage="system leftover scan"
                 local system_rc=0
                 system_files=$(find_app_system_files \
                     "$bundle_id" "$discovery_app_name" "$app_path") || system_rc=$?
-                if mole_rc_timeout "$system_rc"; then
+                if void_rc_timeout "$system_rc"; then
                     system_files=""
                     debug_log "System leftover scan timed out for $app_name"
                 elif [[ $system_rc -ne 0 ]]; then
@@ -2568,7 +2568,7 @@ _batch_scan_app_details_impl() {
         local eligible_related_files="" related_path=""
         while IFS= read -r related_path; do
             [[ -n "$related_path" ]] || continue
-            if MOLE_UNINSTALL_MODE=1 should_protect_path "$related_path"; then
+            if VOID_UNINSTALL_MODE=1 should_protect_path "$related_path"; then
                 continue
             fi
             eligible_related_files=$(append_line "$eligible_related_files" "$related_path")
@@ -2599,7 +2599,7 @@ _batch_scan_app_details_impl() {
         has_sensitive_data "$related_files" 2> /dev/null || sensitive_rc=$?
         if [[ $sensitive_rc -eq 0 ]]; then
             has_sensitive_data="true"
-        elif mole_rc_timeout_or_signal "$sensitive_rc"; then
+        elif void_rc_timeout_or_signal "$sensitive_rc"; then
             return "$sensitive_rc"
         fi
 
@@ -2616,7 +2616,7 @@ _batch_scan_app_details_impl() {
         local login_helpers_rc=0
         login_item_helpers=$(discover_login_item_helper_bundle_ids \
             "$app_path") || login_helpers_rc=$?
-        if mole_rc_timeout "$login_helpers_rc"; then
+        if void_rc_timeout "$login_helpers_rc"; then
             login_item_helpers=""
             debug_log "Login-item helper discovery timed out for $app_name"
         elif [[ $login_helpers_rc -ne 0 ]]; then
@@ -2641,8 +2641,8 @@ _batch_scan_app_details_impl() {
     if [[ ${#manual_removal_apps[@]} -gt 0 ]]; then
         local manual_name
         for manual_name in "${manual_removal_apps[@]}"; do
-            log_warning "$(_uninstall_display_text "$manual_name") cannot be removed safely by Mole from this location"
-            log_info "Move it to Trash in Finder; Mole left protected containers and app data untouched"
+            log_warning "$(_uninstall_display_text "$manual_name") cannot be removed safely by Void from this location"
+            log_info "Move it to Trash in Finder; Void left protected containers and app data untouched"
         done
     fi
 }
@@ -2661,7 +2661,7 @@ _batch_preview_and_confirm() {
     local -a _review_personal_paths=() _review_selected_paths=()
     # Leftover sizes for this confirmation screen only; see
     # _uninstall_print_preview_paths.
-    local -a _MOLE_PREVIEW_SIZE_KEYS=() _MOLE_PREVIEW_SIZE_VALS=()
+    local -a _VOID_PREVIEW_SIZE_KEYS=() _VOID_PREVIEW_SIZE_VALS=()
     _uninstall_prepare_data_review || return $?
     while true; do
         local size_display=$(bytes_to_human "$((total_estimated_size * 1024))")
@@ -2719,7 +2719,7 @@ _batch_preview_and_confirm() {
         if [[ ${#_review_personal_paths[@]} -gt 0 ]]; then
             local kept_data="" removed_data="" personal_path
             for personal_path in "${_review_personal_paths[@]}"; do
-                if mole_identity_in_list "$personal_path" "${_review_selected_paths[@]+"${_review_selected_paths[@]}"}"; then
+                if void_identity_in_list "$personal_path" "${_review_selected_paths[@]+"${_review_selected_paths[@]}"}"; then
                     removed_data=$(append_line "$removed_data" "$personal_path")
                 else
                     kept_data=$(append_line "$kept_data" "$personal_path")
@@ -2729,7 +2729,7 @@ _batch_preview_and_confirm() {
             # personal-data heading rather than on a line of its own. Without
             # a terminal there is no prompt to press it at.
             local personal_hint=""
-            if [[ -t 0 || "${MOLE_TEST_MODE:-0}" == "1" ]]; then
+            if [[ -t 0 || "${VOID_TEST_MODE:-0}" == "1" ]]; then
                 personal_hint="${GRAY}, press ${NC}D${GRAY} to choose:${NC}"
             fi
             if [[ -n "$removed_data" ]]; then
@@ -2749,8 +2749,8 @@ _batch_preview_and_confirm() {
                 fi
                 while IFS= read -r personal_path; do
                     local kept_display
-                    kept_display=$(mole_tilde_path "$personal_path")
-                    printf '  %b%s%b\n' "${GRAY}${ICON_REVIEW} " "$(mole_terminal_safe_text "$kept_display")" "$NC"
+                    kept_display=$(void_tilde_path "$personal_path")
+                    printf '  %b%s%b\n' "${GRAY}${ICON_REVIEW} " "$(void_terminal_safe_text "$kept_display")" "$NC"
                 done <<< "$kept_data"
             fi
         fi
@@ -2772,7 +2772,7 @@ _batch_preview_and_confirm() {
         # which the case below treats as Enter: a script or agent could confirm
         # an uninstall nobody reviewed. Only a real terminal may answer; tests
         # opt in through the test flags and drive the prompt explicitly.
-        if [[ ! -t 0 && "${MOLE_TEST_MODE:-0}" != "1" ]]; then
+        if [[ ! -t 0 && "${VOID_TEST_MODE:-0}" != "1" ]]; then
             echo ""
             # A dry run has nothing to confirm: the list above is the whole
             # answer, so a script or agent reading it gets a clean exit.
@@ -2781,7 +2781,7 @@ _batch_preview_and_confirm() {
                 return 4
             fi
             log_error "Uninstall confirmation needs an interactive terminal; no apps were removed."
-            log_info "Run mo uninstall from an interactive terminal, or use mo uninstall --list to inspect apps"
+            log_info "Run vo uninstall from an interactive terminal, or use vo uninstall --list to inspect apps"
             return 3
         fi
 
@@ -2794,12 +2794,12 @@ _batch_preview_and_confirm() {
             # Test fixtures drive the prompt through a pipe and may have
             # already consumed it; production only reaches here on a real
             # terminal, where EOF is not consent.
-            if [[ "${MOLE_TEST_MODE:-0}" == "1" ]]; then
+            if [[ "${VOID_TEST_MODE:-0}" == "1" ]]; then
                 key=""
             else
                 echo ""
                 log_error "Could not read the uninstall confirmation; no apps were removed."
-                log_info "Run mo uninstall from an interactive terminal; nothing was changed"
+                log_info "Run vo uninstall from an interactive terminal; nothing was changed"
                 return 3
             fi
         fi
@@ -2834,12 +2834,12 @@ _batch_preview_and_confirm() {
 
     # Enable uninstall mode - allows deletion of data-protected apps (VPNs, dev tools, etc.)
     # that user explicitly chose to uninstall. System-critical components remain protected.
-    export MOLE_UNINSTALL_MODE=1
+    export VOID_UNINSTALL_MODE=1
 
     # Establish sudo once before uninstalling apps that need admin access.
     # Homebrew cask removal can prompt via sudo during uninstall hooks, which
-    # does not work reliably under Mole's timed non-interactive execution path.
-    if [[ "${MOLE_DRY_RUN:-0}" != "1" ]] &&
+    # does not work reliably under Void's timed non-interactive execution path.
+    if [[ "${VOID_DRY_RUN:-0}" != "1" ]] &&
         { [[ ${#sudo_apps[@]} -gt 0 ]] || [[ ${#brew_cask_apps[@]} -gt 0 ]]; }; then
         local admin_prompt="Admin required to uninstall selected apps"
         if [[ ${#sudo_apps[@]} -gt 0 && ${#brew_cask_apps[@]} -eq 0 ]]; then
@@ -2881,8 +2881,8 @@ _batch_execute_removals() {
         local reason=""
         local suggestion=""
         # Dynamic scope keeps actual refusal evidence inside this app's attempt.
-        local _MOLE_UNINSTALL_REFUSALS_ACTIVE=1
-        local -a _MOLE_UNINSTALL_REFUSAL_PATHS=() _MOLE_UNINSTALL_REFUSAL_REASONS=()
+        local _VOID_UNINSTALL_REFUSALS_ACTIVE=1
+        local -a _VOID_UNINSTALL_REFUSAL_PATHS=() _VOID_UNINSTALL_REFUSAL_REASONS=()
         _batch_exec_app_name="$app_name"
         _batch_exec_stage="app verification"
 
@@ -2904,7 +2904,7 @@ _batch_execute_removals() {
         local app_plan_rc=0
         _batch_selected_app_plan_matches "$app_path" \
             "$expected_app_identity" "$expected_info_identity" || app_plan_rc=$?
-        if mole_rc_timeout_or_signal "$app_plan_rc"; then
+        if void_rc_timeout_or_signal "$app_plan_rc"; then
             return "$app_plan_rc"
         elif [[ $app_plan_rc -ne 0 ]]; then
             reason="selected app changed after preview"
@@ -2917,22 +2917,22 @@ _batch_execute_removals() {
         # suppress shared leftovers. Any added, removed, replaced, or modified
         # sibling invalidates both the name guard and the reviewed plan.
         original_bundle_id="${original_bundle_id:-$bundle_id}"
-        local _MOLE_UNINSTALL_SELECTOR_APP="$app_path"
-        local _MOLE_UNINSTALL_SELECTED_SELECTOR=""
+        local _VOID_UNINSTALL_SELECTOR_APP="$app_path"
+        local _VOID_UNINSTALL_SELECTED_SELECTOR=""
         local selector_bundle_id
-        mole_ascii_lowercase selector_bundle_id "$original_bundle_id"
+        void_ascii_lowercase selector_bundle_id "$original_bundle_id"
         if [[ "$selector_bundle_id" == com.jetbrains.* ]]; then
             local selector_rc=0
-            _MOLE_UNINSTALL_SELECTED_SELECTOR=$(mole_uninstall_jetbrains_selector \
+            _VOID_UNINSTALL_SELECTED_SELECTOR=$(void_uninstall_jetbrains_selector \
                 "$app_path" "$original_bundle_id") || selector_rc=$?
-            mole_rc_signal "$selector_rc" && return "$selector_rc"
+            void_rc_signal "$selector_rc" && return "$selector_rc"
             if [[ -n "$expected_selector" &&
-                ($selector_rc -ne 0 || "$_MOLE_UNINSTALL_SELECTED_SELECTOR" != "$expected_selector") ]]; then
+                ($selector_rc -ne 0 || "$_VOID_UNINSTALL_SELECTED_SELECTOR" != "$expected_selector") ]]; then
                 reason="selected app metadata changed after preview"
                 suggestion="Select the app again and review the new removal plan"
             fi
         fi
-        if [[ -z "$reason" ]] && mole_is_reverse_dns_bundle_id "$original_bundle_id"; then
+        if [[ -z "$reason" ]] && void_is_reverse_dns_bundle_id "$original_bundle_id"; then
             local preview_live_sibling_fingerprint=""
             if ! preview_live_sibling_fingerprint=$(
                 _uninstall_decode_live_sibling_fingerprint \
@@ -2952,7 +2952,7 @@ _batch_execute_removals() {
             uninstall_live_bundle_has_other_install \
                 "$original_bundle_id" "$app_path" || live_sibling_rc=$?
             if [[ $live_sibling_rc -eq 0 || $live_sibling_rc -eq 1 ]]; then
-                if [[ "$preview_live_sibling_fingerprint" != "$_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT" ]]; then
+                if [[ "$preview_live_sibling_fingerprint" != "$_VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT" ]]; then
                     reason="the app installation set changed after preview"
                     suggestion="Select the app again and review the new removal plan"
                 fi
@@ -2987,7 +2987,7 @@ _batch_execute_removals() {
             app_plan_rc=0
             _batch_selected_app_plan_matches "$app_path" \
                 "$expected_app_identity" "$expected_info_identity" || app_plan_rc=$?
-            if mole_rc_timeout_or_signal "$app_plan_rc"; then
+            if void_rc_timeout_or_signal "$app_plan_rc"; then
                 return "$app_plan_rc"
             elif [[ $app_plan_rc -ne 0 ]]; then
                 reason="selected app changed after preview"
@@ -3005,12 +3005,12 @@ _batch_execute_removals() {
             stop_launch_services \
                 "$bundle_id" "$has_system_files" "$app_path" || teardown_rc=$?
             [[ $teardown_rc -ge 128 ]] && return "$teardown_rc"
-            mole_rc_timeout "$teardown_rc" &&
+            void_rc_timeout "$teardown_rc" &&
                 debug_log "Launch service unload timed out for $app_name; continuing"
             teardown_rc=0
             unregister_app_bundle "$app_path" || teardown_rc=$?
             [[ $teardown_rc -ge 128 ]] && return "$teardown_rc"
-            mole_rc_timeout "$teardown_rc" &&
+            void_rc_timeout "$teardown_rc" &&
                 debug_log "LaunchServices unregister timed out for $app_name; continuing"
         fi
 
@@ -3021,11 +3021,11 @@ _batch_execute_removals() {
         # PlayCover apps never register login items, and their display name
         # may belong to a native app.
         if [[ -z "$reason" && "${sibling_guard:-none}" != "guard_login" ]] &&
-            [[ "${app_path%/*}" != "$(mole_playcover_apps_dir)" ]]; then
+            [[ "${app_path%/*}" != "$(void_playcover_apps_dir)" ]]; then
             local login_remove_rc=0
             remove_login_item "$app_name" "$bundle_id" || login_remove_rc=$?
             [[ $login_remove_rc -ge 128 ]] && return "$login_remove_rc"
-            mole_rc_timeout "$login_remove_rc" &&
+            void_rc_timeout "$login_remove_rc" &&
                 debug_log "Login item removal timed out for $app_name; continuing"
         elif [[ -z "$reason" && "${sibling_guard:-none}" == "guard_login" ]]; then
             debug_log "Skipping login item removal for $app_name: name is shared with a surviving install"
@@ -3072,7 +3072,7 @@ _batch_execute_removals() {
             app_plan_rc=0
             _batch_selected_app_plan_matches "$app_path" \
                 "$expected_app_identity" "$expected_info_identity" || app_plan_rc=$?
-            if mole_rc_timeout_or_signal "$app_plan_rc"; then
+            if void_rc_timeout_or_signal "$app_plan_rc"; then
                 return "$app_plan_rc"
             elif [[ $app_plan_rc -ne 0 ]]; then
                 reason="selected app changed after preview"
@@ -3088,7 +3088,7 @@ _batch_execute_removals() {
                     [[ -t 2 ]] && printf '\r\033[2K' >&2
                     printf '%s\n' "${_phase_prefix}Removing $(_uninstall_display_text "$app_name") (${_phase_size})..." >&2
                 fi
-                # Mole removes only the reviewed paths below. A cask zap can
+                # Void removes only the reviewed paths below. A cask zap can
                 # reach data that was not selected or even discovered.
                 # Use brew_uninstall_cask helper (handles env vars, timeout, verification)
                 local brew_uninstall_rc=0
@@ -3096,12 +3096,12 @@ _batch_execute_removals() {
                     "nozap" || brew_uninstall_rc=$?
                 if [[ $brew_uninstall_rc -eq 0 ]]; then
                     used_brew_successfully=true
-                elif mole_rc_timeout_or_signal "$brew_uninstall_rc"; then
+                elif void_rc_timeout_or_signal "$brew_uninstall_rc"; then
                     return "$brew_uninstall_rc"
                 else
                     # Only fall back to manual app removal when Homebrew no longer
                     # tracks the cask. Otherwise we would recreate the mismatch
-                    # where brew still reports the app as installed after Mole
+                    # where brew still reports the app as installed after Void
                     # removes the bundle manually.
                     local cask_state=2
                     if command -v is_brew_cask_installed > /dev/null 2>&1; then
@@ -3117,18 +3117,18 @@ _batch_execute_removals() {
                         app_plan_rc=0
                         _batch_selected_app_plan_matches "$app_path" \
                             "$expected_app_identity" "$expected_info_identity" || app_plan_rc=$?
-                        if mole_rc_timeout_or_signal "$app_plan_rc"; then
+                        if void_rc_timeout_or_signal "$app_plan_rc"; then
                             return "$app_plan_rc"
                         elif [[ $app_plan_rc -ne 0 ]]; then
                             reason="selected app changed after preview"
                             suggestion="Select the app again and review the new removal plan"
                         else
                             local removal_rc=0
-                            mole_delete "$app_path" "$needs_sudo" \
+                            void_delete "$app_path" "$needs_sudo" \
                                 "$expected_app_identity" || removal_rc=$?
-                            mole_rc_timeout_or_signal "$removal_rc" && return "$removal_rc"
+                            void_rc_timeout_or_signal "$removal_rc" && return "$removal_rc"
                             if [[ $removal_rc -ne 0 ]]; then
-                                if [[ $removal_rc -eq $MOLE_ERR_MUTABLE_PARENT ]]; then
+                                if [[ $removal_rc -eq $VOID_ERR_MUTABLE_PARENT ]]; then
                                     local diagnosis
                                     diagnosis=$(diagnose_removal_failure "$removal_rc" "$app_name")
                                     IFS='|' read -r reason suggestion <<< "$diagnosis"
@@ -3162,9 +3162,9 @@ _batch_execute_removals() {
                                 ;;
                             *)
                                 local removal_rc=0
-                                mole_delete "$app_path" "true" \
+                                void_delete "$app_path" "true" \
                                     "$expected_app_identity" || removal_rc=$?
-                                mole_rc_timeout_or_signal "$removal_rc" && return "$removal_rc"
+                                void_rc_timeout_or_signal "$removal_rc" && return "$removal_rc"
                                 if [[ $removal_rc -ne 0 ]]; then
                                     reason="failed to remove symlink"
                                 fi
@@ -3172,9 +3172,9 @@ _batch_execute_removals() {
                         esac
                     else
                         local removal_rc=0
-                        mole_delete "$app_path" "true" \
+                        void_delete "$app_path" "true" \
                             "$expected_app_identity" || removal_rc=$?
-                        mole_rc_timeout_or_signal "$removal_rc" && return "$removal_rc"
+                        void_rc_timeout_or_signal "$removal_rc" && return "$removal_rc"
                         if [[ $removal_rc -ne 0 ]]; then
                             reason="failed to remove symlink"
                         fi
@@ -3182,17 +3182,17 @@ _batch_execute_removals() {
                 else
                     if is_uninstall_dry_run; then
                         local removal_rc=0
-                        mole_delete "$app_path" "false" \
+                        void_delete "$app_path" "false" \
                             "$expected_app_identity" || removal_rc=$?
-                        mole_rc_timeout_or_signal "$removal_rc" && return "$removal_rc"
+                        void_rc_timeout_or_signal "$removal_rc" && return "$removal_rc"
                         if [[ $removal_rc -ne 0 ]]; then
                             reason="dry-run path validation failed"
                         fi
                     else
                         local ret=0
-                        mole_delete "$app_path" "true" \
+                        void_delete "$app_path" "true" \
                             "$expected_app_identity" || ret=$?
-                        mole_rc_timeout_or_signal "$ret" && return "$ret"
+                        void_rc_timeout_or_signal "$ret" && return "$ret"
                         if [[ $ret -ne 0 ]]; then
                             local diagnosis
                             diagnosis=$(diagnose_removal_failure "$ret" "$app_name")
@@ -3202,11 +3202,11 @@ _batch_execute_removals() {
                 fi
             else
                 local removal_rc=0
-                mole_delete "$app_path" "false" \
+                void_delete "$app_path" "false" \
                     "$expected_app_identity" || removal_rc=$?
-                mole_rc_timeout_or_signal "$removal_rc" && return "$removal_rc"
+                void_rc_timeout_or_signal "$removal_rc" && return "$removal_rc"
                 if [[ $removal_rc -ne 0 ]]; then
-                    if [[ $removal_rc -eq $MOLE_ERR_PRIVACY_DENIED ]]; then
+                    if [[ $removal_rc -eq $VOID_ERR_PRIVACY_DENIED ]]; then
                         local diagnosis
                         diagnosis=$(diagnose_removal_failure "$removal_rc" "$app_name")
                         IFS='|' read -r reason suggestion <<< "$diagnosis"
@@ -3232,8 +3232,8 @@ _batch_execute_removals() {
             local related_remove_rc=0
             remove_file_list "$related_files" "false" \
                 "$bundle_id" "$app_path" > /dev/null || related_remove_rc=$?
-            mole_rc_timeout_or_signal "$related_remove_rc" && return "$related_remove_rc"
-            if [[ $related_remove_rc -eq $MOLE_ERR_OWNER_UNVERIFIED ]]; then
+            void_rc_timeout_or_signal "$related_remove_rc" && return "$related_remove_rc"
+            if [[ $related_remove_rc -eq $VOID_ERR_OWNER_UNVERIFIED ]]; then
                 # Reuse the preview's retained-family state for every later
                 # side effect, including system-file removal and helper bootout.
                 bundle_id="unknown"
@@ -3256,24 +3256,24 @@ _batch_execute_removals() {
                     # the emptied root via com.apple.provenance xattr, so rm -rf
                     # always leaves it. A denied Trash move leaves the whole
                     # container instead, which must be reported and not counted.
-                    if [[ $related_remove_rc -ne $MOLE_ERR_OWNER_UNVERIFIED &&
+                    if [[ $related_remove_rc -ne $VOID_ERR_OWNER_UNVERIFIED &&
                         "$_lf" == */Library/Containers/* ]]; then
                         local _stub_rc=0
                         _uninstall_container_is_stub "$_lf" || _stub_rc=$?
                         [[ $_stub_rc -eq 0 ]] && continue
-                        mole_rc_signal "$_stub_rc" && return "$_stub_rc"
+                        void_rc_signal "$_stub_rc" && return "$_stub_rc"
                     fi
                     leftover_paths+=("$_lf")
                     # Unmeasured in the total too, so nothing to subtract.
-                    mole_sizing_would_ask_for_app_data "$_lf" || leftover_sizable+=("$_lf")
+                    void_sizing_would_ask_for_app_data "$_lf" || leftover_sizable+=("$_lf")
                 done <<< "$related_files"
 
                 if [[ ${#leftover_sizable[@]} -gt 0 ]]; then
                     local _du_output="" _du_total=""
                     local _du_rc=0
-                    _du_output=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
+                    _du_output=$(LC_ALL=C run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" \
                         du -skcP "${leftover_sizable[@]}" 2> /dev/null) || _du_rc=$?
-                    mole_rc_timeout_or_signal "$_du_rc" && return "$_du_rc"
+                    void_rc_timeout_or_signal "$_du_rc" && return "$_du_rc"
                     # An unreadable survivor can leave a valid partial total.
                     # Only accept du's final total, never a truncated path row.
                     if [[ $_du_rc -eq 0 || $_du_rc -eq 1 ]]; then
@@ -3294,7 +3294,7 @@ _batch_execute_removals() {
                     remove_file_list "$diag_system" "true" \
                         "$bundle_id" "$app_path" > /dev/null || system_remove_rc=$?
                 fi
-                mole_rc_timeout_or_signal "$system_remove_rc" && return "$system_remove_rc"
+                void_rc_timeout_or_signal "$system_remove_rc" && return "$system_remove_rc"
             else
                 local system_all="$system_files"
                 if [[ -n "$diag_system" ]]; then
@@ -3308,9 +3308,9 @@ _batch_execute_removals() {
                     remove_file_list "$system_all" "true" \
                         "$bundle_id" "$app_path" > /dev/null || system_remove_rc=$?
                 fi
-                mole_rc_timeout_or_signal "$system_remove_rc" && return "$system_remove_rc"
+                void_rc_timeout_or_signal "$system_remove_rc" && return "$system_remove_rc"
             fi
-            if [[ $system_remove_rc -eq $MOLE_ERR_OWNER_UNVERIFIED ]]; then
+            if [[ $system_remove_rc -eq $VOID_ERR_OWNER_UNVERIFIED ]]; then
                 bundle_id="unknown"
                 sibling_guard="guard_login"
             fi
@@ -3326,7 +3326,7 @@ _batch_execute_removals() {
                 local bootout_rc=0
                 bootout_login_item_helpers "$login_item_helpers" || bootout_rc=$?
                 [[ $bootout_rc -ge 128 ]] && return "$bootout_rc"
-                mole_rc_timeout "$bootout_rc" &&
+                void_rc_timeout "$bootout_rc" &&
                     debug_log "Login item helper bootout timed out for $app_name; continuing"
             else
                 debug_log "Skipping login item helper bootout for $app_name: helper ids are shared with a surviving install"
@@ -3349,15 +3349,15 @@ _batch_execute_removals() {
             # stops the app, so a live-cache refusal there describes a state
             # the real run will not be in, and V1.58.0 never listed it.
             local refusal_path refusal_index
-            for ((refusal_index = 0; refusal_index < ${#_MOLE_UNINSTALL_REFUSAL_PATHS[@]}; refusal_index++)); do
-                refusal_path="${_MOLE_UNINSTALL_REFUSAL_PATHS[$refusal_index]}"
-                case "${_MOLE_UNINSTALL_REFUSAL_REASONS[$refusal_index]}" in
+            for ((refusal_index = 0; refusal_index < ${#_VOID_UNINSTALL_REFUSAL_PATHS[@]}; refusal_index++)); do
+                refusal_path="${_VOID_UNINSTALL_REFUSAL_PATHS[$refusal_index]}"
+                case "${_VOID_UNINSTALL_REFUSAL_REASONS[$refusal_index]}" in
                     ownership-unverified | app-reappeared | shared-owner | owner-unknown) ;;
                     *) continue ;;
                 esac
                 [[ -e "$refusal_path" || -L "$refusal_path" ]] || continue
                 if [[ ${#leftover_paths[@]} -eq 0 ]] ||
-                    ! mole_identity_in_list "$refusal_path" "${leftover_paths[@]}"; then
+                    ! void_identity_in_list "$refusal_path" "${leftover_paths[@]}"; then
                     leftover_paths+=("$refusal_path")
                 fi
             done
@@ -3369,14 +3369,14 @@ _batch_execute_removals() {
                 local family_kept_count=0 family_kept_label="" family_kept_first=""
                 for _lpath in "${leftover_paths[@]}"; do
                     local kept_reason=""
-                    for ((refusal_index = 0; refusal_index < ${#_MOLE_UNINSTALL_REFUSAL_PATHS[@]}; refusal_index++)); do
-                        if [[ "${_MOLE_UNINSTALL_REFUSAL_PATHS[$refusal_index]}" == "$_lpath" ]]; then
-                            kept_reason="${_MOLE_UNINSTALL_REFUSAL_REASONS[$refusal_index]}"
+                    for ((refusal_index = 0; refusal_index < ${#_VOID_UNINSTALL_REFUSAL_PATHS[@]}; refusal_index++)); do
+                        if [[ "${_VOID_UNINSTALL_REFUSAL_PATHS[$refusal_index]}" == "$_lpath" ]]; then
+                            kept_reason="${_VOID_UNINSTALL_REFUSAL_REASONS[$refusal_index]}"
                         fi
                     done
                     local kept_label="Could not remove"
                     case "$kept_reason" in
-                        protected) kept_label="Kept (protected by Mole)" ;;
+                        protected) kept_label="Kept (protected by Void)" ;;
                         live-cache) kept_label="Kept (app may be active)" ;;
                         access-denied) kept_label="macOS denied access" ;;
                         ownership-unverified) kept_label="Kept (agent ownership unverified; review the plist)" ;;
@@ -3394,10 +3394,10 @@ _batch_execute_removals() {
                             fi
                             ;;
                     esac
-                    echo -e "  ${YELLOW}${ICON_WARNING}${NC} $kept_label: $(mole_tilde_path "$_lpath")"
+                    echo -e "  ${YELLOW}${ICON_WARNING}${NC} $kept_label: $(void_tilde_path "$_lpath")"
                 done
                 if [[ $family_kept_count -eq 1 ]]; then
-                    echo -e "  ${YELLOW}${ICON_WARNING}${NC} $family_kept_label: $(mole_tilde_path "$family_kept_first")"
+                    echo -e "  ${YELLOW}${ICON_WARNING}${NC} $family_kept_label: $(void_tilde_path "$family_kept_first")"
                 elif [[ $family_kept_count -gt 1 ]]; then
                     echo -e "  ${YELLOW}${ICON_WARNING}${NC} $family_kept_label: $family_kept_count paths"
                 fi
@@ -3412,9 +3412,9 @@ _batch_execute_removals() {
                 local _review_path _review_key
                 while IFS= read -r _review_path; do
                     [[ -n "$_review_path" && (-e "$_review_path" || -L "$_review_path") ]] || continue
-                    _review_key=$(mole_normalize_path "$_review_path")
+                    _review_key=$(void_normalize_path "$_review_path")
                     if [[ ${#review_only_system_leftover_keys[@]} -eq 0 ]] ||
-                        ! mole_identity_in_list "$_review_key" "${review_only_system_leftover_keys[@]}"; then
+                        ! void_identity_in_list "$_review_key" "${review_only_system_leftover_keys[@]}"; then
                         review_only_system_leftover_keys+=("$_review_key")
                         review_only_system_leftovers+=("$_review_path")
                     fi
@@ -3477,10 +3477,10 @@ _batch_render_summary() {
             success_line="Would remove ${success_count} ${success_text}"
         fi
         if [[ -n "$freed_display" ]]; then
-            if [[ "${MOLE_DELETE_MODE:-permanent}" == "trash" ]]; then
+            if [[ "${VOID_DELETE_MODE:-permanent}" == "trash" ]]; then
                 # Bytes in the Trash are not free until it is emptied, so a
                 # Trash run states the size without claiming it was freed.
-                # Mole Mac made the same correction (uninstall.summary.freed).
+                # Void Mac made the same correction (uninstall.summary.freed).
                 success_line+=" · ${GREEN}${freed_display}${NC}"
             elif is_uninstall_dry_run; then
                 success_line+=", would free ${GREEN}${freed_display}${NC}"
@@ -3500,7 +3500,7 @@ _batch_render_summary() {
                 display_name=$(basename "$success_path")
                 display_name="${display_name%.[aA][pP][pP]}"
                 # PlayCover bundles are named after their bundle id (#1715).
-                if [[ "${success_path%/*}" == "$(mole_playcover_apps_dir)" && -n "${success_names[$idx]:-}" ]]; then
+                if [[ "${success_path%/*}" == "$(void_playcover_apps_dir)" && -n "${success_names[$idx]:-}" ]]; then
                     display_name="${success_names[$idx]}"
                 fi
                 local display_item="${GREEN}${display_name}${NC}"
@@ -3584,7 +3584,7 @@ _batch_render_summary() {
         local kept_count=${#review_only_system_leftovers[@]}
         local kept_label="paths"
         [[ $kept_count -eq 1 ]] && kept_label="path"
-        summary_details+=("${ICON_REVIEW} Kept ${kept_count} system-level ${kept_label}, which Mole never removes")
+        summary_details+=("${ICON_REVIEW} Kept ${kept_count} system-level ${kept_label}, which Void never removes")
     fi
 
     if [[ ${#system_extension_warning_apps[@]} -gt 0 ]]; then
@@ -3649,20 +3649,20 @@ _batch_log_brew_autoremove() {
         keg="${line#Uninstalling }"
         keg="${keg%%... (*}"
         [[ "$keg" == /* ]] || continue
-        log_operation "${MOLE_CURRENT_COMMAND:-uninstall}" "REMOVED" "$keg" "brew autoremove"
+        log_operation "${VOID_CURRENT_COMMAND:-uninstall}" "REMOVED" "$keg" "brew autoremove"
     done <<< "$output"
 }
 
 # An app's system extension outlives the app: macOS keeps it activated under
 # /Library/SystemExtensions/<UUID>/ until it is removed in System Settings or
-# with systemextensionsctl, and Mole only says so. Driver extensions end in
+# with systemextensionsctl, and Void only says so. Driver extensions end in
 # .dext, not .systemextension: Logitech G HUB's HID filter and audio override
 # stayed activated with no warning (#2131).
 _uninstall_leaves_system_extension() {
     local bundle_id="$1" root="${2:-/Library/SystemExtensions}" extension_path=""
-    mole_is_reverse_dns_bundle_id "$bundle_id" && [[ -d "$root" ]] || return 1
+    void_is_reverse_dns_bundle_id "$bundle_id" && [[ -d "$root" ]] || return 1
     while IFS= read -r -d '' extension_path; do
-        mole_name_starts_with_bundle_id_boundary "$extension_path" "$bundle_id" && return 0
+        void_name_starts_with_bundle_id_boundary "$extension_path" "$bundle_id" && return 0
     done < <(command find "$root" -maxdepth 3 \( -name "*.systemextension" -o -name "*.dext" \) -print0 2> /dev/null)
     return 1
 }
@@ -3706,7 +3706,7 @@ batch_uninstall_applications() {
         # stop_inline_spinner erases the spinner line on stderr; silencing it
         # left "Uninstalling X..." on screen after an abort.
         stop_inline_spinner || true
-        unset MOLE_UNINSTALL_MODE
+        unset VOID_UNINSTALL_MODE
         _restore_uninstall_traps
     }
 
@@ -3718,7 +3718,7 @@ batch_uninstall_applications() {
     local _batch_interrupted=0
 
     # Trap to clean up spinner, sudo keepalive, and uninstall mode on interrupt
-    trap 'stop_inline_spinner 2>/dev/null; _cleanup_sudo_keepalive; unset MOLE_UNINSTALL_MODE; echo ""; _restore_uninstall_traps; _batch_interrupted=1; return 130' INT TERM
+    trap 'stop_inline_spinner 2>/dev/null; _cleanup_sudo_keepalive; unset VOID_UNINSTALL_MODE; echo ""; _restore_uninstall_traps; _batch_interrupted=1; return 130' INT TERM
 
     # Pre-scan: running apps, sudo needs, size.
     local -a running_apps=()
@@ -3738,11 +3738,11 @@ batch_uninstall_applications() {
         _abort_uninstall_batch
         return 130
     fi
-    if mole_rc_timeout_or_signal "$_scan_rc"; then
+    if void_rc_timeout_or_signal "$_scan_rc"; then
         _abort_uninstall_batch
         # A signal already echoed through the INT/TERM trap; a timeout has
         # said nothing yet, and a silent exit is unreportable (#1340).
-        if mole_rc_timeout "$_scan_rc"; then
+        if void_rc_timeout "$_scan_rc"; then
             log_error "The uninstall scan timed out before finishing; nothing was removed"
         fi
         return "$_scan_rc"
@@ -3751,12 +3751,12 @@ batch_uninstall_applications() {
         log_error "Could not finish the uninstall scan ($_batch_scan_stage, exit $_scan_rc); nothing was removed"
         local brew_failure=""
         if [[ "$_batch_scan_stage" == "Homebrew ownership check" ]] &&
-            brew_failure=$(_mole_brew_failure_line 2> /dev/null); then
-            log_info "Homebrew itself failed: $brew_failure; fix Homebrew, then retry mo uninstall"
+            brew_failure=$(_void_brew_failure_line 2> /dev/null); then
+            log_info "Homebrew itself failed: $brew_failure; fix Homebrew, then retry vo uninstall"
         elif [[ "$_batch_scan_stage" == "Homebrew ownership check" ]]; then
-            log_info "'$_batch_scan_app_name' matches a Homebrew cask brew cannot read; run brew info --cask <cask>, fix or untap it, then retry mo uninstall --debug"
+            log_info "'$_batch_scan_app_name' matches a Homebrew cask brew cannot read; run brew info --cask <cask>, fix or untap it, then retry vo uninstall --debug"
         else
-            log_info "Run mo uninstall --debug to see which scan failed"
+            log_info "Run vo uninstall --debug to see which scan failed"
         fi
         return 1
     fi
@@ -3772,7 +3772,7 @@ batch_uninstall_applications() {
         _abort_uninstall_batch
         return 130
     fi
-    if mole_rc_timeout_or_signal "$_confirm_rc"; then
+    if void_rc_timeout_or_signal "$_confirm_rc"; then
         _abort_uninstall_batch
         return "$_confirm_rc"
     fi
@@ -3827,12 +3827,12 @@ batch_uninstall_applications() {
         return "$_execute_rc"
     elif [[ $_execute_rc -ne 0 ]]; then
         _abort_uninstall_batch
-        if mole_rc_timeout "$_execute_rc"; then
+        if void_rc_timeout "$_execute_rc"; then
             log_error "Uninstall stopped at ${_batch_exec_app_name}: ${_batch_exec_stage} timed out; apps after it were not touched"
         else
             log_error "Uninstall stopped at ${_batch_exec_app_name} during ${_batch_exec_stage} (exit ${_execute_rc}); apps after it were not touched"
         fi
-        log_info "Run mo uninstall --debug to see which step failed"
+        log_info "Run vo uninstall --debug to see which step failed"
         return 1
     fi
 
@@ -3859,13 +3859,13 @@ batch_uninstall_applications() {
     fi
 
     # Run brew autoremove silently in background to avoid interrupting UX.
-    if [[ $brew_apps_removed -gt 0 && "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+    if [[ $brew_apps_removed -gt 0 && "${VOID_DRY_RUN:-0}" != "1" ]]; then
         # This background job never needs terminal input. Keeping its stdin
         # attached lets the Perl timeout fallback hand off the controlling tty
         # and suspend the foreground uninstall prompt with SIGTTIN.
         (
             autoremove_output=$(HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 NONINTERACTIVE=1 \
-                run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" brew autoremove 2>&1) || true
+                run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" brew autoremove 2>&1) || true
             _batch_log_brew_autoremove "$autoremove_output"
         ) > /dev/null 2>&1 < /dev/null &
         disown $! 2> /dev/null || true
@@ -3889,7 +3889,7 @@ batch_uninstall_applications() {
     _cleanup_sudo_keepalive
 
     # Disable uninstall mode
-    unset MOLE_UNINSTALL_MODE
+    unset VOID_UNINSTALL_MODE
 
     _restore_uninstall_traps
     unset -f _abort_uninstall_batch
@@ -3897,7 +3897,7 @@ batch_uninstall_applications() {
 
     total_size_cleaned=$((total_size_cleaned + total_size_freed))
     # Callers turn this into the exit status, so a script that runs
-    # `mo uninstall` sees a failed app (Mole CLI (Windows) exits 1 the same way).
-    MOLE_UNINSTALL_FAILED_APPS=$((${MOLE_UNINSTALL_FAILED_APPS:-0} + failed_count))
+    # `vo uninstall` sees a failed app (Void CLI (Windows) exits 1 the same way).
+    VOID_UNINSTALL_FAILED_APPS=$((${VOID_UNINSTALL_FAILED_APPS:-0} + failed_count))
     unset failed_items
 }

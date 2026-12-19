@@ -1,4 +1,4 @@
-module github.com/tw93/mole
+module github.com/PandaUprising/void
 
 go 1.26.0
 

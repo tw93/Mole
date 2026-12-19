@@ -3,25 +3,25 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home clean-home
+    void_test_setup_home clean-home
 
     # Prevent AppleScript permission dialogs during tests
-    MOLE_TEST_MODE=1
-    export MOLE_TEST_MODE
+    VOID_TEST_MODE=1
+    export VOID_TEST_MODE
 
-    # Full-pipeline tests below run the real pipeline (MOLE_TEST_MODE=0), which otherwise
+    # Full-pipeline tests below run the real pipeline (VOID_TEST_MODE=0), which otherwise
     # scans the host: a full lsregister -dump. That cost seconds per test and
     # scaled with whatever LaunchServices happened to hold, which made this
     # file the critical path of the whole CI suite. The scan feeds no
     # assertion here, so point it at nothing.
-    MOLE_LSREGISTER_PATH=""
-    export MOLE_LSREGISTER_PATH
+    VOID_LSREGISTER_PATH=""
+    export VOID_LSREGISTER_PATH
 
     mkdir -p "$HOME"
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -33,7 +33,7 @@ setup() {
     export TERM="xterm-256color"
     rm -rf "${HOME:?}"/*
     rm -rf "$HOME/Library" "$HOME/.config"
-    mkdir -p "$HOME/Library/Caches" "$HOME/.config/mole"
+    mkdir -p "$HOME/Library/Caches" "$HOME/.config/void"
     unset TEST_MOCK_BIN MOCK_TOOLCHAIN_BIN
 }
 
@@ -69,8 +69,8 @@ run_clean_dry_run() {
         test_path="$TEST_MOCK_BIN:$PATH"
     fi
 
-    run env HOME="$HOME" MOLE_TEST_MODE=1 PATH="$test_path" \
-        "$PROJECT_ROOT/mole" clean --dry-run
+    run env HOME="$HOME" VOID_TEST_MODE=1 PATH="$test_path" \
+        "$PROJECT_ROOT/void" clean --dry-run
 }
 
 # Stub the host toolchains the real pipeline shells out to, so what these
@@ -141,7 +141,7 @@ MOCK
     printf 'xxxx' > "$base/b"
     printf 'xxxx' > "$base/keep"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
@@ -179,7 +179,7 @@ EOF
     : > "$base/empty/zero"
     printf 'xxxx' > "$base/full/data"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
@@ -214,17 +214,17 @@ EOF
     head -c 40000 /dev/zero > "$cache/rake-13.gem"
     printf 'x' > "$cache/sub/file"
     chmod 555 "$cache"
-    rm -f "$HOME/Library/Logs/mole/operations.log"
+    rm -f "$HOME/Library/Logs/void/operations.log"
 
     local mode
     for mode in dry real; do
-        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MODE="$mode" \
+        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 MODE="$mode" \
             /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
-if [[ "$MODE" == dry ]]; then DRY_RUN=true; export MOLE_DRY_RUN=1; else DRY_RUN=false; export MOLE_DRY_RUN=0; fi
-MOLE_CURRENT_COMMAND=clean
+if [[ "$MODE" == dry ]]; then DRY_RUN=true; export VOID_DRY_RUN=1; else DRY_RUN=false; export VOID_DRY_RUN=0; fi
+VOID_CURRENT_COMMAND=clean
 files_cleaned=0
 total_size_cleaned=0
 total_items=0
@@ -234,7 +234,7 @@ start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
 # A fixture cannot be chowned to root without sudo; the cache's entries
 # answer as another user's, the way `sudo bundle` leaves them.
-_mole_path_owned_by_current_user() { [[ "$1" != "$HOME/.bundle/cache/"* && -O "$1" ]]; }
+_void_path_owned_by_current_user() { [[ "$1" != "$HOME/.bundle/cache/"* && -O "$1" ]]; }
 safe_clean "$HOME"/.bundle/cache/* "Ruby Bundler cache"
 echo "MODE=$MODE FILES=$files_cleaned"
 EOF
@@ -244,7 +244,7 @@ EOF
     done
     chmod 755 "$cache"
 
-    local log="$HOME/Library/Logs/mole/operations.log"
+    local log="$HOME/Library/Logs/void/operations.log"
     [ "$(grep -c 'SKIPPED .*\.bundle/cache/.*(owned by another user)' "$log")" -eq 2 ] || { cat "$log"; return 1; }
     ! grep -q 'FAILED' "$log" || { cat "$log"; return 1; }
     [[ -f "$cache/rake-13.gem" && -f "$cache/sub/file" ]] || return 1
@@ -261,20 +261,20 @@ EOF
     printf 'x' > "$logs/install.log"
     chmod 555 "$logs"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 LOGS="$logs" \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 LOGS="$logs" \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
-export MOLE_DRY_RUN=1
-_mole_path_owned_by_current_user() { [[ "$1" != "$LOGS/"* && -O "$1" ]]; }
+export VOID_DRY_RUN=1
+_void_path_owned_by_current_user() { [[ "$1" != "$LOGS/"* && -O "$1" ]]; }
 register_dry_run_cleanup_target() { :; }
 append_dry_run_cleanup_target() { echo "RECORDED=$1"; }
-_mole_user_sink_refuses_on_ownership "$LOGS/install.log" && echo "USER_SINK_REFUSES"
+_void_user_sink_refuses_on_ownership "$LOGS/install.log" && echo "USER_SINK_REFUSES"
 record_dry_run_cleanup_target "$LOGS/install.log" 1 1 true
 # The sink itself, past its mutable-ancestor downgrade the way it runs under
 # a root-owned parent such as /private/var/log.
-_mole_privileged_path_has_mutable_ancestor() { return 1; }
+_void_privileged_path_has_mutable_ancestor() { return 1; }
 append_dry_run_cleanup_target() { echo "SUDO_SINK_RECORDED=$1"; }
 safe_sudo_remove "$LOGS/install.log" 1
 EOF
@@ -293,13 +293,13 @@ EOF
     mkdir -p "$updater_dir/pending"
     printf 'partial\n' > "$partial"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 \
         updater_dir="$updater_dir" partial="$partial" \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 run_with_timeout() { shift; "$@"; }
 register_dry_run_cleanup_target() { :; }
 append_dry_run_cleanup_target() { echo "RECORDED=$1"; }
@@ -329,28 +329,28 @@ EOF
 
 @test "cleaners that record their own preview leave out an item another user owns" {
     # safe_find_delete stands in for the twenty cleaners that preview through
-    # mole_record_user_sink_dry_run_target and remove through safe_remove: the
+    # void_record_user_sink_dry_run_target and remove through safe_remove: the
     # preview lists nothing the run would skip on ownership.
     local logs="$HOME/Library/Logs/OtherUser"
     mkdir -p "$logs"
     printf 'x' > "$logs/old.log"
     chmod 555 "$logs"
-    rm -f "$HOME/Library/Logs/mole/operations.log"
+    rm -f "$HOME/Library/Logs/void/operations.log"
 
     local mode
     for mode in dry real; do
-        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MODE="$mode" LOGS="$logs" \
+        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 MODE="$mode" LOGS="$logs" \
             /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
-if [[ "$MODE" == dry ]]; then DRY_RUN=true; export MOLE_DRY_RUN=1; else DRY_RUN=false; export MOLE_DRY_RUN=0; fi
-MOLE_CURRENT_COMMAND=clean
-_mole_path_owned_by_current_user() { [[ "$1" != "$LOGS/"* && -O "$1" ]]; }
+if [[ "$MODE" == dry ]]; then DRY_RUN=true; export VOID_DRY_RUN=1; else DRY_RUN=false; export VOID_DRY_RUN=0; fi
+VOID_CURRENT_COMMAND=clean
+_void_path_owned_by_current_user() { [[ "$1" != "$LOGS/"* && -O "$1" ]]; }
 register_dry_run_cleanup_target() { :; }
 append_dry_run_cleanup_target() { echo "RECORDED=$1"; }
 safe_find_delete "$LOGS" "*.log" 0 f || true
-mole_record_user_sink_dry_run_target "$LOGS/old.log" 1 1 true || echo "WRAPPER_REFUSED"
+void_record_user_sink_dry_run_target "$LOGS/old.log" 1 1 true || echo "WRAPPER_REFUSED"
 echo "MODE=$MODE DONE"
 EOF
         [ "$status" -eq 0 ] || { chmod 755 "$logs"; echo "$output"; return 1; }
@@ -360,7 +360,7 @@ EOF
     chmod 755 "$logs"
 
     [[ -f "$logs/old.log" ]] || return 1
-    ! grep -q 'FAILED' "$HOME/Library/Logs/mole/operations.log" 2> /dev/null || { cat "$HOME/Library/Logs/mole/operations.log"; return 1; }
+    ! grep -q 'FAILED' "$HOME/Library/Logs/void/operations.log" 2> /dev/null || { cat "$HOME/Library/Logs/void/operations.log"; return 1; }
     rm -rf "$logs"
 }
 
@@ -375,14 +375,14 @@ EOF
     done
     chmod 555 "$cache"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=true
-export MOLE_DRY_RUN=1
-MOLE_CURRENT_COMMAND=clean
+export VOID_DRY_RUN=1
+VOID_CURRENT_COMMAND=clean
 files_cleaned=0
 total_size_cleaned=0
 total_items=0
@@ -390,7 +390,7 @@ start_section_spinner() { :; }
 stop_section_spinner() { :; }
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
-_mole_path_owned_by_current_user() { [[ "$1" != "$HOME/.bundle/cache/"* && -O "$1" ]]; }
+_void_path_owned_by_current_user() { [[ "$1" != "$HOME/.bundle/cache/"* && -O "$1" ]]; }
 safe_clean "$HOME"/.bundle/cache/* "Ruby Bundler cache"
 echo "FILES=$files_cleaned"
 EOF
@@ -408,7 +408,7 @@ EOF
     printf 'xxxx' > "$base/one/data"
     printf 'xxxx' > "$base/two/data"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
@@ -441,7 +441,7 @@ EOF
     mkdir -p "$base"
     /bin/dd if=/dev/zero of="$base/blob" bs=1024 count=2048 2> /dev/null
 
-    run env -u NO_COLOR HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
+    run env -u NO_COLOR HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
@@ -472,7 +472,7 @@ EOF
     local base="$HOME/safe_clean_guarded"
     mkdir -p "$base/a" "$base/b" "$base/c" "$base/d"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
@@ -511,7 +511,7 @@ EOF
     local base="$HOME/safe_clean_guarded_dry"
     mkdir -p "$base/a" "$base/b"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
@@ -556,7 +556,7 @@ EOF
     local raw="$HOME/guarded-dry-loading.raw"
 
     # shellcheck disable=SC2016  # inner bash expands these from its environment
-    PROJECT_ROOT="$PROJECT_ROOT" HOME="$HOME" BASE="$base" TERM=xterm-256color MOLE_TEST_MODE=1 \
+    PROJECT_ROOT="$PROJECT_ROOT" HOME="$HOME" BASE="$base" TERM=xterm-256color VOID_TEST_MODE=1 \
         /usr/bin/script -q -F "$raw" /bin/bash --noprofile --norc -c '
             set -euo pipefail
             source "$PROJECT_ROOT/lib/core/common.sh"
@@ -583,7 +583,7 @@ EOF
     local base="$HOME/safe_clean_guarded_dry_targets"
     mkdir -p "$base/a" "$base/b"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
@@ -628,7 +628,7 @@ EOF
     for mode in real dry; do
         for count in 3 4; do
             run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MODE="$mode" COUNT="$count" \
-                BASE="$HOME/safe_clean_guarded_skip_${mode}_${count}" MOLE_TEST_MODE=1 \
+                BASE="$HOME/safe_clean_guarded_skip_${mode}_${count}" VOID_TEST_MODE=1 \
                 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -649,7 +649,7 @@ record_dry_run_cleanup_target() { printf '%s\n' "$1" >> "$BASE/preview"; }
 safe_remove() { /bin/rm -rf "$1"; return 0; }
 # Names the path it refuses, so the batch goes on without it.
 skip_guard() {
-    [[ "$1" != "$BASE/t2" ]] || { _MOLE_SAFE_CLEAN_SKIP_PATH="$1"; return 1; }
+    [[ "$1" != "$BASE/t2" ]] || { _VOID_SAFE_CLEAN_SKIP_PATH="$1"; return 1; }
 }
 # Refuses the same path without naming it, which stops the batch.
 stop_guard() { [[ "$1" != "$BASE/t2" ]]; }
@@ -704,7 +704,7 @@ EOF
     local base="$HOME/safe_clean_guarded_filtered"
     mkdir -p "$base/protected" "$base/whitelisted"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
@@ -741,7 +741,7 @@ EOF
 @test "safe_clean skips missing targets before expensive policy probes" {
     local base="$HOME/safe_clean_missing_fast_path"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
@@ -773,7 +773,7 @@ EOF
     local base="$HOME/safe_clean_parallel_interrupt"
     mkdir -p "$base/a" "$base/b" "$base/c" "$base/d"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
@@ -813,7 +813,7 @@ EOF
     local base="$HOME/safe_clean_delete_interrupt"
     mkdir -p "$base/a" "$base/b"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
@@ -852,13 +852,13 @@ EOF
     local base="$HOME/safe_clean_sticky_interrupt"
     mkdir -p "$base/a" "$base/b"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 files_cleaned=0
 total_size_cleaned=0
 total_items=0
@@ -898,19 +898,19 @@ EOF
     local base="$HOME/safe-clean-real-timeout"
     mkdir -p "$base/candidate"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 \
         /bin/bash --noprofile --norc <<EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-unset MOLE_CLEAN_SIZING_TIMEOUTS
+VOID_CURRENT_COMMAND=clean
+unset VOID_CLEAN_SIZING_TIMEOUTS
 run_with_timeout() { return 124; }
 safe_remove() { echo "REMOVE:\$1"; /bin/rm -rf "\$1"; }
 
 rc=0
 safe_clean "$base/candidate" "Timed out directory" || rc=\$?
-printf 'RC=%s CANCEL=%s TIMEOUTS=%s\n' "\$rc" "\${MOLE_CLEAN_CANCEL_STATUS:-0}" "\${MOLE_CLEAN_SIZING_TIMEOUTS:-0}"
+printf 'RC=%s CANCEL=%s TIMEOUTS=%s\n' "\$rc" "\${VOID_CLEAN_CANCEL_STATUS:-0}" "\${VOID_CLEAN_SIZING_TIMEOUTS:-0}"
 [[ ! -e "$base/candidate" ]]
 EOF
 
@@ -926,17 +926,17 @@ EOF
     local base="$HOME/safe_clean_parallel_timeout"
     mkdir -p "$base/a" "$base/b" "$base/c" "$base/d" "$base/e"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 files_cleaned=0
 total_size_cleaned=0
 total_items=0
-unset MOLE_CLEAN_SIZING_TIMEOUTS
+unset VOID_CLEAN_SIZING_TIMEOUTS
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 start_inline_spinner() { :; }
@@ -952,7 +952,7 @@ safe_remove() { echo "REMOVE:\$1"; /bin/rm -rf "\$1"; }
 rc=0
 safe_clean "$base/a" "$base/b" "$base/c" "$base/d" "$base/e" \
     "Timed out size batch" || rc=\$?
-printf 'RC=%s CANCEL=%s TIMEOUTS=%s\n' "\$rc" "\${MOLE_CLEAN_CANCEL_STATUS:-0}" "\${MOLE_CLEAN_SIZING_TIMEOUTS:-0}"
+printf 'RC=%s CANCEL=%s TIMEOUTS=%s\n' "\$rc" "\${VOID_CLEAN_CANCEL_STATUS:-0}" "\${VOID_CLEAN_SIZING_TIMEOUTS:-0}"
 for path in "$base/a" "$base/b" "$base/c" "$base/d" "$base/e"; do
     if [[ -d "\$path" ]]; then
         echo "WRONG: kept \$path"
@@ -973,19 +973,19 @@ EOF
     local base="$HOME/safe_clean_removal_timeout"
     mkdir -p "$base/a" "$base/b"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 \
         /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
-export MO_NO_OPLOG=1
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
+export VO_NO_OPLOG=1
 files_cleaned=0
 total_size_cleaned=0
 total_items=0
-unset MOLE_CLEAN_SIZING_TIMEOUTS MOLE_CLEAN_REMOVAL_TIMEOUTS
+unset VOID_CLEAN_SIZING_TIMEOUTS VOID_CLEAN_REMOVAL_TIMEOUTS
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 start_inline_spinner() { :; }
@@ -1000,7 +1000,7 @@ run_with_timeout() {
 
 rc=0
 safe_clean "$base/a" "$base/b" "Removal timeout batch" || rc=\$?
-printf 'RC=%s CANCEL=%s REMOVAL=%s\n' "\$rc" "\${MOLE_CLEAN_CANCEL_STATUS:-0}" "\${MOLE_CLEAN_REMOVAL_TIMEOUTS:-0}"
+printf 'RC=%s CANCEL=%s REMOVAL=%s\n' "\$rc" "\${VOID_CLEAN_CANCEL_STATUS:-0}" "\${VOID_CLEAN_REMOVAL_TIMEOUTS:-0}"
 [[ -d "$base/a" && -d "$base/b" ]]
 EOF
 
@@ -1015,19 +1015,19 @@ EOF
     local base="$HOME/safe_clean_parallel_removal_timeout"
     mkdir -p "$base/a" "$base/b" "$base/c" "$base/d" "$base/e"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 \
         /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
-export MO_NO_OPLOG=1
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
+export VO_NO_OPLOG=1
 files_cleaned=0
 total_size_cleaned=0
 total_items=0
-unset MOLE_CLEAN_SIZING_TIMEOUTS MOLE_CLEAN_REMOVAL_TIMEOUTS
+unset VOID_CLEAN_SIZING_TIMEOUTS VOID_CLEAN_REMOVAL_TIMEOUTS
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 start_inline_spinner() { :; }
@@ -1043,7 +1043,7 @@ run_with_timeout() {
 rc=0
 safe_clean "$base/a" "$base/b" "$base/c" "$base/d" "$base/e" \
     "Parallel removal timeout batch" || rc=\$?
-printf 'RC=%s CANCEL=%s REMOVAL=%s\n' "\$rc" "\${MOLE_CLEAN_CANCEL_STATUS:-0}" "\${MOLE_CLEAN_REMOVAL_TIMEOUTS:-0}"
+printf 'RC=%s CANCEL=%s REMOVAL=%s\n' "\$rc" "\${VOID_CLEAN_CANCEL_STATUS:-0}" "\${VOID_CLEAN_REMOVAL_TIMEOUTS:-0}"
 for path in "$base/a" "$base/b" "$base/c" "$base/d" "$base/e"; do
     [[ -d "\$path" ]] || echo "WRONG: missing \$path"
 done
@@ -1061,19 +1061,19 @@ EOF
     local base="$HOME/safe_clean_removal_interrupt"
     mkdir -p "$base/a" "$base/b"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 \
         /bin/bash --noprofile --norc << EOF
 set -euo pipefail
 source "\$PROJECT_ROOT/lib/core/common.sh"
 source "\$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
-export MO_NO_OPLOG=1
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
+export VO_NO_OPLOG=1
 files_cleaned=0
 total_size_cleaned=0
 total_items=0
-unset MOLE_CLEAN_SIZING_TIMEOUTS MOLE_CLEAN_REMOVAL_TIMEOUTS
+unset VOID_CLEAN_SIZING_TIMEOUTS VOID_CLEAN_REMOVAL_TIMEOUTS
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 start_inline_spinner() { :; }
@@ -1088,7 +1088,7 @@ run_with_timeout() {
 
 rc=0
 safe_clean "$base/a" "$base/b" "Interrupted removal batch" || rc=\$?
-printf 'RC=%s CANCEL=%s REMOVAL=%s\n' "\$rc" "\${MOLE_CLEAN_CANCEL_STATUS:-0}" "\${MOLE_CLEAN_REMOVAL_TIMEOUTS:-0}"
+printf 'RC=%s CANCEL=%s REMOVAL=%s\n' "\$rc" "\${VOID_CLEAN_CANCEL_STATUS:-0}" "\${VOID_CLEAN_REMOVAL_TIMEOUTS:-0}"
 [[ -d "$base/a" && -d "$base/b" ]]
 EOF
 
@@ -1099,28 +1099,28 @@ EOF
     [[ "$output" == *"RC=130 CANCEL=130 REMOVAL=0"* ]] || return 1
 }
 
-@test "mo clean --dry-run skips system cleanup in non-interactive mode" {
+@test "vo clean --dry-run skips system cleanup in non-interactive mode" {
     set_mock_sudo_uncached
     run_clean_dry_run
     [ "$status" -eq 0 ]
     [[ "$output" == *"Dry Run Mode"* ]] || return 1
-    [[ "$output" == *"sudo -v && mo clean --dry-run"* ]] || return 1
+    [[ "$output" == *"sudo -v && vo clean --dry-run"* ]] || return 1
     [[ "$output" != *"system preview included"* ]]
 }
 
-@test "MOLE_DRY_RUN enables the complete clean preview without deleting Trash" {
+@test "VOID_DRY_RUN enables the complete clean preview without deleting Trash" {
     mkdir -p "$HOME/.Trash"
     printf 'keep\n' > "$HOME/.Trash/env-dry-run-sentinel"
 
-    run env HOME="$HOME" MOLE_TEST_MODE=1 MOLE_DRY_RUN=1 \
-        "$PROJECT_ROOT/mole" clean
+    run env HOME="$HOME" VOID_TEST_MODE=1 VOID_DRY_RUN=1 \
+        "$PROJECT_ROOT/void" clean
 
     [ "$status" -eq 0 ] || return 1
     [[ "$output" == *"Dry Run Mode"* ]] || return 1
     [[ -f "$HOME/.Trash/env-dry-run-sentinel" ]]
 }
 
-@test "mo clean --dry-run does not probe sudo in test mode" {
+@test "vo clean --dry-run does not probe sudo in test mode" {
     set_mock_sudo_cached
     cat > "$TEST_MOCK_BIN/sudo" << 'MOCK'
 #!/bin/bash
@@ -1131,21 +1131,21 @@ MOCK
 
     run_clean_dry_run
     [ "$status" -eq 0 ]
-    [[ "$output" == *"sudo -v && mo clean --dry-run"* ]] || return 1
+    [[ "$output" == *"sudo -v && vo clean --dry-run"* ]] || return 1
     [[ "$output" != *"sudo should not be called"* ]]
 }
 
-@test "mo clean rejects removed cleanup selection flags" {
+@test "vo clean rejects removed cleanup selection flags" {
     local removed_flag
     for removed_flag in "--select" "--categories" "--exclude"; do
-        run env HOME="$HOME" MOLE_TEST_MODE=1 "$PROJECT_ROOT/mole" clean "$removed_flag"
+        run env HOME="$HOME" VOID_TEST_MODE=1 "$PROJECT_ROOT/void" clean "$removed_flag"
         [ "$status" -eq 1 ]
         [[ "$output" == *"was removed in this release"* ]] || return 1
-        [[ "$output" == *"mo clean --dry-run"* ]] || return 1
+        [[ "$output" == *"vo clean --dry-run"* ]] || return 1
     done
 }
 
-@test "mo clean --dry-run shows hint when sudo is not cached" {
+@test "vo clean --dry-run shows hint when sudo is not cached" {
     set_mock_sudo_uncached
     run_clean_dry_run
     [ "$status" -eq 0 ]
@@ -1153,8 +1153,8 @@ MOCK
     [[ "$output" == *"full preview"* ]]
 }
 
-@test "mo clean adopts cached sudo before system cleanup (#1084)" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc << 'SCRIPT'
+@test "vo clean adopts cached sudo before system cleanup (#1084)" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc << 'SCRIPT'
 set -euo pipefail
 TRACE="$HOME/sudo-adopt.log"
 > "$TRACE"
@@ -1177,25 +1177,25 @@ _stop_sudo_keepalive() { :; }
 start_cleanup
 cat "$TRACE"
 printf 'SYSTEM_CLEAN=%s\n' "$SYSTEM_CLEAN"
-printf 'MOLE_SUDO_ESTABLISHED=%s\n' "$MOLE_SUDO_ESTABLISHED"
-printf 'MOLE_SUDO_KEEPALIVE_PID=%s\n' "$MOLE_SUDO_KEEPALIVE_PID"
+printf 'VOID_SUDO_ESTABLISHED=%s\n' "$VOID_SUDO_ESTABLISHED"
+printf 'VOID_SUDO_KEEPALIVE_PID=%s\n' "$VOID_SUDO_KEEPALIVE_PID"
 SCRIPT
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"sudo -n -v"* ]] || return 1
     [[ "$output" == *"keepalive"* ]] || return 1
     [[ "$output" == *"SYSTEM_CLEAN=true"* ]] || return 1
-    [[ "$output" == *"MOLE_SUDO_ESTABLISHED=true"* ]] || return 1
-    [[ "$output" == *"MOLE_SUDO_KEEPALIVE_PID=keepalive-pid"* ]]
+    [[ "$output" == *"VOID_SUDO_ESTABLISHED=true"* ]] || return 1
+    [[ "$output" == *"VOID_SUDO_KEEPALIVE_PID=keepalive-pid"* ]]
 }
 
-@test "mo clean emits OSC 7501 at lifecycle transitions only on terminal stderr" {
+@test "vo clean emits OSC 7501 at lifecycle transitions only on terminal stderr" {
     run python3 "$PROJECT_ROOT/tests/clean_program_status_pty.py"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "clean main restores the terminal and exits with an interrupted cleanup status" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 \
         /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -1213,7 +1213,7 @@ SCRIPT
     [[ "$output" == *"SHOW"* ]]
 }
 
-@test "mo clean sudo prompt preserves a directly typed password (#1059)" {
+@test "vo clean sudo prompt preserves a directly typed password (#1059)" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         /bin/bash --noprofile --norc << 'SCRIPT'
 set -euo pipefail
@@ -1250,7 +1250,7 @@ SCRIPT
     [[ "$output" != *"Skipped"* ]]
 }
 
-@test "mo clean sudo prompt strips bracketed-paste tail and preserves UTF-8 password under LC_ALL=C" {
+@test "vo clean sudo prompt strips bracketed-paste tail and preserves UTF-8 password under LC_ALL=C" {
     run python3 - "$PROJECT_ROOT" "$HOME" << 'PY'
 import errno, fcntl, os, pty, select, subprocess, sys, termios, time, tty
 
@@ -1310,7 +1310,7 @@ PY
     [[ "$output" == *"SYSTEM_CLEAN=true"* ]] || { echo "$output"; return 1; }
 }
 
-@test "mo clean sudo prompt falls back to native sudo prompt when direct password fails" {
+@test "vo clean sudo prompt falls back to native sudo prompt when direct password fails" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         /bin/bash --noprofile --norc << 'SCRIPT'
 set -euo pipefail
@@ -1361,7 +1361,7 @@ SCRIPT
     [[ "$output" == *"SYSTEM_CLEAN=false"* ]]
 }
 
-@test "mo clean sudo prompt still skips on explicit Space (#1059)" {
+@test "vo clean sudo prompt still skips on explicit Space (#1059)" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         /bin/bash --noprofile --norc << 'SCRIPT'
 set -euo pipefail
@@ -1387,7 +1387,7 @@ SCRIPT
 }
 
 @test "cloud and office cleanup uses cooperative section budget instead of outer killer" {
-    run /bin/bash -c "grep -Eq 'MOLE_CLOUD_OFFICE_SECTION_BUDGET_SEC' '$PROJECT_ROOT/lib/core/timeouts.sh'"
+    run /bin/bash -c "grep -Eq 'VOID_CLOUD_OFFICE_SECTION_BUDGET_SEC' '$PROJECT_ROOT/lib/core/timeouts.sh'"
     [ "$status" -eq 0 ]
 
     run /bin/bash -c "grep -Eq '_run_cleanup_step run_cloud_and_office_cleanup' '$PROJECT_ROOT/bin/clean.sh'"
@@ -1398,8 +1398,8 @@ SCRIPT
 }
 
 @test "cloud and office section budget continues later cleanup sections (#1513)" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 \
-        MOLE_CLOUD_OFFICE_SECTION_BUDGET_SEC=0 MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 \
+        VOID_CLOUD_OFFICE_SECTION_BUDGET_SEC=0 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -1454,12 +1454,12 @@ EOF
     [[ "$output" != *"OFFICE_SHOULD_NOT_RUN"* ]] || return 1
 }
 
-@test "mo clean summary separates tracked cleanup from free space change" {
+@test "vo clean summary separates tracked cleanup from free space change" {
     local mock_bin="$HOME/bin"
     mkdir -p "$mock_bin"
     cat > "$mock_bin/df" << 'MOCK'
 #!/bin/bash
-count_file="${MOLE_DF_COUNT:?}"
+count_file="${VOID_DF_COUNT:?}"
 count=0
 if [[ -f "$count_file" ]]; then
     count=$(cat "$count_file")
@@ -1477,7 +1477,7 @@ printf '/dev/disk1 200000000 126599680 %s 64%% /\n' "$available"
 MOCK
     chmod +x "$mock_bin/df"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$mock_bin:$PATH" MOLE_DF_COUNT="$HOME/df.count" MOLE_TEST_MODE=0 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$mock_bin:$PATH" VOID_DF_COUNT="$HOME/df.count" VOID_TEST_MODE=0 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 
@@ -1527,7 +1527,7 @@ EOF
     [ "$(cat "$HOME/df.count")" = "2" ]
 }
 
-@test "mo clean --dry-run survives an unwritable TMPDIR" {
+@test "vo clean --dry-run survives an unwritable TMPDIR" {
     local blocked_tmp="$HOME/blocked-tmp"
     mkdir -p "$blocked_tmp"
     chmod 500 "$blocked_tmp"
@@ -1538,17 +1538,17 @@ EOF
         test_path="$TEST_MOCK_BIN:$PATH"
     fi
 
-    run env HOME="$HOME" TMPDIR="$blocked_tmp" MOLE_TEST_MODE=1 PATH="$test_path" \
-        "$PROJECT_ROOT/mole" clean --dry-run
+    run env HOME="$HOME" TMPDIR="$blocked_tmp" VOID_TEST_MODE=1 PATH="$test_path" \
+        "$PROJECT_ROOT/void" clean --dry-run
 
     [ "$status" -eq 0 ]
     [[ "$output" != *"mktemp:"* ]] || return 1
     [[ "$output" != *"Failed to create temporary file"* ]] || return 1
-    [ -d "$HOME/.cache/mole/tmp" ]
+    [ -d "$HOME/.cache/void/tmp" ]
 }
 
 @test "read-only preview directory still requires a working cleanup ledger" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -1567,8 +1567,8 @@ EOF
     [[ "$output" == "ledger required" ]] || return 1
 }
 
-@test "mo clean --dry-run keeps the terminal preview when the detailed list is read-only" {
-    local preview="$HOME/.config/mole/clean-list.txt"
+@test "vo clean --dry-run keeps the terminal preview when the detailed list is read-only" {
+    local preview="$HOME/.config/void/clean-list.txt"
     local cache="$HOME/Library/Caches/TestApp/cache.tmp"
     mkdir -p "${cache%/*}"
     echo "cache data" > "$cache"
@@ -1577,30 +1577,30 @@ EOF
 
     set_mock_sudo_uncached "$HOME"
     set_mock_host_toolchains "$HOME"
-    run env HOME="$HOME" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=1 \
         PATH="$TEST_MOCK_BIN:$MOCK_TOOLCHAIN_BIN:$PATH" \
-        "$PROJECT_ROOT/mole" clean --dry-run
+        "$PROJECT_ROOT/void" clean --dry-run
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"Potential space:"* ]] || return 1
     [[ "$output" == *"Cleanup preview file could not be written safely"* ]] || return 1
     [[ "$output" != *"Detailed file list:"* ]] || return 1
     [[ "$(cat "$preview")" == "previous preview" ]] || return 1
     [[ "$(cat "$cache")" == "cache data" ]] || return 1
-    grep -Fq "clean-dry-run" "$HOME/Library/Logs/mole/operations.log"
+    grep -Fq "clean-dry-run" "$HOME/Library/Logs/void/operations.log"
 }
 
-@test "mo clean --dry-run reports user cache without deleting it" {
+@test "vo clean --dry-run reports user cache without deleting it" {
     mkdir -p "$HOME/Library/Caches/TestApp"
     echo "cache data" > "$HOME/Library/Caches/TestApp/cache.tmp"
 
-    run env HOME="$HOME" MOLE_TEST_MODE=1 "$PROJECT_ROOT/mole" clean --dry-run
+    run env HOME="$HOME" VOID_TEST_MODE=1 "$PROJECT_ROOT/void" clean --dry-run
     [ "$status" -eq 0 ]
     [[ "$output" == *"User app cache"* ]] || return 1
     [[ "$output" == *"Potential space"* ]] || return 1
     [ -f "$HOME/Library/Caches/TestApp/cache.tmp" ]
 }
 
-@test "mo clean --dry-run reports stale login item without deleting it" {
+@test "vo clean --dry-run reports stale login item without deleting it" {
     mkdir -p "$HOME/Library/LaunchAgents"
     cat > "$HOME/Library/LaunchAgents/com.example.stale.plist" << 'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1617,19 +1617,19 @@ EOF
 </plist>
 PLIST
 
-    # MOLE_TEST_MODE=1 short-circuits clean into a stub that never reaches
+    # VOID_TEST_MODE=1 short-circuits clean into a stub that never reaches
     # the App leftovers section, so the report assertion needs the real
     # sections to run. Dry-run keeps this side-effect free.
     set_mock_host_toolchains
-    run env HOME="$HOME" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=1 \
-        PATH="$MOCK_TOOLCHAIN_BIN:$PATH" "$PROJECT_ROOT/mole" clean --dry-run
+    run env HOME="$HOME" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=1 \
+        PATH="$MOCK_TOOLCHAIN_BIN:$PATH" "$PROJECT_ROOT/void" clean --dry-run
     [ "$status" -eq 0 ]
     [[ "$output" == *"Stale login item · ~/Library/LaunchAgents/com.example.stale.plist"* ]] || return 1
     [[ "$output" == *"review before removing"* ]] || return 1
     [ -f "$HOME/Library/LaunchAgents/com.example.stale.plist" ]
 }
 
-@test "mo clean --dry-run does not export duplicate targets across sections" {
+@test "vo clean --dry-run does not export duplicate targets across sections" {
     mkdir -p "$HOME/Library/Application Support/Code/CachedData"
     echo "cache" > "$HOME/Library/Application Support/Code/CachedData/data.bin"
 
@@ -1637,21 +1637,21 @@ PLIST
     # Deduplication needs an idle fixture owner, independent of host editors.
     printf '#!/bin/bash\nexit 1\n' > "$MOCK_TOOLCHAIN_BIN/pgrep"
     chmod +x "$MOCK_TOOLCHAIN_BIN/pgrep"
-    run env HOME="$HOME" MOLE_TEST_MODE=0 \
-        PATH="$MOCK_TOOLCHAIN_BIN:$PATH" "$PROJECT_ROOT/mole" clean --dry-run
+    run env HOME="$HOME" VOID_TEST_MODE=0 \
+        PATH="$MOCK_TOOLCHAIN_BIN:$PATH" "$PROJECT_ROOT/void" clean --dry-run
     [ "$status" -eq 0 ]
 
-    run grep -c "Application Support/Code/CachedData" "$HOME/.config/mole/clean-list.txt"
+    run grep -c "Application Support/Code/CachedData" "$HOME/.config/void/clean-list.txt"
     [ "$status" -eq 0 ]
     [ "$output" -eq 1 ]
 }
 
-@test "mo clean --dry-run keeps container totals and preview paths consistent (#1282)" {
+@test "vo clean --dry-run keeps container totals and preview paths consistent (#1282)" {
     # This assertion depends on an exact total. Give it a private HOME so
     # hidden directories left by earlier cases cannot add cleanup candidates.
     local test_home
     test_home="$(mktemp -d "${BATS_TEST_TMPDIR}/clean-1282-home.XXXXXX")"
-    mkdir -p "$test_home/.config/mole"
+    mkdir -p "$test_home/.config/void"
 
     local explicit_cache="$test_home/Library/Containers/com.apple.AppStore/Data/Library/Caches"
     local generic_cache="$test_home/Library/Containers/com.example.generic/Data/Library/Caches"
@@ -1664,16 +1664,16 @@ PLIST
     dd if=/dev/zero of="$compiled_cache/model.bin" bs=1024 count=1024 2> /dev/null
     dd if=/dev/zero of="$whitelisted_cache/keep.bin" bs=1024 count=1024 2> /dev/null
     dd if=/dev/zero of="$protected_cache/protected.bin" bs=1024 count=1024 2> /dev/null
-    printf '%s\n' "$whitelisted_cache/keep.bin" > "$test_home/.config/mole/whitelist"
+    printf '%s\n' "$whitelisted_cache/keep.bin" > "$test_home/.config/void/whitelist"
     set_mock_sudo_uncached "$test_home"
     set_mock_host_toolchains "$test_home"
-    run env HOME="$test_home" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=1 \
-        MOLE_TIMEOUT_MEDIUM_PROBE_SEC=30 \
+    run env HOME="$test_home" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=1 \
+        VOID_TIMEOUT_MEDIUM_PROBE_SEC=30 \
         PATH="$TEST_MOCK_BIN:$MOCK_TOOLCHAIN_BIN:$PATH" \
-        "$PROJECT_ROOT/mole" clean --dry-run
+        "$PROJECT_ROOT/void" clean --dry-run
 
     [ "$status" -eq 0 ] || return 1
-    local preview="$test_home/.config/mole/clean-list.txt"
+    local preview="$test_home/.config/void/clean-list.txt"
     [[ -f "$preview" ]] || return 1
     [[ "$(grep -cF "$explicit_cache/explicit.bin" "$preview")" -eq 1 ]] || return 1
     [[ "$(grep -cF "$generic_cache/generic.bin" "$preview")" -eq 1 ]] || return 1
@@ -1693,10 +1693,10 @@ PLIST
     [[ "$output" != *"Categories:"* && "$output" != *"add protection rules"* ]] || return 1
 }
 
-@test "mo clean protects mediaanalysisd, SiriEntityCache, and Suggestions (#2504)" {
+@test "vo clean protects mediaanalysisd, SiriEntityCache, and Suggestions (#2504)" {
     local test_home
     test_home="$(mktemp -d "${BATS_TEST_TMPDIR}/clean-2504-home.XXXXXX")"
-    mkdir -p "$test_home/.config/mole"
+    mkdir -p "$test_home/.config/void"
 
     local media_tmp="$test_home/Library/Containers/com.apple.mediaanalysisd/Data/tmp/Pissarro"
     local media_cache="$test_home/Library/Containers/com.apple.mediaanalysisd/Data/Library/Caches/com.apple.VisualIntelligence"
@@ -1720,13 +1720,13 @@ EOF
 
     set_mock_sudo_uncached "$test_home"
     set_mock_host_toolchains "$test_home"
-    run env HOME="$test_home" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=1 \
-        MOLE_TIMEOUT_MEDIUM_PROBE_SEC=30 \
+    run env HOME="$test_home" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=1 \
+        VOID_TIMEOUT_MEDIUM_PROBE_SEC=30 \
         PATH="$TEST_MOCK_BIN:$MOCK_TOOLCHAIN_BIN:$PATH" \
-        "$PROJECT_ROOT/mole" clean --dry-run
+        "$PROJECT_ROOT/void" clean --dry-run
     [ "$status" -eq 0 ]
 
-    local preview="$test_home/.config/mole/clean-list.txt"
+    local preview="$test_home/.config/void/clean-list.txt"
     if [[ -f "$preview" ]]; then
         [[ "$(grep -cF "com.apple.mediaanalysisd" "$preview")" -eq 0 ]] || return 1
         [[ "$(grep -cF "SiriEntityCache" "$preview")" -eq 0 ]] || return 1
@@ -1735,7 +1735,7 @@ EOF
 }
 
 @test "dry-run ledger keeps shell-timeout child candidates and unknown sizes" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -1774,7 +1774,7 @@ EOF
     # measured children, and a stale unknown-size duplicate of a measured
     # ancestor must not either. A child recorded before its parent is still
     # covered. A path with a newline inside survives both engines unchanged.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -1796,7 +1796,7 @@ mkdir -p "$child" "$sibling" "$unknown_child" "$early_child" "$dup_child" "$newl
 for engine in perl bash; do
     if [[ "$engine" == "bash" ]]; then
         # No perl at all: neither the system perl timeout.sh resolved nor a PATH one.
-        MO_TIMEOUT_PERL_BIN=""
+        VO_TIMEOUT_PERL_BIN=""
         command() {
             if [[ "${1:-}" == "-v" && "${2:-}" == "perl" ]]; then
                 return 1
@@ -1864,7 +1864,7 @@ EOF
     # and an unknown-size child under a measured parent. Both engines must
     # emit identical bytes, and a covered unknown row must not make the
     # total partial, because its bytes are inside the measured parent.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -1904,7 +1904,7 @@ render_case() {
 render_case perl mixed
 render_case perl covered
 # No perl at all: neither the system perl timeout.sh resolved nor a PATH one.
-MO_TIMEOUT_PERL_BIN=""
+VO_TIMEOUT_PERL_BIN=""
 command() {
     if [[ "${1:-}" == "-v" && "${2:-}" == "perl" ]]; then
         return 1
@@ -1938,13 +1938,13 @@ EOF
 
 @test "dry-run ledger runs the system perl, not a broken PATH shim (#2149)" {
     # A plenv shim with no version selected: it never runs anything.
-    mole_test_fake_command perl 'echo "plenv: perl: command not found" >&2; exit 127'
+    void_test_fake_command perl 'echo "plenv: perl: command not found" >&2; exit 127'
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 # Resolve the perl backend again with the shim first in PATH, as a fresh run does.
-unset MO_TIMEOUT_INITIALIZED MO_TIMEOUT_BIN MO_TIMEOUT_PERL_BIN
+unset VO_TIMEOUT_INITIALIZED VO_TIMEOUT_BIN VO_TIMEOUT_PERL_BIN
 source "$PROJECT_ROOT/bin/clean.sh"
 
 DRY_RUN=true
@@ -1964,28 +1964,28 @@ EOF
 }
 
 @test "dry-run preview propagates live-cache and SQLite safety timeouts" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 
 DRY_RUN=true
-MOLE_CURRENT_COMMAND=clean
+VOID_CURRENT_COMMAND=clean
 CLEAN_PREVIEW_LEDGER_FILE=""
 should_protect_path() { return 1; }
 is_path_whitelisted() { return 1; }
 holds_compiled_model_cache() { return 1; }
 register_dry_run_cleanup_target() { printf 'UNEXPECTED_REGISTER:%s\n' "$1"; }
 append_dry_run_cleanup_target() { printf 'UNEXPECTED_APPEND:%s\n' "$1"; }
-_mole_should_refuse_live_user_cache_path() {
+_void_should_refuse_live_user_cache_path() {
     printf 'PROBE:live-cache:%s\n' "$probe_mode"
     [[ "$probe_mode" == "live-cache" && "$1" == "$HOME/live-cache.db" ]] && return 124
     return 1
 }
-_mole_is_sqlite_database_path() {
+_void_is_sqlite_database_path() {
     [[ "$probe_mode" == "sqlite" ]]
 }
-_mole_sqlite_database_in_use() {
+_void_sqlite_database_in_use() {
     printf 'PROBE:sqlite:%s\n' "$probe_mode"
     [[ "$1" == "$HOME/sqlite.db" ]] && return 124
     return 1
@@ -1994,18 +1994,18 @@ _mole_sqlite_database_in_use() {
 for probe_mode in live-cache sqlite; do
     candidate="$HOME/$probe_mode.db"
     touch "$candidate"
-    MOLE_CLEAN_CANCEL_STATUS=0
+    VOID_CLEAN_CANCEL_STATUS=0
     rc=0
     record_dry_run_cleanup_target "$candidate" 1 1 true || rc=$?
     printf 'RESULT:%s:rc=%s:cancel=%s\n' \
-        "$probe_mode" "$rc" "$MOLE_CLEAN_CANCEL_STATUS"
+        "$probe_mode" "$rc" "$VOID_CLEAN_CANCEL_STATUS"
 
     later_candidate="$HOME/$probe_mode-later.db"
     touch "$later_candidate"
     later_rc=0
     record_dry_run_cleanup_target "$later_candidate" 1 1 true || later_rc=$?
     printf 'LATER:%s:rc=%s:cancel=%s\n' \
-        "$probe_mode" "$later_rc" "$MOLE_CLEAN_CANCEL_STATUS"
+        "$probe_mode" "$later_rc" "$VOID_CLEAN_CANCEL_STATUS"
 done
 EOF
 
@@ -2022,10 +2022,10 @@ EOF
     [[ "$output" != *"UNEXPECTED_"* ]]
 }
 
-@test "mo clean --dry-run never previews a live SQLite database family (#1390)" {
+@test "vo clean --dry-run never previews a live SQLite database family (#1390)" {
     local test_home
     test_home="$(mktemp -d "${BATS_TEST_TMPDIR}/clean-1390-home.XXXXXX")"
-    mkdir -p "$test_home/.config/mole" \
+    mkdir -p "$test_home/.config/void" \
         "$test_home/Library/Caches/com.autodesk.AcCoreConsole" \
         "$test_home/toolchain-bin"
 
@@ -2050,42 +2050,42 @@ MOCK
     # Real-run preservation is pinned at the deletion boundary by
     # validate_path_for_deletion (tests/core_safe_functions.bats).
     set_mock_host_toolchains
-    run env HOME="$test_home" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=1 \
-        PATH="$test_home/toolchain-bin:$MOCK_TOOLCHAIN_BIN:$PATH" "$PROJECT_ROOT/mole" clean --dry-run
+    run env HOME="$test_home" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=1 \
+        PATH="$test_home/toolchain-bin:$MOCK_TOOLCHAIN_BIN:$PATH" "$PROJECT_ROOT/void" clean --dry-run
     [ "$status" -eq 0 ] || return 1
-    [[ "$(grep -cF "Cache.db" "$test_home/.config/mole/clean-list.txt")" -eq 0 ]] || return 1
+    [[ "$(grep -cF "Cache.db" "$test_home/.config/void/clean-list.txt")" -eq 0 ]] || return 1
     [[ -f "$db" && -f "$db-wal" && -f "$db-shm" ]] || return 1
 }
 
-@test "mo clean honors whitelist entries" {
+@test "vo clean honors whitelist entries" {
     mkdir -p "$HOME/Library/Caches/WhitelistedApp"
     echo "keep me" > "$HOME/Library/Caches/WhitelistedApp/data.tmp"
 
-    cat > "$HOME/.config/mole/whitelist" << EOF
+    cat > "$HOME/.config/void/whitelist" << EOF
 $HOME/Library/Caches/WhitelistedApp*
 EOF
 
-    run env HOME="$HOME" MOLE_TEST_MODE=1 "$PROJECT_ROOT/mole" clean --dry-run
+    run env HOME="$HOME" VOID_TEST_MODE=1 "$PROJECT_ROOT/void" clean --dry-run
     [ "$status" -eq 0 ]
     [[ "$output" == *"Protected"* ]] || return 1
     [ -f "$HOME/Library/Caches/WhitelistedApp/data.tmp" ]
 }
 
-@test "mo clean honors whitelist entries with $HOME literal" {
+@test "vo clean honors whitelist entries with $HOME literal" {
     mkdir -p "$HOME/Library/Caches/WhitelistedApp"
     echo "keep me" > "$HOME/Library/Caches/WhitelistedApp/data.tmp"
 
-    cat > "$HOME/.config/mole/whitelist" << 'EOF'
+    cat > "$HOME/.config/void/whitelist" << 'EOF'
 $HOME/Library/Caches/WhitelistedApp*
 EOF
 
-    run env HOME="$HOME" MOLE_TEST_MODE=1 "$PROJECT_ROOT/mole" clean --dry-run
+    run env HOME="$HOME" VOID_TEST_MODE=1 "$PROJECT_ROOT/void" clean --dry-run
     [ "$status" -eq 0 ]
     [[ "$output" == *"Protected"* ]] || return 1
     [ -f "$HOME/Library/Caches/WhitelistedApp/data.tmp" ]
 }
 
-@test "mo clean protects Maven repository by default" {
+@test "vo clean protects Maven repository by default" {
     mkdir -p "$HOME/.m2/repository/org/example"
     echo "dependency" > "$HOME/.m2/repository/org/example/lib.jar"
 
@@ -2093,10 +2093,10 @@ EOF
     # the old default row stopped protecting Maven for exactly the users most
     # likely to have one. The repository is the store Maven resolves from, so
     # the delete path is gone instead: there is nothing left to whitelist.
-    mkdir -p "$HOME/.config/mole"
-    printf '%s\n' "$HOME/.cache/unrelated-entry/*" > "$HOME/.config/mole/whitelist"
+    mkdir -p "$HOME/.config/void"
+    printf '%s\n' "$HOME/.cache/unrelated-entry/*" > "$HOME/.config/void/whitelist"
 
-    run env HOME="$HOME" MOLE_TEST_MODE=1 "$PROJECT_ROOT/mole" clean --dry-run
+    run env HOME="$HOME" VOID_TEST_MODE=1 "$PROJECT_ROOT/void" clean --dry-run
     [ "$status" -eq 0 ] || return 1
     [ -f "$HOME/.m2/repository/org/example/lib.jar" ] || return 1
 
@@ -2107,7 +2107,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-mole_cleanup_targets_exist() { return 1; }
+void_cleanup_targets_exist() { return 1; }
 safe_clean() { printf 'TARGET=%s\n' "$*"; }
 clean_dev_jvm
 EOF
@@ -2123,8 +2123,8 @@ EOF
     touch "$HOME/Documents/.DS_Store"
 
     # Format 2: DS_STORE and FINDER_METADATA are independently optional.
-    cat > "$HOME/.config/mole/whitelist" << EOF
-# mole_whitelist_format=2
+    cat > "$HOME/.config/void/whitelist" << EOF
+# void_whitelist_format=2
 FINDER_METADATA
 DS_STORE
 EOF
@@ -2166,10 +2166,10 @@ SCRIPT
 }
 
 @test "custom pre-split whitelist still protects both .DS_Store and metadata via migration (#1396, #2214)" {
-    mkdir -p "$HOME/Documents" "$HOME/.config/mole"
+    mkdir -p "$HOME/Documents" "$HOME/.config/void"
     touch "$HOME/Documents/.DS_Store"
     # Pre-split user file: custom path only, no sentinel and no format header.
-    printf '%s\n' "$HOME/.cache/custom-keep/*" > "$HOME/.config/mole/whitelist"
+    printf '%s\n' "$HOME/.cache/custom-keep/*" > "$HOME/.config/void/whitelist"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'SCRIPT'
 set -euo pipefail
@@ -2177,7 +2177,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 
 # Mirror bin/clean.sh: shared loader applies pre-split migration and safety.
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 
 PROTECT_FINDER_METADATA=false
 PROTECT_DS_STORE=false
@@ -2201,10 +2201,10 @@ SCRIPT
 }
 
 @test "post-split whitelist without DS_STORE cleans .DS_Store but keeps metadata protection" {
-    mkdir -p "$HOME/Documents" "$HOME/.config/mole"
+    mkdir -p "$HOME/Documents" "$HOME/.config/void"
     touch "$HOME/Documents/.DS_Store"
-    cat > "$HOME/.config/mole/whitelist" << EOF
-# mole_whitelist_format=2
+    cat > "$HOME/.config/void/whitelist" << EOF
+# void_whitelist_format=2
 FINDER_METADATA
 $HOME/.cache/custom-keep/*
 EOF
@@ -2213,7 +2213,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 
 PROTECT_FINDER_METADATA=false
 PROTECT_DS_STORE=false
@@ -2456,7 +2456,7 @@ EOF
     # shellcheck disable=SC2016  # inner bash expands these from its environment
     env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" BASE="$base" MESSAGES="$messages" ESC_DIR="$esc_dir" \
         LONG_DIR="$long_dir" UNICODE_DIR="$unicode_dir" ELLIPSIS_DIR="$ellipsis_dir" COLUMNS=60 \
-        MOLE_TEST_MODE=1 TERM=xterm-256color \
+        VOID_TEST_MODE=1 TERM=xterm-256color \
         /usr/bin/script -q /dev/null /bin/bash --noprofile --norc -c '
             source "$PROJECT_ROOT/lib/core/common.sh"
             source "$PROJECT_ROOT/bin/clean.sh"
@@ -2515,7 +2515,7 @@ EOF
     raw="$HOME/section-recycle.raw"
     # shellcheck disable=SC2016  # inner bash expands these from its environment
     env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_NO_AUTH=1 TERM=xterm-256color \
+        VOID_TEST_NO_AUTH=1 TERM=xterm-256color \
         /usr/bin/script -q "$raw" /bin/bash --noprofile --norc -c '
             source "$PROJECT_ROOT/bin/clean.sh"
             start_section "Idle Alpha"
@@ -2542,7 +2542,7 @@ EOF
     raw="$HOME/section-log-activity.raw"
     # shellcheck disable=SC2016  # inner bash expands these from its environment
     env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_NO_AUTH=1 TERM=xterm-256color \
+        VOID_TEST_NO_AUTH=1 TERM=xterm-256color \
         /usr/bin/script -q "$raw" /bin/bash --noprofile --norc -c '
             source "$PROJECT_ROOT/bin/clean.sh"
             start_section "System"
@@ -2563,7 +2563,7 @@ EOF
 
 @test "sections whose rows come only from log_success are not marked idle in pipes" {
     # shellcheck disable=SC2016  # inner bash expands these from its environment
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc -c '
             source "$PROJECT_ROOT/bin/clean.sh"
             start_section "System"
@@ -2578,14 +2578,14 @@ EOF
 @test "safe_clean skips caches that hold a compiled model cache" {
     export_file="$HOME/e5rt-list.txt"
     # shellcheck disable=SC2016  # inner bash expands these from its environment
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc -c '
             source "$PROJECT_ROOT/bin/clean.sh"
             DRY_RUN=true
             # Set after sourcing: clean.sh assigns EXPORT_LIST_FILE at load time.
             EXPORT_LIST_FILE="$HOME/e5rt-list.txt"
             : > "$EXPORT_LIST_FILE"
-            _mole_user_cache_owner_process_state() { return 1; }
+            _void_user_cache_owner_process_state() { return 1; }
             e5rt_cache="$HOME/Library/Caches/com.example.ocr/com.apple.e5rt.e5bundlecache"
             mkdir -p "$e5rt_cache" "$HOME/Library/Caches/com.example.plain"
             # Both need real bytes: zero-sized entries never reach the export list.
@@ -2601,7 +2601,7 @@ EOF
 
 @test "active clean sections rely on the final total" {
     # shellcheck disable=SC2016  # inner bash expands these from its environment
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc -c '
             source "$PROJECT_ROOT/bin/clean.sh"
             start_section "First"
@@ -2620,7 +2620,7 @@ EOF
 
 @test "active cleanup families are deduplicated for the final summary" {
     # shellcheck disable=SC2016  # inner bash expands these from its environment
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc -c '
             source "$PROJECT_ROOT/bin/clean.sh"
             defer_cleanup_family "Xcode"
@@ -2635,7 +2635,7 @@ EOF
 
 @test "report-only clean sections omit the category total" {
     # shellcheck disable=SC2016  # inner bash expands these from its environment
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc -c '
             source "$PROJECT_ROOT/bin/clean.sh"
             start_section "Large files"
@@ -2653,7 +2653,7 @@ EOF
     export_file="$HOME/purge-log-activity.txt"
     # shellcheck disable=SC2016  # inner bash expands these from its environment
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" EXPORT_LIST_FILE="$export_file" \
-        MOLE_SKIP_MAIN=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c '
+        VOID_SKIP_MAIN=1 VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc -c '
             source "$PROJECT_ROOT/bin/purge.sh"
             start_section "Project artifacts"
             log_success "Project cache"
@@ -2665,7 +2665,7 @@ EOF
 }
 
 @test "root preview staging is published through the invoking-user boundary" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -2694,7 +2694,7 @@ EOF
 
 @test "end_section keeps the Nothing-to-clean fallback for piped output" {
     # shellcheck disable=SC2016  # inner bash expands these from its environment
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc -c '
             source "$PROJECT_ROOT/bin/clean.sh"
             start_section "Idle Alpha"
@@ -2711,7 +2711,7 @@ EOF
     # entry point that sources lib/clean/*, so a cleanup lib reaches it through
     # a `declare -f` probe. Three byte-identical copies of that probe grew in
     # dev.sh, user.sh, and app_caches.sh before it was hoisted into
-    # mole_defer_cleanup_family. Pin the shape so a fourth cannot appear: a
+    # void_defer_cleanup_family. Pin the shape so a fourth cannot appear: a
     # forked copy drifts silently, and this one sits on the path that decides
     # whether a running app's cache is left alone.
     local shim_definitions
@@ -2747,10 +2747,10 @@ EOF
     }
 }
 
-@test "mole_clean_process_guard denies on an unknown process state" {
+@test "void_clean_process_guard denies on an unknown process state" {
     # Every cleanup delete guard now funnels its process question through this
     # one translator, so its tri-state contract is the single place a slip
-    # would turn "Mole could not tell" into "safe to delete" across the whole
+    # would turn "Void could not tell" into "safe to delete" across the whole
     # clean command. Pin all three states, including that 2 denies.
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
@@ -2760,24 +2760,24 @@ running() { return 0; }
 not_running() { return 1; }
 unknown() { return 2; }
 
-_MOLE_CLEAN_GUARD_REASON=""
-mole_clean_process_guard not_running "App started" || exit 1
-[[ -z "$_MOLE_CLEAN_GUARD_REASON" ]] || exit 1
+_VOID_CLEAN_GUARD_REASON=""
+void_clean_process_guard not_running "App started" || exit 1
+[[ -z "$_VOID_CLEAN_GUARD_REASON" ]] || exit 1
 
 rc=0
-mole_clean_process_guard running "App started" || rc=$?
+void_clean_process_guard running "App started" || rc=$?
 [[ $rc -eq 1 ]] || exit 1
-[[ "$_MOLE_CLEAN_GUARD_REASON" == "App started" ]] || exit 1
+[[ "$_VOID_CLEAN_GUARD_REASON" == "App started" ]] || exit 1
 
 rc=0
-mole_clean_process_guard unknown "App started" || rc=$?
+void_clean_process_guard unknown "App started" || rc=$?
 [[ $rc -eq 1 ]] || exit 1
-[[ "$_MOLE_CLEAN_GUARD_REASON" == "process state unknown" ]] || exit 1
+[[ "$_VOID_CLEAN_GUARD_REASON" == "process state unknown" ]] || exit 1
 
 rc=0
-mole_clean_process_guard unknown "Updater started" "updater state unknown" || rc=$?
+void_clean_process_guard unknown "Updater started" "updater state unknown" || rc=$?
 [[ $rc -eq 1 ]] || exit 1
-[[ "$_MOLE_CLEAN_GUARD_REASON" == "updater state unknown" ]] || exit 1
+[[ "$_VOID_CLEAN_GUARD_REASON" == "updater state unknown" ]] || exit 1
 EOF
     [ "$status" -eq 0 ] || {
         echo "$output"
@@ -2798,7 +2798,7 @@ EOF
         ' "$PROJECT_ROOT"/lib/clean/*.sh
     )
     [ -z "$open_coded" ] || {
-        echo "these guards translate the process state themselves instead of calling mole_clean_process_guard:"
+        echo "these guards translate the process state themselves instead of calling void_clean_process_guard:"
         echo "$open_coded"
         return 1
     }
@@ -2808,7 +2808,7 @@ EOF
     # at all) as "not running" and cleans a live app's caches. A raw pgrep in
     # cleanup code must capture its own status, either `|| rc=$?` or an
     # `else` whose first line is `rc=$?`; anything else goes through
-    # mole_pgrep_any and mole_clean_process_guard.
+    # void_pgrep_any and void_clean_process_guard.
     local raw_pgrep
     raw_pgrep=$(
         command awk '
@@ -2862,7 +2862,7 @@ EOF
     local folded
     folded=$(printf '%s\n' "$raw_pgrep" | command grep -v '^RAW_PGREP_SITES=' || true)
     [ -z "$folded" ] || {
-        echo "these pgrep calls fold a probe error into \"not running\"; use mole_pgrep_any with mole_clean_process_guard:"
+        echo "these pgrep calls fold a probe error into \"not running\"; use void_pgrep_any with void_clean_process_guard:"
         echo "$folded"
         return 1
     }
@@ -2873,9 +2873,9 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 fixture=$(mktemp -d "$HOME/sudo-choice.XXXXXX")
-export MOLE_XCODE_DOCUMENTATION_CACHE_DIR="$fixture/docs"
-export MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$fixture/simulator"
-mkdir -p "$MOLE_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation.index" "$MOLE_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation-old.index" "$MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR/entry"
+export VOID_XCODE_DOCUMENTATION_CACHE_DIR="$fixture/docs"
+export VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$fixture/simulator"
+mkdir -p "$VOID_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation.index" "$VOID_XCODE_DOCUMENTATION_CACHE_DIR/DeveloperDocumentation-old.index" "$VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR/entry"
 is_path_whitelisted() { return 1; }
 should_protect_path() { return 1; }
 holds_compiled_model_cache() { return 1; }
@@ -2888,7 +2888,7 @@ _sim_runtime_size_kb() { echo 1; }
 has_sudo_session() { return 1; }
 ensure_sudo_session() { echo auth >> "$fixture/privileged"; return 1; }
 safe_sudo_remove() { echo remove >> "$fixture/privileged"; }
-_mole_bounded_sudo() { echo probe >> "$fixture/privileged"; return 1; }
+_void_bounded_sudo() { echo probe >> "$fixture/privileged"; return 1; }
 read_key() { echo SPACE; }
 prompt_for_system_clean
 # No authorization prompts after the explicit choice.
@@ -2898,15 +2898,15 @@ clean_xcode_system_coresimulator_caches
 has_sudo_session() { return 0; }
 clean_xcode_documentation_cache
 clean_xcode_system_coresimulator_caches
-MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 clean_orphaned_system_services
+VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 clean_orphaned_system_services
 [[ ! -e "$fixture/privileged" ]] || { cat "$fixture/privileged"; exit 1; }
-[[ -d "$MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR/entry" ]] || exit 1
+[[ -d "$VOID_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR/entry" ]] || exit 1
 # Positive control: allowing system cleanup reaches the same real functions.
 SYSTEM_CLEAN=true
 has_sudo_session() { return 1; }
 clean_xcode_documentation_cache
 clean_xcode_system_coresimulator_caches
-MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 clean_orphaned_system_services
+VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 clean_orphaned_system_services
 [[ "$(cat "$fixture/privileged")" == $'auth\nauth\nprobe' ]] || exit 1
 SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -2917,8 +2917,8 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 fixture=$(mktemp -d "$HOME/user-only.XXXXXX")
-export MOLE_CHROME_APP_PATHS="$fixture/Google Chrome.app"
-versions="$MOLE_CHROME_APP_PATHS/Contents/Frameworks/Google Chrome Framework.framework/Versions"
+export VOID_CHROME_APP_PATHS="$fixture/Google Chrome.app"
+versions="$VOID_CHROME_APP_PATHS/Contents/Frameworks/Google Chrome Framework.framework/Versions"
 mkdir -p "$versions/128.0.0.0" "$versions/129.0.0.0"
 ln -s 129.0.0.0 "$versions/Current"
 touch -t 202401010000 "$versions/128.0.0.0"
@@ -2946,14 +2946,14 @@ SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
-@test "mo clean refuses a shell that may not write, and removes nothing" {
+@test "vo clean refuses a shell that may not write, and removes nothing" {
     [[ "$(id -u)" != "0" ]] || skip "root ignores directory modes"
     local caches="$HOME/Library/Caches" logs="$HOME/Library/Logs"
     mkdir -p "$caches/com.example.refused" "$logs"
     touch "$caches/com.example.refused/blob"
     chmod 555 "$caches" "$logs"
 
-    run env HOME="$HOME" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
+    run env HOME="$HOME" VOID_TEST_MODE=1 VO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
     chmod 755 "$caches" "$logs"
 
     [ "$status" -eq 1 ]
@@ -2963,18 +2963,18 @@ SCRIPT
     [ -f "$caches/com.example.refused/blob" ]
 }
 
-@test "mo clean carries on when only one checked folder refuses" {
+@test "vo clean carries on when only one checked folder refuses" {
     [[ "$(id -u)" != "0" ]] || skip "root ignores directory modes"
     local caches="$HOME/Library/Caches" logs="$HOME/Library/Logs"
     mkdir -p "$caches" "$logs"
     chmod 555 "$caches"
 
-    run env HOME="$HOME" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
+    run env HOME="$HOME" VOID_TEST_MODE=1 VO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
     chmod 755 "$caches"
 
     [ "$status" -eq 0 ]
     [[ "$output" != *"was refused"* ]] || return 1
-    [ -z "$(find "$logs" -name '.mole-write-check.*' -print -quit)" ]
+    [ -z "$(find "$logs" -name '.void-write-check.*' -print -quit)" ]
 }
 
 # $1 is the tool to fail, $2 the error it prints; everything else stays real.
@@ -2985,7 +2985,7 @@ _failing_write_check_tool() {
     cat > "$bin_dir/$1" << SH
 #!/bin/bash
 case "\$*" in
-    *.mole-write-check*)
+    *.void-write-check*)
         echo "$1: failed on \$*: $2" >&2
         exit 1
         ;;
@@ -2996,44 +2996,44 @@ SH
     printf '%s' "$bin_dir"
 }
 
-@test "mo clean still runs on a full disk, where the write check also fails" {
+@test "vo clean still runs on a full disk, where the write check also fails" {
     local bin_dir
     bin_dir=$(_failing_write_check_tool mktemp "No space left on device")
 
-    run env HOME="$HOME" PATH="$bin_dir:$PATH" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
+    run env HOME="$HOME" PATH="$bin_dir:$PATH" VOID_TEST_MODE=1 VO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
 
     [ "$status" -eq 0 ]
     [[ "$output" != *"was refused"* ]] || return 1
 }
 
-@test "mo clean carries on when removing the probe fails for another reason" {
+@test "vo clean carries on when removing the probe fails for another reason" {
     local bin_dir
     bin_dir=$(_failing_write_check_tool rmdir "No space left on device")
 
-    run env HOME="$HOME" PATH="$bin_dir:$PATH" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
-    find "$HOME/Library" -maxdepth 2 -name '.mole-write-check.*' -exec /bin/rmdir {} +
+    run env HOME="$HOME" PATH="$bin_dir:$PATH" VOID_TEST_MODE=1 VO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
+    find "$HOME/Library" -maxdepth 2 -name '.void-write-check.*' -exec /bin/rmdir {} +
 
     [ "$status" -eq 0 ]
     [[ "$output" != *"was refused"* ]] || return 1
 }
 
-@test "mo clean refuses when the system denies removing the probe" {
+@test "vo clean refuses when the system denies removing the probe" {
     local bin_dir
     bin_dir=$(_failing_write_check_tool rmdir "Operation not permitted")
 
-    run env HOME="$HOME" PATH="$bin_dir:$PATH" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
-    find "$HOME/Library" -maxdepth 2 -name '.mole-write-check.*' -exec /bin/rmdir {} +
+    run env HOME="$HOME" PATH="$bin_dir:$PATH" VOID_TEST_MODE=1 VO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
+    find "$HOME/Library" -maxdepth 2 -name '.void-write-check.*' -exec /bin/rmdir {} +
 
     [ "$status" -eq 1 ]
     [[ "$output" == *"was refused (Operation not permitted)"* ]] || return 1
 }
 
 @test "the write check ignores stderr noise from a healthy mktemp and refusal words in a path" {
-    run env HOME="$HOME" MallocStackLogging=1 MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
+    run env HOME="$HOME" MallocStackLogging=1 VOID_TEST_MODE=1 VO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" < /dev/null
     [ "$status" -eq 0 ]
     [[ "$output" != *"was refused"* ]] || return 1
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 _clean_write_refusal "mktemp: mkdtemp failed on /Permission denied/x: No space left on device" && exit 7
@@ -3043,13 +3043,13 @@ EOF
     [ "$output" = "Read-only file system" ]
 }
 
-@test "mo clean --external refuses a volume the system will not write to" {
+@test "vo clean --external refuses a volume the system will not write to" {
     [[ "$(id -u)" != "0" ]] || skip "root ignores directory modes"
     local volume="$HOME/fake-volume"
     mkdir -p "$volume"
     chmod 555 "$volume"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOLUME="$volume" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOLUME="$volume" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 EXTERNAL_VOLUME_TARGET="$VOLUME"
@@ -3061,16 +3061,16 @@ EOF
     [[ "$output" == *"was refused (Permission denied)"* ]] || return 1
 }
 
-@test "mo clean --dry-run writes no probe and is not refused by the write check" {
+@test "vo clean --dry-run writes no probe and is not refused by the write check" {
     [[ "$(id -u)" != "0" ]] || skip "root ignores directory modes"
     local caches="$HOME/Library/Caches" logs="$HOME/Library/Logs"
     mkdir -p "$caches" "$logs"
     chmod 555 "$caches" "$logs"
 
-    run env HOME="$HOME" MOLE_TEST_MODE=1 MO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" --dry-run
+    run env HOME="$HOME" VOID_TEST_MODE=1 VO_NO_OPLOG=1 "$PROJECT_ROOT/bin/clean.sh" --dry-run
     chmod 755 "$caches" "$logs"
 
     [ "$status" -eq 0 ]
     [[ "$output" != *"was refused"* ]] || return 1
-    [ -z "$(find "$caches" -name '.mole-write-check.*' -print -quit)" ]
+    [ -z "$(find "$caches" -name '.void-write-check.*' -print -quit)" ]
 }

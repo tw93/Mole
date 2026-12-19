@@ -33,10 +33,10 @@ func scanPaths() []string {
 	return parsedPaths
 }
 
-// usageText is the help every other Mole subcommand prints by hand. The Go flag
+// usageText is the help every other Void subcommand prints by hand. The Go flag
 // package would otherwise render "Usage of /usr/local/bin/analyze-go:", naming a
 // bundled binary the user never typed, so the text is written out here instead.
-const usageText = `Usage: mo analyze [OPTIONS] [PATH...]
+const usageText = `Usage: vo analyze [OPTIONS] [PATH...]
 
 Explore disk usage. Without PATH, scans a machine-wide overview.
 
@@ -45,18 +45,18 @@ Options:
   -h, --help      Show this help message
 
 Examples:
-  mo analyze                     Machine-wide overview
-  mo analyze ~/Library           Scan one directory
-  mo analyze --json /Volumes     Machine-readable output
-  mo analyze --json ~/A ~/B      Scan multiple directories as JSONL
+  vo analyze                     Machine-wide overview
+  vo analyze ~/Library           Scan one directory
+  vo analyze --json /Volumes     Machine-readable output
+  vo analyze --json ~/A ~/B      Scan multiple directories as JSONL
 `
 
-// parseArgs applies Mole's CLI conventions to the flag package: help goes to
+// parseArgs applies Void's CLI conventions to the flag package: help goes to
 // stdout and exits 0, and an unknown flag goes to stderr and exits 1 the way
 // every bash subcommand does, rather than the flag package's stderr-and-2.
 // It returns the exit code and whether main should keep running.
 func parseArgs(args []string, stdout, stderr io.Writer) (int, bool) {
-	flag.CommandLine.Init("mo analyze", flag.ContinueOnError)
+	flag.CommandLine.Init("vo analyze", flag.ContinueOnError)
 	// Parse must not print: this function decides which stream each message
 	// belongs on, and the default handler writes usage to stderr for both.
 	flag.CommandLine.SetOutput(io.Discard)
@@ -69,7 +69,7 @@ func parseArgs(args []string, stdout, stderr io.Writer) (int, bool) {
 		return 0, false
 	case err != nil:
 		_, _ = fmt.Fprintln(stderr, err)
-		_, _ = fmt.Fprintln(stderr, "Use 'mo analyze --help' for usage information")
+		_, _ = fmt.Fprintln(stderr, "Use 'vo analyze --help' for usage information")
 		return 1, false
 	}
 	parsedPaths = paths
@@ -77,7 +77,7 @@ func parseArgs(args []string, stdout, stderr io.Writer) (int, bool) {
 }
 
 // parseInterspersed accepts flags on either side of a path, so
-// `mo analyze ~/Downloads --json` means the same as `mo analyze --json
+// `vo analyze ~/Downloads --json` means the same as `vo analyze --json
 // ~/Downloads`. The flag package stops at the first positional; this parses,
 // takes that positional, and parses the rest again. A literal -- still ends
 // flags, so a path that starts with '-' is passed after it. Every flag here is
@@ -108,7 +108,7 @@ func main() {
 		os.Exit(code)
 	}
 
-	targets, isOverview, err := resolveScanTargets(os.Getenv("MO_ANALYZE_PATH"), scanPaths(), *jsonMode)
+	targets, isOverview, err := resolveScanTargets(os.Getenv("VO_ANALYZE_PATH"), scanPaths(), *jsonMode)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -158,7 +158,7 @@ func resolveScanTargets(envPath string, args []string, isJSON bool) ([]string, b
 	}
 
 	if !isJSON {
-		return nil, false, errors.New("multiple paths are only supported with --json\nUse 'mo analyze --help' for usage information")
+		return nil, false, errors.New("multiple paths are only supported with --json\nUse 'vo analyze --help' for usage information")
 	}
 
 	targets := make([]string, 0, len(args))

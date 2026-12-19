@@ -14,14 +14,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = r'''
 source "$TEST_ROOT/lib/core/common.sh"
-unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+unset VOID_TEST_MODE VOID_TEST_NO_AUTH
 sudo() {
     case "$*" in
         '-n -v') echo VALIDATION_OK; return 0 ;;
         '-n true')
             echo COMMAND_PROBE
             [[ "$TEST_CASE" == cached ]] && return 0
-            printf 'AUTH_REQUIRED flag=%s pid=%s\n' "$MOLE_SUDO_ESTABLISHED" "$MOLE_SUDO_KEEPALIVE_PID" > /dev/tty
+            printf 'AUTH_REQUIRED flag=%s pid=%s\n' "$VOID_SUDO_ESTABLISHED" "$VOID_SUDO_KEEPALIVE_PID" > /dev/tty
             local answer
             IFS= read -r answer < /dev/tty || return 1
             [[ "$answer" == allow ]]
@@ -33,10 +33,10 @@ _start_sudo_keepalive() { echo KEEPALIVE > /dev/tty; echo mock-pid; }
 _stop_sudo_keepalive() { :; }
 sudo -n -v || exit 1
 if adopt_sudo_session; then
-    printf 'ADOPTED flag=%s pid=%s\n' "$MOLE_SUDO_ESTABLISHED" "$MOLE_SUDO_KEEPALIVE_PID"
+    printf 'ADOPTED flag=%s pid=%s\n' "$VOID_SUDO_ESTABLISHED" "$VOID_SUDO_KEEPALIVE_PID"
     echo CLEANUP_READY
 else
-    printf 'DENIED flag=%s pid=%s\n' "$MOLE_SUDO_ESTABLISHED" "$MOLE_SUDO_KEEPALIVE_PID"
+    printf 'DENIED flag=%s pid=%s\n' "$VOID_SUDO_ESTABLISHED" "$VOID_SUDO_KEEPALIVE_PID"
 fi
 '''
 

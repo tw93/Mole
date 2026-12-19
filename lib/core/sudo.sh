@@ -9,14 +9,14 @@ set -euo pipefail
 # ============================================================================
 
 # Print the sudo PAM file and its sudo_local companion, one per line.
-# MOLE_PAM_SUDO_FILE / MOLE_PAM_SUDO_LOCAL_FILE are test-only: touchid writes
+# VOID_PAM_SUDO_FILE / VOID_PAM_SUDO_LOCAL_FILE are test-only: touchid writes
 # these paths through sudo, so an exported override in a real run must not
 # choose which root-owned file receives the pam_tid line.
-mole_pam_sudo_paths() {
+void_pam_sudo_paths() {
     local pam_sudo_file="/etc/pam.d/sudo" pam_sudo_local_file=""
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
-        pam_sudo_file="${MOLE_PAM_SUDO_FILE:-$pam_sudo_file}"
-        pam_sudo_local_file="${MOLE_PAM_SUDO_LOCAL_FILE:-}"
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
+        pam_sudo_file="${VOID_PAM_SUDO_FILE:-$pam_sudo_file}"
+        pam_sudo_local_file="${VOID_PAM_SUDO_LOCAL_FILE:-}"
     fi
     printf '%s\n%s\n' "$pam_sudo_file" "${pam_sudo_local_file:-${pam_sudo_file%/*}/sudo_local}"
 }
@@ -26,16 +26,16 @@ check_touchid_support() {
     {
         IFS= read -r pam_sudo_file
         IFS= read -r pam_sudo_local_file
-    } < <(mole_pam_sudo_paths)
+    } < <(void_pam_sudo_paths)
 
     # Check sudo_local first (Sonoma+)
-    if [[ -f "$pam_sudo_local_file" ]] && mole_pam_enables_touchid "$pam_sudo_local_file"; then
+    if [[ -f "$pam_sudo_local_file" ]] && void_pam_enables_touchid "$pam_sudo_local_file"; then
         return 0
     fi
 
     # Fallback to checking sudo directly
     if [[ -f "$pam_sudo_file" ]]; then
-        mole_pam_enables_touchid "$pam_sudo_file"
+        void_pam_enables_touchid "$pam_sudo_file"
         return $?
     fi
     return 1
@@ -44,7 +44,7 @@ check_touchid_support() {
 # A commented pam_tid.so line enables nothing: macOS ships sudo_local.template
 # with it commented out, and commenting it out is how people turn Touch ID off
 # by hand. Only a line with no "#" before pam_tid.so counts.
-mole_pam_enables_touchid() {
+void_pam_enables_touchid() {
     grep -q '^[^#]*pam_tid\.so' "$1" 2> /dev/null
 }
 
@@ -69,15 +69,15 @@ is_clamshell_mode() {
 
 # A password just worked on a Mac whose user has enrolled fingerprints, while
 # sudo still ignores them: name the command that turns them on, once per
-# authorization (maintainer 2026-11-02). Mole never edits PAM on its own.
-_mole_touchid_hint() {
-    [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]] && return 0
+# authorization (maintainer 2026-11-02). Void never edits PAM on its own.
+_void_touchid_hint() {
+    [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]] && return 0
     check_touchid_support && return 0
     command -v bioutil > /dev/null 2>&1 || return 0
     local enrolled=""
-    enrolled=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" bioutil -c 2> /dev/null) || return 0
+    enrolled=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" bioutil -c 2> /dev/null) || return 0
     [[ "$enrolled" =~ [1-9][0-9]*\ biometric\ template ]] || return 0
-    echo -e "${GRAY}Tip: run ${NC}mo touchid${GRAY} to use Touch ID instead of the password${NC}"
+    echo -e "${GRAY}Tip: run ${NC}vo touchid${GRAY} to use Touch ID instead of the password${NC}"
 }
 
 _request_password() {
@@ -104,7 +104,7 @@ request_sudo_access() {
     local prompt_msg="${1:-Admin access required}"
 
     # Tests must never trigger real password or Touch ID prompts.
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
         return 1
     fi
 
@@ -135,9 +135,9 @@ request_sudo_access() {
         # AppleScript string literal, or an app named with an embedded quote
         # could break out and run `do shell script`.
         local escaped_msg=""
-        mole_applescript_escape escaped_msg "$prompt_msg"
+        void_applescript_escape escaped_msg "$prompt_msg"
         local password
-        password=$(osascript -e "display dialog \"$escaped_msg\" default answer \"\" with title \"Mole\" with icon caution with hidden answer" -e 'text returned of result' 2> /dev/null)
+        password=$(osascript -e "display dialog \"$escaped_msg\" default answer \"\" with title \"Void\" with icon caution with hidden answer" -e 'text returned of result' 2> /dev/null)
 
         if [[ -z "$password" ]]; then
             # User cancelled the dialog
@@ -164,7 +164,7 @@ request_sudo_access() {
         if _request_password "$tty_path"; then
             # Clear all prompt lines (use safe clearing method)
             safe_clear_lines 3 "$tty_path"
-            _mole_touchid_hint
+            _void_touchid_hint
             return 0
         fi
         return 1
@@ -176,7 +176,7 @@ request_sudo_access() {
         if _request_password "$tty_path"; then
             # Clear all prompt lines (use safe clearing method)
             safe_clear_lines 3 "$tty_path"
-            _mole_touchid_hint
+            _void_touchid_hint
             return 0
         fi
         return 1
@@ -204,7 +204,7 @@ request_sudo_access_with_password() {
     local prompt_msg="${2:-Admin access required}"
 
     # Tests must never trigger real password or Touch ID prompts.
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
         return 1
     fi
 
@@ -217,7 +217,7 @@ request_sudo_access_with_password() {
 
     if printf '%s\n' "$password" | sudo -S -p "" -v > /dev/null 2>&1; then
         unset password
-        _mole_touchid_hint
+        _void_touchid_hint
         return 0
     fi
 
@@ -230,8 +230,8 @@ request_sudo_access_with_password() {
 # ============================================================================
 
 # Global state
-MOLE_SUDO_KEEPALIVE_PID=""
-MOLE_SUDO_ESTABLISHED="false"
+VOID_SUDO_KEEPALIVE_PID=""
+VOID_SUDO_ESTABLISHED="false"
 
 # Start sudo keepalive
 _start_sudo_keepalive() {
@@ -283,7 +283,7 @@ _stop_sudo_keepalive() {
 
 # Check if sudo session is active
 has_sudo_session() {
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
         return 1
     fi
 
@@ -291,39 +291,39 @@ has_sudo_session() {
 }
 
 adopt_sudo_session() {
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
-        MOLE_SUDO_ESTABLISHED="false"
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
+        VOID_SUDO_ESTABLISHED="false"
         return 1
     fi
 
-    if [[ "$MOLE_SUDO_ESTABLISHED" == "true" && -n "$MOLE_SUDO_KEEPALIVE_PID" ]]; then
+    if [[ "$VOID_SUDO_ESTABLISHED" == "true" && -n "$VOID_SUDO_KEEPALIVE_PID" ]]; then
         if has_sudo_session; then
             return 0
         fi
-        _stop_sudo_keepalive "$MOLE_SUDO_KEEPALIVE_PID"
-        MOLE_SUDO_KEEPALIVE_PID=""
-        MOLE_SUDO_ESTABLISHED="false"
+        _stop_sudo_keepalive "$VOID_SUDO_KEEPALIVE_PID"
+        VOID_SUDO_KEEPALIVE_PID=""
+        VOID_SUDO_ESTABLISHED="false"
     fi
 
     local adoption_rc=0
-    if [[ -t 0 ]] && declare -F mole_tty_is_foreground > /dev/null && mole_tty_is_foreground; then
+    if [[ -t 0 ]] && declare -F void_tty_is_foreground > /dev/null && void_tty_is_foreground; then
         # Validate command access before cleanup can hide a deferred prompt.
         has_sudo_session || adoption_rc=$?
     else
         sudo -n -v 2> /dev/null || adoption_rc=$?
     fi
     if [[ $adoption_rc -ne 0 ]]; then
-        MOLE_SUDO_ESTABLISHED="false"
+        VOID_SUDO_ESTABLISHED="false"
         return 1
     fi
 
-    if [[ -n "$MOLE_SUDO_KEEPALIVE_PID" ]]; then
-        _stop_sudo_keepalive "$MOLE_SUDO_KEEPALIVE_PID"
-        MOLE_SUDO_KEEPALIVE_PID=""
+    if [[ -n "$VOID_SUDO_KEEPALIVE_PID" ]]; then
+        _stop_sudo_keepalive "$VOID_SUDO_KEEPALIVE_PID"
+        VOID_SUDO_KEEPALIVE_PID=""
     fi
 
-    MOLE_SUDO_KEEPALIVE_PID=$(_start_sudo_keepalive)
-    MOLE_SUDO_ESTABLISHED="true"
+    VOID_SUDO_KEEPALIVE_PID=$(_start_sudo_keepalive)
+    VOID_SUDO_ESTABLISHED="true"
     return 0
 }
 
@@ -348,31 +348,31 @@ ensure_sudo_session() {
     local prompt="${1:-Admin access required}"
 
     # Check if already established
-    if has_sudo_session && [[ "$MOLE_SUDO_ESTABLISHED" == "true" ]]; then
+    if has_sudo_session && [[ "$VOID_SUDO_ESTABLISHED" == "true" ]]; then
         return 0
     fi
 
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
-        MOLE_SUDO_ESTABLISHED="false"
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
+        VOID_SUDO_ESTABLISHED="false"
         return 1
     fi
 
     # Stop old keepalive if exists
-    if [[ -n "$MOLE_SUDO_KEEPALIVE_PID" ]]; then
-        _stop_sudo_keepalive "$MOLE_SUDO_KEEPALIVE_PID"
-        MOLE_SUDO_KEEPALIVE_PID=""
+    if [[ -n "$VOID_SUDO_KEEPALIVE_PID" ]]; then
+        _stop_sudo_keepalive "$VOID_SUDO_KEEPALIVE_PID"
+        VOID_SUDO_KEEPALIVE_PID=""
     fi
 
     # Request sudo access
     if ! request_sudo "$prompt"; then
-        MOLE_SUDO_ESTABLISHED="false"
+        VOID_SUDO_ESTABLISHED="false"
         return 1
     fi
 
     # Start keepalive
-    MOLE_SUDO_KEEPALIVE_PID=$(_start_sudo_keepalive)
+    VOID_SUDO_KEEPALIVE_PID=$(_start_sudo_keepalive)
 
-    MOLE_SUDO_ESTABLISHED="true"
+    VOID_SUDO_ESTABLISHED="true"
     return 0
 }
 
@@ -381,26 +381,26 @@ ensure_sudo_session_with_password() {
     local prompt="${2:-Admin access required}"
 
     # Check if already established
-    if has_sudo_session && [[ "$MOLE_SUDO_ESTABLISHED" == "true" ]]; then
+    if has_sudo_session && [[ "$VOID_SUDO_ESTABLISHED" == "true" ]]; then
         unset password
         return 0
     fi
 
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
-        MOLE_SUDO_ESTABLISHED="false"
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
+        VOID_SUDO_ESTABLISHED="false"
         unset password
         return 1
     fi
 
     # Stop old keepalive if exists
-    if [[ -n "$MOLE_SUDO_KEEPALIVE_PID" ]]; then
-        _stop_sudo_keepalive "$MOLE_SUDO_KEEPALIVE_PID"
-        MOLE_SUDO_KEEPALIVE_PID=""
+    if [[ -n "$VOID_SUDO_KEEPALIVE_PID" ]]; then
+        _stop_sudo_keepalive "$VOID_SUDO_KEEPALIVE_PID"
+        VOID_SUDO_KEEPALIVE_PID=""
     fi
 
     # Request sudo access
     if ! request_sudo_access_with_password "$password" "$prompt"; then
-        MOLE_SUDO_ESTABLISHED="false"
+        VOID_SUDO_ESTABLISHED="false"
         unset password
         return 1
     fi
@@ -408,17 +408,17 @@ ensure_sudo_session_with_password() {
     unset password
 
     # Start keepalive
-    MOLE_SUDO_KEEPALIVE_PID=$(_start_sudo_keepalive)
+    VOID_SUDO_KEEPALIVE_PID=$(_start_sudo_keepalive)
 
-    MOLE_SUDO_ESTABLISHED="true"
+    VOID_SUDO_ESTABLISHED="true"
     return 0
 }
 
 # Stop sudo session and cleanup
 stop_sudo_session() {
-    if [[ -n "$MOLE_SUDO_KEEPALIVE_PID" ]]; then
-        _stop_sudo_keepalive "$MOLE_SUDO_KEEPALIVE_PID"
-        MOLE_SUDO_KEEPALIVE_PID=""
+    if [[ -n "$VOID_SUDO_KEEPALIVE_PID" ]]; then
+        _stop_sudo_keepalive "$VOID_SUDO_KEEPALIVE_PID"
+        VOID_SUDO_KEEPALIVE_PID=""
     fi
-    MOLE_SUDO_ESTABLISHED="false"
+    VOID_SUDO_ESTABLISHED="false"
 }

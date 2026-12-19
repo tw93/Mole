@@ -1,15 +1,15 @@
 #!/bin/bash
-# Hint notices used by `mo clean` (non-destructive guidance only).
+# Hint notices used by `vo clean` (non-destructive guidance only).
 
 set -euo pipefail
 
-_mole_src="${BASH_SOURCE[0]}"
-_mole_dir="${_mole_src%/*}"
-[[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
-mole_hints_dir="$(cd "$_mole_dir" && pwd)"
-unset _mole_src _mole_dir
+_void_src="${BASH_SOURCE[0]}"
+_void_dir="${_void_src%/*}"
+[[ "$_void_dir" == "$_void_src" ]] && _void_dir="."
+void_hints_dir="$(cd "$_void_dir" && pwd)"
+unset _void_src _void_dir
 # shellcheck disable=SC1090
-source "$mole_hints_dir/purge_shared.sh"
+source "$void_hints_dir/purge_shared.sh"
 
 # shellcheck disable=SC2329
 hint_get_path_size_kb_with_timeout() {
@@ -316,7 +316,7 @@ record_project_artifact_hint() {
     PROJECT_ARTIFACT_HINT_COUNT=$((PROJECT_ARTIFACT_HINT_COUNT + 1))
 
     if [[ ${#PROJECT_ARTIFACT_HINT_EXAMPLES[@]} -lt 2 ]]; then
-        PROJECT_ARTIFACT_HINT_EXAMPLES+=("$(mole_tilde_path "$path")")
+        PROJECT_ARTIFACT_HINT_EXAMPLES+=("$(void_tilde_path "$path")")
     fi
 
     local sample_max=3
@@ -359,7 +359,7 @@ hint_record_project_dir_artifacts() {
             # du would enter a dataless artifact even if its parent is local.
             probe_rc=0
             hint_is_local_dir "$candidate" 1 true || probe_rc=$?
-            if mole_rc_timeout "$probe_rc"; then
+            if void_rc_timeout "$probe_rc"; then
                 PROJECT_ARTIFACT_HINT_TRUNCATED=true
                 PROJECT_ARTIFACT_HINT_SCAN_SKIPPED=true
             fi
@@ -369,7 +369,7 @@ hint_record_project_dir_artifacts() {
     done
 }
 
-# Shallow, read-only reminder for build artifacts handled by `mo purge`.
+# Shallow, read-only reminder for build artifacts handled by `vo purge`.
 # shellcheck disable=SC2329
 probe_project_artifact_hints() {
     PROJECT_ARTIFACT_HINT_DETECTED=false
@@ -391,22 +391,22 @@ probe_project_artifact_hints() {
     # capped at 1s, but with up to max_projects roots the cumulative scan can
     # stretch into minutes on busy machines and look hung (#1053). Checked
     # between iterations so the section degrades gracefully instead of stalling.
-    local hint_budget_seconds="${MOLE_TIMEOUT_HINT_SCAN_SEC:-15}"
+    local hint_budget_seconds="${VOID_TIMEOUT_HINT_SCAN_SEC:-15}"
     [[ "$hint_budget_seconds" =~ ^[0-9]+$ ]] || hint_budget_seconds=15
     local scan_deadline=$((SECONDS + hint_budget_seconds))
 
     local -a target_names=()
     while IFS= read -r target_name; do
         [[ -n "$target_name" ]] && target_names+=("$target_name")
-    done < <(mole_purge_quick_hint_target_names)
+    done < <(void_purge_quick_hint_target_names)
 
     local -a scan_roots=()
     local configured_roots=true
     while IFS= read -r path; do
         [[ -n "$path" ]] && scan_roots+=("$path")
-    done < <(mole_purge_read_paths_config "$HOME/.config/mole/purge_paths" literal 2> /dev/null)
+    done < <(void_purge_read_paths_config "$HOME/.config/void/purge_paths" literal 2> /dev/null)
     if [[ ${#scan_roots[@]} -eq 0 ]]; then
-        scan_roots=("${MOLE_PURGE_DEFAULT_SEARCH_PATHS[@]}")
+        scan_roots=("${VOID_PURGE_DEFAULT_SEARCH_PATHS[@]}")
         configured_roots=false
     fi
 
@@ -437,22 +437,22 @@ probe_project_artifact_hints() {
         fi
         root_probe_rc=0
         hint_is_local_dir "$root" "$list_timeout_seconds" "$skip_dataless" || root_probe_rc=$?
-        if mole_rc_timeout "$root_probe_rc"; then
+        if void_rc_timeout "$root_probe_rc"; then
             PROJECT_ARTIFACT_HINT_TRUNCATED=true
             PROJECT_ARTIFACT_HINT_SCAN_SKIPPED=true
         fi
         [[ $root_probe_rc -eq 0 ]] || continue
         if [[ "$configured_roots" == true ]]; then
-            root=$(mole_purge_resolve_path_case "$root")
+            root=$(void_purge_resolve_path_case "$root")
         else
-            root=$(mole_resolve_path_case_only "$root")
+            root=$(void_resolve_path_case_only "$root")
         fi
         # In-place spinner text swap per root: a multi-second walk with a
         # static label reads as a hang, a moving path reads as progress.
-        start_section_spinner "Scanning projects · $(mole_tilde_path "$root")"
+        start_section_spinner "Scanning projects · $(void_tilde_path "$root")"
         local root_projects_scanned=0
 
-        if mole_purge_is_project_root "$root"; then
+        if void_purge_is_project_root "$root"; then
             scanned_projects=$((scanned_projects + 1))
             root_projects_scanned=$((root_projects_scanned + 1))
             if [[ $scanned_projects -gt $max_projects ]]; then
@@ -595,7 +595,7 @@ show_project_artifact_hint_notice() {
     if [[ "$PROJECT_ARTIFACT_HINT_DETECTED" != "true" ]]; then
         if [[ "${PROJECT_ARTIFACT_HINT_SCAN_SKIPPED:-false}" == "true" ]]; then
             note_activity
-            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Build artifacts · scan skipped · ${GRAY}mo purge${NC}"
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Build artifacts · scan skipped · ${GRAY}vo purge${NC}"
         fi
         return 0
     fi
@@ -603,14 +603,14 @@ show_project_artifact_hint_notice() {
     local hint_count_label="$PROJECT_ARTIFACT_HINT_COUNT"
     [[ "$PROJECT_ARTIFACT_HINT_TRUNCATED" == "true" ]] && hint_count_label="${hint_count_label}+"
 
-    local review_command="mo purge"
+    local review_command="vo purge"
     if [[ $PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES -gt 0 && $PROJECT_ARTIFACT_HINT_ESTIMATED_KB -eq 0 ]]; then
-        review_command="mo purge --include-empty"
+        review_command="vo purge --include-empty"
     fi
 
     # A fully measured estimate below the floor is not worth a row: four
     # directories holding 20KB read as "you have something to clean" and cost a
-    # `mo purge` round trip to find out they do not. 200MB is where reclaiming
+    # `vo purge` round trip to find out they do not. 200MB is where reclaiming
     # build output moves the number the user came for. A constant, not a knob,
     # because this repo counts a new env var as a new setting. A truncated,
     # partial or UNKNOWN measurement still prints: a sizing timeout has to stay
@@ -628,7 +628,7 @@ show_project_artifact_hint_notice() {
         return 0
     fi
 
-    # One compact row: "Build artifacts · 15+ dirs, 985.6MB+ · mo purge".
+    # One compact row: "Build artifacts · 15+ dirs, 985.6MB+ · vo purge".
     local detail="${hint_count_label} dirs"
     if [[ $PROJECT_ARTIFACT_HINT_ESTIMATE_SAMPLES -gt 0 ]]; then
         local estimate_human
@@ -695,10 +695,10 @@ show_user_launch_agent_hint_notice() {
         elif [[ -n "$program" ]] && hint_is_app_scoped_launch_target "$program"; then
             if [[ ! -e "$program" ]]; then
                 reason="Missing app/helper target"
-                target=$(mole_tilde_path "$program")
+                target=$(void_tilde_path "$program")
             elif [[ ! -f "$program" || ! -x "$program" ]]; then
                 reason="Program target is not executable"
-                target=$(mole_tilde_path "$program")
+                target=$(void_tilde_path "$program")
             fi
         else
             associated="$_HINT_PLIST_ASSOCIATED"
@@ -709,7 +709,7 @@ show_user_launch_agent_hint_notice() {
         fi
 
         if [[ -n "$reason" ]]; then
-            sources+=("$(mole_tilde_path "$plist")")
+            sources+=("$(void_tilde_path "$plist")")
             reasons+=("$reason")
             targets+=("$target")
             if [[ ${#sources[@]} -ge $max_hits ]]; then

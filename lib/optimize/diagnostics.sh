@@ -3,8 +3,8 @@
 
 set -euo pipefail
 
-readonly MOLE_OPTIMIZE_DIAG_CPU_THRESHOLD_DEFAULT=25
-readonly MOLE_OPTIMIZE_DIAG_SAMPLE_DELAY_DEFAULT=1
+readonly VOID_OPTIMIZE_DIAG_CPU_THRESHOLD_DEFAULT=25
+readonly VOID_OPTIMIZE_DIAG_SAMPLE_DELAY_DEFAULT=1
 
 opt_diag_float_ge() {
     local left="${1:-0}"
@@ -29,8 +29,8 @@ opt_diag_get_ps_sample() {
     local override=""
 
     case "$index" in
-        1) override="${MOLE_OPTIMIZE_PS_SAMPLE_1:-}" ;;
-        2) override="${MOLE_OPTIMIZE_PS_SAMPLE_2:-}" ;;
+        1) override="${VOID_OPTIMIZE_PS_SAMPLE_1:-}" ;;
+        2) override="${VOID_OPTIMIZE_PS_SAMPLE_2:-}" ;;
     esac
 
     if [[ -n "$override" ]]; then
@@ -42,8 +42,8 @@ opt_diag_get_ps_sample() {
 }
 
 opt_diag_get_spctl_status() {
-    if [[ -n "${MOLE_OPTIMIZE_SPCTL_STATUS:-}" ]]; then
-        printf '%s\n' "$MOLE_OPTIMIZE_SPCTL_STATUS"
+    if [[ -n "${VOID_OPTIMIZE_SPCTL_STATUS:-}" ]]; then
+        printf '%s\n' "$VOID_OPTIMIZE_SPCTL_STATUS"
         return 0
     fi
 
@@ -51,8 +51,8 @@ opt_diag_get_spctl_status() {
 }
 
 opt_diag_get_hdiutil_info() {
-    if [[ -n "${MOLE_OPTIMIZE_HDIUTIL_INFO:-}" ]]; then
-        printf '%s\n' "$MOLE_OPTIMIZE_HDIUTIL_INFO"
+    if [[ -n "${VOID_OPTIMIZE_HDIUTIL_INFO:-}" ]]; then
+        printf '%s\n' "$VOID_OPTIMIZE_HDIUTIL_INFO"
         return 0
     fi
 
@@ -102,7 +102,7 @@ opt_diag_family_label() {
 opt_diag_family_note() {
     case "$1" in
         cloudshell)
-            printf '%s\n' "External enterprise agent pressure detected. Mole will not terminate enterprise security processes; restart or policy checks must happen outside Mole."
+            printf '%s\n' "External enterprise agent pressure detected. Void will not terminate enterprise security processes; restart or policy checks must happen outside Void."
             ;;
         syspolicyd)
             printf '%s\n' "Gatekeeper and code-signature assessment activity is elevated."
@@ -260,7 +260,7 @@ opt_diag_detach_candidates() {
     while IFS=$'\t' read -r image_path mount_path; do
         [[ -z "$mount_path" ]] && continue
         local safe_mount_path
-        safe_mount_path=$(mole_terminal_safe_text "$mount_path")
+        safe_mount_path=$(void_terminal_safe_text "$mount_path")
         if run_with_timeout 15 hdiutil detach "$mount_path" > /dev/null 2>&1; then # 15s: hdiutil detach, see lib/core/timeouts.sh
             detached=$((detached + 1))
             printf '  %b Detached %s\n' "${GREEN}${ICON_SUCCESS}${NC}" "$safe_mount_path"
@@ -297,12 +297,12 @@ opt_diag_offer_detach_candidates() {
     while IFS=$'\t' read -r image_path mount_path; do
         [[ -z "$mount_path" ]] && continue
         local safe_image_path safe_mount_path
-        safe_image_path=$(mole_terminal_safe_text "${image_path##*/}")
-        safe_mount_path=$(mole_terminal_safe_text "$mount_path")
+        safe_image_path=$(void_terminal_safe_text "${image_path##*/}")
+        safe_mount_path=$(void_terminal_safe_text "$mount_path")
         printf '    %s %b→%b %s\n' "$safe_image_path" "$GRAY" "$NC" "$safe_mount_path"
     done <<< "$candidates"
 
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Would offer detach for ${count} mounted image(s)"
         return 0
     fi
@@ -315,7 +315,7 @@ opt_diag_offer_detach_candidates() {
     echo -ne "  ${GRAY}${ICON_REVIEW}${NC} ${YELLOW}Detach now?${NC} ${GRAY}Enter confirm / Space cancel${NC}: "
     local key=""
     if ! key=$(read_key); then
-        echo -e "\n  ${GRAY}${ICON_WARNING}${NC} Kept mounted, whitelist via ${NC}mo optimize --whitelist${GRAY}${NC}"
+        echo -e "\n  ${GRAY}${ICON_WARNING}${NC} Kept mounted, whitelist via ${NC}vo optimize --whitelist${GRAY}${NC}"
         return 0
     fi
 
@@ -323,7 +323,7 @@ opt_diag_offer_detach_candidates() {
         echo ""
         opt_diag_detach_candidates "$candidates"
     else
-        echo -e "\n  ${GRAY}${ICON_WARNING}${NC} Kept mounted, whitelist via ${NC}mo optimize --whitelist${GRAY}${NC}"
+        echo -e "\n  ${GRAY}${ICON_WARNING}${NC} Kept mounted, whitelist via ${NC}vo optimize --whitelist${GRAY}${NC}"
     fi
 }
 
@@ -332,8 +332,8 @@ run_optimize_diagnostics() {
     local runaway_out="" vm_out=""
     local _diag_vm_file="" _diag_run_file="" _diag_vm_pid="" _diag_run_pid=""
     sample1=$(opt_diag_get_ps_sample 1)
-    delay=$MOLE_OPTIMIZE_DIAG_SAMPLE_DELAY_DEFAULT
-    if [[ -z "${MOLE_OPTIMIZE_PS_SAMPLE_1:-}" || -z "${MOLE_OPTIMIZE_PS_SAMPLE_2:-}" ]]; then
+    delay=$VOID_OPTIMIZE_DIAG_SAMPLE_DELAY_DEFAULT
+    if [[ -z "${VOID_OPTIMIZE_PS_SAMPLE_1:-}" || -z "${VOID_OPTIMIZE_PS_SAMPLE_2:-}" ]]; then
         # Overlap independent idle-VM and runaway-process ps scans with the 1s CPU window.
         _diag_vm_file=$(create_temp_file 2> /dev/null || true)
         _diag_run_file=$(create_temp_file 2> /dev/null || true)
@@ -350,7 +350,7 @@ run_optimize_diagnostics() {
     sample2=$(opt_diag_get_ps_sample 2)
     totals1=$(opt_diag_family_totals "$sample1")
     totals2=$(opt_diag_family_totals "$sample2")
-    threshold=$MOLE_OPTIMIZE_DIAG_CPU_THRESHOLD_DEFAULT
+    threshold=$VOID_OPTIMIZE_DIAG_CPU_THRESHOLD_DEFAULT
 
     echo ""
     echo -e "${BLUE}Performance diagnosis${NC}"
@@ -456,28 +456,28 @@ run_optimize_diagnostics() {
 # Both are read-only diagnosis. Nothing here kills or changes anything.
 # ============================================================================
 
-readonly MOLE_OPTIMIZE_FREE_PCT_DEFAULT=15
-readonly MOLE_OPTIMIZE_IDLE_VM_GB_DEFAULT=2
-readonly MOLE_OPTIMIZE_RUNAWAY_PCT_DEFAULT=25
-readonly MOLE_OPTIMIZE_RUNAWAY_MIN_HOURS_DEFAULT=12
+readonly VOID_OPTIMIZE_FREE_PCT_DEFAULT=15
+readonly VOID_OPTIMIZE_IDLE_VM_GB_DEFAULT=2
+readonly VOID_OPTIMIZE_RUNAWAY_PCT_DEFAULT=25
+readonly VOID_OPTIMIZE_RUNAWAY_MIN_HOURS_DEFAULT=12
 
 # Injection seams so diagnosis is deterministic under test, matching the
-# existing MOLE_OPTIMIZE_PS_SAMPLE_* convention above. Without these, the
+# existing VOID_OPTIMIZE_PS_SAMPLE_* convention above. Without these, the
 # memory and runaway checks read live system state and any assertion about a
 # "quiet" run depends on whatever the test host happens to be doing.
 # kern.memorystatus_vm_pressure_level is the kernel's own verdict, the one
 # Activity Monitor colours: 1 normal, 2 warning, 4 critical.
 opt_diag_get_pressure_level() {
-    if [[ -n "${MOLE_OPTIMIZE_PRESSURE_LEVEL:-}" ]]; then
-        printf '%s\n' "$MOLE_OPTIMIZE_PRESSURE_LEVEL"
+    if [[ -n "${VOID_OPTIMIZE_PRESSURE_LEVEL:-}" ]]; then
+        printf '%s\n' "$VOID_OPTIMIZE_PRESSURE_LEVEL"
         return 0
     fi
     "$SYSCTL_CMD" -n kern.memorystatus_vm_pressure_level 2> /dev/null || true
 }
 
 opt_diag_get_mem_free_pct() {
-    if [[ -n "${MOLE_OPTIMIZE_MEM_FREE_SAMPLE:-}" ]]; then
-        printf '%s\n' "$MOLE_OPTIMIZE_MEM_FREE_SAMPLE"
+    if [[ -n "${VOID_OPTIMIZE_MEM_FREE_SAMPLE:-}" ]]; then
+        printf '%s\n' "$VOID_OPTIMIZE_MEM_FREE_SAMPLE"
         return 0
     fi
     memory_pressure 2> /dev/null | awk -F': ' '/free percentage/ {gsub(/%/,"",$2); print int($2)}' | tail -1
@@ -485,8 +485,8 @@ opt_diag_get_mem_free_pct() {
 
 # shellcheck disable=SC2009  # pgrep cannot report RSS; the column is the point.
 opt_diag_get_rss_sample() {
-    if [[ -n "${MOLE_OPTIMIZE_RSS_SAMPLE:-}" ]]; then
-        printf '%s\n' "$MOLE_OPTIMIZE_RSS_SAMPLE"
+    if [[ -n "${VOID_OPTIMIZE_RSS_SAMPLE:-}" ]]; then
+        printf '%s\n' "$VOID_OPTIMIZE_RSS_SAMPLE"
         return 0
     fi
     ps -Ao rss,comm 2> /dev/null | tail -n +2 | grep -v CoreSimulator || true
@@ -494,8 +494,8 @@ opt_diag_get_rss_sample() {
 
 # shellcheck disable=SC2009  # pgrep cannot report TIME/ELAPSED; both are required.
 opt_diag_get_proctime_sample() {
-    if [[ -n "${MOLE_OPTIMIZE_PROCTIME_SAMPLE:-}" ]]; then
-        printf '%s\n' "$MOLE_OPTIMIZE_PROCTIME_SAMPLE"
+    if [[ -n "${VOID_OPTIMIZE_PROCTIME_SAMPLE:-}" ]]; then
+        printf '%s\n' "$VOID_OPTIMIZE_PROCTIME_SAMPLE"
         return 0
     fi
     ps -Ao pid,time,etime,comm 2> /dev/null | tail -n +2 | grep -v CoreSimulator || true
@@ -503,8 +503,8 @@ opt_diag_get_proctime_sample() {
 
 # shellcheck disable=SC2009  # needs full COMMAND path to match the VM binary.
 opt_diag_get_vm_sample() {
-    if [[ -n "${MOLE_OPTIMIZE_VM_SAMPLE:-}" ]]; then
-        printf '%s\n' "$MOLE_OPTIMIZE_VM_SAMPLE"
+    if [[ -n "${VOID_OPTIMIZE_VM_SAMPLE:-}" ]]; then
+        printf '%s\n' "$VOID_OPTIMIZE_VM_SAMPLE"
         return 0
     fi
     ps -Ao rss,command 2> /dev/null | tail -n +2 | grep -v CoreSimulator || true
@@ -515,7 +515,7 @@ opt_diag_get_vm_sample() {
 # as awk source rather than a shell function because the runaway scan reads
 # two of these per row across hundreds of rows, and paying a fork for each one
 # cost five seconds of every optimize run.
-readonly MOLE_OPT_DIAG_TIME_AWK='
+readonly VOID_OPT_DIAG_TIME_AWK='
 function opt_secs(t,   n, a, p, d, first, h, m, s) {
     d = 0
     n = split(t, a, ":")
@@ -542,7 +542,7 @@ opt_diag_memory_pressure() {
     if [[ "$level" != "2" && "$level" != "4" ]]; then
         free_pct=$(opt_diag_get_mem_free_pct)
         [[ "$free_pct" =~ ^[0-9]+$ ]] || free_pct=100
-        if [[ "$free_pct" -ge "$MOLE_OPTIMIZE_FREE_PCT_DEFAULT" ]]; then
+        if [[ "$free_pct" -ge "$VOID_OPTIMIZE_FREE_PCT_DEFAULT" ]]; then
             return 0
         fi
     fi
@@ -594,7 +594,7 @@ opt_diag_memory_pressure() {
 # zero containers running, which is invisible to disk-oriented checks.
 opt_diag_idle_vm() {
     local min_gb vm_kb vm_gb
-    min_gb=$MOLE_OPTIMIZE_IDLE_VM_GB_DEFAULT
+    min_gb=$VOID_OPTIMIZE_IDLE_VM_GB_DEFAULT
 
     vm_kb=$(opt_diag_get_vm_sample |
         awk '/Virtualization.framework.*VirtualMachine/ {s += $1} END {print s + 0}')
@@ -607,10 +607,10 @@ opt_diag_idle_vm() {
     # A remote Docker context answers for another machine's containers, so
     # only a local engine's answer can speak for this VM (#1922).
     # Its caller ignores the status like every sibling check, and Ctrl-C
-    # reaches Mole itself, so an interrupted probe just reads as not local.
+    # reaches Void itself, so an interrupted probe just reads as not local.
     local running="" docker_output="" container_id
-    if mole_docker_endpoint_is_local; then
-        if docker_output=$(run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" docker ps -q 2> /dev/null); then
+    if void_docker_endpoint_is_local; then
+        if docker_output=$(run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" docker ps -q 2> /dev/null); then
             running=0
             while IFS= read -r container_id; do
                 [[ -n "$container_id" ]] || continue
@@ -638,8 +638,8 @@ opt_diag_idle_vm() {
 # trip this, and neither can a short-lived process.
 opt_diag_runaway_process() {
     local pct_floor min_hours
-    pct_floor=$MOLE_OPTIMIZE_RUNAWAY_PCT_DEFAULT
-    min_hours=$MOLE_OPTIMIZE_RUNAWAY_MIN_HOURS_DEFAULT
+    pct_floor=$VOID_OPTIMIZE_RUNAWAY_PCT_DEFAULT
+    min_hours=$VOID_OPTIMIZE_RUNAWAY_MIN_HOURS_DEFAULT
 
     # The whole scan is one awk pass. Splitting fields and converting two
     # timestamps per row in the shell cost six forks for each of 400 rows,
@@ -652,7 +652,7 @@ opt_diag_runaway_process() {
         echo -e "  ${GRAY}${ICON_REVIEW}${NC} Sustained for its whole lifetime; if it is not doing real work: ${NC}kill -TERM ${pid}${NC}"
         found=0
     done < <(opt_diag_get_proctime_sample | head -400 |
-        awk -v floor="$pct_floor" -v minh="$min_hours" "$MOLE_OPT_DIAG_TIME_AWK"'
+        awk -v floor="$pct_floor" -v minh="$min_hours" "$VOID_OPT_DIAG_TIME_AWK"'
         NF >= 4 {
             name = ""
             for (i = 4; i <= NF; i++) name = name (i > 4 ? " " : "") $i

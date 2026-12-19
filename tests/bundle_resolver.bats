@@ -8,7 +8,7 @@ load helpers/common
 # and asserts the filesystem scan finds the app.
 
 setup_file() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
 }
 
 setup() {
@@ -22,10 +22,10 @@ setup() {
     mkdir -p "$FAKE_HOME/Applications"
     # The prelude's mdfind function never reaches run_with_timeout, which hands
     # the command to gtimeout; a PATH double makes the Spotlight miss real.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
 
     # Stage a fake /Applications tree inside the tmp area. bundle_has_installed_app
-    # hardcodes the real /Applications roots, so we patch _MOLE_BUNDLE_RESOLVER_APP_ROOTS
+    # hardcodes the real /Applications roots, so we patch _VOID_BUNDLE_RESOLVER_APP_ROOTS
     # from the test harness itself.
     FAKE_APPS="$FAKE_HOME/FakeApplications"
     export FAKE_APPS
@@ -51,7 +51,7 @@ mdfind() { return 0; }
 export -f mdfind
 
 # Override the hardcoded app roots for the test.
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
 EOF
 }
 
@@ -129,7 +129,7 @@ export -f mdfind
 run_with_timeout() { return 124; }
 export -f run_with_timeout
 
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
 
 bundle_has_installed_app "org.keepassxc.KeePassXC"
 EOF
@@ -353,7 +353,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 mdfind() { return 0; }
 export -f mdfind
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
 bundle_has_installed_app "com.example.deadline" "$((SECONDS + 5))"
 EOF
 
@@ -366,7 +366,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 mdfind() { return 0; }
 export -f mdfind
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
 run_with_timeout() {
     local _duration="$1"
     shift
@@ -390,7 +390,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 mdfind() { return 0; }
 export -f mdfind
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
 run_with_timeout() {
     local _duration="$1"
     shift
@@ -412,7 +412,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 mdfind() { return 0; }
 export -f mdfind
 run_with_timeout() { return 130; }
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
 rc=0
 bundle_has_installed_app "com.example.interrupted" "$((SECONDS + 5))" || rc=$?
 printf 'RC=%s\n' "$rc"
@@ -437,7 +437,7 @@ run_with_timeout() {
         *) "$@" ;;
     esac
 }
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
 rc=0
 bundle_has_installed_app "com.example.interrupted" "$((SECONDS + 5))" || rc=$?
 printf 'RC=%s\n' "$rc"
@@ -464,7 +464,7 @@ run_with_timeout() {
         *) "$@" ;;
     esac
 }
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
 rc=0
 bundle_has_installed_app "com.example.interrupted" "$((SECONDS + 5))" || rc=$?
 printf 'RC=%s\n' "$rc"
@@ -486,12 +486,12 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 mdfind() { return 0; }
 export -f mdfind
 # Proven gone (ENOENT, ENOTDIR): the scan is complete and finds no app.
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS" "$FAKE_HOME/no-such-root" "$FAKE_HOME/plainfile/Apps")
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS" "$FAKE_HOME/no-such-root" "$FAKE_HOME/plainfile/Apps")
 rc=0
 bundle_has_installed_app "com.example.orphanprobe.helper" "$((SECONDS + 5))" || rc=$?
 echo "COMPLETE=$rc"
 chmod 000 "$FAKE_HOME/locked"
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS" "$FAKE_HOME/locked/Apps")
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS" "$FAKE_HOME/locked/Apps")
 rc=0
 bundle_has_installed_app "com.example.orphanprobe.helper" "$((SECONDS + 5))" || rc=$?
 chmod 755 "$FAKE_HOME/locked"
@@ -513,7 +513,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 mdfind() { return 0; }
 export -f mdfind
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$CASK_ROOT")
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$CASK_ROOT")
 bundle_has_installed_app "com.example.caskroom" "$((SECONDS + 5))"
 EOF
 
@@ -525,7 +525,7 @@ EOF
     # only to its own id, so com.example.thing.helper must also ask for
     # com.example.thing.
     # shellcheck disable=SC2016  # The mdfind stub expands its own arguments.
-    mole_test_fake_command mdfind 'case "$1" in
+    void_test_fake_command mdfind 'case "$1" in
     *"== '"'"'com.example.thing'"'"'c"*) echo "/Users/someone/Downloads/Thing.app" ;;
 esac'
     run env HOME="$FAKE_HOME" FAKE_APPS="$FAKE_APPS" PROJECT_ROOT="$PROJECT_ROOT" PATH="$PATH" /bin/bash --noprofile --norc <<'EOF'
@@ -533,7 +533,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/base.sh"
 source "$PROJECT_ROOT/lib/core/timeout.sh"
 source "$PROJECT_ROOT/lib/core/bundle_resolver.sh"
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$FAKE_APPS")
 rc=0
 bundle_has_installed_app "com.example.thing.helper" || rc=$?
 echo "RC:$rc"
@@ -546,16 +546,16 @@ EOF
     [[ "$output" == *"OTHER:1"* ]] || { echo "$output"; return 1; }
 }
 
-@test "mole_spotlight_answers_bundle_queries needs Finder in Spotlight's answer" {
+@test "void_spotlight_answers_bundle_queries needs Finder in Spotlight's answer" {
     local answer
     for answer in finder empty fail; do
         case "$answer" in
             finder)
                 # shellcheck disable=SC2016  # The mdfind stub expands its own arguments.
-                mole_test_fake_command mdfind '[ "$1" = -onlyin ] && [ "$2" = /System/Library/CoreServices ] && echo /System/Library/CoreServices/Finder.app'
+                void_test_fake_command mdfind '[ "$1" = -onlyin ] && [ "$2" = /System/Library/CoreServices ] && echo /System/Library/CoreServices/Finder.app'
                 ;;
-            empty) mole_test_fake_command mdfind 'exit 0' ;;
-            fail) mole_test_fake_command mdfind 'echo /System/Library/CoreServices/Finder.app; exit 1' ;;
+            empty) void_test_fake_command mdfind 'exit 0' ;;
+            fail) void_test_fake_command mdfind 'echo /System/Library/CoreServices/Finder.app; exit 1' ;;
         esac
         run env PROJECT_ROOT="$PROJECT_ROOT" PATH="$PATH" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -563,7 +563,7 @@ source "$PROJECT_ROOT/lib/core/base.sh"
 source "$PROJECT_ROOT/lib/core/timeout.sh"
 source "$PROJECT_ROOT/lib/core/bundle_resolver.sh"
 rc=0
-mole_spotlight_answers_bundle_queries || rc=$?
+void_spotlight_answers_bundle_queries || rc=$?
 echo "RC:$rc"
 EOF
         [ "$status" -eq 0 ] || { echo "$answer: $output"; return 1; }
@@ -587,8 +587,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/base.sh"
 source "$PROJECT_ROOT/lib/core/timeout.sh"
 source "$PROJECT_ROOT/lib/core/bundle_resolver.sh"
-_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$HOME/FakeApps")
-_MOLE_SPOTLIGHT_OK="false"
+_VOID_BUNDLE_RESOLVER_APP_ROOTS=("$HOME/FakeApps")
+_VOID_SPOTLIGHT_OK="false"
 bundle_has_installed_app "com.microsoft.office.licensingV10.helper"
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }

@@ -2,7 +2,7 @@
 # User state and installed tools must never run with inherited root privileges.
 # Individual maintenance operations request administrator access themselves.
 if [[ "$EUID" -eq 0 ]]; then
-    printf '%s\n' 'Run Mole without sudo; it requests administrator access when needed.' >&2
+    printf '%s\n' 'Run Void without sudo; it requests administrator access when needed.' >&2
     exit 1
 fi
 
@@ -13,7 +13,7 @@ source "$ROOT_DIR/lib/core/common.sh"
 source "$ROOT_DIR/lib/core/commands.sh"
 
 command_names=()
-for entry in "${MOLE_COMMANDS[@]}"; do
+for entry in "${VOID_COMMANDS[@]}"; do
     command_names+=("${entry%%:*}")
 done
 command_words="${command_names[*]}"
@@ -23,17 +23,17 @@ history_option_words="--json --limit --help -h"
 purge_option_words="--paths --dry-run -n --yes --include-empty --debug --help -h"
 
 emit_zsh_subcommands() {
-    for entry in "${MOLE_COMMANDS[@]}"; do
+    for entry in "${VOID_COMMANDS[@]}"; do
         printf "        '%s:%s'\n" "${entry%%:*}" "${entry#*:}"
     done
 }
 
 emit_fish_completions() {
     local cmd="$1"
-    for entry in "${MOLE_COMMANDS[@]}"; do
+    for entry in "${VOID_COMMANDS[@]}"; do
         local name="${entry%%:*}"
         local desc="${entry#*:}"
-        printf 'complete -f -c %s -n "__fish_mole_no_subcommand" -a %s -d "%s"\n' "$cmd" "$name" "$desc"
+        printf 'complete -f -c %s -n "__fish_void_no_subcommand" -a %s -d "%s"\n' "$cmd" "$name" "$desc"
     done
 
     printf '\n'
@@ -65,27 +65,27 @@ emit_fish_completions() {
 # A dotfile chain is followed to its final file; a broken link or a cycle
 # leaves the config untouched and says what to fix.
 _completion_rc_target() {
-    mole_resolve_link_chain "$1" && return 0
-    log_error "Could not follow the shell config link $1, so it was left unchanged. Fix or remove that link, then rerun mo completion"
+    void_resolve_link_chain "$1" && return 0
+    log_error "Could not follow the shell config link $1, so it was left unchanged. Fix or remove that link, then rerun vo completion"
     return 1
 }
 
-# Rewrite the resolved config $1 without Mole's completion lines. grep exits 1
+# Rewrite the resolved config $1 without Void's completion lines. grep exits 1
 # when no line is left, which is still a complete copy; any higher status means
 # the copy is short (a full disk, for one), so the config is left as it was.
-_completion_strip_mole_lines() {
+_completion_strip_void_lines() {
     local target="$1" original_mode="" temp_file="" grep_rc=0
     original_mode="$("$STAT_BSD" -f '%Mp%Lp' "$target" 2> /dev/null || true)"
     # Beside the target, so the final mv is a rename within one file system.
-    temp_file="$(mktemp "${target%/*}/.mole-completion.XXXXXX")" || {
+    temp_file="$(mktemp "${target%/*}/.void-completion.XXXXXX")" || {
         log_error "Could not create a temporary file, so $target was left unchanged"
         return 1
     }
     # >| because mktemp already created the file and noclobber may be set.
-    grep -Ev "$MOLE_COMPLETION_LINE_PATTERN" "$target" >| "$temp_file" || grep_rc=$?
+    grep -Ev "$VOID_COMPLETION_LINE_PATTERN" "$target" >| "$temp_file" || grep_rc=$?
     # A redirect that cannot open the file also returns 1, like a grep that
     # kept no line, so 1 only counts when the target has nothing else to keep.
-    if [[ $grep_rc -eq 1 ]] && grep -Eqv "$MOLE_COMPLETION_LINE_PATTERN" "$target"; then
+    if [[ $grep_rc -eq 1 ]] && grep -Eqv "$VOID_COMPLETION_LINE_PATTERN" "$target"; then
         grep_rc=2
     fi
     if [[ $grep_rc -gt 1 ]]; then
@@ -107,13 +107,13 @@ remove_stale_completion_entries() {
     local config_file="$1"
     local success_message="$2"
 
-    if [[ ! -f "$config_file" ]] || ! grep -Eq "$MOLE_COMPLETION_LINE_PATTERN" "$config_file" 2> /dev/null; then
+    if [[ ! -f "$config_file" ]] || ! grep -Eq "$VOID_COMPLETION_LINE_PATTERN" "$config_file" 2> /dev/null; then
         return 1
     fi
 
     local target
     target="$(_completion_rc_target "$config_file")" || return 1
-    _completion_strip_mole_lines "$target" || return 1
+    _completion_strip_void_lines "$target" || return 1
     [[ -n "$success_message" ]] && echo -e "${GREEN}${ICON_SUCCESS}${NC} $success_message"
     return 0
 }
@@ -129,14 +129,14 @@ if [[ $# -gt 0 ]]; then
                     0:1:bash | 0:1:zsh | 0:1:fish) normalized_args+=("$1") ;;
                     1:0:) ;;
                     *)
-                        printf '%s\n' 'Usage: mo completion [--dry-run] [bash|zsh|fish]' >&2
+                        printf '%s\n' 'Usage: vo completion [--dry-run] [bash|zsh|fish]' >&2
                         exit 1
                         ;;
                 esac
                 break
                 ;;
             "--dry-run" | "-n")
-                export MOLE_DRY_RUN=1
+                export VOID_DRY_RUN=1
                 ;;
             *)
                 normalized_args+=("$arg")
@@ -152,7 +152,7 @@ fi
 
 # Auto-install mode when run without arguments
 if [[ $# -eq 0 ]]; then
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         echo -e "${YELLOW}${ICON_DRY_RUN} DRY RUN MODE${NC}, shell config files will not be modified"
         echo ""
     fi
@@ -164,32 +164,32 @@ if [[ $# -eq 0 ]]; then
     fi
 
     completion_name=""
-    if command -v mole > /dev/null 2>&1; then
-        completion_name="mole"
-    elif command -v mo > /dev/null 2>&1; then
-        completion_name="mo"
+    if command -v void > /dev/null 2>&1; then
+        completion_name="void"
+    elif command -v vo > /dev/null 2>&1; then
+        completion_name="vo"
     fi
 
     # Fish uses a separate install path: write to ~/.config/fish/completions/ so
-    # both `mole` and `mo` load completions independently on terminal startup.
+    # both `void` and `vo` load completions independently on terminal startup.
     if [[ "$current_shell" == "fish" ]]; then
         fish_dir="${HOME}/.config/fish/completions"
-        mole_file="${fish_dir}/mole.fish"
-        mo_file="${fish_dir}/mo.fish"
+        void_file="${fish_dir}/void.fish"
+        mo_file="${fish_dir}/vo.fish"
         config_fish="${HOME}/.config/fish/config.fish"
 
         if [[ -z "$completion_name" ]]; then
-            # Clean up any stale config.fish entries even when mole is not in PATH
-            if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
+            # Clean up any stale config.fish entries even when void is not in PATH
+            if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
                 remove_stale_completion_entries "$config_fish" "Removed stale completion entries from config.fish" || true
             fi
-            log_error "mole not found in PATH, install Mole before enabling completion"
+            log_error "void not found in PATH, install Void before enabling completion"
             exit 1
         fi
 
-        if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+        if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
             echo -e "${GRAY}${ICON_REVIEW} [DRY RUN] Would write Fish completions to:${NC}"
-            echo "  $mole_file"
+            echo "  $void_file"
             echo "  $mo_file"
             echo ""
             echo -e "${GREEN}${ICON_SUCCESS}${NC} Dry run complete, no changes made"
@@ -202,10 +202,10 @@ if [[ $# -eq 0 ]]; then
         fi
 
         # Prompt only on first install; silently update if files exist
-        if [[ ! -f "$mole_file" ]]; then
+        if [[ ! -f "$void_file" ]]; then
             echo ""
             echo -e "${GRAY}Will write Fish completions to:${NC}"
-            echo "  $mole_file"
+            echo "  $void_file"
             echo "  $mo_file"
             echo ""
             echo -ne "${PURPLE}${ICON_ARROW}${NC} Enable completion for ${GREEN}fish${NC}? ${GRAY}Enter confirm / Q cancel${NC}: "
@@ -231,12 +231,12 @@ if [[ $# -eq 0 ]]; then
         fi
 
         mkdir -p "$fish_dir"
-        "$completion_name" completion fish >| "$mole_file"
-        # mo.fish sources mole.fish so Fish loads mo completions on `mo<Tab>`
-        printf '# Mole completions for mo (alias) -- auto-generated, do not edit\n' >| "$mo_file"
-        printf 'source %s\n' "$mole_file" >> "$mo_file"
+        "$completion_name" completion fish >| "$void_file"
+        # vo.fish sources void.fish so Fish loads vo completions on `vo<Tab>`
+        printf '# Void completions for vo (alias) -- auto-generated, do not edit\n' >| "$mo_file"
+        printf 'source %s\n' "$void_file" >> "$mo_file"
 
-        if [[ -f "$mole_file" ]]; then
+        if [[ -f "$void_file" ]]; then
             echo -e "${GREEN}${ICON_SUCCESS}${NC} Fish completions written to $fish_dir"
         fi
         echo ""
@@ -257,40 +257,40 @@ if [[ $# -eq 0 ]]; then
             ;;
         *)
             log_error "Unsupported shell: $current_shell"
-            echo "  mole completion <bash|zsh|fish>"
+            echo "  void completion <bash|zsh|fish>"
             exit 1
             ;;
     esac
 
     if [[ -z "$completion_name" ]]; then
-        if [[ -f "$config_file" ]] && grep -Eq "$MOLE_COMPLETION_LINE_PATTERN" "$config_file" 2> /dev/null; then
-            if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+        if [[ -f "$config_file" ]] && grep -Eq "$VOID_COMPLETION_LINE_PATTERN" "$config_file" 2> /dev/null; then
+            if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
                 echo -e "${GRAY}${ICON_REVIEW} [DRY RUN] Would remove stale completion entries from $config_file${NC}"
                 echo ""
             else
                 target="$(_completion_rc_target "$config_file")" || exit 1
-                _completion_strip_mole_lines "$target" || exit 1
+                _completion_strip_void_lines "$target" || exit 1
                 echo -e "${GREEN}${ICON_SUCCESS}${NC} Removed stale completion entries from $config_file"
                 echo ""
             fi
         fi
-        log_error "mole not found in PATH, install Mole before enabling completion"
+        log_error "void not found in PATH, install Void before enabling completion"
         exit 1
     fi
 
     # Check if already installed and normalize to latest line
-    if [[ -f "$config_file" ]] && grep -Eq "$MOLE_COMPLETION_LINE_PATTERN" "$config_file" 2> /dev/null; then
-        if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ -f "$config_file" ]] && grep -Eq "$VOID_COMPLETION_LINE_PATTERN" "$config_file" 2> /dev/null; then
+        if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
             echo -e "${GRAY}${ICON_REVIEW} [DRY RUN] Would normalize completion entry in $config_file${NC}"
             echo ""
             exit 0
         fi
 
         target="$(_completion_rc_target "$config_file")" || exit 1
-        _completion_strip_mole_lines "$target" || exit 1
+        _completion_strip_void_lines "$target" || exit 1
         {
             echo ""
-            echo "# Mole shell completion"
+            echo "# Void shell completion"
             echo "$completion_line"
         } >> "$config_file"
         echo ""
@@ -304,7 +304,7 @@ if [[ $# -eq 0 ]]; then
     echo -e "${GRAY}Will add to ${config_file}:${NC}"
     echo "  $completion_line"
     echo ""
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         echo -e "${GREEN}${ICON_SUCCESS}${NC} Dry run complete, no changes made"
         exit 0
     fi
@@ -336,16 +336,16 @@ if [[ $# -eq 0 ]]; then
         touch "$config_file"
     fi
 
-    # Remove previous Mole completion lines to avoid duplicates
+    # Remove previous Void completion lines to avoid duplicates
     if [[ -f "$config_file" ]]; then
         target="$(_completion_rc_target "$config_file")" || exit 1
-        _completion_strip_mole_lines "$target" || exit 1
+        _completion_strip_void_lines "$target" || exit 1
     fi
 
     # Add completion line
     {
         echo ""
-        echo "# Mole shell completion"
+        echo "# Void shell completion"
         echo "$completion_line"
     } >> "$config_file"
 
@@ -360,7 +360,7 @@ fi
 case "$1" in
     bash)
         cat << EOF
-_mole_completions()
+_void_completions()
 {
     local cur_word prev_word subcommand i path
     cur_word="\${COMP_WORDS[\$COMP_CWORD]}"
@@ -422,12 +422,12 @@ _mole_completions()
     fi
 }
 
-complete -F _mole_completions mole mo
+complete -F _void_completions void vo
 EOF
         ;;
     zsh)
-        printf '#compdef mole mo\n\n'
-        printf '_mole() {\n'
+        printf '#compdef void vo\n\n'
+        printf '_void() {\n'
         printf '    local -a subcommands\n'
         printf '    subcommands=(\n'
         emit_zsh_subcommands
@@ -476,14 +476,14 @@ EOF
         printf '            ;;\n'
         printf '    esac\n'
         printf '}\n\n'
-        printf 'compdef _mole mole mo\n'
+        printf 'compdef _void void vo\n'
         ;;
     fish)
-        printf '# Completions for mole\n'
-        emit_fish_completions mole
-        printf '\n# Completions for mo (alias)\n'
-        emit_fish_completions mo
-        printf '\nfunction __fish_mole_no_subcommand\n'
+        printf '# Completions for void\n'
+        emit_fish_completions void
+        printf '\n# Completions for vo (alias)\n'
+        emit_fish_completions vo
+        printf '\nfunction __fish_void_no_subcommand\n'
         printf '    for i in (commandline -opc)\n'
         # shellcheck disable=SC2016
         printf '        if contains -- $i %s\n' "$command_words"
@@ -495,31 +495,31 @@ EOF
         ;;
     *)
         cat << 'EOF'
-Usage: mole completion [bash|zsh|fish]
+Usage: void completion [bash|zsh|fish]
 
-Setup shell tab completion for mole and mo commands.
+Setup shell tab completion for void and vo commands.
 
 Auto-install:
-  mole completion              # Auto-detect shell and install
-  mole completion --dry-run    # Preview config changes without writing files
+  void completion              # Auto-detect shell and install
+  void completion --dry-run    # Preview config changes without writing files
 
 Manual install:
-  mole completion bash         # Generate bash completion script
-  mole completion zsh          # Generate zsh completion script
-  mole completion fish         # Generate fish completion script
+  void completion bash         # Generate bash completion script
+  void completion zsh          # Generate zsh completion script
+  void completion fish         # Generate fish completion script
 
 Examples:
   # Auto-install (recommended)
-  mole completion
+  void completion
 
   # Manual install - Bash
-  eval "$(mole completion bash)"
+  eval "$(void completion bash)"
 
   # Manual install - Zsh
-  eval "$(mole completion zsh)"
+  eval "$(void completion zsh)"
 
   # Manual install - Fish
-  mole completion fish | source
+  void completion fish | source
 EOF
         [[ "$1" == "--help" || "$1" == "-h" ]] && exit 0
         exit 1

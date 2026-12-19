@@ -27,9 +27,9 @@ total_estimated_size=10
 get_path_size_kb() { echo 10; }
 calculate_total_size() { if [[ -n "$1" ]]; then echo 10; else echo 0; fi; }
 # App-list metadata must not leak into the path selector.
-MOLE_MENU_FILTER_NAMES=IncorrectAppName
-MOLE_MENU_META_SIZEKB=999
-MOLE_PRESELECTED_INDICES=0
+VOID_MENU_FILTER_NAMES=IncorrectAppName
+VOID_MENU_META_SIZEKB=999
+VOID_PRESELECTED_INDICES=0
 rc=0
 _batch_preview_and_confirm || rc=$?
 [[ $rc -eq 0 ]] || exit "$rc"
@@ -60,11 +60,11 @@ def wait_for_key_read(slave, timeout=8):
 
 
 def check(cols, choice):
-    with tempfile.TemporaryDirectory(prefix='mole-uninstall-review-') as home:
+    with tempfile.TemporaryDirectory(prefix='void-uninstall-review-') as home:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, cols, 0, 0))
         env = dict(os.environ, HOME=home, TEST_ROOT=str(root), TERM='xterm-256color',
-                   MOLE_TEST_NO_AUTH='1', MOLE_DRY_RUN='1')
+                   VOID_TEST_NO_AUTH='1', VOID_DRY_RUN='1')
 
         def own_terminal():
             os.setsid()

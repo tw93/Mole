@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-	mole_test_setup_home optimize
+	void_test_setup_home optimize
 }
 
 teardown_file() {
-	mole_test_teardown_home
+	void_test_teardown_home
 }
 
 @test "needs_permissions_repair returns true when home owner differs" {
@@ -64,7 +64,7 @@ EOF
 }
 
 @test "dry-run keeps healthy conditional system tasks unchanged" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 MOLE_ASSUME_VPN_ACTIVE=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 VOID_ASSUME_VPN_ACTIVE=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -87,7 +87,7 @@ EOF
 }
 
 @test "opt_network_optimization refreshes DNS" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -109,8 +109,8 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 dns=0
 spotlight=0
-for ((index = 0; index < ${#MOLE_OPTIMIZE_ACTIONS[@]}; index++)); do
-    handler=${MOLE_OPTIMIZE_HANDLERS[$index]}
+for ((index = 0; index < ${#VOID_OPTIMIZE_ACTIONS[@]}; index++)); do
+    handler=${VOID_OPTIMIZE_HANDLERS[$index]}
     if declare -f "$handler" | grep -q 'flush_dns_cache'; then dns=$((dns + 1)); fi
     if declare -f "$handler" | grep -q 'mdutil -s'; then spotlight=$((spotlight + 1)); fi
 done
@@ -122,7 +122,7 @@ EOF
 }
 
 @test "a saved DNS & Spotlight Check opt-out still keeps DNS untouched" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_OPTIMIZE_SUDO_AVAILABLE=true MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_OPTIMIZE_SUDO_AVAILABLE=true VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -138,11 +138,11 @@ EOF
 }
 
 @test "DNS refresh is skipped once while a VPN is active" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=1 MOLE_OPTIMIZE_SUDO_AVAILABLE=true MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=1 VOID_OPTIMIZE_SUDO_AVAILABLE=true VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-unset MOLE_TEST_NO_AUTH MOLE_TEST_MODE
+unset VOID_TEST_NO_AUTH VOID_TEST_MODE
 sudo() { echo "UNEXPECTED_SUDO:$*"; return 0; }
 
 execute_optimization network_optimization
@@ -157,7 +157,7 @@ EOF
 }
 
 @test "dry-run previews the VPN skip instead of a DNS flush" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=1 MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=1 VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -172,11 +172,11 @@ EOF
 }
 
 @test "DNS flush runs once without a VPN" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=0 MOLE_OPTIMIZE_SUDO_AVAILABLE=true MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=0 VOID_OPTIMIZE_SUDO_AVAILABLE=true VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-unset MOLE_TEST_NO_AUTH MOLE_TEST_MODE
+unset VOID_TEST_NO_AUTH VOID_TEST_MODE
 sudo() { echo "SUDO:$*"; return 0; }
 function /usr/bin/plutil { echo com.apple.mDNSResponder.reloaded; }
 
@@ -192,7 +192,7 @@ EOF
 }
 
 @test "DNS refresh signals only the allowlisted system plist service" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=0 MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=0 VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -214,7 +214,7 @@ EOF
 }
 
 @test "DNS refresh refuses an unknown or unreadable service before any sudo action" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=0 MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=0 VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -238,7 +238,7 @@ EOF
 }
 
 @test "DNS refresh never retries a refused service signal by process name" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=0 MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=0 VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -264,7 +264,7 @@ EOF
 }
 
 @test "DNS refresh retries a macOS-refused service signal only as the mDNSResponder account" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=0 MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=0 VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -299,11 +299,11 @@ EOF
 }
 
 @test "DNS flush fails closed when the VPN state cannot be determined" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_OPTIMIZE_SUDO_AVAILABLE=true MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_OPTIMIZE_SUDO_AVAILABLE=true VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-unset MOLE_TEST_NO_AUTH MOLE_TEST_MODE MOLE_ASSUME_VPN_ACTIVE
+unset VOID_TEST_NO_AUTH VOID_TEST_MODE VOID_ASSUME_VPN_ACTIVE
 has_active_vpn_interface() { return 2; }
 sudo() { echo "UNEXPECTED_SUDO:$*"; return 0; }
 
@@ -318,11 +318,11 @@ EOF
 }
 
 @test "a failed DNS flush is named" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=0 MOLE_OPTIMIZE_SUDO_AVAILABLE=true MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=0 VOID_OPTIMIZE_SUDO_AVAILABLE=true VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-unset MOLE_TEST_NO_AUTH MOLE_TEST_MODE
+unset VOID_TEST_NO_AUTH VOID_TEST_MODE
 sudo() { echo "SUDO_FAILED:$*"; return 1; }
 
 execute_optimization network_optimization
@@ -400,7 +400,7 @@ EOF
 	local test_home="$HOME/fixprefs-debug-paths"
 	local repaired="$test_home/Library/Preferences/com.example.repaired.plist"
 	local failed="$test_home/Library/Preferences/com.example.failed.plist"
-	run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" VO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/maintenance.sh"
@@ -429,7 +429,7 @@ EOF
 
 @test "fix_broken_preferences does not count protected Adobe plists" {
 	local test_home="$HOME/fixprefs-protected"
-	run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" VO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/maintenance.sh"
@@ -466,7 +466,7 @@ touch \
     "$prefs/com.example.two.plist" \
     "$prefs/com.example.three.plist"
 
-_mole_plutil_lint() {
+_void_plutil_lint() {
     echo "call" >> "$CALL_LOG"
     return 0
 }
@@ -497,7 +497,7 @@ printf '<?xml version="1.0"?><plist version="1.0"><dict/></plist>' > "$prefs/com
 printf 'not valid xml' > "$prefs/com.example.broken.plist"
 
 CALL_LOG="$HOME/split-calls.log"
-_mole_plutil_lint() {
+_void_plutil_lint() {
     printf 'lint:%d\n' "$#" >> "$CALL_LOG"
     [[ "$*" != *"com.apple.Finder.plist"* ]] || exit 1
     /usr/bin/plutil -lint "$@"
@@ -523,7 +523,7 @@ EOF
 
 @test "opt_fix_broken_configs reports partial results when scan hits its time budget" {
 	local test_home="$HOME/fixprefs-budget"
-	run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TIMEOUT_HINT_SCAN_SEC=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TIMEOUT_HINT_SCAN_SEC=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/maintenance.sh"
@@ -560,13 +560,13 @@ SHIM
 	chmod +x "$shim_dir/find"
 
 	run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" PATH="$shim_dir:$PATH" \
-		MOLE_TIMEOUT_HINT_SCAN_SEC=1 /bin/bash --noprofile --norc <<'EOF'
+		VOID_TIMEOUT_HINT_SCAN_SEC=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/maintenance.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 
-_mole_plutil_lint() { echo "UNEXPECTED_LINT"; return 1; }
+_void_plutil_lint() { echo "UNEXPECTED_LINT"; return 1; }
 safe_remove() { echo "UNEXPECTED_REMOVE:$1"; }
 
 execute_optimization fix_broken_configs
@@ -579,7 +579,7 @@ EOF
 }
 
 @test "opt_cache_refresh reuses measured cache sizes for deletion" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -687,7 +687,7 @@ EOF
 }
 
 @test "opt_quarantine_cleanup reports clean when no database" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -699,7 +699,7 @@ EOF
 }
 
 @test "opt_quarantine_cleanup reports entries in dry-run" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -737,7 +737,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-opt_quarantine_cleanup() { echo "quarantine"; optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"; }
+opt_quarantine_cleanup() { echo "quarantine"; optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"; }
 optimize_outcomes_reset
 execute_optimization quarantine_cleanup
 [[ "$(optimize_outcome_count applied)" == "1" ]] || exit 1
@@ -835,7 +835,7 @@ mkdir -p "$(dirname "$db")"
 touch "$db"
 pgrep() { return 1; }
 file() { echo "SQLite 3.x database"; }
-get_file_size() { echo $((MOLE_SQLITE_MAX_SIZE + 1)); }
+get_file_size() { echo $((VOID_SQLITE_MAX_SIZE + 1)); }
 export -f pgrep file get_file_size
 
 execute_optimization sqlite_vacuum
@@ -853,7 +853,7 @@ EOF
 }
 
 @test "opt_prevent_network_dsstore dry-run reports enabled" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -958,7 +958,7 @@ EOF
 }
 
 @test "opt_legacy_overrides_audit dry-run previews without deleting" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -1052,7 +1052,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-opt_cache_refresh() { echo "cache"; optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"; }
+opt_cache_refresh() { echo "cache"; optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"; }
 optimize_outcomes_reset
 execute_optimization cache_refresh
 [[ "$(optimize_outcome_count applied)" == "1" ]] || exit 1
@@ -1165,7 +1165,7 @@ EOF
 }
 
 @test "opt_prune_spotlight_orphan_rules dry-run reports but does not write" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -1370,7 +1370,7 @@ EOF
 }
 
 @test "opt_spotlight_index_optimize dry-run reports rebuild when probes are slow" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 MOLE_OPTIMIZE_SPOTLIGHT_SLOW_SEC=-1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 VOID_OPTIMIZE_SPOTLIGHT_SLOW_SEC=-1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 STUB="$HOME/spotlight-stubs-slow"
 mkdir -p "$STUB"
@@ -1406,7 +1406,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-opt_prune_spotlight_orphan_rules() { echo "pruned"; optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"; }
+opt_prune_spotlight_orphan_rules() { echo "pruned"; optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"; }
 optimize_outcomes_reset
 execute_optimization spotlight_orphan_rules_cleanup
 [[ "$(optimize_outcome_count applied)" == "1" ]] || exit 1
@@ -1417,7 +1417,7 @@ EOF
 }
 
 @test "opt_launch_agents_cleanup reports healthy when no directory" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -1512,7 +1512,7 @@ EOF
 }
 
 @test "opt_launch_agents_cleanup skips healthy agents" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -1542,7 +1542,7 @@ EOF
 }
 
 @test "opt_launch_agents_cleanup spares agents on unmounted volumes" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -1560,7 +1560,7 @@ cat > "$HOME/Library/LaunchAgents/com.test.external.plist" <<'PLIST'
     <string>com.test.external</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Volumes/MoleNonexistentDisk/tool</string>
+        <string>/Volumes/VoidNonexistentDisk/tool</string>
     </array>
 </dict>
 </plist>
@@ -1577,7 +1577,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-opt_launch_agents_cleanup() { echo "launch_agents"; optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"; }
+opt_launch_agents_cleanup() { echo "launch_agents"; optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"; }
 optimize_outcomes_reset
 execute_optimization launch_agents_cleanup
 [[ "$(optimize_outcome_count applied)" == "1" ]] || exit 1
@@ -1588,15 +1588,15 @@ EOF
 }
 
 @test "opt_periodic_maintenance reports current when log is fresh" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 periodic() { true; }
 export -f periodic
-tmplog="$(mktemp /tmp/mole-test-daily.XXXXXX)"
+tmplog="$(mktemp /tmp/void-test-daily.XXXXXX)"
 touch "$tmplog"
-MOLE_PERIODIC_LOG="$tmplog" execute_optimization periodic_maintenance
+VOID_PERIODIC_LOG="$tmplog" execute_optimization periodic_maintenance
 [[ "$(optimize_outcome_count unchanged)" == "1" ]] || exit 1
 rm -f "$tmplog"
 EOF
@@ -1606,13 +1606,13 @@ EOF
 }
 
 @test "opt_periodic_maintenance ignores non-BSD stat earlier in PATH" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 periodic() { true; }
 export -f periodic
-tmpdir="$(mktemp -d /tmp/mole-test-stat-path.XXXXXX)"
+tmpdir="$(mktemp -d /tmp/void-test-stat-path.XXXXXX)"
 mkdir -p "$tmpdir/bin"
 cat > "$tmpdir/bin/stat" <<'STAT'
 #!/usr/bin/env bash
@@ -1621,7 +1621,7 @@ STAT
 chmod +x "$tmpdir/bin/stat"
 tmplog="$tmpdir/daily.out"
 touch "$tmplog"
-PATH="$tmpdir/bin:$PATH" MOLE_PERIODIC_LOG="$tmplog" execute_optimization periodic_maintenance
+PATH="$tmpdir/bin:$PATH" VOID_PERIODIC_LOG="$tmplog" execute_optimization periodic_maintenance
 [[ "$(optimize_outcome_count unchanged)" == "1" ]] || exit 1
 rm -rf "$tmpdir"
 EOF
@@ -1632,15 +1632,15 @@ EOF
 }
 
 @test "opt_periodic_maintenance triggers in dry-run when log is stale" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 periodic() { true; }
 export -f periodic
-tmplog="$(mktemp /tmp/mole-test-daily.XXXXXX)"
+tmplog="$(mktemp /tmp/void-test-daily.XXXXXX)"
 touch -t "$(/bin/date -v-10d +%Y%m%d%H%M.%S)" "$tmplog"
-MOLE_PERIODIC_LOG="$tmplog" execute_optimization periodic_maintenance
+VOID_PERIODIC_LOG="$tmplog" execute_optimization periodic_maintenance
 [[ "$(optimize_outcome_count applied)" == "1" ]] || exit 1
 rm -f "$tmplog"
 EOF
@@ -1650,13 +1650,13 @@ EOF
 }
 
 @test "opt_periodic_maintenance triggers in dry-run when log is missing" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 periodic() { true; }
 export -f periodic
-MOLE_PERIODIC_LOG="/tmp/mole-test-nonexistent-daily.out" execute_optimization periodic_maintenance
+VOID_PERIODIC_LOG="/tmp/void-test-nonexistent-daily.out" execute_optimization periodic_maintenance
 [[ "$(optimize_outcome_count applied)" == "1" ]] || exit 1
 EOF
 
@@ -1665,13 +1665,13 @@ EOF
 }
 
 @test "opt_periodic_maintenance reports skipped without admin access" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 periodic() { true; }
 export -f periodic
-MOLE_PERIODIC_LOG="$HOME/missing-daily.out" execute_optimization periodic_maintenance
+VOID_PERIODIC_LOG="$HOME/missing-daily.out" execute_optimization periodic_maintenance
 [[ "$(optimize_outcome_count skipped)" == "1" ]] || exit 1
 EOF
 
@@ -1680,14 +1680,14 @@ EOF
 }
 
 @test "opt_periodic_maintenance reports command failure" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=0 MOLE_TEST_MODE=0 MOLE_OPTIMIZE_SUDO_AVAILABLE=true /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=0 VOID_TEST_MODE=0 VOID_OPTIMIZE_SUDO_AVAILABLE=true /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 periodic() { true; }
 sudo() { return 7; }
 export -f periodic sudo
-MOLE_PERIODIC_LOG="$HOME/missing-daily.out" execute_optimization periodic_maintenance
+VOID_PERIODIC_LOG="$HOME/missing-daily.out" execute_optimization periodic_maintenance
 [[ "$(optimize_outcome_count failed)" == "1" ]] || exit 1
 EOF
 
@@ -1696,7 +1696,7 @@ EOF
 }
 
 @test "opt_disk_verify reports a timed out probe as failed" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ENABLE_DISK_VERIFY=1 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ENABLE_DISK_VERIFY=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -1712,7 +1712,7 @@ EOF
 }
 
 @test "opt_network_stack_optimize reports a partial flush failure" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -1742,10 +1742,10 @@ EOF
 
 @test "run_optimize_diagnostics flags sustained CloudShell as primary bottleneck" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_OPTIMIZE_PS_SAMPLE_1=$'120 /Applications/AliEntSafe.app/Contents/Services/CloudShell.app/Contents/MacOS/CloudShell --type=event-capture\n35 /usr/libexec/syspolicyd\n20 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer' \
-		MOLE_OPTIMIZE_PS_SAMPLE_2=$'140 /Applications/AliEntSafe.app/Contents/Services/CloudShell.app/Contents/MacOS/CloudShell --type=event-processor\n30 /usr/libexec/syspolicyd\n18 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer' \
-		MOLE_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
-		MOLE_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
+		VOID_OPTIMIZE_PS_SAMPLE_1=$'120 /Applications/AliEntSafe.app/Contents/Services/CloudShell.app/Contents/MacOS/CloudShell --type=event-capture\n35 /usr/libexec/syspolicyd\n20 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer' \
+		VOID_OPTIMIZE_PS_SAMPLE_2=$'140 /Applications/AliEntSafe.app/Contents/Services/CloudShell.app/Contents/MacOS/CloudShell --type=event-processor\n30 /usr/libexec/syspolicyd\n18 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer' \
+		VOID_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
+		VOID_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1756,17 +1756,17 @@ EOF
 
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"Likely bottleneck: CloudShell / AliEntSafe"* ]] || return 1
-	[[ "$output" == *"Mole will not terminate enterprise security processes"* ]]
+	[[ "$output" == *"Void will not terminate enterprise security processes"* ]]
 }
 
 @test "run_optimize_diagnostics never headlines WindowServer" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_OPTIMIZE_PS_SAMPLE_1=$'40 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer\n35 /usr/libexec/syspolicyd' \
-		MOLE_OPTIMIZE_PS_SAMPLE_2=$'38 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer\n30 /usr/libexec/syspolicyd' \
-		MOLE_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
-		MOLE_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
-		MOLE_OPTIMIZE_SPCTL_STATUS='assessments enabled' \
-		MOLE_OPTIMIZE_HDIUTIL_INFO='' \
+		VOID_OPTIMIZE_PS_SAMPLE_1=$'40 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer\n35 /usr/libexec/syspolicyd' \
+		VOID_OPTIMIZE_PS_SAMPLE_2=$'38 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer\n30 /usr/libexec/syspolicyd' \
+		VOID_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
+		VOID_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
+		VOID_OPTIMIZE_SPCTL_STATUS='assessments enabled' \
+		VOID_OPTIMIZE_HDIUTIL_INFO='' \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1783,12 +1783,12 @@ EOF
 
 @test "run_optimize_diagnostics treats CoreSimulator images as informational for syspolicyd" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_OPTIMIZE_PS_SAMPLE_1=$'55 /usr/libexec/syspolicyd\n12 /usr/libexec/diskimagesiod' \
-		MOLE_OPTIMIZE_PS_SAMPLE_2=$'60 /usr/libexec/syspolicyd\n10 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Resources/bin/simdiskimaged' \
-		MOLE_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
-		MOLE_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
-		MOLE_OPTIMIZE_SPCTL_STATUS="assessments enabled" \
-		MOLE_OPTIMIZE_HDIUTIL_INFO=$'================================================\nimage-path      : /System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime/example.asset/AssetData/Restore/000.dmg\n/dev/disk8s1\t/Library/Developer/CoreSimulator/Volumes/iOS_23E244\n' \
+		VOID_OPTIMIZE_PS_SAMPLE_1=$'55 /usr/libexec/syspolicyd\n12 /usr/libexec/diskimagesiod' \
+		VOID_OPTIMIZE_PS_SAMPLE_2=$'60 /usr/libexec/syspolicyd\n10 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Resources/bin/simdiskimaged' \
+		VOID_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
+		VOID_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
+		VOID_OPTIMIZE_SPCTL_STATUS="assessments enabled" \
+		VOID_OPTIMIZE_HDIUTIL_INFO=$'================================================\nimage-path      : /System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime/example.asset/AssetData/Restore/000.dmg\n/dev/disk8s1\t/Library/Developer/CoreSimulator/Volumes/iOS_23E244\n' \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1806,10 +1806,10 @@ EOF
 
 @test "run_optimize_diagnostics suppresses one-off CPU spikes" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_OPTIMIZE_PS_SAMPLE_1=$'180 /Applications/AliEntSafe.app/Contents/Services/CloudShell.app/Contents/MacOS/CloudShell --type=event-capture' \
-		MOLE_OPTIMIZE_PS_SAMPLE_2=$'5 /Applications/AliEntSafe.app/Contents/Services/CloudShell.app/Contents/MacOS/CloudShell --type=event-capture' \
-		MOLE_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
-		MOLE_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
+		VOID_OPTIMIZE_PS_SAMPLE_1=$'180 /Applications/AliEntSafe.app/Contents/Services/CloudShell.app/Contents/MacOS/CloudShell --type=event-capture' \
+		VOID_OPTIMIZE_PS_SAMPLE_2=$'5 /Applications/AliEntSafe.app/Contents/Services/CloudShell.app/Contents/MacOS/CloudShell --type=event-capture' \
+		VOID_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
+		VOID_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1823,13 +1823,13 @@ EOF
 }
 
 @test "run_optimize_diagnostics offers user-mounted images under syspolicyd pressure in dry-run" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 \
-		MOLE_OPTIMIZE_PS_SAMPLE_1=$'55 /usr/libexec/syspolicyd' \
-		MOLE_OPTIMIZE_PS_SAMPLE_2=$'60 /usr/libexec/syspolicyd' \
-		MOLE_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
-		MOLE_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
-		MOLE_OPTIMIZE_SPCTL_STATUS="assessments enabled" \
-		MOLE_OPTIMIZE_HDIUTIL_INFO=$'================================================\nimage-path      : /Users/test/Downloads/TestInstaller.dmg\n/dev/disk14s1\t/Volumes/Test Installer\n' \
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 \
+		VOID_OPTIMIZE_PS_SAMPLE_1=$'55 /usr/libexec/syspolicyd' \
+		VOID_OPTIMIZE_PS_SAMPLE_2=$'60 /usr/libexec/syspolicyd' \
+		VOID_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
+		VOID_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
+		VOID_OPTIMIZE_SPCTL_STATUS="assessments enabled" \
+		VOID_OPTIMIZE_HDIUTIL_INFO=$'================================================\nimage-path      : /Users/test/Downloads/TestInstaller.dmg\n/dev/disk14s1\t/Volumes/Test Installer\n' \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1847,12 +1847,12 @@ EOF
 }
 
 @test "run_optimize_diagnostics keeps healthy runs quiet even with user-mounted images" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 \
-		MOLE_OPTIMIZE_PS_SAMPLE_1=$'1 /usr/sbin/distnoted' \
-		MOLE_OPTIMIZE_PS_SAMPLE_2=$'1 /usr/sbin/distnoted' \
-		MOLE_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
-		MOLE_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
-		MOLE_OPTIMIZE_HDIUTIL_INFO=$'================================================\nimage-path      : /Users/test/Downloads/TestInstaller.dmg\n/dev/disk14s1\t/Volumes/Test Installer\n' \
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 \
+		VOID_OPTIMIZE_PS_SAMPLE_1=$'1 /usr/sbin/distnoted' \
+		VOID_OPTIMIZE_PS_SAMPLE_2=$'1 /usr/sbin/distnoted' \
+		VOID_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
+		VOID_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
+		VOID_OPTIMIZE_HDIUTIL_INFO=$'================================================\nimage-path      : /Users/test/Downloads/TestInstaller.dmg\n/dev/disk14s1\t/Volumes/Test Installer\n' \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1869,13 +1869,13 @@ EOF
 }
 
 @test "run_optimize_diagnostics skips protected mounted images" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 \
-		MOLE_OPTIMIZE_PS_SAMPLE_1=$'55 /usr/libexec/syspolicyd' \
-		MOLE_OPTIMIZE_PS_SAMPLE_2=$'60 /usr/libexec/syspolicyd' \
-		MOLE_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
-		MOLE_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
-		MOLE_OPTIMIZE_SPCTL_STATUS="assessments enabled" \
-		MOLE_OPTIMIZE_HDIUTIL_INFO=$'================================================\nimage-path      : /Users/test/Downloads/KeepMe.dmg\n/dev/disk15s1\t/Volumes/KeepMe\n' \
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 \
+		VOID_OPTIMIZE_PS_SAMPLE_1=$'55 /usr/libexec/syspolicyd' \
+		VOID_OPTIMIZE_PS_SAMPLE_2=$'60 /usr/libexec/syspolicyd' \
+		VOID_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
+		VOID_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
+		VOID_OPTIMIZE_SPCTL_STATUS="assessments enabled" \
+		VOID_OPTIMIZE_HDIUTIL_INFO=$'================================================\nimage-path      : /Users/test/Downloads/KeepMe.dmg\n/dev/disk15s1\t/Volumes/KeepMe\n' \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1893,20 +1893,20 @@ EOF
 }
 
 @test "run_optimize_diagnostics honors optimize whitelist paths for mounted images (#977)" {
-	mkdir -p "$HOME/.config/mole"
-	cat > "$HOME/.config/mole/whitelist_optimize" <<'EOF'
+	mkdir -p "$HOME/.config/void"
+	cat > "$HOME/.config/void/whitelist_optimize" <<'EOF'
 network_optimization
 /Volumes/EXT3/Mail/TB.dmg
 /Volumes/mail
 EOF
 
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 \
-		MOLE_OPTIMIZE_PS_SAMPLE_1=$'55 /usr/libexec/syspolicyd' \
-		MOLE_OPTIMIZE_PS_SAMPLE_2=$'60 /usr/libexec/syspolicyd' \
-		MOLE_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
-		MOLE_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
-		MOLE_OPTIMIZE_SPCTL_STATUS="assessments enabled" \
-		MOLE_OPTIMIZE_HDIUTIL_INFO=$'================================================\nimage-path      : /Volumes/EXT3/Mail/TB.dmg\n/dev/disk6s2               Apple_HFS                       /Volumes/mail\n' \
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 \
+		VOID_OPTIMIZE_PS_SAMPLE_1=$'55 /usr/libexec/syspolicyd' \
+		VOID_OPTIMIZE_PS_SAMPLE_2=$'60 /usr/libexec/syspolicyd' \
+		VOID_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
+		VOID_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
+		VOID_OPTIMIZE_SPCTL_STATUS="assessments enabled" \
+		VOID_OPTIMIZE_HDIUTIL_INFO=$'================================================\nimage-path      : /Volumes/EXT3/Mail/TB.dmg\n/dev/disk6s2               Apple_HFS                       /Volumes/mail\n' \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/manage/whitelist.sh"
@@ -1923,10 +1923,10 @@ EOF
 
 @test "run_optimize_diagnostics stays quiet when nothing matches" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_OPTIMIZE_PS_SAMPLE_1=$'4 /usr/sbin/distnoted\n3 /usr/libexec/coreaudiod' \
-		MOLE_OPTIMIZE_PS_SAMPLE_2=$'5 /usr/sbin/distnoted\n2 /usr/libexec/coreaudiod' \
-		MOLE_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
-		MOLE_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
+		VOID_OPTIMIZE_PS_SAMPLE_1=$'4 /usr/sbin/distnoted\n3 /usr/libexec/coreaudiod' \
+		VOID_OPTIMIZE_PS_SAMPLE_2=$'5 /usr/sbin/distnoted\n2 /usr/libexec/coreaudiod' \
+		VOID_OPTIMIZE_VM_SAMPLE=$'1000 Finder' \
+		VOID_OPTIMIZE_PROCTIME_SAMPLE=$'1 00:01 05:00 quietd' \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1967,7 +1967,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/diagnostics.sh"
 image_path=$'/Users/test/Bad\\033[2J-\033[2J.dmg'
 mount_path=$'/Volumes/Bad\\033[H-\033[H'
-MOLE_DRY_RUN=1 opt_diag_offer_detach_candidates "${image_path}"$'\t'"${mount_path}"
+VOID_DRY_RUN=1 opt_diag_offer_detach_candidates "${image_path}"$'\t'"${mount_path}"
 EOF
 
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -2026,7 +2026,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-opt_periodic_maintenance() { echo "periodic"; optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_APPLIED"; }
+opt_periodic_maintenance() { echo "periodic"; optimize_task_result "$VOID_OPTIMIZE_OUTCOME_APPLIED"; }
 optimize_outcomes_reset
 execute_optimization periodic_maintenance
 [[ "$(optimize_outcome_count applied)" == "1" ]] || exit 1
@@ -2206,7 +2206,7 @@ EOF
 	local helper="$HOME/Applications/Adobe Acrobat DC.app/Contents/Helpers/AdobeResourceSynchronizer.app"
 	mkdir -p "$helper"
 
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MO_DEBUG=1 HELPER_PATH="$helper" /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VO_DEBUG=1 HELPER_PATH="$helper" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -2221,7 +2221,7 @@ EOF
 }
 
 @test "optimize_sudo_available returns false when sudo session was denied" {
-	run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_OPTIMIZE_SUDO_AVAILABLE="false" /bin/bash --noprofile --norc <<'EOF'
+	run env PROJECT_ROOT="$PROJECT_ROOT" VOID_OPTIMIZE_SUDO_AVAILABLE="false" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 if optimize_sudo_available; then
@@ -2236,12 +2236,12 @@ EOF
 }
 
 @test "optimize_sudo_available returns false in test mode regardless of optimize entrypoint" {
-	# Ad-hoc task invocation under MOLE_TEST_NO_AUTH must hard-deny sudo
-	# even when MOLE_OPTIMIZE_SUDO_AVAILABLE was never set by bin/optimize.sh.
-	run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+	# Ad-hoc task invocation under VOID_TEST_NO_AUTH must hard-deny sudo
+	# even when VOID_OPTIMIZE_SUDO_AVAILABLE was never set by bin/optimize.sh.
+	run env PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-unset MOLE_OPTIMIZE_SUDO_AVAILABLE
+unset VOID_OPTIMIZE_SUDO_AVAILABLE
 if optimize_sudo_available; then
 	echo "WRONG: leaked sudo to test-mode caller"
 	exit 1
@@ -2253,16 +2253,16 @@ EOF
 	[[ "$output" == *"ok"* ]]
 }
 
-@test "flush_dns_cache does not invoke sudo under MOLE_TEST_NO_AUTH" {
+@test "flush_dns_cache does not invoke sudo under VOID_TEST_NO_AUTH" {
 	# Reproduces the reported regression: ad-hoc flush_dns_cache under test
 	# mode used to fall through optimize_sudo_available and reach `sudo dscacheutil`.
 	# Pin "no VPN": on a host routing through utun the VPN gate would return
 	# first and this test would pass without reaching the sudo guard.
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 MOLE_ASSUME_VPN_ACTIVE=0 /bin/bash --noprofile --norc <<'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 VOID_ASSUME_VPN_ACTIVE=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
-unset MOLE_OPTIMIZE_SUDO_AVAILABLE
+unset VOID_OPTIMIZE_SUDO_AVAILABLE
 trace="$HOME/sudo_calls.log"
 : > "$trace"
 sudo() {
@@ -2287,8 +2287,8 @@ EOF
 
 @test "sudo-required optimize tasks short-circuit without invoking sudo when access denied" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-		MOLE_OPTIMIZE_SUDO_AVAILABLE="false" \
-		MOLE_DRY_RUN="0" \
+		VOID_OPTIMIZE_SUDO_AVAILABLE="false" \
+		VOID_DRY_RUN="0" \
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -2373,8 +2373,8 @@ EOF
 	[[ "$output" != *"/Volumes/EXT3/Mail/TB.dmg"$'\t'"/Volumes/EXT3/Mail/TB.dmg"* ]]
 }
 
-@test "has_active_vpn_interface respects MOLE_ASSUME_VPN_ACTIVE override" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=1 /bin/bash --noprofile --norc <<'EOF'
+@test "has_active_vpn_interface respects VOID_ASSUME_VPN_ACTIVE override" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -2391,8 +2391,8 @@ EOF
 	[[ "$output" != *"should not be called"* ]]
 }
 
-@test "has_active_vpn_interface returns false when MOLE_ASSUME_VPN_ACTIVE=0" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_ASSUME_VPN_ACTIVE=0 /bin/bash --noprofile --norc <<'EOF'
+@test "has_active_vpn_interface returns false when VOID_ASSUME_VPN_ACTIVE=0" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_ASSUME_VPN_ACTIVE=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
@@ -2594,7 +2594,7 @@ safe_remove() { printf 'REMOVE:%s\n' "$1" >> "$HOME/removed.log"; }
 count=$(fix_broken_preferences)
 printf 'COUNT=%s\n' "$count"
 [[ -f "$valid" ]] && echo "VALID_PRESENT"
-grep -Fq "unreadable preference" "$HOME/Library/Logs/mole/operations.log" && echo "SKIPPED_LOGGED"
+grep -Fq "unreadable preference" "$HOME/Library/Logs/void/operations.log" && echo "SKIPPED_LOGGED"
 EOF
 	chmod 600 "$test_home/Library/Preferences/com.example.licensing.plist"
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -2774,7 +2774,7 @@ bundle_has_installed_app() {
 }
 optimize_task_result() { printf 'OUTCOME=%s\n' "$1"; }
 opt_msg() { printf 'MSG=%s\n' "$1"; }
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 opt_prune_spotlight_orphan_rules
 printf 'PLUTIL_INDEX_CALLS=%s\n' "$(grep -c 'EnabledPreferenceRules\.' "$PLUTIL_LOG" || true)"
 EOF

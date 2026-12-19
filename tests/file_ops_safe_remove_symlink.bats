@@ -7,15 +7,15 @@ load helpers/common
 # that is not a symlink, runs the deletion validator, and honours dry-run.
 
 setup_file() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
 }
 
 setup() {
     SANDBOX="$(mktemp -d "${BATS_TEST_DIRNAME}/tmp-symlink.XXXXXX")"
     export SANDBOX
-    export MOLE_DELETE_LOG="$SANDBOX/deletions.log"
-    export MOLE_TEST_NO_AUTH=1
-    unset MOLE_DRY_RUN
+    export VOID_DELETE_LOG="$SANDBOX/deletions.log"
+    export VOID_TEST_NO_AUTH=1
+    unset VOID_DRY_RUN
 }
 
 teardown() {
@@ -25,8 +25,8 @@ teardown() {
 prelude() {
     cat <<EOF
 set -euo pipefail
-export MOLE_DELETE_LOG="$MOLE_DELETE_LOG"
-export MOLE_TEST_NO_AUTH=1
+export VOID_DELETE_LOG="$VOID_DELETE_LOG"
+export VOID_TEST_NO_AUTH=1
 source "$PROJECT_ROOT/lib/core/common.sh"
 EOF
 }
@@ -70,7 +70,7 @@ EOF
 
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 safe_remove_symlink "$link"
 EOF
 
@@ -147,7 +147,7 @@ EOF
 
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 record_dry_run_cleanup_target() { printf 'RECORDED:%s\n' "\$1"; }
 safe_remove "$link" true
 EOF
@@ -243,7 +243,7 @@ EOF
 @test "safe_remove refuses a dangling symlink through an intermediate dangling symlink into /etc" {
     local middle="$SANDBOX/middle"
     local outer="$SANDBOX/outer"
-    ln -s "/etc/mole-review-missing" "$middle"
+    ln -s "/etc/void-review-missing" "$middle"
     ln -s "middle/child" "$outer"
 
     run /bin/bash --noprofile --norc <<EOF
@@ -275,14 +275,14 @@ EOF
     ln -s -- $'/etc\n' "$nl_target_link"
 
     # A clean symlinked parent pointing to a physical dir whose name ends in \n
-    # holds a dangling intermediate symlink `middle -> /etc/mole-review-missing`.
+    # holds a dangling intermediate symlink `middle -> /etc/void-review-missing`.
     # Preserving the trailing newline in pwd -P finds `middle` inside the real
     # newline directory instead of looking in the truncated non-newline sibling.
     local nl_dir="$SANDBOX/"$'nl_parent\n'
     local clean_parent="$SANDBOX/clean_parent"
     mkdir -p -- "$nl_dir"
     ln -s -- "$nl_dir" "$clean_parent"
-    ln -s -- "/etc/mole-review-missing" "$nl_dir/middle"
+    ln -s -- "/etc/void-review-missing" "$nl_dir/middle"
     ln -s -- "middle/child" "$nl_dir/link_in_nl_parent"
 
     run /bin/bash --noprofile --norc <<EOF

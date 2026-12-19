@@ -1,19 +1,19 @@
 #!/bin/bash
-# Mole - Base Definitions and Utilities
+# Void - Base Definitions and Utilities
 # Core definitions, constants, and basic utility functions used by all modules
 
 set -euo pipefail
 # An exported SHELLOPTS=noclobber or a BASH_ENV running `set -C` reaches every
-# Mole script, and `>` into a file mktemp already created then fails with
-# "cannot overwrite existing file". Mole writes its own scratch and rewrite
+# Void script, and `>` into a file mktemp already created then fails with
+# "cannot overwrite existing file". Void writes its own scratch and rewrite
 # files that way in many places, so noclobber is turned off once at load.
 set +C
 
 # Prevent multiple sourcing
-if [[ -n "${MOLE_BASE_LOADED:-}" ]]; then
+if [[ -n "${VOID_BASE_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_BASE_LOADED=1
+readonly VOID_BASE_LOADED=1
 
 # Cleanup libraries read "$DRY_RUN" in 70+ places without a default, and only the
 # command entry points (bin/clean.sh and friends) assign it. Anything that sources
@@ -35,16 +35,16 @@ readonly MOLE_BASE_LOADED=1
 # The decision is made once here, not per write: the variables are readonly,
 # and re-probing would flip inside every command substitution.
 # ============================================================================
-mole_color=0
+void_color=0
 if [[ -n "${NO_COLOR:-}" ]]; then
-    mole_color=0
-elif [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
-    mole_color=1
+    void_color=0
+elif [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]]; then
+    void_color=1
 elif [[ "${TERM:-}" != "dumb" ]] && [[ -t 1 ]]; then
-    mole_color=1
+    void_color=1
 fi
 
-if [[ "$mole_color" == "0" ]]; then
+if [[ "$void_color" == "0" ]]; then
     readonly ESC=""
     readonly GREEN=""
     readonly BLUE=""
@@ -67,17 +67,17 @@ else
     readonly GRAY="${ESC}[0;2m"
     readonly NC="${ESC}[0m"
 fi
-unset mole_color
+unset void_color
 
 # Probe several process patterns without collapsing pgrep errors into "not
 # running". Arguments are selector/pattern pairs, for example:
-#   mole_pgrep_any -x Xcode -f com.apple.dt.XCTest
+#   void_pgrep_any -x Xcode -f com.apple.dt.XCTest
 # Returns 0 when any pattern matches, 1 only when every probe reports no match,
 # and 2 when no pattern matches but at least one probe could not be completed.
 # pgrep reads each pattern as an extended regex, so the patterns of one
 # selector join with | into a single probe; -x still anchors the whole name.
 # A pgrep per pattern cost about 16ms each in per-item delete guards.
-mole_pgrep_any() {
+void_pgrep_any() {
     if [[ $# -eq 0 || $(($# % 2)) -ne 0 ]] || ! command -v pgrep > /dev/null 2>&1; then
         return 2
     fi
@@ -108,7 +108,7 @@ mole_pgrep_any() {
 # Filter harmless unreachable-mount warnings (`lsof: WARNING: can't stat() <type>
 # file system <mount>` and their indented continuations) from an lsof stderr file.
 # Returns 0 if any other diagnostic (such as `can't opendir()`) remains.
-_mole_lsof_stderr_has_error() {
+_void_lsof_stderr_has_error() {
     local error_file="$1"
     [[ -s "$error_file" ]] || return 1
     local line skipping=false
@@ -150,13 +150,13 @@ readonly ICON_NAV_DOWN=$'\342\206\223'
 # ============================================================================
 
 # Locate the lsregister binary (path varies across macOS versions).
-# MOLE_LSREGISTER_PATH overrides the lookup when it is set, including when it
+# VOID_LSREGISTER_PATH overrides the lookup when it is set, including when it
 # is set empty, which disables every lsregister-backed scan. Tests use the
 # empty form to keep a multi-second LaunchServices dump out of assertions that
 # have nothing to do with launch services.
 get_lsregister_path() {
-    if [[ -n "${MOLE_LSREGISTER_PATH+x}" ]]; then
-        echo "$MOLE_LSREGISTER_PATH"
+    if [[ -n "${VOID_LSREGISTER_PATH+x}" ]]; then
+        echo "$VOID_LSREGISTER_PATH"
         return 0
     fi
 
@@ -178,19 +178,19 @@ get_lsregister_path() {
 # ============================================================================
 # Global Configuration Constants
 # ============================================================================
-readonly MOLE_TEMP_FILE_AGE_DAYS=7       # Temp file retention (days)
-readonly MOLE_ORPHAN_AGE_DAYS=30         # Orphaned data retention (days)
-readonly MOLE_MAX_PARALLEL_JOBS=15       # Parallel job limit
-readonly MOLE_MAIL_DOWNLOADS_MIN_KB=5120 # Mail attachment size threshold
-readonly MOLE_MAIL_AGE_DAYS=30           # Mail attachment retention (days)
-readonly MOLE_LOG_AGE_DAYS=7             # Log retention (days)
-readonly MOLE_CRASH_REPORT_AGE_DAYS=7    # Crash report retention (days)
-readonly MOLE_SAVED_STATE_AGE_DAYS=30    # Saved state retention (days) - increased for safety
-readonly MOLE_GPU_CACHE_AGE_DAYS=1       # Rebuildable GPU cache retention (days)
-readonly MOLE_TM_BACKUP_SAFE_HOURS=48    # TM backup safety window (hours)
-readonly MOLE_MAX_DS_STORE_FILES=500     # Max .DS_Store files to clean per scan
-readonly MOLE_MAX_ORPHAN_ITERATIONS=100  # Max iterations for orphaned app data scan
-readonly MOLE_ONE_GB_BYTES=1000000000
+readonly VOID_TEMP_FILE_AGE_DAYS=7       # Temp file retention (days)
+readonly VOID_ORPHAN_AGE_DAYS=30         # Orphaned data retention (days)
+readonly VOID_MAX_PARALLEL_JOBS=15       # Parallel job limit
+readonly VOID_MAIL_DOWNLOADS_MIN_KB=5120 # Mail attachment size threshold
+readonly VOID_MAIL_AGE_DAYS=30           # Mail attachment retention (days)
+readonly VOID_LOG_AGE_DAYS=7             # Log retention (days)
+readonly VOID_CRASH_REPORT_AGE_DAYS=7    # Crash report retention (days)
+readonly VOID_SAVED_STATE_AGE_DAYS=30    # Saved state retention (days) - increased for safety
+readonly VOID_GPU_CACHE_AGE_DAYS=1       # Rebuildable GPU cache retention (days)
+readonly VOID_TM_BACKUP_SAFE_HOURS=48    # TM backup safety window (hours)
+readonly VOID_MAX_DS_STORE_FILES=500     # Max .DS_Store files to clean per scan
+readonly VOID_MAX_ORPHAN_ITERATIONS=100  # Max iterations for orphaned app data scan
+readonly VOID_ONE_GB_BYTES=1000000000
 
 # ============================================================================
 # Whitelist Configuration
@@ -200,14 +200,14 @@ readonly DS_STORE_SENTINEL="DS_STORE"
 # Format 2 splits the old combined FINDER_METADATA row into two independent
 # default-protected options: Finder metadata (AppleDouble `._*`) and .DS_Store.
 readonly WHITELIST_CLEAN_FORMAT_VERSION=2
-readonly WHITELIST_CLEAN_FORMAT_PREFIX="# mole_whitelist_format="
+readonly WHITELIST_CLEAN_FORMAT_PREFIX="# void_whitelist_format="
 
-is_mole_whitelist_sentinel() {
+is_void_whitelist_sentinel() {
     [[ "$1" == "$FINDER_METADATA_SENTINEL" || "$1" == "$DS_STORE_SENTINEL" ]]
 }
 
 # Prints a non-negative integer when $1 is a clean-whitelist format header.
-mole_whitelist_format_from_comment() {
+void_whitelist_format_from_comment() {
     local line="$1"
     local detected
     [[ "$line" == "${WHITELIST_CLEAN_FORMAT_PREFIX}"* ]] || return 0
@@ -288,7 +288,7 @@ declare -a SAFETY_WHITELIST_PATTERNS=(
     "$HOME/Library/Caches/pdm/plugins*"
     # llama.cpp downloads `-hf` model weights (multi-GB GGUF files) into its
     # default LLAMA_CACHE here; they are user-chosen models, not a cache that
-    # rebuilds on its own. Mole Mac blocks the same folder (2026-10-29).
+    # rebuilds on its own. Void Mac blocks the same folder (2026-10-29).
     "$HOME/Library/Caches/llama.cpp"
     # Buzz keeps downloaded Whisper models (models/), installed plugins and
     # the user's presentation CSS in its platformdirs cache folder, which its
@@ -299,7 +299,7 @@ declare -a SAFETY_WHITELIST_PATTERNS=(
 # Resolve the cache root used by GitHub CLI without following filesystem
 # links. Both cleanup and whitelist inventory consume this value so a custom
 # XDG_CACHE_HOME cannot make the saved protection point at a different path.
-mole_github_cli_cache_root() {
+void_github_cli_cache_root() {
     local cache_root
     if [[ -n "${XDG_CACHE_HOME:-}" ]]; then
         cache_root="$XDG_CACHE_HOME"
@@ -325,12 +325,12 @@ mole_github_cli_cache_root() {
 
 # Resolve the per-user cache root reported by macOS. Keep the resolver shared
 # so cleanup and whitelist inventory always describe the same path.
-mole_darwin_user_cache_root() {
+void_darwin_user_cache_root() {
     declare -f run_with_timeout > /dev/null 2>&1 || return 1
 
     local cache_root=""
     local resolver_rc=0
-    cache_root=$(run_with_timeout "${MOLE_TIMEOUT_QUICK_DETECT_SEC:-3}" \
+    cache_root=$(run_with_timeout "${VOID_TIMEOUT_QUICK_DETECT_SEC:-3}" \
         /usr/bin/getconf DARWIN_USER_CACHE_DIR 2> /dev/null) || resolver_rc=$?
     [[ $resolver_rc -eq 0 ]] || return "$resolver_rc"
 
@@ -352,7 +352,7 @@ mole_darwin_user_cache_root() {
 # Resolve the effective Go cache roots through the Go tool itself. Cleanup and
 # whitelist inventory share this resolver so a relocated GOCACHE or
 # GOMODCACHE never falls back to a different hardcoded path.
-mole_go_cache_root() {
+void_go_cache_root() {
     local cache_kind="$1"
     case "$cache_kind" in
         GOCACHE | GOMODCACHE) ;;
@@ -367,7 +367,7 @@ mole_go_cache_root() {
     # line or a user GOTOOLCHAIN setting must not start a download.
     cache_root=$(
         export GOTOOLCHAIN=local
-        run_with_timeout "${MOLE_TIMEOUT_QUICK_DETECT_SEC:-3}" \
+        run_with_timeout "${VOID_TIMEOUT_QUICK_DETECT_SEC:-3}" \
             go env "$cache_kind" 2> /dev/null
     ) || resolver_rc=$?
     [[ $resolver_rc -eq 0 ]] || return "$resolver_rc"
@@ -392,7 +392,7 @@ mole_go_cache_root() {
 
 # Deno's root is intentionally review-only, but the generic user-cache sweep
 # and the large-file hint still need to agree on which path must be preserved.
-mole_deno_cache_root() {
+void_deno_cache_root() {
     local cache_root="${DENO_DIR:-$HOME/Library/Caches/deno}"
     [[ "$cache_root" == /* && ! "$cache_root" =~ [[:cntrl:]] ]] || return 1
     case "$cache_root" in
@@ -414,7 +414,7 @@ mole_deno_cache_root() {
 
 # Append $1 to WHITELIST_PATTERNS when missing. When
 # CURRENT_WHITELIST_PATTERNS is declared (manage UI), keep it in sync.
-mole_append_whitelist_pattern() {
+void_append_whitelist_pattern() {
     local pattern="$1"
     local existing found
     found=false
@@ -453,7 +453,7 @@ ensure_safety_whitelist_patterns() {
     [[ ${#SAFETY_WHITELIST_PATTERNS[@]} -eq 0 ]] && return 0
 
     for safety in "${SAFETY_WHITELIST_PATTERNS[@]}"; do
-        mole_append_whitelist_pattern "$safety"
+        void_append_whitelist_pattern "$safety"
     done
 }
 
@@ -467,36 +467,36 @@ migrate_pre_split_ds_store_whitelist() {
     if [[ "$format_version" =~ ^[0-9]+$ ]] && ((format_version >= WHITELIST_CLEAN_FORMAT_VERSION)); then
         return 0
     fi
-    mole_append_whitelist_pattern "$FINDER_METADATA_SENTINEL"
-    mole_append_whitelist_pattern "$DS_STORE_SENTINEL"
+    void_append_whitelist_pattern "$FINDER_METADATA_SENTINEL"
+    void_append_whitelist_pattern "$DS_STORE_SENTINEL"
 }
 
 # 0 when the file can be opened for reading. Existing is not enough: a list the
 # user wrote but this process cannot open (mode 000, a privacy denial) is
 # unknown protection, and reading it as empty would clean what it protects.
-mole_file_openable() {
+void_file_openable() {
     { : < "$1"; } 2> /dev/null
 }
 
 # One factual cause and one next action for an exclusion list that cannot be read.
-mole_report_unreadable_whitelist() {
+void_report_unreadable_whitelist() {
     local file="$1" label="${2:-whitelist}" reason="${3:-file}"
     case "$reason" in
         directory)
             printf 'Cannot access your %s directory: %s\n' "$label" "${file//[[:cntrl:]]/?}" >&2
-            printf '  Mole stops so nothing you protected is cleaned by mistake. Run: chmod u+rx %q\n' "$file" >&2
+            printf '  Void stops so nothing you protected is cleaned by mistake. Run: chmod u+rx %q\n' "$file" >&2
             ;;
         invalid)
             printf 'Cannot read your %s: invalid path or broken link: %s\n' "$label" "${file//[[:cntrl:]]/?}" >&2
-            printf '  Mole stops so nothing you protected is cleaned by mistake. Restore this path or its link target before retrying.\n' >&2
+            printf '  Void stops so nothing you protected is cleaned by mistake. Restore this path or its link target before retrying.\n' >&2
             ;;
         unknown)
             printf 'Cannot inspect your %s path: %s\n' "$label" "${file//[[:cntrl:]]/?}" >&2
-            printf '  Mole stops because absence could not be verified. Check access to this path before retrying.\n' >&2
+            printf '  Void stops because absence could not be verified. Check access to this path before retrying.\n' >&2
             ;;
         *)
             printf 'Cannot read your %s: %s\n' "$label" "${file//[[:cntrl:]]/?}" >&2
-            printf '  Mole stops so nothing you protected is cleaned by mistake. Run: chmod u+r %q\n' "$file" >&2
+            printf '  Void stops so nothing you protected is cleaned by mistake. Run: chmod u+r %q\n' "$file" >&2
             ;;
     esac
 }
@@ -506,11 +506,11 @@ mole_report_unreadable_whitelist() {
 # errno without adding a dependency beyond the existing macOS runtime probes.
 # Inspect parents first so an inaccessible directory names the right repair,
 # and a broken symlink never authorizes defaults or a legacy-list fallback.
-mole_whitelist_file_state() {
+void_whitelist_file_state() {
     local file="$1" label="${2:-whitelist}" problem="" probe_rc=0
     if [[ ! -x /usr/bin/perl ]]; then
         printf 'Cannot inspect your %s: the system Perl runtime is unavailable.\n' "$label" >&2
-        printf '  Mole stops so nothing you protected is cleaned by mistake. Restore /usr/bin/perl before retrying.\n' >&2
+        printf '  Void stops so nothing you protected is cleaned by mistake. Restore /usr/bin/perl before retrying.\n' >&2
         return 2
     fi
     problem=$(/usr/bin/perl -e '
@@ -544,13 +544,13 @@ mole_whitelist_file_state() {
     problem="${problem%.}"
     case "$probe_rc" in
         0)
-            mole_file_openable "$file" && return 0
-            mole_report_unreadable_whitelist "$file" "$label"
+            void_file_openable "$file" && return 0
+            void_report_unreadable_whitelist "$file" "$label"
             ;;
         1) return 1 ;;
-        2) mole_report_unreadable_whitelist "$problem" "$label" directory ;;
-        3) mole_report_unreadable_whitelist "$problem" "$label" invalid ;;
-        *) mole_report_unreadable_whitelist "${problem:-$file}" "$label" unknown ;;
+        2) void_report_unreadable_whitelist "$problem" "$label" directory ;;
+        3) void_report_unreadable_whitelist "$problem" "$label" invalid ;;
+        *) void_report_unreadable_whitelist "${problem:-$file}" "$label" unknown ;;
     esac
     return 2
 }
@@ -561,20 +561,20 @@ mole_whitelist_file_state() {
 # Keeping this here also makes the validation rules independent of a command
 # entrypoint, which prevents a new cleanup command from silently skipping the
 # whitelist initialization (see #1427).
-load_mole_whitelist() {
+load_void_whitelist() {
     local whitelist_home="${1:-}"
     if [[ -z "$whitelist_home" ]]; then
         whitelist_home=$(get_invoking_home)
     fi
     [[ -n "$whitelist_home" ]] || whitelist_home="${HOME:-}"
-    MOLE_USER_HOME="$whitelist_home"
+    VOID_USER_HOME="$whitelist_home"
 
     WHITELIST_PATTERNS=()
     WHITELIST_WARNINGS=()
 
-    local whitelist_file="$MOLE_USER_HOME/.config/mole/whitelist"
+    local whitelist_file="$VOID_USER_HOME/.config/void/whitelist"
     local whitelist_state=0
-    mole_whitelist_file_state "$whitelist_file" || whitelist_state=$?
+    void_whitelist_file_state "$whitelist_file" || whitelist_state=$?
     [[ $whitelist_state -ne 2 ]] || return 1
     local format_version=0
     if [[ $whitelist_state -eq 0 ]]; then
@@ -585,20 +585,20 @@ load_mole_whitelist() {
             # shellcheck disable=SC2295
             line="${line%"${line##*[![:space:]]}"}"
             if [[ -z "$line" || "$line" =~ ^# ]]; then
-                detected=$(mole_whitelist_format_from_comment "$line")
+                detected=$(void_whitelist_format_from_comment "$line")
                 [[ -n "$detected" ]] && format_version="$detected"
                 continue
             fi
 
-            [[ "$line" == ~* ]] && line="${line/#~/$MOLE_USER_HOME}"
-            line="${line//\$HOME/$MOLE_USER_HOME}"
-            line="${line//\$\{HOME\}/$MOLE_USER_HOME}"
+            [[ "$line" == ~* ]] && line="${line/#~/$VOID_USER_HOME}"
+            line="${line//\$HOME/$VOID_USER_HOME}"
+            line="${line//\$\{HOME\}/$VOID_USER_HOME}"
             if [[ "$line" =~ \.\. ]]; then
                 WHITELIST_WARNINGS+=("Path traversal not allowed: $line")
                 continue
             fi
 
-            if ! is_mole_whitelist_sentinel "$line"; then
+            if ! is_void_whitelist_sentinel "$line"; then
                 if [[ "$line" =~ [[:cntrl:]] ]]; then
                     WHITELIST_WARNINGS+=("Invalid path format: $line")
                     continue
@@ -627,11 +627,11 @@ load_mole_whitelist() {
             # Playwright glob also hid ms-playwright-mcp's cache leaves (#2199),
             # and the iOS-only DeviceSupport row now covers every platform.
             case "$line" in
-                "$MOLE_USER_HOME/Library/Caches/ms-playwright*")
-                    line="$MOLE_USER_HOME/Library/Caches/ms-playwright"
+                "$VOID_USER_HOME/Library/Caches/ms-playwright*")
+                    line="$VOID_USER_HOME/Library/Caches/ms-playwright"
                     ;;
-                "$MOLE_USER_HOME/Library/Developer/Xcode/iOS DeviceSupport/*/Symbols/System/Library/Caches/*")
-                    line="$MOLE_USER_HOME/Library/Developer/Xcode/* DeviceSupport/*/Symbols/System/Library/Caches/*"
+                "$VOID_USER_HOME/Library/Developer/Xcode/iOS DeviceSupport/*/Symbols/System/Library/Caches/*")
+                    line="$VOID_USER_HOME/Library/Developer/Xcode/* DeviceSupport/*/Symbols/System/Library/Caches/*"
                     ;;
             esac
 
@@ -656,7 +656,7 @@ load_mole_whitelist() {
         local -a expanded_patterns=()
         local pattern expanded
         for pattern in "${WHITELIST_PATTERNS[@]}"; do
-            expanded="${pattern/#\~/$MOLE_USER_HOME}"
+            expanded="${pattern/#\~/$VOID_USER_HOME}"
             expanded_patterns+=("$expanded")
         done
         WHITELIST_PATTERNS=("${expanded_patterns[@]}")
@@ -685,7 +685,7 @@ FIND_BSD="/usr/bin/find"
 # sysctl lives in /usr/sbin, which a shell PATH may leave out; the PATH lookup
 # then fails and callers silently use their fallback values (#1804).
 SYSCTL_CMD="/usr/sbin/sysctl"
-# diskutil, lsof, pkgutil, ioreg and the other system tools Mole runs by name
+# diskutil, lsof, pkgutil, ioreg and the other system tools Void runs by name
 # live there too. Without them a probe reads as "nothing found": diskutil's
 # empty answer skipped the internal-volume refusal of --external. Appending
 # keeps the user's own order ahead of them.
@@ -693,16 +693,16 @@ case ":${PATH:-}:" in *:/usr/sbin:*) ;; *) PATH="${PATH:+$PATH:}/usr/sbin" ;; es
 case ":$PATH:" in *:/sbin:*) ;; *) PATH="$PATH:/sbin" ;; esac
 export PATH
 
-# Only complete generated completion lines are owned by Mole. A quoted mention
+# Only complete generated completion lines are owned by Void. A quoted mention
 # or a mixed command may carry unrelated user settings and must remain intact.
 # Include the previous eval/source forms when normalizing or removing them.
 # shellcheck disable=SC2016 # Match literal shell substitutions in rc files.
-MOLE_COMPLETION_LINE_PATTERN='^[[:space:]]*(# Mole shell completion|if output="\$\((mole|mo) completion (bash|zsh) 2>/dev/null\)"; then eval "\$output"; fi|eval "\$\((mole|mo) completion (bash|zsh)\)"|source <\((mole|mo) completion (bash|zsh)\)|set -l output \((mole|mo) completion fish 2>/dev/null\); and echo "\$output" \| source|(mole|mo) completion fish \| source)[[:space:]]*$'
+VOID_COMPLETION_LINE_PATTERN='^[[:space:]]*(# Void shell completion|if output="\$\((void|vo) completion (bash|zsh) 2>/dev/null\)"; then eval "\$output"; fi|eval "\$\((void|vo) completion (bash|zsh)\)"|source <\((void|vo) completion (bash|zsh)\)|set -l output \((void|vo) completion fish 2>/dev/null\); and echo "\$output" \| source|(void|vo) completion fish \| source)[[:space:]]*$'
 
 # Print the final file a symlink chain points at. Renaming a rewritten rc file
 # over this target keeps every link in a dotfile chain; renaming over the first
 # link replaced it with a plain file. Fails on an unreadable link or a cycle.
-mole_resolve_link_chain() {
+void_resolve_link_chain() {
     local target="$1"
     local link hops=0
     while [[ -L "$target" ]]; do
@@ -770,17 +770,17 @@ get_file_owner() {
 # Detect CPU architecture
 # Returns: "Apple Silicon" or "Intel"
 detect_architecture() {
-    if [[ -n "${MOLE_ARCH_CACHE:-}" ]]; then
-        echo "$MOLE_ARCH_CACHE"
+    if [[ -n "${VOID_ARCH_CACHE:-}" ]]; then
+        echo "$VOID_ARCH_CACHE"
         return 0
     fi
 
     if [[ "$(uname -m)" == "arm64" ]]; then
-        export MOLE_ARCH_CACHE="Apple Silicon"
+        export VOID_ARCH_CACHE="Apple Silicon"
     else
-        export MOLE_ARCH_CACHE="Intel"
+        export VOID_ARCH_CACHE="Intel"
     fi
-    echo "$MOLE_ARCH_CACHE"
+    echo "$VOID_ARCH_CACHE"
 }
 
 get_free_space_target() {
@@ -833,7 +833,7 @@ get_free_space() {
 
 # Keep literal parent paths once without interpreting glob metacharacters.
 # Callers with newline-bearing paths handle those outside this line format.
-mole_filter_nested_paths() {
+void_filter_nested_paths() {
     [[ $# -gt 0 ]] || return 0
     local -a paths=("${@}")
     local path normalized existing skip
@@ -882,7 +882,7 @@ mole_filter_nested_paths() {
 # cost a fork. Bash 3.2 expansion skips some letters after high bytes in
 # legacy multibyte locales (GBK, SJIS, Big5), so keep callers under the
 # LC_ALL=C that bin/clean.sh exports.
-mole_ascii_lowercase() {
+void_ascii_lowercase() {
     local _lowercase_value="${2:-}"
     _lowercase_value=${_lowercase_value//A/a}
     _lowercase_value=${_lowercase_value//B/b}
@@ -916,9 +916,9 @@ mole_ascii_lowercase() {
 # Home-root sync client folders. Searching them for build artifacts or
 # project caches would delete files across synced devices or hydrate
 # online-only placeholders; purge and clean both skip them.
-mole_is_home_sync_folder_name() {
+void_is_home_sync_folder_name() {
     local lowered=""
-    mole_ascii_lowercase lowered "$1"
+    void_ascii_lowercase lowered "$1"
     case "$lowered" in
         dropbox | "dropbox ("*")" | onedrive | onedrive* | \
             "google drive" | "google drive"* | "my drive" | \
@@ -933,7 +933,7 @@ mole_is_home_sync_folder_name() {
     return 1
 }
 
-mole_path_in_home_sync_folder() {
+void_path_in_home_sync_folder() {
     local path="${1%/}"
     local home_root="${HOME%/}"
     local physical_home=""
@@ -958,7 +958,7 @@ mole_path_in_home_sync_folder() {
                 "$root"/?*)
                     rel="${candidate#"$root"/}"
                     top="${rel%%/*}"
-                    mole_is_home_sync_folder_name "$top" && return 0
+                    void_is_home_sync_folder_name "$top" && return 0
                     ;;
             esac
         done
@@ -970,10 +970,10 @@ mole_path_in_home_sync_folder() {
 # Control bytes must never create audit records or terminal controls, so each
 # one is written as \n, \r, \t or \xHH. Backslashes stay literal: a name with
 # one reads back exactly as it is on disk, as it did before this escaping.
-# Only the logged copy changes, never the action path. mo history applies it
+# Only the logged copy changes, never the action path. vo history applies it
 # again when printing text, which leaves V1.59.0 rows untouched and escapes
 # the raw control bytes older logs may still hold.
-_mole_escape_log_value() {
+_void_escape_log_value() {
     local _output="$1" _value="$2" _escaped="" _char _code _index
     local LC_ALL=C
     if [[ "$_value" =~ [[:cntrl:]] ]]; then
@@ -1003,7 +1003,7 @@ _mole_escape_log_value() {
 # the return status belongs to that worker, or to an interrupted wait/sleep.
 # Wait directly on a single remaining worker so a trapped signal interrupts
 # immediately instead of polling external sleep in Bash 3.2.
-mole_wait_for_any_worker() {
+void_wait_for_any_worker() {
     local _wait_output_name="$1"
     shift
     local _wait_pid _wait_status
@@ -1033,18 +1033,18 @@ mole_wait_for_any_worker() {
 # Get optimal parallel jobs for operation type (scan|io|compute|default)
 get_optimal_parallel_jobs() {
     local operation_type="${1:-default}"
-    if [[ -z "${MOLE_CPU_CORES_CACHE:-}" ]]; then
-        export MOLE_CPU_CORES_CACHE=$("$SYSCTL_CMD" -n hw.ncpu 2> /dev/null || echo 4)
+    if [[ -z "${VOID_CPU_CORES_CACHE:-}" ]]; then
+        export VOID_CPU_CORES_CACHE=$("$SYSCTL_CMD" -n hw.ncpu 2> /dev/null || echo 4)
     fi
-    if [[ -z "${MOLE_MEM_BYTES_CACHE:-}" ]]; then
-        export MOLE_MEM_BYTES_CACHE=$("$SYSCTL_CMD" -n hw.memsize 2> /dev/null || echo 0)
+    if [[ -z "${VOID_MEM_BYTES_CACHE:-}" ]]; then
+        export VOID_MEM_BYTES_CACHE=$("$SYSCTL_CMD" -n hw.memsize 2> /dev/null || echo 0)
     fi
 
-    local cpu_cores="$MOLE_CPU_CORES_CACHE"
+    local cpu_cores="$VOID_CPU_CORES_CACHE"
     [[ "$cpu_cores" =~ ^[0-9]+$ && "$cpu_cores" -ge 1 ]] || cpu_cores=4
 
     local max_jobs=8
-    local mem_bytes="$MOLE_MEM_BYTES_CACHE"
+    local mem_bytes="$VOID_MEM_BYTES_CACHE"
     # Tighten parallelism on <= 8 GiB machines to avoid swap and page-cache thrashing.
     if [[ "$mem_bytes" =~ ^[0-9]+$ && "$mem_bytes" -gt 0 && "$mem_bytes" -le 8589934592 ]]; then
         max_jobs=4
@@ -1306,7 +1306,7 @@ bytes_to_human() {
 # Args: $1 - size in KB
 # Returns: formatted string
 # "1 item", "3 items": a count with its noun, singular for exactly one.
-mole_count_label() {
+void_count_label() {
     local count="${1:-0}" noun="$2"
     if [[ "$count" == "1" ]]; then
         printf '%s %s' "$count" "$noun"
@@ -1337,14 +1337,14 @@ format_free_space_delta_kb() {
 
 # Escape a value for embedding inside a double-quoted AppleScript string
 # literal: `\` first, then `"`.
-mole_applescript_escape() {
+void_applescript_escape() {
     local _as_value="${2:-}"
     _as_value="${_as_value//\\/\\\\}"
     _as_value="${_as_value//\"/\\\"}"
     printf -v "$1" '%s' "$_as_value"
 }
 
-mole_is_reverse_dns_bundle_id() {
+void_is_reverse_dns_bundle_id() {
     local bundle_id="${1:-}"
 
     [[ -n "$bundle_id" && "$bundle_id" != "unknown" ]] || return 1
@@ -1353,27 +1353,27 @@ mole_is_reverse_dns_bundle_id() {
 
 # An executable name a runtime gives every app that does not rename it, so it
 # names no single app: an unrenamed Electron binary is `Electron` everywhere.
-mole_is_shared_runtime_executable() {
+void_is_shared_runtime_executable() {
     local lowered=""
-    mole_ascii_lowercase lowered "${1:-}"
+    void_ascii_lowercase lowered "${1:-}"
     [[ "$lowered" == "electron" ]]
 }
 
-mole_name_starts_with_bundle_id_boundary() {
+void_name_starts_with_bundle_id_boundary() {
     local name="${1##*/}"
     local bundle_id="${2:-}"
 
-    mole_is_reverse_dns_bundle_id "$bundle_id" || return 1
+    void_is_reverse_dns_bundle_id "$bundle_id" || return 1
     [[ "$name" == "$bundle_id" ||
         "$name" == "$bundle_id".* ]]
 }
 
-mole_name_has_bundle_id_boundary() {
+void_name_has_bundle_id_boundary() {
     local name="${1##*/}"
     local bundle_id="${2:-}"
 
-    mole_name_starts_with_bundle_id_boundary "$name" "$bundle_id" && return 0
-    mole_is_reverse_dns_bundle_id "$bundle_id" || return 1
+    void_name_starts_with_bundle_id_boundary "$name" "$bundle_id" && return 0
+    void_is_reverse_dns_bundle_id "$bundle_id" || return 1
     [[ "$name" == *."$bundle_id" ||
         "$name" == *."$bundle_id".* ]]
 }
@@ -1431,7 +1431,7 @@ percent_encode_path() {
 # turned the sibling /Users/tester under HOME /Users/test into ~er. Use this
 # instead of ${path/#$HOME/~}: bash 5.3+ also tilde-expands that literal ~,
 # so the replacement silently becomes a no-op there.
-mole_tilde_path() {
+void_tilde_path() {
     local home="${HOME%/}"
     if [[ -z "$home" ]]; then
         printf '%s' "$1"
@@ -1452,7 +1452,7 @@ mole_tilde_path() {
 format_path_link() {
     local path="$1"
     local display
-    display=$(mole_tilde_path "$path")
+    display=$(void_tilde_path "$path")
     if ! is_ansi_supported 2> /dev/null; then
         printf '%s' "$display"
         return 0
@@ -1470,7 +1470,7 @@ format_path_link() {
 # links to the path, so the row needs no command or path field; plain output
 # has no links and keeps the path as the last field. path, value and fact
 # may each be empty.
-mole_review_row() {
+void_review_row() {
     local label="$1" path="${2:-}" value="${3:-}" fact="${4:-}"
     local shown="$label" tail=""
     if [[ -n "$path" ]]; then
@@ -1488,7 +1488,7 @@ mole_review_row() {
 }
 
 # "a", "a and b", "a, b and c", then "a, b, c and 2 more".
-mole_join_names() {
+void_join_names() {
     local count=$#
     [[ $count -gt 0 ]] || return 0
     if [[ $count -gt 4 ]]; then
@@ -1510,8 +1510,8 @@ mole_join_names() {
 # ============================================================================
 
 # Tracked temporary files and directories
-declare -a MOLE_TEMP_FILES=()
-declare -a MOLE_TEMP_DIRS=()
+declare -a VOID_TEMP_FILES=()
+declare -a VOID_TEMP_DIRS=()
 
 normalize_temp_root() {
     local path="${1:-}"
@@ -1543,34 +1543,34 @@ probe_temp_root() {
 
     [[ -d "$path" ]] || return 1
 
-    probe=$(mktemp "$path/mole.probe.XXXXXX" 2> /dev/null) || return 1
+    probe=$(mktemp "$path/void.probe.XXXXXX" 2> /dev/null) || return 1
     rm -f "$probe" 2> /dev/null || true
 
     printf '%s\n' "$path"
 }
 
-# Remove abandoned files only from Mole's dedicated fallback temp directory.
+# Remove abandoned files only from Void's dedicated fallback temp directory.
 # Persistent cache files live one level above this directory and are never
 # included. A one-day grace period avoids racing with concurrent long-running
-# Mole processes while bounding leftovers from interrupted runs.
-prune_stale_mole_temp_files() {
+# Void processes while bounding leftovers from interrupted runs.
+prune_stale_void_temp_files() {
     local root="${1:-}"
     local invoking_home=""
-    local max_age_minutes="${MOLE_TEMP_STALE_MINUTES:-1440}"
+    local max_age_minutes="${VOID_TEMP_STALE_MINUTES:-1440}"
 
     [[ "$max_age_minutes" =~ ^[0-9]+$ ]] || max_age_minutes=1440
     [[ -n "$root" && -d "$root" && ! -L "$root" ]] || return 0
 
     if is_root_user; then
-        [[ "$root" == "/private/var/root/.cache/mole/tmp" ]] || return 0
+        [[ "$root" == "/private/var/root/.cache/void/tmp" ]] || return 0
     else
         invoking_home=$(get_invoking_home)
         [[ -n "$invoking_home" ]] || return 0
-        [[ "$root" == "${invoking_home%/}/.cache/mole/tmp" ]] || return 0
+        [[ "$root" == "${invoking_home%/}/.cache/void/tmp" ]] || return 0
     fi
 
     find "$root" -mindepth 1 -maxdepth 1 \( -type f -o -type l \) \
-        -mmin "+$max_age_minutes" -exec rm -f -- {} + 2> /dev/null || true # SAFE: dedicated Mole temp root only
+        -mmin "+$max_age_minutes" -exec rm -f -- {} + 2> /dev/null || true # SAFE: dedicated Void temp root only
 
     # Spinner control directories contain only flat control files. Remove
     # their contents without recursive deletion, then rmdir the now-empty
@@ -1578,30 +1578,30 @@ prune_stale_mole_temp_files() {
     local stale_dir
     while IFS= read -r -d '' stale_dir; do
         case "$stale_dir" in
-            "$root"/.mole-spinner.*) ;;
+            "$root"/.void-spinner.*) ;;
             *) continue ;;
         esac
         [[ -d "$stale_dir" && ! -L "$stale_dir" && -O "$stale_dir" ]] || continue
         find "$stale_dir" -mindepth 1 -maxdepth 1 \( -type f -o -type l \) \
             -exec rm -f -- {} + 2> /dev/null || true # SAFE: validated spinner control dir only
         rmdir "$stale_dir" 2> /dev/null || true
-    done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -name '.mole-spinner.*' \
+    done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -name '.void-spinner.*' \
         -mmin "+$max_age_minutes" -print0 2> /dev/null)
 }
 
-_mole_darwin_user_temp_dir() {
+_void_darwin_user_temp_dir() {
     /usr/bin/getconf DARWIN_USER_TEMP_DIR 2> /dev/null
 }
 
 # A run killed before its exit trap leaves its registry and tracked temp
 # entries in TMPDIR, and macOS does not expire the per-user Darwin temp root
-# (2026-10-27: 25,412 Mole entries there, the oldest from July). Take only the
-# two names Mole creates, after the same one-day grace: `mole.registry.<pid>`
-# whose pid is gone, and `mole.` plus six letters or digits that is a regular
+# (2026-10-27: 25,412 Void entries there, the oldest from July). Take only the
+# two names Void creates, after the same one-day grace: `void.registry.<pid>`
+# whose pid is gone, and `void.` plus six letters or digits that is a regular
 # file with one link or an empty folder. Only the Darwin temp root qualifies,
-# never /tmp or a TMPDIR pointed at a user folder. Mole Mac's
+# never /tmp or a TMPDIR pointed at a user folder. Void Mac's
 # TemporaryRootLeftoverPolicy applies the same contract.
-_mole_prune_stamp_is_fresh() {
+_void_prune_stamp_is_fresh() {
     local stamp="$1"
     local max_age_minutes="$2"
     [[ -f "$stamp" && ! -L "$stamp" ]] || return 1
@@ -1613,9 +1613,9 @@ _mole_prune_stamp_is_fresh() {
     [[ $stamp_age -ge 0 && $stamp_age -lt $((max_age_minutes * 60)) ]]
 }
 
-prune_stale_mole_tmpdir_leftovers() {
+prune_stale_void_tmpdir_leftovers() {
     local root="${1:-}"
-    local max_age_minutes="${MOLE_TEMP_STALE_MINUTES:-1440}"
+    local max_age_minutes="${VOID_TEMP_STALE_MINUTES:-1440}"
     local darwin_temp="" resolved_root=""
 
     [[ "$max_age_minutes" =~ ^[0-9]+$ ]] || max_age_minutes=1440
@@ -1624,12 +1624,12 @@ prune_stale_mole_tmpdir_leftovers() {
 
     # Check an owned non-/tmp stamp before running getconf/ps/id on every CLI start.
     if [[ "$root" != /tmp && "$root" != /private/tmp ]] &&
-        [[ -O "$root/mole.prune-stamp" ]] &&
-        _mole_prune_stamp_is_fresh "$root/mole.prune-stamp" "$max_age_minutes"; then
+        [[ -O "$root/void.prune-stamp" ]] &&
+        _void_prune_stamp_is_fresh "$root/void.prune-stamp" "$max_age_minutes"; then
         return 0
     fi
 
-    darwin_temp=$(_mole_darwin_user_temp_dir) || return 0
+    darwin_temp=$(_void_darwin_user_temp_dir) || return 0
     [[ -n "$darwin_temp" ]] || return 0
     darwin_temp=$(cd -P "$darwin_temp" 2> /dev/null && pwd) || return 0
     resolved_root=$(cd -P "$root" 2> /dev/null && pwd) || return 0
@@ -1657,11 +1657,11 @@ prune_stale_mole_tmpdir_leftovers() {
         # What it takes is a day old, so one complete pass a day finds all of
         # it. Listing this root is the cost: about half a second per listing
         # on a long-lived Mac (126,196 entries on 2026-10-31), paid by every
-        # mo command before its first line, four listings per run before this.
+        # vo command before its first line, four listings per run before this.
         # A stamp from the future (the clock was set back) is expired, not
         # fresh, so the age must be 0 <= age < window.
-        local stamp="mole.prune-stamp"
-        if _mole_prune_stamp_is_fresh "$stamp" "$max_age_minutes"; then
+        local stamp="void.prune-stamp"
+        if _void_prune_stamp_is_fresh "$stamp" "$max_age_minutes"; then
             exit 0
         fi
 
@@ -1673,7 +1673,7 @@ prune_stale_mole_tmpdir_leftovers() {
         # stamp. The tag and "./" anchor every match, so a name holding a
         # newline cannot turn its tail into an untagged candidate.
         local listing
-        listing=$("$FIND_BSD" . -mindepth 1 -maxdepth 1 -name 'mole.*' -user "$uid" \( \
+        listing=$("$FIND_BSD" . -mindepth 1 -maxdepth 1 -name 'void.*' -user "$uid" \( \
             \( -type f -links 1 -mmin "+$max_age_minutes" -exec printf 'O%s\n' {} + \) -o \
             \( -type f -exec printf 'A%s\n' {} + \) -o \
             \( -type d -empty -mmin "+$max_age_minutes" -exec printf 'D%s\n' {} + \) \
@@ -1681,13 +1681,13 @@ prune_stale_mole_tmpdir_leftovers() {
 
         local old_files old_dirs registries old_registries
         old_files=$(printf '%s\n' "$listing" |
-            sed -n -E 's#^O\./(mole\.[A-Za-z0-9]{6})$#\1#p') || exit 0
+            sed -n -E 's#^O\./(void\.[A-Za-z0-9]{6})$#\1#p') || exit 0
         old_dirs=$(printf '%s\n' "$listing" |
-            sed -n -E 's#^D\./(mole\.[A-Za-z0-9]{6})$#\1#p') || exit 0
+            sed -n -E 's#^D\./(void\.[A-Za-z0-9]{6})$#\1#p') || exit 0
         registries=$(printf '%s\n' "$listing" |
-            sed -n -E 's#^[OA]\./mole\.registry\.([1-9][0-9]*)$#\1#p') || exit 0
+            sed -n -E 's#^[OA]\./void\.registry\.([1-9][0-9]*)$#\1#p') || exit 0
         old_registries=$(printf '%s\n' "$listing" |
-            sed -n -E 's#^O\./mole\.registry\.([1-9][0-9]*)$#\1#p') || exit 0
+            sed -n -E 's#^O\./void\.registry\.([1-9][0-9]*)$#\1#p') || exit 0
 
         local live_registries="" keep="/" registry_contents
         if [[ -n "$registries" ]]; then
@@ -1695,20 +1695,20 @@ prune_stale_mole_tmpdir_leftovers() {
                 grep -xF -f <(printf '%s\n' "$live_pids") 2> /dev/null) || live_registries=""
         fi
 
-        # A Mole run that has been open for more than a day still owns the
+        # A Void run that has been open for more than a day still owns the
         # entries its registry lists, however old they are.
         if [[ -n "$live_registries" ]]; then
             # A partial read cannot prove any old entry is unowned. Separate
             # read success from the valid case where filtering finds no names.
-            registry_contents=$(printf '%s\n' "$live_registries" | sed 's#^#mole.registry.#' |
+            registry_contents=$(printf '%s\n' "$live_registries" | sed 's#^#void.registry.#' |
                 tr '\n' '\0' | xargs -0 cat -- 2> /dev/null) || exit 0
             keep+=$'\n'$(printf '%s\n' "$registry_contents" | sed 's#^.*/##' |
-                grep -xE 'mole\.[A-Za-z0-9]{6}' 2> /dev/null) || true
+                grep -xE 'void\.[A-Za-z0-9]{6}' 2> /dev/null) || true
         fi
 
         if [[ -n "$old_files" ]]; then
             printf '%s\n' "$old_files" | grep -vxF -f <(printf '%s\n' "$keep") 2> /dev/null |
-                tr '\n' '\0' | xargs -0 rm -f -- 2> /dev/null || true # SAFE: unowned Mole temp names in the Darwin temp root only
+                tr '\n' '\0' | xargs -0 rm -f -- 2> /dev/null || true # SAFE: unowned Void temp names in the Darwin temp root only
         fi
         if [[ -n "$old_dirs" ]]; then
             # rmdir refuses a folder that gained content since the scan.
@@ -1718,8 +1718,8 @@ prune_stale_mole_tmpdir_leftovers() {
         if [[ -n "$old_registries" ]]; then
             printf '%s\n' "$old_registries" |
                 grep -vxF -f <(printf '%s\n' "$live_pids") 2> /dev/null |
-                sed 's#^#mole.registry.#' | tr '\n' '\0' |
-                xargs -0 rm -f -- 2> /dev/null || true # SAFE: dead-owner Mole registries in the Darwin temp root only
+                sed 's#^#void.registry.#' | tr '\n' '\0' |
+                xargs -0 rm -f -- 2> /dev/null || true # SAFE: dead-owner Void registries in the Darwin temp root only
         fi
 
         [[ -L "$stamp" ]] || touch "$stamp" 2> /dev/null || true
@@ -1727,39 +1727,39 @@ prune_stale_mole_tmpdir_leftovers() {
     ) || true
 }
 
-initialize_mole_temp_registry_path() {
-    [[ -n "${MOLE_RESOLVED_TMPDIR:-}" ]] || return 1
+initialize_void_temp_registry_path() {
+    [[ -n "${VOID_RESOLVED_TMPDIR:-}" ]] || return 1
 
     # Bash keeps $$ stable inside command substitutions and across exec, so the
     # parent, its subshells, and an exec'd bin/*.sh all derive the same registry
     # path. A forked child gets a different $$: the registry is exported, so an
     # inherited value that no longer matches belongs to the parent process, and
     # adopting it would make the child's exit cleanup delete the parent's live
-    # temp files. `mo update` lost its downloaded installer exactly this way,
-    # because install.sh runs the freshly installed `mole --version`.
-    local owned="${MOLE_RESOLVED_TMPDIR%/}/mole.registry.$$"
-    [[ "${MOLE_TEMP_REGISTRY_FILE:-}" == "$owned" ]] && return 0
+    # temp files. `vo update` lost its downloaded installer exactly this way,
+    # because install.sh runs the freshly installed `void --version`.
+    local owned="${VOID_RESOLVED_TMPDIR%/}/void.registry.$$"
+    [[ "${VOID_TEMP_REGISTRY_FILE:-}" == "$owned" ]] && return 0
 
-    MOLE_TEMP_REGISTRY_FILE="$owned"
-    export MOLE_TEMP_REGISTRY_FILE
+    VOID_TEMP_REGISTRY_FILE="$owned"
+    export VOID_TEMP_REGISTRY_FILE
 }
 
-ensure_mole_temp_registry_file() {
-    initialize_mole_temp_registry_path || return 1
+ensure_void_temp_registry_file() {
+    initialize_void_temp_registry_path || return 1
 
-    case "$MOLE_TEMP_REGISTRY_FILE" in
-        "${MOLE_RESOLVED_TMPDIR%/}"/mole.registry.*) ;;
+    case "$VOID_TEMP_REGISTRY_FILE" in
+        "${VOID_RESOLVED_TMPDIR%/}"/void.registry.*) ;;
         *) return 1 ;;
     esac
 
-    if [[ ! -e "$MOLE_TEMP_REGISTRY_FILE" ]]; then
-        (umask 077 && set -C && : > "$MOLE_TEMP_REGISTRY_FILE") 2> /dev/null || true
+    if [[ ! -e "$VOID_TEMP_REGISTRY_FILE" ]]; then
+        (umask 077 && set -C && : > "$VOID_TEMP_REGISTRY_FILE") 2> /dev/null || true
     fi
 
-    [[ -f "$MOLE_TEMP_REGISTRY_FILE" && ! -L "$MOLE_TEMP_REGISTRY_FILE" && -O "$MOLE_TEMP_REGISTRY_FILE" ]]
+    [[ -f "$VOID_TEMP_REGISTRY_FILE" && ! -L "$VOID_TEMP_REGISTRY_FILE" && -O "$VOID_TEMP_REGISTRY_FILE" ]]
 }
 
-ensure_mole_temp_root() {
+ensure_void_temp_root() {
     if is_root_user; then
         # Whole-command sudo must not reuse TMPDIR or the invoking user's cache
         # for root-written registries and command output. Keep all root temp
@@ -1769,25 +1769,25 @@ ensure_mole_temp_root() {
         [[ -d "$root_home" && ! -L "$root_home" && -O "$root_home" ]] || root_home="/var/root"
         [[ -d "$root_home" && ! -L "$root_home" && -O "$root_home" ]] || return 1
 
-        local root_temp="$root_home/.cache/mole/tmp"
+        local root_temp="$root_home/.cache/void/tmp"
         mkdir -p "$root_temp" 2> /dev/null || return 1
-        chmod 700 "$root_home/.cache" "$root_home/.cache/mole" "$root_temp" 2> /dev/null || true
+        chmod 700 "$root_home/.cache" "$root_home/.cache/void" "$root_temp" 2> /dev/null || true
         root_temp=$(cd -P "$root_temp" 2> /dev/null && pwd) || return 1
-        [[ "$root_temp" == "$root_home/.cache/mole/tmp" && -d "$root_temp" && ! -L "$root_temp" && -O "$root_temp" ]] || return 1
+        [[ "$root_temp" == "$root_home/.cache/void/tmp" && -d "$root_temp" && ! -L "$root_temp" && -O "$root_temp" ]] || return 1
 
-        MOLE_RESOLVED_TMPDIR="$root_temp"
-        export MOLE_RESOLVED_TMPDIR
-        prune_stale_mole_temp_files "$MOLE_RESOLVED_TMPDIR"
-        case "${MOLE_TEMP_REGISTRY_FILE:-}" in
-            "$root_temp"/mole.registry.*) ;;
-            *) unset MOLE_TEMP_REGISTRY_FILE ;;
+        VOID_RESOLVED_TMPDIR="$root_temp"
+        export VOID_RESOLVED_TMPDIR
+        prune_stale_void_temp_files "$VOID_RESOLVED_TMPDIR"
+        case "${VOID_TEMP_REGISTRY_FILE:-}" in
+            "$root_temp"/void.registry.*) ;;
+            *) unset VOID_TEMP_REGISTRY_FILE ;;
         esac
-        initialize_mole_temp_registry_path || true
+        initialize_void_temp_registry_path || true
         return 0
     fi
 
-    if [[ -n "${MOLE_RESOLVED_TMPDIR:-}" ]]; then
-        initialize_mole_temp_registry_path || true
+    if [[ -n "${VOID_RESOLVED_TMPDIR:-}" ]]; then
+        initialize_void_temp_registry_path || true
         return 0
     fi
 
@@ -1802,7 +1802,7 @@ ensure_mole_temp_root() {
     if [[ -z "$resolved" ]]; then
         invoking_home=$(get_invoking_home)
         if [[ -n "$invoking_home" ]]; then
-            resolved=$(probe_temp_root "$invoking_home/.cache/mole/tmp" true || true)
+            resolved=$(probe_temp_root "$invoking_home/.cache/void/tmp" true || true)
         fi
     fi
 
@@ -1811,30 +1811,30 @@ ensure_mole_temp_root() {
     fi
 
     [[ -n "$resolved" ]] || resolved="/tmp"
-    MOLE_RESOLVED_TMPDIR="$resolved"
-    export MOLE_RESOLVED_TMPDIR
-    initialize_mole_temp_registry_path || true
-    prune_stale_mole_temp_files "$MOLE_RESOLVED_TMPDIR"
-    prune_stale_mole_tmpdir_leftovers "$MOLE_RESOLVED_TMPDIR"
+    VOID_RESOLVED_TMPDIR="$resolved"
+    export VOID_RESOLVED_TMPDIR
+    initialize_void_temp_registry_path || true
+    prune_stale_void_temp_files "$VOID_RESOLVED_TMPDIR"
+    prune_stale_void_tmpdir_leftovers "$VOID_RESOLVED_TMPDIR"
 }
 
-prepare_mole_tmpdir() {
-    ensure_mole_temp_root
-    export TMPDIR="$MOLE_RESOLVED_TMPDIR"
-    printf '%s\n' "$MOLE_RESOLVED_TMPDIR"
+prepare_void_tmpdir() {
+    ensure_void_temp_root
+    export TMPDIR="$VOID_RESOLVED_TMPDIR"
+    printf '%s\n' "$VOID_RESOLVED_TMPDIR"
 }
 
-mole_temp_path_template() {
-    local prefix="${1:-mole}"
-    ensure_mole_temp_root
-    printf '%s/%s.XXXXXX\n' "$MOLE_RESOLVED_TMPDIR" "$prefix"
+void_temp_path_template() {
+    local prefix="${1:-void}"
+    ensure_void_temp_root
+    printf '%s/%s.XXXXXX\n' "$VOID_RESOLVED_TMPDIR" "$prefix"
 }
 
 # Create tracked temporary file
 create_temp_file() {
     local temp
-    ensure_mole_temp_root
-    temp=$(mktemp "$MOLE_RESOLVED_TMPDIR/mole.XXXXXX") || return 1
+    ensure_void_temp_root
+    temp=$(mktemp "$VOID_RESOLVED_TMPDIR/void.XXXXXX") || return 1
     register_temp_file "$temp"
     echo "$temp"
 }
@@ -1842,36 +1842,36 @@ create_temp_file() {
 # Create tracked temporary directory
 create_temp_dir() {
     local temp
-    ensure_mole_temp_root
-    temp=$(mktemp -d "$MOLE_RESOLVED_TMPDIR/mole.XXXXXX") || return 1
+    ensure_void_temp_root
+    temp=$(mktemp -d "$VOID_RESOLVED_TMPDIR/void.XXXXXX") || return 1
     register_temp_dir "$temp"
     echo "$temp"
 }
 
 # Register existing file for cleanup
 register_temp_file() {
-    MOLE_TEMP_FILES+=("$1")
-    if ensure_mole_temp_registry_file; then
-        printf '%s\n' "$1" >> "$MOLE_TEMP_REGISTRY_FILE" 2> /dev/null || true
+    VOID_TEMP_FILES+=("$1")
+    if ensure_void_temp_registry_file; then
+        printf '%s\n' "$1" >> "$VOID_TEMP_REGISTRY_FILE" 2> /dev/null || true
     fi
 }
 
 # Register existing directory for cleanup
 register_temp_dir() {
-    MOLE_TEMP_DIRS+=("$1")
-    if ensure_mole_temp_registry_file; then
-        printf '%s\n' "$1" >> "$MOLE_TEMP_REGISTRY_FILE" 2> /dev/null || true
+    VOID_TEMP_DIRS+=("$1")
+    if ensure_void_temp_registry_file; then
+        printf '%s\n' "$1" >> "$VOID_TEMP_REGISTRY_FILE" 2> /dev/null || true
     fi
 }
 
 # Create temp file with prefix (for analyze.sh compatibility)
 # Compatible with both BSD mktemp (macOS default) and GNU mktemp (coreutils)
 mktemp_file() {
-    local prefix="${1:-mole}"
+    local prefix="${1:-void}"
     local temp
     local error_msg
     # Add .XXXXXX suffix to work with both BSD and GNU mktemp
-    if ! error_msg=$(mktemp "$(mole_temp_path_template "$prefix")" 2>&1); then
+    if ! error_msg=$(mktemp "$(void_temp_path_template "$prefix")" 2>&1); then
         echo "Error: Failed to create temporary file: $error_msg" >&2
         return 1
     fi
@@ -1886,14 +1886,14 @@ cleanup_temp_files() {
         stop_inline_spinner || true
     fi
     local file
-    if [[ ${#MOLE_TEMP_FILES[@]} -gt 0 ]]; then
-        for file in "${MOLE_TEMP_FILES[@]}"; do
+    if [[ ${#VOID_TEMP_FILES[@]} -gt 0 ]]; then
+        for file in "${VOID_TEMP_FILES[@]}"; do
             [[ -f "$file" ]] && rm -f "$file" 2> /dev/null || true
         done
     fi
 
-    if [[ ${#MOLE_TEMP_DIRS[@]} -gt 0 ]]; then
-        for file in "${MOLE_TEMP_DIRS[@]}"; do
+    if [[ ${#VOID_TEMP_DIRS[@]} -gt 0 ]]; then
+        for file in "${VOID_TEMP_DIRS[@]}"; do
             [[ -d "$file" ]] && rm -rf "$file" 2> /dev/null || true # SAFE: cleanup_temp_files
         done
     fi
@@ -1901,24 +1901,24 @@ cleanup_temp_files() {
     # Command substitutions run mktemp_file/create_temp_* in a child shell, so
     # their in-memory array updates cannot reach this parent. The registry is
     # shared across those shells and closes that cleanup gap. See #1203.
-    if ensure_mole_temp_registry_file; then
+    if ensure_void_temp_registry_file; then
         local registered_path
         while IFS= read -r registered_path; do
             [[ -n "$registered_path" ]] || continue
-            [[ "$registered_path" == "${MOLE_RESOLVED_TMPDIR%/}/"* ]] || continue
+            [[ "$registered_path" == "${VOID_RESOLVED_TMPDIR%/}/"* ]] || continue
             [[ ! "$registered_path" =~ (^|/)\.\.(\/|$) ]] || continue
 
             if [[ -d "$registered_path" && ! -L "$registered_path" ]]; then
-                rm -rf "$registered_path" 2> /dev/null || true # SAFE: mktemp dir registered under resolved Mole temp root
+                rm -rf "$registered_path" 2> /dev/null || true # SAFE: mktemp dir registered under resolved Void temp root
             else
                 rm -f "$registered_path" 2> /dev/null || true
             fi
-        done < "$MOLE_TEMP_REGISTRY_FILE"
-        rm -f "$MOLE_TEMP_REGISTRY_FILE" 2> /dev/null || true
+        done < "$VOID_TEMP_REGISTRY_FILE"
+        rm -f "$VOID_TEMP_REGISTRY_FILE" 2> /dev/null || true
     fi
 
-    MOLE_TEMP_FILES=()
-    MOLE_TEMP_DIRS=()
+    VOID_TEMP_FILES=()
+    VOID_TEMP_DIRS=()
 }
 
 # ============================================================================
@@ -1940,7 +1940,7 @@ SECTION_ACTIVITY=0
 #                                     fallback, no dry-run export.
 #   - bin/clean.sh:      purple arrow header, erases the header of idle
 #                        sections on ANSI TTYs ("Nothing to clean" fallback
-#                        when piped or under MO_DEBUG), appends '=== title ==='
+#                        when piped or under VO_DEBUG), appends '=== title ==='
 #                        to EXPORT_LIST_FILE under DRY_RUN, stops the section
 #                        spinner on close.
 #   - bin/purge.sh:      blue ━━━ box header, no fallback message, writes
@@ -1987,7 +1987,7 @@ start_section_spinner() {
             return 0
         fi
         stop_inline_spinner || true
-        MOLE_SPINNER_PREFIX="  " start_inline_spinner "$message"
+        VOID_SPINNER_PREFIX="  " start_inline_spinner "$message"
     else
         stop_inline_spinner || true
     fi
@@ -2042,10 +2042,10 @@ update_progress_if_needed() {
     # Get current time. Callers tick once per item, so anchor $SECONDS to the
     # epoch once per shell instead of forking date on every call; the sum is
     # the same epoch that callers seed the last update time with.
-    if [[ ! "${_MOLE_PROGRESS_EPOCH_BASE:-}" =~ ^[0-9]+$ ]]; then
-        _MOLE_PROGRESS_EPOCH_BASE=$(($(get_epoch_seconds) - SECONDS))
+    if [[ ! "${_VOID_PROGRESS_EPOCH_BASE:-}" =~ ^[0-9]+$ ]]; then
+        _VOID_PROGRESS_EPOCH_BASE=$(($(get_epoch_seconds) - SECONDS))
     fi
-    local current_time=$((_MOLE_PROGRESS_EPOCH_BASE + SECONDS))
+    local current_time=$((_VOID_PROGRESS_EPOCH_BASE + SECONDS))
 
     # Get last update time from variable
     local last_time
@@ -2080,30 +2080,30 @@ update_progress_if_needed() {
 # Usage: is_ansi_supported
 # Returns: 0 if supported, 1 if not
 is_ansi_supported() {
-    if [[ -n "${MOLE_ANSI_SUPPORTED_CACHE:-}" ]]; then
-        return "$MOLE_ANSI_SUPPORTED_CACHE"
+    if [[ -n "${VOID_ANSI_SUPPORTED_CACHE:-}" ]]; then
+        return "$VOID_ANSI_SUPPORTED_CACHE"
     fi
 
     # Check if running in interactive terminal
     if ! [[ -t 1 ]]; then
-        export MOLE_ANSI_SUPPORTED_CACHE=1
+        export VOID_ANSI_SUPPORTED_CACHE=1
         return 1
     fi
 
     # Check TERM variable
     if [[ -z "${TERM:-}" ]]; then
-        export MOLE_ANSI_SUPPORTED_CACHE=1
+        export VOID_ANSI_SUPPORTED_CACHE=1
         return 1
     fi
 
     # Check for known ANSI-compatible terminals
     case "$TERM" in
         xterm* | vt100 | vt220 | screen* | tmux* | ansi | linux | rxvt* | konsole*)
-            export MOLE_ANSI_SUPPORTED_CACHE=0
+            export VOID_ANSI_SUPPORTED_CACHE=0
             return 0
             ;;
         dumb | unknown)
-            export MOLE_ANSI_SUPPORTED_CACHE=1
+            export VOID_ANSI_SUPPORTED_CACHE=1
             return 1
             ;;
         *)
@@ -2112,11 +2112,11 @@ is_ansi_supported() {
                 # Test if terminal supports colors (good proxy for ANSI support)
                 local colors=$(tput colors 2> /dev/null || echo "0")
                 if [[ "$colors" -ge 8 ]]; then
-                    export MOLE_ANSI_SUPPORTED_CACHE=0
+                    export VOID_ANSI_SUPPORTED_CACHE=0
                     return 0
                 fi
             fi
-            export MOLE_ANSI_SUPPORTED_CACHE=1
+            export VOID_ANSI_SUPPORTED_CACHE=1
             return 1
             ;;
     esac
@@ -2135,7 +2135,7 @@ is_ansi_supported() {
 # byte-identical copies of it grew in lib/clean/{dev,user,app_caches}.sh before
 # it landed here, which is the reason it is a shared function rather than a
 # convention. `tests/clean_core.bats` pins that they do not come back.
-mole_defer_cleanup_family() {
+void_defer_cleanup_family() {
     if declare -f defer_cleanup_family > /dev/null 2>&1; then
         defer_cleanup_family "$1"
     else
@@ -2146,9 +2146,9 @@ mole_defer_cleanup_family() {
 # Why a cleanup delete guard refused, read by the caller right after a denial.
 # Dynamically scoped rather than returned on stdout on purpose: guards run at
 # the delete boundary, where a command substitution would fork per candidate.
-# Callers that need it isolated declare `local _MOLE_CLEAN_GUARD_REASON` in the
+# Callers that need it isolated declare `local _VOID_CLEAN_GUARD_REASON` in the
 # wrapper that owns the cleanup.
-_MOLE_CLEAN_GUARD_REASON=""
+_VOID_CLEAN_GUARD_REASON=""
 
 # Turn a tri-state process probe into an allow/deny plus that reason.
 #
@@ -2164,10 +2164,10 @@ _MOLE_CLEAN_GUARD_REASON=""
 # this for the process question and then add their own evidence.
 # The optional third argument overrides the unknown-state wording. Only the
 # default "process state unknown" is echoed against the item by
-# mole_report_guard_stop; a guard that supplies its own wording (the Codex
+# void_report_guard_stop; a guard that supplies its own wording (the Codex
 # Sparkle updater probe) is deliberately routed to the deferred-family list
 # instead, so keep the two in step when changing either.
-mole_clean_process_guard() {
+void_clean_process_guard() {
     local probe="$1"
     local busy_reason="$2"
     local unknown_reason="${3:-process state unknown}"
@@ -2177,45 +2177,45 @@ mole_clean_process_guard() {
         return 0
     fi
 
-    _MOLE_CLEAN_GUARD_REASON="$busy_reason"
-    [[ $process_state -eq 2 ]] && _MOLE_CLEAN_GUARD_REASON="$unknown_reason"
+    _VOID_CLEAN_GUARD_REASON="$busy_reason"
+    [[ $process_state -eq 2 ]] && _VOID_CLEAN_GUARD_REASON="$unknown_reason"
     return 1
 }
 
 # Named Electron caches do not carry a reverse-DNS owner in their path.
 # Callers supply the exact app name, not an executable such as Electron that
 # unrelated apps share. Escape it before both process-name and bundle probes.
-_mole_named_app_cache_running() {
-    mole_pgrep_any -x "$_MOLE_NAMED_APP_CACHE_PATTERN" \
-        -f "/${_MOLE_NAMED_APP_CACHE_PATTERN}[.]app/"
+_void_named_app_cache_running() {
+    void_pgrep_any -x "$_VOID_NAMED_APP_CACHE_PATTERN" \
+        -f "/${_VOID_NAMED_APP_CACHE_PATTERN}[.]app/"
 }
 
 _dev_process_delete_guard_allows() {
     # Bind ordinary leaves before probing. Compound probes can supply their
     # own narrower binding; the final callback never refreshes this evidence.
-    local _MOLE_DEV_GUARDED_PATH="${1:-}"
+    local _VOID_DEV_GUARDED_PATH="${1:-}"
     local leaf_parent="" leaf_parent_id="" leaf_target_id=""
-    if [[ -n "$_MOLE_DEV_GUARDED_PATH" &&
-        "${_MOLE_SAFE_CLEAN_BOUND_PATH:-}" != "$_MOLE_DEV_GUARDED_PATH" ]]; then
-        if ! _mole_snapshot_path_identity "$_MOLE_DEV_GUARDED_PATH"; then
-            _MOLE_CLEAN_GUARD_REASON="${_MOLE_DEV_PROCESS_GUARD_UNKNOWN_REASON:-process state unknown}"
+    if [[ -n "$_VOID_DEV_GUARDED_PATH" &&
+        "${_VOID_SAFE_CLEAN_BOUND_PATH:-}" != "$_VOID_DEV_GUARDED_PATH" ]]; then
+        if ! _void_snapshot_path_identity "$_VOID_DEV_GUARDED_PATH"; then
+            _VOID_CLEAN_GUARD_REASON="${_VOID_DEV_PROCESS_GUARD_UNKNOWN_REASON:-process state unknown}"
             return 1
         fi
-        leaf_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-        leaf_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-        leaf_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+        leaf_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+        leaf_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+        leaf_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
     fi
-    mole_clean_process_guard \
-        "$_MOLE_DEV_PROCESS_GUARD_PROBE" \
-        "$_MOLE_DEV_PROCESS_GUARD_FAMILY started" \
-        "${_MOLE_DEV_PROCESS_GUARD_UNKNOWN_REASON:-process state unknown}" || return $?
+    void_clean_process_guard \
+        "$_VOID_DEV_PROCESS_GUARD_PROBE" \
+        "$_VOID_DEV_PROCESS_GUARD_FAMILY started" \
+        "${_VOID_DEV_PROCESS_GUARD_UNKNOWN_REASON:-process state unknown}" || return $?
 
     if [[ -n "$leaf_parent" &&
-        "${_MOLE_SAFE_CLEAN_BOUND_PATH:-}" != "$_MOLE_DEV_GUARDED_PATH" ]]; then
-        _MOLE_SAFE_CLEAN_BOUND_PATH="$_MOLE_DEV_GUARDED_PATH"
-        _MOLE_SAFE_CLEAN_EXPECTED_PARENT="$leaf_parent"
-        _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID="$leaf_parent_id"
-        _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID="$leaf_target_id"
+        "${_VOID_SAFE_CLEAN_BOUND_PATH:-}" != "$_VOID_DEV_GUARDED_PATH" ]]; then
+        _VOID_SAFE_CLEAN_BOUND_PATH="$_VOID_DEV_GUARDED_PATH"
+        _VOID_SAFE_CLEAN_EXPECTED_PARENT="$leaf_parent"
+        _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID="$leaf_parent_id"
+        _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID="$leaf_target_id"
     fi
     return 0
 }
@@ -2229,15 +2229,15 @@ _dev_report_process_guard_stop() {
         echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${reason})"
         note_activity
     else
-        mole_defer_cleanup_family "$family"
+        void_defer_cleanup_family "$family"
     fi
 }
 
 # Preserve a caller's final exclusion before repeating the owner probe. The
 # outer callback may itself do slow work, so owner evidence must come last.
 _dev_final_process_delete_guard_allows() {
-    if [[ -n "$_MOLE_DEV_OUTER_FINAL_GUARD" ]]; then
-        "$_MOLE_DEV_OUTER_FINAL_GUARD" "$@" || return $?
+    if [[ -n "$_VOID_DEV_OUTER_FINAL_GUARD" ]]; then
+        "$_VOID_DEV_OUTER_FINAL_GUARD" "$@" || return $?
     fi
     _dev_process_delete_guard_allows "$@"
 }
@@ -2249,15 +2249,15 @@ _dev_safe_clean_process_guarded() {
     local family="$2"
     local display_name="$3"
     shift 3
-    local _MOLE_DEV_PROCESS_GUARD_PROBE="$probe"
-    local _MOLE_DEV_PROCESS_GUARD_FAMILY="$family"
-    local _MOLE_CLEAN_GUARD_REASON="${family} started"
-    local _MOLE_DEV_OUTER_FINAL_GUARD="${_MOLE_SAFE_REMOVE_FINAL_GUARD:-}"
-    local _MOLE_SAFE_REMOVE_FINAL_GUARD=_dev_final_process_delete_guard_allows
+    local _VOID_DEV_PROCESS_GUARD_PROBE="$probe"
+    local _VOID_DEV_PROCESS_GUARD_FAMILY="$family"
+    local _VOID_CLEAN_GUARD_REASON="${family} started"
+    local _VOID_DEV_OUTER_FINAL_GUARD="${_VOID_SAFE_REMOVE_FINAL_GUARD:-}"
+    local _VOID_SAFE_REMOVE_FINAL_GUARD=_dev_final_process_delete_guard_allows
 
     if ! declare -f safe_clean_guarded > /dev/null 2>&1; then
         if ! _dev_process_delete_guard_allows; then
-            _dev_report_process_guard_stop "$display_name" "$family" "$_MOLE_CLEAN_GUARD_REASON"
+            _dev_report_process_guard_stop "$display_name" "$family" "$_VOID_CLEAN_GUARD_REASON"
             return 1
         fi
         safe_clean "$@"
@@ -2267,33 +2267,33 @@ _dev_safe_clean_process_guarded() {
     local guarded_rc=0
     safe_clean_guarded _dev_process_delete_guard_allows "$@" || guarded_rc=$?
     if [[ $guarded_rc -eq 75 ]]; then
-        _dev_report_process_guard_stop "$display_name" "$family" "$_MOLE_CLEAN_GUARD_REASON"
+        _dev_report_process_guard_stop "$display_name" "$family" "$_VOID_CLEAN_GUARD_REASON"
         return 1
     fi
     return "$guarded_rc"
 }
 
-mole_safe_clean_app_cache() {
+void_safe_clean_app_cache() {
     local owner="$1"
     shift
-    local _MOLE_NAMED_APP_CACHE_PATTERN
-    _MOLE_NAMED_APP_CACHE_PATTERN=$(_mole_regex_escape "$owner")
+    local _VOID_NAMED_APP_CACHE_PATTERN
+    _VOID_NAMED_APP_CACHE_PATTERN=$(_void_regex_escape "$owner")
     local rc=0
-    _dev_safe_clean_process_guarded _mole_named_app_cache_running "$owner" "${*: -1}" "$@" || rc=$?
+    _dev_safe_clean_process_guarded _void_named_app_cache_running "$owner" "${*: -1}" "$@" || rc=$?
     [[ $rc -gt 1 ]] || return 0
     return "$rc"
 }
 
 # Report a guard refusal. An unknown process state is the user's problem to see
-# now (it means Mole could not tell, not that it found something running), so it
+# now (it means Void could not tell, not that it found something running), so it
 # prints against the item. A known-running app is ordinary and goes to the
 # end-of-run "Skipped while active" list instead of a line per cache.
-# Usage: mole_report_guard_stop "Xcode cache" mole_defer_cleanup_family "Xcode"
-mole_report_guard_stop() {
+# Usage: void_report_guard_stop "Xcode cache" void_defer_cleanup_family "Xcode"
+void_report_guard_stop() {
     local display_name="$1"
     shift
-    if [[ "$_MOLE_CLEAN_GUARD_REASON" == "process state unknown" ]]; then
-        echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${_MOLE_CLEAN_GUARD_REASON})"
+    if [[ "$_VOID_CLEAN_GUARD_REASON" == "process state unknown" ]]; then
+        echo -e "  ${GRAY}${ICON_WARNING}${NC} ${display_name} · stopped (${_VOID_CLEAN_GUARD_REASON})"
         note_activity
     else
         "$@"
@@ -2308,7 +2308,7 @@ mole_report_guard_stop() {
 # to quit an app for no reason. The predicate list mirrors the one
 # `_safe_clean_impl` applies before it consults the delete guard, so the two
 # agree on what "eligible" means; broken symlinks are excluded there too.
-mole_cleanup_targets_exist() {
+void_cleanup_targets_exist() {
     local target
     for target in "$@"; do
         [[ -e "$target" ]] || continue

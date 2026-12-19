@@ -3,17 +3,17 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home clean-extras
+    void_test_setup_home clean-extras
 
     # Prevent AppleScript permission dialogs during tests
-    MOLE_TEST_MODE=1
-    export MOLE_TEST_MODE
+    VOID_TEST_MODE=1
+    export VOID_TEST_MODE
 
     mkdir -p "$HOME"
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 @test "clean_cloud_storage calls expected caches" {
@@ -204,13 +204,13 @@ EOF
     local case_home="$BATS_TEST_TMPDIR/tart-oplog"
     mkdir -p "$case_home/.tart/cache/OCIs"
     # shellcheck disable=SC2016  # Body is written to the fake script verbatim.
-    mole_test_fake_command tart 'printf "%s\n" "$*" > "$HOME/tart-pruned"'
+    void_test_fake_command tart 'printf "%s\n" "$*" > "$HOME/tart-pruned"'
 
-    run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean \
-        MOLE_DRY_RUN=0 MO_NO_OPLOG=0 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_CURRENT_COMMAND=clean \
+        VOID_DRY_RUN=0 VO_NO_OPLOG=0 /bin/bash --noprofile --norc << 'EOF'
 source "$PROJECT_ROOT/bin/clean.sh"
 CLEAN_STATUS_ON_SUCCESS=done
-mole_report_program_status() { printf 'clean status: %s\n' "$1"; }
+void_report_program_status() { printf 'clean status: %s\n' "$1"; }
 pgrep() { return 1; }
 is_path_whitelisted() { return 1; }
 get_path_size_kb() {
@@ -227,7 +227,7 @@ EOF
     [[ "$output" == *"clean status: idle"* ]] || { echo "$output"; return 1; }
     [ "$(< "$case_home/tart-pruned")" = "prune --entries caches --older-than 30" ] || return 1
 
-    local oplog="$case_home/Library/Logs/mole/operations.log"
+    local oplog="$case_home/Library/Logs/void/operations.log"
     [ "$(wc -l < "$oplog")" -eq 1 ] || { echo "Expected one operation log row"; cat "$oplog"; return 1; }
     [[ "$(< "$oplog")" == *"] [clean] REMOVED $case_home/.tart/cache (owner command: Tart caches)" ]]
 }
@@ -243,7 +243,7 @@ EOF
         rm -f "$case_home/size-calls" # SAFE: test scratch file under the temporary HOME
 
         run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-            MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 PRUNE_STATUS="$prune_status" \
+            VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 PRUNE_STATUS="$prune_status" \
             /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -261,7 +261,7 @@ tart() { return "$PRUNE_STATUS"; }
 rc=0
 clean_tart_caches || rc=$?
 size_calls=$(wc -l < "$HOME/size-calls" | tr -d ' ')
-printf 'RC=%s CANCEL=%s SIZE_CALLS=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$size_calls"
+printf 'RC=%s CANCEL=%s SIZE_CALLS=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS" "$size_calls"
 EOF
 
         [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -442,7 +442,7 @@ EOF
             mkdir -p "$case_home/.tart/cache/OCIs"
 
             run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" PHASE="$phase" SIZE_RC="$size_rc" \
-                MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 MOLE_CLEAN_SIZING_TIMEOUTS=0 \
+                VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 VOID_CLEAN_SIZING_TIMEOUTS=0 \
                 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -470,7 +470,7 @@ get_path_size_kb() {
 }
 rc=0
 clean_tart_caches || rc=$?
-printf 'RC=%s CANCEL=%s TIMEOUTS=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}" "${MOLE_CLEAN_SIZING_TIMEOUTS:-0}"
+printf 'RC=%s CANCEL=%s TIMEOUTS=%s\n' "$rc" "${VOID_CLEAN_CANCEL_STATUS:-0}" "${VOID_CLEAN_SIZING_TIMEOUTS:-0}"
 EOF
 
             [ "$status" -eq 0 ] || { echo "$phase/$size_rc: $output"; return 1; }

@@ -2,7 +2,7 @@
 # Read-only hints for configuration paths that refer to this completed removal.
 # Never print configuration contents: they can contain credentials on the same line.
 _uninstall_scan_configuration_references() {
-    run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" /usr/bin/perl - "$HOME" "$@" << 'PERL'
+    run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" /usr/bin/perl - "$HOME" "$@" << 'PERL'
 use strict;
 use warnings;
 use Cwd qw(realpath);
@@ -61,7 +61,7 @@ uninstall_configuration_references() {
     [[ $# -gt 0 && -x /usr/bin/perl ]] || return 0
     local mentions="" rc=0
     mentions=$(_uninstall_scan_configuration_references "$@") || rc=$?
-    mole_rc_signal "$rc" && return "$rc"
+    void_rc_signal "$rc" && return "$rc"
     [[ $rc -eq 0 && -n "$mentions" ]] || return 0
     printf '\nConfiguration references kept (review manually):\n%s\n' "$mentions"
 }
@@ -74,7 +74,7 @@ _batch_report_configuration_references() {
     local detail name app id total encoded remainder path
     for detail in "${app_details[@]}"; do
         IFS='|' read -r name app id total encoded remainder <<< "$detail"
-        mole_identity_in_list "$app" "${success_items[@]}" || continue
+        void_identity_in_list "$app" "${success_items[@]}" || continue
         while IFS= read -r path; do
             [[ -n "$path" && ! -e "$path" && ! -L "$path" ]] || continue
             paths+=("$path")

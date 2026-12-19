@@ -12,7 +12,7 @@ _simulator_cleanup_process_state() {
         return $?
     fi
 
-    mole_pgrep_any \
+    void_pgrep_any \
         -x "Xcode" \
         -x "Simulator" \
         -x "xcodebuild" \
@@ -51,14 +51,14 @@ _xcode_app_cache_delete_guard_allows() {
     # unknown; state 1 already returned), without its command substitution. The
     # scan-stage callers still use that helper, where one fork per section is
     # free; this one runs per delete candidate.
-    mole_clean_process_guard _xcode_cleanup_process_state "Xcode or build tooling running"
+    void_clean_process_guard _xcode_cleanup_process_state "Xcode or build tooling running"
 }
 
 _simulator_app_cache_delete_guard_allows() {
-    mole_clean_process_guard _simulator_cleanup_process_state "Simulator or CoreSimulator running"
+    void_clean_process_guard _simulator_cleanup_process_state "Simulator or CoreSimulator running"
 }
 
-# Per-device leaves Mole Mac removes whole, only on a device whose
+# Per-device leaves Void Mac removes whole, only on a device whose
 # device.plist reads shut down (state 1) and not deleted; an unreadable
 # plist is unknown, so its device is left alone. The poster store is only
 # ever removed whole: with it gone the next boot rebuilds it as a new device
@@ -80,7 +80,7 @@ _simulator_device_is_shut_down() {
     # Read once: an absent optional key in a valid snapshot is different from
     # an unreadable or disappearing device.plist.
     snapshot=$(run_with_timeout 2 /usr/bin/plutil -convert xml1 -o - "$plist" 2> /dev/null) || probe_rc=$?
-    mole_rc_signal "$probe_rc" && return "$probe_rc"
+    void_rc_signal "$probe_rc" && return "$probe_rc"
     [[ $probe_rc -eq 0 ]] || return 1
     # A failed plutil query does not establish optional-key absence.
     # Judge types and optional-key absence from the successful XML snapshot,
@@ -113,7 +113,7 @@ _simulator_device_is_shut_down() {
         }
         END { exit !(root_dict && depth == 0 && state_count == 1 && deleted_count <= 1 && !invalid) }
     ' <<< "$snapshot" 2> /dev/null || probe_rc=$?
-    mole_rc_signal "$probe_rc" && return "$probe_rc"
+    void_rc_signal "$probe_rc" && return "$probe_rc"
     [[ $probe_rc -eq 0 ]]
 }
 
@@ -147,14 +147,14 @@ _simulator_device_leaf_targets() {
         [[ -d "$device" && ! -L "$device" ]] || continue
         probe_rc=0
         _simulator_device_is_shut_down "$device" || probe_rc=$?
-        mole_rc_signal "$probe_rc" && return "$probe_rc"
+        void_rc_signal "$probe_rc" && return "$probe_rc"
         [[ $probe_rc -eq 0 ]] || continue
         for leaf in "${_SIMULATOR_DEVICE_LEAVES[@]}"; do
             target="$device/$leaf"
             [[ -n "$(find "$target" -mindepth 1 -maxdepth 1 -print -quit 2> /dev/null)" ]] || continue
             probe_rc=0
             _simulator_device_leaf_is_eligible "$target" || probe_rc=$?
-            mole_rc_signal "$probe_rc" && return "$probe_rc"
+            void_rc_signal "$probe_rc" && return "$probe_rc"
             [[ $probe_rc -eq 0 ]] || continue
             printf '%s\n' "$target"
         done
@@ -165,21 +165,21 @@ _simulator_device_leaf_targets() {
 # batch, then this leaf's own device read again, whose refusal skips only it.
 _simulator_device_leaf_delete_guard_allows() {
     local path="${1:-}"
-    _MOLE_SAFE_CLEAN_SKIP_PATH=""
+    _VOID_SAFE_CLEAN_SKIP_PATH=""
     _simulator_app_cache_delete_guard_allows || return $?
     [[ -n "$path" ]] || return 0
-    _MOLE_SAFE_CLEAN_SKIP_PATH="$path"
-    _MOLE_CLEAN_GUARD_REASON="simulator device no longer shut down"
+    _VOID_SAFE_CLEAN_SKIP_PATH="$path"
+    _VOID_CLEAN_GUARD_REASON="simulator device no longer shut down"
     _simulator_device_leaf_is_eligible "$path" || return $?
-    _MOLE_SAFE_CLEAN_SKIP_PATH=""
+    _VOID_SAFE_CLEAN_SKIP_PATH=""
     return 0
 }
 
 _defer_app_cache_guard_family() {
     case "$1" in
-        _simulator_app_cache_delete_guard_allows | _simulator_device_leaf_delete_guard_allows) mole_defer_cleanup_family "Simulator" ;;
-        _autodesk_cache_delete_guard_allows) mole_defer_cleanup_family "Autodesk" ;;
-        *) mole_defer_cleanup_family "Xcode" ;;
+        _simulator_app_cache_delete_guard_allows | _simulator_device_leaf_delete_guard_allows) void_defer_cleanup_family "Simulator" ;;
+        _autodesk_cache_delete_guard_allows) void_defer_cleanup_family "Autodesk" ;;
+        *) void_defer_cleanup_family "Xcode" ;;
     esac
 }
 
@@ -187,14 +187,14 @@ _app_cache_safe_clean_guarded() {
     local delete_guard="$1"
     local display_name="$2"
     shift 2
-    local _MOLE_CLEAN_GUARD_REASON="process state changed"
+    local _VOID_CLEAN_GUARD_REASON="process state changed"
 
     if ! declare -f safe_clean_guarded > /dev/null 2>&1; then
         local guard_rc=0
         "$delete_guard" || guard_rc=$?
-        mole_rc_signal "$guard_rc" && return "$guard_rc"
+        void_rc_signal "$guard_rc" && return "$guard_rc"
         if [[ $guard_rc -ne 0 ]]; then
-            mole_report_guard_stop "$display_name" _defer_app_cache_guard_family "$delete_guard"
+            void_report_guard_stop "$display_name" _defer_app_cache_guard_family "$delete_guard"
             return 1
         fi
         safe_clean "$@"
@@ -204,7 +204,7 @@ _app_cache_safe_clean_guarded() {
     local guarded_rc=0
     safe_clean_guarded "$delete_guard" "$@" || guarded_rc=$?
     if [[ $guarded_rc -eq 75 ]]; then
-        mole_report_guard_stop "$display_name" _defer_app_cache_guard_family "$delete_guard"
+        void_report_guard_stop "$display_name" _defer_app_cache_guard_family "$delete_guard"
         return 1
     fi
     return "$guarded_rc"
@@ -249,7 +249,7 @@ clean_xcode_derived_data() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode DerivedData · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Xcode"
+            void_defer_cleanup_family "Xcode"
         fi
         return 0
     fi
@@ -281,7 +281,7 @@ clean_xcode_derived_data() {
             fi
             local size_rc=0 stop_rc=0
             dir_size_kb=$(get_path_size_kb "$dir" "" readable 2> /dev/null) || size_rc=$?
-            mole_item_size_continues "$size_rc" || stop_rc=$?
+            void_item_size_continues "$size_rc" || stop_rc=$?
             if [[ $stop_rc -ne 0 ]]; then
                 stop_section_spinner
                 return "$stop_rc"
@@ -298,7 +298,7 @@ clean_xcode_derived_data() {
                 break
             fi
             if declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
-                mole_record_user_sink_dry_run_target "$dir" "$dir_size_kb" 1 "$size_known" || continue
+                void_record_user_sink_dry_run_target "$dir" "$dir_size_kb" 1 "$size_known" || continue
             fi
             size_kb=$((size_kb + dir_size_kb))
             dry_run_count=$((dry_run_count + 1))
@@ -314,7 +314,7 @@ clean_xcode_derived_data() {
             # Large files skips its DerivedData row only when this row holds
             # every project; a kept or skipped one still needs that row.
             if [[ -z "$dry_run_stopped_reason" && $dry_run_count -eq $all_count ]]; then
-                _MOLE_DERIVED_DATA_COVERED=true
+                _VOID_DERIVED_DATA_COVERED=true
             fi
         fi
         if [[ -n "$dry_run_stopped_reason" ]]; then
@@ -322,7 +322,7 @@ clean_xcode_derived_data() {
                 echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode DerivedData · stopped (${dry_run_stopped_reason})"
                 note_activity
             else
-                mole_defer_cleanup_family "Xcode"
+                void_defer_cleanup_family "Xcode"
             fi
         fi
         return 0
@@ -350,7 +350,7 @@ clean_xcode_derived_data() {
         local dir_size_kb=0
         local size_rc=0 stop_rc=0
         dir_size_kb=$(get_path_size_kb "$dir" "" readable 2> /dev/null) || size_rc=$?
-        mole_item_size_continues "$size_rc" || stop_rc=$?
+        void_item_size_continues "$size_rc" || stop_rc=$?
         if [[ $stop_rc -ne 0 ]]; then
             stop_section_spinner
             return "$stop_rc"
@@ -380,10 +380,10 @@ clean_xcode_derived_data() {
         local line_color
         line_color=$(cleanup_result_color_kb "$removed_size_kb" 2> /dev/null || echo "$GREEN")
         echo -e "  ${line_color}${ICON_SUCCESS}${NC} Xcode DerivedData · ${removed} ${project_label}, $(colorize_human_size "${size_human}")"
-        mole_add_cleaned_row "$removed" "$removed_size_kb"
+        void_add_cleaned_row "$removed" "$removed_size_kb"
         note_activity
         if [[ -z "$stopped_reason" && $removed -eq $all_count ]]; then
-            _MOLE_DERIVED_DATA_COVERED=true
+            _VOID_DERIVED_DATA_COVERED=true
         fi
     fi
     if [[ -n "$stopped_reason" ]]; then
@@ -391,7 +391,7 @@ clean_xcode_derived_data() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode DerivedData · stopped (${stopped_reason})"
             note_activity
         else
-            mole_defer_cleanup_family "Xcode"
+            void_defer_cleanup_family "Xcode"
         fi
     fi
 }
@@ -401,14 +401,14 @@ clean_xcode_tools() {
     local -a simulator_device_leaves=()
     local simulator_leaf leaf_output="" leaf_rc=0 guarded_rc=0
     leaf_output=$(_simulator_device_leaf_targets) || leaf_rc=$?
-    mole_rc_signal "$leaf_rc" && return "$leaf_rc"
+    void_rc_signal "$leaf_rc" && return "$leaf_rc"
     [[ $leaf_rc -eq 0 ]] || return 0
     while IFS= read -r simulator_leaf; do
         [[ -n "$simulator_leaf" ]] && simulator_device_leaves+=("$simulator_leaf")
     done <<< "$leaf_output"
     # The leaves pass the same protection and whitelist filter as the other
     # targets, so a fully whitelisted simulator never reports a skip.
-    if mole_cleanup_targets_exist \
+    if void_cleanup_targets_exist \
         "${simulator_device_leaves[@]+"${simulator_device_leaves[@]}"}" \
         "$HOME/Library/Developer/CoreSimulator/Caches"/* \
         "$HOME/Library/Developer/CoreSimulator/Devices"/*/data/tmp/* \
@@ -427,7 +427,7 @@ clean_xcode_tools() {
                 ~/Library/Developer/CoreSimulator/Caches/* \
                 "Simulator cache" || {
                 guarded_rc=$?
-                mole_rc_signal "$guarded_rc" && return "$guarded_rc"
+                void_rc_signal "$guarded_rc" && return "$guarded_rc"
                 return 0
             }
             _app_cache_safe_clean_guarded \
@@ -436,7 +436,7 @@ clean_xcode_tools() {
                 ~/Library/Developer/CoreSimulator/Devices/*/data/tmp/* \
                 "Simulator temp files" || {
                 guarded_rc=$?
-                mole_rc_signal "$guarded_rc" && return "$guarded_rc"
+                void_rc_signal "$guarded_rc" && return "$guarded_rc"
                 return 0
             }
             if [[ ${#simulator_device_leaves[@]} -gt 0 ]]; then
@@ -446,7 +446,7 @@ clean_xcode_tools() {
                     "${simulator_device_leaves[@]}" \
                     "Simulator device data" || {
                     guarded_rc=$?
-                    mole_rc_signal "$guarded_rc" && return "$guarded_rc"
+                    void_rc_signal "$guarded_rc" && return "$guarded_rc"
                     return 0
                 }
             fi
@@ -456,7 +456,7 @@ clean_xcode_tools() {
                 ~/Library/Logs/CoreSimulator/* \
                 "CoreSimulator logs" || {
                 guarded_rc=$?
-                mole_rc_signal "$guarded_rc" && return "$guarded_rc"
+                void_rc_signal "$guarded_rc" && return "$guarded_rc"
                 return 0
             }
         else
@@ -464,16 +464,16 @@ clean_xcode_tools() {
                 echo -e "  ${GRAY}${ICON_WARNING}${NC} Simulator caches · skipped (process state unknown)"
                 note_activity
             else
-                mole_defer_cleanup_family "Simulator"
+                void_defer_cleanup_family "Simulator"
             fi
         fi
     fi
 
     local xcode_cache_has_targets=false
     local xcode_build_has_targets=false
-    mole_cleanup_targets_exist \
+    void_cleanup_targets_exist \
         "$HOME/Library/Caches/com.apple.dt.Xcode"/* && xcode_cache_has_targets=true
-    if mole_cleanup_targets_exist "$HOME/Library/Developer/Xcode/Products"/* ||
+    if void_cleanup_targets_exist "$HOME/Library/Developer/Xcode/Products"/* ||
         _app_cache_cleanup_directories_exist "$HOME/Library/Developer/Xcode/DerivedData"/*; then
         xcode_build_has_targets=true
     fi
@@ -489,7 +489,7 @@ clean_xcode_tools() {
                     ~/Library/Caches/com.apple.dt.Xcode/* \
                     "Xcode cache" || {
                     guarded_rc=$?
-                    mole_rc_signal "$guarded_rc" && return "$guarded_rc"
+                    void_rc_signal "$guarded_rc" && return "$guarded_rc"
                     return 0
                 }
             fi
@@ -498,7 +498,7 @@ clean_xcode_tools() {
             # candidates to disappear. Revalidate before another process gate
             # so a completed cache-only pass never reports a deferred build.
             xcode_build_has_targets=false
-            if mole_cleanup_targets_exist "$HOME/Library/Developer/Xcode/Products"/* ||
+            if void_cleanup_targets_exist "$HOME/Library/Developer/Xcode/Products"/* ||
                 _app_cache_cleanup_directories_exist "$HOME/Library/Developer/Xcode/DerivedData"/*; then
                 xcode_build_has_targets=true
             fi
@@ -511,7 +511,7 @@ clean_xcode_tools() {
                     echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode build products/DerivedData · stopped (process state unknown)"
                     note_activity
                 else
-                    mole_defer_cleanup_family "Xcode"
+                    void_defer_cleanup_family "Xcode"
                 fi
                 return 0
             fi
@@ -521,7 +521,7 @@ clean_xcode_tools() {
                 ~/Library/Developer/Xcode/Products/* \
                 "Xcode build products" || {
                 guarded_rc=$?
-                mole_rc_signal "$guarded_rc" && return "$guarded_rc"
+                void_rc_signal "$guarded_rc" && return "$guarded_rc"
                 return 0
             }
             clean_xcode_derived_data || return $?
@@ -530,7 +530,7 @@ clean_xcode_tools() {
                 echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode cache/build products · skipped (process state unknown)"
                 note_activity
             else
-                mole_defer_cleanup_family "Xcode"
+                void_defer_cleanup_family "Xcode"
             fi
         fi
     fi
@@ -541,7 +541,7 @@ clean_xcode_tools() {
 # fix parsed. `man plutil` says of `-p`: "The output format is not stable and
 # not designed for machine parsing", and it is not. macOS 15 prints a JSON
 # boolean true as `1` while macOS 26 and 27 print `true`, so a filter pinned to
-# one spelling silently cleans nothing on the other (tw93/Mole#1512), and where
+# one spelling silently cleans nothing on the other (PandaUprising/Void#1512), and where
 # a boolean prints as `1` no filter can tell it from the integer 1 at all.
 #
 # That rendering is also depth-blind, which is the worse half: its keys carry
@@ -552,7 +552,7 @@ clean_xcode_tools() {
 # only when it sits in the root dict and its value is exactly `<true/>`. Empty
 # containers are self-closing (`<dict/>`, `<array/>`) and must not move the
 # depth, so every tag is compared for equality rather than by prefix.
-_mole_obsolete_extension_keys() {
+_void_obsolete_extension_keys() {
     local obsolete_file="$1"
     plutil -convert xml1 -o - "$obsolete_file" 2> /dev/null | awk '
         # &amp; is decoded LAST: a key holding the literal text "&lt;" arrives
@@ -608,13 +608,13 @@ clean_editor_obsolete_extensions() {
             target="$ext_root/$key"
             [[ -d "$target" ]] || continue
             safe_clean "$target" "Obsolete $editor_label extension"
-        done < <(_mole_obsolete_extension_keys "$obsolete_file")
+        done < <(_void_obsolete_extension_keys "$obsolete_file")
     done
 }
 # CodeBuddyExtension is shared by the CodeBuddy editors and WorkBuddy.
 # A closed editor alone does not establish that these caches are idle.
 _codebuddy_shared_cache_running() {
-    mole_pgrep_any -x 'CodeBuddy|CodeBuddy CN|WorkBuddy' \
+    void_pgrep_any -x 'CodeBuddy|CodeBuddy CN|WorkBuddy' \
         -f '/(CodeBuddy( CN)?|WorkBuddy)[.]app/'
 }
 
@@ -623,7 +623,7 @@ clean_code_editors() {
     # Each Electron editor's cache and log folders go through one call, so a
     # well-used editor reads as one line, not nine. Every item is still
     # rechecked before removal, and a running owner stops the whole app.
-    mole_safe_clean_app_cache "Visual Studio Code" \
+    void_safe_clean_app_cache "Visual Studio Code" \
         ~/Library/Application\ Support/Code/logs/* \
         ~/Library/Application\ Support/Code/Cache/* \
         ~/Library/Application\ Support/Code/CachedExtensionVSIXs/* \
@@ -634,7 +634,7 @@ clean_code_editors() {
     safe_clean ~/Library/Caches/Zed/* "Zed cache"
     # Zed npm caches: node/cache (system-node scratch) and node/node-v*/cache
     # (per-version managed runtime, see #88); keep editor state under db/ untouched.
-    mole_safe_clean_app_cache "Zed" \
+    void_safe_clean_app_cache "Zed" \
         ~/Library/Application\ Support/Zed/node/cache/* \
         ~/Library/Application\ Support/Zed/node/node-v*/cache/* \
         "Zed npm cache"
@@ -653,7 +653,7 @@ clean_code_editors() {
     fi
     # CodeBuddy CN (VS Code fork, Electron)
     if [[ -d ~/Library/Application\ Support/CodeBuddy\ CN ]]; then
-        mole_safe_clean_app_cache "CodeBuddy CN" \
+        void_safe_clean_app_cache "CodeBuddy CN" \
             ~/Library/Application\ Support/CodeBuddy\ CN/Cache/* \
             ~/Library/Application\ Support/CodeBuddy\ CN/CachedData/* \
             ~/Library/Application\ Support/CodeBuddy\ CN/CachedExtensionVSIXs/* \
@@ -666,7 +666,7 @@ clean_code_editors() {
     fi
     # Cursor (VS Code fork, Electron)
     if [[ -d ~/Library/Application\ Support/Cursor ]]; then
-        mole_safe_clean_app_cache "Cursor" \
+        void_safe_clean_app_cache "Cursor" \
             ~/Library/Application\ Support/Cursor/Cache/* \
             ~/Library/Application\ Support/Cursor/CachedData/* \
             ~/Library/Application\ Support/Cursor/CachedExtensionVSIXs/* \
@@ -694,14 +694,14 @@ clean_code_editors() {
 # servers and auth lives in Cookies / Local Storage, neither of which this path
 # touches; a cleared editor bundle is re-precached on next open.
 feishu_or_lark_running() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -x "Feishu" \
         -x "Lark" \
         -f '/(Feishu|Lark)[.]app/'
 }
 
 _feishu_service_worker_delete_guard_allows() {
-    mole_clean_process_guard feishu_or_lark_running "Feishu or Lark started"
+    void_clean_process_guard feishu_or_lark_running "Feishu or Lark started"
 }
 
 # Feishu's disk caches: the plain build's ~/Library/Caches/LarkShell and the
@@ -728,7 +728,7 @@ _feishu_disk_cache_delete_guard_allows() {
 # CacheStorage held 3.7GB of a 3.76GB profile on a work Mac (2026-10-19); only
 # that leaf is taken there, since profile_main also keeps login state. The
 # sandboxed build (com.bytedance.macos.feishu) keeps both trees inside its
-# container. Mole Mac parity: CacheScanner.larkProfileCachePairs.
+# container. Void Mac parity: CacheScanner.larkProfileCachePairs.
 clean_feishu_service_worker_caches() {
     local feishu_sandbox="$HOME/Library/Containers/com.bytedance.macos.feishu/Data/Library/Application Support/LarkShell"
     local -a sw_roots=(
@@ -768,14 +768,14 @@ clean_feishu_service_worker_caches() {
     done
     [[ ${#cache_paths[@]} -gt 0 ]] || return 0
 
-    local _MOLE_CLEAN_GUARD_REASON=""
+    local _VOID_CLEAN_GUARD_REASON=""
     if ! _feishu_service_worker_delete_guard_allows; then
-        mole_report_guard_stop "Feishu/Lark Service Worker" \
-            mole_defer_cleanup_family "Feishu/Lark"
+        void_report_guard_stop "Feishu/Lark Service Worker" \
+            void_defer_cleanup_family "Feishu/Lark"
         return 0
     fi
 
-    local cleanup_deadline=$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))
+    local cleanup_deadline=$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))
     local cache_index guarded_rc=0
     for ((cache_index = 0; cache_index < ${#cache_paths[@]}; cache_index++)); do
         app_label="${cache_labels[$cache_index]}"
@@ -785,8 +785,8 @@ clean_feishu_service_worker_caches() {
             _feishu_service_worker_delete_guard_allows \
             "$cleanup_deadline" || guarded_rc=$?
         if [[ $guarded_rc -eq 75 ]]; then
-            mole_report_guard_stop "Feishu/Lark Service Worker" \
-                mole_defer_cleanup_family "Feishu/Lark"
+            void_report_guard_stop "Feishu/Lark Service Worker" \
+                void_defer_cleanup_family "Feishu/Lark"
             return 0
         fi
         [[ $guarded_rc -eq 0 ]] || return "$guarded_rc"
@@ -812,13 +812,13 @@ clean_feishu_service_worker_caches() {
 # Local Storage, neither of which this path touches; a cleared bundle is
 # re-precached on next open.
 notion_running() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -x "Notion" \
         -f '/Notion[.]app/'
 }
 
 _notion_service_worker_delete_guard_allows() {
-    mole_clean_process_guard notion_running "Notion started"
+    void_clean_process_guard notion_running "Notion started"
 }
 
 clean_notion_service_worker_caches() {
@@ -846,14 +846,14 @@ clean_notion_service_worker_caches() {
     done
     [[ ${#cache_paths[@]} -gt 0 ]] || return 0
 
-    local _MOLE_CLEAN_GUARD_REASON=""
+    local _VOID_CLEAN_GUARD_REASON=""
     if ! _notion_service_worker_delete_guard_allows; then
-        mole_report_guard_stop "Notion Service Worker" \
-            mole_defer_cleanup_family "Notion"
+        void_report_guard_stop "Notion Service Worker" \
+            void_defer_cleanup_family "Notion"
         return 0
     fi
 
-    local cleanup_deadline=$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))
+    local cleanup_deadline=$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))
     local cache_index guarded_rc=0
     for ((cache_index = 0; cache_index < ${#cache_paths[@]}; cache_index++)); do
         cache_path="${cache_paths[$cache_index]}"
@@ -862,8 +862,8 @@ clean_notion_service_worker_caches() {
             _notion_service_worker_delete_guard_allows \
             "$cleanup_deadline" || guarded_rc=$?
         if [[ $guarded_rc -eq 75 ]]; then
-            mole_report_guard_stop "Notion Service Worker" \
-                mole_defer_cleanup_family "Notion"
+            void_report_guard_stop "Notion Service Worker" \
+                void_defer_cleanup_family "Notion"
             return 0
         fi
         [[ $guarded_rc -eq 0 ]] || return "$guarded_rc"
@@ -892,23 +892,23 @@ clean_notion_partition_disk_caches() {
                 debug_log "Refusing symlinked Notion partition cache leaf: $candidate -> $physical_leaf"
                 continue
             fi
-            if mole_cleanup_targets_exist "$physical_leaf"/*; then
+            if void_cleanup_targets_exist "$physical_leaf"/*; then
                 cache_targets+=("$physical_leaf"/*)
             fi
         done
     done
     [[ ${#cache_targets[@]} -gt 0 ]] || return 0
 
-    local _MOLE_CLEAN_GUARD_REASON=""
+    local _VOID_CLEAN_GUARD_REASON=""
     if ! _notion_service_worker_delete_guard_allows; then
-        mole_report_guard_stop "Notion" \
-            mole_defer_cleanup_family "Notion"
+        void_report_guard_stop "Notion" \
+            void_defer_cleanup_family "Notion"
         return 0
     fi
 
     # Ask once more inside safe_remove, as every named Application Support
     # cache does: Notion can open while one item is being validated.
-    local _MOLE_SAFE_REMOVE_FINAL_GUARD=_notion_service_worker_delete_guard_allows
+    local _VOID_SAFE_REMOVE_FINAL_GUARD=_notion_service_worker_delete_guard_allows
     _app_cache_safe_clean_guarded _notion_service_worker_delete_guard_allows "Notion" \
         "${cache_targets[@]}" "Notion web cache"
 }
@@ -941,7 +941,7 @@ clean_notion_partition_disk_caches() {
 #   WeCom  Documents/cefcache/<profile>/    cookies, Account Web Data, login state
 #   WeCom  Documents/Profiles/*/Publishsys  distribution payloads, value unmeasured
 wechat_running() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -x "WeChat" \
         -x "WeChatAppEx" \
         -f '/WeChat[.]app/Contents/MacOS/'
@@ -951,7 +951,7 @@ wecom_running() {
     # The main executable shipped by current WeCom builds is localized. Keep
     # both exact names and app-bundle paths so the guard also covers older or
     # differently localized installs, plus the short-lived helper processes.
-    mole_pgrep_any \
+    void_pgrep_any \
         -x "企业微信" \
         -x "WeCom" \
         -x "WXWork" \
@@ -963,11 +963,11 @@ wecom_running() {
 }
 
 _wechat_container_process_guard_allows() {
-    mole_clean_process_guard wechat_running "WeChat started"
+    void_clean_process_guard wechat_running "WeChat started"
 }
 
 _wecom_container_process_guard_allows() {
-    mole_clean_process_guard wecom_running "WeCom started"
+    void_clean_process_guard wecom_running "WeCom started"
 }
 
 _messaging_container_bind_candidate() {
@@ -995,12 +995,12 @@ _messaging_container_bind_candidate() {
         *) return 1 ;;
     esac
 
-    _mole_snapshot_path_identity "$path" || return 1
-    [[ "$_MOLE_PATH_SNAPSHOT_PARENT" == "$expected_root" ]] || return 1
-    _MOLE_SAFE_CLEAN_BOUND_PATH="$path"
-    _MOLE_SAFE_CLEAN_EXPECTED_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-    _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-    _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+    _void_snapshot_path_identity "$path" || return 1
+    [[ "$_VOID_PATH_SNAPSHOT_PARENT" == "$expected_root" ]] || return 1
+    _VOID_SAFE_CLEAN_BOUND_PATH="$path"
+    _VOID_SAFE_CLEAN_EXPECTED_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+    _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+    _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
 }
 
 _wechat_container_delete_guard_allows() {
@@ -1061,7 +1061,7 @@ _clean_messaging_container_roots() {
         label="$2"
         shift 2
         if [[ -d "$cache_root" && ! -L "$cache_root" ]] &&
-            mole_cleanup_targets_exist "$cache_root"/*; then
+            void_cleanup_targets_exist "$cache_root"/*; then
             has_eligible_targets=true
             break
         fi
@@ -1069,14 +1069,14 @@ _clean_messaging_container_roots() {
     [[ "$has_eligible_targets" == "true" ]] || return 0
     set -- "${root_pairs[@]}"
 
-    local _MOLE_CLEAN_GUARD_REASON=""
+    local _VOID_CLEAN_GUARD_REASON=""
     if ! "$process_guard"; then
-        mole_report_guard_stop "$family container caches" \
-            mole_defer_cleanup_family "$family"
+        void_report_guard_stop "$family container caches" \
+            void_defer_cleanup_family "$family"
         return 0
     fi
 
-    local _MOLE_SAFE_REMOVE_FINAL_GUARD="$delete_guard"
+    local _VOID_SAFE_REMOVE_FINAL_GUARD="$delete_guard"
     local guarded_rc=0
     # Roots sharing a label (one web cache per browser profile) clean as one
     # row, so five profiles read as one "WeChat web cache" line, not five.
@@ -1098,8 +1098,8 @@ _clean_messaging_container_roots() {
         guarded_rc=0
         safe_clean_guarded "$delete_guard" "${label_targets[@]}" "$label" || guarded_rc=$?
         if [[ $guarded_rc -eq 75 ]]; then
-            mole_report_guard_stop "$family container caches" \
-                mole_defer_cleanup_family "$family"
+            void_report_guard_stop "$family container caches" \
+                void_defer_cleanup_family "$family"
             return 0
         fi
         [[ $guarded_rc -eq 0 ]] || return "$guarded_rc"
@@ -1169,14 +1169,14 @@ clean_wechat_container_caches() {
 
 # Communication apps.
 clean_communication_apps() {
-    mole_safe_clean_app_cache "Discord" ~/Library/Application\ Support/discord/Cache/* "Discord cache"
-    mole_safe_clean_app_cache "Legcord" ~/Library/Application\ Support/legcord/Cache/* "Legcord cache"
+    void_safe_clean_app_cache "Discord" ~/Library/Application\ Support/discord/Cache/* "Discord cache"
+    void_safe_clean_app_cache "Legcord" ~/Library/Application\ Support/legcord/Cache/* "Legcord cache"
     # Vesktop moves Electron's session data to sessionData; its vencordFiles sibling stays.
-    mole_safe_clean_app_cache "Vesktop" \
+    void_safe_clean_app_cache "Vesktop" \
         ~/Library/Application\ Support/vesktop/sessionData/Cache/* \
         ~/Library/Application\ Support/vesktop/sessionData/Code\ Cache/* \
         "Vesktop cache"
-    mole_safe_clean_app_cache "Slack" ~/Library/Application\ Support/Slack/Cache/* "Slack cache"
+    void_safe_clean_app_cache "Slack" ~/Library/Application\ Support/Slack/Cache/* "Slack cache"
     safe_clean ~/Library/Caches/us.zoom.xos/* "Zoom cache"
     safe_clean ~/Library/Caches/com.tencent.xinWeChat/* "WeChat cache"
     safe_clean ~/Library/Caches/ru.keepcoder.Telegram/* "Telegram cache"
@@ -1197,7 +1197,7 @@ clean_communication_apps() {
     clean_notion_service_worker_caches
     clean_notion_partition_disk_caches
     if [[ -d ~/Library/Application\ Support/Microsoft/Teams ]]; then
-        mole_safe_clean_app_cache "Microsoft Teams" \
+        void_safe_clean_app_cache "Microsoft Teams" \
             ~/Library/Application\ Support/Microsoft/Teams/Cache/* \
             ~/Library/Application\ Support/Microsoft/Teams/Application\ Cache/* \
             ~/Library/Application\ Support/Microsoft/Teams/Code\ Cache/* \
@@ -1238,7 +1238,7 @@ clean_ai_apps() {
 # bundle names carry a year ("Adobe Premiere Pro 2025.app"), so match the
 # bundle path rather than an exact executable name.
 _adobe_media_cache_running() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -f '/Adobe (Premiere Pro|After Effects|Media Encoder|Audition|Prelude|Character Animator|Premiere Elements|Premiere Rush)[^/]*[.]app/'
 }
 
@@ -1250,7 +1250,7 @@ _adobe_media_cache_running() {
 # Service) sit under /Applications/Utilities or /Library and run all day, so
 # they never hold the rows, or the rows would never clean.
 _adobe_app_running() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -f '^/Applications/Adobe [^/]+(/Adobe [^/]+)?[.]app/Contents/MacOS/'
 }
 
@@ -1288,13 +1288,13 @@ clean_figma_desktop_caches() {
                     debug_log "Refusing symlinked Figma cache leaf: $candidate -> $physical_leaf"
                     continue
                 fi
-                if mole_cleanup_targets_exist "$physical_leaf"/*; then
+                if void_cleanup_targets_exist "$physical_leaf"/*; then
                     cache_targets+=("$physical_leaf"/*)
                 fi
             done
         done
     fi
-    mole_safe_clean_app_cache "Figma" "${cache_targets[@]}" "Figma cache"
+    void_safe_clean_app_cache "Figma" "${cache_targets[@]}" "Figma cache"
 }
 
 # Design and creative tools.
@@ -1388,7 +1388,7 @@ clean_video_tools() {
 # safe_remove live-cache gate is the per-path backstop for every reverse-DNS
 # cache tree, including the generic ~/Library/Caches/* sweep.
 autodesk_cache_process_state() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -f "com.autodesk." \
         -x "AcCoreConsole" \
         -f "/AcCoreConsole" \
@@ -1404,7 +1404,7 @@ autodesk_cache_process_state() {
 }
 
 _autodesk_cache_delete_guard_allows() {
-    mole_clean_process_guard autodesk_cache_process_state "Autodesk running"
+    void_clean_process_guard autodesk_cache_process_state "Autodesk running"
 }
 
 # Autodesk Fusion's in-app updater can leave tens of gigabytes of old app
@@ -1414,20 +1414,20 @@ _autodesk_cache_delete_guard_allows() {
 # current, equal-version, newer staged, unrecognized, non-hash, and symlinked
 # entries. Version evidence is stronger than directory mtime, which an updater
 # can preserve or reorder.
-_MOLE_AUTODESK_FUSION_VERSION=""
-_MOLE_AUTODESK_FUSION_APP=""
-_MOLE_AUTODESK_FUSION_PRODUCTION_ROOT=""
-_MOLE_AUTODESK_FUSION_RESOLVED_DIR=""
-_MOLE_AUTODESK_FUSION_RESOLVED_VERSION=""
-_MOLE_AUTODESK_FUSION_CLEANUP_TARGETS=()
-_MOLE_AUTODESK_FUSION_CLEANUP_PARENTS=()
-_MOLE_AUTODESK_FUSION_CLEANUP_PARENT_IDS=()
-_MOLE_AUTODESK_FUSION_CLEANUP_TARGET_IDS=()
-_MOLE_AUTODESK_FUSION_GUARD_REASON=""
+_VOID_AUTODESK_FUSION_VERSION=""
+_VOID_AUTODESK_FUSION_APP=""
+_VOID_AUTODESK_FUSION_PRODUCTION_ROOT=""
+_VOID_AUTODESK_FUSION_RESOLVED_DIR=""
+_VOID_AUTODESK_FUSION_RESOLVED_VERSION=""
+_VOID_AUTODESK_FUSION_CLEANUP_TARGETS=()
+_VOID_AUTODESK_FUSION_CLEANUP_PARENTS=()
+_VOID_AUTODESK_FUSION_CLEANUP_PARENT_IDS=()
+_VOID_AUTODESK_FUSION_CLEANUP_TARGET_IDS=()
+_VOID_AUTODESK_FUSION_GUARD_REASON=""
 
 _autodesk_fusion_trusted_production_root() {
     local production_dir="$1"
-    _MOLE_AUTODESK_FUSION_PRODUCTION_ROOT=""
+    _VOID_AUTODESK_FUSION_PRODUCTION_ROOT=""
     [[ -d "$production_dir" && ! -L "$production_dir" ]] || return 1
 
     local physical_root=""
@@ -1435,14 +1435,14 @@ _autodesk_fusion_trusted_production_root() {
     # Refuse every symlinked ancestor. A lexical path below Application Support
     # is not containment when webdeploy or production redirects elsewhere.
     [[ "$physical_root" == "$production_dir" ]] || return 1
-    _MOLE_AUTODESK_FUSION_PRODUCTION_ROOT="$physical_root"
+    _VOID_AUTODESK_FUSION_PRODUCTION_ROOT="$physical_root"
 }
 
 _autodesk_fusion_version_dir_version() {
     local version_dir="$1"
     local deadline_seconds="$2"
-    _MOLE_AUTODESK_FUSION_VERSION=""
-    _MOLE_AUTODESK_FUSION_APP=""
+    _VOID_AUTODESK_FUSION_VERSION=""
+    _VOID_AUTODESK_FUSION_APP=""
 
     [[ -d "$version_dir" && ! -L "$version_dir" ]] || return 1
     local app_candidate=""
@@ -1466,39 +1466,39 @@ _autodesk_fusion_version_dir_version() {
 
     local probe_timeout=""
     local probe_rc=0
-    probe_timeout=$(_mole_timeout_with_deadline \
-        "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || probe_rc=$?
+    probe_timeout=$(_void_timeout_with_deadline \
+        "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || probe_rc=$?
     [[ $probe_rc -eq 0 ]] || return "$probe_rc"
 
     local bundle_id=""
     bundle_id=$(run_with_timeout "$probe_timeout" /usr/bin/plutil \
         -extract CFBundleIdentifier raw "$info_plist" < /dev/null 2> /dev/null) || probe_rc=$?
-    mole_rc_timeout_or_signal "$probe_rc" && return "$probe_rc"
+    void_rc_timeout_or_signal "$probe_rc" && return "$probe_rc"
     [[ $probe_rc -eq 0 && "$bundle_id" == "com.autodesk.fusion360" ]] || return 1
 
-    probe_timeout=$(_mole_timeout_with_deadline \
-        "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || probe_rc=$?
+    probe_timeout=$(_void_timeout_with_deadline \
+        "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || probe_rc=$?
     [[ $probe_rc -eq 0 ]] || return "$probe_rc"
     local version=""
     version=$(run_with_timeout "$probe_timeout" /usr/bin/plutil \
         -extract CFBundleVersion raw "$info_plist" < /dev/null 2> /dev/null) || probe_rc=$?
-    mole_rc_timeout_or_signal "$probe_rc" && return "$probe_rc"
+    void_rc_timeout_or_signal "$probe_rc" && return "$probe_rc"
     [[ $probe_rc -eq 0 && "$version" =~ ^[0-9]+([.][0-9]+)*$ ]] || return 1
 
-    probe_timeout=$(_mole_timeout_with_deadline \
-        "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || probe_rc=$?
+    probe_timeout=$(_void_timeout_with_deadline \
+        "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || probe_rc=$?
     [[ $probe_rc -eq 0 ]] || return "$probe_rc"
     local executable=""
     executable=$(run_with_timeout "$probe_timeout" /usr/bin/plutil \
         -extract CFBundleExecutable raw "$info_plist" < /dev/null 2> /dev/null) || probe_rc=$?
-    mole_rc_timeout_or_signal "$probe_rc" && return "$probe_rc"
+    void_rc_timeout_or_signal "$probe_rc" && return "$probe_rc"
     [[ $probe_rc -eq 0 &&
         ("$executable" == "Autodesk Fusion" || "$executable" == "Autodesk Fusion 360") ]] || return 1
     local executable_path="$macos_dir/$executable"
     [[ -f "$executable_path" && -x "$executable_path" && ! -L "$executable_path" ]] || return 1
 
-    _MOLE_AUTODESK_FUSION_VERSION="$version"
-    _MOLE_AUTODESK_FUSION_APP="$app_candidate"
+    _VOID_AUTODESK_FUSION_VERSION="$version"
+    _VOID_AUTODESK_FUSION_APP="$app_candidate"
 }
 
 _autodesk_fusion_version_is_older() {
@@ -1535,7 +1535,7 @@ _autodesk_fusion_version_is_older() {
 _autodesk_fusion_resolve_current_dir() {
     local production_root="$1"
     local deadline_seconds="$2"
-    _MOLE_AUTODESK_FUSION_RESOLVED_DIR=""
+    _VOID_AUTODESK_FUSION_RESOLVED_DIR=""
 
     local current_alias="$production_root/Autodesk Fusion.app"
     [[ -e "$current_alias" || -L "$current_alias" ]] || return 1
@@ -1549,13 +1549,13 @@ _autodesk_fusion_resolve_current_dir() {
         # Resolve a Finder alias through Foundation, not Finder automation. The
         # static JXA receives the path as argv, so quotes or AppleScript syntax
         # in a user path cannot become code. Test/no-auth runs never launch it.
-        if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ||
+        if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ||
             ! -x /usr/bin/osascript ]]; then
             return 1
         fi
         local resolve_timeout=""
-        resolve_timeout=$(_mole_timeout_with_deadline \
-            "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || resolve_rc=$?
+        resolve_timeout=$(_void_timeout_with_deadline \
+            "$VOID_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || resolve_rc=$?
         [[ $resolve_rc -eq 0 ]] || return "$resolve_rc"
         # shellcheck disable=SC2016 # `$` belongs to the JXA bridge, not Bash
         local jxa_script='ObjC.import("Foundation"); function run(argv) { var url = $.NSURL.fileURLWithPath($(argv[0])); var resolved = $.NSURL.URLByResolvingAliasFileAtURLOptionsError(url, 0, null); if (!resolved) throw new Error("unresolved alias"); return ObjC.unwrap(resolved.path); }'
@@ -1583,26 +1583,26 @@ _autodesk_fusion_resolve_current_dir() {
     fi
     [[ -d "$version_dir" && ! -L "$version_dir" ]] || return 1
 
-    _MOLE_AUTODESK_FUSION_RESOLVED_DIR="$version_dir"
+    _VOID_AUTODESK_FUSION_RESOLVED_DIR="$version_dir"
 }
 
 _autodesk_fusion_resolve_current_version() {
     local production_root="$1"
     local deadline_seconds="$2"
-    _MOLE_AUTODESK_FUSION_RESOLVED_DIR=""
-    _MOLE_AUTODESK_FUSION_RESOLVED_VERSION=""
+    _VOID_AUTODESK_FUSION_RESOLVED_DIR=""
+    _VOID_AUTODESK_FUSION_RESOLVED_VERSION=""
 
     local resolve_rc=0
     _autodesk_fusion_resolve_current_dir \
         "$production_root" "$deadline_seconds" || resolve_rc=$?
     [[ $resolve_rc -eq 0 ]] || return "$resolve_rc"
-    local version_dir="$_MOLE_AUTODESK_FUSION_RESOLVED_DIR"
+    local version_dir="$_VOID_AUTODESK_FUSION_RESOLVED_DIR"
 
     local version_rc=0
     _autodesk_fusion_version_dir_version \
         "$version_dir" "$deadline_seconds" || version_rc=$?
     [[ $version_rc -eq 0 ]] || return "$version_rc"
-    local version="$_MOLE_AUTODESK_FUSION_VERSION"
+    local version="$_VOID_AUTODESK_FUSION_VERSION"
 
     # The updater can switch the alias while plist metadata is being read and
     # exit before the caller's process recheck. End this resolver with an
@@ -1613,10 +1613,10 @@ _autodesk_fusion_resolve_current_version() {
     _autodesk_fusion_resolve_current_dir \
         "$production_root" "$deadline_seconds" || resolve_rc=$?
     [[ $resolve_rc -eq 0 ]] || return "$resolve_rc"
-    [[ "$_MOLE_AUTODESK_FUSION_RESOLVED_DIR" == "$version_dir" ]] || return 1
+    [[ "$_VOID_AUTODESK_FUSION_RESOLVED_DIR" == "$version_dir" ]] || return 1
 
-    _MOLE_AUTODESK_FUSION_RESOLVED_DIR="$version_dir"
-    _MOLE_AUTODESK_FUSION_RESOLVED_VERSION="$version"
+    _VOID_AUTODESK_FUSION_RESOLVED_DIR="$version_dir"
+    _VOID_AUTODESK_FUSION_RESOLVED_VERSION="$version"
 }
 
 _autodesk_fusion_materialize_version_dirs() {
@@ -1627,8 +1627,8 @@ _autodesk_fusion_materialize_version_dirs() {
 
     local scan_timeout=""
     local scan_rc=0
-    scan_timeout=$(_mole_timeout_with_deadline \
-        "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || scan_rc=$?
+    scan_timeout=$(_void_timeout_with_deadline \
+        "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" "$deadline_seconds") || scan_rc=$?
     if [[ $scan_rc -eq 0 ]]; then
         run_with_timeout "$scan_timeout" find "$production_root" \
             -mindepth 1 -maxdepth 1 -type d -print0 \
@@ -1645,10 +1645,10 @@ _autodesk_fusion_plan_old_versions() {
     local current_dir="$2"
     local current_version="$3"
     local deadline_seconds="$4"
-    _MOLE_AUTODESK_FUSION_CLEANUP_TARGETS=()
-    _MOLE_AUTODESK_FUSION_CLEANUP_PARENTS=()
-    _MOLE_AUTODESK_FUSION_CLEANUP_PARENT_IDS=()
-    _MOLE_AUTODESK_FUSION_CLEANUP_TARGET_IDS=()
+    _VOID_AUTODESK_FUSION_CLEANUP_TARGETS=()
+    _VOID_AUTODESK_FUSION_CLEANUP_PARENTS=()
+    _VOID_AUTODESK_FUSION_CLEANUP_PARENT_IDS=()
+    _VOID_AUTODESK_FUSION_CLEANUP_TARGET_IDS=()
 
     local inventory_file=""
     inventory_file=$(create_temp_file) || return 1
@@ -1674,14 +1674,14 @@ _autodesk_fusion_plan_old_versions() {
         version_rc=0
         _autodesk_fusion_version_dir_version \
             "$dir" "$deadline_seconds" || version_rc=$?
-        if mole_rc_timeout_or_signal "$version_rc"; then
+        if void_rc_timeout_or_signal "$version_rc"; then
             inventory_rc=$version_rc
             break
         elif [[ $version_rc -ne 0 ]]; then
             debug_log "Autodesk Fusion old versions: keeping unverified directory $dir"
             continue
         fi
-        candidate_version="$_MOLE_AUTODESK_FUSION_VERSION"
+        candidate_version="$_VOID_AUTODESK_FUSION_VERSION"
         _autodesk_fusion_version_is_older \
             "$candidate_version" "$current_version" || continue
         if should_protect_path "$dir" || is_path_whitelisted "$dir" ||
@@ -1689,58 +1689,58 @@ _autodesk_fusion_plan_old_versions() {
             continue
         fi
 
-        _mole_snapshot_path_identity "$dir" || continue
-        [[ "$_MOLE_PATH_SNAPSHOT_PARENT" == "$production_root" ]] || continue
-        _MOLE_AUTODESK_FUSION_CLEANUP_TARGETS+=("$dir")
-        _MOLE_AUTODESK_FUSION_CLEANUP_PARENTS+=("$_MOLE_PATH_SNAPSHOT_PARENT")
-        _MOLE_AUTODESK_FUSION_CLEANUP_PARENT_IDS+=("$_MOLE_PATH_SNAPSHOT_PARENT_ID")
-        _MOLE_AUTODESK_FUSION_CLEANUP_TARGET_IDS+=("$_MOLE_PATH_SNAPSHOT_TARGET_ID")
+        _void_snapshot_path_identity "$dir" || continue
+        [[ "$_VOID_PATH_SNAPSHOT_PARENT" == "$production_root" ]] || continue
+        _VOID_AUTODESK_FUSION_CLEANUP_TARGETS+=("$dir")
+        _VOID_AUTODESK_FUSION_CLEANUP_PARENTS+=("$_VOID_PATH_SNAPSHOT_PARENT")
+        _VOID_AUTODESK_FUSION_CLEANUP_PARENT_IDS+=("$_VOID_PATH_SNAPSHOT_PARENT_ID")
+        _VOID_AUTODESK_FUSION_CLEANUP_TARGET_IDS+=("$_VOID_PATH_SNAPSHOT_TARGET_ID")
     done < "$inventory_file"
     rm -f -- "$inventory_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
 
     if [[ $inventory_rc -ne 0 ]]; then
-        _MOLE_AUTODESK_FUSION_CLEANUP_TARGETS=()
-        _MOLE_AUTODESK_FUSION_CLEANUP_PARENTS=()
-        _MOLE_AUTODESK_FUSION_CLEANUP_PARENT_IDS=()
-        _MOLE_AUTODESK_FUSION_CLEANUP_TARGET_IDS=()
+        _VOID_AUTODESK_FUSION_CLEANUP_TARGETS=()
+        _VOID_AUTODESK_FUSION_CLEANUP_PARENTS=()
+        _VOID_AUTODESK_FUSION_CLEANUP_PARENT_IDS=()
+        _VOID_AUTODESK_FUSION_CLEANUP_TARGET_IDS=()
         return "$inventory_rc"
     fi
 }
 
 _autodesk_fusion_guard_current_is_unchanged() {
-    local _MOLE_AUTODESK_FUSION_RESOLVED_DIR=""
-    local _MOLE_AUTODESK_FUSION_RESOLVED_VERSION=""
+    local _VOID_AUTODESK_FUSION_RESOLVED_DIR=""
+    local _VOID_AUTODESK_FUSION_RESOLVED_VERSION=""
     local resolve_rc=0
     _autodesk_fusion_resolve_current_version \
-        "$_MOLE_AUTODESK_FUSION_GUARD_ROOT" \
-        "$_MOLE_AUTODESK_FUSION_GUARD_DEADLINE" || resolve_rc=$?
+        "$_VOID_AUTODESK_FUSION_GUARD_ROOT" \
+        "$_VOID_AUTODESK_FUSION_GUARD_DEADLINE" || resolve_rc=$?
     if [[ $resolve_rc -ne 0 ]]; then
-        _MOLE_AUTODESK_FUSION_GUARD_REASON="current version unknown"
-        mole_rc_timeout_or_signal "$resolve_rc" && return "$resolve_rc"
+        _VOID_AUTODESK_FUSION_GUARD_REASON="current version unknown"
+        void_rc_timeout_or_signal "$resolve_rc" && return "$resolve_rc"
         return 1
     fi
-    if [[ "$_MOLE_AUTODESK_FUSION_RESOLVED_DIR" != "$_MOLE_AUTODESK_FUSION_GUARD_CURRENT_DIR" ||
-        "$_MOLE_AUTODESK_FUSION_RESOLVED_VERSION" != "$_MOLE_AUTODESK_FUSION_GUARD_CURRENT_VERSION" ]]; then
-        _MOLE_AUTODESK_FUSION_GUARD_REASON="current version changed"
+    if [[ "$_VOID_AUTODESK_FUSION_RESOLVED_DIR" != "$_VOID_AUTODESK_FUSION_GUARD_CURRENT_DIR" ||
+        "$_VOID_AUTODESK_FUSION_RESOLVED_VERSION" != "$_VOID_AUTODESK_FUSION_GUARD_CURRENT_VERSION" ]]; then
+        _VOID_AUTODESK_FUSION_GUARD_REASON="current version changed"
         return 1
     fi
 }
 
 _autodesk_fusion_delete_guard_allows() {
     local target="$1"
-    _MOLE_AUTODESK_FUSION_GUARD_REASON=""
+    _VOID_AUTODESK_FUSION_GUARD_REASON=""
 
-    local _MOLE_CLEAN_GUARD_REASON=""
-    if ! mole_clean_process_guard \
+    local _VOID_CLEAN_GUARD_REASON=""
+    if ! void_clean_process_guard \
         autodesk_cache_process_state "Autodesk started"; then
-        _MOLE_AUTODESK_FUSION_GUARD_REASON="$_MOLE_CLEAN_GUARD_REASON"
+        _VOID_AUTODESK_FUSION_GUARD_REASON="$_VOID_CLEAN_GUARD_REASON"
         return 1
     fi
 
-    local _MOLE_AUTODESK_FUSION_PRODUCTION_ROOT=""
+    local _VOID_AUTODESK_FUSION_PRODUCTION_ROOT=""
     if ! _autodesk_fusion_trusted_production_root \
-        "$_MOLE_AUTODESK_FUSION_GUARD_ROOT"; then
-        _MOLE_AUTODESK_FUSION_GUARD_REASON="production root changed"
+        "$_VOID_AUTODESK_FUSION_GUARD_ROOT"; then
+        _VOID_AUTODESK_FUSION_GUARD_REASON="production root changed"
         return 1
     fi
 
@@ -1749,39 +1749,39 @@ _autodesk_fusion_delete_guard_allows() {
     [[ $current_rc -eq 0 ]] || return "$current_rc"
 
     local name="${target##*/}"
-    if [[ ! "$name" =~ ^[0-9a-f]{40}$ || "${target%/*}" != "$_MOLE_AUTODESK_FUSION_GUARD_ROOT" ||
-        "$target" == "$_MOLE_AUTODESK_FUSION_GUARD_CURRENT_DIR" || ! -d "$target" || -L "$target" ]]; then
-        _MOLE_AUTODESK_FUSION_GUARD_REASON="candidate changed"
+    if [[ ! "$name" =~ ^[0-9a-f]{40}$ || "${target%/*}" != "$_VOID_AUTODESK_FUSION_GUARD_ROOT" ||
+        "$target" == "$_VOID_AUTODESK_FUSION_GUARD_CURRENT_DIR" || ! -d "$target" || -L "$target" ]]; then
+        _VOID_AUTODESK_FUSION_GUARD_REASON="candidate changed"
         return 1
     fi
 
     local version_rc=0
     _autodesk_fusion_version_dir_version \
-        "$target" "$_MOLE_AUTODESK_FUSION_GUARD_DEADLINE" || version_rc=$?
+        "$target" "$_VOID_AUTODESK_FUSION_GUARD_DEADLINE" || version_rc=$?
     if [[ $version_rc -ne 0 ]]; then
-        _MOLE_AUTODESK_FUSION_GUARD_REASON="candidate identity changed"
-        mole_rc_timeout_or_signal "$version_rc" && return "$version_rc"
+        _VOID_AUTODESK_FUSION_GUARD_REASON="candidate identity changed"
+        void_rc_timeout_or_signal "$version_rc" && return "$version_rc"
         return 1
     fi
     if ! _autodesk_fusion_version_is_older \
-        "$_MOLE_AUTODESK_FUSION_VERSION" \
-        "$_MOLE_AUTODESK_FUSION_GUARD_CURRENT_VERSION"; then
-        _MOLE_AUTODESK_FUSION_GUARD_REASON="retention changed"
+        "$_VOID_AUTODESK_FUSION_VERSION" \
+        "$_VOID_AUTODESK_FUSION_GUARD_CURRENT_VERSION"; then
+        _VOID_AUTODESK_FUSION_GUARD_REASON="retention changed"
         return 1
     fi
     if should_protect_path "$target" || is_path_whitelisted "$target" ||
         (declare -f holds_compiled_model_cache > /dev/null 2>&1 && holds_compiled_model_cache "$target"); then
-        _MOLE_AUTODESK_FUSION_GUARD_REASON="policy changed"
+        _VOID_AUTODESK_FUSION_GUARD_REASON="policy changed"
         return 1
     fi
 
     # Metadata probes above are bounded, but the updater can start during any
     # one of them. Rebind its tri-state immediately before the final identity
     # check; that identity remains the last operation before safe_remove's rm.
-    _MOLE_CLEAN_GUARD_REASON=""
-    if ! mole_clean_process_guard \
+    _VOID_CLEAN_GUARD_REASON=""
+    if ! void_clean_process_guard \
         autodesk_cache_process_state "Autodesk started"; then
-        _MOLE_AUTODESK_FUSION_GUARD_REASON="$_MOLE_CLEAN_GUARD_REASON"
+        _VOID_AUTODESK_FUSION_GUARD_REASON="$_VOID_CLEAN_GUARD_REASON"
         return 1
     fi
 
@@ -1794,12 +1794,12 @@ _autodesk_fusion_delete_guard_allows() {
 
     # Make the object/parent identity check the last guard operation so a
     # replacement during the metadata probes is rejected at the sink.
-    if ! _mole_path_matches_identity \
+    if ! _void_path_matches_identity \
         "$target" \
-        "$_MOLE_AUTODESK_FUSION_GUARD_PARENT" \
-        "$_MOLE_AUTODESK_FUSION_GUARD_PARENT_ID" \
-        "$_MOLE_AUTODESK_FUSION_GUARD_TARGET_ID"; then
-        _MOLE_AUTODESK_FUSION_GUARD_REASON="candidate replaced"
+        "$_VOID_AUTODESK_FUSION_GUARD_PARENT" \
+        "$_VOID_AUTODESK_FUSION_GUARD_PARENT_ID" \
+        "$_VOID_AUTODESK_FUSION_GUARD_TARGET_ID"; then
+        _VOID_AUTODESK_FUSION_GUARD_REASON="candidate replaced"
         return 1
     fi
 }
@@ -1809,20 +1809,20 @@ clean_autodesk_fusion_old_bundles() {
     [[ -d "$production_dir" ]] || return 0
     local cleanup_deadline=$((SECONDS + 60))
 
-    local _MOLE_AUTODESK_FUSION_PRODUCTION_ROOT=""
+    local _VOID_AUTODESK_FUSION_PRODUCTION_ROOT=""
     if ! _autodesk_fusion_trusted_production_root "$production_dir"; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} Autodesk Fusion old versions · skipped (production root not trusted)"
         note_activity
         return 0
     fi
-    local production_root="$_MOLE_AUTODESK_FUSION_PRODUCTION_ROOT"
+    local production_root="$_VOID_AUTODESK_FUSION_PRODUCTION_ROOT"
 
-    local _MOLE_AUTODESK_FUSION_RESOLVED_DIR=""
-    local _MOLE_AUTODESK_FUSION_RESOLVED_VERSION=""
+    local _VOID_AUTODESK_FUSION_RESOLVED_DIR=""
+    local _VOID_AUTODESK_FUSION_RESOLVED_VERSION=""
     local current_rc=0
     _autodesk_fusion_resolve_current_version \
         "$production_root" "$cleanup_deadline" || current_rc=$?
-    if mole_rc_timeout "$current_rc"; then
+    if void_rc_timeout "$current_rc"; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} Autodesk Fusion old versions · skipped (current version probe timed out)"
         note_activity
         return 0
@@ -1833,14 +1833,14 @@ clean_autodesk_fusion_old_bundles() {
         note_activity
         return 0
     fi
-    local current_dir="$_MOLE_AUTODESK_FUSION_RESOLVED_DIR"
-    local current_version="$_MOLE_AUTODESK_FUSION_RESOLVED_VERSION"
+    local current_dir="$_VOID_AUTODESK_FUSION_RESOLVED_DIR"
+    local current_version="$_VOID_AUTODESK_FUSION_RESOLVED_VERSION"
 
     local plan_rc=0
     _autodesk_fusion_plan_old_versions \
         "$production_root" "$current_dir" "$current_version" \
         "$cleanup_deadline" || plan_rc=$?
-    if mole_rc_timeout "$plan_rc"; then
+    if void_rc_timeout "$plan_rc"; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} Autodesk Fusion old versions · skipped (inventory timed out)"
         note_activity
         return 0
@@ -1851,7 +1851,7 @@ clean_autodesk_fusion_old_bundles() {
         note_activity
         return 0
     fi
-    [[ ${#_MOLE_AUTODESK_FUSION_CLEANUP_TARGETS[@]} -gt 0 ]] || return 0
+    [[ ${#_VOID_AUTODESK_FUSION_CLEANUP_TARGETS[@]} -gt 0 ]] || return 0
 
     local process_state=0
     autodesk_cache_process_state || process_state=$?
@@ -1860,7 +1860,7 @@ clean_autodesk_fusion_old_bundles() {
             echo -e "  ${GRAY}${ICON_WARNING}${NC} Autodesk Fusion old versions · skipped (process state unknown)"
             note_activity
         else
-            mole_defer_cleanup_family "Autodesk Fusion"
+            void_defer_cleanup_family "Autodesk Fusion"
         fi
         return 0
     fi
@@ -1870,36 +1870,36 @@ clean_autodesk_fusion_old_bundles() {
     local total_size=0
     local stopped_reason=""
     local index dir size_kb size_rc size_timeout guard_rc remove_rc
-    for ((index = 0; index < ${#_MOLE_AUTODESK_FUSION_CLEANUP_TARGETS[@]}; index++)); do
-        dir="${_MOLE_AUTODESK_FUSION_CLEANUP_TARGETS[$index]}"
-        local _MOLE_AUTODESK_FUSION_GUARD_ROOT="$production_root"
-        local _MOLE_AUTODESK_FUSION_GUARD_CURRENT_DIR="$current_dir"
-        local _MOLE_AUTODESK_FUSION_GUARD_CURRENT_VERSION="$current_version"
-        local _MOLE_AUTODESK_FUSION_GUARD_DEADLINE="$cleanup_deadline"
-        local _MOLE_AUTODESK_FUSION_GUARD_PARENT="${_MOLE_AUTODESK_FUSION_CLEANUP_PARENTS[$index]}"
-        local _MOLE_AUTODESK_FUSION_GUARD_PARENT_ID="${_MOLE_AUTODESK_FUSION_CLEANUP_PARENT_IDS[$index]}"
-        local _MOLE_AUTODESK_FUSION_GUARD_TARGET_ID="${_MOLE_AUTODESK_FUSION_CLEANUP_TARGET_IDS[$index]}"
+    for ((index = 0; index < ${#_VOID_AUTODESK_FUSION_CLEANUP_TARGETS[@]}; index++)); do
+        dir="${_VOID_AUTODESK_FUSION_CLEANUP_TARGETS[$index]}"
+        local _VOID_AUTODESK_FUSION_GUARD_ROOT="$production_root"
+        local _VOID_AUTODESK_FUSION_GUARD_CURRENT_DIR="$current_dir"
+        local _VOID_AUTODESK_FUSION_GUARD_CURRENT_VERSION="$current_version"
+        local _VOID_AUTODESK_FUSION_GUARD_DEADLINE="$cleanup_deadline"
+        local _VOID_AUTODESK_FUSION_GUARD_PARENT="${_VOID_AUTODESK_FUSION_CLEANUP_PARENTS[$index]}"
+        local _VOID_AUTODESK_FUSION_GUARD_PARENT_ID="${_VOID_AUTODESK_FUSION_CLEANUP_PARENT_IDS[$index]}"
+        local _VOID_AUTODESK_FUSION_GUARD_TARGET_ID="${_VOID_AUTODESK_FUSION_CLEANUP_TARGET_IDS[$index]}"
 
         guard_rc=0
         _autodesk_fusion_delete_guard_allows "$dir" || guard_rc=$?
-        if mole_rc_timeout "$guard_rc"; then
+        if void_rc_timeout "$guard_rc"; then
             stopped_reason="verification timed out"
             break
         elif [[ $guard_rc -ge 128 ]]; then
             return "$guard_rc"
         elif [[ $guard_rc -ne 0 ]]; then
-            stopped_reason="$_MOLE_AUTODESK_FUSION_GUARD_REASON"
+            stopped_reason="$_VOID_AUTODESK_FUSION_GUARD_REASON"
             break
         fi
 
         size_timeout=""
         size_rc=0
-        size_timeout=$(_mole_timeout_with_deadline \
-            "$MOLE_TIMEOUT_DISK_VERIFY_SEC" "$cleanup_deadline") || size_rc=$?
+        size_timeout=$(_void_timeout_with_deadline \
+            "$VOID_TIMEOUT_DISK_VERIFY_SEC" "$cleanup_deadline") || size_rc=$?
         if [[ $size_rc -eq 0 ]]; then
             size_kb=$(get_path_size_kb "$dir" "$size_timeout") || size_rc=$?
         fi
-        if mole_rc_timeout "$size_rc"; then
+        if void_rc_timeout "$size_rc"; then
             stopped_reason="size probe timed out"
             break
         elif [[ $size_rc -ge 128 ]]; then
@@ -1915,17 +1915,17 @@ clean_autodesk_fusion_old_bundles() {
             # that a real safe_remove final guard would enforce.
             guard_rc=0
             _autodesk_fusion_delete_guard_allows "$dir" || guard_rc=$?
-            if mole_rc_timeout "$guard_rc"; then
+            if void_rc_timeout "$guard_rc"; then
                 stopped_reason="verification timed out"
                 break
             elif [[ $guard_rc -ge 128 ]]; then
                 return "$guard_rc"
             elif [[ $guard_rc -ne 0 ]]; then
-                stopped_reason="$_MOLE_AUTODESK_FUSION_GUARD_REASON"
+                stopped_reason="$_VOID_AUTODESK_FUSION_GUARD_REASON"
                 break
             fi
             if declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
-                mole_record_user_sink_dry_run_target "$dir" "$size_kb" 1 true || continue
+                void_record_user_sink_dry_run_target "$dir" "$size_kb" 1 true || continue
             fi
             total_size=$((total_size + size_kb))
             cleaned_count=$((cleaned_count + 1))
@@ -1933,28 +1933,28 @@ clean_autodesk_fusion_old_bundles() {
         fi
 
         remove_rc=0
-        local _MOLE_SAFE_REMOVE_FINAL_GUARD="_autodesk_fusion_delete_guard_allows"
+        local _VOID_SAFE_REMOVE_FINAL_GUARD="_autodesk_fusion_delete_guard_allows"
         safe_remove "$dir" true "$size_kb" "$cleanup_deadline" \
-            "$_MOLE_AUTODESK_FUSION_GUARD_PARENT" \
-            "$_MOLE_AUTODESK_FUSION_GUARD_PARENT_ID" \
-            "$_MOLE_AUTODESK_FUSION_GUARD_TARGET_ID" \
+            "$_VOID_AUTODESK_FUSION_GUARD_PARENT" \
+            "$_VOID_AUTODESK_FUSION_GUARD_PARENT_ID" \
+            "$_VOID_AUTODESK_FUSION_GUARD_TARGET_ID" \
             > /dev/null 2>&1 || remove_rc=$?
         if [[ $remove_rc -eq 0 ]]; then
             total_size=$((total_size + size_kb))
             cleaned_count=$((cleaned_count + 1))
-        elif mole_rc_timeout "$remove_rc"; then
+        elif void_rc_timeout "$remove_rc"; then
             stopped_reason="removal timed out"
             break
         elif [[ $remove_rc -ge 128 ]]; then
             return "$remove_rc"
-        elif [[ -n "$_MOLE_AUTODESK_FUSION_GUARD_REASON" ]]; then
-            stopped_reason="$_MOLE_AUTODESK_FUSION_GUARD_REASON"
+        elif [[ -n "$_VOID_AUTODESK_FUSION_GUARD_REASON" ]]; then
+            stopped_reason="$_VOID_AUTODESK_FUSION_GUARD_REASON"
             break
-        elif ! _mole_path_matches_identity \
+        elif ! _void_path_matches_identity \
             "$dir" \
-            "$_MOLE_AUTODESK_FUSION_GUARD_PARENT" \
-            "$_MOLE_AUTODESK_FUSION_GUARD_PARENT_ID" \
-            "$_MOLE_AUTODESK_FUSION_GUARD_TARGET_ID"; then
+            "$_VOID_AUTODESK_FUSION_GUARD_PARENT" \
+            "$_VOID_AUTODESK_FUSION_GUARD_PARENT_ID" \
+            "$_VOID_AUTODESK_FUSION_GUARD_TARGET_ID"; then
             # safe_remove performs its generic identity rebind before the
             # caller-specific final guard. Diagnose that refusal after the
             # failed sink without adding a third full Fusion guard to the
@@ -1971,13 +1971,13 @@ clean_autodesk_fusion_old_bundles() {
         local size_human
         size_human=$(bytes_to_human "$((total_size * 1024))")
         if [[ "${DRY_RUN:-false}" == "true" ]]; then
-            echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Autodesk Fusion old versions${NC} · ${YELLOW}$(mole_count_label "${cleaned_count}" dir), $(colorize_human_size "$size_human") ${YELLOW}dry${NC}"
+            echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Autodesk Fusion old versions${NC} · ${YELLOW}$(void_count_label "${cleaned_count}" dir), $(colorize_human_size "$size_human") ${YELLOW}dry${NC}"
         else
             local line_color
             line_color=$(cleanup_result_color_kb "$total_size")
-            echo -e "  ${line_color}${ICON_SUCCESS}${NC} Autodesk Fusion old versions${NC} · ${line_color}$(mole_count_label "${cleaned_count}" dir), $(colorize_human_size "${size_human}")"
+            echo -e "  ${line_color}${ICON_SUCCESS}${NC} Autodesk Fusion old versions${NC} · ${line_color}$(void_count_label "${cleaned_count}" dir), $(colorize_human_size "${size_human}")"
         fi
-        mole_add_cleaned_row "$cleaned_count" "$total_size"
+        void_add_cleaned_row "$cleaned_count" "$total_size"
         note_activity
     fi
     if [[ $failed_count -gt 0 ]]; then
@@ -1999,9 +1999,9 @@ clean_3d_tools() {
     local autodesk_entry
     for autodesk_entry in "$HOME"/Library/Caches/com.autodesk.*; do
         [[ -e "$autodesk_entry" ]] || continue
-        if mole_cleanup_targets_exist "$autodesk_entry"/*; then
+        if void_cleanup_targets_exist "$autodesk_entry"/*; then
             autodesk_targets+=("$autodesk_entry"/*)
-        elif mole_cleanup_targets_exist "$autodesk_entry"; then
+        elif void_cleanup_targets_exist "$autodesk_entry"; then
             autodesk_targets+=("$autodesk_entry")
         fi
     done
@@ -2013,7 +2013,7 @@ clean_3d_tools() {
                 echo -e "  ${GRAY}${ICON_WARNING}${NC} Autodesk cache · skipped (process state unknown)"
                 note_activity
             else
-                mole_defer_cleanup_family "Autodesk"
+                void_defer_cleanup_family "Autodesk"
             fi
         else
             _app_cache_safe_clean_guarded \
@@ -2038,20 +2038,20 @@ clean_3d_tools() {
 # sat beside an app updated in October (2026-10-19). Only that folder's
 # children, never the rest of the container; the sandbox is unreadable without
 # Full Disk Access, so nothing is listed then. The guard is re-asked at every
-# sink because an update can start downloading while Mole runs.
+# sink because an update can start downloading while Void runs.
 futu_running() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -x "FTNN" \
         -f '/Contents/MacOS/FTNN( |$)'
 }
 
 _futu_update_delete_guard_allows() {
-    mole_clean_process_guard futu_running "Futu started"
+    void_clean_process_guard futu_running "Futu started"
 }
 
 clean_futu_update_downloads() {
     local root="$HOME/Library/Containers/cn.futu.niuniu.nx/Data/Library/Application Support/LiveUpdate/mac_qtnn"
-    mole_cleanup_targets_exist "$root"/* || return 0
+    void_cleanup_targets_exist "$root"/* || return 0
     local physical_root
     physical_root=$(cd -P "$root" 2> /dev/null && pwd -P) || return 0
     if [[ "$physical_root" != "$root" ]]; then
@@ -2059,15 +2059,15 @@ clean_futu_update_downloads() {
         return 0
     fi
 
-    local _MOLE_CLEAN_GUARD_REASON=""
+    local _VOID_CLEAN_GUARD_REASON=""
     if ! _futu_update_delete_guard_allows; then
-        mole_report_guard_stop "Futu update downloads" mole_defer_cleanup_family "Futu"
+        void_report_guard_stop "Futu update downloads" void_defer_cleanup_family "Futu"
         return 0
     fi
     local guarded_rc=0
     safe_clean_guarded _futu_update_delete_guard_allows "$root"/* "Futu update downloads" || guarded_rc=$?
     if [[ $guarded_rc -eq 75 ]]; then
-        mole_report_guard_stop "Futu update downloads" mole_defer_cleanup_family "Futu"
+        void_report_guard_stop "Futu update downloads" void_defer_cleanup_family "Futu"
         return 0
     fi
     return "$guarded_rc"
@@ -2151,7 +2151,7 @@ clean_download_managers() {
 }
 # Neat Download Manager: clean stale incomplete download segments.
 # History database (NeatDB.db) is never touched; only numbered segment
-# directories whose seg.x0 file is older than MOLE_ORPHAN_AGE_DAYS are removed.
+# directories whose seg.x0 file is older than VOID_ORPHAN_AGE_DAYS are removed.
 # Download URLs expire within hours/days so 30-day-old segments cannot be resumed.
 clean_neatdm_stale_segments() {
     local neatdm_dir="$HOME/Library/Application Support/com.NeatDownloadManager"
@@ -2175,7 +2175,7 @@ clean_neatdm_stale_segments() {
         seg_mtime=$(get_file_mtime "$seg_dir/seg.x0")
         local age_days=$(((current_epoch - seg_mtime) / 86400))
 
-        if [[ $age_days -ge ${MOLE_ORPHAN_AGE_DAYS:-30} ]]; then
+        if [[ $age_days -ge ${VOID_ORPHAN_AGE_DAYS:-30} ]]; then
             stale_dirs+=("$seg_dir")
         fi
     done
@@ -2186,7 +2186,7 @@ clean_neatdm_stale_segments() {
         local size_kb=""
         local size_rc=0
         size_kb=$(get_path_size_kb "$seg_dir" "" readable) || size_rc=$?
-        mole_item_size_continues "$size_rc" || return $?
+        void_item_size_continues "$size_rc" || return $?
         [[ $size_rc -eq 0 && "$size_kb" =~ ^[0-9]+$ ]] || size_kb=0
 
         if [[ "$DRY_RUN" != "true" ]]; then
@@ -2204,13 +2204,13 @@ clean_neatdm_stale_segments() {
         local size_human
         size_human=$(bytes_to_human "$((stale_kb * 1024))")
         if [[ "$DRY_RUN" == "true" ]]; then
-            echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} NeatDM stale downloads · $(mole_count_label "${stale_count}" item), $(colorize_human_size "$size_human") ${YELLOW}dry${NC}"
+            echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} NeatDM stale downloads · $(void_count_label "${stale_count}" item), $(colorize_human_size "$size_human") ${YELLOW}dry${NC}"
         else
             local line_color
             line_color=$(cleanup_result_color_kb "$stale_kb")
-            echo -e "  ${line_color}${ICON_SUCCESS}${NC} NeatDM stale downloads · $(mole_count_label "${stale_count}" item), $(colorize_human_size "${size_human}")"
+            echo -e "  ${line_color}${ICON_SUCCESS}${NC} NeatDM stale downloads · $(void_count_label "${stale_count}" item), $(colorize_human_size "${size_human}")"
         fi
-        mole_add_cleaned_row "$stale_count" "$stale_kb"
+        void_add_cleaned_row "$stale_count" "$stale_kb"
         note_activity
     fi
 }
@@ -2298,7 +2298,7 @@ clean_system_utils() {
     safe_clean ~/Library/Application\ Support/WeType/DictUpdate/* "WeType dict update cache"
     # mihomo-party proxy tool (Electron)
     if [[ -d ~/Library/Application\ Support/mihomo-party ]]; then
-        mole_safe_clean_app_cache "mihomo-party" \
+        void_safe_clean_app_cache "mihomo-party" \
             ~/Library/Application\ Support/mihomo-party/Cache/* \
             ~/Library/Application\ Support/mihomo-party/Code\ Cache/* \
             ~/Library/Application\ Support/mihomo-party/GPUCache/* \
@@ -2320,13 +2320,13 @@ clean_system_utils() {
 # obsidian.json, Local Storage, Cookies, Session Storage, or the sibling
 # Service Worker ScriptCache / Database.
 obsidian_running() {
-    mole_pgrep_any \
+    void_pgrep_any \
         -x "Obsidian" \
         -f '/Obsidian[.]app/'
 }
 
 _obsidian_service_worker_delete_guard_allows() {
-    mole_clean_process_guard obsidian_running "Obsidian started"
+    void_clean_process_guard obsidian_running "Obsidian started"
 }
 
 _obsidian_resolve_support_root() {
@@ -2364,7 +2364,7 @@ clean_obsidian_service_worker_caches() {
         [[ -d "$_origin" && ! -L "$_origin" ]] || continue
         for _sw_entry in "$_origin"/*; do
             [[ -d "$_sw_entry" && ! -L "$_sw_entry" ]] || continue
-            if mole_cleanup_targets_exist "$_sw_entry"; then
+            if void_cleanup_targets_exist "$_sw_entry"; then
                 has_sw_entries=true
                 break 2
             fi
@@ -2372,22 +2372,22 @@ clean_obsidian_service_worker_caches() {
     done
     [[ "$has_sw_entries" == "true" ]] || return 0
 
-    local _MOLE_CLEAN_GUARD_REASON=""
+    local _VOID_CLEAN_GUARD_REASON=""
     if ! _obsidian_service_worker_delete_guard_allows; then
-        mole_report_guard_stop "Obsidian Service Worker" \
-            mole_defer_cleanup_family "Obsidian"
+        void_report_guard_stop "Obsidian Service Worker" \
+            void_defer_cleanup_family "Obsidian"
         return 0
     fi
 
-    local cleanup_deadline=$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))
-    local _MOLE_SAFE_REMOVE_FINAL_GUARD=_obsidian_service_worker_delete_guard_allows
+    local cleanup_deadline=$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))
+    local _VOID_SAFE_REMOVE_FINAL_GUARD=_obsidian_service_worker_delete_guard_allows
     local guarded_rc=0
     clean_service_worker_cache "Obsidian" "$physical_cache" \
         _obsidian_service_worker_delete_guard_allows \
         "$cleanup_deadline" || guarded_rc=$?
     if [[ $guarded_rc -eq 75 ]]; then
-        mole_report_guard_stop "Obsidian Service Worker" \
-            mole_defer_cleanup_family "Obsidian"
+        void_report_guard_stop "Obsidian Service Worker" \
+            void_defer_cleanup_family "Obsidian"
         return 0
     fi
     [[ $guarded_rc -eq 0 ]] || return "$guarded_rc"
@@ -2407,7 +2407,7 @@ clean_obsidian_electron_caches() {
             debug_log "Refusing symlinked Obsidian cache leaf: $candidate -> $physical_leaf"
             continue
         fi
-        if mole_cleanup_targets_exist "$physical_leaf"/*; then
+        if void_cleanup_targets_exist "$physical_leaf"/*; then
             cache_targets+=("$physical_leaf"/*)
         fi
     done
@@ -2448,9 +2448,9 @@ clean_remote_desktop() {
 }
 # Append the regular files directly in $1 that are at least $2 seconds old,
 # limited to the lowercase extensions in $3 (space-separated, empty for any),
-# to _MOLE_STALE_FILES. Links, folders and unreadable mtimes are skipped; a
+# to _VOID_STALE_FILES. Links, folders and unreadable mtimes are skipped; a
 # future mtime reads as fresh.
-_mole_collect_stale_regular_files() {
+_void_collect_stale_regular_files() {
     local dir="$1" min_age="$2" extensions="${3:-}" now entry mtime ext physical
     [[ -d "$dir" && ! -L "$dir" ]] || return 0
     # A linked parent (LarkShell, Citro Labs) would point the sweep elsewhere.
@@ -2467,7 +2467,7 @@ _mole_collect_stale_regular_files() {
         mtime=$(get_file_mtime "$entry")
         [[ "$mtime" =~ ^[0-9]+$ && $mtime -gt 0 && $mtime -le $now ]] || continue
         [[ $((now - mtime)) -ge $min_age ]] || continue
-        _MOLE_STALE_FILES+=("$entry")
+        _VOID_STALE_FILES+=("$entry")
     done
 }
 
@@ -2476,27 +2476,27 @@ _mole_collect_stale_regular_files() {
 # update_downloading (490 MB, five months old in one probe), ego lite and
 # Tabbit keep Chromium updater payloads in crx_cache (196 MB and 236 MB). Only
 # regular files at least three days old: a fresh one is a download in progress
-# or waiting for the next quit. Same rule as Mole Mac's Update Package
+# or waiting for the next quit. Same rule as Void Mac's Update Package
 # Leftovers; its container rows (QQ, Tencent Meeting) stay out, since reading
 # another app's container raises the app-data prompt.
 clean_update_package_leftovers() {
-    local -a _MOLE_STALE_FILES=()
+    local -a _VOID_STALE_FILES=()
     local support="$HOME/Library/Application Support" dir
     for dir in "$support/LarkShell/update/update_downloading" \
         "$support/LarkInternational/update/update_downloading"; do
-        _mole_collect_stale_regular_files "$dir" 259200 "zip dmg pkg"
+        _void_collect_stale_regular_files "$dir" 259200 "zip dmg pkg"
     done
     for dir in "$support/Citro Labs/EgoUpdater/crx_cache" "$support/Tabbit/TabbitUpdater/crx_cache"; do
-        _mole_collect_stale_regular_files "$dir" 259200 ""
+        _void_collect_stale_regular_files "$dir" 259200 ""
     done
-    [[ ${#_MOLE_STALE_FILES[@]} -gt 0 ]] || return 0
-    safe_clean "${_MOLE_STALE_FILES[@]}" "Update package leftovers"
+    [[ ${#_VOID_STALE_FILES[@]} -gt 0 ]] || return 0
+    safe_clean "${_VOID_STALE_FILES[@]}" "Update package leftovers"
 }
 
 # Main entry for GUI app cleanup.
 clean_user_gui_applications() {
     # Product and media App Container rows share one recursive-handle budget.
-    local _MOLE_CONTAINER_CACHE_PROBE_DEADLINE=""
+    local _VOID_CONTAINER_CACHE_PROBE_DEADLINE=""
     # safe_clean stops the section spinner before it prints a row, so restart
     # it before each app group; otherwise the rest of the section runs with
     # nothing on screen.
@@ -2512,7 +2512,7 @@ clean_user_gui_applications() {
         group_rc=0
         "$app_group" || group_rc=$?
         if [[ ("$app_group" == "clean_download_managers" && $group_rc -ne 0) ]] ||
-            { declare -f mole_rc_timeout_or_signal > /dev/null 2>&1 && mole_rc_timeout_or_signal "$group_rc"; }; then
+            { declare -f void_rc_timeout_or_signal > /dev/null 2>&1 && void_rc_timeout_or_signal "$group_rc"; }; then
             stop_section_spinner
             return "$group_rc"
         fi

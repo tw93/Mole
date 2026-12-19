@@ -280,7 +280,7 @@ func TestReadScanDirRetriesInterruptedOpen(t *testing.T) {
 }
 
 func TestDirectoryHoldsSocketRetriesInterruptedOpen(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "mole-sock-")
+	dir, err := os.MkdirTemp("/tmp", "void-sock-")
 	if err != nil {
 		t.Fatal(err)
 	}

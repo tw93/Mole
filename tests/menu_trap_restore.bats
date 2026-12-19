@@ -7,7 +7,7 @@ load helpers/common
 # bin/uninstall.sh's session-end operation-log writer) is silently dropped.
 
 setup_file() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
 }
 
 @test "paginated_multi_select preserves the caller's EXIT trap" {
@@ -23,8 +23,8 @@ stty() { :; }
 tput() { :; }
 clear() { :; }
 printf_at() { :; }
-export MOLE_MANAGED_ALT_SCREEN=1
-export MOLE_READ_KEY_FORCE_CHAR=1
+export VOID_MANAGED_ALT_SCREEN=1
+export VOID_READ_KEY_FORCE_CHAR=1
 
 # Arm an outer EXIT trap exactly like bin/uninstall.sh does.
 trap 'echo OUTER_EXIT_MARKER' EXIT
@@ -54,8 +54,8 @@ enter_alt_screen() { :; }
 leave_alt_screen() { :; }
 stty() { :; }
 tput() { :; }
-export MOLE_MANAGED_ALT_SCREEN=1
-export MOLE_READ_KEY_FORCE_CHAR=1
+export VOID_MANAGED_ALT_SCREEN=1
+export VOID_READ_KEY_FORCE_CHAR=1
 
 # Feed input via redirection, NOT a pipe: a pipe would run the menu in a
 # subshell and hide its trap manipulation from this shell.
@@ -80,7 +80,7 @@ enter_alt_screen() { :; }
 leave_alt_screen() { :; }
 stty() { :; }
 tput() { :; }
-export MOLE_MANAGED_ALT_SCREEN=1
+export VOID_MANAGED_ALT_SCREEN=1
 
 cleanup() { echo OUTER_CLEANUP_MARKER; }
 trap cleanup EXIT
@@ -100,7 +100,7 @@ EOF
 }
 
 @test "simple paginated_multi_select keeps the caller's cleanup and interrupt handlers" {
-    # lib/ui/menu_simple.sh backs `mo clean --whitelist`, where bin/clean.sh
+    # lib/ui/menu_simple.sh backs `vo clean --whitelist`, where bin/clean.sh
     # has already armed `trap 'cleanup EXIT $?' EXIT` with its own cleanup().
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -111,7 +111,7 @@ enter_alt_screen() { :; }
 leave_alt_screen() { :; }
 stty() { :; }
 tput() { :; }
-export MOLE_MANAGED_ALT_SCREEN=1
+export VOID_MANAGED_ALT_SCREEN=1
 
 cleanup() { echo "OUTER_CLEANUP_MARKER $1"; }
 handle_interrupt() { echo OUTER_INTERRUPT_MARKER; }
@@ -143,7 +143,7 @@ EOF
 set -euo pipefail
 
 # The footer is the only place that teaches multi-select. Dropping it on a
-# narrow terminal made `mo uninstall` read as single-select (#1382), so every
+# narrow terminal made `vo uninstall` read as single-select (#1382), so every
 # control-footer variant except the filter-mode one must keep it.
 awk '
     /^[[:space:]]*#/ { next }
@@ -191,18 +191,18 @@ tput() { if [[ "$1" == cols ]]; then echo "$COLUMNS"; else echo "$LINES"; fi; }
 read_key() { echo QUIT; }
 items=()
 for ((i=0; i<40; i++)); do items+=("App $i"); done
-MOLE_MENU_META_SIZEKB=1
+VOID_MENU_META_SIZEKB=1
 LINES=12
 while IFS=$'\t' read -r kind cols mode select_all; do
     printf '===CASE:%s:%s:%s:%s===\n' "$kind" "$cols" "$mode" "$select_all" >&2
     (
         export COLUMNS="$cols" LINES=12 LC_ALL=C
         if [[ "$kind" == browse ]]; then
-            export MOLE_MENU_SORT_MODE="$mode" _MOLE_MENU_SELECT_ALL="$select_all"
-            unset MOLE_READ_KEY_FORCE_CHAR
+            export VOID_MENU_SORT_MODE="$mode" _VOID_MENU_SELECT_ALL="$select_all"
+            unset VOID_READ_KEY_FORCE_CHAR
         else
-            export MOLE_READ_KEY_FORCE_CHAR=1
-            unset MOLE_MENU_SORT_MODE _MOLE_MENU_SELECT_ALL
+            export VOID_READ_KEY_FORCE_CHAR=1
+            unset VOID_MENU_SORT_MODE _VOID_MENU_SELECT_ALL
         fi
         paginated_multi_select Pick "${items[@]}" || true
     ) < /dev/null

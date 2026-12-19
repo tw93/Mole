@@ -3,17 +3,17 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home app-caches
+    void_test_setup_home app-caches
 
     # Prevent AppleScript permission dialogs during tests
-    MOLE_TEST_MODE=1
-    export MOLE_TEST_MODE
+    VOID_TEST_MODE=1
+    export VOID_TEST_MODE
 
     mkdir -p "$HOME"
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 make_fusion_version_dir() {
@@ -81,14 +81,14 @@ outer_guard() {
     esac
     return 0
 }
-_MOLE_SAFE_REMOVE_FINAL_GUARD=outer_guard
+_VOID_SAFE_REMOVE_FINAL_GUARD=outer_guard
 rc=0
 if [[ "$family" == shared ]]; then
     clean_code_editors || rc=$?
 else
-    mole_safe_clean_app_cache Discord "$fixture_entry" 'Discord cache' || rc=$?
+    void_safe_clean_app_cache Discord "$fixture_entry" 'Discord cache' || rc=$?
 fi
-[[ "$_MOLE_SAFE_REMOVE_FINAL_GUARD" == outer_guard ]] || exit 1
+[[ "$_VOID_SAFE_REMOVE_FINAL_GUARD" == outer_guard ]] || exit 1
 case "$scenario" in
     idle) [[ ! -e "$fixture_entry" ]] || exit 1 ;;
     *) [[ -f "$fixture_entry" ]] || exit 1 ;;
@@ -100,7 +100,7 @@ if [[ "$scenario" == final-swap || "$scenario" == post-size-swap ]]; then
     [[ -f "$HOME/authored/entry" && -f "${fixture_entry%/*}.old/entry" ]] || exit 1
 fi
 if [[ "$scenario" == outer-signal ]]; then
-    [[ "$rc" == 130 && "${MOLE_CLEAN_CANCEL_STATUS:-0}" == 130 ]] || exit 1
+    [[ "$rc" == 130 && "${VOID_CLEAN_CANCEL_STATUS:-0}" == 130 ]] || exit 1
 fi
 printf 'PASS\n'
 EOF
@@ -248,7 +248,7 @@ safe_clean() {
         "Autodesk cache") echo "UNEXPECTED_CLEAN:${!#}" ;;
     esac
 }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 note_activity() { :; }
 clean_3d_tools
 EOF
@@ -435,7 +435,7 @@ safe_clean() { printf '%s\n' "$@" >> "$HOME/clean-trace"; }
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 note_activity() { :; }
-mole_defer_cleanup_family() { printf 'deferred %s\n' "$1" >> "$HOME/clean-trace"; }
+void_defer_cleanup_family() { printf 'deferred %s\n' "$1" >> "$HOME/clean-trace"; }
 
 running=true
 clean_xcode_tools
@@ -488,7 +488,7 @@ _simulator_device_leaf_delete_guard_allows "$leaf" || exit 2
 /usr/bin/plutil -replace state -integer 3 "$devices/OFF/device.plist"
 rc=0
 _simulator_device_leaf_delete_guard_allows "$leaf" || rc=$?
-[[ $rc -ne 0 && "$_MOLE_SAFE_CLEAN_SKIP_PATH" == "$leaf" ]] || exit 3
+[[ $rc -ne 0 && "$_VOID_SAFE_CLEAN_SKIP_PATH" == "$leaf" ]] || exit 3
 # A path outside the listed leaves is never accepted.
 /usr/bin/plutil -replace state -integer 1 "$devices/OFF/device.plist"
 mkdir -p "$devices/OFF/data/Documents"
@@ -516,7 +516,7 @@ safe_clean() { printf 'cleaned %s\n' "$@" >> "$HOME/clean-trace"; }
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 note_activity() { :; }
-mole_defer_cleanup_family() { printf 'deferred %s\n' "$1" >> "$HOME/clean-trace"; }
+void_defer_cleanup_family() { printf 'deferred %s\n' "$1" >> "$HOME/clean-trace"; }
 : > "$HOME/clean-trace"
 [[ -n "$(_simulator_device_leaf_targets)" ]] || { echo "NO_LEAF_LISTED"; exit 1; }
 clean_xcode_tools
@@ -531,7 +531,7 @@ EOF
 @test "simulator device leaves go through the real sink, skipping only a device that booted" {
     local fixture_home="$HOME/simulator-leaves-real-sink"
     run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
-        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+        VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 mkdir -p "$HOME"
 devices="$HOME/Library/Developer/CoreSimulator/Devices"
@@ -1014,7 +1014,7 @@ touch "$profile_dir/Cache/data_0"
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 pgrep() { return 0; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 safe_clean() { echo "CLEAN:$*"; }
 clean_figma_desktop_caches
 EOF
@@ -1313,7 +1313,7 @@ EOF
 @test "named Application Support caches keep running and unknown owners and recheck after sizing" {
     for mode in running unknown starts-during-size idle; do
         run env HOME="$BATS_TEST_TMPDIR/named-$mode" PROJECT_ROOT="$PROJECT_ROOT" MODE="$mode" \
-            MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+            VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 mkdir -p "$HOME/Library/Application Support/discord/Cache"
 target="$HOME/Library/Application Support/discord/Cache/entry"
@@ -1386,7 +1386,7 @@ source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 safe_clean() { :; }
 # Roots sharing a label arrive as one call, so print every target.
 safe_clean_guarded() { echo "SCG|$1|${*:2}"; }
-mole_cleanup_targets_exist() { return 0; }
+void_cleanup_targets_exist() { return 0; }
 feishu_or_lark_running() { return 1; }
 clean_service_worker_cache() { echo "SW|$1|$2"; }
 clean_communication_apps
@@ -1412,8 +1412,8 @@ source "$PROJECT_ROOT/lib/clean/caches.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 safe_clean() { :; }
 safe_clean_guarded() { echo "SCG|$2"; }
-mole_cleanup_targets_exist() { return 0; }
-mole_defer_cleanup_family() { echo "DEFER|$1"; }
+void_cleanup_targets_exist() { return 0; }
+void_defer_cleanup_family() { echo "DEFER|$1"; }
 feishu_or_lark_running() { return 0; }
 clean_service_worker_cache() { echo "SW|$2"; }
 clean_communication_apps
@@ -1474,7 +1474,7 @@ safe_clean() {
     for arg in "$@"; do
         printf 'CLEAN:%s\n' "$arg"
     done
-    printf 'FINAL:%s\n' "${_MOLE_SAFE_REMOVE_FINAL_GUARD:-none}"
+    printf 'FINAL:%s\n' "${_VOID_SAFE_REMOVE_FINAL_GUARD:-none}"
 }
 clean_notion_partition_disk_caches
 EOF
@@ -1501,7 +1501,7 @@ touch "$partitions/notion/Cache/Cache_Data/f_0001"
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 notion_running() { return 0; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 safe_clean() { echo "CLEAN:$*"; }
 clean_notion_partition_disk_caches
 EOF
@@ -1519,7 +1519,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/caches.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 notion_running() { return 0; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 safe_remove() { echo "UNEXPECTED_REMOVE:$1"; return 0; }
 clean_notion_service_worker_caches
 EOF
@@ -1537,7 +1537,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/caches.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 notion_running() { return 2; }
-mole_defer_cleanup_family() { echo "UNEXPECTED_DEFER:$1"; }
+void_defer_cleanup_family() { echo "UNEXPECTED_DEFER:$1"; }
 safe_remove() { echo "UNEXPECTED_REMOVE:$1"; return 0; }
 note_activity() { :; }
 clean_notion_service_worker_caches
@@ -1597,7 +1597,7 @@ futu_running() {
     esac
 }
 note_activity() { :; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 safe_clean() { echo "UNGUARDED:$*"; }
 safe_clean_guarded() {
     local guard="$1"
@@ -1712,7 +1712,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/caches.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 feishu_or_lark_running() { return 0; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 safe_remove() { echo "UNEXPECTED_REMOVE:$1"; return 0; }
 clean_feishu_service_worker_caches
 EOF
@@ -1731,7 +1731,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/caches.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 feishu_or_lark_running() { return 2; }
-mole_defer_cleanup_family() { echo "UNEXPECTED_DEFER:$1"; }
+void_defer_cleanup_family() { echo "UNEXPECTED_DEFER:$1"; }
 safe_remove() { echo "UNEXPECTED_REMOVE:$1"; return 0; }
 note_activity() { :; }
 clean_feishu_service_worker_caches
@@ -1755,7 +1755,7 @@ cache="$HOME/Library/Application Support/LarkShell/aha/users/57bea93a/profile_ex
 candidate="$cache/origin/cache"
 mkdir -p "$candidate"
 feishu_or_lark_running() { [[ -e "$marker" ]] && return 0 || return 1; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 safe_remove() { echo "UNEXPECTED_REMOVE:$1"; return 0; }
 note_activity() { :; }
 run_with_timeout() {
@@ -2047,7 +2047,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 safe_clean() { echo "CLEAN:$1"; }
 note_activity() { :; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 clean_editor_obsolete_extensions
 EOF
 }
@@ -2534,7 +2534,7 @@ EOF
     mkdir -p "$isolated_home/Library/Developer/Xcode/DerivedData/App-abc"
 
     run env HOME="$isolated_home" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_CURRENT_COMMAND=clean /bin/bash --noprofile --norc << 'EOF'
+        VOID_CURRENT_COMMAND=clean /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
@@ -2543,13 +2543,13 @@ _xcode_cleanup_process_state() { return 1; }
 safe_remove() { echo "DELETE:$1"; }
 note_activity() { :; }
 for size_status in 124 130; do
-    MOLE_CLEAN_CANCEL_STATUS=0
-    MOLE_CLEAN_SIZING_TIMEOUTS=0
+    VOID_CLEAN_CANCEL_STATUS=0
+    VOID_CLEAN_SIZING_TIMEOUTS=0
     eval "get_path_size_kb() { return $size_status; }"
     rc=0
     clean_xcode_derived_data || rc=$?
     printf 'SIZE=%s RC=%s CANCEL=%s PARTIAL=%s\n' "$size_status" "$rc" \
-        "$MOLE_CLEAN_CANCEL_STATUS" "$MOLE_CLEAN_SIZING_TIMEOUTS"
+        "$VOID_CLEAN_CANCEL_STATUS" "$VOID_CLEAN_SIZING_TIMEOUTS"
 done
 EOF
 
@@ -2582,7 +2582,7 @@ safe_clean() {
     esac
 }
 safe_clean_guarded() { echo "UNEXPECTED_GUARDED:$*"; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 note_activity() { :; }
 clean_3d_tools
 INNER
@@ -2627,7 +2627,7 @@ INNER
     local db="$HOME/Library/Caches/com.autodesk.AcCoreConsole/Cache.db"
     touch "$db"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 # The owner probe reads one `ps` snapshot rather than forking pgrep per
@@ -2655,15 +2655,15 @@ INNER
 }
 
 @test "safe_remove deletes an idle reverse-DNS user cache" {
-    mole_test_fake_command lsof 'exit 1'
+    void_test_fake_command lsof 'exit 1'
     mkdir -p "$HOME/Library/Caches/com.example.idleapp"
     local db="$HOME/Library/Caches/com.example.idleapp/Cache.db"
     touch "$db"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 ps() { printf '%s\n' '  PID  PPID COMM ARGS'; }
 oplog_enabled() { return 1; }
 log_operation() { :; }
@@ -2696,7 +2696,7 @@ INNER
     make_fusion_version_dir "$equal" "2.0.200"
     ln -s "$current/Autodesk Fusion.app" "$prod/Autodesk Fusion.app"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
@@ -2740,7 +2740,7 @@ INNER
     ln -s "$external" "$prod/ffffffffffffffffffffffffffffffffffffffff"
     ln -s "$current/Autodesk Fusion.app" "$prod/Autodesk Fusion.app"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
@@ -2803,7 +2803,7 @@ source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 pgrep() { return 0; }
 get_path_size_kb() { echo "1024"; }
 safe_remove() { echo "UNEXPECTED_REMOVE:$1"; return 0; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 note_activity() { :; }
 debug_log() { :; }
 DRY_RUN=false
@@ -2831,7 +2831,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 pgrep() { [[ "$*" == *streamer* ]]; }
 safe_remove() { echo "UNEXPECTED_REMOVE:$1"; return 0; }
-mole_defer_cleanup_family() { echo "DEFER:$1"; }
+void_defer_cleanup_family() { echo "DEFER:$1"; }
 note_activity() { :; }
 debug_log() { :; }
 DRY_RUN=false
@@ -2906,7 +2906,7 @@ INNER
     make_fusion_version_dir "$old" "2.0.100"
     ln -s "$current/Autodesk Fusion.app" "$prod/Autodesk Fusion.app"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
@@ -2937,7 +2937,7 @@ INNER
     make_fusion_version_dir "$old" "2.0.100"
     ln -s "$current/Autodesk Fusion.app" "$prod/Autodesk Fusion.app"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
@@ -2966,7 +2966,7 @@ INNER
     make_fusion_version_dir "$replacement" "2.0.100"
     ln -s "$current/Autodesk Fusion.app" "$prod/Autodesk Fusion.app"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=0 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
@@ -3052,7 +3052,7 @@ _autodesk_fusion_delete_guard_allows() {
     return 0
 }
 safe_remove() {
-    local final_guard="${_MOLE_SAFE_REMOVE_FINAL_GUARD:-}"
+    local final_guard="${_VOID_SAFE_REMOVE_FINAL_GUARD:-}"
     [[ -n "$final_guard" ]] || return 99
     "$final_guard" "$1" || return $?
     command rm -rf "$1"
@@ -3081,7 +3081,7 @@ INNER
     make_fusion_version_dir "$old" "2.0.100"
     ln -s "$current/Autodesk Fusion.app" "$prod/Autodesk Fusion.app"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean /bin/bash --noprofile --norc << 'INNER'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_CURRENT_COMMAND=clean /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
@@ -3091,19 +3091,19 @@ guard_calls=0
 _autodesk_fusion_delete_guard_allows() {
     guard_calls=$((guard_calls + 1))
     [[ $guard_calls -lt 2 ]] && return 0
-    _MOLE_AUTODESK_FUSION_GUARD_REASON="interrupted"
+    _VOID_AUTODESK_FUSION_GUARD_REASON="interrupted"
     return 130
 }
 note_activity() { :; }
 debug_log() { :; }
 DRY_RUN=false
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CLEAN_CANCEL_STATUS=0
 set +e
 clean_autodesk_fusion_old_bundles
 cleanup_rc=$?
 set -e
 printf 'RC:%s CANCEL:%s CALLS:%s\n' \
-    "$cleanup_rc" "$MOLE_CLEAN_CANCEL_STATUS" "$guard_calls"
+    "$cleanup_rc" "$VOID_CLEAN_CANCEL_STATUS" "$guard_calls"
 [[ $cleanup_rc -eq 130 ]]
 INNER
 
@@ -3134,23 +3134,23 @@ old="$prod/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 marker="$HOME/streamer-started"
 autodesk_cache_process_state() { [[ -e "$marker" ]]; }
 _autodesk_fusion_resolve_current_version() {
-    _MOLE_AUTODESK_FUSION_RESOLVED_DIR="$current"
-    _MOLE_AUTODESK_FUSION_RESOLVED_VERSION="2.0.200"
+    _VOID_AUTODESK_FUSION_RESOLVED_DIR="$current"
+    _VOID_AUTODESK_FUSION_RESOLVED_VERSION="2.0.200"
     : > "$marker"
 }
-_mole_snapshot_path_identity "$old"
-_MOLE_AUTODESK_FUSION_GUARD_ROOT="$prod"
-_MOLE_AUTODESK_FUSION_GUARD_CURRENT_DIR="$current"
-_MOLE_AUTODESK_FUSION_GUARD_CURRENT_VERSION="2.0.200"
-_MOLE_AUTODESK_FUSION_GUARD_DEADLINE=$((SECONDS + 10))
-_MOLE_AUTODESK_FUSION_GUARD_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-_MOLE_AUTODESK_FUSION_GUARD_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-_MOLE_AUTODESK_FUSION_GUARD_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+_void_snapshot_path_identity "$old"
+_VOID_AUTODESK_FUSION_GUARD_ROOT="$prod"
+_VOID_AUTODESK_FUSION_GUARD_CURRENT_DIR="$current"
+_VOID_AUTODESK_FUSION_GUARD_CURRENT_VERSION="2.0.200"
+_VOID_AUTODESK_FUSION_GUARD_DEADLINE=$((SECONDS + 10))
+_VOID_AUTODESK_FUSION_GUARD_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+_VOID_AUTODESK_FUSION_GUARD_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+_VOID_AUTODESK_FUSION_GUARD_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
 set +e
 _autodesk_fusion_delete_guard_allows "$old"
 guard_rc=$?
 set -e
-printf 'RC:%s REASON:%s\n' "$guard_rc" "$_MOLE_AUTODESK_FUSION_GUARD_REASON"
+printf 'RC:%s REASON:%s\n' "$guard_rc" "$_VOID_AUTODESK_FUSION_GUARD_REASON"
 INNER
 
     [ "$status" -eq 0 ] || {
@@ -3195,21 +3195,21 @@ run_with_timeout() {
     fi
     "$@"
 }
-_mole_snapshot_path_identity "$old"
-_MOLE_AUTODESK_FUSION_GUARD_ROOT="$prod"
-_MOLE_AUTODESK_FUSION_GUARD_CURRENT_DIR="$current"
-_MOLE_AUTODESK_FUSION_GUARD_CURRENT_VERSION="2.0.200"
-_MOLE_AUTODESK_FUSION_GUARD_DEADLINE=$((SECONDS + 10))
-_MOLE_AUTODESK_FUSION_GUARD_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-_MOLE_AUTODESK_FUSION_GUARD_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-_MOLE_AUTODESK_FUSION_GUARD_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+_void_snapshot_path_identity "$old"
+_VOID_AUTODESK_FUSION_GUARD_ROOT="$prod"
+_VOID_AUTODESK_FUSION_GUARD_CURRENT_DIR="$current"
+_VOID_AUTODESK_FUSION_GUARD_CURRENT_VERSION="2.0.200"
+_VOID_AUTODESK_FUSION_GUARD_DEADLINE=$((SECONDS + 10))
+_VOID_AUTODESK_FUSION_GUARD_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+_VOID_AUTODESK_FUSION_GUARD_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+_VOID_AUTODESK_FUSION_GUARD_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
 set +e
 _autodesk_fusion_delete_guard_allows "$old"
 guard_rc=$?
 set -e
 plutil_calls=$(wc -l < "$plutil_counter" | tr -d '[:space:]')
 printf 'RC:%s REASON:%s PLUTIL:%s\n' \
-    "$guard_rc" "$_MOLE_AUTODESK_FUSION_GUARD_REASON" "$plutil_calls"
+    "$guard_rc" "$_VOID_AUTODESK_FUSION_GUARD_REASON" "$plutil_calls"
 INNER
 
     [ "$status" -eq 0 ] || {
@@ -3246,20 +3246,20 @@ autodesk_cache_process_state() {
     fi
     return 1
 }
-_mole_snapshot_path_identity "$old"
-_MOLE_AUTODESK_FUSION_GUARD_ROOT="$prod"
-_MOLE_AUTODESK_FUSION_GUARD_CURRENT_DIR="$current"
-_MOLE_AUTODESK_FUSION_GUARD_CURRENT_VERSION="2.0.200"
-_MOLE_AUTODESK_FUSION_GUARD_DEADLINE=$((SECONDS + 10))
-_MOLE_AUTODESK_FUSION_GUARD_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-_MOLE_AUTODESK_FUSION_GUARD_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-_MOLE_AUTODESK_FUSION_GUARD_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+_void_snapshot_path_identity "$old"
+_VOID_AUTODESK_FUSION_GUARD_ROOT="$prod"
+_VOID_AUTODESK_FUSION_GUARD_CURRENT_DIR="$current"
+_VOID_AUTODESK_FUSION_GUARD_CURRENT_VERSION="2.0.200"
+_VOID_AUTODESK_FUSION_GUARD_DEADLINE=$((SECONDS + 10))
+_VOID_AUTODESK_FUSION_GUARD_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+_VOID_AUTODESK_FUSION_GUARD_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+_VOID_AUTODESK_FUSION_GUARD_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
 set +e
 _autodesk_fusion_delete_guard_allows "$old"
 guard_rc=$?
 set -e
 printf 'RC:%s REASON:%s PROCESS:%s\n' \
-    "$guard_rc" "$_MOLE_AUTODESK_FUSION_GUARD_REASON" "$process_calls"
+    "$guard_rc" "$_VOID_AUTODESK_FUSION_GUARD_REASON" "$process_calls"
 INNER
 
     [ "$status" -eq 0 ] || {
@@ -3304,21 +3304,21 @@ run_with_timeout() {
     fi
     "$@"
 }
-_mole_snapshot_path_identity "$old"
-_MOLE_AUTODESK_FUSION_GUARD_ROOT="$prod"
-_MOLE_AUTODESK_FUSION_GUARD_CURRENT_DIR="$current"
-_MOLE_AUTODESK_FUSION_GUARD_CURRENT_VERSION="2.0.200"
-_MOLE_AUTODESK_FUSION_GUARD_DEADLINE=$((SECONDS + 10))
-_MOLE_AUTODESK_FUSION_GUARD_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-_MOLE_AUTODESK_FUSION_GUARD_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-_MOLE_AUTODESK_FUSION_GUARD_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+_void_snapshot_path_identity "$old"
+_VOID_AUTODESK_FUSION_GUARD_ROOT="$prod"
+_VOID_AUTODESK_FUSION_GUARD_CURRENT_DIR="$current"
+_VOID_AUTODESK_FUSION_GUARD_CURRENT_VERSION="2.0.200"
+_VOID_AUTODESK_FUSION_GUARD_DEADLINE=$((SECONDS + 10))
+_VOID_AUTODESK_FUSION_GUARD_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+_VOID_AUTODESK_FUSION_GUARD_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+_VOID_AUTODESK_FUSION_GUARD_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
 set +e
 _autodesk_fusion_delete_guard_allows "$old"
 guard_rc=$?
 set -e
 plutil_calls=$(wc -l < "$plutil_counter" | tr -d '[:space:]')
 printf 'RC:%s REASON:%s PLUTIL:%s\n' \
-    "$guard_rc" "$_MOLE_AUTODESK_FUSION_GUARD_REASON" "$plutil_calls"
+    "$guard_rc" "$_VOID_AUTODESK_FUSION_GUARD_REASON" "$plutil_calls"
 INNER
 
     [ "$status" -eq 0 ] || {
@@ -3336,7 +3336,7 @@ INNER
     make_fusion_version_dir "$current" "2.0.200"
     touch "$prod/Autodesk Fusion.app"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc << 'INNER'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
@@ -3355,8 +3355,8 @@ _autodesk_fusion_resolve_current_version \
     "$HOME/Library/Application Support/Autodesk/webdeploy/production" \
     "$((SECONDS + 10))"
 printf 'CURRENT:%s|%s\n' \
-    "$_MOLE_AUTODESK_FUSION_RESOLVED_DIR" \
-    "$_MOLE_AUTODESK_FUSION_RESOLVED_VERSION"
+    "$_VOID_AUTODESK_FUSION_RESOLVED_DIR" \
+    "$_VOID_AUTODESK_FUSION_RESOLVED_VERSION"
 INNER
 
     [ "$status" -eq 0 ] || {
@@ -3554,7 +3554,7 @@ source "$PROJECT_ROOT/lib/clean/caches.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 wechat_running() { return 0; }
 wecom_running() { return 1; }
-mole_report_guard_stop() { echo "DEFER"; }
+void_report_guard_stop() { echo "DEFER"; }
 clean_wechat_container_caches
 EOF
 
@@ -3589,7 +3589,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
-mole_pgrep_any() {
+void_pgrep_any() {
     while [[ $# -ge 2 ]]; do
         [[ "$1" == "-x" && "$2" == "企业微信" ]] && return 0
         shift 2
@@ -3664,20 +3664,20 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 wechat_or_wecom_running() { return 1; }
 _wechat_container_process_guard_allows() { return 0; }
-_mole_should_refuse_live_user_cache_path() { return 1; }
-export MOLE_UNINSTALL_MODE=1
+_void_should_refuse_live_user_cache_path() { return 1; }
+export VOID_UNINSTALL_MODE=1
 target="$container/Data/Documents/app_data/log/private"
-_MOLE_SAFE_CLEAN_BOUND_PATH=""
-_MOLE_SAFE_CLEAN_EXPECTED_PARENT=""
-_MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID=""
-_MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID=""
+_VOID_SAFE_CLEAN_BOUND_PATH=""
+_VOID_SAFE_CLEAN_EXPECTED_PARENT=""
+_VOID_SAFE_CLEAN_EXPECTED_PARENT_ID=""
+_VOID_SAFE_CLEAN_EXPECTED_TARGET_ID=""
 guard_rc=0
 _wechat_container_delete_guard_allows "$target" || guard_rc=$?
 if [[ $guard_rc -eq 0 ]]; then
     safe_remove "$target" true 1 "" \
-        "$_MOLE_SAFE_CLEAN_EXPECTED_PARENT" \
-        "$_MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID" \
-        "$_MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID" || true
+        "$_VOID_SAFE_CLEAN_EXPECTED_PARENT" \
+        "$_VOID_SAFE_CLEAN_EXPECTED_PARENT_ID" \
+        "$_VOID_SAFE_CLEAN_EXPECTED_TARGET_ID" || true
 fi
 printf 'GUARD:%s EXISTS:%s\n' "$guard_rc" \
     "$(test -f "$outside/Documents/app_data/log/private" && echo yes || echo no)"
@@ -3698,13 +3698,13 @@ touch "$target_path"
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 _wechat_container_process_guard_allows() { return 0; }
-_MOLE_SAFE_CLEAN_BOUND_PATH=""
-_MOLE_SAFE_CLEAN_EXPECTED_PARENT=""
-_MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID=""
-_MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID=""
+_VOID_SAFE_CLEAN_BOUND_PATH=""
+_VOID_SAFE_CLEAN_EXPECTED_PARENT=""
+_VOID_SAFE_CLEAN_EXPECTED_PARENT_ID=""
+_VOID_SAFE_CLEAN_EXPECTED_TARGET_ID=""
 _wechat_container_delete_guard_allows "$target_path"
 printf 'BOUND:%s\nPARENT:%s\n' \
-    "$_MOLE_SAFE_CLEAN_BOUND_PATH" "$_MOLE_SAFE_CLEAN_EXPECTED_PARENT"
+    "$_VOID_SAFE_CLEAN_BOUND_PATH" "$_VOID_SAFE_CLEAN_EXPECTED_PARENT"
 EOF
 
     [ "$status" -eq 0 ] || return 1
@@ -3769,7 +3769,7 @@ SH
 
 @test "named app cache guard escapes literal names and rechecks every removal" {
     run env HOME="$BATS_TEST_TMPDIR/named-literal" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 mkdir -p "$HOME/Library/Application Support/App[1]/Cache"
 touch "$HOME/Library/Application Support/App[1]/Cache/one" "$HOME/Library/Application Support/App[1]/Cache/two"
@@ -3782,7 +3782,7 @@ pgrep() {
 }
 get_cleanup_path_size_kb() { echo 1; }
 safe_remove() { echo "SINK:$1"; touch "$HOME/started"; }
-mole_safe_clean_app_cache 'App[1]' "$HOME/Library/Application Support/App[1]/Cache/one" \
+void_safe_clean_app_cache 'App[1]' "$HOME/Library/Application Support/App[1]/Cache/one" \
     "$HOME/Library/Application Support/App[1]/Cache/two" 'App cache'
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -3796,7 +3796,7 @@ EOF
     for owner in CodeBuddy 'CodeBuddy CN' WorkBuddy Unrelated; do
         for phase in initial after-size; do
             run env HOME="$BATS_TEST_TMPDIR/shared-$owner-$phase" PROJECT_ROOT="$PROJECT_ROOT" \
-                OWNER="$owner" PHASE="$phase" MOLE_TEST_NO_AUTH=1 /bin/bash <<'SH'
+                OWNER="$owner" PHASE="$phase" VOID_TEST_NO_AUTH=1 /bin/bash <<'SH'
 set -euo pipefail
 mkdir -p "$HOME/Library/Application Support/CodeBuddyExtension/Cache" "$HOME/Library/Application Support/CodeBuddyExtension/logs"
 touch "$HOME/Library/Application Support/CodeBuddyExtension/Cache/entry" "$HOME/Library/Application Support/CodeBuddyExtension/logs/entry"
@@ -3898,10 +3898,10 @@ SH
     assert_cache_final_owner_guard post-size-swap shared
 }
 
-@test "legacy analyzer cache sweep removes only flat analyzer files from ~/.cache/mole" {
+@test "legacy analyzer cache sweep removes only flat analyzer files from ~/.cache/void" {
     run env HOME="$BATS_TEST_TMPDIR/legacy-home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
-root="$HOME/.cache/mole"
+root="$HOME/.cache/void"
 mkdir -p "$root/analyzer" "$root/tmp"
 for i in 1 2 3; do printf x > "$root/abc00$i.cache"; done
 printf x > "$root/overview_sizes.json"
@@ -3924,16 +3924,16 @@ set -euo pipefail
 real="$HOME/elsewhere"
 mkdir -p "$real" "$HOME/.cache"
 printf x > "$real/a.cache"
-ln -s "$real" "$HOME/.cache/mole"
+ln -s "$real" "$HOME/.cache/void"
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
 start_legacy_analyzer_cache_sweep
-sweep_legacy_analyzer_cache_now "$HOME/.cache/mole"
-rm "$HOME/.cache/mole"; mkdir "$HOME/.cache/mole"; printf x > "$HOME/.cache/mole/b.cache"
+sweep_legacy_analyzer_cache_now "$HOME/.cache/void"
+rm "$HOME/.cache/void"; mkdir "$HOME/.cache/void"; printf x > "$HOME/.cache/void/b.cache"
 DRY_RUN=true
 start_legacy_analyzer_cache_sweep
 sleep 0.5
-ls -A "$real" "$HOME/.cache/mole" | tr '\n' ' '
+ls -A "$real" "$HOME/.cache/void" | tr '\n' ' '
 SCRIPT
     [ "$status" -eq 0 ]
     [[ "$output" == *"a.cache"* ]] || return 1
@@ -3943,13 +3943,13 @@ SCRIPT
 @test "clean starts the legacy analyzer cache sweep in the background" {
     run env HOME="$BATS_TEST_TMPDIR/legacy-bg" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
-root="$HOME/.cache/mole"
+root="$HOME/.cache/void"
 mkdir -p "$root"
 for i in $(seq 1 200); do printf x > "$root/f$i.cache"; done
 printf x > "$root/version_check"
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 start_legacy_analyzer_cache_sweep
 for _ in $(seq 1 50); do
     [[ -z "$(find "$root" -maxdepth 1 -name '*.cache' -print -quit)" ]] && break
@@ -3966,7 +3966,7 @@ SCRIPT
     # its own subshell and HOME so every case stays isolated without paying 16
     # full module-sourcing startups.
     run env BASE_HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-        PATH="/usr/bin:/bin" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        PATH="/usr/bin:/bin" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 pgrep() { return 1; }
@@ -4020,7 +4020,7 @@ EOF
 
 @test "simulator metadata uses root XML types rather than missing-key diagnostics" {
     run env HOME="$HOME/simulator-xml-types" PROJECT_ROOT="$PROJECT_ROOT" \
-        PATH="/usr/bin:/bin" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'SCRIPT'
+        PATH="/usr/bin:/bin" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 mkdir -p "$HOME/device"
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -4069,7 +4069,7 @@ done
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 _wechat_container_process_guard_allows() { return 0; }
-mole_cleanup_targets_exist() { return 0; }
+void_cleanup_targets_exist() { return 0; }
 safe_clean_guarded() { echo "SCG|${*: -1}|$(($# - 2))"; }
 clean_wechat_container_caches
 EOF
@@ -4183,7 +4183,7 @@ safe_clean_guarded() {
     for arg in "$@"; do
         printf 'CLEAN:%s\n' "$arg"
     done
-    printf 'FINAL:%s\n' "${_MOLE_SAFE_REMOVE_FINAL_GUARD:-none}"
+    printf 'FINAL:%s\n' "${_VOID_SAFE_REMOVE_FINAL_GUARD:-none}"
 }
 clean_obsidian_electron_caches
 EOF
@@ -4208,7 +4208,7 @@ EOF
     local state
     for state in idle running unknown sink-flip root-symlink leaf-symlink; do
         run env HOME="$base-$state" PROJECT_ROOT="$PROJECT_ROOT" STATE="$state" \
-            PATH="/usr/bin:/bin" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+            PATH="/usr/bin:/bin" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 support="$HOME/Library/Application Support/obsidian"
 if [[ "$STATE" == "root-symlink" ]]; then
@@ -4229,7 +4229,7 @@ fi
 
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 note_activity() { :; }
 obsidian_calls=0
 obsidian_running() {
@@ -4297,7 +4297,7 @@ source "$PROJECT_ROOT/lib/clean/caches.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
 obsidian_running() { return 1; }
 clean_service_worker_cache() {
-    echo "SW|$1|$2|$3|${_MOLE_SAFE_REMOVE_FINAL_GUARD:-none}"
+    echo "SW|$1|$2|$3|${_VOID_SAFE_REMOVE_FINAL_GUARD:-none}"
 }
 clean_obsidian_service_worker_caches
 EOF
@@ -4315,7 +4315,7 @@ EOF
     local state
     for state in idle running unknown mid-run index-only root-symlink child-symlink; do
         run env HOME="$base-$state" PROJECT_ROOT="$PROJECT_ROOT" STATE="$state" \
-            PATH="/usr/bin:/bin" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+            PATH="/usr/bin:/bin" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 support="$HOME/Library/Application Support/obsidian"
 sw="$support/Service Worker"
@@ -4340,7 +4340,7 @@ fi
 
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 note_activity() { :; }
 sw_calls=0
 obsidian_running() {
@@ -4393,7 +4393,7 @@ EOF
 
 @test "clean_note_apps cleans Obsidian Electron and Service Worker caches in dry-run and real mode and stops on signal" {
     local base="$HOME/iso-obsidian-note-apps"
-    run env HOME="$base" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$base" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 support="$HOME/Library/Application Support/obsidian"
@@ -4414,14 +4414,14 @@ printf '{}' > "$support/obsidian.json"
 source "$PROJECT_ROOT/bin/clean.sh"
 obsidian_running() { return 1; }
 DRY_RUN=true
-MOLE_DRY_RUN=1
+VOID_DRY_RUN=1
 note_activity() { :; }
 echo "=== DRY RUN ==="
 clean_note_apps
 [[ -f "$support/Cache/Cache_Data/f_0001" && -f "$support/Code Cache/js/bytecode" && -f "$support/Service Worker/CacheStorage/origin-1/cache-1/payload" ]] || exit 1
 
 DRY_RUN=false
-MOLE_DRY_RUN=0
+VOID_DRY_RUN=0
 echo "=== REAL RUN ==="
 clean_note_apps
 

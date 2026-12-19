@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Release end-to-end run of Mole CLI (macOS) on a real Mac, driven like a user.
+"""Release end-to-end run of Void CLI (macOS) on a real Mac, driven like a user.
 
 Installs a throwaway app (IINA, verified against its GitHub digest and Apple
 notarization), launches it so it writes real leftovers, uninstalls it with
-`mo uninstall` through a real terminal, finds its DMG with `mo installer` and
-deletes it from `mo analyze`, then runs every other command read-only.
+`vo uninstall` through a real terminal, finds its DMG with `vo installer` and
+deletes it from `vo analyze`, then runs every other command read-only.
 
 Only the fixture app, its leftovers and its DMG are changed; clean, optimize,
 purge and the rest run as dry runs, and nothing asks for a password. The run
@@ -12,7 +12,7 @@ refuses to start when the Mac already has the fixture app or any of its data,
 so it never removes something the user owns. Removed items go to the Trash.
 
 Usage: scripts/e2e_macos.py [--skip-build] [--keep-going]
-Report: ~/Library/Logs/mole-e2e/<run>/report.json plus one transcript per step.
+Report: ~/Library/Logs/void-e2e/<run>/report.json plus one transcript per step.
 """
 
 import argparse
@@ -37,13 +37,13 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-MOLE = ROOT / "mole"
+VOID = ROOT / "void"
 HOME = Path.home()
 FIXTURE_REPO = "iina/iina"
 FIXTURE_APP = "IINA"
 FIXTURE_BUNDLE = "com.colliderli.iina"
 APP_PATH = Path("/Applications") / f"{FIXTURE_APP}.app"
-OPLOG = HOME / "Library/Logs/mole/operations.log"
+OPLOG = HOME / "Library/Logs/void/operations.log"
 TRASH = HOME / ".Trash"
 LEFTOVER_ROOTS = [
     "Library/Preferences", "Library/Application Support", "Library/Caches",
@@ -69,7 +69,7 @@ def plain(data):
 
 def run_env():
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith("MOLE_TEST") and k not in ("MO_NO_OPLOG", "MOLE_DRY_RUN")}
+           if not k.startswith("VOID_TEST") and k not in ("VO_NO_OPLOG", "VOID_DRY_RUN")}
     env["TERM"] = "xterm-256color"
     return env
 
@@ -162,11 +162,11 @@ class Terminal:
 class Run:
     def __init__(self, keep_going):
         self.id = time.strftime("%Y%m%d-%H%M%S")
-        self.dir = HOME / "Library/Logs/mole-e2e" / self.id
+        self.dir = HOME / "Library/Logs/void-e2e" / self.id
         self.dir.mkdir(parents=True, exist_ok=True)
         self.keep_going = keep_going
         self.steps = []
-        self.token = f"mole-e2e-{self.id}"
+        self.token = f"void-e2e-{self.id}"
         self.started = time.strftime("%Y-%m-%d %H:%M:%S")
         self.dmg = None
         self.leftovers = []
@@ -248,8 +248,8 @@ def trashed(prefix):
 
 
 def preflight(run):
-    if not MOLE.is_file():
-        raise Refused(f"{MOLE} not found")
+    if not VOID.is_file():
+        raise Refused(f"{VOID} not found")
     if APP_PATH.exists() or fixture_pids():
         raise Refused(f"{APP_PATH} already exists or runs; this run only removes an app it installed")
     hits = capture(["/usr/bin/mdfind", f"kMDItemCFBundleIdentifier == '{FIXTURE_BUNDLE}'"]).stdout.split("\n")
@@ -261,7 +261,7 @@ def preflight(run):
         raise Refused(f"this Mac already has {FIXTURE_APP} data ({traces[0]}); the uninstall would remove it")
     sha = capture(["git", "rev-parse", "--short", "HEAD"]).stdout.strip()
     dirty = bool(capture(["git", "status", "--porcelain"]).stdout.strip())
-    version = capture([str(MOLE), "--version"]).stdout.split("\n")
+    version = capture([str(VOID), "--version"]).stdout.split("\n")
     return f"{sha}{' (dirty)' if dirty else ''}, {' '.join(v for v in version if v).strip()}"
 
 
@@ -302,7 +302,7 @@ def download(run):
 
 
 def install(run):
-    mount = Path(tempfile.mkdtemp(prefix="mole-e2e-mnt-"))
+    mount = Path(tempfile.mkdtemp(prefix="void-e2e-mnt-"))
     attach = capture(["/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen",
                       "-mountpoint", str(mount), str(run.dmg)])
     if attach.returncode:
@@ -351,7 +351,7 @@ def launch(run):
 
 def uninstall(run):
     offset = oplog_size()
-    term = Terminal([str(MOLE), "uninstall", FIXTURE_APP], run.log("uninstall"))
+    term = Terminal([str(VOID), "uninstall", FIXTURE_APP], run.log("uninstall"))
     try:
         term.expect(r"Matched \d+ app", 180)
         matched = term.expect(r"Matched (\d+) app", 1).group(1)
@@ -385,7 +385,7 @@ def uninstall(run):
     finally:
         term.close()
     if rc != 0:
-        raise StepFailed(f"mo uninstall exited {rc}")
+        raise StepFailed(f"vo uninstall exited {rc}")
     if APP_PATH.exists():
         raise StepFailed(f"{APP_PATH} is still there")
     remaining = [p for p in fixture_traces() if p in run.leftovers]
@@ -400,20 +400,20 @@ def uninstall(run):
 
 
 def history(run):
-    result = capture([str(MOLE), "history", "--json", "--limit", "50"])
+    result = capture([str(VOID), "history", "--json", "--limit", "50"])
     if result.returncode:
-        raise StepFailed(f"mo history --json exited {result.returncode}")
+        raise StepFailed(f"vo history --json exited {result.returncode}")
     sessions = json.loads(result.stdout).get("sessions", [])
     if not any(s.get("command") == "uninstall" and s.get("started_at", "") >= run.started
                and s.get("actions", {}).get("trashed", 0) > 0 for s in sessions):
-        raise StepFailed("mo history --json has no uninstall from this run that moved items to the Trash")
-    text = capture([str(MOLE), "history", "--limit", "20"])
+        raise StepFailed("vo history --json has no uninstall from this run that moved items to the Trash")
+    text = capture([str(VOID), "history", "--limit", "20"])
     if text.returncode or FIXTURE_APP not in text.stdout:
-        raise StepFailed("mo history text does not show the uninstall")
+        raise StepFailed("vo history text does not show the uninstall")
 
 
 def installer(run):
-    term = Terminal([str(MOLE), "installer", "--dry-run"], run.log("installer"), cols=220)
+    term = Terminal([str(VOID), "installer", "--dry-run"], run.log("installer"), cols=220)
     try:
         term.expect(r"Q Quit", 300)
         found = run.dmg.name in term.text()
@@ -424,14 +424,14 @@ def installer(run):
     if not found:
         raise StepFailed(f"{run.dmg.name} is not listed")
     if rc != 0:
-        raise StepFailed(f"mo installer --dry-run exited {rc}")
+        raise StepFailed(f"vo installer --dry-run exited {rc}")
     if not run.dmg.exists():
         raise StepFailed("a dry run removed the DMG")
 
 
 def analyze(run):
     offset = oplog_size()
-    term = Terminal([str(MOLE), "analyze", str(HOME / "Downloads")], run.log("analyze"))
+    term = Terminal([str(VOID), "analyze", str(HOME / "Downloads")], run.log("analyze"))
     try:
         # The scan is done once the "Scanning:" line stops being redrawn.
         term.expect(re.escape(run.dmg.name), 300)
@@ -469,7 +469,7 @@ def analyze(run):
     finally:
         term.close()
     if rc != 0:
-        raise StepFailed(f"mo analyze exited {rc}")
+        raise StepFailed(f"vo analyze exited {rc}")
     if run.dmg.name not in trashed(run.dmg.stem):
         raise StepFailed("the DMG is not in the Trash")
     if run.dmg.name not in oplog_since(offset):
@@ -478,7 +478,7 @@ def analyze(run):
 
 
 SMOKE = [
-    (["--version"], r"Mole version"),
+    (["--version"], r"Void version"),
     (["--help"], r"Usage|COMMANDS|Commands"),
     *[([cmd, "--help"], r"Usage") for cmd in (
         "clean", "uninstall", "analyze", "status", "optimize", "purge", "installer",
@@ -499,26 +499,26 @@ def smoke(run):
     log = []
     for args, pattern in SMOKE:
         try:
-            result = capture([str(MOLE), *args], timeout=900)
+            result = capture([str(VOID), *args], timeout=900)
             out = result.stdout + result.stderr
         except subprocess.TimeoutExpired:
-            failures.append(f"mo {' '.join(args)} timed out")
+            failures.append(f"vo {' '.join(args)} timed out")
             continue
-        log.append(f"$ mo {' '.join(args)}  (exit {result.returncode})\n{plain(out.encode())}\n")
+        log.append(f"$ vo {' '.join(args)}  (exit {result.returncode})\n{plain(out.encode())}\n")
         if result.returncode != 0:
-            failures.append(f"mo {' '.join(args)} exited {result.returncode}")
+            failures.append(f"vo {' '.join(args)} exited {result.returncode}")
         elif PASSWORD.search(out.encode()):
-            failures.append(f"mo {' '.join(args)} asked for a password")
+            failures.append(f"vo {' '.join(args)} asked for a password")
         elif args == ["status", "--json"]:
             json.loads(result.stdout)
         elif pattern and not re.search(pattern, plain(out.encode())):
-            failures.append(f"mo {' '.join(args)} printed no {pattern!r}")
-    analyze_json = capture([str(MOLE), "analyze", "--json", str(ROOT / "docs")])
-    log.append(f"$ mo analyze --json docs  (exit {analyze_json.returncode})\n")
+            failures.append(f"vo {' '.join(args)} printed no {pattern!r}")
+    analyze_json = capture([str(VOID), "analyze", "--json", str(ROOT / "docs")])
+    log.append(f"$ vo analyze --json docs  (exit {analyze_json.returncode})\n")
     try:
         json.loads(analyze_json.stdout)
     except ValueError:
-        failures.append("mo analyze --json printed invalid JSON")
+        failures.append("vo analyze --json printed invalid JSON")
     run.log("smoke").write_text("\n".join(log))
     if failures:
         raise StepFailed("; ".join(failures))
@@ -533,7 +533,7 @@ def main():
     if platform.system() != "Darwin":
         sys.exit("macOS only")
     run = Run(args.keep_going)
-    print(f"Mole e2e {run.id}, report in {run.dir}")
+    print(f"Void e2e {run.id}, report in {run.dir}")
     try:
         ready = run.step("preflight", lambda: preflight(run))
     except Refused as exc:
@@ -546,10 +546,10 @@ def main():
     downloaded = run.step("download fixture", lambda: download(run), ready=ready)
     installed = run.step("install fixture", lambda: install(run), ready=downloaded)
     launched = run.step("launch fixture", lambda: launch(run), ready=installed)
-    removed = run.step("mo uninstall", lambda: uninstall(run), ready=launched)
-    run.step("mo history", lambda: history(run), ready=removed)
-    run.step("mo installer --dry-run", lambda: installer(run), ready=downloaded)
-    run.step("mo analyze delete", lambda: analyze(run), ready=removed)
+    removed = run.step("vo uninstall", lambda: uninstall(run), ready=launched)
+    run.step("vo history", lambda: history(run), ready=removed)
+    run.step("vo installer --dry-run", lambda: installer(run), ready=downloaded)
+    run.step("vo analyze delete", lambda: analyze(run), ready=removed)
     run.step("smoke commands", lambda: smoke(run), ready=ready)
 
     leftover = [str(APP_PATH)] if APP_PATH.exists() else []

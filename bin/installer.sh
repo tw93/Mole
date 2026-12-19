@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mole - Installer command
+# Void - Installer command
 # Find and remove installer files - .dmg, .pkg, .mpkg, .iso, .xip, .zip
 
 set -euo pipefail
@@ -7,18 +7,18 @@ set -euo pipefail
 # User state and installed tools must never run with inherited root privileges.
 # Individual maintenance operations request administrator access themselves.
 if [[ "$EUID" -eq 0 ]]; then
-    printf '%s\n' 'Run Mole without sudo; it requests administrator access when needed.' >&2
+    printf '%s\n' 'Run Void without sudo; it requests administrator access when needed.' >&2
     exit 1
 fi
 
 # shellcheck disable=SC2154
 # External variables set by menu_paginated.sh and environment
-declare MOLE_SELECTION_RESULT
-declare MOLE_INSTALLER_SCAN_MAX_DEPTH
+declare VOID_SELECTION_RESULT
+declare VOID_INSTALLER_SCAN_MAX_DEPTH
 
 export LC_ALL=C
 export LANG=C
-export MOLE_CURRENT_COMMAND="${MOLE_CURRENT_COMMAND:-installer}"
+export VOID_CURRENT_COMMAND="${VOID_CURRENT_COMMAND:-installer}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lib/core/common.sh"
@@ -123,11 +123,11 @@ _installer_resolve_cmd_path() {
 # resource failures and timeout/signal statuses abort discovery.
 is_installer_zip() {
     local zip="$1"
-    local deadline="${2:-$((SECONDS + 10#${MOLE_TIMEOUT_DISK_VERIFY_SEC%%.*}))}"
+    local deadline="${2:-$((SECONDS + 10#${VOID_TIMEOUT_DISK_VERIFY_SEC%%.*}))}"
     local listing duration rc=0
 
     [[ ${#ZIP_LIST_CMD[@]} -gt 0 ]] || return 1
-    duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_SHORT_QUERY_SEC" "$deadline") || return $?
+    duration=$(_void_timeout_with_deadline "$VOID_TIMEOUT_SHORT_QUERY_SEC" "$deadline") || return $?
     listing=$(create_temp_file) || return "$INSTALLER_EXIT_SCAN_FAILED"
     if [[ "$zip" == *"["* || "$zip" == *"*"* || "$zip" == *"?"* || "$zip" == *\\* || "$zip" == -* ]]; then
         local base_arg="" dir=""
@@ -165,14 +165,14 @@ is_installer_zip() {
         run_with_timeout "$duration" "${ZIP_LIST_CMD[@]}" "$zip" > "$listing" 2> /dev/null || rc=$?
     fi
     if [[ $rc -eq 0 ]]; then
-        duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_SHORT_QUERY_SEC" "$deadline") || rc=$?
+        duration=$(_void_timeout_with_deadline "$VOID_TIMEOUT_SHORT_QUERY_SEC" "$deadline") || rc=$?
         if [[ $rc -eq 0 ]]; then
             run_with_timeout "$duration" awk -v cap="$MAX_ZIP_ENTRIES" '
                 NR <= cap && /\.(app|pkg|dmg|xip)(\/|$)/ { found=1 }
                 END { exit found ? 0 : 1 }
             ' "$listing" || rc=$?
         fi
-    elif ! mole_rc_timeout_or_signal "$rc"; then
+    elif ! void_rc_timeout_or_signal "$rc"; then
         rc=1 # Corrupt or unreadable archives remain ordinary non-candidates.
     fi
     rm -f "$listing" # SAFE: tracked mktemp file created by this archive inspection
@@ -198,8 +198,8 @@ handle_candidate_file() {
                     # One slow archive (an iCloud file that has to download
                     # first, or a huge listing) is skipped like an unreadable
                     # one. Only the shared deadline or a signal stops the scan.
-                    if mole_rc_timeout "$zip_rc" &&
-                        _mole_timeout_with_deadline 1 "${2:-}" > /dev/null; then
+                    if void_rc_timeout "$zip_rc" &&
+                        _void_timeout_with_deadline 1 "${2:-}" > /dev/null; then
                         return 0
                     fi
                     return "$zip_rc"
@@ -219,8 +219,8 @@ installer_scan_errors_are_permission_only() {
 # Publish NUL-delimited candidates only on success; preserve producer failures.
 scan_installers_in_path() {
     local path="$1"
-    local max_depth="${MOLE_INSTALLER_SCAN_MAX_DEPTH:-$INSTALLER_SCAN_MAX_DEPTH_DEFAULT}"
-    local deadline="${2:-$((SECONDS + 10#${MOLE_TIMEOUT_DISK_VERIFY_SEC%%.*}))}"
+    local max_depth="${VOID_INSTALLER_SCAN_MAX_DEPTH:-$INSTALLER_SCAN_MAX_DEPTH_DEFAULT}"
+    local deadline="${2:-$((SECONDS + 10#${VOID_TIMEOUT_DISK_VERIFY_SEC%%.*}))}"
 
     [[ -d "$path" ]] || return 0
 
@@ -229,7 +229,7 @@ scan_installers_in_path() {
     scan_file=$(create_temp_file) || return 1
     filtered_file=$(create_temp_file) || return 1
     errors_file=$(create_temp_file) || return 1
-    scan_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" "$deadline") || scan_rc=$?
+    scan_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" "$deadline") || scan_rc=$?
     if [[ $scan_rc -eq 0 ]]; then
         local -a scan_command=()
         if command -v fd > /dev/null 2>&1; then
@@ -264,7 +264,7 @@ scan_installers_in_path() {
     fi
     if [[ $scan_rc -eq 0 ]]; then
         while IFS= read -r -d '' file; do
-            _mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" "$deadline" > /dev/null || {
+            _void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" "$deadline" > /dev/null || {
                 scan_rc=$?
                 break
             }
@@ -275,7 +275,7 @@ scan_installers_in_path() {
         done < "$scan_file"
     fi
     if [[ $scan_rc -eq 0 ]]; then
-        _mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" "$deadline" > /dev/null || scan_rc=$?
+        _void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" "$deadline" > /dev/null || scan_rc=$?
     fi
     if [[ $scan_rc -eq 0 ]]; then
         cat "$filtered_file" || scan_rc=$?
@@ -288,7 +288,7 @@ scan_installers_in_path() {
 }
 
 scan_all_installers() {
-    local deadline="${1:-$((SECONDS + 10#${MOLE_TIMEOUT_DISK_VERIFY_SEC%%.*}))}"
+    local deadline="${1:-$((SECONDS + 10#${VOID_TIMEOUT_DISK_VERIFY_SEC%%.*}))}"
     local path
     for path in "${INSTALLER_SCAN_PATHS[@]}"; do
         scan_installers_in_path "$path" "$deadline" || return $?
@@ -393,7 +393,7 @@ collect_installers() {
     # Scan all paths, deduplicate, and sort results
     local -a all_files=() sizes=() sources=() displays=()
 
-    local deadline=$((SECONDS + 10#${MOLE_TIMEOUT_DISK_VERIFY_SEC%%.*}))
+    local deadline=$((SECONDS + 10#${VOID_TIMEOUT_DISK_VERIFY_SEC%%.*}))
     local scan_file sorted_file file scan_timeout scan_rc=0
     scan_file=$(create_temp_file) || return "$INSTALLER_EXIT_SCAN_FAILED"
     sorted_file=$(create_temp_file) || return "$INSTALLER_EXIT_SCAN_FAILED"
@@ -408,7 +408,7 @@ collect_installers() {
 
     scan_all_installers "$deadline" > "$scan_file" || scan_rc=$?
     if [[ $scan_rc -eq 0 ]]; then
-        scan_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" "$deadline") || scan_rc=$?
+        scan_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" "$deadline") || scan_rc=$?
         if [[ $scan_rc -eq 0 ]]; then
             run_with_timeout "$scan_timeout" sort -zu "$scan_file" > "$sorted_file" || scan_rc=$?
         fi
@@ -416,7 +416,7 @@ collect_installers() {
     if [[ $scan_rc -ne 0 ]]; then
         rm -f "$scan_file" "$sorted_file" # SAFE: tracked mktemp files created by this collection
         [[ ! -t 1 ]] || stop_inline_spinner
-        if mole_rc_timeout_or_signal "$scan_rc"; then
+        if void_rc_timeout_or_signal "$scan_rc"; then
             return "$scan_rc"
         fi
         return "$INSTALLER_EXIT_SCAN_FAILED"
@@ -488,10 +488,10 @@ collect_installers() {
         stop_inline_spinner
     fi
     if [[ $scan_rc -eq 0 ]]; then
-        _mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" "$deadline" > /dev/null || scan_rc=$?
+        _void_timeout_with_deadline "$VOID_TIMEOUT_DISK_VERIFY_SEC" "$deadline" > /dev/null || scan_rc=$?
     fi
     if [[ $scan_rc -ne 0 ]]; then
-        mole_rc_timeout_or_signal "$scan_rc" && return "$scan_rc"
+        void_rc_timeout_or_signal "$scan_rc" && return "$scan_rc"
         return "$INSTALLER_EXIT_SCAN_FAILED"
     fi
     # Publish the parallel arrays together only after every metadata probe finishes.
@@ -729,11 +729,11 @@ select_installers() {
                 return 1
                 ;;
             "" | $'\n' | $'\r') # Enter - confirm
-                MOLE_SELECTION_RESULT=""
+                VOID_SELECTION_RESULT=""
                 for ((i = 0; i < total_items; i++)); do
                     if [[ ${selected[i]} == true ]]; then
-                        [[ -n "$MOLE_SELECTION_RESULT" ]] && MOLE_SELECTION_RESULT+=","
-                        MOLE_SELECTION_RESULT+="$i"
+                        [[ -n "$VOID_SELECTION_RESULT" ]] && VOID_SELECTION_RESULT+=","
+                        VOID_SELECTION_RESULT+="$i"
                     fi
                 done
                 restore_terminal
@@ -751,7 +751,7 @@ show_installer_menu() {
 
     echo ""
 
-    MOLE_SELECTION_RESULT=""
+    VOID_SELECTION_RESULT=""
     if ! select_installers "${DISPLAY_NAMES[@]}"; then
         return 1
     fi
@@ -782,7 +782,7 @@ record_installer_delete_failure() {
 
 installer_file_stat() {
     local duration
-    duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "${3:-}") || return $?
+    duration=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" "${3:-}") || return $?
     run_with_timeout "$duration" "$STAT_BSD" -f "$2" "$1" < /dev/null 2> /dev/null
 }
 
@@ -796,7 +796,7 @@ installer_file_size_bytes() {
 build_installer_delete_plan() {
     reset_installer_delete_plan
 
-    local deadline=$((SECONDS + 10#${MOLE_TIMEOUT_DISK_VERIFY_SEC%%.*}))
+    local deadline=$((SECONDS + 10#${VOID_TIMEOUT_DISK_VERIFY_SEC%%.*}))
     local idx
     for idx in "$@"; do
         if [[ ! "$idx" =~ ^[0-9]+$ ]] || [[ $idx -ge ${#INSTALLER_PATHS[@]} ]]; then
@@ -811,10 +811,10 @@ build_installer_delete_plan() {
         fi
 
         local identity identity_rc=0
-        identity=$(mole_deletion_identity "$file_path" "$deadline") || identity_rc=$?
+        identity=$(void_deletion_identity "$file_path" "$deadline") || identity_rc=$?
         if [[ $identity_rc -ne 0 ]]; then
             record_installer_delete_failure "$file_path" "identity unavailable"
-            if mole_rc_timeout_or_signal "$identity_rc"; then
+            if void_rc_timeout_or_signal "$identity_rc"; then
                 reset_installer_delete_plan
                 return "$identity_rc"
             fi
@@ -841,10 +841,10 @@ execute_installer_delete_plan() {
         fi
 
         local current_identity identity_rc=0
-        current_identity=$(mole_deletion_identity "$file_path") || identity_rc=$?
+        current_identity=$(void_deletion_identity "$file_path") || identity_rc=$?
         if [[ $identity_rc -ne 0 ]]; then
             record_installer_delete_failure "$file_path" "identity unavailable"
-            mole_rc_timeout_or_signal "$identity_rc" && return "$identity_rc"
+            void_rc_timeout_or_signal "$identity_rc" && return "$identity_rc"
             continue
         fi
         if [[ "$current_identity" != "$planned_identity" ]]; then
@@ -859,7 +859,7 @@ execute_installer_delete_plan() {
         fi
         if [[ $size_rc -ne 0 ]]; then
             record_installer_delete_failure "$file_path" "size unavailable"
-            if mole_rc_timeout_or_signal "$size_rc" && ! mole_rc_timeout "$size_rc"; then
+            if void_rc_timeout_or_signal "$size_rc" && ! void_rc_timeout "$size_rc"; then
                 return "$size_rc"
             fi
             continue
@@ -870,8 +870,8 @@ execute_installer_delete_plan() {
             continue
         fi
 
-        if mole_delete "$file_path" false "$planned_identity"; then
-            if [[ "${MOLE_DRY_RUN:-0}" == "1" ]] || [[ ! -e "$file_path" && ! -L "$file_path" ]]; then
+        if void_delete "$file_path" false "$planned_identity"; then
+            if [[ "${VOID_DRY_RUN:-0}" == "1" ]] || [[ ! -e "$file_path" && ! -L "$file_path" ]]; then
                 # Other names may still reference these blocks after removal.
                 if [[ $link_count -eq 1 ]]; then
                     estimated_freed_bytes=$((estimated_freed_bytes + allocated_blocks * 512))
@@ -883,7 +883,7 @@ execute_installer_delete_plan() {
         else
             local delete_rc=$?
             record_installer_delete_failure "$file_path" "delete failed"
-            if mole_rc_timeout_or_signal "$delete_rc"; then
+            if void_rc_timeout_or_signal "$delete_rc"; then
                 return "$delete_rc"
             fi
         fi
@@ -901,8 +901,8 @@ delete_selected_installers() {
 
     # Parse selection indices
     local -a selected_indices=()
-    if [[ -n "$MOLE_SELECTION_RESULT" ]]; then
-        IFS=',' read -ra selected_indices <<< "$MOLE_SELECTION_RESULT"
+    if [[ -n "$VOID_SELECTION_RESULT" ]]; then
+        IFS=',' read -ra selected_indices <<< "$VOID_SELECTION_RESULT"
     fi
 
     if [[ ${#selected_indices[@]} -eq 0 ]]; then
@@ -912,7 +912,7 @@ delete_selected_installers() {
     local plan_status=0
     build_installer_delete_plan "${selected_indices[@]}" || plan_status=$?
     if [[ $plan_status -ne 0 ]]; then
-        mole_rc_timeout_or_signal "$plan_status" && return "$plan_status"
+        void_rc_timeout_or_signal "$plan_status" && return "$plan_status"
         if [[ $total_delete_failed -gt 0 ]]; then
             return "$INSTALLER_EXIT_INCOMPLETE"
         fi
@@ -995,16 +995,16 @@ perform_installers() {
         printf '\n'
         if [[ $collect_status -ne 1 ]]; then
             local scan_reason="incomplete"
-            if mole_rc_timeout "$collect_status"; then
+            if void_rc_timeout "$collect_status"; then
                 scan_reason="timed out"
-            elif mole_rc_timeout_or_signal "$collect_status"; then
+            elif void_rc_timeout_or_signal "$collect_status"; then
                 scan_reason="interrupted"
             fi
             printf '%sInstaller scan %s%s; no files selected' "$YELLOW" "$scan_reason" "$NC" >&2
             if [[ -n "$INSTALLER_SCAN_FAILURE_PATH" ]]; then
                 printf ' (%s)' "$(installer_display_text "$INSTALLER_SCAN_FAILURE_PATH")" >&2
             fi
-            printf '\nCheck that the scan locations are readable and responsive, then retry mo installer.\n' >&2
+            printf '\nCheck that the scan locations are readable and responsive, then retry vo installer.\n' >&2
             return "$collect_status"
         fi
         echo -e "${GREEN}${ICON_SUCCESS}${NC} No installer files to clean"
@@ -1013,7 +1013,7 @@ perform_installers() {
     fi
 
     # Without a terminal there is nobody to choose: list and stop, as slim does.
-    if [[ "${MOLE_TEST_MODE:-0}" != "1" ]] && [[ ! -t 0 || ! -t 1 ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" != "1" ]] && [[ ! -t 0 || ! -t 1 ]]; then
         if [[ -t 1 ]]; then
             leave_alt_screen
             IN_ALT_SCREEN=0
@@ -1023,8 +1023,8 @@ perform_installers() {
             printf '  %s\n' "$display_row"
         done
         printf '\n'
-        if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
-            printf 'Run mo installer in a terminal to choose files.\n'
+        if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
+            printf 'Run vo installer in a terminal to choose files.\n'
         fi
         return 2
     fi
@@ -1057,7 +1057,7 @@ perform_installers() {
 show_summary() {
     local summary_heading="Installers cleaned"
     local -a summary_details=()
-    local dry_run_mode="${MOLE_DRY_RUN:-0}"
+    local dry_run_mode="${VOID_DRY_RUN:-0}"
 
     if [[ "$dry_run_mode" == "1" ]]; then
         summary_heading="Dry run complete - no changes made"
@@ -1118,10 +1118,10 @@ main() {
                 exit 0
                 ;;
             "--debug")
-                export MO_DEBUG=1
+                export VO_DEBUG=1
                 ;;
             "--dry-run" | "-n")
-                export MOLE_DRY_RUN=1
+                export VOID_DRY_RUN=1
                 ;;
             *)
                 echo "Unknown option: $arg" >&2
@@ -1130,7 +1130,7 @@ main() {
         esac
     done
 
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         echo -e "${YELLOW}${ICON_DRY_RUN} DRY RUN MODE${NC}, No installer files will be removed"
         printf '\n'
     fi
@@ -1166,8 +1166,8 @@ main() {
             # Report that and what was removed instead of ending silently.
             if [[ $total_delete_failed -gt 0 ]]; then
                 show_summary
-                if mole_rc_timeout "$exit_code"; then
-                    echo -e "${YELLOW}${ICON_WARNING}${NC} A file check timed out, so later selections were left in place. Retry mo installer."
+                if void_rc_timeout "$exit_code"; then
+                    echo -e "${YELLOW}${ICON_WARNING}${NC} A file check timed out, so later selections were left in place. Retry vo installer."
                 fi
             fi
             return "$exit_code"
@@ -1178,6 +1178,6 @@ main() {
 }
 
 # Only run main if not in test mode
-if [[ "${MOLE_TEST_MODE:-0}" != "1" ]]; then
+if [[ "${VOID_TEST_MODE:-0}" != "1" ]]; then
     main "$@"
 fi

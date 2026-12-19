@@ -22,7 +22,7 @@ show_brew_autoremove_preview() {
     local -a names=()
     local name
     while IFS= read -r name; do
-        [[ -n "$name" ]] && names+=("$(mole_terminal_safe_text "$name")")
+        [[ -n "$name" ]] && names+=("$(void_terminal_safe_text "$name")")
     done < <(awk 'found && NF && $0 !~ /^==>/ { print $1 } /Would autoremove [0-9]+ unneeded formula/ { found = 1 }' "$preview_file")
     [[ ${#names[@]} -gt 0 ]] || return 0
 
@@ -75,21 +75,21 @@ show_brew_cleanup_preview() {
         if [[ "$path" =~ /Cellar/([^/]+)/([^/]+)$ ]]; then
             label="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
         else
-            label=$(mole_tilde_path "$path")
+            label=$(void_tilde_path "$path")
         fi
-        label=$(mole_terminal_safe_text "$label")
-        [[ -n "$size" ]] && label+=" · $(mole_terminal_safe_text "$size")"
+        label=$(void_terminal_safe_text "$label")
+        [[ -n "$size" ]] && label+=" · $(void_terminal_safe_text "$size")"
         rows+=("$label")
     done < "$preview_file"
     [[ ${#rows[@]} -gt 0 ]] || return 1
 
     local freed=""
     freed=$(sed -n 's/^==> This operation would free approximately \(.*\) of disk space\.$/\1/p' "$preview_file" | tail -1)
-    freed=$(mole_terminal_safe_text "$freed")
+    freed=$(void_terminal_safe_text "$freed")
     if [[ -n "$freed" ]]; then
         echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Homebrew cleanup · would free ${freed}"
     else
-        echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Homebrew cleanup · $(mole_count_label "${#rows[@]}" item)"
+        echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Homebrew cleanup · $(void_count_label "${#rows[@]}" item)"
     fi
     printf '    %s\n' "${rows[@]}"
 }
@@ -140,7 +140,7 @@ run_brew_autoremove_preview() {
 }
 
 # Resolve an existing path through any symlink chain without requiring GNU
-# readlink -f (unavailable on the macOS versions Mole supports).
+# readlink -f (unavailable on the macOS versions Void supports).
 brew_cleanup_resolve_existing_path() {
     local path="$1"
     local target=""
@@ -196,9 +196,9 @@ snapshot_homebrew_active_links() {
 
     local prefix cellar
     prefix=$(HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 \
-        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --prefix 2> /dev/null) || return 0
+        run_with_timeout "$VOID_TIMEOUT_PKG_LIST_SEC" brew --prefix 2> /dev/null) || return 0
     cellar=$(HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 \
-        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --cellar 2> /dev/null) || return 0
+        run_with_timeout "$VOID_TIMEOUT_PKG_LIST_SEC" brew --cellar 2> /dev/null) || return 0
     [[ "$prefix" == /* && "$cellar" == /* && -d "$prefix" && -d "$cellar" ]] || return 0
     prefix=$(cd "$prefix" 2> /dev/null && pwd -P) || return 0
     cellar=$(cd "$cellar" 2> /dev/null && pwd -P) || return 0
@@ -242,9 +242,9 @@ restore_homebrew_active_links() {
 
     local prefix cellar
     prefix=$(HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 \
-        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --prefix 2> /dev/null) || return 0
+        run_with_timeout "$VOID_TIMEOUT_PKG_LIST_SEC" brew --prefix 2> /dev/null) || return 0
     cellar=$(HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 \
-        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --cellar 2> /dev/null) || return 0
+        run_with_timeout "$VOID_TIMEOUT_PKG_LIST_SEC" brew --cellar 2> /dev/null) || return 0
     [[ "$prefix" == /* && "$cellar" == /* && -d "$prefix" && -d "$cellar" ]] || return 0
     prefix=$(cd "$prefix" 2> /dev/null && pwd -P) || return 0
     cellar=$(cd "$cellar" 2> /dev/null && pwd -P) || return 0
@@ -316,11 +316,11 @@ clean_homebrew() {
     # the cache. On an Intel Mac (i5-5350U, macOS 12.7.6, 122 formulae and 17
     # casks) the preview took 55.6s cold and 32.8s warm, so the 20s package
     # budget stopped every run, none was ever stamped, and 3.3GB stayed (2.7GB
-    # of it the cabal_cache a source build left). It gets the 120s mo update
+    # of it the cabal_cache a source build left). It gets the 120s vo update
     # gives brew, interruptible so Ctrl-C need not wait that out (#2121).
     local cleanup_timeout=120
-    local autoremove_preview_timeout="${MOLE_TIMEOUT_PKG_LIST_SEC:-10}"
-    local brew_cache_file="${HOME}/.cache/mole/brew_last_cleanup"
+    local autoremove_preview_timeout="${VOID_TIMEOUT_PKG_LIST_SEC:-10}"
+    local brew_cache_file="${HOME}/.cache/void/brew_last_cleanup"
     if [[ "${DRY_RUN:-false}" == "true" ]]; then
         # Check if Homebrew cache is whitelisted
         if is_path_whitelisted "$HOME/Library/Caches/Homebrew"; then
@@ -331,17 +331,17 @@ clean_homebrew() {
                 local dry_run_cleanup_file
                 dry_run_cleanup_file=$(create_temp_file)
                 local dry_run_cleanup_exit=0
-                if [[ -t 1 ]]; then MOLE_SPINNER_PREFIX="  " start_inline_spinner "Homebrew cleanup..."; fi
+                if [[ -t 1 ]]; then VOID_SPINNER_PREFIX="  " start_inline_spinner "Homebrew cleanup..."; fi
                 run_brew_cleanup_preview "$cleanup_timeout" "$dry_run_cleanup_file" || dry_run_cleanup_exit=$?
                 if [[ -t 1 ]]; then stop_inline_spinner; fi
                 if [[ $dry_run_cleanup_exit -eq 0 ]]; then
                     show_brew_cleanup_preview "$dry_run_cleanup_file" && note_activity
-                elif mole_rc_signal "$dry_run_cleanup_exit"; then
+                elif void_rc_signal "$dry_run_cleanup_exit"; then
                     # With the terminal handed to brew, its 130 is the only
                     # sign of Ctrl-C this shell gets.
-                    _mole_record_clean_cancellation "$dry_run_cleanup_exit" "Homebrew cleanup preview"
+                    _void_record_clean_cancellation "$dry_run_cleanup_exit" "Homebrew cleanup preview"
                     return "$dry_run_cleanup_exit"
-                elif mole_rc_timeout "$dry_run_cleanup_exit"; then
+                elif void_rc_timeout "$dry_run_cleanup_exit"; then
                     echo -e "  ${GRAY}${ICON_WARNING}${NC} Homebrew cleanup preview timed out · run ${GRAY}brew cleanup --dry-run${NC} manually"
                     note_activity
                 else
@@ -352,12 +352,12 @@ clean_homebrew() {
                 local dry_run_autoremove_file
                 dry_run_autoremove_file=$(create_temp_file)
                 local dry_run_autoremove_exit=0
-                if [[ -t 1 ]]; then MOLE_SPINNER_PREFIX="  " start_inline_spinner "Checking Homebrew dependencies..."; fi
+                if [[ -t 1 ]]; then VOID_SPINNER_PREFIX="  " start_inline_spinner "Checking Homebrew dependencies..."; fi
                 run_brew_autoremove_preview "$autoremove_preview_timeout" "$dry_run_autoremove_file" || dry_run_autoremove_exit=$?
                 if [[ -t 1 ]]; then stop_inline_spinner; fi
                 if [[ $dry_run_autoremove_exit -eq 0 ]] && brew_autoremove_preview_has_items "$dry_run_autoremove_file"; then
                     show_brew_autoremove_preview "$dry_run_autoremove_file"
-                elif mole_rc_timeout "$dry_run_autoremove_exit"; then
+                elif void_rc_timeout "$dry_run_autoremove_exit"; then
                     echo -e "  ${GRAY}${ICON_WARNING}${NC} Autoremove preview timed out · run ${GRAY}brew autoremove --dry-run${NC} manually"
                 fi
             fi
@@ -374,24 +374,24 @@ clean_homebrew() {
     brew_cleanup_ran_recently "$brew_cache_file" && return 0
     # No size gate on ~/Library/Caches/Homebrew: most of what `brew cleanup`
     # frees is old formula versions in the Cellar, which that cache does not
-    # hold. A cache someone already emptied (Mole's Mac app clears downloads)
+    # hold. A cache someone already emptied (Void's Mac app clears downloads)
     # kept this under the old 50MB gate forever while old versions piled up.
     # The 7-day window above bounds how often this runs.
     local brew_tmp_file
     local brew_exit=0
     brew_tmp_file=$(create_temp_file)
     snapshot_homebrew_active_links || true
-    if [[ -t 1 ]]; then MOLE_SPINNER_PREFIX="  " start_inline_spinner "Homebrew cleanup..."; fi
+    if [[ -t 1 ]]; then VOID_SPINNER_PREFIX="  " start_inline_spinner "Homebrew cleanup..."; fi
     # No color, as in the preview: HOMEBREW_COLOR colors even redirected
     # output, and the summary line is read back from this file.
     HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 HOMEBREW_NO_COLOR=1 NONINTERACTIVE=1 \
         run_with_interruptible_timeout "$cleanup_timeout" brew cleanup --prune=30 > "$brew_tmp_file" 2>&1 || brew_exit=$?
     if [[ -t 1 ]]; then stop_inline_spinner; fi
     restore_homebrew_active_links
-    if mole_rc_signal "$brew_exit"; then
+    if void_rc_signal "$brew_exit"; then
         # Ctrl-C while brew holds the terminal reaches only the child.
         debug_log "Homebrew cleanup: owner command interrupted (exit $brew_exit)"
-        _mole_record_clean_cancellation "$brew_exit" "Homebrew cleanup"
+        _void_record_clean_cancellation "$brew_exit" "Homebrew cleanup"
         return "$brew_exit"
     fi
 
@@ -415,31 +415,31 @@ clean_homebrew() {
         if [[ $removed_count -gt 0 ]] || [[ -n "$freed_space" ]]; then
             if [[ -n "$freed_space" ]]; then
                 echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Homebrew cleanup${NC} · ${GREEN}$freed_space${NC}"
-                mole_add_cleaned_row "$removed_count" "$freed_kb"
+                void_add_cleaned_row "$removed_count" "$freed_kb"
                 note_activity
             else
-                echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Homebrew cleanup · $(mole_count_label "${removed_count}" item)"
+                echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Homebrew cleanup · $(void_count_label "${removed_count}" item)"
                 note_activity
             fi
         fi
         # Like the Docker prunes, every successful cleanup is logged, with
         # Homebrew's size when it printed one.
         if [[ -n "$freed_space" ]]; then
-            log_operation "${MOLE_CURRENT_COMMAND:-clean}" "REMOVED" "brew cleanup" "owner command: $freed_space"
+            log_operation "${VOID_CURRENT_COMMAND:-clean}" "REMOVED" "brew cleanup" "owner command: $freed_space"
         else
-            log_operation "${MOLE_CURRENT_COMMAND:-clean}" "REMOVED" "brew cleanup" "owner command"
+            log_operation "${VOID_CURRENT_COMMAND:-clean}" "REMOVED" "brew cleanup" "owner command"
         fi
-    elif mole_rc_timeout "$brew_exit"; then
+    elif void_rc_timeout "$brew_exit"; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} Homebrew cleanup timed out · run ${GRAY}brew cleanup${NC} manually"
         note_activity
     fi
     local autoremove_preview_file
     autoremove_preview_file=$(create_temp_file)
     local autoremove_preview_exit=0
-    if [[ -t 1 ]]; then MOLE_SPINNER_PREFIX="  " start_inline_spinner "Checking Homebrew dependencies..."; fi
+    if [[ -t 1 ]]; then VOID_SPINNER_PREFIX="  " start_inline_spinner "Checking Homebrew dependencies..."; fi
     run_brew_autoremove_preview "$autoremove_preview_timeout" "$autoremove_preview_file" || autoremove_preview_exit=$?
     if [[ -t 1 ]]; then stop_inline_spinner; fi
-    if mole_rc_timeout "$autoremove_preview_exit"; then
+    if void_rc_timeout "$autoremove_preview_exit"; then
         echo -e "  ${GRAY}${ICON_WARNING}${NC} Autoremove preview timed out · run ${GRAY}brew autoremove --dry-run${NC} manually"
         # Keep the manual-action guidance visible past the idle-section erase.
         note_activity
@@ -466,7 +466,7 @@ clean_homebrew() {
 #
 # A candidate is a log-shaped regular file (*.log, *.log.N, *.log.gz,
 # *.log.N.gz) at most one directory below the root, with one link, owned by
-# the invoking user, and older than MOLE_LOG_AGE_DAYS. A file any process
+# the invoking user, and older than VOID_LOG_AGE_DAYS. A file any process
 # holds open is kept: deleting a log a running service writes frees nothing
 # and leaves the service writing to an unlinked inode. An open state that
 # cannot be proven (no complete process view, timeout, lsof diagnostics) keeps
@@ -488,8 +488,8 @@ brew_service_log_root() {
     local prefix=""
     local prefix_rc=0
     prefix=$(HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 \
-        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --prefix 2> /dev/null) || prefix_rc=$?
-    if mole_rc_signal "$prefix_rc"; then
+        run_with_timeout "$VOID_TIMEOUT_PKG_LIST_SEC" brew --prefix 2> /dev/null) || prefix_rc=$?
+    if void_rc_signal "$prefix_rc"; then
         return "$prefix_rc"
     fi
     [[ $prefix_rc -eq 0 && "$prefix" == /* && -d "$prefix" ]] || return 1
@@ -534,7 +534,7 @@ brew_service_log_is_eligible() {
     [[ "$now" =~ ^[0-9]+$ ]] || return 1
     # BSD `find -mtime +N`, which builds the plan, rounds up to whole days,
     # so it means strictly older than N days.
-    [[ $((now - mtime)) -gt $((MOLE_LOG_AGE_DAYS * 86400)) ]]
+    [[ $((now - mtime)) -gt $((VOID_LOG_AGE_DAYS * 86400)) ]]
 }
 
 # Print every candidate some process holds open. 0 = complete answer,
@@ -542,21 +542,21 @@ brew_service_log_is_eligible() {
 brew_service_logs_open_paths() {
     [[ $# -gt 0 ]] || return 0
     local visibility_rc=0
-    _mole_complete_lsof_mode || visibility_rc=$?
-    if mole_rc_signal "$visibility_rc"; then
+    _void_complete_lsof_mode || visibility_rc=$?
+    if void_rc_signal "$visibility_rc"; then
         return "$visibility_rc"
     fi
     [[ $visibility_rc -eq 0 ]] || return 2
 
     local records=""
     local lsof_rc=0
-    # MO_DEBUG=0: the captured stream is evidence, see _mole_paths_have_open_handle.
-    records=$(MO_DEBUG=0 _mole_run_complete_lsof "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    # VO_DEBUG=0: the captured stream is evidence, see _void_paths_have_open_handle.
+    records=$(VO_DEBUG=0 _void_run_complete_lsof "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         -F n -- "$@" 2>&1) || lsof_rc=$?
-    if mole_rc_timeout "$lsof_rc"; then
+    if void_rc_timeout "$lsof_rc"; then
         return 2
     fi
-    if mole_rc_signal "$lsof_rc"; then
+    if void_rc_signal "$lsof_rc"; then
         return "$lsof_rc"
     fi
     # 1 with no records is "none open"; 1 with records is "some open".
@@ -594,34 +594,34 @@ brew_service_logs_open_paths() {
 # identity check. A refusal skips only this file.
 _brew_service_log_delete_guard() {
     local path="$1"
-    _MOLE_SAFE_CLEAN_SKIP_PATH="$path"
+    _VOID_SAFE_CLEAN_SKIP_PATH="$path"
     brew_service_log_is_eligible "$path" || return 1
     if [[ "${DRY_RUN:-false}" == "true" ]]; then
-        _MOLE_SAFE_CLEAN_SKIP_PATH=""
+        _VOID_SAFE_CLEAN_SKIP_PATH=""
         return 0
     fi
 
-    _mole_snapshot_path_identity "$path" || return 1
+    _void_snapshot_path_identity "$path" || return 1
     # The root is physical, so a parent that resolves elsewhere was swapped
     # for a link after the eligibility check; never bind that object.
-    [[ "$_MOLE_PATH_SNAPSHOT_PARENT" == "${path%/*}" ]] || return 1
-    local expected_parent="$_MOLE_PATH_SNAPSHOT_PARENT"
-    local expected_parent_id="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-    local expected_target_id="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
+    [[ "$_VOID_PATH_SNAPSHOT_PARENT" == "${path%/*}" ]] || return 1
+    local expected_parent="$_VOID_PATH_SNAPSHOT_PARENT"
+    local expected_parent_id="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+    local expected_target_id="$_VOID_PATH_SNAPSHOT_TARGET_ID"
     local open_rc=0
-    _mole_paths_have_open_handle "$path" || open_rc=$?
-    if mole_rc_signal "$open_rc"; then
+    _void_paths_have_open_handle "$path" || open_rc=$?
+    if void_rc_signal "$open_rc"; then
         return "$open_rc"
     fi
     [[ $open_rc -eq 1 ]] || return 1
-    _mole_path_matches_identity "$path" "$expected_parent" \
+    _void_path_matches_identity "$path" "$expected_parent" \
         "$expected_parent_id" "$expected_target_id" || return 1
 
-    _MOLE_SAFE_CLEAN_BOUND_PATH="$path"
-    _MOLE_SAFE_CLEAN_EXPECTED_PARENT="$expected_parent"
-    _MOLE_SAFE_CLEAN_EXPECTED_PARENT_ID="$expected_parent_id"
-    _MOLE_SAFE_CLEAN_EXPECTED_TARGET_ID="$expected_target_id"
-    _MOLE_SAFE_CLEAN_SKIP_PATH=""
+    _VOID_SAFE_CLEAN_BOUND_PATH="$path"
+    _VOID_SAFE_CLEAN_EXPECTED_PARENT="$expected_parent"
+    _VOID_SAFE_CLEAN_EXPECTED_PARENT_ID="$expected_parent_id"
+    _VOID_SAFE_CLEAN_EXPECTED_TARGET_ID="$expected_target_id"
+    _VOID_SAFE_CLEAN_SKIP_PATH=""
     return 0
 }
 
@@ -633,7 +633,7 @@ clean_homebrew_service_logs() {
     local root=""
     local root_rc=0
     root=$(brew_service_log_root) || root_rc=$?
-    if mole_rc_signal "$root_rc"; then
+    if void_rc_signal "$root_rc"; then
         return "$root_rc"
     fi
     [[ $root_rc -eq 0 && -n "$root" ]] || return 0
@@ -643,13 +643,13 @@ clean_homebrew_service_logs() {
     local scan_file=""
     scan_file=$(create_temp_file) || return 0
     local scan_rc=0
-    run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" find "$root" \
+    run_with_timeout "$VOID_TIMEOUT_DISK_VERIFY_SEC" find "$root" \
         -mindepth 1 -maxdepth 2 -type f -links 1 -user "$_BREW_SERVICE_LOG_UID" \
-        \( -name '*.log' -o -name '*.log.*' \) -mtime +"$MOLE_LOG_AGE_DAYS" \
+        \( -name '*.log' -o -name '*.log.*' \) -mtime +"$VOID_LOG_AGE_DAYS" \
         -print0 < /dev/null > "$scan_file" 2> /dev/null || scan_rc=$?
     if [[ $scan_rc -ne 0 ]]; then
         rm -f -- "$scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
-        if mole_rc_signal "$scan_rc"; then
+        if void_rc_signal "$scan_rc"; then
             return "$scan_rc"
         fi
         debug_log "Homebrew service logs: scan incomplete (status $scan_rc), keep all"
@@ -667,7 +667,7 @@ clean_homebrew_service_logs() {
     local open_list=""
     local open_rc=0
     open_list=$(brew_service_logs_open_paths "${candidates[@]}") || open_rc=$?
-    if mole_rc_signal "$open_rc"; then
+    if void_rc_signal "$open_rc"; then
         return "$open_rc"
     fi
     if [[ $open_rc -ne 0 ]]; then

@@ -1,4 +1,4 @@
-# golangci-lint configuration for Mole
+# golangci-lint configuration for Void
 # https://golangci-lint.run/usage/configuration/
 
 version: "2"
@@ -20,7 +20,7 @@ linters:
     - modernize
     - revive
     - unparam
-    # Security scanner. mole deletes files and shells out, so gosec is
+    # Security scanner. void deletes files and shells out, so gosec is
     # high-value here even with some false positives.
     - gosec
 
@@ -41,7 +41,7 @@ linters:
     staticcheck:
       checks: ["all", "-QF1003", "-SA9003"]
     gosec:
-      # mole is a system tool: scanning user-supplied paths and shelling out
+      # void is a system tool: scanning user-supplied paths and shelling out
       # to mdls/du/osascript are core features, not vulnerabilities. We rely
       # on validatePath (covered by FuzzValidatePath) for path safety and
       # on osascript escaping in delete.go for command construction.
@@ -54,7 +54,7 @@ linters:
         - G304 # file inclusion via variable; we scan user paths by design
         - G306 # WriteFile perms; we use 0o644 intentionally
         - G702 # command injection taint; mdfind/du take user paths by design
-        - G703 # path traversal taint; scanning user paths is mole's purpose
+        - G703 # path traversal taint; scanning user paths is void's purpose
 
   exclusions:
     rules:

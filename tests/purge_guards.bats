@@ -4,12 +4,12 @@ load helpers/common
 load helpers/purge
 
 setup_file() {
-	export MOLE_PURGE_YES=1
-	mole_test_setup_home purge-guards-home
+	export VOID_PURGE_YES=1
+	void_test_setup_home purge-guards-home
 }
 
 teardown_file() {
-	mole_test_teardown_home
+	void_test_teardown_home
 }
 
 setup() {
@@ -57,23 +57,23 @@ run_with_timeout() {
     fi
     _original_timeout "$@"
 }
-_MOLE_PURGE_FINAL_ACTIVITY_STATE=old
-_mole_snapshot_path_identity "$HOME/projects"
-_MOLE_PURGE_FINAL_SCAN_ROOT="$HOME/projects"
-_MOLE_PURGE_FINAL_SCAN_ROOT_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-_MOLE_PURGE_FINAL_SCAN_ROOT_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-_MOLE_PURGE_FINAL_SCAN_ROOT_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
-_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL="$_MOLE_PURGE_FINAL_SCAN_ROOT"
-_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
-_mole_snapshot_path_identity "$fixture_entry"
-_MOLE_PURGE_FINAL_EXPECTED_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-_MOLE_PURGE_FINAL_EXPECTED_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-_MOLE_PURGE_FINAL_EXPECTED_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
-_MOLE_SAFE_REMOVE_FINAL_GUARD=_mole_purge_final_remove_guard
+_VOID_PURGE_FINAL_ACTIVITY_STATE=old
+_void_snapshot_path_identity "$HOME/projects"
+_VOID_PURGE_FINAL_SCAN_ROOT="$HOME/projects"
+_VOID_PURGE_FINAL_SCAN_ROOT_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+_VOID_PURGE_FINAL_SCAN_ROOT_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+_VOID_PURGE_FINAL_SCAN_ROOT_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
+_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL="$_VOID_PURGE_FINAL_SCAN_ROOT"
+_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
+_void_snapshot_path_identity "$fixture_entry"
+_VOID_PURGE_FINAL_EXPECTED_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+_VOID_PURGE_FINAL_EXPECTED_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+_VOID_PURGE_FINAL_EXPECTED_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
+_VOID_SAFE_REMOVE_FINAL_GUARD=_void_purge_final_remove_guard
 rc=0
-safe_remove "$fixture_entry" true 1 '' "$_MOLE_PURGE_FINAL_EXPECTED_PARENT" "$_MOLE_PURGE_FINAL_EXPECTED_PARENT_ID" "$_MOLE_PURGE_FINAL_EXPECTED_TARGET_ID" || rc=$?
+safe_remove "$fixture_entry" true 1 '' "$_VOID_PURGE_FINAL_EXPECTED_PARENT" "$_VOID_PURGE_FINAL_EXPECTED_PARENT_ID" "$_VOID_PURGE_FINAL_EXPECTED_TARGET_ID" || rc=$?
 case "$scenario" in
     idle) [[ ! -e "$fixture_entry" && "$rc" == 0 ]] || exit 1 ;;
     *) [[ -d "$fixture_entry" && "$rc" != 0 ]] || exit 1 ;;
@@ -101,7 +101,7 @@ get_dir_size_kb() { echo 4; }
 is_recently_modified() { _PURGE_ACTIVITY_STATE=old; return 1; }
 purge_target_activity_still_safe() { return 0; }
 safe_remove() { printf 'REMOVE:%s\n' "$1"; }
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 clean_rc=0
 clean_project_artifacts </dev/null || clean_rc=$?
 printf 'RC=%s OUTCOME=%s\n' "$clean_rc" "$PURGE_RUN_OUTCOME"
@@ -127,13 +127,13 @@ STUB
 	chmod +x "$stub"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" ROOT="$root" STUB="$stub" FLOW="$(_purge_unit_flow_script)" \
-		MO_USE_FIND=1 MO_PURGE_SCAN_TIMEOUT_SEC=3 /bin/bash --noprofile --norc <<'EOF'
+		VO_USE_FIND=1 VO_PURGE_SCAN_TIMEOUT_SEC=3 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
-mkdir -p "$HOME/.cache/mole"
-_MOLE_PURGE_FIND="$STUB"  # route the purge walk through the stub
+mkdir -p "$HOME/.cache/void"
+_VOID_PURGE_FIND="$STUB"  # route the purge walk through the stub
 PURGE_SEARCH_PATHS=("$ROOT")
 get_optimal_parallel_jobs() { echo 2; }
 eval "$FLOW"
@@ -163,13 +163,13 @@ STUB
 	chmod +x "$stub"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" ROOT="$root" STUB="$stub" LOG="$log" FLOW="$(_purge_unit_flow_script)" \
-		MO_USE_FIND=1 /bin/bash --noprofile --norc <<'EOF'
+		VO_USE_FIND=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
-mkdir -p "$HOME/.cache/mole"
-_MOLE_PURGE_FIND="$STUB"  # route the purge walk through the stub
+mkdir -p "$HOME/.cache/void"
+_VOID_PURGE_FIND="$STUB"  # route the purge walk through the stub
 PURGE_SEARCH_PATHS=("$ROOT")
 eval "$FLOW"
 EOF
@@ -225,13 +225,13 @@ STUB
 	local fallback removed
 	for fallback in 0 1; do
 		run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" BOX="$box" STUB="$stub" FALLBACK="$fallback" FLOW="$(_purge_unit_flow_script)" \
-			MO_USE_FIND=1 /bin/bash --noprofile --norc <<'EOF'
+			VO_USE_FIND=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
-mkdir -p "$HOME/.cache/mole"
-_MOLE_PURGE_FIND="$STUB"  # route the purge walk through the stub
+mkdir -p "$HOME/.cache/void"
+_VOID_PURGE_FIND="$STUB"  # route the purge walk through the stub
 PURGE_SEARCH_PATHS=("$BOX/container" "$BOX/project")
 eval "$FLOW"
 EOF
@@ -256,12 +256,12 @@ EOF
 	printf '%s\n' "$sig" > "$root/Library/cache/CACHEDIR.TAG"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" ROOT="$root" FLOW="$(_purge_unit_flow_script)" \
-		MO_USE_FIND=1 /bin/bash --noprofile --norc <<'EOF'
+		VO_USE_FIND=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
-mkdir -p "$HOME/.cache/mole"
+mkdir -p "$HOME/.cache/void"
 PURGE_SEARCH_PATHS=("$ROOT")
 eval "$FLOW"
 EOF
@@ -303,13 +303,13 @@ STUB
 	chmod +x "$stub"
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" ROOT="$root" STUB="$stub" LOG="$log" FLOW="$(_purge_unit_flow_script)" \
-		MO_USE_FIND=1 MO_PURGE_SCAN_TIMEOUT_SEC=2 /bin/bash --noprofile --norc <<'EOF'
+		VO_USE_FIND=1 VO_PURGE_SCAN_TIMEOUT_SEC=2 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
-mkdir -p "$HOME/.cache/mole"
-_MOLE_PURGE_FIND="$STUB"  # route the purge walk through the stub
+mkdir -p "$HOME/.cache/void"
+_VOID_PURGE_FIND="$STUB"  # route the purge walk through the stub
 PURGE_SEARCH_PATHS=("$ROOT")
 eval "$FLOW"
 EOF
@@ -341,7 +341,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/project.sh"
-mkdir -p "$HOME/.cache/mole"
+mkdir -p "$HOME/.cache/void"
 PURGE_SEARCH_PATHS=("$ROOT")
 get_optimal_parallel_jobs() { echo 2; }
 scan_purge_targets() {
@@ -356,13 +356,13 @@ scan_purge_targets() {
 	return 0
 }
 safe_remove() { printf 'UNEXPECTED_REMOVE:%s\n' "$1"; }
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 clean_rc=0
 clean_project_artifacts </dev/null || clean_rc=$?
 printf 'RC=%s\n' "$clean_rc"
 printf 'UNITS=%s\n' "$(paste -sd, "$HOME/cancel-1666-units")"
-# mole.registry.* is the process-wide temp registry that bin/purge.sh removes on exit.
-printf 'LEFT=%s\n' "$(find "$TMPDIR" -type f ! -name 'mole.registry.*' | wc -l | tr -d ' ')"
+# void.registry.* is the process-wide temp registry that bin/purge.sh removes on exit.
+printf 'LEFT=%s\n' "$(find "$TMPDIR" -type f ! -name 'void.registry.*' | wc -l | tr -d ' ')"
 EOF
 
 	rm -rf "$box" "$HOME/cancel-1666-units"
@@ -383,12 +383,12 @@ EOF
 	done
 
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" ROOT="$root" FLOW="$(_purge_unit_flow_script)" \
-		MO_PURGE_SCAN_TIMEOUT_SEC=2 /bin/bash --noprofile --norc <<'EOF'
+		VO_PURGE_SCAN_TIMEOUT_SEC=2 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
-mkdir -p "$HOME/.cache/mole"
+mkdir -p "$HOME/.cache/void"
 PURGE_SEARCH_PATHS=("$ROOT")
 get_optimal_parallel_jobs() { echo 1; }
 # The root's single scan times out at once. One job and a 2 s budget give its
@@ -397,7 +397,7 @@ get_optimal_parallel_jobs() { echo 1; }
 scan_purge_targets() {
 	local unit="${4:-$1}"
 	[[ "$unit" == "$ROOT" ]] && return 124
-	printf '%s %s\n' "${unit##*/}" "$MO_PURGE_SCAN_TIMEOUT_SEC" >> "$HOME/cap-1666-units"
+	printf '%s %s\n' "${unit##*/}" "$VO_PURGE_SCAN_TIMEOUT_SEC" >> "$HOME/cap-1666-units"
 	sleep 2.5
 	printf '%s/node_modules\n' "$unit" > "$2"
 }
@@ -427,7 +427,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/project.sh"
-mkdir -p "$HOME/.cache/mole"
+mkdir -p "$HOME/.cache/void"
 PURGE_SEARCH_PATHS=("$BOX/first" "$BOX/second")
 get_optimal_parallel_jobs() { echo 2; }
 scan_purge_targets() {
@@ -449,7 +449,7 @@ clean_project_artifacts </dev/null || rc=$?
 printf 'RC=%s\n' "$rc"
 sleep 3.5
 printf 'FINISHED=%s\n' "$([[ -e "$BOX/unit-finished" ]] && echo yes || echo no)"
-printf 'LEFT=%s\n' "$(find "$TMPDIR" -type f ! -name 'mole.registry.*' | wc -l | tr -d ' ')"
+printf 'LEFT=%s\n' "$(find "$TMPDIR" -type f ! -name 'void.registry.*' | wc -l | tr -d ' ')"
 EOF
 
 	rm -rf "$box"
@@ -471,7 +471,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/project.sh"
-mkdir -p "$HOME/.cache/mole"
+mkdir -p "$HOME/.cache/void"
 PURGE_SEARCH_PATHS=("$ROOT")
 scan_purge_targets() { : > "$2"; return 124; }
 eval "$FLOW"
@@ -574,7 +574,7 @@ SCRIPT
     [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
 }
 
-@test "purge node project process check ignores Mole's own process tree" {
+@test "purge node project process check ignores Void's own process tree" {
     local project="$HOME/www/own-tree"
     mkdir -p "$project"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PROJECT_PATH="$project" \
@@ -582,7 +582,7 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 project=$(cd "$PROJECT_PATH" && /bin/pwd -P)
-# Started from the project, as `cd project && mo purge` is.
+# Started from the project, as `cd project && vo purge` is.
 cd "$project"
 rc=0
 purge_node_project_running "$project" || rc=$?
@@ -658,7 +658,7 @@ rc=0
 purge_node_project_running "$(cd "$PROJECT_PATH" && /bin/pwd -P)" || rc=$?
 echo "RC=$rc"
 SCRIPT
-    # A dev app in the project whose integrated terminal moved away and runs Mole.
+    # A dev app in the project whose integrated terminal moved away and runs Void.
     cat > "$HOME/launch.sh" <<'SCRIPT'
 cd "$PROJECT_PATH"
 exec /usr/bin/perl -e 'system("/bin/bash", "--noprofile", "--norc", "-c", "cd / && exec /bin/bash --noprofile --norc \"$ENV{HOME}/probe.sh\""); exit($? >> 8)'
@@ -699,10 +699,10 @@ SCRIPT
 }
 
 @test "purge node project process check matches the spellings a command line uses" {
-    local root="/private/tmp/mole-argv-$$"
+    local root="/private/tmp/void-argv-$$"
     mkdir -p "$root/app"
     local arg holder
-    for arg in "$root/app:/other" "$root/app,/other" "'$root/app'" "$root/APP/server.js" "/tmp/mole-argv-$$/app/server.js"; do
+    for arg in "$root/app:/other" "$root/app,/other" "'$root/app'" "$root/APP/server.js" "/tmp/void-argv-$$/app/server.js"; do
         (cd / && exec /bin/sh -c 'sleep 30; : '"$arg") &
         holder=$!
         sleep 0.3
@@ -791,9 +791,9 @@ SCRIPT
     [[ "$output" == *"RC=1"* ]] || { echo "$output"; return 1; }
 }
 
-@test "mo purge run from inside a project still offers that project's node_modules" {
+@test "vo purge run from inside a project still offers that project's node_modules" {
     local project="$HOME/www/inside"
-    mkdir -p "$project/node_modules/pkg" "$HOME/.config/mole" "$HOME/.cache/mole"
+    mkdir -p "$project/node_modules/pkg" "$HOME/.config/void" "$HOME/.cache/void"
     printf '{"name":"inside"}\n' > "$project/package.json"
     printf '{"lockfileVersion":3}\n' > "$project/package-lock.json"
     printf 'x\n' > "$project/node_modules/pkg/index.js"
@@ -801,10 +801,10 @@ SCRIPT
     touch -t 202001010101 "$project/package.json" "$project/package-lock.json" \
         "$project/node_modules/pkg/index.js" "$project/node_modules/pkg"
     touch -t 202001010102 "$project/node_modules/.package-lock.json" "$project/node_modules" "$project"
-    printf '%s\n' "$HOME/www" > "$HOME/.config/mole/purge_paths"
+    printf '%s\n' "$HOME/www" > "$HOME/.config/void/purge_paths"
     local from output_from
     for from in / "$project"; do
-        output_from=$(cd "$from" && HOME="$HOME" MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" purge --dry-run < /dev/null 2>&1) || true
+        output_from=$(cd "$from" && HOME="$HOME" VOID_TEST_NO_AUTH=1 "$PROJECT_ROOT/void" purge --dry-run < /dev/null 2>&1) || true
         [[ "$output_from" == *"inside/node_modules"* ]] || { echo "from $from: $output_from"; return 1; }
     done
     [ -f "$project/node_modules/pkg/index.js" ]
@@ -812,7 +812,7 @@ SCRIPT
 
 @test "purge node project process check reads an idle project as idle under --debug" {
     # The real run_with_timeout, so its debug notice reaches the lsof capture
-    # the way it does in `mo purge --debug`; the stubbed case above cannot see it.
+    # the way it does in `vo purge --debug`; the stubbed case above cannot see it.
     mkdir -p "$HOME/fake-timeout" "$HOME/www/idle-project"
     cat > "$HOME/fake-timeout/timeout" <<'SCRIPT'
 #!/bin/bash
@@ -824,11 +824,11 @@ case "$1" in
 esac
 SCRIPT
     chmod +x "$HOME/fake-timeout/timeout"
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MO_DEBUG=1 FAKE_TIMEOUT="$HOME/fake-timeout/timeout" \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VO_DEBUG=1 FAKE_TIMEOUT="$HOME/fake-timeout/timeout" \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
-MO_TIMEOUT_BIN="$FAKE_TIMEOUT"
+VO_TIMEOUT_BIN="$FAKE_TIMEOUT"
 rc=0
 purge_node_project_running "$HOME/www/idle-project" 2> /dev/null || rc=$?
 echo "RC=$rc"
@@ -918,14 +918,14 @@ printf '{"object":{"dependencies":[]},"version":6}
 ' > "$app/.build-feature/workspace-state.json"
 printf '%s
 # This file is a cache directory tag created by (Swift Package Manager).
-' "$MOLE_CACHEDIR_TAG_SIGNATURE" > "$app/.build/CACHEDIR.TAG"
+' "$VOID_CACHEDIR_TAG_SIGNATURE" > "$app/.build/CACHEDIR.TAG"
 printf '%s
 # This file is a cache directory tag created by (Swift Package Manager).
-' "$MOLE_CACHEDIR_TAG_SIGNATURE" > "$app/.build-feature/CACHEDIR.TAG"
+' "$VOID_CACHEDIR_TAG_SIGNATURE" > "$app/.build-feature/CACHEDIR.TAG"
 
 for force_find in 0 1; do
     out_file=$(mktemp)
-    MO_USE_FIND="$force_find" scan_purge_targets "$HOME/www" "$out_file"
+    VO_USE_FIND="$force_find" scan_purge_targets "$HOME/www" "$out_file"
     results=$(cat "$out_file")
     rm -f "$out_file"
     [[ "$results" == *"$app/.build/out"* ]] || exit 1
@@ -992,7 +992,7 @@ manifest deps > "$custom/lake-manifest.json"
 count() { printf '%s\n' "$results" | /usr/bin/grep -cxF -- "$1" || true; }
 for force_find in 0 1; do
     out_file=$(mktemp)
-    MO_USE_FIND="$force_find" scan_purge_targets "$root" "$out_file"
+    VO_USE_FIND="$force_find" scan_purge_targets "$root" "$out_file"
     results=$(cat "$out_file")
     rm -f "$out_file"
     [[ $(count "$deep/.lake/build") -eq 1 ]] || exit 1
@@ -1066,24 +1066,24 @@ printf payload > "$fixture_entry/output.lock"
 touch -t 202001010000 "$fixture_entry/output.lock" "$fixture_entry"
 PURGE_SEARCH_PATHS=("$HOME/projects")
 
-_MOLE_PURGE_FINAL_ACTIVITY_STATE=old
-_mole_snapshot_path_identity "$HOME/projects"
-_MOLE_PURGE_FINAL_SCAN_ROOT="$HOME/projects"
-_MOLE_PURGE_FINAL_SCAN_ROOT_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-_MOLE_PURGE_FINAL_SCAN_ROOT_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-_MOLE_PURGE_FINAL_SCAN_ROOT_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
-_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL="$_MOLE_PURGE_FINAL_SCAN_ROOT"
-_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-_MOLE_PURGE_FINAL_SCAN_ROOT_PHYSICAL_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
-_mole_snapshot_path_identity "$fixture_entry"
-_MOLE_PURGE_FINAL_EXPECTED_PARENT="$_MOLE_PATH_SNAPSHOT_PARENT"
-_MOLE_PURGE_FINAL_EXPECTED_PARENT_ID="$_MOLE_PATH_SNAPSHOT_PARENT_ID"
-_MOLE_PURGE_FINAL_EXPECTED_TARGET_ID="$_MOLE_PATH_SNAPSHOT_TARGET_ID"
-_MOLE_SAFE_REMOVE_FINAL_GUARD=_mole_purge_final_remove_guard
+_VOID_PURGE_FINAL_ACTIVITY_STATE=old
+_void_snapshot_path_identity "$HOME/projects"
+_VOID_PURGE_FINAL_SCAN_ROOT="$HOME/projects"
+_VOID_PURGE_FINAL_SCAN_ROOT_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+_VOID_PURGE_FINAL_SCAN_ROOT_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+_VOID_PURGE_FINAL_SCAN_ROOT_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
+_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL="$_VOID_PURGE_FINAL_SCAN_ROOT"
+_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+_VOID_PURGE_FINAL_SCAN_ROOT_PHYSICAL_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
+_void_snapshot_path_identity "$fixture_entry"
+_VOID_PURGE_FINAL_EXPECTED_PARENT="$_VOID_PATH_SNAPSHOT_PARENT"
+_VOID_PURGE_FINAL_EXPECTED_PARENT_ID="$_VOID_PATH_SNAPSHOT_PARENT_ID"
+_VOID_PURGE_FINAL_EXPECTED_TARGET_ID="$_VOID_PATH_SNAPSHOT_TARGET_ID"
+_VOID_SAFE_REMOVE_FINAL_GUARD=_void_purge_final_remove_guard
 
 # Hold an open file descriptor inside build/ from an unrelated cwd (/). Started
-# through a subshell that exits, so the holder is not one of Mole's descendants.
+# through a subshell that exits, so the holder is not one of Void's descendants.
 holder_pid=$(
     ( cd / && exec 9<"$fixture_entry/output.lock" && exec >/dev/null 2>&1 </dev/null && exec sleep 30 ) &
     printf '%s' "$!"
@@ -1092,7 +1092,7 @@ trap 'kill "$holder_pid" 2>/dev/null || true' EXIT
 sleep 0.2
 
 rc=0
-safe_remove "$fixture_entry" true 1 '' "$_MOLE_PURGE_FINAL_EXPECTED_PARENT" "$_MOLE_PURGE_FINAL_EXPECTED_PARENT_ID" "$_MOLE_PURGE_FINAL_EXPECTED_TARGET_ID" || rc=$?
+safe_remove "$fixture_entry" true 1 '' "$_VOID_PURGE_FINAL_EXPECTED_PARENT" "$_VOID_PURGE_FINAL_EXPECTED_PARENT_ID" "$_VOID_PURGE_FINAL_EXPECTED_TARGET_ID" || rc=$?
 [[ $rc -ne 0 && -d "$fixture_entry" && -f "$fixture_entry/output.lock" ]] || exit 1
 
 kill "$holder_pid" 2>/dev/null || true
@@ -1100,7 +1100,7 @@ while kill -0 "$holder_pid" 2>/dev/null; do sleep 0.1; done
 trap - EXIT
 
 rc=0
-safe_remove "$fixture_entry" true 1 '' "$_MOLE_PURGE_FINAL_EXPECTED_PARENT" "$_MOLE_PURGE_FINAL_EXPECTED_PARENT_ID" "$_MOLE_PURGE_FINAL_EXPECTED_TARGET_ID" || rc=$?
+safe_remove "$fixture_entry" true 1 '' "$_VOID_PURGE_FINAL_EXPECTED_PARENT" "$_VOID_PURGE_FINAL_EXPECTED_PARENT_ID" "$_VOID_PURGE_FINAL_EXPECTED_TARGET_ID" || rc=$?
 [[ $rc -eq 0 && ! -e "$fixture_entry" ]] || exit 1
 printf 'PASS\n'
 EOF
@@ -1162,7 +1162,7 @@ source "$PROJECT_ROOT/lib/clean/project.sh"
 project="$HOME/www/swift-app"
 mkdir -p "$project/.build-win-commands/checkouts/dep/.git" "$project/.build-win-commands/out/Products"
 touch "$project/Package.swift"
-printf '%s\n# This file is a cache directory tag created by (Swift Package Manager).\n' "$MOLE_CACHEDIR_TAG_SIGNATURE" > "$project/.build-win-commands/CACHEDIR.TAG"
+printf '%s\n# This file is a cache directory tag created by (Swift Package Manager).\n' "$VOID_CACHEDIR_TAG_SIGNATURE" > "$project/.build-win-commands/CACHEDIR.TAG"
 printf '{"object":{"dependencies":[]},"version":6}
 ' > "$project/.build-win-commands/workspace-state.json"
 target="$project/.build-win-commands/out"
@@ -1207,7 +1207,7 @@ for target in vendor dist build target; do
 done
 # A tag without SwiftPM's name, on a name no purge target uses.
 mkdir -p "$root/app/.build-other/checkouts/dep"
-printf '%s\n' "$MOLE_CACHEDIR_TAG_SIGNATURE" > "$root/app/.build-other/CACHEDIR.TAG"
+printf '%s\n' "$VOID_CACHEDIR_TAG_SIGNATURE" > "$root/app/.build-other/CACHEDIR.TAG"
 is_swiftpm_packaged_scratch_dir "$root/app/.build-other" && exit 1
 out_file=$(mktemp)
 scan_purge_targets "$root" "$out_file"
@@ -1257,12 +1257,12 @@ SCRIPT
 
 @test "a whitelisted SwiftPM scratch root keeps its decomposed outputs" {
     local project="$HOME/www/kept"
-    mkdir -p "$project/.build/checkouts/dep/.git" "$project/.build/out/Products" "$HOME/.config/mole" "$HOME/.cache/mole"
+    mkdir -p "$project/.build/checkouts/dep/.git" "$project/.build/out/Products" "$HOME/.config/void" "$HOME/.cache/void"
     touch "$project/Package.swift"
     printf '{}\n' > "$project/.build/workspace-state.json"
     head -c 4096 /dev/zero > "$project/.build/out/Products/app"
     touch -t 202001010000 "$project/.build/out/Products/app" "$project/.build/out/Products" "$project/.build/out" "$project/Package.swift"
-    printf '%s\n' "$HOME/www" > "$HOME/.config/mole/purge_paths"
+    printf '%s\n' "$HOME/www" > "$HOME/.config/void/purge_paths"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATTERN="$HOME/www/*/.build" /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
@@ -1271,17 +1271,17 @@ source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_project_running() { return 1; }
 WHITELIST_PATTERNS=()
 echo "--- without entry"
-MOLE_DRY_RUN=1 clean_project_artifacts < /dev/null || true
+VOID_DRY_RUN=1 clean_project_artifacts < /dev/null || true
 WHITELIST_PATTERNS=("$PATTERN")
 echo "--- with entry"
 is_path_whitelisted "$HOME/www/kept/.build"
 is_path_whitelisted "$HOME/www/kept/.build/out"
-MOLE_DRY_RUN=1 clean_project_artifacts < /dev/null || true
+VOID_DRY_RUN=1 clean_project_artifacts < /dev/null || true
 echo "--- with root-only entry"
 is_path_whitelisted() { [[ "$1" == "$HOME/www/kept/.build" ]]; }
 is_path_whitelisted "$HOME/www/kept/.build"
 is_path_whitelisted "$HOME/www/kept/.build/out" && exit 1
-MOLE_DRY_RUN=1 clean_project_artifacts < /dev/null || true
+VOID_DRY_RUN=1 clean_project_artifacts < /dev/null || true
 SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"--- with entry"* ]] || { echo "$output"; return 1; }
@@ -1336,7 +1336,7 @@ SCRIPT
     [[ "$output" == *"IDLE=1"* ]] || { echo "$output"; return 1; }
 }
 
-@test "purge_artifact_in_use ignores Mole's own shell and a holder that has exited" {
+@test "purge_artifact_in_use ignores Void's own shell and a holder that has exited" {
     local artifact="$HOME/www/own/dist"
     mkdir -p "$artifact"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" ARTIFACT="$artifact" /bin/bash --noprofile --norc <<'SCRIPT'
@@ -1368,7 +1368,7 @@ SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"OWN_CWD_RC=1"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"EXITED_RC=1"* ]] || { echo "$output"; return 1; }
-    # What Mole itself started is Mole's, the same rule as the project probe.
+    # What Void itself started is Void's, the same rule as the project probe.
     [[ "$output" == *"CHILD_RC=1"* ]] || { echo "$output"; return 1; }
 }
 
@@ -1483,11 +1483,11 @@ SCRIPT
 
 @test "a selected build folder refused because its project runs says so" {
     local project="$HOME/www/rusty"
-    mkdir -p "$project/target/debug" "$HOME/.config/mole" "$HOME/.cache/mole"
+    mkdir -p "$project/target/debug" "$HOME/.config/void" "$HOME/.cache/void"
     touch "$project/Cargo.toml"
     head -c 4096 /dev/zero > "$project/target/debug/app"
     touch -t 202001010000 "$project/target/debug/app" "$project/target/debug" "$project/target" "$project/Cargo.toml"
-    printf '%s\n' "$HOME/www" > "$HOME/.config/mole/purge_paths"
+    printf '%s\n' "$HOME/www" > "$HOME/.config/void/purge_paths"
     (cd "$project" && exec sleep 30) &
     local holder=$!
     sleep 0.3
@@ -1508,7 +1508,7 @@ is_protected_purge_artifact() {
     fi
     real_is_protected_purge_artifact "$@"
 }
-MOLE_DRY_RUN=1 MOLE_PURGE_YES=1 clean_project_artifacts < /dev/null || true
+VOID_DRY_RUN=1 VOID_PURGE_YES=1 clean_project_artifacts < /dev/null || true
 SCRIPT
     kill "$holder" 2> /dev/null || true
     wait "$holder" 2> /dev/null || true
@@ -1518,11 +1518,11 @@ SCRIPT
 
 @test "purge dry run and real run refuse an in-use artifact the same way" {
     local project="$HOME/www/busy"
-    mkdir -p "$project/dist" "$HOME/.config/mole" "$HOME/.cache/mole"
+    mkdir -p "$project/dist" "$HOME/.config/void" "$HOME/.cache/void"
     touch "$project/package.json"
     head -c 4096 /dev/zero > "$project/dist/bundle.js"
     touch -t 202001010000 "$project/dist/bundle.js" "$project/dist" "$project/package.json"
-    printf '%s\n' "$HOME/www" > "$HOME/.config/mole/purge_paths"
+    printf '%s\n' "$HOME/www" > "$HOME/.config/void/purge_paths"
     (
         cd /
         exec 9< "$project/dist/bundle.js"
@@ -1550,7 +1550,7 @@ is_protected_purge_artifact() {
     fi
     real_is_protected_purge_artifact "$@"
 }
-MOLE_DRY_RUN="$DRY" MOLE_PURGE_YES=1 clean_project_artifacts < /dev/null || true
+VOID_DRY_RUN="$DRY" VOID_PURGE_YES=1 clean_project_artifacts < /dev/null || true
 SCRIPT
         if [[ "$mode" == 1 ]]; then dry="$output"; else real="$output"; fi
     done
@@ -1974,11 +1974,11 @@ SCRIPT
 @test "a selected build folder refused because a LaunchAgent references it says so" {
     local la_dir="$HOME/Library/LaunchAgents"
     local project="$HOME/www/la-selected"
-    mkdir -p "$la_dir" "$project/dist" "$HOME/.config/mole" "$HOME/.cache/mole"
+    mkdir -p "$la_dir" "$project/dist" "$HOME/.config/void" "$HOME/.cache/void"
     touch "$project/package.json"
     head -c 4096 /dev/zero > "$project/dist/server.js"
     touch -t 202001010000 "$project/dist/server.js" "$project/dist" "$project/package.json"
-    printf '%s\n' "$HOME/www" > "$HOME/.config/mole/purge_paths"
+    printf '%s\n' "$HOME/www" > "$HOME/.config/void/purge_paths"
     rm -f "$la_dir"/*.plist
     cat > "$la_dir/com.example.selected.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -2013,7 +2013,7 @@ is_protected_purge_artifact() {
     fi
     real_is_protected_purge_artifact "$@"
 }
-MOLE_DRY_RUN="$DRY" MOLE_PURGE_YES=1 clean_project_artifacts < /dev/null || true
+VOID_DRY_RUN="$DRY" VOID_PURGE_YES=1 clean_project_artifacts < /dev/null || true
 SCRIPT
         if [[ "$mode" == 1 ]]; then dry="$output"; else real="$output"; fi
     done
@@ -2028,9 +2028,9 @@ SCRIPT
     # The final check printed "final removal check failed" for an artifact a
     # LaunchAgent started to reference between review and removal.
     local count
-    count=$(grep -c 'referenced by a LaunchAgent; unload or update the plist, then run mo purge again' "$PROJECT_ROOT/lib/clean/project.sh")
+    count=$(grep -c 'referenced by a LaunchAgent; unload or update the plist, then run vo purge again' "$PROJECT_ROOT/lib/clean/project.sh")
     [ "$count" -eq 2 ] || { echo "sites: $count"; return 1; }
-    run grep -B2 'final removal check failed; re-run mo purge to review it again' "$PROJECT_ROOT/lib/clean/project.sh"
+    run grep -B2 'final removal check failed; re-run vo purge to review it again' "$PROJECT_ROOT/lib/clean/project.sh"
     [ "$status" -eq 0 ] || return 1
     [[ "$output" == *"referenced by a LaunchAgent"* ]] || { echo "$output"; return 1; }
 }
@@ -2119,7 +2119,7 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 la=$(mktemp -d "$HOME/la-unreadable.XXXXXX")
-_MOLE_PURGE_LAUNCH_AGENTS_DIR="$la"
+_VOID_PURGE_LAUNCH_AGENTS_DIR="$la"
 
 # Dangling symlink and symlink loop are skipped (launchd cannot load them).
 ln -s "$HOME/missing.plist" "$la/com.example.dangling.plist"
@@ -2253,11 +2253,11 @@ _ref_regex() {
                 /tmp | /tmp/* | /var | /var/* | /etc | /etc/* | "$path") ;;
                 *) continue ;;
             esac
-            regex+="${regex:+|}$(_mole_regex_escape "$spelling")"
+            regex+="${regex:+|}$(_void_regex_escape "$spelling")"
             [[ -n "$(LC_ALL=C printf '%s' "$spelling" | LC_ALL=C /usr/bin/tr -d ' -~')" ]] || continue
             for conversion in "UTF-8-MAC UTF-8" "UTF-8 UTF-8-MAC"; do
                 form=$(printf '%s' "$spelling" | /usr/bin/iconv -f "${conversion% *}" -t "${conversion#* }" 2> /dev/null) || continue
-                [[ -z "$form" || "$form" == "$spelling" ]] || regex+="|$(_mole_regex_escape "$form")"
+                [[ -z "$form" || "$form" == "$spelling" ]] || regex+="|$(_void_regex_escape "$form")"
             done
         done
     done

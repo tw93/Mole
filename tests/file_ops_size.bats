@@ -9,13 +9,13 @@ load helpers/common
 # basis.
 
 setup_file() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
 }
 
 setup() {
     SANDBOX="$(mktemp -d "${BATS_TEST_DIRNAME}/tmp-fileops-size.XXXXXX")"
     export SANDBOX
-    export MOLE_TEST_NO_AUTH=1
+    export VOID_TEST_NO_AUTH=1
 }
 
 teardown() {
@@ -77,7 +77,7 @@ EOF
 prelude() {
     cat << EOF
 set -euo pipefail
-export MOLE_TEST_NO_AUTH=1
+export VOID_TEST_NO_AUTH=1
 source "$PROJECT_ROOT/lib/core/common.sh"
 EOF
 }
@@ -86,17 +86,17 @@ EOF
     mkdir -p "$SANDBOX/clone" "$SANDBOX/ordinary"
     for mutable in yes no; do
         run env PROJECT_ROOT="$PROJECT_ROOT" HOME="$SANDBOX" MUTABLE="$mutable" \
-            MOLE_DRY_RUN=1 MO_DEBUG=1 /bin/bash --noprofile --norc << 'EOF'
+            VOID_DRY_RUN=1 VO_DEBUG=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 validate_path_for_deletion() { return 0; }
 is_path_whitelisted() { return 1; }
 holds_compiled_model_cache() { return 1; }
-_mole_privileged_path_has_mutable_ancestor() { [[ "$MUTABLE" == yes ]]; }
+_void_privileged_path_has_mutable_ancestor() { [[ "$MUTABLE" == yes ]]; }
 get_path_size_kb() { echo UNEXPECTED_SIZE_PROBE >&2; echo 999999; }
 record_dry_run_cleanup_target() {
     printf 'RECORD:%s:%s:%s\n' "${1##*/}" "$2" "$4"
-    printf 'PREVALIDATED:%s:%s\n' "${1##*/}" "${_MOLE_DRY_RUN_TARGET_PREVALIDATED:-}"
+    printf 'PREVALIDATED:%s:%s\n' "${1##*/}" "${_VOID_DRY_RUN_TARGET_PREVALIDATED:-}"
 }
 safe_sudo_remove "$HOME/clone" unknown
 safe_sudo_remove "$HOME/ordinary" 42
@@ -112,7 +112,7 @@ EOF
 
 @test "unknown clone preview renders a partial total beside measured bytes (#1698)" {
     mkdir -p "$SANDBOX/clone" "$SANDBOX/ordinary"
-    run env PROJECT_ROOT="$PROJECT_ROOT" HOME="$SANDBOX" MOLE_DRY_RUN=1 \
+    run env PROJECT_ROOT="$PROJECT_ROOT" HOME="$SANDBOX" VOID_DRY_RUN=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -136,7 +136,7 @@ EOF
 @test "unknown clone removal does not log allocated bytes as freed (#1698)" {
     mkdir -p "$SANDBOX/clone"
     touch "$SANDBOX/clone/fixture"
-    run env PROJECT_ROOT="$PROJECT_ROOT" HOME="$SANDBOX" MOLE_DRY_RUN=0 \
+    run env PROJECT_ROOT="$PROJECT_ROOT" HOME="$SANDBOX" VOID_DRY_RUN=0 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -360,17 +360,17 @@ EOF
     [ "$output" = "RC=1 SIZE=" ]
 }
 
-@test "mole_item_size_continues keeps an item through a failed size and stops on a signal" {
+@test "void_item_size_continues keeps an item through a failed size and stops on a signal" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-MOLE_CURRENT_COMMAND=clean
+VOID_CURRENT_COMMAND=clean
 for rc in 0 1 124 130; do
-    MOLE_CLEAN_CANCEL_STATUS=0
-    MOLE_CLEAN_SIZING_TIMEOUTS=0
+    VOID_CLEAN_CANCEL_STATUS=0
+    VOID_CLEAN_SIZING_TIMEOUTS=0
     result=0
-    mole_item_size_continues "$rc" || result=$?
-    printf '%s:%s:%s:%s ' "$rc" "$result" "$MOLE_CLEAN_SIZING_TIMEOUTS" "$MOLE_CLEAN_CANCEL_STATUS"
+    void_item_size_continues "$rc" || result=$?
+    printf '%s:%s:%s:%s ' "$rc" "$result" "$VOID_CLEAN_SIZING_TIMEOUTS" "$VOID_CLEAN_CANCEL_STATUS"
 done
 SCRIPT
 
@@ -379,7 +379,7 @@ SCRIPT
     [[ "$output" == "0:0:0:0 1:0:0:0 124:0:1:0 130:130:0:130 " ]]
 }
 
-@test "mole_add_cleaned_row adds one category and ignores non-numeric input" {
+@test "void_add_cleaned_row adds one category and ignores non-numeric input" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -387,9 +387,9 @@ files_cleaned=2
 total_size_cleaned=10
 total_items=1
 removed=3
-mole_add_cleaned_row 4 "$removed"
-mole_add_cleaned_row "removed" "12KB"
-mole_add_cleaned_row "" ""
+void_add_cleaned_row 4 "$removed"
+void_add_cleaned_row "removed" "12KB"
+void_add_cleaned_row "" ""
 printf 'FILES=%s KB=%s ITEMS=%s\n' "$files_cleaned" "$total_size_cleaned" "$total_items"
 SCRIPT
 
@@ -421,7 +421,7 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     # Uninstall keeps the strict contract (#1404).
     [[ "$output" == *"STRICT=[] rc=1"* ]] || { echo "$output"; return 1; }
-    # A folder Mole cannot list cannot be removed either, so the readable
+    # A folder Void cannot list cannot be removed either, so the readable
     # bytes are what a cleanup frees; dropping them counted the item as 0.
     [[ "$output" == *"READABLE=$expected rc=0"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"CLEANUP=$expected"* ]] || { echo "$output"; return 1; }
@@ -431,11 +431,11 @@ EOF
 @test "only a sizing timeout marks the cleanup total as a lower bound" {
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
-MOLE_CLEAN_SIZING_TIMEOUTS=0
-mole_item_size_continues 1
-echo "AFTER_FAILURE=\$MOLE_CLEAN_SIZING_TIMEOUTS"
-mole_item_size_continues 124
-echo "AFTER_TIMEOUT=\$MOLE_CLEAN_SIZING_TIMEOUTS"
+VOID_CLEAN_SIZING_TIMEOUTS=0
+void_item_size_continues 1
+echo "AFTER_FAILURE=\$VOID_CLEAN_SIZING_TIMEOUTS"
+void_item_size_continues 124
+echo "AFTER_TIMEOUT=\$VOID_CLEAN_SIZING_TIMEOUTS"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }

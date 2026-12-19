@@ -5,16 +5,16 @@ load helpers/common
 # Orphaned dev servers need ppid 1, the current uid, >= 1h age, a known
 # dev-server command, and an abandoned working directory ("folder deleted",
 # "agent worktree", "temp folder" or "temp build"). Every candidate is a
-# review row only: mo clean signals no process here (maintainer 2026-12-08),
+# review row only: vo clean signals no process here (maintainer 2026-12-08),
 # so dry runs and real runs print the same rows and log nothing.
 
 setup_file() {
-    mole_test_setup_home orphan-dev-servers
+    void_test_setup_home orphan-dev-servers
     mkdir -p "$HOME"
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 # ps rows (pid ppid uid etime rss lstart(5 fields) command), UID filled at run time:
@@ -250,7 +250,7 @@ EOF
 run_orphan_step_then_later_step() {
     make_fixtures
     run env HOME="$HOME" PATH="/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" \
-        FAIL_PROBE="$1" FAIL_RC="$2" MOLE_CURRENT_COMMAND=clean \
+        FAIL_PROBE="$1" FAIL_RC="$2" VOID_CURRENT_COMMAND=clean \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -276,7 +276,7 @@ later_step() { echo "LATER_STEP_RAN"; }
 rc=0
 { _run_developer_cleanup_step clean_dev_orphan_servers &&
     _run_developer_cleanup_step later_step; } || rc=$?
-printf 'RC=%s CANCEL=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+printf 'RC=%s CANCEL=%s\n' "$rc" "${VOID_CLEAN_CANCEL_STATUS:-0}"
 EOF
 }
 

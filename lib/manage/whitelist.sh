@@ -12,15 +12,15 @@ optimize_whitelist_pattern_is_retired() {
 }
 
 # Get script directory and source dependencies
-_MOLE_MANAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$_MOLE_MANAGE_DIR/../core/common.sh"
-source "$_MOLE_MANAGE_DIR/../ui/menu_simple.sh"
-source "$_MOLE_MANAGE_DIR/../optimize/catalog.sh"
+_VOID_MANAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$_VOID_MANAGE_DIR/../core/common.sh"
+source "$_VOID_MANAGE_DIR/../ui/menu_simple.sh"
+source "$_VOID_MANAGE_DIR/../optimize/catalog.sh"
 
 # Config file paths
-readonly WHITELIST_CONFIG_CLEAN="$HOME/.config/mole/whitelist"
-readonly WHITELIST_CONFIG_OPTIMIZE="$HOME/.config/mole/whitelist_optimize"
-readonly WHITELIST_CONFIG_OPTIMIZE_LEGACY="$HOME/.config/mole/whitelist_checks"
+readonly WHITELIST_CONFIG_CLEAN="$HOME/.config/void/whitelist"
+readonly WHITELIST_CONFIG_OPTIMIZE="$HOME/.config/void/whitelist_optimize"
+readonly WHITELIST_CONFIG_OPTIMIZE_LEGACY="$HOME/.config/void/whitelist_checks"
 
 # Default / safety whitelist patterns defined in lib/core/base.sh:
 # - DEFAULT_WHITELIST_PATTERNS
@@ -48,10 +48,10 @@ save_whitelist_patterns() {
 
     if [[ "$mode" == "optimize" ]]; then
         config_file="$WHITELIST_CONFIG_OPTIMIZE"
-        header_text="# Mole Optimization Whitelist - These checks will be skipped during optimization"
+        header_text="# Void Optimization Whitelist - These checks will be skipped during optimization"
     else
         config_file="$WHITELIST_CONFIG_CLEAN"
-        header_text="# Mole Whitelist - Protected paths won't be deleted\n${WHITELIST_CLEAN_FORMAT_PREFIX}${WHITELIST_CLEAN_FORMAT_VERSION}\n# Saved selections replace optional defaults; built-in safety protections still apply.\n# Add one pattern per line to keep items safe."
+        header_text="# Void Whitelist - Protected paths won't be deleted\n${WHITELIST_CLEAN_FORMAT_PREFIX}${WHITELIST_CLEAN_FORMAT_VERSION}\n# Saved selections replace optional defaults; built-in safety protections still apply.\n# Add one pattern per line to keep items safe."
     fi
 
     ensure_user_file "$config_file"
@@ -83,7 +83,7 @@ save_whitelist_patterns() {
     # next run trusted as complete. Write the whole list beside the final file
     # of any dotfile link chain and rename it into place.
     local target tmp_file original_mode
-    target=$(mole_resolve_link_chain "$config_file") || return 1
+    target=$(void_resolve_link_chain "$config_file") || return 1
     original_mode=$("$STAT_BSD" -f '%Lp' "$target" 2> /dev/null || true)
     tmp_file=$(mktemp "${target}.XXXXXX") || return 1
     # mktemp creates 0600; keep the mode the list already had.
@@ -188,18 +188,18 @@ iOS/iPadOS device firmware (.ipsw) from iTunes/Finder|$HOME/Library/iTunes/*Soft
 Apple Configurator 2 device firmware (.ipsw)|$HOME/Library/Group Containers/*.group.com.apple.configurator/**/*.ipsw|system_cache
 EOF
     local go_cache_root
-    if go_cache_root=$(mole_go_cache_root GOCACHE); then
+    if go_cache_root=$(void_go_cache_root GOCACHE); then
         printf 'Go build cache|%s/*|compiler_cache\n' "$go_cache_root"
     fi
-    if go_cache_root=$(mole_go_cache_root GOMODCACHE); then
+    if go_cache_root=$(void_go_cache_root GOMODCACHE); then
         printf 'Go module cache|%s/*|compiler_cache\n' "$go_cache_root"
     fi
     local github_cache_root
-    if github_cache_root=$(mole_github_cli_cache_root); then
+    if github_cache_root=$(void_github_cli_cache_root); then
         printf 'GitHub CLI cache|%s/gh|network_tools\n' "$github_cache_root"
     fi
     local darwin_user_cache
-    if darwin_user_cache=$(mole_darwin_user_cache_root); then
+    if darwin_user_cache=$(void_darwin_user_cache_root); then
         printf 'Clang module cache|%s/clang/*|compiler_cache\n' "$darwin_user_cache"
     fi
     # Finder metadata and .DS_Store are independently optional in format 2.
@@ -211,10 +211,10 @@ EOF
 get_optimize_whitelist_items() {
     # Format: "display_name|pattern|category"
     local index
-    for ((index = 0; index < ${#MOLE_OPTIMIZE_ACTIONS[@]}; index++)); do
+    for ((index = 0; index < ${#VOID_OPTIMIZE_ACTIONS[@]}; index++)); do
         printf '%s|%s|optimize_task\n' \
-            "${MOLE_OPTIMIZE_WHITELIST_NAMES[$index]}" \
-            "${MOLE_OPTIMIZE_ACTIONS[$index]}"
+            "${VOID_OPTIMIZE_WHITELIST_NAMES[$index]}" \
+            "${VOID_OPTIMIZE_ACTIONS[$index]}"
     done
 }
 
@@ -242,11 +242,11 @@ load_whitelist() {
 
     local using_legacy="false" config_state=0 unreadable_label="whitelist"
     [[ "$mode" != "optimize" ]] || unreadable_label="optimize whitelist"
-    mole_whitelist_file_state "$config_file" "$unreadable_label" || config_state=$?
+    void_whitelist_file_state "$config_file" "$unreadable_label" || config_state=$?
     [[ $config_state -ne 2 ]] || return 1
     if [[ $config_state -eq 1 && -n "$legacy_file" ]]; then
         config_state=0
-        mole_whitelist_file_state "$legacy_file" "$unreadable_label" || config_state=$?
+        void_whitelist_file_state "$legacy_file" "$unreadable_label" || config_state=$?
         [[ $config_state -ne 2 ]] || return 1
         if [[ $config_state -eq 0 ]]; then
             config_file="$legacy_file"
@@ -264,7 +264,7 @@ load_whitelist() {
             line="${line%"${line##*[![:space:]]}"}"
             if [[ -z "$line" || "$line" =~ ^# ]]; then
                 if [[ "$mode" == "clean" ]]; then
-                    detected=$(mole_whitelist_format_from_comment "$line")
+                    detected=$(void_whitelist_format_from_comment "$line")
                     [[ -n "$detected" ]] && format_version="$detected"
                 fi
                 continue
@@ -405,17 +405,17 @@ manage_whitelist_categories() {
         items_source=$(get_optimize_whitelist_items)
         active_config_file="$WHITELIST_CONFIG_OPTIMIZE"
         local display_config
-        display_config=$(mole_tilde_path "$active_config_file")
+        display_config=$(void_tilde_path "$active_config_file")
         menu_title="Whitelist Manager, Select optimize tasks to ignore
 ${GRAY}Edit: ${display_config}${NC}"
     else
         items_source=$(get_all_cache_items)
         active_config_file="$WHITELIST_CONFIG_CLEAN"
         local display_config
-        display_config=$(mole_tilde_path "$active_config_file")
+        display_config=$(void_tilde_path "$active_config_file")
         # Naming the file was not enough: users read the category list as the
         # whole feature and did not know the file also takes arbitrary paths,
-        # so a cache Mole cleans but does not list looked unprotectable
+        # so a cache Void cleans but does not list looked unprotectable
         # (discussion #1436). Say what the file accepts, not just where it is.
         menu_title="Whitelist Manager, Select caches to protect
 ${GRAY}Edit: ${display_config}, any path added there is protected too${NC}"
@@ -504,15 +504,15 @@ ${GRAY}Edit: ${display_config}, any path added there is protected too${NC}"
             preselected_indices+=("$i")
         done
         local IFS=','
-        export MOLE_PRESELECTED_INDICES="${preselected_indices[*]}"
+        export VOID_PRESELECTED_INDICES="${preselected_indices[*]}"
     else
-        unset MOLE_PRESELECTED_INDICES
+        unset VOID_PRESELECTED_INDICES
     fi
 
-    MOLE_SELECTION_RESULT=""
+    VOID_SELECTION_RESULT=""
     local exit_code=0
     paginated_multi_select "$menu_title" "${menu_options[@]}" || exit_code=$?
-    unset MOLE_PRESELECTED_INDICES
+    unset VOID_PRESELECTED_INDICES
 
     if [[ $exit_code -ne 0 ]]; then
         echo -e "${GRAY}Cancelled, no changes saved${NC}"
@@ -521,14 +521,14 @@ ${GRAY}Edit: ${display_config}, any path added there is protected too${NC}"
 
     # Convert selected indices to patterns
     local -a selected_patterns=()
-    if [[ -n "$MOLE_SELECTION_RESULT" ]]; then
+    if [[ -n "$VOID_SELECTION_RESULT" ]]; then
         local -a selected_indices
-        IFS=',' read -ra selected_indices <<< "$MOLE_SELECTION_RESULT"
+        IFS=',' read -ra selected_indices <<< "$VOID_SELECTION_RESULT"
         for idx in "${selected_indices[@]}"; do
             if [[ $idx -ge 0 && $idx -lt ${#cache_patterns[@]} ]]; then
                 local pattern="${cache_patterns[$idx]}"
                 # Convert back to portable format with ~
-                pattern=$(mole_tilde_path "$pattern")
+                pattern=$(void_tilde_path "$pattern")
                 selected_patterns+=("$pattern")
             fi
         done
@@ -561,7 +561,7 @@ ${GRAY}Edit: ${display_config}, any path added there is protected too${NC}"
         summary_lines+=("Protected ${total_protected} caches")
     fi
     local display_config
-    display_config=$(mole_tilde_path "$active_config_file")
+    display_config=$(void_tilde_path "$active_config_file")
     summary_lines+=("Config: ${GRAY}${display_config}${NC}")
 
     print_summary_block "${summary_lines[@]}"

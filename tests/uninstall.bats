@@ -4,11 +4,11 @@ load helpers/common
 load helpers/uninstall
 
 setup_file() {
-    mole_test_setup_home uninstall-home
+    void_test_setup_home uninstall-home
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -31,8 +31,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 if [[ "$SCAN_CASE" == bounded ]]; then
-    MO_TIMEOUT_BIN=""
-    MO_TIMEOUT_PERL_BIN="$(command -v perl)"
+    VO_TIMEOUT_BIN=""
+    VO_TIMEOUT_PERL_BIN="$(command -v perl)"
     mkdir -p "$HOME/bin"
     cat > "$HOME/bin/stat" <<'STAT'
 #!/bin/bash
@@ -77,7 +77,7 @@ stat() {
         /usr/bin/stat "$@"
     fi
 }
-# Mole calls BSD stat through STAT_BSD; point it at the fixture stub.
+# Void calls BSD stat through STAT_BSD; point it at the fixture stub.
 STAT_BSD=stat
 case "$SCAN_CASE" in
     mounted) survivor="$snapshots/Survivor.app" ;;
@@ -136,15 +136,15 @@ case "$SCAN_CASE" in
         chmod 000 "$volumes"
         ;;
 esac
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=()
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$volumes"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=()
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$volumes"
 selected_apps=("0|$HOME/Selected.app|Selected|com.example.snapshot|0|Never")
 rc=0
 uninstall_live_bundle_has_other_install com.example.snapshot "$HOME/Selected.app" || rc=$?
 printf 'SCAN_CASE=%s RC=%s\n' "$SCAN_CASE" "$rc"
 [[ "$rc" -eq "$EXPECTED_RC" ]] || exit 1
 if [[ "$EXPECTED_RC" -eq 0 ]]; then
-    [[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 1 && "${_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[0]}" == "$survivor" ]] || exit 1
+    [[ ${#_VOID_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 1 && "${_VOID_UNINSTALL_LIVE_SIBLING_PATHS[0]}" == "$survivor" ]] || exit 1
 fi
 EOF_TM
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -473,7 +473,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 # Homebrew is present but owns no cask; the real brew is never consulted.
 brew() { :; }
 
@@ -501,8 +501,8 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-mole_test_select_all_uninstall_data
-printf 'd\n' | MOLE_TEST_MODE=1 batch_uninstall_applications
+void_test_select_all_uninstall_data
+printf 'd\n' | VOID_TEST_MODE=1 batch_uninstall_applications
 
 [[ ! -d "$app_bundle" ]] || exit 1
 [[ ! -d "$HOME/Library/Application Support/TestApp" ]] || exit 1
@@ -533,10 +533,10 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 brew() { :; }
-export MOLE_DELETE_MODE=trash
-export MOLE_TEST_TRASH_DIR="$HOME/test-trash" MOLE_TEST_NO_AUTH=1
+export VOID_DELETE_MODE=trash
+export VOID_TEST_TRASH_DIR="$HOME/test-trash" VOID_TEST_NO_AUTH=1
 request_sudo_access() { return 0; }
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -553,8 +553,8 @@ selected_apps=("0|$HOME/Applications/Steam.app|Steam|com.valvesoftware.steam|0|N
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
-mole_test_select_all_uninstall_data
-printf 'd\n' | MOLE_TEST_MODE=1 batch_uninstall_applications
+void_test_select_all_uninstall_data
+printf 'd\n' | VOID_TEST_MODE=1 batch_uninstall_applications
 
 [[ ! -d "$HOME/Applications/Steam.app" ]] || { echo "app kept"; exit 1; }
 [[ ! -d "$HOME/Library/Caches/com.valvesoftware.steam" ]] || { echo "cache kept"; exit 1; }
@@ -574,9 +574,9 @@ EOF
 
 # Homebrew zap stanzas name folders in the user's own folders: Audacity's
 # rmdirs ~/Documents/Audacity4 and every Ableton Live cask trashes ~/Music/Ableton
-# (136 casks in the 2026-11 catalog, none under Downloads yet). Mole never reads
+# (136 casks in the 2026-11 catalog, none under Downloads yet). Void never reads
 # zap stanzas and always runs `brew uninstall --cask` without --zap, so neither
-# Mole's list nor Homebrew may reach those folders, even with every data row
+# Void's list nor Homebrew may reach those folders, even with every data row
 # selected and folders named after the app sitting in all six user roots.
 @test "batch uninstall of a cask whose zap names user folders never lists or removes them" {
     local fixture_home
@@ -597,9 +597,9 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
-export MOLE_DELETE_MODE=trash
-export MOLE_TEST_TRASH_DIR="$HOME/test-trash" MOLE_TEST_NO_AUTH=1
+void_test_isolate_uninstall_inventory
+export VOID_DELETE_MODE=trash
+export VOID_TEST_TRASH_DIR="$HOME/test-trash" VOID_TEST_NO_AUTH=1
 request_sudo_access() { return 0; }
 ensure_sudo_session() { return 0; }
 start_inline_spinner() { :; }
@@ -626,8 +626,8 @@ selected_apps=("0|$HOME/Applications/Audacity.app|Audacity|org.audacityteam.auda
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
-mole_test_select_all_uninstall_data
-printf 'd\n' | MOLE_TEST_MODE=1 batch_uninstall_applications
+void_test_select_all_uninstall_data
+printf 'd\n' | VOID_TEST_MODE=1 batch_uninstall_applications
 
 grep -qE -- "^brew call: uninstall --cask .*audacity$" "$HOME/brew_calls.log" || { echo "brew not used"; exit 1; }
 ! grep -q -- "--zap" "$HOME/brew_calls.log" || { echo "zap ran"; exit 1; }
@@ -671,10 +671,10 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 brew() { :; }
-export MOLE_DELETE_MODE=trash
-export MOLE_TEST_TRASH_DIR="$HOME/test-trash" MOLE_TEST_NO_AUTH=1
+export VOID_DELETE_MODE=trash
+export VOID_TEST_TRASH_DIR="$HOME/test-trash" VOID_TEST_NO_AUTH=1
 request_sudo_access() { return 0; }
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -689,8 +689,8 @@ pkill() { return 0; }
 sudo() { return 0; }
 # The data list opens with the flag's selection; this user clears it.
 paginated_multi_select() {
-    [[ -n "${MOLE_PRESELECTED_INDICES:-}" ]] || return 9
-    MOLE_SELECTION_RESULT=""
+    [[ -n "${VOID_PRESELECTED_INDICES:-}" ]] || return 9
+    VOID_SELECTION_RESULT=""
     return 0
 }
 
@@ -698,9 +698,9 @@ selected_apps=("0|$HOME/Applications/Demo.app|Demo|com.example.demo|0|Never")
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
-MOLE_UNINSTALL_WITH_DATA=1
+VOID_UNINSTALL_WITH_DATA=1
 if [[ "$WITH_DATA_MODE" == enter ]]; then input=$'\n'; else input=$'d\n'; fi
-printf '%s' "$input" | MOLE_TEST_MODE=1 batch_uninstall_applications
+printf '%s' "$input" | VOID_TEST_MODE=1 batch_uninstall_applications
 
 data="$HOME/Library/Application Support/Demo"
 [[ ! -d "$HOME/Applications/Demo.app" ]] || { echo "app kept"; exit 1; }
@@ -738,11 +738,11 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
-_MOLE_UNINSTALL_LIVE_APP_ROOTS+=("$HOME/OtherApps")
+void_test_isolate_uninstall_inventory
+_VOID_UNINSTALL_LIVE_APP_ROOTS+=("$HOME/OtherApps")
 brew() { :; }
-export MOLE_DELETE_MODE=trash
-export MOLE_TEST_TRASH_DIR="$HOME/test-trash" MOLE_TEST_NO_AUTH=1
+export VOID_DELETE_MODE=trash
+export VOID_TEST_TRASH_DIR="$HOME/test-trash" VOID_TEST_NO_AUTH=1
 request_sudo_access() { return 0; }
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -760,8 +760,8 @@ selected_apps=("0|$HOME/Applications/Alfred 4.app|Alfred 4|com.runningwithcrayon
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
-MOLE_UNINSTALL_WITH_DATA=1
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications
+VOID_UNINSTALL_WITH_DATA=1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications
 [[ ! -d "$HOME/Applications/Alfred 4.app" ]] || { echo "app kept"; exit 1; }
 if [[ -e "$HOME/Library/Application Support/Alfred" ]]; then echo "ALFRED_DATA=kept"; else echo "ALFRED_DATA=removed"; fi
 EOF
@@ -826,10 +826,10 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 # Homebrew is present but owns no cask; the real brew is never consulted.
 brew() { :; }
-export MOLE_DELETE_MODE=trash
+export VOID_DELETE_MODE=trash
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -842,7 +842,7 @@ stop_launch_services() { :; }
 unregister_app_bundle() { :; }
 remove_login_item() { :; }
 force_kill_app() { return 0; }
-mole_delete() {
+void_delete() {
 	printf 'DELETE:%s:%s\n' "$1" "${2:-false}" >> "$HOME/root-owned-trash.log"
 	return 0
 }
@@ -852,7 +852,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications
 EOF
 
     [[ -s "$fixture_home/inventory.trace" ]] || { echo "$output"; return 1; }
@@ -863,7 +863,7 @@ EOF
     }
     [[ "$(grep -c "^DELETE:$fixture_home/Applications/RootOwned.app:false$" "$trace" 2> /dev/null || true)" -eq 1 ]] || return 1
     [[ "$output" != *"UNEXPECTED_SUDO"* ]] || return 1
-    [[ "$output" != *"cannot be removed safely by Mole"* ]]
+    [[ "$output" != *"cannot be removed safely by Void"* ]]
 }
 
 @test "batch uninstall continues when best-effort teardown steps time out" {
@@ -877,7 +877,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 brew() { :; }
 
 start_inline_spinner() { :; }
@@ -893,7 +893,7 @@ unregister_app_bundle() { return 124; }
 remove_login_item() { return 124; }
 bootout_login_item_helpers() { return 124; }
 force_kill_app() { return 0; }
-mole_delete() {
+void_delete() {
 	printf 'DELETE:%s\n' "$1" >> "$HOME/slow-teardown.log"
 	return 0
 }
@@ -903,7 +903,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications
 EOF
 
     [[ -s "$fixture_home/inventory.trace" ]] || { echo "$output"; return 1; }
@@ -936,15 +936,15 @@ find_app_system_files() { return 0; }
 ensure_sudo_session() { return 1; }
 # A managed Mac where receipts or an app root cannot be read at all.
 uninstall_live_bundle_has_other_install() {
-	_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-	_MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
+	_VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+	_VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
 	return 2
 }
 stop_launch_services() { :; }
 unregister_app_bundle() { :; }
 remove_login_item() { echo "UNEXPECTED_LOGIN_ITEM"; }
 force_kill_app() { echo "UNEXPECTED_KILL"; return 0; }
-mole_delete() {
+void_delete() {
 	printf 'DELETE:%s\n' "$1" >> "$HOME/managed-deletes.log"
 	return 0
 }
@@ -954,7 +954,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications 2>&1
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -973,26 +973,26 @@ set -uo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 root="$HOME/vols-1735"
-rm -rf "$root"; mkdir -p "$root/Readable/Good.app" "$root/Backups of mole-test"
-chmod 000 "$root/Backups of mole-test"
+rm -rf "$root"; mkdir -p "$root/Readable/Good.app" "$root/Backups of void-test"
+chmod 000 "$root/Backups of void-test"
 out="$HOME/scan-1735.out"
-_MOLE_UNINSTALL_SCAN_UNREADABLE=""
+_VOID_UNINSTALL_SCAN_UNREADABLE=""
 rc=0
 _uninstall_materialize_complete_find0 "$out" "$((SECONDS + 30))" "$root" -mindepth 1 -maxdepth 2 -iname '*.app' || rc=$?
-chmod 755 "$root/Backups of mole-test"
+chmod 755 "$root/Backups of void-test"
 echo "RC=$rc"
-echo "UNREADABLE=${_MOLE_UNINSTALL_SCAN_UNREADABLE}"
+echo "UNREADABLE=${_VOID_UNINSTALL_SCAN_UNREADABLE}"
 tr '\0' '\n' < "$out"
 # A fully readable tree leaves it empty.
-rm -rf "$root/Backups of mole-test"
-_MOLE_UNINSTALL_SCAN_UNREADABLE=""
+rm -rf "$root/Backups of void-test"
+_VOID_UNINSTALL_SCAN_UNREADABLE=""
 rc=0
 _uninstall_materialize_complete_find0 "$out" "$((SECONDS + 30))" "$root" -mindepth 1 -maxdepth 2 -iname '*.app' || rc=$?
-echo "CLEAN_RC=$rc CLEAN_UNREADABLE=[${_MOLE_UNINSTALL_SCAN_UNREADABLE}]"
+echo "CLEAN_RC=$rc CLEAN_UNREADABLE=[${_VOID_UNINSTALL_SCAN_UNREADABLE}]"
 EOF
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
-	[[ "$output" == *"RC=$MOLE_UNINSTALL_SCAN_PARTIAL"* || "$output" == *"RC=3"* ]] || { echo "$output"; return 1; }
-	[[ "$output" == *"UNREADABLE=$HOME/vols-1735/Backups of mole-test"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"RC=$VOID_UNINSTALL_SCAN_PARTIAL"* || "$output" == *"RC=3"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"UNREADABLE=$HOME/vols-1735/Backups of void-test"* ]] || { echo "$output"; return 1; }
 	[[ "$output" == *"Good.app"* ]] || { echo "$output"; return 1; }
 	[[ "$output" == *"CLEAN_RC=0 CLEAN_UNREADABLE=[]"* ]] || { echo "$output"; return 1; }
 }
@@ -1004,7 +1004,7 @@ EOF
 	# would carry into the preview as part of the name.
 	cat > "$stub_bin/find" << 'STUB'
 #!/bin/bash
-printf "find: \xe2\x80\x98%s/Backups of mole-test\xe2\x80\x99: Permission denied\n" "$1" >&2
+printf "find: \xe2\x80\x98%s/Backups of void-test\xe2\x80\x99: Permission denied\n" "$1" >&2
 exit 1
 STUB
 	chmod +x "$stub_bin/find"
@@ -1013,18 +1013,18 @@ set -uo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 root="$HOME/vols-gnu-1735"
-rm -rf "$root"; mkdir -p "$root/Readable/Good.app" "$root/Backups of mole-test"
-chmod 000 "$root/Backups of mole-test"
-_MOLE_UNINSTALL_SCAN_UNREADABLE=""
+rm -rf "$root"; mkdir -p "$root/Readable/Good.app" "$root/Backups of void-test"
+chmod 000 "$root/Backups of void-test"
+_VOID_UNINSTALL_SCAN_UNREADABLE=""
 rc=0
 _uninstall_materialize_complete_find0 "$HOME/scan-gnu-1735.out" "$((SECONDS + 30))" "$root" -mindepth 1 -maxdepth 2 -iname '*.app' || rc=$?
-chmod 755 "$root/Backups of mole-test"
-echo "UNREADABLE=[${_MOLE_UNINSTALL_SCAN_UNREADABLE}]"
+chmod 755 "$root/Backups of void-test"
+echo "UNREADABLE=[${_VOID_UNINSTALL_SCAN_UNREADABLE}]"
 tr '\0' '\n' < "$HOME/scan-gnu-1735.out"
 EOF
 	rm -rf "$stub_bin"
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
-	[[ "$output" == *"UNREADABLE=[$HOME/vols-gnu-1735/Backups of mole-test]"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"UNREADABLE=[$HOME/vols-gnu-1735/Backups of void-test]"* ]] || { echo "$output"; return 1; }
 	[[ "$output" == *"Good.app"* ]] || { echo "$output"; return 1; }
 }
 
@@ -1048,15 +1048,15 @@ find_app_system_files() { return 0; }
 ensure_sudo_session() { return 1; }
 # TCC hides one directory from the same-bundle scan, as on macOS 26.
 uninstall_live_bundle_has_other_install() {
-	_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-	_MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
-	return "$MOLE_UNINSTALL_SCAN_PARTIAL"
+	_VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+	_VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
+	return "$VOID_UNINSTALL_SCAN_PARTIAL"
 }
 stop_launch_services() { :; }
 unregister_app_bundle() { :; }
 remove_login_item() { echo "UNEXPECTED_LOGIN_ITEM"; }
 force_kill_app() { echo "UNEXPECTED_KILL"; return 0; }
-mole_delete() {
+void_delete() {
 	printf 'DELETE:%s\n' "$1" >> "$HOME/managed-deletes.log"
 	return 0
 }
@@ -1066,7 +1066,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications 2>&1
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -1106,16 +1106,16 @@ find_app_system_files() { return 0; }
 ensure_sudo_session() { return 1; }
 # TCC hides one directory from the same-bundle scan, as on macOS 26.
 uninstall_live_bundle_has_other_install() {
-	_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-	_MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
-	_MOLE_UNINSTALL_SCAN_UNREADABLE='/Volumes/Backups of mole-test\new'
-	return "$MOLE_UNINSTALL_SCAN_PARTIAL"
+	_VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+	_VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
+	_VOID_UNINSTALL_SCAN_UNREADABLE='/Volumes/Backups of void-test\new'
+	return "$VOID_UNINSTALL_SCAN_PARTIAL"
 }
 stop_launch_services() { :; }
 unregister_app_bundle() { :; }
 remove_login_item() { echo "UNEXPECTED_LOGIN_ITEM"; }
 force_kill_app() { echo "UNEXPECTED_KILL"; return 0; }
-mole_delete() {
+void_delete() {
 	printf 'DELETE:%s\n' "$1" >> "$HOME/managed-deletes.log"
 	return 0
 }
@@ -1125,7 +1125,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications 2>&1
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -1137,7 +1137,7 @@ EOF
     local header_line app_line note_line
     header_line=$(printf '%s\n' "$output" | grep -n 'Files to be removed' | head -1 | cut -d: -f1)
     app_line=$(printf '%s\n' "$output" | grep -n ' Managed .*0B' | head -1 | cut -d: -f1)
-    note_line=$(printf '%s\n' "$output" | grep -nF 'Shared leftovers kept (cannot read /Volumes/Backups of mole-test\new)' | head -1 | cut -d: -f1)
+    note_line=$(printf '%s\n' "$output" | grep -nF 'Shared leftovers kept (cannot read /Volumes/Backups of void-test\new)' | head -1 | cut -d: -f1)
     [[ -n "$header_line" && -n "$app_line" && -n "$note_line" ]] || { echo "$output"; return 1; }
     [[ $app_line -gt $header_line && $note_line -eq $((app_line + 1)) ]] || { echo "$output"; return 1; }
     [[ "$output" != *"UNEXPECTED_"* ]] || return 1
@@ -1159,7 +1159,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 brew() { :; }
 
 start_inline_spinner() { :; }
@@ -1173,7 +1173,7 @@ unregister_app_bundle() { :; }
 remove_login_item() { :; }
 eval "${SIGNAL_STEP}() { return 130; }"
 force_kill_app() { return 0; }
-mole_delete() {
+void_delete() {
 	printf 'DELETE:%s\n' "$1" >> "$HOME/signal-teardown.log"
 	return 0
 }
@@ -1184,7 +1184,7 @@ total_items=0
 total_size_cleaned=0
 
 batch_rc=0
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1 || batch_rc=$?
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1 || batch_rc=$?
 echo "BATCH_RC=$batch_rc"
 EOF
 
@@ -1237,7 +1237,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 brew() { :; }
 
 start_inline_spinner() { :; }
@@ -1250,7 +1250,7 @@ stop_launch_services() { :; }
 unregister_app_bundle() { :; }
 remove_login_item() { :; }
 force_kill_app() { return 0; }
-mole_delete() { return 124; }
+void_delete() { return 124; }
 
 selected_apps=("0|$HOME/Applications/SlowDelete.app|SlowDelete|com.example.SlowDelete|0|Never")
 files_cleaned=0
@@ -1258,7 +1258,7 @@ total_items=0
 total_size_cleaned=0
 
 batch_rc=0
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications 2>&1 || batch_rc=$?
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications 2>&1 || batch_rc=$?
 echo "BATCH_RC=$batch_rc"
 EOF
 
@@ -1283,15 +1283,15 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 # Homebrew is present but owns no cask; the real brew is never consulted.
 brew() { :; }
-export MOLE_DELETE_MODE=permanent
+export VOID_DELETE_MODE=permanent
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
 get_file_owner() { echo root; }
-_mole_privileged_path_has_mutable_ancestor() { return 0; }
+_void_privileged_path_has_mutable_ancestor() { return 0; }
 pgrep() { return 1; }
 find_app_files() { printf 'DISCOVERY\n' >> "$HOME/mutable-parent-side-effects.log"; return 1; }
 ensure_sudo_session() { echo "UNEXPECTED_SUDO"; return 1; }
@@ -1299,7 +1299,7 @@ stop_launch_services() { echo "UNEXPECTED_LAUNCH_TEARDOWN"; return 1; }
 unregister_app_bundle() { echo "UNEXPECTED_UNREGISTER"; return 1; }
 remove_login_item() { echo "UNEXPECTED_LOGIN_ITEM"; return 1; }
 force_kill_app() { echo "UNEXPECTED_KILL"; return 1; }
-mole_delete() { echo "UNEXPECTED_DELETE"; return 1; }
+void_delete() { echo "UNEXPECTED_DELETE"; return 1; }
 
 selected_apps=("0|$HOME/Applications/RootOwned.app|RootOwned|com.example.RootOwned|0|Never")
 files_cleaned=0
@@ -1307,7 +1307,7 @@ total_items=0
 total_size_cleaned=0
 
 rc=0
-MOLE_TEST_MODE=1 batch_uninstall_applications || rc=$?
+VOID_TEST_MODE=1 batch_uninstall_applications || rc=$?
 [[ $rc -eq 1 ]] || { echo "WRONG_RC:$rc"; exit 1; }
 [[ -d "$HOME/Applications/RootOwned.app" ]] || { echo "WRONG: bundle removed"; exit 1; }
 [[ -d "$HOME/Library/Application Support/RootOwned" ]] || { echo "WRONG: app data removed"; exit 1; }
@@ -1317,7 +1317,7 @@ EOF
     [[ -s "$fixture_home/inventory.trace" ]] || { echo "$output"; return 1; }
 
     [ "$status" -eq 0 ] || return 1
-    [[ "$output" == *"cannot be removed safely by Mole from this location"* ]] || return 1
+    [[ "$output" == *"cannot be removed safely by Void from this location"* ]] || return 1
     [[ "$output" == *"Move it to Trash in Finder"* ]] || return 1
     [[ "$output" == *"protected containers and app data untouched"* ]] || return 1
     [[ "$output" != *"UNEXPECTED_"* ]]
@@ -1335,17 +1335,17 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
 get_brew_cask_name() { return 1; }
 get_file_owner() { echo root; }
-_mole_privileged_path_has_mutable_ancestor() { return 0; }
+_void_privileged_path_has_mutable_ancestor() { return 0; }
 pgrep() { return 1; }
 find_app_files() { printf 'DISCOVERY\n' >> "$HOME/foreign-cask-side-effects.log"; return 1; }
 brew_uninstall_cask() { echo "UNEXPECTED_BREW:$*"; return 0; }
-mole_delete() { echo "UNEXPECTED_DELETE:$*"; return 0; }
+void_delete() { echo "UNEXPECTED_DELETE:$*"; return 0; }
 
 selected_apps=("0|$HOME/Applications/Fake.app|Fake|com.example.Fake|0|Never")
 files_cleaned=0
@@ -1353,7 +1353,7 @@ total_items=0
 total_size_cleaned=0
 
 rc=0
-MOLE_TEST_MODE=1 batch_uninstall_applications || rc=$?
+VOID_TEST_MODE=1 batch_uninstall_applications || rc=$?
 [[ $rc -eq 1 ]] || { echo "WRONG_RC:$rc"; exit 1; }
 [[ -L "$HOME/Applications/Fake.app" ]] || { echo "WRONG: symlink removed"; exit 1; }
 [[ ! -e "$HOME/foreign-cask-side-effects.log" ]] || { echo "WRONG: discovery ran"; exit 1; }
@@ -1365,7 +1365,7 @@ EOF
         echo "$output"
         return 1
     }
-    [[ "$output" == *"cannot be removed safely by Mole from this location"* ]] || return 1
+    [[ "$output" == *"cannot be removed safely by Void from this location"* ]] || return 1
     [[ "$output" != *"UNEXPECTED_"* ]]
 }
 
@@ -1471,20 +1471,20 @@ printf '%s\n' \
 cp "$APP_ROOT/Selected.app/Contents/Info.plist" \
     "$APP_ROOT/Setapp/NewSibling.app/Contents/Info.plist"
 selected_apps=("0|$APP_ROOT/Selected.app|Selected|com.example.live-shared|0|Never")
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$APP_ROOT")
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$APP_ROOT")
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
 uninstall_live_bundle_has_other_install \
     "com.example.live-shared" "$APP_ROOT/Selected.app"
-first_fingerprint="$_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT"
-[[ -n "$first_fingerprint" && ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 1 ]] || exit 1
+first_fingerprint="$_VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT"
+[[ -n "$first_fingerprint" && ${#_VOID_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 1 ]] || exit 1
 
 mkdir -p "$APP_ROOT/Utilities/AnotherSibling.app/Contents"
 cp "$APP_ROOT/Selected.app/Contents/Info.plist" \
     "$APP_ROOT/Utilities/AnotherSibling.app/Contents/Info.plist"
 uninstall_live_bundle_has_other_install \
     "com.example.live-shared" "$APP_ROOT/Selected.app"
-[[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 2 ]] || exit 1
-[[ "$first_fingerprint" != "$_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT" ]] || exit 1
+[[ ${#_VOID_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 2 ]] || exit 1
+[[ "$first_fingerprint" != "$_VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT" ]] || exit 1
 
 mkdir -p "$HOME/external/LinkedSibling.app/Contents"
 cp "$APP_ROOT/Selected.app/Contents/Info.plist" \
@@ -1492,7 +1492,7 @@ cp "$APP_ROOT/Selected.app/Contents/Info.plist" \
 ln -s "$HOME/external/LinkedSibling.app" "$APP_ROOT/LinkedSibling.app"
 uninstall_live_bundle_has_other_install \
     "com.example.live-shared" "$APP_ROOT/Selected.app"
-[[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 3 ]]
+[[ ${#_VOID_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 3 ]]
 EOF
 
     [ "$status" -eq 0 ]
@@ -1525,8 +1525,8 @@ write_bundle_id() {
 write_bundle_id "$APP_ROOT/Selected.app" "com.example.live-mixed"
 write_bundle_id "$APP_ROOT/Unrelated.App" "com.example.unrelated"
 selected_apps=("0|$APP_ROOT/Selected.app|Selected|com.example.live-mixed|0|Never")
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$APP_ROOT")
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$APP_ROOT")
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
 
 # A case-variant app with another id must not block the selected app.
 if uninstall_live_bundle_has_other_install \
@@ -1534,7 +1534,7 @@ if uninstall_live_bundle_has_other_install \
     echo "WRONG: unrelated app reported as a sibling"
     exit 1
 fi
-[[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 0 ]] || exit 1
+[[ ${#_VOID_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 0 ]] || exit 1
 
 # A nested helper belongs to Container.APP and is not another installation.
 write_bundle_id "$APP_ROOT/Container.APP/Nested.app" "com.example.live-mixed"
@@ -1543,14 +1543,14 @@ if uninstall_live_bundle_has_other_install \
     echo "WRONG: nested app reported as a sibling"
     exit 1
 fi
-[[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 0 ]] || exit 1
+[[ ${#_VOID_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 0 ]] || exit 1
 
 # A top-level surviving .APP with the same id must trip the destructive guard.
 write_bundle_id "$APP_ROOT/Survivor.APP" "com.example.live-mixed"
 uninstall_live_bundle_has_other_install \
     "com.example.live-mixed" "$APP_ROOT/Selected.app"
-[[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 1 ]] || exit 1
-[[ "${_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[0]}" == "$APP_ROOT/Survivor.APP" ]]
+[[ ${#_VOID_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 1 ]] || exit 1
+[[ "${_VOID_UNINSTALL_LIVE_SIBLING_PATHS[0]}" == "$APP_ROOT/Survivor.APP" ]]
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -1577,11 +1577,11 @@ printf '%s\n' \
     '</dict></plist>' \
     > "$APP_ROOT/Survivor.app/Contents/Info.plist"
 selected_apps=("0|$HOME/Selected.app|Selected|com.example.volume-shared|0|Never")
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$APP_ROOT")
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$APP_ROOT")
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
 uninstall_live_bundle_has_other_install \
     "com.example.volume-shared" "$HOME/Selected.app"
-[[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 1 ]]
+[[ ${#_VOID_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 1 ]]
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -1610,15 +1610,15 @@ printf '%s\n' \
     '</dict></plist>' \
     > "$SURVIVOR/Contents/Info.plist"
 selected_apps=("0|$HOME/Selected.app|Selected|com.example.volume-root|0|Never")
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=()
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$VOLUMES_ROOT"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=()
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$VOLUMES_ROOT"
 live_rc=0
 uninstall_live_bundle_has_other_install \
     "com.example.volume-root" "$HOME/Selected.app" || live_rc=$?
-printf 'LIVE_RC=%s PATHS=%s\n' "$live_rc" "${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]}"
+printf 'LIVE_RC=%s PATHS=%s\n' "$live_rc" "${#_VOID_UNINSTALL_LIVE_SIBLING_PATHS[@]}"
 [[ $live_rc -eq 0 ]] || exit 1
-[[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 1 ]] || exit 1
-[[ "${_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[0]}" == "$SURVIVOR" ]]
+[[ ${#_VOID_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 1 ]] || exit 1
+[[ "${_VOID_UNINSTALL_LIVE_SIBLING_PATHS[0]}" == "$SURVIVOR" ]]
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -1820,8 +1820,8 @@ chmod 000 "$tm" "$other"
 cleanup() { chmod 755 "$tm" "$other" 2>/dev/null || true; }
 trap cleanup EXIT
 
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$apps")
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$vols"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$apps")
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$vols"
 # Stub pkgutil receipts and unmounted-folder check so both unreadable dirs
 # behave like mounted volumes (different device from /Volumes).
 _uninstall_materialize_complete_pkg_apps() { : > "$1"; return 0; }
@@ -1845,7 +1845,7 @@ echo "BACKUP_ONLY_RC=$rc"
 _uninstall_apfs_volume_list() { return 1; }
 rc=0
 uninstall_live_bundle_has_other_install "com.example.tm2527" "$selected" || rc=$?
-echo "FAIL_CLOSED_RC=$rc UNREADABLE=$_MOLE_UNINSTALL_SCAN_UNREADABLE"
+echo "FAIL_CLOSED_RC=$rc UNREADABLE=$_VOID_UNINSTALL_SCAN_UNREADABLE"
 
 # Case 3: signal during APFS probe cancels sibling discovery (rc=130).
 _uninstall_apfs_volume_list() { return 130; }
@@ -1879,11 +1879,11 @@ selected_apps=("0|$HOME/Selected.app|Selected|com.example.pkg-shared|0|Never")
 pkg_receipt_nonstandard_app_paths() {
     printf '%s\n' "$APP_ROOT/one/two/three/four/Deep.app"
 }
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=()
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=()
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
 uninstall_live_bundle_has_other_install \
     "com.example.pkg-shared" "$HOME/Selected.app"
-[[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 1 ]]
+[[ ${#_VOID_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 1 ]]
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -1916,7 +1916,7 @@ run_with_timeout() {
 }
 
 rc=0
-output=$(MOLE_PKG_RECEIPT_CACHE_DISABLE=1 \
+output=$(VOID_PKG_RECEIPT_CACHE_DISABLE=1 \
     pkg_receipt_nonstandard_app_paths --require-complete) || rc=$?
 printf 'RC=%s OUTPUT=%s\n' "$rc" "$output"
 [[ $rc -eq 124 && -z "$output" ]]
@@ -1943,9 +1943,9 @@ MOCK
 
 	run env HOME="$HOME/pkg-bound" PROJECT_ROOT="$PROJECT_ROOT" \
 		PATH="$mock_bin:/usr/bin:/bin" \
-		MOLE_PKG_RECEIPT_CACHE_DISABLE=1 \
-		MOLE_PKG_RECEIPT_SCAN_TIMEOUT=1 \
-		MOLE_PKG_RECEIPT_LIST_TIMEOUT=1 /bin/bash --noprofile --norc <<'EOF'
+		VOID_PKG_RECEIPT_CACHE_DISABLE=1 \
+		VOID_PKG_RECEIPT_SCAN_TIMEOUT=1 \
+		VOID_PKG_RECEIPT_LIST_TIMEOUT=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 
@@ -1978,8 +1978,8 @@ FIND_BSD=find  # route the scan through the stub
 pkg_receipt_nonstandard_app_paths() { :; }
 
 selected_apps=("0|$APP_ROOT/Selected.app|Selected|com.example.partial|0|Never")
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$APP_ROOT")
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$APP_ROOT")
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
 run_with_timeout() {
     shift
     if [[ "${1:-}" == "find" ]]; then
@@ -2025,8 +2025,8 @@ detail="${fields[*]}"
 IFS="$old_ifs"
 
 uninstall_live_bundle_has_other_install() {
-    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT="new-sibling-set"
-    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=("$HOME/Applications/New.app")
+    _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT="new-sibling-set"
+    _VOID_UNINSTALL_LIVE_SIBLING_PATHS=("$HOME/Applications/New.app")
     return 0
 }
 stop_launch_services() { : > "$HOME/teardown-ran"; }
@@ -2088,8 +2088,8 @@ touch -t 202101010000 "$app_path/Contents/Info.plist"
 [[ "$(_batch_selected_app_info_identity "$app_path")" != "$expected_info_identity" ]] || exit 1
 
 uninstall_live_bundle_has_other_install() {
-    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
+    _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+    _VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
     return 1
 }
 stop_launch_services() { : > "$HOME/teardown-ran"; }
@@ -2153,8 +2153,8 @@ calculate_total_size() { printf '0\n'; }
 has_sensitive_data() { return 1; }
 discover_login_item_helper_bundle_ids() { return 0; }
 
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
 apps_data=(
     "0|$selected|Selected|com.example.shared|0|Never|0"
     "0|$survivor|Changed Current Name|com.example.shared|0|Never|0"
@@ -2179,7 +2179,7 @@ IFS='|' read -r _ _ stored_bundle _ _ _ _ _ _ _ _ _ _ stored_guard _ \
 [[ ! -e "$HOME/unexpected-discovery" ]] || exit 1
 
 preview_status=0
-MOLE_DRY_RUN=1 MOLE_TEST_MODE=0 _batch_preview_and_confirm < /dev/null || preview_status=$?
+VOID_DRY_RUN=1 VOID_TEST_MODE=0 _batch_preview_and_confirm < /dev/null || preview_status=$?
 [[ "$preview_status" -eq 4 ]]
 EOF
 
@@ -2223,8 +2223,8 @@ calculate_total_size() { printf '0\n'; }
 has_sensitive_data() { return 1; }
 discover_login_item_helper_bundle_ids() { return 0; }
 
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
 apps_data=(
     "0|$first|First|com.example.shared|0|Never|0"
     "0|$second|Second|com.example.shared|0|Never|0"
@@ -2314,8 +2314,8 @@ discover_login_item_helper_bundle_ids() { return 0; }
 stop_launch_services() { :; }
 unregister_app_bundle() { :; }
 
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
 apps_data=(
     "0|$first|First|com.example.shared|0|Never|0"
     "0|$second|Second|com.example.shared|0|Never|0"
@@ -2356,7 +2356,7 @@ _batch_execute_removals
 
 # Dry-run records simulated success but leaves both paths in place. Those
 # still-live paths must remain in the expected fingerprint for the second app.
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 first="$HOME/Applications/DryFirst.app"
 second="$HOME/Applications/DrySecond.app"
 mkdir -p "$first/Contents" "$second/Contents"
@@ -2430,7 +2430,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 # Homebrew is present but owns no cask; the real brew is never consulted.
 brew() { :; }
 
@@ -2455,7 +2455,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications
 
 # The selected bundle and its name-keyed leftovers are gone.
 [[ ! -d "$HOME/Applications/Shared-beta.app" ]] || { echo "WRONG: beta bundle preserved"; exit 1; }
@@ -2508,7 +2508,7 @@ PLIST
     cat > "$fixture_home/Library/LaunchAgents/com.thirdparty.stablehelper.plist" <<PLIST
 <?xml version="1.0"?><plist version="1.0"><dict><key>Program</key><string>$fixture_home/Applications/SharedName.app/Contents/MacOS/SharedName</string></dict></plist>
 PLIST
-    mole_test_fake_command launchctl \
+    void_test_fake_command launchctl \
         "if [[ \"\$1\" == unload ]]; then printf 'UNLOAD:%s\\n' \"\$2\" >> \"\$HOME/unload.log\"; fi"
 
     run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
@@ -2516,8 +2516,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
-_MOLE_UNINSTALL_LIVE_APP_ROOTS+=("$HOME/OtherApps")
+void_test_isolate_uninstall_inventory
+_VOID_UNINSTALL_LIVE_APP_ROOTS+=("$HOME/OtherApps")
 # Homebrew is present but owns no cask; the real brew is never consulted.
 brew() { :; }
 
@@ -2547,7 +2547,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
 
 [[ ! -d "$HOME/Applications/SharedName-beta.app" ]] || { echo "WRONG: beta bundle preserved"; exit 1; }
 [[ ! -d "$HOME/Library/Caches/SharedName-beta" ]] || { echo "WRONG: beta's own cache preserved"; exit 1; }
@@ -2568,7 +2568,7 @@ apps_data=(
 )
 selected_apps=("0|$HOME/Applications/SharedName.app|SharedName|com.example.sharedname|0|Never")
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
 
 [[ ! -d "$HOME/Applications/SharedName.app" ]] || { echo "WRONG: selected bundle preserved"; exit 1; }
 [[ -d "$HOME/OtherApps/SharedName.app" ]] || { echo "WRONG: survivor removed (case 2)"; exit 1; }
@@ -2589,7 +2589,7 @@ apps_data=(
 )
 selected_apps=("0|$HOME/Applications/XcodeClone-beta.app|XcodeClone|com.example.xcodeclone|0|Never")
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
 
 [[ ! -d "$HOME/Applications/XcodeClone-beta.app" ]] || { echo "WRONG: beta bundle preserved (case 3)"; exit 1; }
 [[ -d "$HOME/Applications/XcodeClone.app" ]] || { echo "WRONG: survivor removed (case 3)"; exit 1; }
@@ -2614,7 +2614,7 @@ apps_data=(
 )
 selected_apps=("0|$HOME/Applications/RevBase.app|RevBase|com.example.revbase|0|Never")
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
 
 [[ ! -d "$HOME/Applications/RevBase.app" ]] || { echo "WRONG: selected base bundle preserved (case 4)"; exit 1; }
 [[ -d "$HOME/Applications/RevBase-beta.app" ]] || { echo "WRONG: suffixed survivor removed (case 4)"; exit 1; }
@@ -2636,7 +2636,7 @@ touch "$HOME/Library/Logs/DiagnosticReports/SoloApp-2026-07-03-101010.ips"
 apps_data=("0|$HOME/Applications/SoloApp.app|SoloApp|com.example.soloapp|0|Never|0")
 selected_apps=("0|$HOME/Applications/SoloApp.app|SoloApp|com.example.soloapp|0|Never")
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
 
 [[ ! -d "$HOME/Applications/SoloApp.app" ]] || { echo "WRONG: solo bundle preserved (case 5)"; exit 1; }
 grep -q "KILL:SoloApp" "$HOME/kill.log" 2> /dev/null || { echo "WRONG: termination skipped without sibling guard (case 5)"; exit 1; }
@@ -2697,21 +2697,21 @@ source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
-mole_delete() { echo "MOLE_DELETE:$1"; return 0; }
+void_delete() { echo "VOID_DELETE:$1"; return 0; }
 
 selected_apps=("0|$HOME/Applications/Falcon.app|Falcon|com.crowdstrike.falcon.UserAgent|0|Never")
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-if MOLE_TEST_MODE=1 batch_uninstall_applications; then
+if VOID_TEST_MODE=1 batch_uninstall_applications; then
 	exit 1
 fi
 EOF
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"requires the official CrowdStrike uninstaller"* ]] || return 1
-    [[ "$output" != *"MOLE_DELETE"* ]]
+    [[ "$output" != *"VOID_DELETE"* ]]
 }
 
 @test "batch_uninstall_applications keeps system remnants review-only" {
@@ -2725,7 +2725,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 # Homebrew is present but owns no cask; the real brew is never consulted.
 brew() { :; }
 
@@ -2749,8 +2749,8 @@ remove_file_list() {
 	printf 'REMOVE_LIST:%s:%s\n' "${2:-false}" "$1" >> "$HOME/remove.log"
 	return 0
 }
-mole_delete() {
-	printf 'MOLE_DELETE:%s:%s\n' "$2" "$1" >> "$HOME/remove.log"
+void_delete() {
+	printf 'VOID_DELETE:%s:%s\n' "$2" "$1" >> "$HOME/remove.log"
 	rm -rf "$1"
 	return 0
 }
@@ -2760,13 +2760,13 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > "$HOME/output.log" 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications > "$HOME/output.log" 2>&1
 
 grep -q "Review only: ~/system/com.example.review.helper" "$HOME/output.log"
 # The summary states the count, not the paths: they were already listed above
 # the confirmation prompt, so the path must appear exactly once in the run.
 [[ "$(grep -cF "~/system/com.example.review.helper" "$HOME/output.log")" -eq 1 ]] || exit 1
-grep -q "Kept 1 system-level path, which Mole never removes" "$HOME/output.log"
+grep -q "Kept 1 system-level path, which Void never removes" "$HOME/output.log"
 # Keeping system paths is the designed outcome, so the run is not "incomplete".
 ! grep -q "Uninstall incomplete" "$HOME/output.log" || exit 1
 grep -q "Uninstall complete" "$HOME/output.log"
@@ -2785,7 +2785,7 @@ EOF
 run_leftover_accounting_case() {
     local du_status="$1" expected_status="$2" expected_freed="$3" du_shape="${4:-total}"
     # shellcheck disable=SC2016 # Expanded by the PATH stub when du runs.
-    mole_test_fake_command du '
+    void_test_fake_command du '
 printf "%s\n" "$*" >> "$HOME/du.log"
 case "$DU_SHAPE" in
     total) printf "40\t%s\n60\t%s\n100\ttotal\n" "$HOME/retained-one" "$HOME/retained-two" ;;
@@ -2804,7 +2804,7 @@ mkdir -p "$HOME/Applications/First.app" "$HOME/Applications/Second.app" \
 stop_launch_services() { :; }
 unregister_app_bundle() { :; }
 remove_file_list() { :; }
-mole_delete() {
+void_delete() {
     printf '%s\n' "$1" >> "$HOME/removed.log"
     rmdir "$1"
 }
@@ -2886,7 +2886,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 # Homebrew is present but owns no cask; the real brew is never consulted.
 brew() { :; }
 
@@ -2907,8 +2907,8 @@ find_app_system_files() {
     printf '%s\n' "$HOME/system/com.example.TestApp.helper"
 }
 
-export MOLE_DRY_RUN=1
-export MOLE_DELETE_MODE=trash
+export VOID_DRY_RUN=1
+export VOID_DELETE_MODE=trash
 
 app_bundle="$HOME/Applications/TestApp.app"
 mkdir -p "$app_bundle"
@@ -2920,7 +2920,7 @@ total_items=0
 total_size_cleaned=0
 
 output_file="$HOME/dry_run_uninstall.log"
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > "$output_file" 2>&1
+printf '\n' | VOID_TEST_MODE=1 batch_uninstall_applications > "$output_file" 2>&1
 output=$(cat "$output_file")
 
 [[ -d "$app_bundle" ]] || { echo "WRONG: dry-run removed app bundle"; cat "$output_file"; exit 1; }
@@ -3004,7 +3004,7 @@ sleep() { :; }
 export -f sleep
 
 # Allow the osascript branch to run (the upfront guard skips it under test mode).
-unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+unset VOID_TEST_MODE VOID_TEST_NO_AUTH
 
 force_kill_app "TestApp" "$app_path"
 EOF
@@ -3083,7 +3083,7 @@ export -f sudo
 sleep() { :; }
 export -f sleep
 
-unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+unset VOID_TEST_MODE VOID_TEST_NO_AUTH
 
 force_kill_app "StubbornApp" "$app_path"
 EOF
@@ -3128,7 +3128,7 @@ cat > "$app_path/Contents/Info.plist" << 'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleExecutable</key><string>TestApp</string>
-  <key>CFBundleIdentifier</key><string>com.example.TestApp&quot; to display dialog &quot;mole</string>
+  <key>CFBundleIdentifier</key><string>com.example.TestApp&quot; to display dialog &quot;void</string>
 </dict></plist>
 PLIST
 
@@ -3152,7 +3152,7 @@ export -f pkill
 sleep() { :; }
 export -f sleep
 
-unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+unset VOID_TEST_MODE VOID_TEST_NO_AUTH
 
 force_kill_app "TestApp" "$app_path"
 EOF
@@ -3174,7 +3174,7 @@ EOF
 @test "an unrenamed Electron executable names no app for crash reports or kills" {
     # Every unrenamed Electron app ships its binary as Electron, so neither its
     # crash-report prefix nor a name-based kill may treat it as this app.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 app_path="$HOME/Applications/WorkBuddy.app"
@@ -3201,7 +3201,7 @@ EOF
 }
 
 @test "force_kill_app quits an unrenamed Electron app only by its bundle id" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 app_path="$HOME/Applications/WorkBuddy.app"
@@ -3300,7 +3300,7 @@ export -f pgrep
 sleep() { :; }
 export -f sleep
 
-unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
+unset VOID_TEST_MODE VOID_TEST_NO_AUTH
 
 force_kill_app "Evil-$SPOOFED" "$app_path"
 EOF
@@ -3322,7 +3322,7 @@ EOF
 @test "batch_uninstall_applications proceeds with deletion when force_kill_app fails" {
     local fixture_home
     fixture_home=$(mktemp -d "$HOME/inventory-fixture.XXXXXX")
-    # Reproduces the issue where uninstalling a still-running app (e.g. Mole.app
+    # Reproduces the issue where uninstalling a still-running app (e.g. Void.app
     # with a watchdog or XPC helper that ignores SIGKILL) used to abort with
     # "still running" and leave the bundle on disk. macOS allows deleting a
     # running app's bundle; we should warn the user but proceed.
@@ -3333,7 +3333,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 # Homebrew is present but owns no cask; the real brew is never consulted.
 brew() { :; }
 
@@ -3365,8 +3365,8 @@ total_size_cleaned=0
 # `read -r -s -n1 key` does not steal a byte from the heredoc script source
 # (which would silently corrupt the next bash command into 127).
 output_file="$HOME/batch_output.log"
-mole_test_select_all_uninstall_data
-printf 'd\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > "$output_file" 2>&1
+void_test_select_all_uninstall_data
+printf 'd\n' | VOID_TEST_MODE=1 batch_uninstall_applications > "$output_file" 2>&1
 output=$(cat "$output_file")
 
 # Bundle and leftovers must be gone even though kill failed.
@@ -3462,7 +3462,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 # Homebrew is present but owns no cask; the real brew is never consulted.
 brew() { :; }
 
@@ -3498,7 +3498,7 @@ files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
-printf '\nq' | MOLE_TEST_MODE=1 batch_uninstall_applications
+printf '\nq' | VOID_TEST_MODE=1 batch_uninstall_applications
 EOF
 
     [[ -s "$fixture_home/inventory.trace" ]] || { echo "$output"; return 1; }
@@ -3820,7 +3820,7 @@ EOF
 }
 
 @test "bootout_login_item_helpers never touches the com.apple namespace" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
@@ -3890,7 +3890,7 @@ EOF
 }
 
 # A bundle whose folder name is not its product name reaches the user as an
-# unrecognizable string: #1520 reported almost uninstalling CapCut because Mole
+# unrecognizable string: #1520 reported almost uninstalling CapCut because Void
 # listed it as "VideoFusion-macOS" while Finder showed the Chinese name. The
 # name Finder shows comes from Contents/Resources/<lang>.lproj/InfoPlist.strings.
 _write_display_name_fixture() {
@@ -3932,10 +3932,10 @@ set -euo pipefail
 # locale before it forces C, the mdls budget, and the language list it reads
 # from `defaults`. Feed each one where the script reads it.
 unset LC_ALL LANG
-export MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3
+export VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3
 defaults() { [[ -z "$LANGS" ]] || printf '%s\n' "$LANGS"; }
 source "$PROJECT_ROOT/bin/uninstall.sh"
-[[ "$MOLE_UNINSTALL_PREFERRED_LANGS" == "$LANGS" ]] || { echo "LANGS_NOT_APPLIED"; exit 1; }
+[[ "$VOID_UNINSTALL_PREFERRED_LANGS" == "$LANGS" ]] || { echo "LANGS_NOT_APPLIED"; exit 1; }
 
 # mdls only ever reports the on-disk file name for an app bundle, which is the
 # string this behavior exists to replace. Stub it so the case cannot pass by
@@ -4017,7 +4017,7 @@ rows() {
     apps_data=("1700000000|/Applications/WhatsApp.app|$1|net.whatsapp.WhatsApp|240.9MB|2d ago|246681"
         "1700000001|/Applications/SingleFile.app|SingleFile|com.example.sf|6.0MB|2d ago|6144")
     selected_apps=()
-    paginated_multi_select() { shift; printf '%s\n' "$@"; MOLE_SELECTION_RESULT=""; return 1; }
+    paginated_multi_select() { shift; printf '%s\n' "$@"; VOID_SELECTION_RESULT=""; return 1; }
     select_apps_for_uninstall || true
 }
 # The marked name is the longest and past the 38-column minimum at this width,
@@ -4027,9 +4027,9 @@ marked=$(rows "${lrm}${long}")
 plain=$(rows "$long")
 [[ "$marked" == "$plain" ]] || { printf 'marked:\n%s\nplain:\n%s\n' "$marked" "$plain"; exit 1; }
 [[ "$(_uninstall_display_text "${rlm}واتساب")" == "واتساب" ]] || { echo "batch text kept the mark"; exit 1; }
-mole_strip_invisible_marks kept "${lrm}${rlm}"
+void_strip_invisible_marks kept "${lrm}${rlm}"
 [[ "$kept" == "${lrm}${rlm}" ]] || { echo "a marks-only name rendered empty"; exit 1; }
-mole_strip_invisible_marks kept "a${zwj}b${zwnj}c"
+void_strip_invisible_marks kept "a${zwj}b${zwnj}c"
 [[ "$kept" == "a${zwj}b${zwnj}c" ]] || { echo "ZWJ or ZWNJ dropped"; exit 1; }
 printf 'rows-clean\n'
 INNER
@@ -4109,11 +4109,11 @@ batch_uninstall_applications() { :; }
 
 match_apps_by_name() { selected_apps=("${rows2[@]}"); }
 printf '== by-name-2\n'
-( MOLE_UNINSTALL_FAILED_APPS=0; main Foo < /dev/null )
+( VOID_UNINSTALL_FAILED_APPS=0; main Foo < /dev/null )
 
 match_apps_by_name() { selected_apps=("${rows12[@]}"); }
 printf '== by-name-12\n'
-( MOLE_UNINSTALL_FAILED_APPS=0; main Foo < /dev/null )
+( VOID_UNINSTALL_FAILED_APPS=0; main Foo < /dev/null )
 
 select_apps_for_uninstall() { selected_apps=("${rows12[@]}"); return 0; }
 batch_uninstall_applications() { exit 0; }
@@ -4169,15 +4169,15 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/ui/menu_paginated.sh"
 read_key() { echo "ENTER"; }
 lrm=$'\xe2\x80\x8e'
-MOLE_SELECTION_RESULT=""
+VOID_SELECTION_RESULT=""
 set +e
-MOLE_MENU_FILTER_NAMES="zoom"$'\n'"${lrm}aardvark" MOLE_MENU_SORT_MODE=name MOLE_MENU_SORT_REVERSE=false \
+VOID_MENU_FILTER_NAMES="zoom"$'\n'"${lrm}aardvark" VOID_MENU_SORT_MODE=name VOID_MENU_SORT_REVERSE=false \
     paginated_multi_select "T" "Zoom" "${lrm}Aardvark" > "$HOME/menu.out" 2> "$HOME/menu.err" < /dev/null
 rc=$?
 set -e
 # ENTER picks the first row: the marked Aardvark, index 1, once the mark no
 # longer sorts it after Zoom.
-printf 'rc=%s picked=%s\n' "$rc" "${MOLE_SELECTION_RESULT:-}"
+printf 'rc=%s picked=%s\n' "$rc" "${VOID_SELECTION_RESULT:-}"
 INNER
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"rc=0 picked=1"* ]] || { echo "$output"; return 1; }
@@ -4215,7 +4215,7 @@ sys.exit(proc.wait())
 ' /bin/bash --noprofile --norc "$HOME/list-case.sh"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     # NAME starts the row clean; UNINSTALL NAME keeps the bytes so a copied
-    # value still matches exactly in `mo uninstall <name>`.
+    # value still matches exactly in `vo uninstall <name>`.
     local row
     row=$(printf '%s\n' "$output" | grep 'net.whatsapp.WhatsApp') || { echo "$output"; return 1; }
     [[ "$row" == "WhatsApp "*" net.whatsapp.WhatsApp "*$'\xe2\x80\x8e'"WhatsApp "* ]] || { printf '%s' "$row" | xxd; return 1; }
@@ -4242,7 +4242,7 @@ set -euo pipefail
 unset LC_ALL LANG
 defaults() { return 1; }
 source "$PROJECT_ROOT/bin/uninstall.sh"
-[[ -z "$MOLE_UNINSTALL_PREFERRED_LANGS" ]] || { echo "HOST_LANGS_LEAKED"; exit 1; }
+[[ -z "$VOID_UNINSTALL_PREFERRED_LANGS" ]] || { echo "HOST_LANGS_LEAKED"; exit 1; }
 
 function run_with_timeout() {
     shift
@@ -4380,9 +4380,9 @@ run_with_timeout() {
     echo "CALL:$duration:$*" >> "$log_file"
 }
 
-MOLE_DRY_RUN=0 unregister_app_bundle "$test_home/Upper.APP"
-MOLE_DRY_RUN=0 unregister_app_bundle "$test_home/Plain.bundle"
-MOLE_DRY_RUN=1 unregister_app_bundle "$test_home/Upper.APP"
+VOID_DRY_RUN=0 unregister_app_bundle "$test_home/Upper.APP"
+VOID_DRY_RUN=0 unregister_app_bundle "$test_home/Plain.bundle"
+VOID_DRY_RUN=1 unregister_app_bundle "$test_home/Upper.APP"
 cat "$log_file"
 EOF
 
@@ -4440,8 +4440,8 @@ EOF
 @test "_scan_resolve_uncached honors <=8GiB get_optimal_parallel_jobs cap of 4" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
-export MOLE_CPU_CORES_CACHE=2
-export MOLE_MEM_BYTES_CACHE=6442450944
+export VOID_CPU_CORES_CACHE=2
+export VOID_MEM_BYTES_CACHE=6442450944
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/uninstall.sh"
 printf 'JOBS=%s\n' "$(get_optimal_parallel_jobs io)"

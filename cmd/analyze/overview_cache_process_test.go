@@ -46,7 +46,7 @@ func startOverviewCacheProcess(t *testing.T, first, second string) func(string, 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestOverviewCacheChildProcess$")
-	cmd.Env = append(os.Environ(), "MOLE_OVERVIEW_TEST_FIRST="+first, "MOLE_OVERVIEW_TEST_SECOND="+second)
+	cmd.Env = append(os.Environ(), "VOID_OVERVIEW_TEST_FIRST="+first, "VOID_OVERVIEW_TEST_SECOND="+second)
 	cmd.Stderr = os.Stderr
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -81,11 +81,11 @@ func startOverviewCacheProcess(t *testing.T, first, second string) func(string, 
 }
 
 func TestOverviewCacheChildProcess(t *testing.T) {
-	first := os.Getenv("MOLE_OVERVIEW_TEST_FIRST")
+	first := os.Getenv("VOID_OVERVIEW_TEST_FIRST")
 	if first == "" {
 		return
 	}
-	second := os.Getenv("MOLE_OVERVIEW_TEST_SECOND")
+	second := os.Getenv("VOID_OVERVIEW_TEST_SECOND")
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		var err error

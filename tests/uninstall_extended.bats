@@ -4,11 +4,11 @@ load helpers/common
 load helpers/uninstall
 
 setup_file() {
-    mole_test_setup_home uninstall-extended-home
+    void_test_setup_home uninstall-extended-home
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -25,7 +25,7 @@ setup() {
 assert_sibling_scan_debug_reason() {
     local scan_status="$1" expected="$2"
     run env HOME="$HOME/sibling-debug-$scan_status" PROJECT_ROOT="$PROJECT_ROOT" \
-        SCAN_STATUS="$scan_status" MO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF'
+        SCAN_STATUS="$scan_status" VO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
@@ -37,7 +37,7 @@ stop_inline_spinner() { :; }
 _batch_refresh_selected_app_bundle_id() { printf 'com.example.shared\n'; }
 official_uninstaller_vendor() { return 1; }
 uninstall_live_bundle_has_other_install() {
-    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT="test-evidence"
+    _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT="test-evidence"
     return "$SCAN_STATUS"
 }
 pgrep() { return 1; }
@@ -75,13 +75,13 @@ assert_time_machine_batch_plan() {
     local status output
     run env HOME="$HOME/snapshot-plan" PROJECT_ROOT="$PROJECT_ROOT" BATCH_CASE="$1" /bin/bash --noprofile --norc <<'EOF_ROOT'
 set -euo pipefail
-export MOLE_TEST_NO_AUTH=1 TERM=dumb
+export VOID_TEST_NO_AUTH=1 TERM=dumb
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 # Bounded helpers only invoke fixture find/plutil/stat; no authorization or sink.
 run_with_timeout() { shift; "$@"; }
 pkg_receipt_nonstandard_app_paths() { :; }
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/Volumes"
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/Volumes"
 snapshots="$HOME/Volumes/com.apple.TimeMachine.localsnapshots"
 mkdir -p "$snapshots"
 chmod 000 "$snapshots"
@@ -93,16 +93,16 @@ stat() {
         /usr/bin/stat "$@"
     fi
 }
-# Mole calls BSD stat through STAT_BSD; point it at the fixture stub.
+# Void calls BSD stat through STAT_BSD; point it at the fixture stub.
 STAT_BSD=stat
 
-export MO_DEBUG=1
+export VO_DEBUG=1
 mkdir -p "$HOME/selected/Chosen.app/Contents" "$HOME/Library/Preferences"
 for app in "$HOME/selected/Chosen.app"; do
     printf '%s\n' '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.shared</string></dict></plist>' > "$app/Contents/Info.plist"
 done
 printf 'survivor data\n' > "$HOME/Library/Preferences/com.example.shared.plist"
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=()
+_VOID_UNINSTALL_LIVE_APP_ROOTS=()
 app_path="$HOME/selected/Chosen.app"
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -145,7 +145,7 @@ remove_file_list() {
     [[ "$BATCH_CASE" == allowed && "$1" == "$HOME/Library/Preferences/com.example.shared.plist" && "$2" == false && "$3" == com.example.shared ]] || return 99
     printf '%s\n' "$1" >> "$HOME/leftover-sink-attempt"
 }
-mole_delete() {
+void_delete() {
     [[ "$1" == "$HOME/selected/Chosen.app" && "$2" == false && -n "${3:-}" ]] || return 99
     printf '%s\n' "$1" >> "$HOME/app-sink-attempt"
     return 0
@@ -170,38 +170,38 @@ EOF_ROOT
 }
 
 
-@test "remove_mole preserves unrelated commands named mo and mole without executing them" {
+@test "remove_void preserves unrelated commands named vo and void without executing them" {
     local iso="$BATS_TEST_TMPDIR/foreign-remove"
     mkdir -p "$iso/.local/bin"
-    for name in mo mole; do
+    for name in vo void; do
         # shellcheck disable=SC2016 # The fixture script expands its own HOME.
         printf '%s\n' '#!/bin/bash' 'touch "$HOME/EXECUTED"' > "$iso/.local/bin/$name"
         chmod +x "$iso/.local/bin/$name"
     done
-    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/remove.sh"
-remove_mole true
+remove_void true
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" != *"Would remove: $iso/.local/bin/"* ]] || return 1
     [ ! -e "$iso/EXECUTED" ] || return 1
-    [ -f "$iso/.local/bin/mo" ] || return 1
-    [ -f "$iso/.local/bin/mole" ]
+    [ -f "$iso/.local/bin/vo" ] || return 1
+    [ -f "$iso/.local/bin/void" ]
 }
 
-@test "remove_mole deletes manual binaries and caches but keeps the operation logs" {
+@test "remove_void deletes manual binaries and caches but keeps the operation logs" {
     mkdir -p "$HOME/.local/bin"
-    cp "$PROJECT_ROOT/mole" "$HOME/.local/bin/mole"
-    cp "$PROJECT_ROOT/mo" "$HOME/.local/bin/mo"
-    mkdir -p "$HOME/.config/mole" "$HOME/.cache/mole" "$HOME/Library/Logs/mole"
-    echo "protected-entry" > "$HOME/.config/mole/whitelist"
-    echo "[2026-10-16 09:00:00] [clean] REMOVED /tmp/x (1KB)" > "$HOME/Library/Logs/mole/operations.log"
-    printf '2026-10-16T09:00:00+0800\ttrash\t1\tok\t/tmp/x\n' > "$HOME/Library/Logs/mole/deletions.log"
+    cp "$PROJECT_ROOT/void" "$HOME/.local/bin/void"
+    cp "$PROJECT_ROOT/vo" "$HOME/.local/bin/vo"
+    mkdir -p "$HOME/.config/void" "$HOME/.cache/void" "$HOME/Library/Logs/void"
+    echo "protected-entry" > "$HOME/.config/void/whitelist"
+    echo "[2026-10-16 09:00:00] [clean] REMOVED /tmp/x (1KB)" > "$HOME/Library/Logs/void/operations.log"
+    printf '2026-10-16T09:00:00+0800\ttrash\t1\tok\t/tmp/x\n' > "$HOME/Library/Logs/void/deletions.log"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -233,88 +233,88 @@ sudo() {
     return 0
 }
 export -f start_inline_spinner stop_inline_spinner rm sudo
-printf '\n' | "$PROJECT_ROOT/mole" remove
+printf '\n' | "$PROJECT_ROOT/void" remove
 EOF
 
     [ "$status" -eq 0 ]
-    [ ! -f "$HOME/.local/bin/mole" ] || return 1
-    [ ! -f "$HOME/.local/bin/mo" ] || return 1
-    [ ! -d "$HOME/.config/mole" ] || return 1
-    [ ! -d "$HOME/.cache/mole" ] || return 1
-    # The audit logs are the only record of what Mole removed, and Mole Mac
+    [ ! -f "$HOME/.local/bin/void" ] || return 1
+    [ ! -f "$HOME/.local/bin/vo" ] || return 1
+    [ ! -d "$HOME/.config/void" ] || return 1
+    [ ! -d "$HOME/.cache/void" ] || return 1
+    # The audit logs are the only record of what Void removed, and Void Mac
     # reads the same folder; removing the CLI must not erase them.
-    grep -Fq "REMOVED /tmp/x" "$HOME/Library/Logs/mole/operations.log" || return 1
-    grep -Fq "/tmp/x" "$HOME/Library/Logs/mole/deletions.log" || return 1
-    [[ "$output" == *"Library/Logs/mole (kept, operation history)"* ]] || return 1
+    grep -Fq "REMOVED /tmp/x" "$HOME/Library/Logs/void/operations.log" || return 1
+    grep -Fq "/tmp/x" "$HOME/Library/Logs/void/deletions.log" || return 1
+    [[ "$output" == *"Library/Logs/void (kept, operation history)"* ]] || return 1
     # Config is user-authored state and must survive in the Trash (#1346).
-    [ -f "$HOME/.Trash/mole-config/whitelist" ] || return 1
+    [ -f "$HOME/.Trash/void-config/whitelist" ] || return 1
 }
 
-@test "remove_mole removes a legacy launcher and its symlink alias" {
+@test "remove_void removes a legacy launcher and its symlink alias" {
     local iso="$BATS_TEST_TMPDIR/legacy-remove"
     mkdir -p "$iso/.local/bin"
     # Released V1.10.0 used this header and the pre-core common.sh location.
-    cat > "$iso/.local/bin/mole" <<'EOF'
+    cat > "$iso/.local/bin/void" <<'EOF'
 #!/bin/bash
-# Mole - Main Entry Point
+# Void - Main Entry Point
 source "$SCRIPT_DIR/lib/common.sh"
 VERSION="1.10.0"
 EOF
-    ln -s mole "$iso/.local/bin/mo"
-    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+    ln -s void "$iso/.local/bin/vo"
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/remove.sh"
 drain_pending_input() { :; }
-remove_mole false < <(printf '\n')
+remove_void false < <(printf '\n')
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [ ! -e "$iso/.local/bin/mole" ] || return 1
-    [ ! -L "$iso/.local/bin/mo" ]
+    [ ! -e "$iso/.local/bin/void" ] || return 1
+    [ ! -L "$iso/.local/bin/vo" ]
 }
 
-@test "remove_mole rechecks launcher ownership after confirmation" {
+@test "remove_void rechecks launcher ownership after confirmation" {
     local iso="$BATS_TEST_TMPDIR/changed-remove"
     mkdir -p "$iso/.local/bin"
-    cp "$PROJECT_ROOT/mole" "$iso/.local/bin/mole"
-    cp "$PROJECT_ROOT/mo" "$iso/.local/bin/mo"
-    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+    cp "$PROJECT_ROOT/void" "$iso/.local/bin/void"
+    cp "$PROJECT_ROOT/vo" "$iso/.local/bin/vo"
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/remove.sh"
-drain_pending_input() { printf '%s\n' '#!/bin/bash' '# unrelated replacement' > "$HOME/.local/bin/mo"; }
-remove_mole false < <(printf '\n')
+drain_pending_input() { printf '%s\n' '#!/bin/bash' '# unrelated replacement' > "$HOME/.local/bin/vo"; }
+remove_void false < <(printf '\n')
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [ ! -e "$iso/.local/bin/mole" ] || return 1
-    grep -q 'unrelated replacement' "$iso/.local/bin/mo"
+    [ ! -e "$iso/.local/bin/void" ] || return 1
+    grep -q 'unrelated replacement' "$iso/.local/bin/vo"
 }
 
-# Dry-run remove_mole against a fixture HOME in the UTF-8 locale a macOS
+# Dry-run remove_void against a fixture HOME in the UTF-8 locale a macOS
 # Terminal gives users. Leaves the result in $status and $output.
 remove_dry_run_utf8() {
-    run env HOME="$1" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$1" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/remove.sh"
-remove_mole true
+remove_void true
 EOF
 }
 
-@test "remove_mole lists a launcher installed under a non-ASCII config path (UTF-8 locale)" {
+@test "remove_void lists a launcher installed under a non-ASCII config path (UTF-8 locale)" {
     # U+4E09 and U+00C9 carry UTF-8 continuation bytes in 0x80-0x9F, which bash
     # 3.2 printf %q writes in a UTF-8 locale as a raw lead byte plus a \NNN
     # escape. The pinned line was then invalid UTF-8 and awk refused the whole
-    # launcher, so remove kept mole and still reported success. The ASCII case
+    # launcher, so remove kept void and still reported success. The ASCII case
     # is the control.
     local name iso config_dir launcher pinned loc
     for name in ascii utf8; do
         iso="$BATS_TEST_TMPDIR/pin-$name"
         mkdir -p "$iso/source" "$iso/.local/bin"
-        cp "$PROJECT_ROOT/mole" "$PROJECT_ROOT/mo" "$iso/source/"
+        cp "$PROJECT_ROOT/void" "$PROJECT_ROOT/vo" "$iso/source/"
         if [[ "$name" == utf8 ]]; then
             config_dir="$iso/三/É"
         else
@@ -325,7 +325,7 @@ EOF
         run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" PIN_CONFIG="$config_dir" \
             LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
-mole_source_installer
+void_source_installer
 SOURCE_DIR="$HOME/source"
 INSTALL_DIR="$HOME/.local/bin"
 CONFIG_DIR="$PIN_CONFIG"
@@ -338,7 +338,7 @@ install_files
 EOF
         [ "$status" -eq 0 ] || { echo "install failed ($name): $output"; return 1; }
 
-        launcher="$iso/.local/bin/mole"
+        launcher="$iso/.local/bin/void"
         [ "$(LC_ALL=C grep -c '^SCRIPT_DIR=' "$launcher")" -eq 1 ] || return 1
         # The pinned line stays pure ASCII, so no locale can misread it.
         LC_ALL=C /usr/bin/awk '/^SCRIPT_DIR=/ { if ($0 ~ /[^ -~]/) bad = 1 } END { exit bad }' "$launcher" ||
@@ -354,12 +354,12 @@ EOF
 
         remove_dry_run_utf8 "$iso"
         [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-        [[ "$output" == *"Would remove: $iso/.local/bin/mole"* ]] || { echo "mole not listed ($name): $output"; return 1; }
-        [[ "$output" == *"Would remove: $iso/.local/bin/mo"* ]] || return 1
+        [[ "$output" == *"Would remove: $iso/.local/bin/void"* ]] || { echo "void not listed ($name): $output"; return 1; }
+        [[ "$output" == *"Would remove: $iso/.local/bin/vo"* ]] || return 1
     done
 }
 
-@test "remove_mole recognizes a launcher already pinned with invalid UTF-8 (UTF-8 locale)" {
+@test "remove_void recognizes a launcher already pinned with invalid UTF-8 (UTF-8 locale)" {
     # Launchers pinned by a UTF-8 printf %q keep this hybrid on disk until their
     # next update, so recognition cannot depend on the installer fix. The plain
     # pin is the control.
@@ -368,7 +368,7 @@ EOF
         iso="$BATS_TEST_TMPDIR/hybrid-$name"
         mkdir -p "$iso/.local/bin"
         {
-            printf '%s\n' '#!/bin/bash' '# Mole - Main CLI entrypoint.'
+            printf '%s\n' '#!/bin/bash' '# Void - Main CLI entrypoint.'
             if [[ "$name" == hybrid ]]; then
                 # shellcheck disable=SC2016 # The pinned line is data, not an expansion.
                 printf 'SCRIPT_DIR=$'\''%s/\344\270\\211'\''\n' "$iso"
@@ -377,59 +377,59 @@ EOF
             fi
             # shellcheck disable=SC2016  # The launcher expands $SCRIPT_DIR when it runs.
             printf '%s\n' 'source "$SCRIPT_DIR/lib/core/common.sh"' 'VERSION="1.59.0"'
-        } > "$iso/.local/bin/mole"
+        } > "$iso/.local/bin/void"
 
         remove_dry_run_utf8 "$iso"
         [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-        [[ "$output" == *"Would remove: $iso/.local/bin/mole"* ]] || { echo "mole not listed ($name): $output"; return 1; }
+        [[ "$output" == *"Would remove: $iso/.local/bin/void"* ]] || { echo "void not listed ($name): $output"; return 1; }
     done
 }
 
-@test "remove_mole preserves custom config and unrelated default settings (#1589)" {
+@test "remove_void preserves custom config and unrelated default settings (#1589)" {
     local iso="$HOME/custom-remove"
     mkdir -p "$iso/.local/bin" "$iso/.local/lib/core" "$iso/.local/lib/python3"
-    mkdir -p "$iso/.config/mole"
-    cp "$PROJECT_ROOT/mole" "$iso/.local/bin/mole"
-    cp "$PROJECT_ROOT/mo" "$iso/.local/bin/mo"
+    mkdir -p "$iso/.config/void"
+    cp "$PROJECT_ROOT/void" "$iso/.local/bin/void"
+    cp "$PROJECT_ROOT/vo" "$iso/.local/bin/vo"
     touch "$iso/.local/lib/core/common.sh" "$iso/.local/install_channel"
     echo foreign > "$iso/.local/bin/other-tool"
     echo foreign > "$iso/.local/lib/python3/user-data"
     echo custom > "$iso/.local/whitelist"
-    echo default > "$iso/.config/mole/whitelist"
+    echo default > "$iso/.config/void/whitelist"
 
-    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" MOLE_TEST_MODE=1 \
-        MOLE_CONFIG_DIR="$iso/.local" /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" VOID_TEST_MODE=1 \
+        VOID_CONFIG_DIR="$iso/.local" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
-printf '\n' | "$PROJECT_ROOT/mole" remove
+printf '\n' | "$PROJECT_ROOT/void" remove
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [ -f "$iso/.local/bin/other-tool" ] || return 1
     [ -f "$iso/.local/lib/python3/user-data" ] || return 1
     [ -f "$iso/.local/whitelist" ] || return 1
-    [ -f "$iso/.config/mole/whitelist" ] || return 1
-    [ ! -e "$iso/.local/bin/mole" ] || return 1
+    [ -f "$iso/.config/void/whitelist" ] || return 1
+    [ ! -e "$iso/.local/bin/void" ] || return 1
     [[ "$output" == *"$iso/.local (kept for manual review)"* ]]
 }
 
-@test "remove_mole custom config preview never promises a whole-directory move (#1589)" {
+@test "remove_void custom config preview never promises a whole-directory move (#1589)" {
     local iso="$HOME/custom-preview"
-    local custom="$iso/Library/Application Support/mole"
-    mkdir -p "$iso/.local/bin" "$custom/lib/core" "$iso/.config/mole"
-    cp "$PROJECT_ROOT/mole" "$iso/.local/bin/mole"
+    local custom="$iso/Library/Application Support/void"
+    mkdir -p "$iso/.local/bin" "$custom/lib/core" "$iso/.config/void"
+    cp "$PROJECT_ROOT/void" "$iso/.local/bin/void"
     touch "$custom/lib/core/common.sh"
     echo custom > "$custom/whitelist"
-    echo default > "$iso/.config/mole/whitelist"
+    echo default > "$iso/.config/void/whitelist"
 
-    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" MOLE_TEST_MODE=1 \
-        MOLE_CONFIG_DIR="$custom" /bin/bash "$PROJECT_ROOT/mole" remove --dry-run
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" VOID_TEST_MODE=1 \
+        VOID_CONFIG_DIR="$custom" /bin/bash "$PROJECT_ROOT/void" remove --dry-run
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"$custom (kept for manual review)"* ]] || return 1
     [[ "$output" != *"Would move to Trash:"* ]] || return 1
-    [ -f "$iso/.local/bin/mole" ] || return 1
+    [ -f "$iso/.local/bin/void" ] || return 1
     [ -f "$custom/whitelist" ] || return 1
-    [ -f "$iso/.config/mole/whitelist" ]
+    [ -f "$iso/.config/void/whitelist" ]
 }
 
 @test "remove config resolution distinguishes pinned installs from source and Homebrew" {
@@ -437,95 +437,95 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/manage/remove.sh"
 is_homebrew_install() { return 1; }
-unset MOLE_CONFIG_DIR
-SCRIPT_PATH="$PROJECT_ROOT/mole"
+unset VOID_CONFIG_DIR
+SCRIPT_PATH="$PROJECT_ROOT/void"
 SCRIPT_DIR="$PROJECT_ROOT"
 printf 'SOURCE=%s\n' "$(_remove_config_dir)"
-SCRIPT_PATH="$HOME/.local/bin/mole"
+SCRIPT_PATH="$HOME/.local/bin/void"
 SCRIPT_DIR="$HOME/custom-config"
 printf 'CUSTOM=%s\n' "$(_remove_config_dir)"
-SCRIPT_PATH="$HOME/custom-config/mole"
+SCRIPT_PATH="$HOME/custom-config/void"
 printf 'COLOCATED=%s\n' "$(_remove_config_dir)"
 is_homebrew_install() { return 0; }
 printf 'BREW=%s\n' "$(_remove_config_dir)"
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [[ "$output" == *"SOURCE=$HOME/.config/mole"* ]] || return 1
+    [[ "$output" == *"SOURCE=$HOME/.config/void"* ]] || return 1
     [[ "$output" == *"CUSTOM=$HOME/custom-config"* ]] || return 1
     [[ "$output" == *"COLOCATED=$HOME/custom-config"* ]] || return 1
-    [[ "$output" == *"BREW=$HOME/.config/mole"* ]]
+    [[ "$output" == *"BREW=$HOME/.config/void"* ]]
 }
 
-@test "remove_mole dry-run keeps manual binaries and caches" {
+@test "remove_void dry-run keeps manual binaries and caches" {
     mkdir -p "$HOME/.local/bin"
-    cp "$PROJECT_ROOT/mole" "$HOME/.local/bin/mole"
-    cp "$PROJECT_ROOT/mo" "$HOME/.local/bin/mo"
-    mkdir -p "$HOME/.config/mole" "$HOME/.cache/mole" "$HOME/Library/Logs/mole"
+    cp "$PROJECT_ROOT/void" "$HOME/.local/bin/void"
+    cp "$PROJECT_ROOT/vo" "$HOME/.local/bin/vo"
+    mkdir -p "$HOME/.config/void" "$HOME/.cache/void" "$HOME/Library/Logs/void"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
 export -f start_inline_spinner stop_inline_spinner
-printf '\n' | "$PROJECT_ROOT/mole" remove --dry-run
+printf '\n' | "$PROJECT_ROOT/void" remove --dry-run
 EOF
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"DRY RUN MODE"* ]] || return 1
-    [ -f "$HOME/.local/bin/mole" ]
-    [ -f "$HOME/.local/bin/mo" ]
-    [ -d "$HOME/.config/mole" ]
-    [ -d "$HOME/.cache/mole" ]
-    [ -d "$HOME/Library/Logs/mole" ]
-    [[ "$output" == *"Library/Logs/mole (kept, operation history)"* ]] || return 1
-    [[ "$output" != *"Would remove: $HOME/Library/Logs/mole"* ]] || return 1
+    [ -f "$HOME/.local/bin/void" ]
+    [ -f "$HOME/.local/bin/vo" ]
+    [ -d "$HOME/.config/void" ]
+    [ -d "$HOME/.cache/void" ]
+    [ -d "$HOME/Library/Logs/void" ]
+    [[ "$output" == *"Library/Logs/void (kept, operation history)"* ]] || return 1
+    [[ "$output" != *"Would remove: $HOME/Library/Logs/void"* ]] || return 1
 }
 
-@test "remove_mole test mode ignores PATH installs outside test HOME" {
-    mkdir -p "$HOME/.local/bin" "$HOME/.config/mole" "$HOME/.cache/mole" "$HOME/Library/Logs/mole"
-    cp "$PROJECT_ROOT/mole" "$HOME/.local/bin/mole"
-    cp "$PROJECT_ROOT/mo" "$HOME/.local/bin/mo"
+@test "remove_void test mode ignores PATH installs outside test HOME" {
+    mkdir -p "$HOME/.local/bin" "$HOME/.config/void" "$HOME/.cache/void" "$HOME/Library/Logs/void"
+    cp "$PROJECT_ROOT/void" "$HOME/.local/bin/void"
+    cp "$PROJECT_ROOT/vo" "$HOME/.local/bin/vo"
 
     # Executable genuine launchers first on PATH: empty or non-executable files
     # are invisible to command -v, so they could not tell a skipped lookup from
     # a lookup whose result was ignored.
     fake_global_bin="$(mktemp -d "${BATS_TEST_DIRNAME}/tmp-remove-path.XXXXXX")"
-    cp "$PROJECT_ROOT/mole" "$fake_global_bin/mole"
-    cp "$PROJECT_ROOT/mo" "$fake_global_bin/mo"
-    chmod +x "$fake_global_bin/mole" "$fake_global_bin/mo"
+    cp "$PROJECT_ROOT/void" "$fake_global_bin/void"
+    cp "$PROJECT_ROOT/vo" "$fake_global_bin/vo"
+    chmod +x "$fake_global_bin/void" "$fake_global_bin/vo"
     cat > "$fake_global_bin/brew" << 'EOF'
 #!/bin/bash
 exit 0
 EOF
     chmod +x "$fake_global_bin/brew"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$fake_global_bin:/usr/bin:/bin" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$fake_global_bin:/usr/bin:/bin" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
 export -f start_inline_spinner stop_inline_spinner
-printf '\n' | "$PROJECT_ROOT/mole" remove --dry-run
+printf '\n' | "$PROJECT_ROOT/void" remove --dry-run
 EOF
 
     rm -rf "$fake_global_bin"
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *"$HOME/.local/bin/mole"* ]] || return 1
-    [[ "$output" == *"$HOME/.local/bin/mo"* ]] || return 1
-    [[ "$output" != *"$fake_global_bin/mole"* ]] || return 1
-    [[ "$output" != *"$fake_global_bin/mo"* ]] || return 1
-    [[ "$output" != *"brew uninstall --force mole"* ]]
+    [[ "$output" == *"$HOME/.local/bin/void"* ]] || return 1
+    [[ "$output" == *"$HOME/.local/bin/vo"* ]] || return 1
+    [[ "$output" != *"$fake_global_bin/void"* ]] || return 1
+    [[ "$output" != *"$fake_global_bin/vo"* ]] || return 1
+    [[ "$output" != *"brew uninstall --force void"* ]]
 }
 
-@test "remove_mole PATH discovery lists genuine launchers and never foreign commands" {
+@test "remove_void PATH discovery lists genuine launchers and never foreign commands" {
     # Outside test mode command -v feeds the preview. A foreign executable named
-    # mo or mole that wins the PATH lookup must be neither listed nor run, and a
+    # vo or void that wins the PATH lookup must be neither listed nor run, and a
     # genuine launcher in a directory no fallback path covers is the control.
     local iso="$BATS_TEST_TMPDIR/path-discovery"
     local foreign="$iso/foreign-bin" genuine="$iso/genuine-bin"
     local name first_on_path lookup_path
     mkdir -p "$iso" "$foreign" "$genuine"
-    for name in mo mole; do
+    for name in vo void; do
         # shellcheck disable=SC2016 # The fixture script expands its own HOME.
         printf '%s\n' '#!/bin/bash' 'touch "$HOME/EXECUTED"' > "$foreign/$name"
         chmod +x "$foreign/$name"
@@ -540,20 +540,20 @@ EOF
             lookup_path="$genuine:$foreign:/usr/bin:/bin"
         fi
         run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" PATH="$lookup_path" \
-            MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+            VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/remove.sh"
 is_homebrew_install() { return 1; }
-brew_mole_formula_installed() { return 1; }
-remove_mole true
+brew_void_formula_installed() { return 1; }
+remove_void true
 EOF
         [ "$status" -eq 0 ] || { echo "$output"; return 1; }
         [ ! -e "$iso/EXECUTED" ] || { echo "foreign command ran ($first_on_path first)"; return 1; }
         [[ "$output" != *"Would remove: $foreign/"* ]] || { echo "foreign listed ($first_on_path first): $output"; return 1; }
         if [[ "$first_on_path" == genuine ]]; then
-            [[ "$output" == *"Would remove: $genuine/mole"* ]] || { echo "genuine mole not listed: $output"; return 1; }
-            printf '%s\n' "$output" | grep -Eq "Would remove: $genuine/mo([^l]|\$)" || { echo "genuine mo not listed: $output"; return 1; }
+            [[ "$output" == *"Would remove: $genuine/void"* ]] || { echo "genuine void not listed: $output"; return 1; }
+            printf '%s\n' "$output" | grep -Eq "Would remove: $genuine/vo([^l]|\$)" || { echo "genuine vo not listed: $output"; return 1; }
         fi
     done
 }
@@ -626,7 +626,7 @@ apps_data=(
 	"1002|/Applications/Postman.app|Postman|com.postmanlabs.mac|323 MB|1000002|330752"
 	"1003|/Applications/Postman Agent.app|Postman Agent|com.postmanlabs.agent|90 MB|1000003|92160"
 )
-mole_terminal_safe_text() { printf '%s' "$1"; }
+void_terminal_safe_text() { printf '%s' "$1"; }
 source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
 match_apps_by_name "Postman"
 echo "count=${#selected_apps[@]}"
@@ -649,7 +649,7 @@ apps_data=(
 	"1000|/Applications/Pages Creator Studio.app|Pages|com.apple.Pages|600 MB|1000000|614400"
 	"1001|/Applications/Pages.app|Pages|com.apple.iWork.Pages|460 MB|1000001|471040"
 )
-mole_terminal_safe_text() { printf '%s' "$1"; }
+void_terminal_safe_text() { printf '%s' "$1"; }
 source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
 match_apps_by_name "Pages"
 echo "by_name=${#selected_apps[@]}"
@@ -677,7 +677,7 @@ apps_data=(
 	"1000|/Applications/Pages.app|Pages|com.apple.iWork.Pages|460 MB|1000000|471040"
 	"1001|/Applications/AC-DC Live.app|AC/DC Live|com.example.acdc|10 MB|1000001|10240"
 )
-mole_terminal_safe_text() { printf '%s' "$1"; }
+void_terminal_safe_text() { printf '%s' "$1"; }
 source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
 match_apps_by_name "/Applications/Page"
 echo "prefix=${#selected_apps[@]}"
@@ -706,7 +706,7 @@ apps_data=(
 	"1000|$APPS_DIR/Real Tool.app|Real Tool|com.example.real|1 MB|1000000|1024"
 	"1001|/Applications/Real Tool Pro.app|Real Tool Pro|com.example.realpro|1 MB|1000001|1024"
 )
-mole_terminal_safe_text() { printf '%s' "$1"; }
+void_terminal_safe_text() { printf '%s' "$1"; }
 source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
 cd "$HOME/Apps"
 match_apps_by_name "./Real Tool.app"
@@ -733,7 +733,7 @@ apps_data=(
 	"1001|/Applications/Pages Creator Studio.app|Pages|com.apple.Pages|600 MB|1000001|614400"
 	"1002|/Applications/Creator Tools.app|Creator Tools|com.example.creator|5 MB|1000002|5120"
 )
-mole_terminal_safe_text() { printf '%s' "$1"; }
+void_terminal_safe_text() { printf '%s' "$1"; }
 source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
 match_apps_by_name "/Applications/Pages" "Creator" "Studio.app"
 echo "count=${#selected_apps[@]}|${selected_apps[0]-}"
@@ -753,7 +753,7 @@ apps_data=(
 	"1001|/Applications/Visual Studio Code.app|Visual Studio Code|com.microsoft.VSCode|400 MB|1000001|409600"
 	"1002|/Applications/Visual Studio Code - Insiders.app|Visual Studio Code - Insiders|com.microsoft.VSCodeInsiders|400 MB|1000002|409600"
 )
-mole_terminal_safe_text() { printf '%s' "$1"; }
+void_terminal_safe_text() { printf '%s' "$1"; }
 source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
 match_apps_by_name "Visual" "Studio" "Code"
 echo "count=${#selected_apps[@]}"
@@ -774,7 +774,7 @@ apps_data=(
 	"1001|/Applications/Postman.app|Postman|com.postmanlabs.mac|323 MB|1000001|330752"
 	"1002|/Applications/Zed.app|Zed|dev.zed.Zed|186 MB|1000002|190464"
 )
-mole_terminal_safe_text() { printf '%s' "$1"; }
+void_terminal_safe_text() { printf '%s' "$1"; }
 source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
 match_apps_by_name "Postman" "Zed"
 echo "count=${#selected_apps[@]}"
@@ -1082,9 +1082,9 @@ EOF
             helper)
                 run env LC_ALL=C LANG=C HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
-MOLE_UNINSTALL_USER_LC_ALL=""
-MOLE_UNINSTALL_USER_LC_CTYPE=""
-MOLE_UNINSTALL_USER_LANG="en_US.UTF-8"
+VOID_UNINSTALL_USER_LC_ALL=""
+VOID_UNINSTALL_USER_LC_CTYPE=""
+VOID_UNINSTALL_USER_LANG="en_US.UTF-8"
 apps_data=(
     "1000|$HOME/Applications/Écrivain.app|Écrivain|com.example.ecrivain|1 MB|1000000|1024"
 )
@@ -1127,7 +1127,7 @@ SHIM
     : > "$env_log"
     run env -u LC_ALL -u LC_CTYPE LANG=en_US.UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         PATH="$shim_bin:$PATH" MDLS_ENV_LOG="$env_log" APP_PATH="$app_path" \
-        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 defaults() { return 1; }
@@ -1146,7 +1146,7 @@ EOF
     : > "$env_log"
     run env -u LC_ALL -u LANG LC_CTYPE=UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         PATH="$shim_bin:$PATH" MDLS_ENV_LOG="$env_log" APP_PATH="$app_path" \
-        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 defaults() { return 1; }
@@ -1163,7 +1163,7 @@ EOF
     : > "$env_log"
     run env -u LC_CTYPE LC_ALL=fr_FR.UTF-8 LANG=en_US.UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         PATH="$shim_bin:$PATH" MDLS_ENV_LOG="$env_log" APP_PATH="$app_path" \
-        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 defaults() { return 1; }
@@ -1180,7 +1180,7 @@ EOF
     : > "$env_log"
     run env LC_ALL=C LC_CTYPE=UTF-8 LANG=en_US.UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         PATH="$shim_bin:$PATH" MDLS_ENV_LOG="$env_log" APP_PATH="$app_path" \
-        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 defaults() { return 1; }
@@ -1197,7 +1197,7 @@ EOF
     : > "$env_log"
     run env -u LC_CTYPE LC_ALL= LANG=en_US.UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         PATH="$shim_bin:$PATH" MDLS_ENV_LOG="$env_log" APP_PATH="$app_path" \
-        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 defaults() { return 1; }
@@ -1213,7 +1213,7 @@ EOF
     : > "$env_log"
     run env -u LC_ALL LC_CTYPE= LANG= HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         PATH="$shim_bin:$PATH" MDLS_ENV_LOG="$env_log" APP_PATH="$app_path" \
-        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 defaults() { return 1; }
@@ -1260,8 +1260,8 @@ SHIM
 
     run env -u LC_ALL -u LC_CTYPE LANG=en_US.UTF-8 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         PATH="$shim_bin:$PATH" APPS_ROOT="$apps_root" APP_PATH="$app_path" \
-        MOLE_TEST_NO_AUTH=1 MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
-        MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=3 \
+        VOID_TEST_NO_AUTH=1 VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=3 \
+        VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=3 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 defaults() { return 1; }
@@ -1273,10 +1273,10 @@ pkg_receipt_nonstandard_app_paths() { return 0; }
 start_uninstall_metadata_refresh() { :; }
 
 app_mtime=$(get_file_mtime "$APP_PATH")
-mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR"
+mkdir -p "$VOID_UNINSTALL_META_CACHE_DIR"
 printf '%s|%s|4000|1700000000|1700000001|com.example.localeupgrade|StaleCName|%s\n' \
-    "$APP_PATH" "$app_mtime" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" \
-    > "$MOLE_UNINSTALL_META_CACHE_DIR/uninstall_app_metadata_v5"
+    "$APP_PATH" "$app_mtime" "$VOID_UNINSTALL_LANGUAGE_SIGNATURE" \
+    > "$VOID_UNINSTALL_META_CACHE_DIR/uninstall_app_metadata_v5"
 
 apps_file=$(scan_applications)
 result=$(cat "$apps_file")
@@ -1288,11 +1288,11 @@ result=$(cat "$apps_file")
     printf 'stale v5 display name leaked:\n%s\n' "$result" >&2
     exit 1
 }
-[[ "$MOLE_UNINSTALL_META_CACHE_FILE" == */uninstall_app_metadata_v6 ]] || {
-    printf 'expected v6 cache path, got: %s\n' "$MOLE_UNINSTALL_META_CACHE_FILE" >&2
+[[ "$VOID_UNINSTALL_META_CACHE_FILE" == */uninstall_app_metadata_v6 ]] || {
+    printf 'expected v6 cache path, got: %s\n' "$VOID_UNINSTALL_META_CACHE_FILE" >&2
     exit 1
 }
-cached_v6=$(cat "$MOLE_UNINSTALL_META_CACHE_FILE")
+cached_v6=$(cat "$VOID_UNINSTALL_META_CACHE_FILE")
 [[ "$cached_v6" == *"|LocalizedUpgradeName|"* ]] || {
     printf 'v6 cache missing refreshed name:\n%s\n' "$cached_v6" >&2
     exit 1
@@ -1327,7 +1327,7 @@ drain_pending_input() {
 }
 select_apps_for_uninstall() {
     printf 'select\n' >> "$trace_file"
-    _MOLE_MENU_USER_QUIT=1
+    _VOID_MENU_USER_QUIT=1
     return 1
 }
 
@@ -1359,7 +1359,7 @@ clear_screen() { :; }
 start_uninstall_interactive_screen() { :; }
 stop_uninstall_interactive_screen() { :; }
 drain_pending_input() { :; }
-mole_tty_is_foreground() { return 0; }
+void_tty_is_foreground() { return 0; }
 scan_applications() { printf '%s\n' "$app_cache_file"; }
 load_applications() { return 0; }
 select_calls=0
@@ -1369,10 +1369,10 @@ select_apps_for_uninstall() {
         selected_apps=("1700000000|/Applications/Test.app|Test|com.example.Test|1MB|Today|1024")
         return 0
     fi
-    _MOLE_MENU_USER_QUIT=1
+    _VOID_MENU_USER_QUIT=1
     return 1
 }
-batch_uninstall_applications() { MOLE_UNINSTALL_FAILED_APPS=$((MOLE_UNINSTALL_FAILED_APPS + FAILED)); }
+batch_uninstall_applications() { VOID_UNINSTALL_FAILED_APPS=$((VOID_UNINSTALL_FAILED_APPS + FAILED)); }
 # Enter returns to the list after the batch; the second selection quits.
 printf '\n' | main
 INNER
@@ -1384,7 +1384,7 @@ INNER
 }
 
 @test "main keeps scan and selector on one alternate screen until cancel (#1194)" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MO_DEBUG=1 /bin/bash --noprofile --norc << 'INNER'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VO_DEBUG=1 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
 
@@ -1398,13 +1398,13 @@ hide_cursor() { :; }
 show_cursor() { :; }
 clear_screen() { printf 'clear\n' >> "$trace_file"; }
 start_uninstall_interactive_screen() {
-    export MOLE_ALT_SCREEN_ACTIVE=1
-    export MOLE_MANAGED_ALT_SCREEN=1
+    export VOID_ALT_SCREEN_ACTIVE=1
+    export VOID_MANAGED_ALT_SCREEN=1
     printf 'start\n' >> "$trace_file"
 }
 stop_uninstall_interactive_screen() {
     printf 'stop\n' >> "$trace_file"
-    unset MOLE_ALT_SCREEN_ACTIVE MOLE_MANAGED_ALT_SCREEN
+    unset VOID_ALT_SCREEN_ACTIVE VOID_MANAGED_ALT_SCREEN
 }
 scan_applications() {
     printf 'scan\n' >> "$trace_file"
@@ -1417,10 +1417,10 @@ uninstall_app_inventory_fingerprint() {
 load_applications() { printf 'load\n' >> "$trace_file"; }
 drain_pending_input() { printf 'drain\n' >> "$trace_file"; }
 select_apps_for_uninstall() {
-    [[ "${MOLE_ALT_SCREEN_ACTIVE:-}" == "1" ]]
-    [[ "${MOLE_MANAGED_ALT_SCREEN:-}" == "1" ]]
+    [[ "${VOID_ALT_SCREEN_ACTIVE:-}" == "1" ]]
+    [[ "${VOID_MANAGED_ALT_SCREEN:-}" == "1" ]]
     printf 'select\n' >> "$trace_file"
-    _MOLE_MENU_USER_QUIT=1
+    _VOID_MENU_USER_QUIT=1
     return 1
 }
 
@@ -1439,7 +1439,7 @@ INNER
 }
 
 @test "scan_applications starts feedback before discovery and cleans no-app state" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_FORCE_SCAN_SPINNER=1 /bin/bash --noprofile --norc << 'INNER'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_FORCE_SCAN_SPINNER=1 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
 
@@ -1502,22 +1502,22 @@ source "$PROJECT_ROOT/lib/ui/app_selector.sh"
 apps_data=("1700000000|$HOME/Applications/TraceApp.app|TraceApp|com.example.TraceApp|1MB|Today|1024")
 selected_apps=()
 
-_mole_get_display_width_into() { printf -v "$1" '%s' "${#2}"; }
-_mole_format_app_display_into() {
+_void_get_display_width_into() { printf -v "$1" '%s' "${#2}"; }
+_void_format_app_display_into() {
     printf 'format\n' >> "$trace_file"
     printf -v "$1" '%s' "$2"
 }
 drain_pending_input() { printf 'drain\n' >> "$trace_file"; }
 paginated_multi_select() {
-    printf 'guard:%s\n' "${MOLE_MENU_IGNORE_INITIAL_ENTER:-unset}" >> "$trace_file"
+    printf 'guard:%s\n' "${VOID_MENU_IGNORE_INITIAL_ENTER:-unset}" >> "$trace_file"
     printf 'paginated\n' >> "$trace_file"
-    MOLE_SELECTION_RESULT="0"
+    VOID_SELECTION_RESULT="0"
     return 0
 }
 
 select_apps_for_uninstall
 [[ ${#selected_apps[@]} -eq 1 ]] || exit 1
-[[ -z "${MOLE_MENU_IGNORE_INITIAL_ENTER:-}" ]] || exit 1
+[[ -z "${VOID_MENU_IGNORE_INITIAL_ENTER:-}" ]] || exit 1
 
 expected=$(printf 'format\ndrain\nguard:1\npaginated\n')
 actual=$(cat "$trace_file")
@@ -1545,7 +1545,7 @@ drain_pending_input() { :; }
 captured_option=""
 paginated_multi_select() {
     captured_option="$2"
-    MOLE_SELECTION_RESULT=""
+    VOID_SELECTION_RESULT=""
     return 1
 }
 
@@ -1588,7 +1588,7 @@ drain_pending_input() { :; }
 captured_option=""
 paginated_multi_select() {
     captured_option="$2"
-    MOLE_SELECTION_RESULT=""
+    VOID_SELECTION_RESULT=""
     return 1
 }
 
@@ -1651,7 +1651,7 @@ source "$PROJECT_ROOT/lib/ui/app_selector.sh"
 # helper call. Every row the selector renders must stay identical to it.
 reference_format_app_display() {
     local display_name="$1" size="$2" last_used="$3"
-    display_name=$(mole_terminal_safe_text "$display_name")
+    display_name=$(void_terminal_safe_text "$display_name")
     local compact_last_used
     compact_last_used=$(format_last_used_summary "$last_used")
     if [[ -z "$compact_last_used" || "$compact_last_used" == "Never" ]]; then
@@ -1739,7 +1739,7 @@ for locale in unset C en_US.UTF-8; do
                     exit 1
                 fi
                 row=""
-                _mole_format_app_display_into row "$name" "$size" "$last" "$term" "$max"
+                _void_format_app_display_into row "$name" "$size" "$last" "$term" "$max"
                 [[ "$row" == "$expected" ]] || { printf 'INTO MISMATCH %q\n' "$name"; exit 1; }
                 checked=$((checked + 1))
             done
@@ -1763,7 +1763,7 @@ source "$PROJECT_ROOT/lib/ui/app_selector.sh"
 trace="$HOME/selector-subshell-trace"
 : > "$trace"
 # The printing wrappers only serve a command substitution, one fork per call.
-for wrapper in mole_terminal_safe_text format_last_used_summary get_display_width \
+for wrapper in void_terminal_safe_text format_last_used_summary get_display_width \
     truncate_by_display_width format_app_display; do
     eval "$wrapper() { printf '%s\n' $wrapper >> \"\$trace\"; }"
 done
@@ -1775,7 +1775,7 @@ done
 selected_apps=()
 drain_pending_input() { :; }
 captured=""
-paginated_multi_select() { shift; captured=$(printf '%s\n' "$@"); MOLE_SELECTION_RESULT=""; return 1; }
+paginated_multi_select() { shift; captured=$(printf '%s\n' "$@"); VOID_SELECTION_RESULT=""; return 1; }
 tput() { echo 100; }
 select_apps_for_uninstall || true
 [[ ! -s "$trace" ]] || { sort "$trace" | uniq -c; exit 1; }
@@ -1804,14 +1804,14 @@ read_key() {
     fi
 }
 
-MOLE_SELECTION_RESULT=""
+VOID_SELECTION_RESULT=""
 set +e
-MOLE_MENU_IGNORE_INITIAL_ENTER=1 paginated_multi_select "Test Menu" "First App" > "$HOME/menu.out" 2> "$HOME/menu.err"
+VOID_MENU_IGNORE_INITIAL_ENTER=1 paginated_multi_select "Test Menu" "First App" > "$HOME/menu.out" 2> "$HOME/menu.err"
 rc=$?
 set -e
 
 echo "rc=$rc"
-echo "result=${MOLE_SELECTION_RESULT:-}"
+echo "result=${VOID_SELECTION_RESULT:-}"
 INNER
 
     [ "$status" -eq 0 ]
@@ -1839,15 +1839,15 @@ read_key() {
     esac
 }
 
-MOLE_SELECTION_RESULT=""
-unset MOLE_MENU_SORT_MODE MOLE_MENU_SORT_REVERSE MOLE_MENU_META_SIZEKB
+VOID_SELECTION_RESULT=""
+unset VOID_MENU_SORT_MODE VOID_MENU_SORT_REVERSE VOID_MENU_META_SIZEKB
 set +e
-MOLE_MENU_META_EPOCHS="100,200" paginated_multi_select "Test Menu" "Alpha" "Beta" > "$HOME/menu.out" 2> "$HOME/menu.err" < /dev/null
+VOID_MENU_META_EPOCHS="100,200" paginated_multi_select "Test Menu" "Alpha" "Beta" > "$HOME/menu.out" 2> "$HOME/menu.err" < /dev/null
 rc=$?
 set -e
 echo "rc=$rc"
-echo "mode=${MOLE_MENU_SORT_MODE:-}"
-echo "result=${MOLE_SELECTION_RESULT:-}"
+echo "mode=${VOID_MENU_SORT_MODE:-}"
+echo "result=${VOID_SELECTION_RESULT:-}"
 [[ $rc -eq 0 ]] || exit 1
 INNER
 
@@ -1876,22 +1876,22 @@ read_key() {
     esac
 }
 
-MOLE_SELECTION_RESULT=""
+VOID_SELECTION_RESULT=""
 set +e
-MOLE_MENU_META_SIZEKB="1,100" MOLE_MENU_SORT_MODE=size MOLE_MENU_SORT_REVERSE=false paginated_multi_select "Test Menu" "Small" "Large" > "$HOME/menu-default.out" 2> "$HOME/menu-default.err" < /dev/null
+VOID_MENU_META_SIZEKB="1,100" VOID_MENU_SORT_MODE=size VOID_MENU_SORT_REVERSE=false paginated_multi_select "Test Menu" "Small" "Large" > "$HOME/menu-default.out" 2> "$HOME/menu-default.err" < /dev/null
 default_rc=$?
 set -e
-echo "default=${MOLE_SELECTION_RESULT:-}"
+echo "default=${VOID_SELECTION_RESULT:-}"
 
 : > "$key_state"
-MOLE_SELECTION_RESULT=""
+VOID_SELECTION_RESULT=""
 set +e
-NEXT_KEY="CHAR:O" MOLE_MENU_META_SIZEKB="1,100" MOLE_MENU_SORT_MODE=size MOLE_MENU_SORT_REVERSE=false paginated_multi_select "Test Menu" "Small" "Large" > "$HOME/menu-reverse.out" 2> "$HOME/menu-reverse.err" < /dev/null
+NEXT_KEY="CHAR:O" VOID_MENU_META_SIZEKB="1,100" VOID_MENU_SORT_MODE=size VOID_MENU_SORT_REVERSE=false paginated_multi_select "Test Menu" "Small" "Large" > "$HOME/menu-reverse.out" 2> "$HOME/menu-reverse.err" < /dev/null
 reverse_rc=$?
 set -e
 echo "default_rc=$default_rc"
 echo "reverse_rc=$reverse_rc"
-echo "reverse=${MOLE_SELECTION_RESULT:-}"
+echo "reverse=${VOID_SELECTION_RESULT:-}"
 [[ $default_rc -eq 0 ]] || exit 1
 [[ $reverse_rc -eq 0 ]] || exit 1
 INNER
@@ -1973,7 +1973,7 @@ select_apps_for_uninstall() {
         selected_apps=("${apps_data[0]}")
         return 0
     fi
-    _MOLE_MENU_USER_QUIT=1
+    _VOID_MENU_USER_QUIT=1
     return 1
 }
 
@@ -2017,7 +2017,7 @@ uninstall_normalize_size_display() { printf '%s\n' "$1"; }
 uninstall_normalize_last_used_display() { printf '%s\n' "$1"; }
 get_display_width() { printf '%s\n' "${#1}"; }
 truncate_by_display_width() { printf '%s\n' "$1"; }
-mole_tty_is_foreground() { return 0; }
+void_tty_is_foreground() { return 0; }
 drain_pending_input() { :; }
 read() {
     local arg
@@ -2121,8 +2121,8 @@ uninstall_resolve_eligible_bundle_id() { printf 'com.example.Current\n'; }
 official_uninstaller_vendor() { return 1; }
 uninstall_bundle_id_has_surviving_sibling() { return 1; }
 uninstall_live_bundle_has_other_install() {
-    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
+    _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+    _VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
     return 1
 }
 pgrep() { return 1; }
@@ -2171,8 +2171,8 @@ _batch_refresh_selected_app_bundle_id() { printf 'com.example.Interrupted\n'; }
 official_uninstaller_vendor() { return 1; }
 uninstall_bundle_id_has_surviving_sibling() { return 1; }
 uninstall_live_bundle_has_other_install() {
-    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
+    _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+    _VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
     return 1
 }
 pgrep() { return 1; }
@@ -2214,8 +2214,8 @@ _batch_refresh_selected_app_bundle_id() { printf 'com.example.TimedOut\n'; }
 official_uninstaller_vendor() { return 1; }
 uninstall_bundle_id_has_surviving_sibling() { return 1; }
 uninstall_live_bundle_has_other_install() {
-    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
+    _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+    _VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
     return 1
 }
 pgrep() { return 1; }
@@ -2227,14 +2227,14 @@ stop_launch_services() { echo "UNEXPECTED_TEARDOWN"; }
 unregister_app_bundle() { echo "UNEXPECTED_TEARDOWN"; }
 remove_login_item() { echo "UNEXPECTED_TEARDOWN"; }
 force_kill_app() { echo "UNEXPECTED_TEARDOWN"; }
-mole_delete() { echo "UNEXPECTED_DELETE"; }
+void_delete() { echo "UNEXPECTED_DELETE"; }
 
 selected_apps=("0|$app_path|TimedOut|com.example.TimedOut|0|Never")
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
 rc=0
-MOLE_TEST_MODE=1 batch_uninstall_applications || rc=$?
+VOID_TEST_MODE=1 batch_uninstall_applications || rc=$?
 printf 'RC=%s\n' "$rc"
 [[ $rc -eq 124 ]]
 INNER
@@ -2264,8 +2264,8 @@ _batch_refresh_selected_app_bundle_id() { printf 'com.example.TimedOut\n'; }
 official_uninstaller_vendor() { return 1; }
 uninstall_bundle_id_has_surviving_sibling() { return 1; }
 uninstall_live_bundle_has_other_install() {
-    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
+    _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+    _VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
     return 1
 }
 pgrep() { return 1; }
@@ -2329,9 +2329,9 @@ uninstall_bundle_id_has_surviving_sibling() { return 1; }
 uninstall_live_bundle_has_other_install() {
     # Sibling scan finished with a complete "no sibling" proof, but burned
     # the shared wall clock so leftover discovery has no budget left.
-    _MOLE_UNINSTALL_DISCOVERY_DEADLINE=$SECONDS
-    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
+    _VOID_UNINSTALL_DISCOVERY_DEADLINE=$SECONDS
+    _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+    _VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
     return 1
 }
 pgrep() { return 1; }
@@ -2374,11 +2374,11 @@ INNER
 # #723: Trash routing default and --permanent flag
 # ---------------------------------------------------------------------------
 
-@test "uninstall main sets MOLE_DELETE_MODE=trash by default" {
+@test "uninstall main sets VOID_DELETE_MODE=trash by default" {
     local apps_cache
     apps_cache="$(mktemp "${BATS_TEST_TMPDIR:-$BATS_RUN_TMPDIR:-$HOME}/tmp-723-trash.XXXXXX")"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         APPS_CACHE_FILE="$apps_cache" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
@@ -2394,8 +2394,8 @@ scan_applications() { printf '%s\n' "$APPS_CACHE_FILE"; }
 load_applications() { return 0; }
 drain_pending_input() { :; }
 select_apps_for_uninstall() {
-    printf 'delete_mode=%s\n' "${MOLE_DELETE_MODE:-unset}"
-    _MOLE_MENU_USER_QUIT=1
+    printf 'delete_mode=%s\n' "${VOID_DELETE_MODE:-unset}"
+    _VOID_MENU_USER_QUIT=1
     return 1
 }
 
@@ -2407,11 +2407,11 @@ INNER
     [[ "$output" == *"delete_mode=trash"* ]]
 }
 
-@test "uninstall main sets MOLE_DELETE_MODE=permanent with --permanent flag" {
+@test "uninstall main sets VOID_DELETE_MODE=permanent with --permanent flag" {
     local apps_cache
     apps_cache="$(mktemp "${BATS_TEST_TMPDIR:-$BATS_RUN_TMPDIR:-$HOME}/tmp-723-perm.XXXXXX")"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         APPS_CACHE_FILE="$apps_cache" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
@@ -2427,8 +2427,8 @@ scan_applications() { printf '%s\n' "$APPS_CACHE_FILE"; }
 load_applications() { return 0; }
 drain_pending_input() { :; }
 select_apps_for_uninstall() {
-    printf 'delete_mode=%s\n' "${MOLE_DELETE_MODE:-unset}"
-    _MOLE_MENU_USER_QUIT=1
+    printf 'delete_mode=%s\n' "${VOID_DELETE_MODE:-unset}"
+    _VOID_MENU_USER_QUIT=1
     return 1
 }
 
@@ -2444,8 +2444,8 @@ run_uninstall_main_with_data_probe() {
     local apps_cache
     apps_cache="$(mktemp "${BATS_TEST_TMPDIR:-$BATS_RUN_TMPDIR:-$HOME}/tmp-with-data.XXXXXX")"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
-        APPS_CACHE_FILE="$apps_cache" MOLE_UNINSTALL_WITH_DATA=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
+        APPS_CACHE_FILE="$apps_cache" VOID_UNINSTALL_WITH_DATA=1 \
         /bin/bash --noprofile --norc -s -- "$@" << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
@@ -2461,8 +2461,8 @@ scan_applications() { printf '%s\n' "$APPS_CACHE_FILE"; }
 load_applications() { return 0; }
 drain_pending_input() { :; }
 select_apps_for_uninstall() {
-    printf 'with_data=%s delete_mode=%s\n' "${MOLE_UNINSTALL_WITH_DATA:-unset}" "${MOLE_DELETE_MODE:-unset}"
-    _MOLE_MENU_USER_QUIT=1
+    printf 'with_data=%s delete_mode=%s\n' "${VOID_UNINSTALL_WITH_DATA:-unset}" "${VOID_DELETE_MODE:-unset}"
+    _VOID_MENU_USER_QUIT=1
     return 1
 }
 
@@ -2512,7 +2512,7 @@ INNER
 1700000000|/Applications/Zoom.app|Zoom|us.zoom.xos|140MB|Yesterday|143360
 CACHE
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         APPS_CACHE_FILE="$apps_cache" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
@@ -2586,7 +2586,7 @@ main --list
 DRIVER
 
     local raw="$BATS_TEST_TMPDIR/list-cjk.raw"
-    PROJECT_ROOT="$PROJECT_ROOT" HOME="$HOME" MOLE_TEST_NO_AUTH=1 TERM=xterm-256color \
+    PROJECT_ROOT="$PROJECT_ROOT" HOME="$HOME" VOID_TEST_NO_AUTH=1 TERM=xterm-256color \
         APPS_CACHE_FILE="$apps_cache" LANG=en_US.UTF-8 \
         /usr/bin/script -q "$raw" /bin/bash --noprofile --norc "$driver" < /dev/null > /dev/null 2>&1 || true
 
@@ -2619,7 +2619,7 @@ for line in text.replace("\r", "").splitlines():
 1700000000|/Applications/Slack.app|Slack|com.tinyspeck.slackmacgap|180MB|Today|184320
 CACHE
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         APPS_CACHE_FILE="$apps_cache" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
@@ -2664,15 +2664,15 @@ INNER
     cat > "$app/Contents/Info.plist" << 'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.example.mole.audit</string>
+<key>CFBundleIdentifier</key><string>com.example.void.audit</string>
 <key>CFBundleName</key><string>Audit Probe</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 PLIST
 
-    run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
-        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
-        MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 /bin/bash --noprofile --norc << 'INNER'
+    run env PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
+        VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+        VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
 uninstall_print_app_search_dirs() { printf '%s\n' "$HOME/Applications"; }
@@ -2689,7 +2689,7 @@ rows = json.load(sys.stdin)
 assert len(rows) == 1, rows
 row = rows[0]
 assert row["path"] == sys.argv[1], row
-assert row["bundle_id"] == "com.example.mole.audit", row
+assert row["bundle_id"] == "com.example.void.audit", row
 assert row["source"] == "App", row
 ' "$app"
 }
@@ -2715,7 +2715,7 @@ assert row["source"] == "App", row
         cat > "$app/Contents/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.example.mole.pipepath$n</string>
+<key>CFBundleIdentifier</key><string>com.example.void.pipepath$n</string>
 <key>CFBundleName</key><string>Fixture$n</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
@@ -2723,8 +2723,8 @@ PLIST
     done
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APPS_ROOT="$apps_root" ELSEWHERE="$elsewhere" \
-        MOLE_TEST_NO_AUTH=1 MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
-        MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 /bin/bash --noprofile --norc << 'EOF'
+        VOID_TEST_NO_AUTH=1 VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+        VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 defaults() { return 1; }
 source "$PROJECT_ROOT/bin/uninstall.sh"
@@ -2751,7 +2751,7 @@ guard_body=$(declare -f uninstall_app_path_is_listable)
 uninstall_app_path_is_listable() { return 0; }
 before=$(menu_paths)
 eval "$guard_body"
-rm -rf "$HOME/.cache/mole"
+rm -rf "$HOME/.cache/void"
 
 cold=$(menu_paths)
 warm=$(menu_paths)
@@ -2808,7 +2808,7 @@ EOF
         cat > "$plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.example.mole.nl$n</string>
+<key>CFBundleIdentifier</key><string>com.example.void.nl$n</string>
 <key>CFBundleName</key><string>Fixture$n</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
@@ -2823,9 +2823,9 @@ exec /usr/bin/stat "$@"
 SH
     chmod +x "$HOME/bin/stat"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
-        MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
-        MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
+        VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+        VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
 trap - EXIT INT TERM
@@ -2858,7 +2858,7 @@ EOF
         cat > "$app/Contents/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.example.mole.pipelist$n</string>
+<key>CFBundleIdentifier</key><string>com.example.void.pipelist$n</string>
 <key>CFBundleName</key><string>Fixture$n</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
@@ -2867,9 +2867,9 @@ PLIST
 
     local pass
     for pass in cold warm; do
-        run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
-            MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
-            MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 /bin/bash --noprofile --norc << 'INNER'
+        run env PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
+            VOID_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC=0 \
+            VOID_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC=0 /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
 uninstall_print_app_search_dirs() { printf '%s\n' "$HOME/Applications"; }
@@ -2894,7 +2894,7 @@ assert paths == [sys.argv[1] + "/Plain.app"], paths
     # Non-empty file so load_applications doesn't bail early on size check.
     echo "" > "$apps_cache"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         APPS_CACHE_FILE="$apps_cache" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
@@ -2929,7 +2929,7 @@ INNER
 1700000000|/Applications/Visual Studio Code.app|Visual Studio Code|com.microsoft.VSCode|420MB|Today|430080
 CACHE
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         APPS_CACHE_FILE="$apps_cache" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
@@ -2950,7 +2950,7 @@ load_applications() {
 is_homebrew_available() { return 0; }
 get_brew_cask_name() { printf '%s' "visual-studio-code"; return 0; }
 # Keep the listing snapshot off the real Caskroom and PATH brew.
-_mole_brew_prepare_batch_inventory() { :; }
+_void_brew_prepare_batch_inventory() { :; }
 uninstall_normalize_size_display() { local s="${1:-}"; [[ -z "$s" || "$s" == "0" || "$s" == "Unknown" ]] && echo "N/A" || echo "$s"; }
 
 main --list
@@ -2963,7 +2963,7 @@ INNER
 }
 
 _list_brew_snapshot_runner() {
-    HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         BREW_LIST_RC="$1" /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
@@ -2988,7 +2988,7 @@ load_applications() {
 }
 uninstall_normalize_size_display() { echo "$1"; }
 mkdir -p "$HOME/Caskroom/bee/1.0/Bee.app"
-_mole_brew_caskroom_roots() {
+_void_brew_caskroom_roots() {
     echo room >> "$HOME/room-scans"
     printf '%s\n' "$HOME/Caskroom"
 }
@@ -3046,7 +3046,7 @@ INNER
 _bg_items_runner() {
     HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         DETAIL="$1" SUCCESS_PATH="$2" LAUNCHCTL_RC="${3:-113}" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -3075,7 +3075,7 @@ EOF
 @test "_uninstall_match_loaded_background_items checks helper ids under the sibling guard" {
     # Sibling guard demotes bundle_id to "unknown" while helper ids stay
     # valid; a loaded helper job must still be reported.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -3099,7 +3099,7 @@ EOF
 @test "_uninstall_match_loaded_background_items stays quiet in test mode" {
     # Test mode must not probe launchctl at all; summaries stay silent so
     # end-to-end uninstall tests never see a background-item warning.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -3155,7 +3155,7 @@ EOF
 }
 
 @test "match_apps_by_name joins multi-word args into one exact app name (#1365)" {
-    # `mo uninstall Tor Browser` arrives as two words; "Tor" alone
+    # `vo uninstall Tor Browser` arrives as two words; "Tor" alone
     # substring-matched WebSTORm. The joined words exactly name an
     # installed app, so that must be the single match.
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
@@ -3230,7 +3230,7 @@ EOF
 }
 
 @test "match_apps_by_name takes the app whose name holds the joined words before matching each word" {
-    # zsh cannot pass "T3 Code (Beta)" unquoted, so `mo uninstall T3 Code`
+    # zsh cannot pass "T3 Code (Beta)" unquoted, so `vo uninstall T3 Code`
     # arrives as two words; "Code" alone also matched Xcode and CrommaCode.
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
@@ -3257,7 +3257,7 @@ EOF
 }
 
 @test "match_apps_by_name selects nothing for blank words" {
-    # A blank word is a substring of every name: `mo uninstall ""` put every
+    # A blank word is a substring of every name: `vo uninstall ""` put every
     # installed app into one confirmation, and " " every name with a space.
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
@@ -3305,8 +3305,8 @@ _batch_refresh_selected_app_bundle_id() { printf 'com.example.TimedOut\n'; }
 official_uninstaller_vendor() { return 1; }
 uninstall_bundle_id_has_surviving_sibling() { return 1; }
 uninstall_live_bundle_has_other_install() {
-    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
+    _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+    _VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
     return 1
 }
 pgrep() { return 1; }
@@ -3319,14 +3319,14 @@ stop_launch_services() { echo "UNEXPECTED_TEARDOWN"; }
 unregister_app_bundle() { echo "UNEXPECTED_TEARDOWN"; }
 remove_login_item() { echo "UNEXPECTED_TEARDOWN"; }
 force_kill_app() { echo "UNEXPECTED_TEARDOWN"; }
-mole_delete() { echo "UNEXPECTED_DELETE"; }
+void_delete() { echo "UNEXPECTED_DELETE"; }
 
 selected_apps=("0|$app_path|TimedOut|com.example.TimedOut|0|Never")
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
 rc=0
-MOLE_TEST_MODE=1 batch_uninstall_applications || rc=$?
+VOID_TEST_MODE=1 batch_uninstall_applications || rc=$?
 printf 'RC=%s\n' "$rc"
 [[ $rc -eq 1 ]]
 INNER
@@ -3361,8 +3361,8 @@ _batch_refresh_selected_app_bundle_id() { printf 'com.example.TimedOut\n'; }
 official_uninstaller_vendor() { return 1; }
 uninstall_bundle_id_has_surviving_sibling() { return 1; }
 uninstall_live_bundle_has_other_install() {
-    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
-    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
+    _VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+    _VOID_UNINSTALL_LIVE_SIBLING_PATHS=()
     return 1
 }
 pgrep() { return 1; }
@@ -3378,14 +3378,14 @@ stop_launch_services() { echo "UNEXPECTED_TEARDOWN"; }
 unregister_app_bundle() { echo "UNEXPECTED_TEARDOWN"; }
 remove_login_item() { echo "UNEXPECTED_TEARDOWN"; }
 force_kill_app() { echo "UNEXPECTED_TEARDOWN"; }
-mole_delete() { echo "UNEXPECTED_DELETE"; }
+void_delete() { echo "UNEXPECTED_DELETE"; }
 
 selected_apps=("0|$app_path|TimedOut|com.example.TimedOut|0|Never")
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
 rc=0
-MOLE_TEST_MODE=1 batch_uninstall_applications || rc=$?
+VOID_TEST_MODE=1 batch_uninstall_applications || rc=$?
 printf 'RC=%s\n' "$rc"
 [[ $rc -eq 1 ]]
 INNER
@@ -3429,7 +3429,7 @@ get_diagnostic_report_paths_for_app() {
     [[ "$3" == "$HOME/Library/Logs/DiagnosticReports" ]] || return 0
     printf '%s\n' "$HOME/Library/Logs/com.openai.codex"
 }
-_mole_complete_lsof_mode() { echo unexpected-lsof >> "$HOME/forbidden"; return 2; }
+_void_complete_lsof_mode() { echo unexpected-lsof >> "$HOME/forbidden"; return 2; }
 validate_path_for_deletion() { echo unexpected-validation >> "$HOME/forbidden"; return 2; }
 remove_file_list() {
     [[ -n "$1" ]] || return 0
@@ -3437,13 +3437,13 @@ remove_file_list() {
     [[ "$1" == "$HOME/eligible-leftover" ]] || return 1
     rmdir "$1"
 }
-mole_delete() { rmdir "$1"; }
+void_delete() { rmdir "$1"; }
 selected_apps=("0|$HOME/Applications/ChatGPT.app|ChatGPT|unknown|0|Never")
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
-mole_test_select_all_uninstall_data
-printf 'd\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > "$HOME/output.log" 2>&1
+void_test_select_all_uninstall_data
+printf 'd\n' | VOID_TEST_MODE=1 batch_uninstall_applications > "$HOME/output.log" 2>&1
 [[ "$(cat "$HOME/sized-plan")" == "$HOME/eligible-leftover" ]] || exit 1
 [[ "$(cat "$HOME/executed-plan")" == "$HOME/eligible-leftover" ]] || exit 1
 [[ -d "$HOME/Library/Logs/com.openai.codex" ]] || exit 1
@@ -3464,13 +3464,13 @@ PLIST
         cat > "$HOME/Library/LaunchAgents/com.thirdparty.owned.plist" <<PLIST
 <plist version="1.0"><dict><key>Program</key><string>$HOME/Applications/OwnedApp.app/Contents/MacOS/OwnedApp</string></dict></plist>
 PLIST
-        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN="$preview" /bin/bash --noprofile --norc <<'SCRIPT'
+        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN="$preview" /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
-export MOLE_TEST_TRASH_DIR="$HOME/Trash" MOLE_TEST_NO_AUTH=1
+void_test_isolate_uninstall_inventory
+export VOID_TEST_TRASH_DIR="$HOME/Trash" VOID_TEST_NO_AUTH=1
 brew() { :; }
 request_sudo_access() { :; }
 start_inline_spinner() { :; }
@@ -3490,9 +3490,9 @@ PLIST
 unregister_app_bundle() { :; }
 selected_apps=("0|$HOME/Applications/OwnedApp.app|OwnedApp|com.example.owned|0|Never")
 files_cleaned=0 total_items=0 total_size_cleaned=0
-mole_test_select_all_uninstall_data
-printf 'd\n' | MOLE_TEST_MODE=1 batch_uninstall_applications
-if [[ "$MOLE_DRY_RUN" == 1 ]]; then
+void_test_select_all_uninstall_data
+printf 'd\n' | VOID_TEST_MODE=1 batch_uninstall_applications
+if [[ "$VOID_DRY_RUN" == 1 ]]; then
     [[ -d "$HOME/Applications/OwnedApp.app" ]] || exit 1
 else
     [[ ! -e "$HOME/Applications/OwnedApp.app" ]] || exit 1
@@ -3519,13 +3519,13 @@ SCRIPT
 }
 
 @test "batch uninstall reports a refused leftover agent once and still removes its intact sibling" {
-    run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'SCRIPT'
+    run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
-export MOLE_UNINSTALL_MODE=1 MOLE_DELETE_MODE=trash
-export MOLE_TEST_TRASH_DIR="$HOME/Trash" MOLE_DELETE_LOG="$HOME/deletions.log" MOLE_TEST_NO_AUTH=1
+export VOID_UNINSTALL_MODE=1 VOID_DELETE_MODE=trash
+export VOID_TEST_TRASH_DIR="$HOME/Trash" VOID_DELETE_LOG="$HOME/deletions.log" VOID_TEST_NO_AUTH=1
 app="$HOME/Applications/AgentOwned.app"
 changed="$HOME/Library/LaunchAgents/com.thirdparty.changed.plist"
 intact="$HOME/Library/LaunchAgents/com.thirdparty.intact.plist"
@@ -3547,7 +3547,7 @@ unregister_app_bundle() { :; }
 # A refusal recorded before a successful Trash retry must not become a kept row.
 mv() {
     if [[ "$1" == "$app" ]]; then
-        _mole_record_uninstall_refusal "$1" access-denied
+        _void_record_uninstall_refusal "$1" access-denied
         printf '%s\n' "$1" > "$HOME/recovered-move"
     fi
     command mv "$@"
@@ -3565,7 +3565,7 @@ _batch_execute_removals
 # Positive control: the intact agent went through the real sink.
 [[ ! -e "$intact" ]] || exit 1
 [[ "$(cat "$HOME/recovered-move")" == "$app" ]] || exit 1
-[[ "$(grep -c $'\townership-unverified\t' "$MOLE_DELETE_LOG")" -eq 1 ]] || { cat "$MOLE_DELETE_LOG"; exit 1; }
+[[ "$(grep -c $'\townership-unverified\t' "$VOID_DELETE_LOG")" -eq 1 ]] || { cat "$VOID_DELETE_LOG"; exit 1; }
 SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"AGENT_CHANGED"* ]] || return 1
@@ -3580,14 +3580,14 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
-export MOLE_UNINSTALL_MODE=1 MOLE_DELETE_MODE=trash
-export MOLE_TEST_TRASH_DIR="$HOME/Trash" MOLE_TEST_NO_AUTH=1
+export VOID_UNINSTALL_MODE=1 VOID_DELETE_MODE=trash
+export VOID_TEST_TRASH_DIR="$HOME/Trash" VOID_TEST_NO_AUTH=1
 mkdir -p "$HOME/Applications/First.app" "$HOME/Applications/Second.app" "$HOME/Library/Caches/com.example.Shared"
 shared="$HOME/Library/Caches/com.example.Shared"
 stop_launch_services() { :; }
 unregister_app_bundle() { :; }
-_mole_should_refuse_live_user_cache_path() { [[ "$1" == "$shared" && "$app_name" == First ]]; }
-_mole_is_critical_deletion_path() { [[ "$1" == "$shared" && "$app_name" == Second ]]; }
+_void_should_refuse_live_user_cache_path() { [[ "$1" == "$shared" && "$app_name" == First ]]; }
+_void_is_critical_deletion_path() { [[ "$1" == "$shared" && "$app_name" == Second ]]; }
 first="$HOME/Applications/First.app"
 second="$HOME/Applications/Second.app"
 encoded=$(printf '%s\n' "$shared" | base64 | tr -d '\n')
@@ -3624,20 +3624,20 @@ SCRIPT
     local preview
     for preview in 1 0; do
         run env HOME="$BATS_TEST_TMPDIR/home-$preview" PROJECT_ROOT="$PROJECT_ROOT" \
-            MOLE_DRY_RUN="$preview" /bin/bash --noprofile --norc <<'SCRIPT'
+            VOID_DRY_RUN="$preview" /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 mkdir -p "$HOME"
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
-export MOLE_UNINSTALL_MODE=1 MOLE_DELETE_MODE=trash
-export MOLE_TEST_TRASH_DIR="$HOME/Trash" MOLE_TEST_NO_AUTH=1
+export VOID_UNINSTALL_MODE=1 VOID_DELETE_MODE=trash
+export VOID_TEST_TRASH_DIR="$HOME/Trash" VOID_TEST_NO_AUTH=1
 app="$HOME/Applications/Live.app"
 cache="$HOME/Library/Caches/com.example.Live"
 mkdir -p "$app" "$cache"
 printf 'blob\n' > "$cache/blob"
 stop_launch_services() { :; }
 unregister_app_bundle() { :; }
-_mole_should_refuse_live_user_cache_path() { [[ "$1" == "$cache" ]]; }
+_void_should_refuse_live_user_cache_path() { [[ "$1" == "$cache" ]]; }
 cache_kb=$(du -skcP "$cache" | awk 'END {print $1}')
 encoded=$(printf '%s\n' "$cache" | base64 | tr -d '\n')
 app_details=("Live|$app|unknown|$((1000 + cache_kb))|$encoded||false|false|false|||||guard_login|$(_batch_selected_app_identity "$app")|unknown||missing")
@@ -3646,7 +3646,7 @@ failed_items=() success_items=() success_dock_targets=() system_extension_warnin
 review_only_system_leftovers=() review_only_system_leftover_keys=() running_at_uninstall_apps=()
 _batch_execute_removals
 [[ $success_count -eq 1 && $failed_count -eq 0 && -d "$cache" ]] || exit 1
-if [[ "$MOLE_DRY_RUN" == 1 ]]; then
+if [[ "$VOID_DRY_RUN" == 1 ]]; then
     # The preview does not size anything, so the figure is the whole plan.
     [[ $total_size_freed -eq $((1000 + cache_kb)) ]] || { echo "dry-run figure $total_size_freed"; exit 1; }
 else
@@ -3675,10 +3675,10 @@ mkdir -p "$HOME/Applications/Denied.app"
 app="$HOME/Applications/Denied.app"
 stop_launch_services() { :; }
 unregister_app_bundle() { :; }
-mole_delete() {
+void_delete() {
     [[ "$1" == "$app" && "$2" == false ]] || return 99
     printf 'denied\n' > "$HOME/delete-called"
-    return "$MOLE_ERR_PRIVACY_DENIED"
+    return "$VOID_ERR_PRIVACY_DENIED"
 }
 remove_file_list() { printf 'unexpected leftovers\n' > "$HOME/leftovers-called"; return 99; }
 app_details=("Denied|$app|unknown|0|||false|false|false|||||guard_login|$(_batch_selected_app_identity "$app")|unknown||missing")
@@ -3721,20 +3721,20 @@ SCRIPT
 }
 
 @test "sibling scan diagnostics distinguish receipt and root failures without changing verdicts" {
-    run env HOME="$HOME/sibling-causes" PROJECT_ROOT="$PROJECT_ROOT" MO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF_CAUSES'
+    run env HOME="$HOME/sibling-causes" PROJECT_ROOT="$PROJECT_ROOT" VO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF_CAUSES'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 mkdir -p "$HOME/Applications"
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=()
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=()
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
 _uninstall_materialize_complete_pkg_apps() { : > "$1"; return 124; }
 rc=0
 uninstall_live_bundle_has_other_install com.example.selected "$HOME/Selected.app" || rc=$?
-[[ $rc -eq "$MOLE_UNINSTALL_SCAN_PARTIAL" ]] || exit 1
+[[ $rc -eq "$VOID_UNINSTALL_SCAN_PARTIAL" ]] || exit 1
 printf 'RECEIPT_VERDICT=%s\n' "$rc"
 _uninstall_materialize_complete_pkg_apps() { : > "$1"; }
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
 _uninstall_materialize_complete_find0() { : > "$1"; return "$root_rc"; }
 for root_rc in 3 7; do
     rc=0
@@ -3750,7 +3750,7 @@ EOF_CAUSES
 }
 
 @test "sibling find diagnostics retain partial stdout and sanitize the original error" {
-    run env HOME="$HOME/sibling-find-error" PROJECT_ROOT="$PROJECT_ROOT" MO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF_FIND_ERROR'
+    run env HOME="$HOME/sibling-find-error" PROJECT_ROOT="$PROJECT_ROOT" VO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF_FIND_ERROR'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
@@ -3763,7 +3763,7 @@ run_with_timeout() {
 }
 rc=0
 _uninstall_materialize_complete_find0 "$scan_file" "$((SECONDS + 5))" "$HOME" || rc=$?
-[[ $rc -eq "$MOLE_UNINSTALL_SCAN_PARTIAL" ]] || exit 1
+[[ $rc -eq "$VOID_UNINSTALL_SCAN_PARTIAL" ]] || exit 1
 IFS= read -r -d '' app < "$scan_file"
 [[ "$app" == "$HOME/Visible.app" ]] || exit 1
 printf 'PARTIAL_CANDIDATE_RETAINED\n'
@@ -3774,7 +3774,7 @@ EOF_FIND_ERROR
 }
 
 @test "sibling candidate diagnostics preserve unknown and interrupted plist verdicts" {
-    run env HOME="$HOME/sibling-plist-error" PROJECT_ROOT="$PROJECT_ROOT" MO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF_PLIST_ERROR'
+    run env HOME="$HOME/sibling-plist-error" PROJECT_ROOT="$PROJECT_ROOT" VO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF_PLIST_ERROR'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
@@ -3795,13 +3795,13 @@ EOF_PLIST_ERROR
 }
 
 @test "successful sibling scans stay quiet in debug refusal diagnostics" {
-    run env HOME="$HOME/sibling-complete" PROJECT_ROOT="$PROJECT_ROOT" MO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF_COMPLETE'
+    run env HOME="$HOME/sibling-complete" PROJECT_ROOT="$PROJECT_ROOT" VO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF_COMPLETE'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 pkg_receipt_nonstandard_app_paths() { :; }
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=()
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+_VOID_UNINSTALL_LIVE_APP_ROOTS=()
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
 rc=0
 uninstall_live_bundle_has_other_install com.example.selected "$HOME/Selected.app" || rc=$?
 [[ $rc -eq 1 ]] || exit 1
@@ -3814,35 +3814,35 @@ EOF_COMPLETE
 @test "sibling scan retains uncertainty for symlink app roots with physical controls" {
     run env HOME="$HOME/root-scan" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF_ROOT'
 set -euo pipefail
-export MOLE_TEST_NO_AUTH=1 TERM=dumb
+export VOID_TEST_NO_AUTH=1 TERM=dumb
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 # Bounded helpers only invoke fixture find/plutil/stat; no authorization or sink.
 run_with_timeout() { shift; "$@"; }
 pkg_receipt_nonstandard_app_paths() { :; }
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
 
 mkdir -p "$HOME/physical/Survivor.app/Contents" "$HOME/Selected.app/Contents"
 for app in "$HOME/physical/Survivor.app" "$HOME/Selected.app"; do
     printf '%s\n' '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.shared</string></dict></plist>' > "$app/Contents/Info.plist"
 done
 ln -s "$HOME/physical" "$HOME/Applications"
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
 rc=0
 uninstall_live_bundle_has_other_install com.example.shared "$HOME/Selected.app" || rc=$?
 printf 'CONFIGURED_HOME_APPLICATIONS_SYMLINK_RC=%s\n' "$rc"
 [[ $rc -eq 2 ]] || { printf 'expected unknown=2, got %s\n' "$rc" >&2; exit 1; }
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME/physical")
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$HOME/physical")
 rc=0
 uninstall_live_bundle_has_other_install com.example.shared "$HOME/Selected.app" || rc=$?
 printf 'PHYSICAL_POSITIVE_RC=%s\n' "$rc"
-[[ $rc -eq 0 && -n "$_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT" ]] || exit 1
+[[ $rc -eq 0 && -n "$_VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT" ]] || exit 1
 mkdir -p "$HOME/empty"
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME/empty")
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$HOME/empty")
 rc=0
 uninstall_live_bundle_has_other_install com.example.shared "$HOME/Selected.app" || rc=$?
 printf 'ORDINARY_EMPTY_ABSENCE_RC=%s\n' "$rc"
-[[ $rc -eq 1 && -z "$_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT" ]] || exit 1
+[[ $rc -eq 1 && -z "$_VOID_UNINSTALL_LIVE_SIBLING_FINGERPRINT" ]] || exit 1
 EOF_ROOT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *ORDINARY_EMPTY_ABSENCE_RC=1* ]] || return 1
@@ -3851,22 +3851,22 @@ EOF_ROOT
 @test "symlink app roots keep shared leftovers in preview and final removal" {
     run env HOME="$HOME/root-plan" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF_ROOT'
 set -euo pipefail
-export MOLE_TEST_NO_AUTH=1 TERM=dumb
+export VOID_TEST_NO_AUTH=1 TERM=dumb
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 # Bounded helpers only invoke fixture find/plutil/stat; no authorization or sink.
 run_with_timeout() { shift; "$@"; }
 pkg_receipt_nonstandard_app_paths() { :; }
-_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+_VOID_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
 
-export MO_DEBUG=1
+export VO_DEBUG=1
 mkdir -p "$HOME/physical/Survivor.app/Contents" "$HOME/selected/Chosen.app/Contents" "$HOME/Library/Preferences"
 for app in "$HOME/physical/Survivor.app" "$HOME/selected/Chosen.app"; do
     printf '%s\n' '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.shared</string></dict></plist>' > "$app/Contents/Info.plist"
 done
 printf 'survivor data\n' > "$HOME/Library/Preferences/com.example.shared.plist"
 ln -s "$HOME/physical" "$HOME/Applications"
-_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
+_VOID_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
 app_path="$HOME/selected/Chosen.app"
 start_inline_spinner() { :; }
 stop_inline_spinner() { :; }
@@ -3901,7 +3901,7 @@ remove_login_item() { printf 'unexpected-login\n' >> "$HOME/forbidden"; return 9
 force_kill_app() { printf 'unexpected-kill\n' >> "$HOME/forbidden"; return 99; }
 bootout_login_item_helpers() { printf 'unexpected-helper\n' >> "$HOME/forbidden"; return 99; }
 remove_file_list() { [[ -z "$1" ]] && return 0; printf 'unexpected-leftovers\n' >> "$HOME/forbidden"; return 99; }
-mole_delete() {
+void_delete() {
     [[ "$1" == "$HOME/selected/Chosen.app" && "$2" == false && -n "${3:-}" ]] || return 99
     printf '%s\n' "$1" >> "$HOME/app-sink-attempt"
     return 0
@@ -3942,15 +3942,15 @@ printf 'find: %s/Restricted: Permission denied\n' "$1" >&2
 exit 1
 FIND
 chmod +x "$HOME/bin/find"
-export PATH="$HOME/bin:$PATH" MO_DEBUG=1
-MO_TIMEOUT_BIN=""
-MO_TIMEOUT_PERL_BIN="$(command -v perl)"
+export PATH="$HOME/bin:$PATH" VO_DEBUG=1
+VO_TIMEOUT_BIN=""
+VO_TIMEOUT_PERL_BIN="$(command -v perl)"
 debug_log() { printf 'DEBUG:%s\n' "$1"; }
 result_file=$(mktemp "$HOME/result.XXXXXX")
 result=0
 _uninstall_materialize_complete_find0 "$result_file" "$((SECONDS + 5))" "$HOME/Volumes" -maxdepth 2 || result=$?
 printf 'SCAN_RC=%s\n' "$result"
-[[ "$result" -eq "$MOLE_UNINSTALL_SCAN_PARTIAL" ]] || exit 1
+[[ "$result" -eq "$VOID_UNINSTALL_SCAN_PARTIAL" ]] || exit 1
 EOF_FIND_CAUSE
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"SCAN_RC=3"* ]] || return 1
@@ -3977,13 +3977,13 @@ EOF
 @test "force_kill_app continues immediately after SIGTERM exits" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
-export MOLE_TEST_NO_AUTH=1
+export VOID_TEST_NO_AUTH=1
 source "$PROJECT_ROOT/lib/core/common.sh"
 running=1
 pgrep() { [[ "$running" == 1 ]]; }
 pkill() { running=0; }
 sleep() { echo "unexpected-wait:$*"; return 99; }
-force_kill_app MolePerfFixture || exit $?
+force_kill_app VoidPerfFixture || exit $?
 [[ "$running" == 0 ]] || exit 1
 printf 'exited-without-wait\n'
 EOF
@@ -4015,7 +4015,7 @@ expect() {
 # that mix rows already measured with rows new to this screen, through the
 # parallel (more than three rows) and the sequential branch.
 screen() {
-    local -a _MOLE_PREVIEW_SIZE_KEYS=() _MOLE_PREVIEW_SIZE_VALS=()
+    local -a _VOID_PREVIEW_SIZE_KEYS=() _VOID_PREVIEW_SIZE_VALS=()
     size_value=$1
     _uninstall_print_preview_paths "$(list 1 2 3 4 5 6)" 'row:' > "$fixture/draw1"
     size_value=$2
@@ -4032,7 +4032,7 @@ screen 1 2048
 screen 4096 4096
 [[ "$(< "$fixture/draw1")" == "$(expect 1:4096 2:4096 3:4096 4:4096 5:4096 6:4096)" ]] || exit 5
 [[ "$(sort -n "$fixture/calls" | tr '\n' ' ')" == "1 2 3 4 5 6 7 8 9 10 " ]] || { cat "$fixture/calls"; exit 6; }
-[[ -z "${_MOLE_PREVIEW_SIZE_KEYS+set}" ]] || exit 7
+[[ -z "${_VOID_PREVIEW_SIZE_KEYS+set}" ]] || exit 7
 printf 'ordered-screen-cache\n'
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -4057,7 +4057,7 @@ get_path_size_kb() {
 trap ':' INT
 before=$(trap -p INT)
 # The size cache of one confirmation screen, as _batch_preview_and_confirm declares it.
-_MOLE_PREVIEW_SIZE_KEYS=() _MOLE_PREVIEW_SIZE_VALS=()
+_VOID_PREVIEW_SIZE_KEYS=() _VOID_PREVIEW_SIZE_VALS=()
 rc=0
 _uninstall_print_preview_paths "$files" row: > "$fixture/rows" || rc=$?
 [[ $rc == 130 && "$(trap -p INT)" == "$before" ]] || exit 1
@@ -4106,7 +4106,7 @@ sender=$!
 trap ':' TERM
 before=$(trap -p TERM)
 # The size cache of one confirmation screen, as _batch_preview_and_confirm declares it.
-_MOLE_PREVIEW_SIZE_KEYS=() _MOLE_PREVIEW_SIZE_VALS=()
+_VOID_PREVIEW_SIZE_KEYS=() _VOID_PREVIEW_SIZE_VALS=()
 rc=0
 _uninstall_print_preview_paths "$files" row: > "$fixture/rows" || rc=$?
 wait "$sender" || exit 1
@@ -4133,18 +4133,18 @@ eval "$(declare -f register_temp_dir | sed '1s/register_temp_dir/_fixture_regist
 register_temp_dir() {
     _fixture_register_temp_dir "$@"
     printf '%s\n' "$1" > "$REVIEW_FIXTURE/allocated"
-    printf '%s\n' "$MOLE_TEMP_REGISTRY_FILE" > "$REVIEW_FIXTURE/registry"
+    printf '%s\n' "$VOID_TEMP_REGISTRY_FILE" > "$REVIEW_FIXTURE/registry"
     sleep 0.2
 }
 is_homebrew_available() { return 0; }
-_mole_brew_prepare_batch_inventory() { echo UNEXPECTED_INVENTORY; return 97; }
+_void_brew_prepare_batch_inventory() { echo UNEXPECTED_INVENTORY; return 97; }
 _batch_scan_app_details_impl() { :; }
 if [[ "$REVIEW_PHASE" == preview ]]; then
     _batch_scan_app_details() { app_details=(fixture); }
     files=''
     for i in 1 2 3 4; do touch "$HOME/$i"; files+="$HOME/$i"$'\n'; done
     _batch_preview_and_confirm() {
-        local -a _MOLE_PREVIEW_SIZE_KEYS=() _MOLE_PREVIEW_SIZE_VALS=()
+        local -a _VOID_PREVIEW_SIZE_KEYS=() _VOID_PREVIEW_SIZE_VALS=()
         _uninstall_print_preview_paths "$files" row:
     }
 fi
@@ -4160,7 +4160,7 @@ selected_apps=(one two)
 ) &
 sender=$!
 rc=0
-MOLE_TEST_MODE=1 batch_uninstall_applications || rc=$?
+VOID_TEST_MODE=1 batch_uninstall_applications || rc=$?
 wait "$sender" || exit 1
 [[ $rc == 130 ]] || exit 1
 printf 'allocation-interrupted\n'
@@ -4227,13 +4227,13 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
 source "$PROJECT_ROOT/lib/manage/remove.sh"
-SCRIPT_DIR=/nix/store/0123456789-mole/share/mole
+SCRIPT_DIR=/nix/store/0123456789-void/share/void
 _remove_config_dir() { touch "$HOME/discovery-called"; }
 ensure_sudo_session() { touch "$HOME/auth-called"; return 97; }
-remove_mole "$DRY_RUN"
+remove_void "$DRY_RUN"
 SCRIPT
         [ "$status" -eq 1 ] || { echo "$output"; return 1; }
-        [[ "$output" == *'nix profile remove mole'* ]] || return 1
+        [[ "$output" == *'nix profile remove void'* ]] || return 1
         [ ! -e "$HOME/discovery-called" ] || return 1
         [ ! -e "$HOME/auth-called" ] || return 1
     done
@@ -4305,7 +4305,7 @@ EOF
 @test "by-name uninstall exits 1 when an app fails and 0 when none did" {
     for failed in 1 0; do
         run env NO_COLOR=1 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TERM="xterm-256color" \
-            FAILED="$failed" MOLE_UNINSTALL_FAILED_APPS=7 /bin/bash --noprofile --norc << 'EOF'
+            FAILED="$failed" VOID_UNINSTALL_FAILED_APPS=7 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
 log_operation_session_start() { :; }
@@ -4315,7 +4315,7 @@ clear_screen() { :; }
 scan_applications() { printf 'fixture\n' > "$HOME/apps.list"; printf '%s\n' "$HOME/apps.list"; }
 load_applications() { apps_data=(); return 0; }
 match_apps_by_name() { selected_apps=("1700000000|/Applications/Test.app|Test|com.example.Test|1MB|Today|1024"); }
-batch_uninstall_applications() { MOLE_UNINSTALL_FAILED_APPS=$((MOLE_UNINSTALL_FAILED_APPS + FAILED)); }
+batch_uninstall_applications() { VOID_UNINSTALL_FAILED_APPS=$((VOID_UNINSTALL_FAILED_APPS + FAILED)); }
 main TestApp < /dev/null
 EOF
         [ "$status" -eq "$failed" ] || {
@@ -4325,7 +4325,7 @@ EOF
     done
 }
 
-@test "batch_uninstall_applications adds a failed app removal to MOLE_UNINSTALL_FAILED_APPS" {
+@test "batch_uninstall_applications adds a failed app removal to VOID_UNINSTALL_FAILED_APPS" {
     local fixture_home
     fixture_home=$(mktemp -d "$HOME/failed-count-fixture.XXXXXX")
     HOME="$fixture_home" create_app_artifacts
@@ -4335,7 +4335,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 brew() { :; }
 request_sudo_access() { return 0; }
 start_inline_spinner() { :; }
@@ -4352,22 +4352,22 @@ app_bundle="$HOME/Applications/TestApp.app"
 mkdir -p "$app_bundle"
 # The real batch runs; only the bundle's own removal fails, as a permission
 # error would, so the counter has to come from the batch's failure branch.
-eval "$(declare -f mole_delete | sed '1s/mole_delete/_real_mole_delete/')"
-mole_delete() {
+eval "$(declare -f void_delete | sed '1s/void_delete/_real_void_delete/')"
+void_delete() {
     [[ "$1" == "$app_bundle" ]] && return 1
-    _real_mole_delete "$@"
+    _real_void_delete "$@"
 }
 
 selected_apps=("0|$app_bundle|TestApp|com.example.TestApp|0|Never")
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
-MOLE_UNINSTALL_FAILED_APPS=0
-mole_test_select_all_uninstall_data
+VOID_UNINSTALL_FAILED_APPS=0
+void_test_select_all_uninstall_data
 # Not a pipe: the batch must run in this shell for the counter to be visible.
-MOLE_TEST_MODE=1 batch_uninstall_applications < <(printf 'd\n') > "$HOME/batch_output.log" 2>&1 || true
+VOID_TEST_MODE=1 batch_uninstall_applications < <(printf 'd\n') > "$HOME/batch_output.log" 2>&1 || true
 [[ -d "$app_bundle" ]] || { echo "bundle removed despite failing sink"; cat "$HOME/batch_output.log"; exit 1; }
-printf 'FAILED_APPS=%s\n' "$MOLE_UNINSTALL_FAILED_APPS"
+printf 'FAILED_APPS=%s\n' "$VOID_UNINSTALL_FAILED_APPS"
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -4420,7 +4420,7 @@ apps_data=("1700000000|/Applications/Evil.app|$evil_name|com.example.evil|1MB|To
 selected_apps=()
 drain_pending_input() { :; }
 captured=""
-paginated_multi_select() { captured="$2"; MOLE_SELECTION_RESULT=""; return 1; }
+paginated_multi_select() { captured="$2"; VOID_SELECTION_RESULT=""; return 1; }
 tput() { echo 100; }
 
 select_apps_for_uninstall || true
@@ -4437,79 +4437,79 @@ INNER
     }
 }
 
-@test "remove_mole clears shell completion integration and follows rc symlinks" {
+@test "remove_void clears shell completion integration and follows rc symlinks" {
     mkdir -p "$HOME/.local/bin" "$HOME/dotfiles" "$HOME/.config/fish/completions"
-    cp "$PROJECT_ROOT/mole" "$HOME/.local/bin/mole"
-    cp "$PROJECT_ROOT/mo" "$HOME/.local/bin/mo"
+    cp "$PROJECT_ROOT/void" "$HOME/.local/bin/void"
+    cp "$PROJECT_ROOT/vo" "$HOME/.local/bin/vo"
     cat > "$HOME/.zshrc" << 'RC'
 # user zsh setting
-# Mole shell completion
-if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi
+# Void shell completion
+if output="$(void completion zsh 2>/dev/null)"; then eval "$output"; fi
 export PATH="$HOME/.local/bin:$PATH"
 RC
     cat > "$HOME/dotfiles/bashrc" << 'RC'
 # user bash setting
-# Mole shell completion
-if output="$(mole completion bash 2>/dev/null)"; then eval "$output"; fi
+# Void shell completion
+if output="$(void completion bash 2>/dev/null)"; then eval "$output"; fi
 RC
     ln -s dotfiles/bashrc "$HOME/.bashrc"
     cat > "$HOME/.config/fish/config.fish" << 'RC'
 # user fish setting
-# Mole shell completion
-set -l output (mole completion fish 2>/dev/null); and echo "$output" | source
+# Void shell completion
+set -l output (void completion fish 2>/dev/null); and echo "$output" | source
 RC
-    printf '# generated\n# Mole completions for mole\n' > "$HOME/.config/fish/completions/mole.fish"
-    printf '# generated\nsource %s\n' "$HOME/.config/fish/completions/mole.fish" > "$HOME/.config/fish/completions/mo.fish"
+    printf '# generated\n# Void completions for void\n' > "$HOME/.config/fish/completions/void.fish"
+    printf '# generated\nsource %s\n' "$HOME/.config/fish/completions/void.fish" > "$HOME/.config/fish/completions/vo.fish"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/remove.sh"
 drain_pending_input() { :; }
-remove_mole false < <(printf '\n')
+remove_void false < <(printf '\n')
 EOF
 
     [ "$status" -eq 0 ] || {
         echo "$output"
         return 1
     }
-    ! grep -Fq 'Mole shell completion' "$HOME/.zshrc" || return 1
+    ! grep -Fq 'Void shell completion' "$HOME/.zshrc" || return 1
     grep -Fq '# user zsh setting' "$HOME/.zshrc" || return 1
     grep -Fq "export PATH=\"\$HOME/.local/bin:\$PATH\"" "$HOME/.zshrc" || return 1
     [ -L "$HOME/.bashrc" ] || return 1
-    ! grep -Fq 'Mole shell completion' "$HOME/dotfiles/bashrc" || return 1
+    ! grep -Fq 'Void shell completion' "$HOME/dotfiles/bashrc" || return 1
     grep -Fq '# user bash setting' "$HOME/dotfiles/bashrc" || return 1
-    ! grep -Fq 'Mole shell completion' "$HOME/.config/fish/config.fish" || return 1
+    ! grep -Fq 'Void shell completion' "$HOME/.config/fish/config.fish" || return 1
     ! grep -Fq 'completion fish' "$HOME/.config/fish/config.fish" || return 1
     grep -Fq '# user fish setting' "$HOME/.config/fish/config.fish" || return 1
-    [ ! -e "$HOME/.config/fish/completions/mole.fish" ] || return 1
-    [ ! -e "$HOME/.config/fish/completions/mo.fish" ] || return 1
+    [ ! -e "$HOME/.config/fish/completions/void.fish" ] || return 1
+    [ ! -e "$HOME/.config/fish/completions/vo.fish" ] || return 1
     [[ "$output" == *"Removed shell completion"* ]] || return 1
 }
 
-@test "remove_mole preserves multi-level rc links and unrelated completion tools" {
-    mkdir -p "$HOME/.local/bin" "$HOME/dotfiles" "$HOME/.config/fish/completions" "$HOME/.cache/mole" "$HOME/Library/Logs/mole"
+@test "remove_void preserves multi-level rc links and unrelated completion tools" {
+    mkdir -p "$HOME/.local/bin" "$HOME/dotfiles" "$HOME/.config/fish/completions" "$HOME/.cache/void" "$HOME/Library/Logs/void"
     rm -f "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"
-    cp "$PROJECT_ROOT/mole" "$HOME/.local/bin/mole"
-    cp "$PROJECT_ROOT/mo" "$HOME/.local/bin/mo"
+    cp "$PROJECT_ROOT/void" "$HOME/.local/bin/void"
+    cp "$PROJECT_ROOT/vo" "$HOME/.local/bin/vo"
     cat > "$HOME/dotfiles/real-zshrc" << 'RC'
 # user setting
-# Mole shell completion
-if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi
+# Void shell completion
+if output="$(void completion zsh 2>/dev/null)"; then eval "$output"; fi
 gizmo completion zsh
 RC
     ln -s "$HOME/dotfiles/real-zshrc" "$HOME/dotfiles/link-zshrc"
     ln -s dotfiles/link-zshrc "$HOME/.zshrc"
-    printf '# Mole shell completion\n' > "$HOME/.config/fish/completions/mole.fish"
+    printf '# Void shell completion\n' > "$HOME/.config/fish/completions/void.fish"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/remove.sh"
 drain_pending_input() { :; }
-remove_mole false < <(printf '\n')
+remove_void false < <(printf '\n')
 EOF
 
     [ "$status" -eq 0 ] || {
@@ -4518,55 +4518,55 @@ EOF
     }
     [ -L "$HOME/.zshrc" ] || return 1
     [ -L "$HOME/dotfiles/link-zshrc" ] || return 1
-    ! grep -Fq 'Mole shell completion' "$HOME/dotfiles/real-zshrc" || return 1
+    ! grep -Fq 'Void shell completion' "$HOME/dotfiles/real-zshrc" || return 1
     grep -Fq 'gizmo completion zsh' "$HOME/dotfiles/real-zshrc" || return 1
-    ! grep -Fq 'Mole shell completion' "$HOME/.config/fish/completions/mole.fish" 2> /dev/null || return 1
-    [ ! -e "$HOME/.config/fish/completions/mole.fish" ] || return 1
-    grep -Fq "REMOVED $HOME/.zshrc (shell completion)" "$HOME/Library/Logs/mole/operations.log" || return 1
-    grep -Fq "REMOVED $HOME/.config/fish/completions/mole.fish (fish completion)" "$HOME/Library/Logs/mole/operations.log" || return 1
-    grep -Fq "REMOVED $HOME/.cache/mole (cache)" "$HOME/Library/Logs/mole/operations.log" || return 1
-    grep -Fq "REMOVED $HOME/.local/bin/mole (launcher)" "$HOME/Library/Logs/mole/operations.log" || return 1
-    grep -Fq "REMOVED $HOME/.local/bin/mo (launcher)" "$HOME/Library/Logs/mole/operations.log" || return 1
+    ! grep -Fq 'Void shell completion' "$HOME/.config/fish/completions/void.fish" 2> /dev/null || return 1
+    [ ! -e "$HOME/.config/fish/completions/void.fish" ] || return 1
+    grep -Fq "REMOVED $HOME/.zshrc (shell completion)" "$HOME/Library/Logs/void/operations.log" || return 1
+    grep -Fq "REMOVED $HOME/.config/fish/completions/void.fish (fish completion)" "$HOME/Library/Logs/void/operations.log" || return 1
+    grep -Fq "REMOVED $HOME/.cache/void (cache)" "$HOME/Library/Logs/void/operations.log" || return 1
+    grep -Fq "REMOVED $HOME/.local/bin/void (launcher)" "$HOME/Library/Logs/void/operations.log" || return 1
+    grep -Fq "REMOVED $HOME/.local/bin/vo (launcher)" "$HOME/Library/Logs/void/operations.log" || return 1
 }
 
-@test "remove_mole dry run lists shell completion without deleting it" {
+@test "remove_void dry run lists shell completion without deleting it" {
     mkdir -p "$HOME/.local/bin" "$HOME/.config/fish/completions"
     rm -f "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"
-    cp "$PROJECT_ROOT/mole" "$HOME/.local/bin/mole"
+    cp "$PROJECT_ROOT/void" "$HOME/.local/bin/void"
     cat > "$HOME/.zshrc" << 'RC'
-# Mole shell completion
-if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi
+# Void shell completion
+if output="$(void completion zsh 2>/dev/null)"; then eval "$output"; fi
 RC
-    printf '# generated\n' > "$HOME/.config/fish/completions/mole.fish"
+    printf '# generated\n' > "$HOME/.config/fish/completions/void.fish"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/remove.sh"
-remove_mole true
+remove_void true
 EOF
 
     [ "$status" -eq 0 ] || {
         echo "$output"
         return 1
     }
-    grep -Fq '# Mole shell completion' "$HOME/.zshrc" || return 1
-    [ -e "$HOME/.config/fish/completions/mole.fish" ] || return 1
+    grep -Fq '# Void shell completion' "$HOME/.zshrc" || return 1
+    [ -e "$HOME/.config/fish/completions/void.fish" ] || return 1
     [[ "$output" == *"shell completion"* ]] || return 1
-    [ -f "$HOME/.local/bin/mole" ] || return 1
+    [ -f "$HOME/.local/bin/void" ] || return 1
 }
 
-@test "remove_mole names each shell completion file it cannot clean and exits nonzero" {
+@test "remove_void names each shell completion file it cannot clean and exits nonzero" {
     mkdir -p "$HOME/.local/bin"
     rm -f "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"
-    cp "$PROJECT_ROOT/mole" "$HOME/.local/bin/mole"
+    cp "$PROJECT_ROOT/void" "$HOME/.local/bin/void"
     cat > "$HOME/.zshrc" << 'RC'
-# Mole shell completion
-if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi
+# Void shell completion
+if output="$(void completion zsh 2>/dev/null)"; then eval "$output"; fi
 RC
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -4579,7 +4579,7 @@ mv() {
     fi
     command mv "$@"
 }
-remove_mole false < <(printf '\n')
+remove_void false < <(printf '\n')
 EOF
 
     [ "$status" -eq 1 ] || {
@@ -4587,7 +4587,7 @@ EOF
         return 1
     }
     [[ "$output" == *"Could not remove shell completion from $HOME/.zshrc"* ]] || return 1
-    grep -Fq '# Mole shell completion' "$HOME/.zshrc" || return 1
+    grep -Fq '# Void shell completion' "$HOME/.zshrc" || return 1
 }
 
 @test "batch preview display names are terminal-safe" {
@@ -4639,13 +4639,13 @@ EOF
     fixture_home=$(mktemp -d "$HOME/no-tty-fixture.XXXXXX")
     HOME="$fixture_home" create_app_artifacts
 
-    run env -u MOLE_TEST_MODE HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" \
+    run env -u VOID_TEST_MODE HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
-mole_test_isolate_uninstall_inventory
+void_test_isolate_uninstall_inventory
 brew() { :; }
 request_sudo_access() { return 0; }
 start_inline_spinner() { :; }
@@ -4661,7 +4661,7 @@ sudo() { return 0; }
 app_bundle="$HOME/Applications/TestApp.app"
 selected_apps=("0|$app_bundle|TestApp|com.example.TestApp|0|Never")
 rc=0
-MOLE_TEST_MODE=0 batch_uninstall_applications < /dev/null || rc=$?
+VOID_TEST_MODE=0 batch_uninstall_applications < /dev/null || rc=$?
 printf 'RC=%s\n' "$rc"
 exit "$rc"
 EOF
@@ -4674,21 +4674,21 @@ EOF
 
 @test "completion removal preserves quoted and mixed commands byte for byte" {
     cat > "$HOME/expected-user-lines" <<'RC'
-export NOTE="mo completion zsh"
-alias setup='mo completion zsh; echo keep'
-if command -v mole; then source <(mole completion zsh); export KEEP=yes; fi
-# Run mole completion zsh to inspect the script
+export NOTE="vo completion zsh"
+alias setup='vo completion zsh; echo keep'
+if command -v void; then source <(void completion zsh); export KEEP=yes; fi
+# Run void completion zsh to inspect the script
 RC
     cat "$HOME/expected-user-lines" > "$HOME/.zshrc"
     cat >> "$HOME/.zshrc" <<'RC'
-# Mole shell completion
-if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi
-eval "$(mo completion bash)"
-source <(mole completion zsh)
-set -l output (mo completion fish 2>/dev/null); and echo "$output" | source
-mo completion fish | source
+# Void shell completion
+if output="$(void completion zsh 2>/dev/null)"; then eval "$output"; fi
+eval "$(vo completion bash)"
+source <(void completion zsh)
+set -l output (vo completion fish 2>/dev/null); and echo "$output" | source
+vo completion fish | source
 RC
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -4708,13 +4708,13 @@ export KEEP_LAST=yes
 RC
     cat "$iso/expected-zshrc" > "$iso/dotfiles/zshrc"
     cat >> "$iso/dotfiles/zshrc" <<'RC'
-# Mole shell completion
-if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi
+# Void shell completion
+if output="$(void completion zsh 2>/dev/null)"; then eval "$output"; fi
 RC
     chmod 640 "$iso/dotfiles/zshrc"
     ln -s dotfiles/zshrc "$iso/.zshrc"
 
-    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" SHELLOPTS=noclobber MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" SHELLOPTS=noclobber VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -4726,7 +4726,7 @@ EOF
     [ -L "$iso/.zshrc" ] || return 1
     cmp -s "$iso/expected-zshrc" "$iso/dotfiles/zshrc" || { cat "$iso/dotfiles/zshrc"; return 1; }
     [ "$(/usr/bin/stat -f '%Lp' "$iso/dotfiles/zshrc")" = "640" ] || return 1
-    [[ -z "$(find "$iso/dotfiles" -maxdepth 1 -name '.mole-completion-clean.*')" ]] || return 1
+    [[ -z "$(find "$iso/dotfiles" -maxdepth 1 -name '.void-completion-clean.*')" ]] || return 1
     [[ "$output" == *"Removed shell completion from $iso/.zshrc"* ]]
 }
 
@@ -4736,8 +4736,8 @@ EOF
     cat > "$iso/expected-zshrc" <<'RC'
 export KEEP_FIRST=yes
 export KEEP_LAST=yes
-# Mole shell completion
-if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi
+# Void shell completion
+if output="$(void completion zsh 2>/dev/null)"; then eval "$output"; fi
 RC
     cp "$iso/expected-zshrc" "$iso/dotfiles/zshrc"
     ln -s dotfiles/zshrc "$iso/.zshrc"
@@ -4747,14 +4747,14 @@ RC
     cat > "$iso/readonly-bin/mktemp" <<'SH'
 #!/bin/bash
 file=$(/usr/bin/mktemp "$@") || exit
-printf '%s\n' "$file" >> "${MOLE_TEST_MKTEMP_LOG:?}"
+printf '%s\n' "$file" >> "${VOID_TEST_MKTEMP_LOG:?}"
 chmod 400 "$file"
 printf '%s\n' "$file"
 SH
     chmod +x "$iso/readonly-bin/mktemp"
 
-    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
-        MOLE_TEST_MKTEMP_LOG="$iso/mktemp.log" PATH="$iso/readonly-bin:$PATH" \
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
+        VOID_TEST_MKTEMP_LOG="$iso/mktemp.log" PATH="$iso/readonly-bin:$PATH" \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -4766,8 +4766,8 @@ EOF
     cmp -s "$iso/expected-zshrc" "$iso/dotfiles/zshrc" || { cat "$iso/dotfiles/zshrc"; return 1; }
     [[ "$output" != *"Removed shell completion"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"$iso/.zshrc"* ]] || { echo "$output"; return 1; }
-    grep -Fq "$iso/dotfiles/.mole-completion-clean." "$iso/mktemp.log" || { cat "$iso/mktemp.log"; return 1; }
-    [[ -z "$(find "$iso/dotfiles" -maxdepth 1 -name '.mole-completion-clean.*')" ]] || return 1
+    grep -Fq "$iso/dotfiles/.void-completion-clean." "$iso/mktemp.log" || { cat "$iso/mktemp.log"; return 1; }
+    [[ -z "$(find "$iso/dotfiles" -maxdepth 1 -name '.void-completion-clean.*')" ]] || return 1
 
     # Case 2: grep stops after a partial copy and exits nonzero (e.g. full disk).
     cat > "$iso/failing-bin/grep" <<'SH'
@@ -4780,7 +4780,7 @@ exec /usr/bin/grep "$@"
 SH
     chmod +x "$iso/failing-bin/grep"
 
-    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         PATH="$iso/failing-bin:$PATH" \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -4792,17 +4792,17 @@ EOF
     [ "$status" -ne 0 ] || { echo "$output"; return 1; }
     cmp -s "$iso/expected-zshrc" "$iso/dotfiles/zshrc" || { cat "$iso/dotfiles/zshrc"; return 1; }
     [[ "$output" != *"Removed shell completion"* ]] || { echo "$output"; return 1; }
-    [[ -z "$(find "$iso/dotfiles" -maxdepth 1 -name '.mole-completion-clean.*')" ]]
+    [[ -z "$(find "$iso/dotfiles" -maxdepth 1 -name '.void-completion-clean.*')" ]]
 }
 
-@test "_remove_completion_integration empties a config with only Mole completion lines" {
-    local iso="$BATS_TEST_TMPDIR/remove-only-mole"
+@test "_remove_completion_integration empties a config with only Void completion lines" {
+    local iso="$BATS_TEST_TMPDIR/remove-only-void"
     mkdir -p "$iso" "$iso/readonly-bin"
-    cat > "$iso/expected-only-mole" <<'RC'
-# Mole shell completion
-if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi
+    cat > "$iso/expected-only-void" <<'RC'
+# Void shell completion
+if output="$(void completion zsh 2>/dev/null)"; then eval "$output"; fi
 RC
-    cp "$iso/expected-only-mole" "$iso/.zshrc"
+    cp "$iso/expected-only-void" "$iso/.zshrc"
     chmod 640 "$iso/.zshrc"
 
     # Unwritable temp file must still fail closed even when no user lines exist.
@@ -4814,7 +4814,7 @@ printf '%s\n' "$file"
 SH
     chmod +x "$iso/readonly-bin/mktemp"
 
-    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         PATH="$iso/readonly-bin:$PATH" \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -4824,11 +4824,11 @@ _remove_completion_integration
 EOF
 
     [ "$status" -ne 0 ] || { echo "$output"; return 1; }
-    cmp -s "$iso/expected-only-mole" "$iso/.zshrc" || { cat "$iso/.zshrc"; return 1; }
+    cmp -s "$iso/expected-only-void" "$iso/.zshrc" || { cat "$iso/.zshrc"; return 1; }
     [[ "$output" != *"Removed shell completion"* ]] || { echo "$output"; return 1; }
 
     # Normal rewrite (even with noclobber active) cleanly empties the file.
-    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" SHELLOPTS=noclobber MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" SHELLOPTS=noclobber VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -4843,27 +4843,27 @@ EOF
     [[ "$output" == *"Removed shell completion from $iso/.zshrc"* ]]
 }
 
-@test "remove_mole without a terminal exits nonzero and removes nothing" {
+@test "remove_void without a terminal exits nonzero and removes nothing" {
     local iso="$BATS_TEST_TMPDIR/no-tty-remove"
-    mkdir -p "$iso/.local/bin" "$iso/.config/mole" "$iso/.cache/mole"
-    cp "$PROJECT_ROOT/mole" "$iso/.local/bin/mole"
-    cp "$PROJECT_ROOT/mo" "$iso/.local/bin/mo"
+    mkdir -p "$iso/.local/bin" "$iso/.config/void" "$iso/.cache/void"
+    cp "$PROJECT_ROOT/void" "$iso/.local/bin/void"
+    cp "$PROJECT_ROOT/vo" "$iso/.local/bin/vo"
 
-    run env -u MOLE_TEST_MODE HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" \
+    run env -u VOID_TEST_MODE HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/remove.sh"
 drain_pending_input() { :; }
-remove_mole false < /dev/null
+remove_void false < /dev/null
 EOF
 
     [ "$status" -ne 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"interactive terminal"* ]] || { echo "$output"; return 1; }
-    [ -f "$iso/.local/bin/mole" ] || return 1
-    [ -f "$iso/.local/bin/mo" ] || return 1
-    [ -d "$iso/.config/mole" ] || return 1
-    [ -d "$iso/.cache/mole" ] || return 1
+    [ -f "$iso/.local/bin/void" ] || return 1
+    [ -f "$iso/.local/bin/vo" ] || return 1
+    [ -d "$iso/.config/void" ] || return 1
+    [ -d "$iso/.cache/void" ] || return 1
 }
 
 @test "uninstall summary states Trash bytes without calling them freed" {
@@ -4871,7 +4871,7 @@ EOF
     # the Trash was emptied. --permanent really frees them and keeps the word.
     local mode
     for mode in trash permanent; do
-        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DELETE_MODE="$mode" \
+        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DELETE_MODE="$mode" \
             /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -4946,7 +4946,7 @@ apps_data=(
 	"1000|/Applications/Tool.app|Tool|com.example.Tool|1 MB|1000000|1024"
 	"1001|$HOME/Applications/Tool.app|Tool|com.example.Tool|1 MB|1000001|1024"
 )
-mole_terminal_safe_text() { printf '%s' "$1"; }
+void_terminal_safe_text() { printf '%s' "$1"; }
 source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
 brew_cask_token_app_names() { [[ "$1" == shared-token ]] && echo "Tool.app"; return 0; }
 get_brew_cask_name() { echo shared-token; }
@@ -4964,7 +4964,7 @@ SCRIPT
 }
 
 @test "uninstall passes option-shaped names after the terminator to the matcher" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'INNER'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
@@ -4974,12 +4974,12 @@ scan_applications() { mktemp; }
 load_applications() { rm -f "$1"; }
 match_apps_by_name() {
     printf 'dry_run=%s delete_mode=%s data=%s debug=%s\n' \
-        "$MOLE_DRY_RUN" "$MOLE_DELETE_MODE" "$MOLE_UNINSTALL_WITH_DATA" "${MO_DEBUG:-0}"
+        "$VOID_DRY_RUN" "$VOID_DELETE_MODE" "$VOID_UNINSTALL_WITH_DATA" "${VO_DEBUG:-0}"
     printf 'name=<%s>\n' "$@"
     exit 0
 }
-unset MO_DEBUG
-MOLE_DELETE_MODE=trash main --dry-run -- --list --help --permanent --with-data --debug "Two words" --
+unset VO_DEBUG
+VOID_DELETE_MODE=trash main --dry-run -- --list --help --permanent --with-data --debug "Two words" --
 INNER
 
     [ "$status" -eq 0 ] || return 1

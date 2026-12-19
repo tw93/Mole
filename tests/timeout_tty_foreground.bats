@@ -5,7 +5,7 @@ load helpers/common
 setup() {
     PROJECT_ROOT="$(cd "${BATS_TEST_DIRNAME}/.." && pwd)"
     export PROJECT_ROOT
-    export MO_DEBUG=0
+    export VO_DEBUG=0
 }
 
 # Concurrent timeout helpers share one process group, so a helper that starts
@@ -25,7 +25,7 @@ setup() {
 
 # Background scan workers never read the terminal. Leaving the tty on their
 # stdin let their timeout helpers take the terminal away from the foreground
-# prompt, which is what suspended `mo uninstall <app>` before it removed
+# prompt, which is what suspended `vo uninstall <app>` before it removed
 # anything (issue #1222).
 @test "uninstall: background metadata workers detach stdin from the terminal (#1222)" {
 	run grep -nE '^[[:space:]]*\) < /dev/null &' "$PROJECT_ROOT/bin/uninstall.sh"

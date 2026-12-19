@@ -1,21 +1,21 @@
 #!/bin/bash
-# Mole - Timeout Control
+# Void - Timeout Control
 # Command execution with timeout support
 
 set -euo pipefail
 
 # Prevent multiple sourcing
-if [[ -n "${MOLE_TIMEOUT_LOADED:-}" ]]; then
+if [[ -n "${VOID_TIMEOUT_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_TIMEOUT_LOADED=1
+readonly VOID_TIMEOUT_LOADED=1
 
 # ============================================================================
 # Timeout Command Initialization
 # ============================================================================
 
 # Initialize timeout command (prefer gtimeout from coreutils, fallback to timeout)
-# Sets MO_TIMEOUT_BIN to the available timeout command
+# Sets VO_TIMEOUT_BIN to the available timeout command
 #
 # Recommendation: Install coreutils for reliable timeout support
 #   brew install coreutils
@@ -31,13 +31,13 @@ readonly MOLE_TIMEOUT_LOADED=1
 #   - Less reliable than native timeout/perl helper
 # A `timeout` found through PATH is not always coreutils or the system one: a
 # hand-written shim that exits with the killed child's 143 instead of 124 on
-# its deadline makes every bounded scan read as Ctrl-C, so `mo clean` cancels
+# its deadline makes every bounded scan read as Ctrl-C, so `vo clean` cancels
 # the whole run at the first slow step. A shim that rejects fractional
 # durations (exit 125) breaks every sub-second budget the same way. GNU
 # coreutils and the system binary are trusted without a probe; any other
 # candidate must run a short command successfully and time out a short sleep
 # with 124, both using run_with_timeout's -k arguments, or it is skipped.
-_mole_timeout_bin_is_compatible() {
+_void_timeout_bin_is_compatible() {
     local bin="$1"
     [[ "$bin" == "/usr/bin/timeout" ]] && return 0
     local version_text=""
@@ -51,21 +51,21 @@ _mole_timeout_bin_is_compatible() {
     [[ $probe_rc -eq 124 ]]
 }
 
-if [[ -z "${MO_TIMEOUT_INITIALIZED:-}" ]]; then
-    MO_TIMEOUT_BIN=""
-    MO_TIMEOUT_PERL_BIN=""
+if [[ -z "${VO_TIMEOUT_INITIALIZED:-}" ]]; then
+    VO_TIMEOUT_BIN=""
+    VO_TIMEOUT_PERL_BIN=""
     for candidate in gtimeout timeout /usr/bin/timeout; do
         candidate_path="$(command -v "$candidate" 2> /dev/null || true)"
         [[ -n "$candidate_path" && -x "$candidate_path" ]] || continue
-        if ! _mole_timeout_bin_is_compatible "$candidate_path"; then
-            if [[ "${MO_DEBUG:-0}" == "1" ]]; then
+        if ! _void_timeout_bin_is_compatible "$candidate_path"; then
+            if [[ "${VO_DEBUG:-0}" == "1" ]]; then
                 echo "[TIMEOUT] Skipping $candidate_path: it does not report a timeout as 124" >&2
             fi
             continue
         fi
-        MO_TIMEOUT_BIN="$candidate_path"
-        if [[ "${MO_DEBUG:-0}" == "1" ]]; then
-            echo "[TIMEOUT] Using command: $MO_TIMEOUT_BIN" >&2
+        VO_TIMEOUT_BIN="$candidate_path"
+        if [[ "${VO_DEBUG:-0}" == "1" ]]; then
+            echo "[TIMEOUT] Using command: $VO_TIMEOUT_BIN" >&2
         fi
         break
     done
@@ -74,30 +74,30 @@ if [[ -z "${MO_TIMEOUT_INITIALIZED:-}" ]]; then
     # The system perl first: a PATH perl can be a plenv, asdf or perlbrew
     # shim that exits 127 with no version selected, and the perl backend would
     # then fail the command without ever starting it. run_with_interruptible_timeout
-    # always takes this backend, so `mo update` through Homebrew depends on it.
+    # always takes this backend, so `vo update` through Homebrew depends on it.
     if [[ -x /usr/bin/perl ]]; then
-        MO_TIMEOUT_PERL_BIN="/usr/bin/perl"
+        VO_TIMEOUT_PERL_BIN="/usr/bin/perl"
     elif command -v perl > /dev/null 2>&1; then
-        MO_TIMEOUT_PERL_BIN="$(command -v perl)"
+        VO_TIMEOUT_PERL_BIN="$(command -v perl)"
     fi
-    if [[ -n "$MO_TIMEOUT_PERL_BIN" ]]; then
-        if [[ -z "$MO_TIMEOUT_BIN" ]] && [[ "${MO_DEBUG:-0}" == "1" ]]; then
-            echo "[TIMEOUT] Using perl fallback: $MO_TIMEOUT_PERL_BIN" >&2
+    if [[ -n "$VO_TIMEOUT_PERL_BIN" ]]; then
+        if [[ -z "$VO_TIMEOUT_BIN" ]] && [[ "${VO_DEBUG:-0}" == "1" ]]; then
+            echo "[TIMEOUT] Using perl fallback: $VO_TIMEOUT_PERL_BIN" >&2
         fi
     fi
 
     # Log warning if no timeout command available
-    if [[ -z "$MO_TIMEOUT_BIN" && -z "$MO_TIMEOUT_PERL_BIN" ]] && [[ "${MO_DEBUG:-0}" == "1" ]]; then
+    if [[ -z "$VO_TIMEOUT_BIN" && -z "$VO_TIMEOUT_PERL_BIN" ]] && [[ "${VO_DEBUG:-0}" == "1" ]]; then
         echo "[TIMEOUT] No timeout command found, using shell fallback" >&2
         echo "[TIMEOUT] Install coreutils for better reliability: brew install coreutils" >&2
     fi
 
     # Export so child processes inherit detected values and skip re-detection.
-    # Without this, children that inherit MO_TIMEOUT_INITIALIZED=1 skip the init
+    # Without this, children that inherit VO_TIMEOUT_INITIALIZED=1 skip the init
     # block but have empty bin vars, forcing the slow shell fallback.
-    export MO_TIMEOUT_BIN
-    export MO_TIMEOUT_PERL_BIN
-    export MO_TIMEOUT_INITIALIZED=1
+    export VO_TIMEOUT_BIN
+    export VO_TIMEOUT_PERL_BIN
+    export VO_TIMEOUT_INITIALIZED=1
 fi
 
 # ============================================================================
@@ -109,22 +109,22 @@ fi
 # only skips one item is each caller's contract (bugs reference, section 15);
 # these two predicates name the question so no caller spells the numbers again.
 # scripts/audit_timeout_status.py rejects raw 124 comparisons outside this file.
-mole_rc_timeout() {
+void_rc_timeout() {
     [[ "${1:-0}" -eq 124 ]]
 }
 
-mole_rc_timeout_or_signal() {
+void_rc_timeout_or_signal() {
     [[ "${1:-0}" -eq 124 || "${1:-0}" -ge 128 ]]
 }
 
 # A mutating owner command may also exit with an errno-derived status such as
 # npm's 243, which is an ordinary failure. Only a status that names a real
 # signal means the user interrupted it; a timeout is not one.
-mole_rc_signal() {
+void_rc_signal() {
     [[ "${1:-0}" -ge 128 ]] && kill -l "$1" > /dev/null 2>&1
 }
 
-_mole_cleanup_timeout_killer() {
+_void_cleanup_timeout_killer() {
     local killer_pid="${1:-}"
     [[ "$killer_pid" =~ ^[0-9]+$ ]] || return 0
 
@@ -146,14 +146,14 @@ _mole_cleanup_timeout_killer() {
     wait "$killer_pid" 2> /dev/null || true
 }
 
-# Return success when Mole's process group still owns the controlling terminal.
+# Return success when Void's process group still owns the controlling terminal.
 # Checking this before a prompt avoids SIGTTIN if a nested interactive command
-# returned the tty to Mole's parent shell instead of restoring it to Mole.
-mole_tty_is_foreground() {
+# returned the tty to Void's parent shell instead of restoring it to Void.
+void_tty_is_foreground() {
     # Non-terminal input cannot trigger SIGTTIN; preserve scripted/test flows.
     [[ -t 0 ]] || return 0
 
-    local perl_bin="${MO_TIMEOUT_PERL_BIN:-}"
+    local perl_bin="${VO_TIMEOUT_PERL_BIN:-}"
     if [[ -z "$perl_bin" || ! -x "$perl_bin" ]]; then
         perl_bin=$(command -v perl 2> /dev/null || true)
     fi
@@ -179,7 +179,7 @@ mole_tty_is_foreground() {
 #   Command exit code, or 124 if timed out (matches gtimeout behavior)
 #
 # Environment:
-#   MO_DEBUG - Set to 1 to enable debug logging to stderr
+#   VO_DEBUG - Set to 1 to enable debug logging to stderr
 #
 # Implementation notes:
 #   - Prefers gtimeout (coreutils) or timeout for reliability
@@ -199,7 +199,7 @@ mole_tty_is_foreground() {
 # not read this wrapper's own notice as command output: under --debug, purge
 # took the line for an lsof warning and kept every node_modules as unverified.
 # The notice reaches stderr only on a terminal and always lands in the debug log.
-_mole_timeout_debug() {
+_void_timeout_debug() {
     if [[ -t 2 ]]; then
         echo "$1" >&2
     fi
@@ -239,8 +239,8 @@ run_with_timeout() {
     # reopens the terminal-handoff class behind #1222/#1218. Neither is worth a
     # window the deadline already bounds. A long command the user may cancel
     # uses run_with_interruptible_timeout below instead (#2121).
-    if [[ -n "${MO_TIMEOUT_BIN:-}" ]]; then
-        local timeout_bin="$MO_TIMEOUT_BIN"
+    if [[ -n "${VO_TIMEOUT_BIN:-}" ]]; then
+        local timeout_bin="$VO_TIMEOUT_BIN"
         if [[ "$timeout_bin" != */* ]]; then
             timeout_bin=$(command -v "$timeout_bin" 2> /dev/null || true)
         fi
@@ -249,8 +249,8 @@ run_with_timeout() {
         fi
     fi
     if [[ -n "${timeout_bin:-}" ]]; then
-        if [[ "${MO_DEBUG:-0}" == "1" ]]; then
-            _mole_timeout_debug "[TIMEOUT] Running with ${duration}s timeout: $*"
+        if [[ "${VO_DEBUG:-0}" == "1" ]]; then
+            _void_timeout_debug "[TIMEOUT] Running with ${duration}s timeout: $*"
         fi
         local timeout_rc=0 timeout_started=$SECONDS timeout_kill_after=2
         local timeout_whole_seconds="${duration%.*}"
@@ -269,12 +269,12 @@ run_with_timeout() {
     fi
 
     # Use perl helper when timeout command is unavailable.
-    if [[ -n "${MO_TIMEOUT_PERL_BIN:-}" ]]; then
-        if [[ "${MO_DEBUG:-0}" == "1" ]]; then
-            _mole_timeout_debug "[TIMEOUT] Perl fallback, ${duration}s: $*"
+    if [[ -n "${VO_TIMEOUT_PERL_BIN:-}" ]]; then
+        if [[ "${VO_DEBUG:-0}" == "1" ]]; then
+            _void_timeout_debug "[TIMEOUT] Perl fallback, ${duration}s: $*"
         fi
         # shellcheck disable=SC2016  # Embedded Perl uses Perl variables inside single quotes.
-        "$MO_TIMEOUT_PERL_BIN" -e '
+        "$VO_TIMEOUT_PERL_BIN" -e '
             use strict;
             use warnings;
             use POSIX qw(:sys_wait_h setpgid tcgetpgrp tcsetpgrp);
@@ -285,11 +285,11 @@ run_with_timeout() {
             my $caller_pid = getppid();
 
             # Only the process group that currently owns the terminal may hand it
-            # to a child. Mole runs these helpers concurrently inside one process
+            # to a child. Void runs these helpers concurrently inside one process
             # group (parallel scan workers), so a helper that started while a
             # sibling held the terminal would capture the sibling child as the
             # "original" owner and later restore the terminal to that already
-            # dead process group. Mole then no longer owns the terminal and the
+            # dead process group. Void then no longer owns the terminal and the
             # next prompt read stops on SIGTTIN (issue #1222/#1218).
             my $my_pgrp = getpgrp();
             my $tty_fd = -t STDIN ? fileno(STDIN) : undef;
@@ -415,8 +415,8 @@ run_with_timeout() {
     # Shell-based fallback implementation
     # ========================================================================
 
-    if [[ "${MO_DEBUG:-0}" == "1" ]]; then
-        _mole_timeout_debug "[TIMEOUT] Shell fallback, ${duration}s: $*"
+    if [[ "${VO_DEBUG:-0}" == "1" ]]; then
+        _void_timeout_debug "[TIMEOUT] Shell fallback, ${duration}s: $*"
     fi
 
     local interrupted=0 cmd_pid="" killer_pid=""
@@ -429,7 +429,7 @@ run_with_timeout() {
     # backend does. The trap goes in before the command starts: a Ctrl-C between
     # the start and a later trap took the shell's default exit and left the
     # command running until the killer's deadline.
-    trap 'interrupted=1; if [[ -n "$cmd_pid" ]]; then kill -TERM "$cmd_pid" 2>/dev/null || true; fi; if [[ -n "$killer_pid" ]]; then _mole_cleanup_timeout_killer "$killer_pid"; fi' INT
+    trap 'interrupted=1; if [[ -n "$cmd_pid" ]]; then kill -TERM "$cmd_pid" 2>/dev/null || true; fi; if [[ -n "$killer_pid" ]]; then _void_cleanup_timeout_killer "$killer_pid"; fi' INT
 
     # A Ctrl-C already pressed never starts the command: callers run rm -rf here.
     if [[ $interrupted -eq 1 ]]; then
@@ -477,7 +477,7 @@ run_with_timeout() {
     # An interrupt that landed before both PIDs were known reached neither.
     if [[ $interrupted -eq 1 ]]; then
         kill -TERM "$cmd_pid" 2> /dev/null || true
-        _mole_cleanup_timeout_killer "$killer_pid"
+        _void_cleanup_timeout_killer "$killer_pid"
     fi
 
     # Wait for command to complete. `|| exit_code=$?` keeps a failing status
@@ -486,7 +486,7 @@ run_with_timeout() {
     local exit_code=0
     wait "$cmd_pid" 2> /dev/null || exit_code=$?
 
-    _mole_cleanup_timeout_killer "$killer_pid"
+    _void_cleanup_timeout_killer "$killer_pid"
 
     if [[ $interrupted -eq 1 ]]; then
         # A command that ignores TERM gets the same two-second grace as the
@@ -518,8 +518,8 @@ run_with_timeout() {
     # Check if command was killed by timeout (exit codes 143=SIGTERM, 137=SIGKILL)
     if [[ $exit_code -eq 143 || $exit_code -eq 137 ]]; then
         # Command was killed by timeout
-        if [[ "${MO_DEBUG:-0}" == "1" ]]; then
-            _mole_timeout_debug "[TIMEOUT] Command timed out after ${duration}s"
+        if [[ "${VO_DEBUG:-0}" == "1" ]]; then
+            _void_timeout_debug "[TIMEOUT] Command timed out after ${duration}s"
         fi
         return 124
     fi
@@ -529,13 +529,13 @@ run_with_timeout() {
 }
 
 # A long command the user watches and may cancel, such as brew update and brew
-# upgrade in `mo update`. The timeout binaries put the command in a process
+# upgrade in `vo update`. The timeout binaries put the command in a process
 # group of their own, so Ctrl-C reaches neither and the caller's INT trap waits
-# out the whole budget (#2121: 14 s of a 15 s budget measured, and mo update
+# out the whole budget (#2121: 14 s of a 15 s budget measured, and vo update
 # runs two 120 s brew steps). With the binary cleared, run_with_timeout takes
 # the perl backend, which hands the terminal to the command or stops it on
 # INT, or else the shell fallback, which also stops it. Short probes keep the
 # binary for the reasons given above run_with_timeout.
 run_with_interruptible_timeout() {
-    MO_TIMEOUT_BIN="" run_with_timeout "$@"
+    VO_TIMEOUT_BIN="" run_with_timeout "$@"
 }

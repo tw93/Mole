@@ -3,26 +3,26 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home user-core
+    void_test_setup_home user-core
 
     # Prevent AppleScript permission dialogs during tests
-    MOLE_TEST_MODE=1
-    export MOLE_TEST_MODE
+    VOID_TEST_MODE=1
+    export VOID_TEST_MODE
 
     # clean_browsers reaches the Chrome, Edge, and Brave old-version cleaners,
     # which default to the real /Applications bundles. Cases that stub pgrep as
     # "not running" would otherwise delete a staged browser version on the Mac
     # running the suite, including the one a live browser is still using.
-    MOLE_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
-    MOLE_EDGE_APP_PATHS="$HOME/Applications/Microsoft Edge.app"
-    MOLE_BRAVE_APP_PATHS="$HOME/Applications/Brave Browser.app"
-    export MOLE_CHROME_APP_PATHS MOLE_EDGE_APP_PATHS MOLE_BRAVE_APP_PATHS
+    VOID_CHROME_APP_PATHS="$HOME/Applications/Google Chrome.app"
+    VOID_EDGE_APP_PATHS="$HOME/Applications/Microsoft Edge.app"
+    VOID_BRAVE_APP_PATHS="$HOME/Applications/Brave Browser.app"
+    export VOID_CHROME_APP_PATHS VOID_EDGE_APP_PATHS VOID_BRAVE_APP_PATHS
 
     mkdir -p "$HOME"
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 @test "browser old-version cleaners stay inside the fixture HOME" {
@@ -148,7 +148,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/bin/clean.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
-_MOLE_COMPLETE_LSOF_MODE=direct
+_VOID_COMPLETE_LSOF_MODE=direct
 trace_file=$(mktemp)
 size_marker=$(mktemp)
 command rm -f "$size_marker"
@@ -169,8 +169,8 @@ get_cleanup_path_size_kb() {
 record_dry_run_cleanup_target() { printf 'UNEXPECTED_REGISTER:%s\n' "$1"; }
 note_activity() { :; }
 DRY_RUN=true
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 _clean_incomplete_downloads
 printf 'EXISTS=%s ORDER=%s\n' "$(test -f "$partial" && echo yes || echo no)" \
     "$(tr '\n' ',' < "$trace_file")"
@@ -227,7 +227,7 @@ _clean_recent_items() { :; }
 _clean_mail_downloads() { :; }
 getconf() { echo "WRONG:getconf"; return 99; }
 lsof() { echo "WRONG:lsof"; return 99; }
-mole_truncate_log_file() { echo "WRONG:truncate"; return 99; }
+void_truncate_log_file() { echo "WRONG:truncate"; return 99; }
 safe_clean_guarded() {
     local guard="$1"
     shift
@@ -346,7 +346,7 @@ EOF
 }
 
 @test "clean_user_essentials leaves the mbx build cache root to its own eviction" {
-    # The root holds cargo shims and live target folders; Mole Mac protects
+    # The root holds cargo shims and live target folders; Void Mac protects
     # it and lets mbx evict to its own budget.
     local test_home="$HOME/mbx-cache-home"
     mkdir -p \
@@ -485,9 +485,9 @@ source "$PROJECT_ROOT/lib/clean/user.sh"
 ln -s "$(hostname)-$$" "$HOME/Library/Application Support/Chromium/SingletonLock"
 for target in "$HOME/Library/Caches/Chromium" "$HOME/Library/Caches/ordinary-app"; do
     rc=0
-    _MOLE_SAFE_CLEAN_SKIP_PATH="unset"
+    _VOID_SAFE_CLEAN_SKIP_PATH="unset"
     _user_cache_delete_guard "$target" || rc=$?
-    printf 'GUARD=%s|%s|%s\n' "${target##*/}" "$rc" "$_MOLE_SAFE_CLEAN_SKIP_PATH"
+    printf 'GUARD=%s|%s|%s\n' "${target##*/}" "$rc" "$_VOID_SAFE_CLEAN_SKIP_PATH"
 done
 EOF
 
@@ -511,9 +511,9 @@ source "$PROJECT_ROOT/lib/clean/user.sh"
 _user_cache_deno_delete_guard() { return 1; }
 _user_cache_root_held_by_singleton() { echo "LOCK_ASKED"; return 0; }
 rc=0
-_MOLE_SAFE_CLEAN_SKIP_PATH="unset"
+_VOID_SAFE_CLEAN_SKIP_PATH="unset"
 _user_cache_delete_guard "$HOME/Library/Caches/ordinary-app" || rc=$?
-printf 'GUARD=%s|%s|\n' "$rc" "$_MOLE_SAFE_CLEAN_SKIP_PATH"
+printf 'GUARD=%s|%s|\n' "$rc" "$_VOID_SAFE_CLEAN_SKIP_PATH"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -563,7 +563,7 @@ EOF
     printf 'junk\n' > "$test_home/Library/Caches/ordinary-app/junk"
 
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+        VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -606,7 +606,7 @@ EOF
     printf 'junk\n' > "$caches/ordinary-app/junk"
 
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+        VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -645,7 +645,7 @@ EOF
     printf 'junk\n' > "$caches/ordinary-app/junk"
 
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+        VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -685,7 +685,7 @@ EOF
     printf 'junk\n' > "$caches/ordinary-app/junk"
 
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+        VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -724,7 +724,7 @@ EOF
     printf 'junk\n' > "$caches/ordinary-app/junk"
 
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+        VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -901,7 +901,7 @@ EOF
     printf 'app\n' > "$test_home/Library/Caches/ordinary-app/a.txt"
     ln -s "$test_home/Library/Caches/deno-old" "$test_home/Library/Caches/deno"
 
-    run env -u DENO_DIR HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env -u DENO_DIR HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -948,7 +948,7 @@ EOF
     mkdir -p "$test_home/Library/Logs/DiagnosticReports"
     touch "$test_home/Library/Logs/DiagnosticReports/App.ips"
 
-    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -979,7 +979,7 @@ EOF
             logs) mv "$test_home/Library/Logs" "$test_home/original"; ln -s "$test_home/authored" "$test_home/Library/Logs" ;;
             library) mv "$test_home/Library" "$test_home/original"; ln -s "$test_home/authored" "$test_home/Library" ;;
         esac
-        run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
@@ -1002,7 +1002,7 @@ EOF
         mkdir -p "$test_home/Library/Logs/DiagnosticReports" "$test_home/authored"
         printf 'old' > "$test_home/Library/Logs/DiagnosticReports/report.txt"
         printf 'keep' > "$test_home/authored/report.txt"
-        run env HOME="$test_home" PHASE="$phase" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        run env HOME="$test_home" PHASE="$phase" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
@@ -1048,7 +1048,7 @@ EOF
             mkdir -p "$test_home/$relative" "$test_home/authored"
             printf 'old' > "$test_home/$relative/report.txt"
             printf 'keep' > "$test_home/authored/report.txt"
-            run env HOME="$test_home" RELATIVE="$relative" MODE="$mode" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+            run env HOME="$test_home" RELATIVE="$relative" MODE="$mode" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
@@ -1087,7 +1087,7 @@ EOF
             local test_home="$BATS_TEST_TMPDIR/${relative//\//_}-$cancel_rc"
             mkdir -p "$test_home/$relative"
             touch "$test_home/$relative/report.txt"
-            run env HOME="$test_home" RELATIVE="$relative" CANCEL_RC="$cancel_rc" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+            run env HOME="$test_home" RELATIVE="$relative" CANCEL_RC="$cancel_rc" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 DRY_RUN=false
@@ -1110,12 +1110,12 @@ EOF
 
 @test "a custom whitelist still protects system caches, Kitty, Poetry virtualenvs, the renv cache, pnpm dlx and llama.cpp models" {
     # clean_user_essentials sweeps every child of ~/Library/Caches, and
-    # load_mole_whitelist replaces DEFAULT_WHITELIST_PATTERNS wholesale once a
+    # load_void_whitelist replaces DEFAULT_WHITELIST_PATTERNS wholesale once a
     # user saves one entry of their own. Anything that breaks macOS search,
     # fonts or iCloud, or that holds live interpreters rather than downloads,
     # has to survive that replacement.
     local test_home="$HOME/custom-whitelist-home"
-    mkdir -p "$test_home/.config/mole" \
+    mkdir -p "$test_home/.config/void" \
         "$test_home/Library/Caches/com.apple.spotlight" \
         "$test_home/Library/Caches/com.apple.FontRegistry" \
         "$test_home/Library/Caches/CloudKit" \
@@ -1125,13 +1125,13 @@ EOF
         "$test_home/Library/Caches/pnpm/dlx/abc123" \
         "$test_home/Library/Caches/llama.cpp" \
         "$test_home/Library/Caches/com.example.unprotected"
-    printf '%s\n' "$test_home/.cache/keep-my-own-thing/*" > "$test_home/.config/mole/whitelist"
+    printf '%s\n' "$test_home/.cache/keep-my-own-thing/*" > "$test_home/.config/void/whitelist"
 
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-load_mole_whitelist "$HOME"
+load_void_whitelist "$HOME"
 for probe in \
     "$HOME/Library/Caches/com.apple.spotlight" \
     "$HOME/Library/Caches/com.apple.FontRegistry" \
@@ -1190,17 +1190,17 @@ EOF
     # ~/Library/Caches, and a saved custom whitelist replaces the defaults, so
     # only the always-merged safety list can keep the folder.
     local fixture="$HOME/buzz-sweep-home"
-    mkdir -p "$fixture/.config/mole" \
+    mkdir -p "$fixture/.config/void" \
         "$fixture/Library/Caches/Buzz/models/whisper" \
         "$fixture/Library/Caches/Buzz/plugins/example" \
         "$fixture/Library/Caches/com.example.disposable"
     printf 'weights\n' > "$fixture/Library/Caches/Buzz/models/whisper/large-v3.pt"
     printf 'plugin\n' > "$fixture/Library/Caches/Buzz/plugins/example/plugin.py"
     printf 'cache\n' > "$fixture/Library/Caches/com.example.disposable/data"
-    printf '%s\n' "$fixture/.cache/keep-my-own-thing/*" > "$fixture/.config/mole/whitelist"
+    printf '%s\n' "$fixture/.cache/keep-my-own-thing/*" > "$fixture/.config/void/whitelist"
 
     run env -u DENO_DIR HOME="$fixture" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_MODE=1 VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 ps() { printf '  PID  PPID COMM ARGS\n'; }
@@ -1513,7 +1513,7 @@ EOF
     mkdir -p "$HOME/.Trash"
     touch "$HOME/.Trash/one.tmp" "$HOME/.Trash/two.tmp"
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_CURRENT_COMMAND=clean /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -1528,7 +1528,7 @@ validate_path_for_deletion() {
 record_dry_run_cleanup_target() { echo "UNEXPECTED_RECORD:$1"; }
 rc=0
 clean_trash || rc=$?
-printf 'RC=%s CANCEL=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+printf 'RC=%s CANCEL=%s\n' "$rc" "${VOID_CLEAN_CANCEL_STATUS:-0}"
 EOF
 
     rm -rf "$HOME/.Trash" # SAFE: test fixture HOME
@@ -1553,7 +1553,7 @@ EOF
     mkdir -p "$case_home/.Trash/bigdir" "$case_home/.Trash/small"
     touch "$case_home/.Trash/bigdir/blob" "$case_home/.Trash/small/note"
 
-    run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean \
+    run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_CURRENT_COMMAND=clean \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1580,8 +1580,8 @@ safe_remove() {
 for scenario in 124:0 1:0 130:1 143:1; do
     SIZE_RC="${scenario%%:*}"
     SIZE_FAIL_ALL="${scenario##*:}"
-    MOLE_CLEAN_CANCEL_STATUS=0
-    MOLE_CLEAN_SIZING_TIMEOUTS=0
+    VOID_CLEAN_CANCEL_STATUS=0
+    VOID_CLEAN_SIZING_TIMEOUTS=0
     : > "$HOME/recorded"
     : > "$HOME/removed"
     DRY_RUN=true
@@ -1589,7 +1589,7 @@ for scenario in 124:0 1:0 130:1 143:1; do
     clean_trash > "$HOME/dry.out" || rc=$?
     rows=$(grep -c 'would empty, 2 items' "$HOME/dry.out" || true)
     printf 'SCENARIO=%s RC=%s CANCEL=%s PARTIAL=%s ROWS=%s RECORDED=[%s]\n' \
-        "$scenario" "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$MOLE_CLEAN_SIZING_TIMEOUTS" "$rows" \
+        "$scenario" "$rc" "$VOID_CLEAN_CANCEL_STATUS" "$VOID_CLEAN_SIZING_TIMEOUTS" "$rows" \
         "$(sort "$HOME/recorded" | tr '\n' ',')"
     if [[ "$rc" -eq 0 ]]; then
         DRY_RUN=false
@@ -1624,7 +1624,7 @@ EOF
     touch "$case_home/.Trash/locked/inner/secret" "$case_home/.Trash/plain/note"
     chmod 000 "$case_home/.Trash/locked/inner"
 
-    run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean \
+    run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_CURRENT_COMMAND=clean \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1638,7 +1638,7 @@ get_path_size_kb "$HOME/.Trash/locked" > /dev/null 2>&1 || size_rc=$?
 printf 'PROBE_RC=%s\n' "$size_rc"
 rc=0
 clean_trash || rc=$?
-printf 'RC=%s CANCEL=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+printf 'RC=%s CANCEL=%s\n' "$rc" "${VOID_CLEAN_CANCEL_STATUS:-0}"
 EOF
 
     chmod -R u+rwx "$case_home"
@@ -1649,10 +1649,10 @@ EOF
     [[ "$output" == *"RC=0 CANCEL=0"* ]] || { echo "$output"; return 1; }
 }
 
-@test "clean_user_essentials keeps Mole runtime logs while cleaning other user logs" {
-    mkdir -p "$HOME/Library/Logs/mole"
+@test "clean_user_essentials keeps Void runtime logs while cleaning other user logs" {
+    mkdir -p "$HOME/Library/Logs/void"
     mkdir -p "$HOME/Library/Logs/OtherApp"
-    touch "$HOME/Library/Logs/mole/operations.log"
+    touch "$HOME/Library/Logs/void/operations.log"
     touch "$HOME/Library/Logs/OtherApp/old.log"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
@@ -1693,8 +1693,8 @@ safe_clean_guarded() {
 }
 clean_user_essentials
 
-[[ -d "$HOME/Library/Logs/mole" ]] || exit 1
-[[ -f "$HOME/Library/Logs/mole/operations.log" ]] || exit 1
+[[ -d "$HOME/Library/Logs/void" ]] || exit 1
+[[ -f "$HOME/Library/Logs/void/operations.log" ]] || exit 1
 [[ ! -e "$HOME/Library/Logs/OtherApp/old.log" ]]
 EOF
 
@@ -1861,7 +1861,7 @@ EOF
 @test "support cleanup stops on scan signals but continues after ordinary failures and timeouts" {
     for scan_rc in 0 1 124 130 143; do
         run env HOME="$HOME/support-scan-$scan_rc" PROJECT_ROOT="$PROJECT_ROOT" SCAN_RC="$scan_rc" \
-            MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+            VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -1889,7 +1889,7 @@ EOF
 @test "app cache cleanup propagates support signals before the next cache group" {
     for support_rc in 0 1 124 130 143; do
         run env HOME="$HOME/support-parent-$support_rc" PROJECT_ROOT="$PROJECT_ROOT" SUPPORT_RC="$support_rc" \
-            MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+            VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -2185,7 +2185,7 @@ EOF
     local support="$support_home/Library/Application Support"
     mkdir -p "$support/Lockless App/GPUCache/data" "$support/Plain Folder/Crashpad/completed"
     touch "$support/Plain Folder/Crashpad/completed/report.dmp"
-    mole_test_fake_command pgrep "exit 3"
+    void_test_fake_command pgrep "exit 3"
 
     run env HOME="$support_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
@@ -2222,7 +2222,7 @@ EOF
         "$support/Plain Folder/Crashpad/completed"
     touch "$support/Plain Folder/Crashpad/completed/report.dmp"
     local calls="$BATS_TEST_TMPDIR/pgrep.calls"
-    mole_test_fake_command pgrep "echo call >> '$calls'
+    void_test_fake_command pgrep "echo call >> '$calls'
 [[ \$(wc -l < '$calls') -gt 1 ]] && exit 0
 exit 1"
 
@@ -2259,10 +2259,10 @@ EOF
     local support="$support_home/Library/Application Support"
     mkdir -p "$support/Lockless App/GPUCache/data" "$support/Plain Folder/Crashpad/completed"
     touch "$support/Lockless App/GPUCache/data/blob" "$support/Plain Folder/Crashpad/completed/report.dmp"
-    mole_test_fake_command pgrep "exit 130"
+    void_test_fake_command pgrep "exit 130"
 
     run env HOME="$support_home" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-        MOLE_CURRENT_COMMAND=clean MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+        VOID_CURRENT_COMMAND=clean VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -2277,7 +2277,7 @@ files_cleaned=0
 total_size_cleaned=0
 total_items=0
 clean_application_support_logs || true
-printf 'CANCEL=%s\n' "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+printf 'CANCEL=%s\n' "${VOID_CLEAN_CANCEL_STATUS:-0}"
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -2498,8 +2498,8 @@ start_section_spinner() { :; }
 stop_section_spinner() { :; }
 bytes_to_human() { echo "0B"; }
 note_activity() { :; }
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
 files_cleaned=0
@@ -2571,8 +2571,8 @@ note_activity() { :; }
 should_protect_data() { return 1; }
 should_protect_path() { return 1; }
 is_path_whitelisted() { return 1; }
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() {
     printf '%s\n' "$*" >> "$lsof_trace"
     case "$*" in
@@ -2613,7 +2613,7 @@ EOF
     model_home=$(mktemp -d "${BATS_TEST_DIRNAME}/tmp-model-group.XXXXXX")
     local model_parent="$model_home/Library/Group Containers/TEAM.com.example.shared/Library/Caches/Vision"
     local idle_target="$model_home/Library/Group Containers/TEAM.com.example.shared/Library/Caches/ZIdle"
-    run env HOME="$model_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 \
+    run env HOME="$model_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 \
         model_parent="$model_parent" idle_target="$idle_target" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -2623,9 +2623,9 @@ note_activity() { :; }
 should_protect_data() { return 1; }
 should_protect_path() { return 1; }
 is_path_whitelisted() { return 1; }
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
-_mole_timeout_with_deadline() {
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
+_void_timeout_with_deadline() {
     [[ ! -f "$exhausted_marker" ]] || return 1
     printf '2\n'
 }
@@ -2687,14 +2687,14 @@ clean_support_app_data() { :; }
 safe_clean() {
     case "${*: -1}" in
         "Wallpaper agent cache" | "Microsoft Word container cache" | "UTM sandbox cache")
-            [[ -n "${_MOLE_CONTAINER_CACHE_PROBE_DEADLINE+x}" ]] || {
+            [[ -n "${_VOID_CONTAINER_CACHE_PROBE_DEADLINE+x}" ]] || {
                 printf 'MISSING=%s\n' "${*: -1}"
                 return 99
             }
-            if [[ -z "$_MOLE_CONTAINER_CACHE_PROBE_DEADLINE" ]]; then
-                _MOLE_CONTAINER_CACHE_PROBE_DEADLINE=4242
-            elif [[ "$_MOLE_CONTAINER_CACHE_PROBE_DEADLINE" != "4242" ]]; then
-                printf 'RESET=%s:%s\n' "${*: -1}" "$_MOLE_CONTAINER_CACHE_PROBE_DEADLINE"
+            if [[ -z "$_VOID_CONTAINER_CACHE_PROBE_DEADLINE" ]]; then
+                _VOID_CONTAINER_CACHE_PROBE_DEADLINE=4242
+            elif [[ "$_VOID_CONTAINER_CACHE_PROBE_DEADLINE" != "4242" ]]; then
+                printf 'RESET=%s:%s\n' "${*: -1}" "$_VOID_CONTAINER_CACHE_PROBE_DEADLINE"
                 return 99
             fi
             printf 'SCOPED=%s\n' "${*: -1}"
@@ -2737,7 +2737,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 should_protect_data() { return 1; }
 is_critical_system_component() { return 1; }
-_container_cache_list_entries() { echo "LISTED:$1"; _MOLE_CONTAINER_CACHE_ENTRIES=(); }
+_container_cache_list_entries() { echo "LISTED:$1"; _VOID_CONTAINER_CACHE_ENTRIES=(); }
 
 empty="$HOME/Library/Containers/com.example.Empty"
 hidden="$HOME/Library/Containers/com.example.Hidden"
@@ -2767,7 +2767,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
 should_protect_data() { return 1; }
 is_critical_system_component() { return 1; }
-_container_cache_list_entries() { echo "LISTED:$1"; _MOLE_CONTAINER_CACHE_ENTRIES=(); }
+_container_cache_list_entries() { echo "LISTED:$1"; _VOID_CONTAINER_CACHE_ENTRIES=(); }
 
 root="$HOME/Library/Containers"
 for name in NoRead NoAccess Readable; do
@@ -3124,8 +3124,8 @@ start_section_spinner() { :; }
 stop_section_spinner() { :; }
 bytes_to_human() { echo "0B"; }
 note_activity() { :; }
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
 files_cleaned=0
@@ -3241,8 +3241,8 @@ start_section_spinner() { :; }
 stop_section_spinner() { :; }
 bytes_to_human() { echo "0B"; }
 note_activity() { :; }
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
 get_path_size_kb() {
@@ -3616,7 +3616,7 @@ EOF
     touch "$code/js/entry" "$code/wasm/entry"
     local fixture_state
     for fixture_state in 1 0 2 helper no_fda linked remove; do
-        run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 \
+        run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 \
             code="$code" fixture_state="$fixture_state" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
@@ -3641,7 +3641,7 @@ clean_cloud_storage
 test -f "$code/js/entry" || exit 1
 if [[ "$fixture_state" == remove ]]; then
     DRY_RUN=false
-    export MOLE_DRY_RUN=0
+    export VOID_DRY_RUN=0
     rm "$code" # SAFE: remove the fixture-owned link before restoring the test cache directory
     mv "$HOME/external-code" "$code"
     touch "${code%/*}/Downloads/keep" "${code%/*}/IndexedDB/keep" "${code%/*}/Local Storage/keep"
@@ -4149,7 +4149,7 @@ exit "$MOCK_DISK_STATUS"
 MOCK
 chmod +x "$HOME/bin/diskutil"
 export PATH="$HOME/bin:$PATH"
-export MOLE_EXTERNAL_VOLUMES_ROOT="$HOME/volumes"
+export VOID_EXTERNAL_VOLUMES_ROOT="$HOME/volumes"
 validate_external_volume_target "$HOME/volumes/USB"
 EOF
 }
@@ -4207,7 +4207,7 @@ real_root="$(mktemp -d "$HOME/ext-real.XXXXXX")"
 link_root="$HOME/ext-link"
 ln -s "$real_root" "$link_root"
 mkdir -p "$link_root/USB"
-export MOLE_EXTERNAL_VOLUMES_ROOT="$link_root"
+export VOID_EXTERNAL_VOLUMES_ROOT="$link_root"
 
 resolved=$(validate_external_volume_target "$link_root/USB")
 echo "RESOLVED=$resolved"
@@ -4235,7 +4235,7 @@ export PATH="$mock_bin:$PATH"
 
 volumes="$(mktemp -d "$HOME/ext-volumes.XXXXXX")"
 mkdir -p "$volumes/Data"
-export MOLE_EXTERNAL_VOLUMES_ROOT="$volumes"
+export VOID_EXTERNAL_VOLUMES_ROOT="$volumes"
 
 # Typed metadata works independently of the human-readable diskutil labels.
 export MOCK_DISK_INFO='<plist version="1.0"><dict><key>Internal</key><true/><key>BusProtocol</key><string>Apple Fabric</string></dict></plist>'
@@ -4259,7 +4259,7 @@ EOF
 }
 
 @test "clean_app_caches caps precise sandbox size scans when many containers exist" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=true MOLE_CONTAINER_CACHE_PRECISE_SIZE_LIMIT=2 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=true VOID_CONTAINER_CACHE_PRECISE_SIZE_LIMIT=2 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -4272,8 +4272,8 @@ bytes_to_human() { echo "0B"; }
 note_activity() { :; }
 should_protect_data() { return 1; }
 is_critical_system_component() { return 1; }
-_mole_user_cache_owner_process_state() { return 1; }
-_MOLE_COMPLETE_LSOF_MODE=direct
+_void_user_cache_owner_process_state() { return 1; }
+_VOID_COMPLETE_LSOF_MODE=direct
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
 files_cleaned=0
@@ -4309,7 +4309,7 @@ EOF
     touch "$container/payload"
 
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false \
-        MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 \
+        VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -4331,8 +4331,8 @@ set +e
 clean_app_caches
 rc=$?
 set -e
-printf 'RC=%s CANCEL=%s\n' "$rc" "$MOLE_CLEAN_CANCEL_STATUS"
-[[ $rc -eq 124 && $MOLE_CLEAN_CANCEL_STATUS -eq 124 ]]
+printf 'RC=%s CANCEL=%s\n' "$rc" "$VOID_CLEAN_CANCEL_STATUS"
+[[ $rc -eq 124 && $VOID_CLEAN_CANCEL_STATUS -eq 124 ]]
 EOF
 
     [ "$status" -eq 0 ] || return 1
@@ -4346,7 +4346,7 @@ EOF
 # state, not Chromium caches; the directory can also contain Sparkle updates.
 # The actual Chromium caches live under
 # ~/Library/Caches/Dia/User Data and ~/Library/Application Support/Dia/User Data,
-# so `mo clean` reclaimed 0 bytes from Dia. Paths below were measured on Dia
+# so `vo clean` reclaimed 0 bytes from Dia. Paths below were measured on Dia
 # 1.41.1 (bundle company.thebrowser.dia), not inferred from Chromium convention.
 @test "clean_browsers covers the real Dia cache locations" {
     mkdir -p "$HOME/Library/Caches/company.thebrowser.dia/io.sentry"
@@ -4722,7 +4722,7 @@ run_with_timeout() {
         printf 'LISTING\n' >&3
         printf '%s\0' "$HOME/Library/Caches/python/com.apple.e5rt.e5bundlecache"
         if [[ "$CASE_MODE" == listing_failure ]]; then return 1; fi
-        if [[ "$CASE_MODE" == spent_budget ]]; then SECONDS=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC)); fi
+        if [[ "$CASE_MODE" == spent_budget ]]; then SECONDS=$((SECONDS + VOID_TIMEOUT_HINT_SCAN_SEC)); fi
         return 0
     fi
     if [[ "$1" == du ]]; then
@@ -4836,10 +4836,10 @@ run_with_timeout() {
     "$@"
 }
 # A terminal that renders links: the label carries the path, no path field.
-MOLE_ANSI_SUPPORTED_CACHE=0
+VOID_ANSI_SUPPORTED_CACHE=0
 check_large_file_candidates
 echo "--- plain"
-MOLE_ANSI_SUPPORTED_CACHE=1
+VOID_ANSI_SUPPORTED_CACHE=1
 check_large_file_candidates
 EOF
 
@@ -4862,7 +4862,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
-_mole_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
+_void_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 note_activity() { :; }
@@ -4889,7 +4889,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
-_mole_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
+_void_mount_table() { echo "/dev/disk3s1s1 on / (apfs, local, journaled)"; }
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 note_activity() { :; }
@@ -5007,7 +5007,7 @@ EOF
         "$review_home/.m2/repository" \
         "$review_home/.gradle/caches"
     run env -u ANDROID_AVD_HOME -u ANDROID_HOME -u ANDROID_SDK_ROOT -u DENO_DIR -u FVM_CACHE_PATH -u HF_HOME -u MISE_DATA_DIR \
-        HOME="$review_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TIMEOUT_HINT_SCAN_SEC=6 /bin/bash --noprofile --norc << 'EOF'
+        HOME="$review_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TIMEOUT_HINT_SCAN_SEC=6 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -5054,7 +5054,7 @@ EOF
         "$review_home/Library/Mail" \
         "$review_home/Library/Mail Downloads"
     run env -u ANDROID_AVD_HOME -u ANDROID_HOME -u ANDROID_SDK_ROOT -u DENO_DIR -u FVM_CACHE_PATH -u HF_HOME -u MISE_DATA_DIR \
-        HOME="$review_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TIMEOUT_HINT_SCAN_SEC=4 /bin/bash --noprofile --norc << 'EOF'
+        HOME="$review_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TIMEOUT_HINT_SCAN_SEC=4 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
@@ -5309,8 +5309,8 @@ run_with_timeout() {
     [[ "${!#}" == "$HOME/Library/Mail" ]] && return 130
     "$@"
 }
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 check_large_file_candidates
 echo AFTER_LARGE_FILES
 EOF
@@ -5492,7 +5492,7 @@ Build Cache|9|0|852.6MB|12.29kB"
 }
 
 @test "large files never queries a remote Docker engine (#1922)" {
-    # A tcp or ssh context answers for another machine: Mole must not ask it
+    # A tcp or ssh context answers for another machine: Void must not ask it
     # for storage, and the local Docker Desktop data row stays in charge.
     local answer
     mkdir -p "$HOME/large-review-docker-remote/Library/Containers/com.docker.docker/Data"
@@ -5528,8 +5528,8 @@ source "$PROJECT_ROOT/lib/clean/user.sh"
 
 DRY_RUN=false
 PROTECT_FINDER_METADATA=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 files_cleaned=0
 total_size_cleaned=0
 total_items=0
@@ -5561,7 +5561,7 @@ safe_remove() {
 }
 
 for probe_status in 7 124 130; do
-    MOLE_CLEAN_CANCEL_STATUS=0
+    VOID_CLEAN_CANCEL_STATUS=0
     files_cleaned=0
     total_size_cleaned=0
     total_items=0
@@ -5575,9 +5575,9 @@ for probe_status in 7 124 130; do
         expected_cancel=$probe_status
     fi
     printf 'PARTIAL_RC=%s CANCEL=%s FILES=%s\n' \
-        "$partial_rc" "$MOLE_CLEAN_CANCEL_STATUS" "$files_cleaned"
+        "$partial_rc" "$VOID_CLEAN_CANCEL_STATUS" "$files_cleaned"
     [[ $partial_rc -eq $probe_status ]] || exit 1
-    [[ "$MOLE_CLEAN_CANCEL_STATUS" -eq $expected_cancel ]] || exit 1
+    [[ "$VOID_CLEAN_CANCEL_STATUS" -eq $expected_cancel ]] || exit 1
     [[ "$files_cleaned" -eq 0 ]] || exit 1
     [[ ! -e "$HOME/remove.trace" ]] || exit 1
     [[ -f "$METADATA_FILE" ]] || exit 1
@@ -5585,7 +5585,7 @@ done
 
 # Positive control: a complete producer hands the same candidate to the sink.
 probe_mode=complete
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CLEAN_CANCEL_STATUS=0
 clean_external_volume_target "$VOLUME" > "$HOME/complete.output" 2>&1
 grep -Fq "REMOVE:$METADATA_FILE" "$HOME/remove.trace" || exit 1
 [[ "$files_cleaned" -eq 1 ]] || exit 1
@@ -5617,8 +5617,8 @@ source "$PROJECT_ROOT/lib/clean/user.sh"
 
 DRY_RUN=false
 PROTECT_FINDER_METADATA=true
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 files_cleaned=0
 total_size_cleaned=0
 total_items=0
@@ -5636,18 +5636,18 @@ mktemp_file() {
     printf '%s\n' "$HOME/external-scan.list"
 }
 run_with_timeout() { return 0; }
-_mole_snapshot_path_identity() {
-    _MOLE_PATH_SNAPSHOT_PARENT="${1%/*}"
-    _MOLE_PATH_SNAPSHOT_PARENT_ID="1:1"
-    _MOLE_PATH_SNAPSHOT_TARGET_ID="2:2"
+_void_snapshot_path_identity() {
+    _VOID_PATH_SNAPSHOT_PARENT="${1%/*}"
+    _VOID_PATH_SNAPSHOT_PARENT_ID="1:1"
+    _VOID_PATH_SNAPSHOT_TARGET_ID="2:2"
 }
-_mole_path_matches_identity() {
+_void_path_matches_identity() {
     [[ "$1" != "$VOLUME" || "$volume_generation" == original ]]
 }
 safe_remove() {
     volume_generation=swapped
-    local guard="${_MOLE_SAFE_REMOVE_FINAL_GUARD:-}"
-    [[ "$guard" == "_mole_external_volume_final_guard" ]] || exit 1
+    local guard="${_VOID_SAFE_REMOVE_FINAL_GUARD:-}"
+    [[ "$guard" == "_void_external_volume_final_guard" ]] || exit 1
     if "$guard" "$1"; then
         printf 'REMOVE:%s\n' "$1" >> "$HOME/remove.trace"
     fi
@@ -5683,8 +5683,8 @@ source "$PROJECT_ROOT/lib/clean/user.sh"
 
 DRY_RUN=false
 PROTECT_FINDER_METADATA=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 files_cleaned=0
 total_size_cleaned=0
 total_items=0
@@ -5706,7 +5706,7 @@ echo "CONTROL_FIND_RC=$control_rc"
 
 rc=0
 clean_external_volume_target "$VOLUME" || rc=$?
-echo "RC=$rc CANCEL=$MOLE_CLEAN_CANCEL_STATUS FILES=$files_cleaned"
+echo "RC=$rc CANCEL=$VOID_CLEAN_CANCEL_STATUS FILES=$files_cleaned"
 cat "$HOME/remove.trace"
 EOF_INNER
     chmod 755 "$volume/.Spotlight-V100/Store-V2" "$volume/.fseventsd" \
@@ -5824,13 +5824,13 @@ partial() {
 }
 run_with_timeout() { partial; return 124; }
 rc=0; _wallpaper_stale_render_files || rc=$?
-echo "TIMEOUT rc=$rc n=${#_MOLE_WALLPAPER_RENDERS[@]}"
+echo "TIMEOUT rc=$rc n=${#_VOID_WALLPAPER_RENDERS[@]}"
 run_with_timeout() { partial; return 130; }
 rc=0; _wallpaper_stale_render_files || rc=$?
-echo "SIGNAL rc=$rc n=${#_MOLE_WALLPAPER_RENDERS[@]}"
+echo "SIGNAL rc=$rc n=${#_VOID_WALLPAPER_RENDERS[@]}"
 run_with_timeout() { partial; return 0; }
 rc=0; _wallpaper_stale_render_files || rc=$?
-echo "COMPLETE rc=$rc n=${#_MOLE_WALLPAPER_RENDERS[@]}"
+echo "COMPLETE rc=$rc n=${#_VOID_WALLPAPER_RENDERS[@]}"
 
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
@@ -5871,9 +5871,9 @@ done
 newest="$(printf '%064x' 999)-5120-2880-0-1.bmp"
 echo x > "$folder/$newest"
 _wallpaper_stale_render_files
-echo "CAPPED n=${#_MOLE_WALLPAPER_RENDERS[@]}"
+echo "CAPPED n=${#_VOID_WALLPAPER_RENDERS[@]}"
 oldest="$(printf '%064x' 60)-5120-2880-0-1.bmp"
-for render in "${_MOLE_WALLPAPER_RENDERS[@]}"; do
+for render in "${_VOID_WALLPAPER_RENDERS[@]}"; do
     if [[ "$render" == "$folder/$oldest" ]]; then
         echo "OLDEST_OFFERED"
         break
@@ -5881,14 +5881,14 @@ for render in "${_MOLE_WALLPAPER_RENDERS[@]}"; do
 done
 
 # Each render costs one handle probe; the section budget stays untouched.
-_MOLE_CONTAINER_CACHE_PROBE_DEADLINE=""
+_VOID_CONTAINER_CACHE_PROBE_DEADLINE=""
 safe_clean() {
     if [[ "${*: -1}" == "Wallpaper agent cache" ]]; then
-        [[ -n "${_MOLE_CONTAINER_CACHE_PROBE_DEADLINE+x}" ]] && _MOLE_CONTAINER_CACHE_PROBE_DEADLINE=spent
+        [[ -n "${_VOID_CONTAINER_CACHE_PROBE_DEADLINE+x}" ]] && _VOID_CONTAINER_CACHE_PROBE_DEADLINE=spent
     fi
 }
 _clean_wallpaper_renders
-echo "SECTION_BUDGET=[${_MOLE_CONTAINER_CACHE_PROBE_DEADLINE}]"
+echo "SECTION_BUDGET=[${_VOID_CONTAINER_CACHE_PROBE_DEADLINE}]"
 
 # A listing larger than the cap cannot show which picture is newest. Without
 # the cap check the real old render below would be offered.
@@ -5898,14 +5898,14 @@ echo "SECTION_BUDGET=[${_MOLE_CONTAINER_CACHE_PROBE_DEADLINE}]"
         printf '1 %s/%s\n%s %s/%s\n' "$folder" "$oldest" "$(date +%s)" "$folder" "$newest"
     }
     _wallpaper_stale_render_files
-    echo "OVERCAP n=${#_MOLE_WALLPAPER_RENDERS[@]}"
+    echo "OVERCAP n=${#_VOID_WALLPAPER_RENDERS[@]}"
 )
 
 mv "$caches/com.apple.wallpaper.caches" "$HOME/real-caches"
 ln -s "$HOME/real-caches" "$caches/com.apple.wallpaper.caches"
 declare -f run_with_timeout > /dev/null || exit 1
 _wallpaper_stale_render_files
-echo "SYMLINK n=${#_MOLE_WALLPAPER_RENDERS[@]}"
+echo "SYMLINK n=${#_VOID_WALLPAPER_RENDERS[@]}"
 EOF
 
     [ "$status" -eq 0 ] || return 1
@@ -5934,7 +5934,7 @@ get_path_size_kb() { printf '2097152\n'; }
 run_with_timeout() { shift; "$@"; }
 du() { printf '2097152 %s\n' "${2:-/tmp}"; }
 for covered in false true; do
-    _MOLE_DERIVED_DATA_COVERED=$covered
+    _VOID_DERIVED_DATA_COVERED=$covered
     echo "PASS:$covered"
     check_large_file_candidates
 done
@@ -6006,10 +6006,10 @@ EOF
 
 @test "browser and external volume root overrides are honored only in test mode" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_CHROME_APP_PATHS="$HOME/override/Chrome.app" \
-        MOLE_EDGE_APP_PATHS="$HOME/override/Edge.app" \
-        MOLE_BRAVE_APP_PATHS="$HOME/override/Brave.app" \
-        MOLE_EXTERNAL_VOLUMES_ROOT="$HOME/override/volumes" \
+        VOID_CHROME_APP_PATHS="$HOME/override/Chrome.app" \
+        VOID_EDGE_APP_PATHS="$HOME/override/Edge.app" \
+        VOID_BRAVE_APP_PATHS="$HOME/override/Brave.app" \
+        VOID_EXTERNAL_VOLUMES_ROOT="$HOME/override/volumes" \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -6018,10 +6018,10 @@ source "$PROJECT_ROOT/lib/clean/user.sh"
 _clean_chromium_old_versions() { shift 3; printf 'PATHS:%s\n' "$*"; }
 for mode in 0 1; do
     echo "MODE:$mode"
-    MOLE_TEST_MODE=$mode MOLE_TEST_NO_AUTH=0 clean_chrome_old_versions
-    MOLE_TEST_MODE=$mode MOLE_TEST_NO_AUTH=0 clean_edge_old_versions
-    MOLE_TEST_MODE=$mode MOLE_TEST_NO_AUTH=0 clean_brave_old_versions
-    printf 'VOLUMES:%s\n' "$(MOLE_TEST_MODE=$mode MOLE_TEST_NO_AUTH=0 external_volume_root)"
+    VOID_TEST_MODE=$mode VOID_TEST_NO_AUTH=0 clean_chrome_old_versions
+    VOID_TEST_MODE=$mode VOID_TEST_NO_AUTH=0 clean_edge_old_versions
+    VOID_TEST_MODE=$mode VOID_TEST_NO_AUTH=0 clean_brave_old_versions
+    printf 'VOLUMES:%s\n' "$(VOID_TEST_MODE=$mode VOID_TEST_NO_AUTH=0 external_volume_root)"
 done
 EOF
 
@@ -6049,7 +6049,7 @@ EOF
             touch -t 202001010000 "$pb/stale-a" "$pb/stale-b"
 
             run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" SIZE_RC="$size_rc" MODE="$mode" \
-                MOLE_CURRENT_COMMAND=clean MOLE_CLEAN_CANCEL_STATUS=0 MOLE_CLEAN_SIZING_TIMEOUTS=0 \
+                VOID_CURRENT_COMMAND=clean VOID_CLEAN_CANCEL_STATUS=0 VOID_CLEAN_SIZING_TIMEOUTS=0 \
                 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -6080,7 +6080,7 @@ total_size_cleaned=0
 total_items=0
 rc=0
 clean_handoff_pasteboard_cache || rc=$?
-printf 'RC=%s CANCEL=%s TIMEOUTS=%s CLEANED=%s\n' "$rc" "${MOLE_CLEAN_CANCEL_STATUS:-0}" "${MOLE_CLEAN_SIZING_TIMEOUTS:-0}" "$files_cleaned"
+printf 'RC=%s CANCEL=%s TIMEOUTS=%s CLEANED=%s\n' "$rc" "${VOID_CLEAN_CANCEL_STATUS:-0}" "${VOID_CLEAN_SIZING_TIMEOUTS:-0}" "$files_cleaned"
 EOF
 
             [ "$status" -eq 0 ] || { echo "$size_rc/$mode: $output"; return 1; }
@@ -6123,8 +6123,8 @@ EOF
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
-_MOLE_PNPM_STORE_PATHS=("$HOME/custom pnpm/store/v11" "$HOME/pnpm-alias/store/v10")
-_mole_pnpm_review_paths
+_VOID_PNPM_STORE_PATHS=("$HOME/custom pnpm/store/v11" "$HOME/pnpm-alias/store/v10")
+_void_pnpm_review_paths
 BASH
     [ "$status" -eq 0 ]
     [ "${#lines[@]}" -eq 2 ]
@@ -6220,7 +6220,7 @@ for d in sys.argv[1:]:
 PY
 
     # 1. End-to-end real mode through bin/clean.sh: socket roots kept, ordinary root cleaned.
-    run env HOME="$sock_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+    run env HOME="$sock_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 _user_cache_root_held_by_singleton() { return 1; }
@@ -6249,16 +6249,16 @@ _user_cache_deno_delete_guard() { return 0; }
 _user_cache_root_held_by_singleton() { return 1; }
 
 run_with_timeout() { return 124; }
-_MOLE_SAFE_CLEAN_SKIP_PATH=""
+_VOID_SAFE_CLEAN_SKIP_PATH=""
 rc=0
 _user_cache_delete_guard "$HOME/Library/Caches/slow-app" || rc=$?
-printf 'TIMEOUT=%s|%s|\n' "$rc" "${_MOLE_SAFE_CLEAN_SKIP_PATH##*/}"
+printf 'TIMEOUT=%s|%s|\n' "$rc" "${_VOID_SAFE_CLEAN_SKIP_PATH##*/}"
 
 run_with_timeout() { return 130; }
-_MOLE_SAFE_CLEAN_SKIP_PATH=""
+_VOID_SAFE_CLEAN_SKIP_PATH=""
 rc=0
 _user_cache_delete_guard "$HOME/Library/Caches/slow-app" || rc=$?
-printf 'SIGNAL=%s|%s|\n' "$rc" "$_MOLE_SAFE_CLEAN_SKIP_PATH"
+printf 'SIGNAL=%s|%s|\n' "$rc" "$_VOID_SAFE_CLEAN_SKIP_PATH"
 
 run_with_timeout() { shift; "$@"; }
 rc=0

@@ -3,11 +3,11 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home home
+    void_test_setup_home home
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -100,7 +100,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 
 small_kb=1
-large_kb=$(((MOLE_ONE_GB_BYTES * 2) / 1024))
+large_kb=$(((VOID_ONE_GB_BYTES * 2) / 1024))
 
 if [[ "$(cleanup_result_color_kb "$small_kb")" == "$GREEN" ]] &&
     [[ "$(cleanup_result_color_kb "$large_kb")" == "$GREEN" ]]; then
@@ -112,20 +112,20 @@ EOF
     [ "$output" = "ok" ]
 }
 
-@test "mole_is_reverse_dns_bundle_id rejects defaults domains and glob-like ids" {
+@test "void_is_reverse_dns_bundle_id rejects defaults domains and glob-like ids" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 
 for valid in "com.example.App" "andriiliakh.Artpaper" "dev.zed.Zed-Nightly" "org.keepassxc.KeePassXC"; do
-    mole_is_reverse_dns_bundle_id "$valid" || {
+    void_is_reverse_dns_bundle_id "$valid" || {
         echo "valid rejected: $valid"
         exit 1
     }
 done
 
 for invalid in "-g" "NSGlobalDomain" "com-example" "com.foo.*" "com.foo.[abc]" "unknown" ""; do
-    if mole_is_reverse_dns_bundle_id "$invalid"; then
+    if void_is_reverse_dns_bundle_id "$invalid"; then
         echo "invalid accepted: $invalid"
         exit 1
     fi
@@ -135,7 +135,7 @@ EOF
     [ "$status" -eq 0 ]
 }
 
-@test "mole_name_has_bundle_id_boundary rejects sibling bundle prefixes" {
+@test "void_name_has_bundle_id_boundary rejects sibling bundle prefixes" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -146,7 +146,7 @@ for valid in \
     "com.example.TestApp.plist" \
     "com.example.TestApp.helper.plist" \
     "/tmp/com.example.TestApp.pkg.bom"; do
-    mole_name_starts_with_bundle_id_boundary "$valid" "$bundle_id" || {
+    void_name_starts_with_bundle_id_boundary "$valid" "$bundle_id" || {
         echo "valid start boundary rejected: $valid"
         exit 1
     }
@@ -156,7 +156,7 @@ for invalid in \
     "group.com.example.TestApp" \
     "TEAM.com.example.TestApp.FileProvider" \
     "com.example.TestApplication.plist"; do
-    if mole_name_starts_with_bundle_id_boundary "$invalid" "$bundle_id"; then
+    if void_name_starts_with_bundle_id_boundary "$invalid" "$bundle_id"; then
         echo "sibling start boundary accepted: $invalid"
         exit 1
     fi
@@ -168,7 +168,7 @@ for valid in \
     "group.com.example.TestApp" \
     "TEAM.com.example.TestApp.FileProvider" \
     "/tmp/com.example.TestApp.pkg.bom"; do
-    mole_name_has_bundle_id_boundary "$valid" "$bundle_id" || {
+    void_name_has_bundle_id_boundary "$valid" "$bundle_id" || {
         echo "valid boundary rejected: $valid"
         exit 1
     }
@@ -180,7 +180,7 @@ for invalid in \
     "xcom.example.TestApp" \
     "com.example.TestAppHelper.plist" \
     "com-example-TestApp.plist"; do
-    if mole_name_has_bundle_id_boundary "$invalid" "$bundle_id"; then
+    if void_name_has_bundle_id_boundary "$invalid" "$bundle_id"; then
         echo "sibling boundary accepted: $invalid"
         exit 1
     fi
@@ -196,7 +196,7 @@ EOF
     stdout_output="$(HOME="$HOME" /bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/core/common.sh'; log_info '$message'")"
     [[ "$stdout_output" == *"$message"* ]] || return 1
 
-    local log_file="$HOME/Library/Logs/mole/mole.log"
+    local log_file="$HOME/Library/Logs/void/void.log"
     [[ -f "$log_file" ]] || return 1
     grep -q "INFO: $message" "$log_file"
 }
@@ -210,7 +210,7 @@ EOF
     [[ -s "$stderr_file" ]] || return 1
     grep -q "$message" "$stderr_file"
 
-    local log_file="$HOME/Library/Logs/mole/mole.log"
+    local log_file="$HOME/Library/Logs/void/void.log"
     [[ -f "$log_file" ]] || return 1
     grep -q "ERROR: $message" "$log_file"
 }
@@ -219,20 +219,20 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-rm -rf "$HOME/Library/Logs/mole"
+rm -rf "$HOME/Library/Logs/void"
 log_operation "clean" "REMOVED" "/tmp/example" "1KB"
 EOF
     [ "$status" -eq 0 ]
 
-    local oplog="$HOME/Library/Logs/mole/operations.log"
+    local oplog="$HOME/Library/Logs/void/operations.log"
     [[ -f "$oplog" ]] || return 1
     grep -Fq "[clean] REMOVED /tmp/example (1KB)" "$oplog"
 }
 
-@test "should_protect_path protects Mole runtime logs" {
+@test "should_protect_path protects Void runtime logs" {
     result="$(
         HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc -c \
-            'source "$PROJECT_ROOT/lib/core/common.sh"; should_protect_path "$HOME/Library/Logs/mole/operations.log" && echo protected || echo not-protected'
+            'source "$PROJECT_ROOT/lib/core/common.sh"; should_protect_path "$HOME/Library/Logs/void/operations.log" && echo protected || echo not-protected'
     )"
     [ "$result" = "protected" ]
 }
@@ -332,7 +332,7 @@ EOF
 }
 
 @test "rotate_log_once only checks log size once per session" {
-    local log_file="$HOME/Library/Logs/mole/mole.log"
+    local log_file="$HOME/Library/Logs/void/void.log"
     mkdir -p "$(dirname "$log_file")"
     if command -v mkfile > /dev/null 2>&1; then
         mkfile -n 1100k "$log_file"
@@ -340,19 +340,19 @@ EOF
         truncate -s 1100k "$log_file"
     fi
 
-    # log.sh calls rotate_log_once at source time and exports MOLE_LOG_ROTATED.
+    # log.sh calls rotate_log_once at source time and exports VOID_LOG_ROTATED.
     # scripts/test.sh sources file_ops.sh, so the whole bats run already carries the
     # marker and a child would skip rotation. Clear it to get a fresh session.
-    env -u MOLE_LOG_ROTATED HOME="$HOME" /bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/core/common.sh'"
+    env -u VOID_LOG_ROTATED HOME="$HOME" /bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/core/common.sh'"
     [[ -f "${log_file}.old" ]] || return 1
 
-    result=$(HOME="$HOME" MOLE_LOG_ROTATED=1 /bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/core/common.sh'; echo \$MOLE_LOG_ROTATED")
+    result=$(HOME="$HOME" VOID_LOG_ROTATED=1 /bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/core/common.sh'; echo \$VOID_LOG_ROTATED")
     [[ "$result" == "1" ]]
 }
 
 @test "drain_pending_input clears stdin buffer under the system Bash" {
     run /bin/bash --noprofile --norc <<'EOF'
-export MOLE_BASE_LOADED=1
+export VOID_BASE_LOADED=1
 source "$PROJECT_ROOT/lib/core/ui.sh"
 printf 'test\ninput' | {
     drain_pending_input
@@ -369,9 +369,9 @@ EOF
 
 @test "drain_pending_input still drains when the optional Perl helper fails" {
     run /bin/bash --noprofile --norc <<'EOF'
-export MOLE_BASE_LOADED=1
+export VOID_BASE_LOADED=1
 source "$PROJECT_ROOT/lib/core/ui.sh"
-_mole_drain_with_perl() { return 127; }
+_void_drain_with_perl() { return 127; }
 printf 'pending\n' | {
     drain_pending_input
     if IFS= read -r -s -n 1 -t 1 remaining; then
@@ -387,7 +387,7 @@ EOF
 
 @test "drain_pending_input retains the byte bound under the system Bash" {
     run /bin/bash --noprofile --norc <<'EOF'
-export MOLE_BASE_LOADED=1
+export VOID_BASE_LOADED=1
 source "$PROJECT_ROOT/lib/core/ui.sh"
 printf '%0101dZ' 0 | {
     drain_pending_input
@@ -404,7 +404,7 @@ EOF
 import subprocess
 
 script = '''
-export MOLE_BASE_LOADED=1
+export VOID_BASE_LOADED=1
 source "$PROJECT_ROOT/lib/core/ui.sh"
 for ((i=0; i<10; i++)); do drain_pending_input; done
 printf 'DONE\\n'
@@ -438,9 +438,9 @@ import subprocess
 import time
 
 script = '''
-export MOLE_BASE_LOADED=1
+export VOID_BASE_LOADED=1
 source "$PROJECT_ROOT/lib/core/ui.sh"
-_mole_drain_with_perl() { return 127; }
+_void_drain_with_perl() { return 127; }
 for ((i=0; i<3; i++)); do drain_pending_input; done
 printf 'DONE\\n'
 '''
@@ -476,7 +476,7 @@ import subprocess
 import termios
 
 script = '''
-export MOLE_BASE_LOADED=1
+export VOID_BASE_LOADED=1
 source "$PROJECT_ROOT/lib/core/ui.sh"
 drain_pending_input 0.1
 printf 'DONE\\n'
@@ -518,7 +518,7 @@ PY
     [ "$status" -eq 0 ]
 }
 
-@test "mole_path_identity assigns the same identity it prints for aliases and missing paths" {
+@test "void_path_identity assigns the same identity it prints for aliases and missing paths" {
     run /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -528,17 +528,17 @@ touch "$file"
 ln "$file" "$dir/hard"
 ln -s "$file" "$dir/link"
 ln -s "$dir/missing" "$dir/dangling"
-id=$(mole_path_identity "$file")
+id=$(void_path_identity "$file")
 [[ "$id" == inode:* ]] || exit 1
 for path in "$file" "$dir/hard" "$dir/link"; do
     actual=""
-    mole_path_identity "$path" actual
+    void_path_identity "$path" actual
     [[ "$actual" == "$id" ]] || exit 1
 done
 for path in "$dir/dangling" "$dir/" "$dir/"$'missing\nname' "$dir/absent"; do
     actual=""
-    mole_path_identity "$path" actual
-    [[ "$actual" == "$(mole_path_identity "$path")" ]] || exit 1
+    void_path_identity "$path" actual
+    [[ "$actual" == "$(void_path_identity "$path")" ]] || exit 1
 done
 [[ "$actual" == "path:$dir/absent" ]] || exit 1
 EOF
@@ -551,21 +551,21 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 dir="$HOME/Library/Containers/com.example.app/Data"
 scope=""
-_mole_user_cache_scope "$dir/Library/Caches/image" scope
+_void_user_cache_scope "$dir/Library/Caches/image" scope
 [[ "$scope" == 'com.example.app|container' ]] || exit 1
-[[ "$(_mole_user_cache_scope "$dir/Library/Caches/image")" == "$scope" ]] || exit 1
-if _mole_user_cache_scope "$dir/tmp/image" scope; then exit 1; fi
+[[ "$(_void_user_cache_scope "$dir/Library/Caches/image")" == "$scope" ]] || exit 1
+if _void_user_cache_scope "$dir/tmp/image" scope; then exit 1; fi
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
-@test "mole_ascii_lowercase matches LC_ALL=C tr byte for byte" {
+@test "void_ascii_lowercase matches LC_ALL=C tr byte for byte" {
     run /bin/bash --noprofile --norc << 'EOF'
 source "$PROJECT_ROOT/lib/core/common.sh"
 while IFS= read -r sample; do
     expected=$(printf '%s' "$sample" | LC_ALL=C tr '[:upper:]' '[:lower:]')
     actual=""
-    mole_ascii_lowercase actual "$sample"
+    void_ascii_lowercase actual "$sample"
     [[ "$actual" == "$expected" ]] || { printf 'MISMATCH [%s] [%s] [%s]\n' "$sample" "$actual" "$expected"; exit 1; }
 done << 'SAMPLES'
 com.Apple.SystemSettings
@@ -705,7 +705,7 @@ EOF
 
 @test "format_path_link shows a short label inside a link to the full path" {
     output="$(
-        HOME="$HOME" MOLE_ANSI_SUPPORTED_CACHE=0 /bin/bash --noprofile --norc << 'EOF'
+        HOME="$HOME" VOID_ANSI_SUPPORTED_CACHE=0 /bin/bash --noprofile --norc << 'EOF'
 source "$PROJECT_ROOT/lib/core/common.sh"
 format_path_link "$HOME/Library/Application Support/MobileSync/Backup" "…/MobileSync/Backup"
 EOF
@@ -765,7 +765,7 @@ EOF
 	run grep -R -I -nF '0;90m' \
         "$PROJECT_ROOT/lib" \
         "$PROJECT_ROOT/bin" \
-        "$PROJECT_ROOT/mole" \
+        "$PROJECT_ROOT/void" \
         "$PROJECT_ROOT/cmd/analyze"
 
     [ "$status" -eq 1 ]
@@ -776,14 +776,14 @@ EOF
 	run grep -R -I -nF '38;5;244' \
         "$PROJECT_ROOT/lib" \
         "$PROJECT_ROOT/bin" \
-        "$PROJECT_ROOT/mole" \
+        "$PROJECT_ROOT/void" \
         "$PROJECT_ROOT/cmd/analyze"
 
     [ "$status" -eq 1 ]
     [ -z "$output" ]
 }
 
-@test "mole_pgrep_any distinguishes active, inactive, and unknown probes" {
+@test "void_pgrep_any distinguishes active, inactive, and unknown probes" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -797,11 +797,11 @@ pgrep() {
     return 1
 }
 
-mole_pgrep_any -x missing -f active
+void_pgrep_any -x missing -f active
 set +e
-mole_pgrep_any -x missing -f absent
+void_pgrep_any -x missing -f absent
 inactive_rc=$?
-mole_pgrep_any -x missing -f broken
+void_pgrep_any -x missing -f broken
 unknown_rc=$?
 set -e
 printf 'inactive=%s unknown=%s\n' "$inactive_rc" "$unknown_rc"
@@ -811,7 +811,7 @@ EOF
     [[ "$output" == *"inactive=1 unknown=2"* ]]
 }
 
-@test "mole_darwin_user_cache_root validates trusted getconf output" {
+@test "void_darwin_user_cache_root validates trusted getconf output" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -828,19 +828,19 @@ run_with_timeout() {
     esac
 }
 
-valid=$(mole_darwin_user_cache_root)
+valid=$(void_darwin_user_cache_root)
 relative_rc=0
 traversal_rc=0
 root_rc=0
 timeout_rc=0
 resolver_mode=relative
-mole_darwin_user_cache_root > /dev/null 2>&1 || relative_rc=$?
+void_darwin_user_cache_root > /dev/null 2>&1 || relative_rc=$?
 resolver_mode=traversal
-mole_darwin_user_cache_root > /dev/null 2>&1 || traversal_rc=$?
+void_darwin_user_cache_root > /dev/null 2>&1 || traversal_rc=$?
 resolver_mode=root
-mole_darwin_user_cache_root > /dev/null 2>&1 || root_rc=$?
+void_darwin_user_cache_root > /dev/null 2>&1 || root_rc=$?
 resolver_mode=timeout
-mole_darwin_user_cache_root > /dev/null 2>&1 || timeout_rc=$?
+void_darwin_user_cache_root > /dev/null 2>&1 || timeout_rc=$?
 printf 'valid=%s relative=%s traversal=%s root=%s timeout=%s\n' \
     "$valid" "$relative_rc" "$traversal_rc" "$root_rc" "$timeout_rc"
 EOF
@@ -849,7 +849,7 @@ EOF
     [[ "$output" == *"valid=/var/folders/example/C relative=1 traversal=1 root=1 timeout=124"* ]]
 }
 
-@test "mole_go_cache_root validates owner output and propagates timeout" {
+@test "void_go_cache_root validates owner output and propagates timeout" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -868,20 +868,20 @@ run_with_timeout() {
     esac
 }
 
-build=$(mole_go_cache_root GOCACHE)
-module=$(mole_go_cache_root GOMODCACHE)
+build=$(void_go_cache_root GOCACHE)
+module=$(void_go_cache_root GOMODCACHE)
 relative_rc=0
 traversal_rc=0
 broad_rc=0
 timeout_rc=0
 resolver_mode=relative
-mole_go_cache_root GOCACHE > /dev/null 2>&1 || relative_rc=$?
+void_go_cache_root GOCACHE > /dev/null 2>&1 || relative_rc=$?
 resolver_mode=traversal
-mole_go_cache_root GOCACHE > /dev/null 2>&1 || traversal_rc=$?
+void_go_cache_root GOCACHE > /dev/null 2>&1 || traversal_rc=$?
 resolver_mode=broad
-mole_go_cache_root GOMODCACHE > /dev/null 2>&1 || broad_rc=$?
+void_go_cache_root GOMODCACHE > /dev/null 2>&1 || broad_rc=$?
 resolver_mode=timeout
-mole_go_cache_root GOCACHE > /dev/null 2>&1 || timeout_rc=$?
+void_go_cache_root GOCACHE > /dev/null 2>&1 || timeout_rc=$?
 printf 'build=%s module=%s relative=%s traversal=%s broad=%s timeout=%s\n' \
     "$build" "$module" "$relative_rc" "$traversal_rc" "$broad_rc" "$timeout_rc"
 EOF
@@ -890,23 +890,23 @@ EOF
     [[ "$output" == *"build=$HOME/custom-go-build module=$HOME/custom-go-mod relative=1 traversal=1 broad=1 timeout=124"* ]]
 }
 
-@test "mole_deno_cache_root accepts narrow absolute roots and rejects unsafe ones" {
+@test "void_deno_cache_root accepts narrow absolute roots and rejects unsafe ones" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 
-default=$(mole_deno_cache_root)
+default=$(void_deno_cache_root)
 DENO_DIR="$HOME/custom-deno/"
-custom=$(mole_deno_cache_root)
+custom=$(void_deno_cache_root)
 relative_rc=0
 traversal_rc=0
 broad_rc=0
 DENO_DIR="tmp/deno"
-mole_deno_cache_root > /dev/null 2>&1 || relative_rc=$?
+void_deno_cache_root > /dev/null 2>&1 || relative_rc=$?
 DENO_DIR="$HOME/cache/../deno"
-mole_deno_cache_root > /dev/null 2>&1 || traversal_rc=$?
+void_deno_cache_root > /dev/null 2>&1 || traversal_rc=$?
 DENO_DIR="$HOME/Library/Caches"
-mole_deno_cache_root > /dev/null 2>&1 || broad_rc=$?
+void_deno_cache_root > /dev/null 2>&1 || broad_rc=$?
 printf 'default=%s custom=%s relative=%s traversal=%s broad=%s\n' \
     "$default" "$custom" "$relative_rc" "$traversal_rc" "$broad_rc"
 EOF
@@ -972,7 +972,7 @@ for probe in "${probes[@]}"; do
         if [[ "$probe" == $pattern ]]; then expected=0; break; fi
     done
     actual=1
-    _mole_matches_protected_glob "$probe" "$_MOLE_CLEAN_PROTECTED_GLOB" && actual=0
+    _void_matches_protected_glob "$probe" "$_VOID_CLEAN_PROTECTED_GLOB" && actual=0
     [[ "$actual" == "$expected" ]] || { echo "mismatch: $probe"; exit 1; }
 done
 # A caller with nocasematch keeps its locale's case folding: U+212A, the
@@ -1101,7 +1101,7 @@ EOF2
     result=$(HOME="$HOME" /bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/core/common.sh'; should_protect_from_uninstall 'org.pqrs.Karabiner-Elements.Settings' && echo 'protected' || echo 'not-protected'")
     [ "$result" = "not-protected" ]
 
-    # The main app bundle id (the actual `mo uninstall --list` key) behaves the same:
+    # The main app bundle id (the actual `vo uninstall --list` key) behaves the same:
     # removable from uninstall, still data-protected during clean.
     result=$(HOME="$HOME" /bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/core/common.sh'; should_protect_from_uninstall 'org.pqrs.Karabiner-Elements' && echo 'protected' || echo 'not-protected'")
     [ "$result" = "not-protected" ]
@@ -1146,7 +1146,7 @@ EOF2
 @test "start_inline_spinner and stop_inline_spinner work in non-TTY" {
     result=$(HOME="$HOME" /bin/bash --noprofile --norc << 'EOF'
 source "$PROJECT_ROOT/lib/core/common.sh"
-MOLE_SPINNER_PREFIX="  " start_inline_spinner "Testing..."
+VOID_SPINNER_PREFIX="  " start_inline_spinner "Testing..."
 sleep 0.1
 stop_inline_spinner
 echo "done"
@@ -1225,7 +1225,7 @@ EOF
                     tries=$((tries + 1))
                 done
             }
-            MOLE_SPINNER_PREFIX="  " start_inline_spinner "Phase one..."
+            VOID_SPINNER_PREFIX="  " start_inline_spinner "Phase one..."
             pid_before="$INLINE_SPINNER_PID"
             control_dir="$INLINE_SPINNER_CONTROL_DIR"
             control_mode=$(/usr/bin/stat -f%Lp "$control_dir")
@@ -1330,7 +1330,7 @@ EOF
 @test "safe_clear_lines emits the same erase sequence per line to the target device" {
     local out="$HOME/clear-lines.out"
     run /bin/bash --noprofile --norc -c \
-        "export MOLE_ANSI_SUPPORTED_CACHE=0; source '$PROJECT_ROOT/lib/core/common.sh'; safe_clear_lines 2 '$out'"
+        "export VOID_ANSI_SUPPORTED_CACHE=0; source '$PROJECT_ROOT/lib/core/common.sh'; safe_clear_lines 2 '$out'"
     [ "$status" -eq 0 ]
 
     expected="$(printf '\033[1A\r\033[2K\033[1A\r\033[2K')"
@@ -1338,32 +1338,32 @@ EOF
 }
 
 @test "read_key maps j/k/h/l to navigation" {
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'j' | read_key"
+    run /bin/bash -c "export VOID_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'j' | read_key"
     [ "$output" = "DOWN" ]
 
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'k' | read_key"
+    run /bin/bash -c "export VOID_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'k' | read_key"
     [ "$output" = "UP" ]
 
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'h' | read_key"
+    run /bin/bash -c "export VOID_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'h' | read_key"
     [ "$output" = "LEFT" ]
 
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'l' | read_key"
+    run /bin/bash -c "export VOID_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'l' | read_key"
     [ "$output" = "RIGHT" ]
 }
 
 @test "read_key maps uppercase J/K/H/L to navigation" {
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'J' | read_key"
+    run /bin/bash -c "export VOID_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'J' | read_key"
     [ "$output" = "DOWN" ]
 
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'K' | read_key"
+    run /bin/bash -c "export VOID_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'K' | read_key"
     [ "$output" = "UP" ]
 }
 
 @test "read_key maps gg to TOP and a lone g to OTHER" {
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf 'gg' | read_key"
+    run /bin/bash -c "export VOID_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf 'gg' | read_key"
     [ "$output" = "TOP" ]
 
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf 'g' | read_key"
+    run /bin/bash -c "export VOID_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf 'g' | read_key"
     [ "$output" = "OTHER" ]
 }
 
@@ -1376,16 +1376,16 @@ EOF
     major=$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"' 2> /dev/null || echo 99)
     [[ "$major" -lt 4 ]] || skip "/bin/bash is not a 3.x build"
 
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf 'gg' | read_key"
+    run /bin/bash -c "export VOID_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf 'gg' | read_key"
     [ "$output" = "TOP" ]
 }
 
 @test "read_key decodes physical paging and home keys in navigation and text modes" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'EOF'
-export MOLE_BASE_LOADED=1
+export VOID_BASE_LOADED=1
 source "$PROJECT_ROOT/lib/core/ui.sh"
 for mode in 0 1; do
-    export MOLE_READ_KEY_FORCE_CHAR=$mode
+    export VOID_READ_KEY_FORCE_CHAR=$mode
     for pair in '5~ LEFT' '6~ RIGHT' 'H TOP' 'F BOTTOM' '1~ TOP' '4~ BOTTOM' '7~ TOP' '8~ BOTTOM'; do
         sequence=${pair%% *}
         expected=${pair#* }
@@ -1398,7 +1398,7 @@ EOF
 }
 
 @test "truncate_by_display_width prints strings that look like echo options" {
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; truncate_by_display_width '-n' 10; truncate_by_display_width '-e' 10"
+    run /bin/bash -c "export VOID_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; truncate_by_display_width '-n' 10; truncate_by_display_width '-e' 10"
     [ "$status" -eq 0 ]
     [ "$output" = $'-n\n-e' ]
 }
@@ -1415,7 +1415,7 @@ EOF
 }
 
 @test "truncate_by_display_width counts ASCII as one column (#1918)" {
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; truncate_by_display_width 'abcdefghijklmnop' 10; truncate_by_display_width '中文abcdefghij' 10"
+    run /bin/bash -c "export VOID_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; truncate_by_display_width 'abcdefghijklmnop' 10; truncate_by_display_width '中文abcdefghij' 10"
     [ "$status" -eq 0 ]
     [ "$output" = $'abcdefg...\n中文abc...' ]
 }
@@ -1477,7 +1477,7 @@ EOF
 EOF
     run /bin/bash --noprofile --norc -c '
         set -euo pipefail
-        export MOLE_BASE_LOADED=1
+        export VOID_BASE_LOADED=1
         source "$1/lib/core/ui.sh"
         while IFS="|" read -r want escaped; do
             printf -v name "%b" "$escaped"
@@ -1492,50 +1492,50 @@ EOF
     [ "$output" = "done" ]
 }
 
-@test "mole_terminal_safe_text drops invisible marks and keeps ZWJ" {
+@test "void_terminal_safe_text drops invisible marks and keeps ZWJ" {
     run /bin/bash --noprofile --norc -c '
         source "$1/lib/core/log.sh"
-        printf "%s|" "$(mole_terminal_safe_text $'"'"'\xe2\x80\x8eWhatsApp'"'"')" \
-            "$(mole_terminal_safe_text $'"'"'\xe2\x80\x8f\xe2\x80\x8f'"'"')"
-        mixed=$(mole_terminal_safe_text $'"'"'a\xe2\x80\x8db\ttab'"'"')
+        printf "%s|" "$(void_terminal_safe_text $'"'"'\xe2\x80\x8eWhatsApp'"'"')" \
+            "$(void_terminal_safe_text $'"'"'\xe2\x80\x8f\xe2\x80\x8f'"'"')"
+        mixed=$(void_terminal_safe_text $'"'"'a\xe2\x80\x8db\ttab'"'"')
         [[ "$mixed" == $'"'"'a\xe2\x80\x8db tab'"'"' ]] && echo zwj-kept
     ' _ "$PROJECT_ROOT"
     [ "$status" -eq 0 ]
     [ "$output" = "WhatsApp|"$'\xe2\x80\x8f\xe2\x80\x8f'"|zwj-kept" ]
 }
 
-@test "read_key respects MOLE_READ_KEY_FORCE_CHAR" {
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; export MOLE_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'j' | read_key"
+@test "read_key respects VOID_READ_KEY_FORCE_CHAR" {
+    run /bin/bash -c "export VOID_BASE_LOADED=1; export VOID_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; echo -n 'j' | read_key"
     [ "$output" = "CHAR:j" ]
 }
 
 @test "read_key keeps Ctrl-C as quit when forcing printable characters" {
-    run /bin/bash -c "export MOLE_BASE_LOADED=1; export MOLE_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf '\\003' | read_key"
+    run /bin/bash -c "export VOID_BASE_LOADED=1; export VOID_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf '\\003' | read_key"
     [ "$output" = "QUIT" ]
 }
 
 @test "read_key passes UTF-8 high bytes as CHAR under LC_ALL=C while rejecting control bytes" {
-    run env LC_ALL=C LANG=C /bin/bash -c "export MOLE_BASE_LOADED=1; export MOLE_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf '\\303\\251' | read_key"
+    run env LC_ALL=C LANG=C /bin/bash -c "export VOID_BASE_LOADED=1; export VOID_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf '\\303\\251' | read_key"
     [ "$status" -eq 0 ]
     [ "$output" = $'CHAR:\xc3' ]
 
-    run env LC_ALL=C LANG=C /bin/bash -c "export MOLE_BASE_LOADED=1; export MOLE_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf '\\001' | read_key"
+    run env LC_ALL=C LANG=C /bin/bash -c "export VOID_BASE_LOADED=1; export VOID_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf '\\001' | read_key"
     [ "$status" -eq 0 ]
     [ "$output" = "OTHER" ]
 
-    run env LC_ALL=C LANG=C /bin/bash -c "export MOLE_BASE_LOADED=1; export MOLE_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf '\\t' | read_key"
+    run env LC_ALL=C LANG=C /bin/bash -c "export VOID_BASE_LOADED=1; export VOID_READ_KEY_FORCE_CHAR=1; source '$PROJECT_ROOT/lib/core/ui.sh'; printf '\\t' | read_key"
     [ "$status" -eq 0 ]
     [ "$output" = "OTHER" ]
 }
 
-@test "ensure_sudo_session returns 1 and sets MOLE_SUDO_ESTABLISHED=false in test mode" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'SCRIPT'
+@test "ensure_sudo_session returns 1 and sets VOID_SUDO_ESTABLISHED=false in test mode" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'SCRIPT'
 source "$PROJECT_ROOT/lib/core/base.sh"
 source "$PROJECT_ROOT/lib/core/sudo.sh"
-MOLE_SUDO_ESTABLISHED=""
+VOID_SUDO_ESTABLISHED=""
 ensure_sudo_session "Test prompt" && rc=0 || rc=$?
 echo "EXIT=$rc"
-echo "FLAG=$MOLE_SUDO_ESTABLISHED"
+echo "FLAG=$VOID_SUDO_ESTABLISHED"
 SCRIPT
 
     [ "$status" -eq 0 ]
@@ -1544,7 +1544,7 @@ SCRIPT
 }
 
 @test "sudo helpers do not invoke sudo in no-auth test mode" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'SCRIPT'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'SCRIPT'
 source "$PROJECT_ROOT/lib/core/base.sh"
 source "$PROJECT_ROOT/lib/core/sudo.sh"
 sudo() {
@@ -1576,7 +1576,7 @@ source "$PROJECT_ROOT/lib/core/base.sh"
 source "$PROJECT_ROOT/lib/core/sudo.sh"
 has_sudo_session() { return 0; }
 export -f has_sudo_session
-MOLE_SUDO_ESTABLISHED="true"
+VOID_SUDO_ESTABLISHED="true"
 ensure_sudo_session "Test prompt"
 echo "EXIT=$?"
 SCRIPT
@@ -1586,7 +1586,7 @@ SCRIPT
 }
 
 @test "adopt_sudo_session starts keepalive for cached sudo" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/base.sh"
 source "$PROJECT_ROOT/lib/core/sudo.sh"
@@ -1602,8 +1602,8 @@ _stop_sudo_keepalive() { :; }
 
 adopt_sudo_session
 echo "EXIT=$?"
-echo "FLAG=$MOLE_SUDO_ESTABLISHED"
-echo "PID=$MOLE_SUDO_KEEPALIVE_PID"
+echo "FLAG=$VOID_SUDO_ESTABLISHED"
+echo "PID=$VOID_SUDO_KEEPALIVE_PID"
 SCRIPT
 
     [ "$status" -eq 0 ]
@@ -1637,13 +1637,13 @@ SCRIPT
     cat > "$fixture" <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-export MOLE_DELETE_MODE=trash
+export VOID_DELETE_MODE=trash
 mkdir -p "$HOME/spinner-victim"
-_mole_move_to_trash() { return "$MOLE_ERR_PRIVACY_DENIED"; }
+_void_move_to_trash() { return "$VOID_ERR_PRIVACY_DENIED"; }
 start_inline_spinner "Cleaning fixture..."
 /bin/sleep 0.15
 rc=0
-mole_delete "$HOME/spinner-victim" false > /dev/null || rc=$?
+void_delete "$HOME/spinner-victim" false > /dev/null || rc=$?
 after="$INLINE_SPINNER_PID"
 printf 'AFTER:%s:%s\n' "$rc" "$after" >&2
 stop_inline_spinner
@@ -1651,7 +1651,7 @@ start_inline_spinner "Second fixture..."
 /bin/sleep 0.15
 stop_inline_spinner 2> "$HOME/non-tty-stop"
 /bin/sleep 0.15
-[[ $rc -eq $MOLE_ERR_PRIVACY_DENIED && -z "$after" && -d "$HOME/spinner-victim" ]] || exit 1
+[[ $rc -eq $VOID_ERR_PRIVACY_DENIED && -z "$after" && -d "$HOME/spinner-victim" ]] || exit 1
 [[ ! -s "$HOME/non-tty-stop" ]] || exit 1
 SCRIPT
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TERM=xterm-256color \
@@ -1667,7 +1667,7 @@ assert b'Cleaning fixture...' not in raw.split(b'Error:', 1)[1], raw
 PY
 }
 
-@test "loading Mole turns off an inherited noclobber so scratch rewrites succeed" {
+@test "loading Void turns off an inherited noclobber so scratch rewrites succeed" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" SHELLOPTS=noclobber /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 [[ $- == *C* ]] || { echo "fixture did not inherit noclobber"; exit 1; }
@@ -1688,7 +1688,7 @@ EOF
     [ "$status" -eq 0 ]
 }
 
-@test "loading Mole appends /usr/sbin and /sbin to a PATH without them" {
+@test "loading Void appends /usr/sbin and /sbin to a PATH without them" {
     run env -i HOME="$HOME" PATH="/usr/bin:/bin" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/base.sh"
@@ -1728,7 +1728,7 @@ for allowed in '    n=$("$SYSCTL_CMD" -n hw.ncpu)' '    [[ "$(/usr/sbin/sysctl -
     fi
 done
 matched=$(find "$PROJECT_ROOT/lib" "$PROJECT_ROOT/bin" -name '*.sh' -print0 |
-    xargs -0 grep -nE "$pattern" "$PROJECT_ROOT/mole" "$PROJECT_ROOT/install.sh" |
+    xargs -0 grep -nE "$pattern" "$PROJECT_ROOT/void" "$PROJECT_ROOT/install.sh" |
     grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)
 if [[ -n "$matched" ]]; then
     echo "sysctl resolved through PATH: $matched"
@@ -1766,7 +1766,7 @@ printf '%s\n' '    /usr/bin/find /private/var/folders -type d \( -depth 3 ! -nam
 # flag on the next line slipped past a per-line match once.
 joined=$(find "$PROJECT_ROOT/lib" "$PROJECT_ROOT/bin" -name '*.sh' -print0 |
     xargs -0 awk 'FNR == 1 { buf = "" } /\\$/ { if (buf == "") start = FNR; buf = buf substr($0, 1, length($0) - 1) " "; next } { if (buf != "") { print FILENAME ":" start ":" buf $0; buf = "" } else print FILENAME ":" FNR ":" $0 }' \
-        "$PROJECT_ROOT/mole" "$PROJECT_ROOT/install.sh")
+        "$PROJECT_ROOT/void" "$PROJECT_ROOT/install.sh")
 printf '%s\n' 'x.sh:1:    run_with_timeout 5 stat -f%m "$e"' | grep -qE ":.*$pattern" || { echo "matcher missed a joined line"; exit 1; }
 matched=$(printf '%s\n' "$joined" | grep -E "$pattern" |
     grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)
@@ -1796,10 +1796,10 @@ EOF
 
     run env HOME="$HOME" /bin/bash --noprofile --norc -c "
 source '$PROJECT_ROOT/lib/core/common.sh'
-unset MOLE_HAS_FDA
+unset VOID_HAS_FDA
 rc=0
 has_full_disk_access || rc=\$?
-printf '%s:%s\n' \"\$rc\" \"\$MOLE_HAS_FDA\"
+printf '%s:%s\n' \"\$rc\" \"\$VOID_HAS_FDA\"
 "
     chmod 755 "$HOME/Library/Mail/V10"
     chmod 644 "$HOME/Library/Messages/chat.db"
@@ -1815,10 +1815,10 @@ printf '%s:%s\n' \"\$rc\" \"\$MOLE_HAS_FDA\"
 
     run env HOME="$HOME" /bin/bash --noprofile --norc -c "
 source '$PROJECT_ROOT/lib/core/common.sh'
-unset MOLE_HAS_FDA
+unset VOID_HAS_FDA
 rc=0
 has_full_disk_access || rc=\$?
-printf '%s:%s\n' \"\$rc\" \"\$MOLE_HAS_FDA\"
+printf '%s:%s\n' \"\$rc\" \"\$VOID_HAS_FDA\"
 "
     rm -rf "$HOME/Library"
 
@@ -1830,32 +1830,32 @@ printf '%s:%s\n' \"\$rc\" \"\$MOLE_HAS_FDA\"
 
     run env HOME="$HOME" /bin/bash --noprofile --norc -c "
 source '$PROJECT_ROOT/lib/core/common.sh'
-unset MOLE_HAS_FDA
+unset VOID_HAS_FDA
 rc=0
 has_full_disk_access || rc=\$?
-printf '%s:%s\n' \"\$rc\" \"\$MOLE_HAS_FDA\"
+printf '%s:%s\n' \"\$rc\" \"\$VOID_HAS_FDA\"
 "
 
     [ "$output" = "2:unknown" ]
 }
 
-@test "mole_count_label keeps one item singular" {
+@test "void_count_label keeps one item singular" {
     # shellcheck disable=SC2016  # inner bash expands these from its environment
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc -c '
         source "$PROJECT_ROOT/lib/core/base.sh"
-        printf "%s|%s|%s\n" "$(mole_count_label 1 dir)" "$(mole_count_label 0 item)" "$(mole_count_label 12 item)"
+        printf "%s|%s|%s\n" "$(void_count_label 1 dir)" "$(void_count_label 0 item)" "$(void_count_label 12 item)"
     '
     [ "$status" -eq 0 ] || return 1
     [ "$output" = "1 dir|0 items|12 items" ]
 }
 
-@test "mole_applescript_escape leaves no bare quote or trailing backslash in an AppleScript literal" {
+@test "void_applescript_escape leaves no bare quote or trailing backslash in an AppleScript literal" {
     cat > "$HOME/escape_probe.sh" << 'PROBE'
 source "$1/lib/core/base.sh"
 bad=0
 samples=('plain' 'a"b' 'a\b' 'x\"; do shell script "id"' $'two\nlines' 'ends\' '')
 for sample in "${samples[@]}"; do
-    mole_applescript_escape out "$sample"
+    void_applescript_escape out "$sample"
     # Drop every escaped pair; a surviving quote or backslash would end the literal early.
     rest=${out//\\\\/}
     rest=${rest//\\\"/}
@@ -1866,7 +1866,7 @@ for sample in "${samples[@]}"; do
             ;;
     esac
 done
-mole_applescript_escape out 'a"b\c'
+void_applescript_escape out 'a"b\c'
 [[ "$out" == 'a\"b\\c' ]] || {
     bad=1
     printf 'wrong: %s\n' "$out"
@@ -1878,9 +1878,9 @@ PROBE
     [ "$status" -eq 0 ]
 }
 
-@test "AppleScript string literals built from bundle names use mole_applescript_escape" {
+@test "AppleScript string literals built from bundle names use void_applescript_escape" {
     for f in lib/core/sudo.sh lib/core/app_protection.sh lib/uninstall/batch.sh; do
-        run grep -c '^[^#]*mole_applescript_escape ' "$PROJECT_ROOT/$f"
+        run grep -c '^[^#]*void_applescript_escape ' "$PROJECT_ROOT/$f"
         [ "$status" -eq 0 ]
         [ "$output" -ge 1 ]
         run grep -nE '^[^#]*\$\{[a-z_]+//\\\\"/' "$PROJECT_ROOT/$f"
@@ -1888,29 +1888,29 @@ PROBE
     done
 }
 
-@test "mole_tilde_path abbreviates HOME only at a path boundary" {
+@test "void_tilde_path abbreviates HOME only at a path boundary" {
     run /bin/bash --noprofile --norc -c '
         source "$1/lib/core/base.sh"
         HOME=/Users/test
-        printf "%s|" "$(mole_tilde_path /Users/test)" "$(mole_tilde_path "/Users/test/a b")" \
-            "$(mole_tilde_path /Users/tester/x)" "$(mole_tilde_path /opt/Users/test)" "$(mole_tilde_path "")"
+        printf "%s|" "$(void_tilde_path /Users/test)" "$(void_tilde_path "/Users/test/a b")" \
+            "$(void_tilde_path /Users/tester/x)" "$(void_tilde_path /opt/Users/test)" "$(void_tilde_path "")"
         HOME=/Users/test/
-        printf "%s|" "$(mole_tilde_path /Users/test)" "$(mole_tilde_path /Users/test/x)"
+        printf "%s|" "$(void_tilde_path /Users/test)" "$(void_tilde_path /Users/test/x)"
         HOME=""
-        printf "%s|" "$(mole_tilde_path /Applications/Foo.app)" "$(mole_tilde_path "")"
+        printf "%s|" "$(void_tilde_path /Applications/Foo.app)" "$(void_tilde_path "")"
         HOME=/
-        printf "%s|" "$(mole_tilde_path /Applications/Foo.app)"
+        printf "%s|" "$(void_tilde_path /Applications/Foo.app)"
     ' _ "$PROJECT_ROOT"
     [ "$status" -eq 0 ]
     [ "$output" = '~|~/a b|/Users/tester/x|/opt/Users/test||~|~/x|/Applications/Foo.app||/Applications/Foo.app|' ]
 }
 
-@test "HOME is shown as ~ through mole_tilde_path, never a string-prefix patsub" {
+@test "HOME is shown as ~ through void_tilde_path, never a string-prefix patsub" {
     # ${path/#$HOME/~} cuts a sibling such as /Users/tester to ~er, and bash 5.3+
     # tilde-expands the literal ~ so the replacement does nothing at all.
-    run grep -rnE '^[^#]*/#\$\{?HOME\}?/' "$PROJECT_ROOT/mole" "$PROJECT_ROOT/bin" "$PROJECT_ROOT/lib"
+    run grep -rnE '^[^#]*/#\$\{?HOME\}?/' "$PROJECT_ROOT/void" "$PROJECT_ROOT/bin" "$PROJECT_ROOT/lib"
     [ "$status" -eq 1 ]
-    run grep -rcE '^[^#]*mole_tilde_path "' "$PROJECT_ROOT/bin" "$PROJECT_ROOT/lib"
+    run grep -rcE '^[^#]*void_tilde_path "' "$PROJECT_ROOT/bin" "$PROJECT_ROOT/lib"
     local total=0 count
     while IFS=: read -r _ count; do total=$((total + count)); done <<< "$output"
     [ "$total" -ge 20 ]

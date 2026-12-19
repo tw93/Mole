@@ -4,12 +4,12 @@ load helpers/common
 load helpers/purge
 
 setup_file() {
-	export MOLE_PURGE_YES=1
-	mole_test_setup_home purge-extended-home
+	export VOID_PURGE_YES=1
+	void_test_setup_home purge-extended-home
 }
 
 teardown_file() {
-	mole_test_teardown_home
+	void_test_teardown_home
 }
 
 setup() {
@@ -45,7 +45,7 @@ printf() {
         builtin printf "$@"
     fi
 }
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 clean_project_artifacts </dev/null
 [[ -d "$HOME/www/a-bad/node_modules" && -d "$HOME/www/b-control/node_modules" ]] || exit 1
 EOF_RESULT
@@ -63,7 +63,7 @@ EOF_RESULT
 # array (menu_options, item_paths, item_sizes, …) was in size order.
 # Effect: the "Full path" footer showed the wrong project for the highlighted
 # item, and the confirmation dialog listed paths that did not match the
-# selection. See https://github.com/tw93/Mole/issues/647
+# selection. See https://github.com/PandaUprising/Void/issues/647
 #
 # These tests run clean_project_artifacts under a pseudo-terminal (so the
 # interactive code path is taken and select_purge_categories is called).
@@ -91,7 +91,7 @@ EOF_RESULT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
-mkdir -p "$HOME/.cache/mole"
+mkdir -p "$HOME/.cache/void"
 export XDG_CACHE_HOME="$HOME/.cache"
 export TERM="dumb"
 PURGE_SEARCH_PATHS=("$HOME/www")
@@ -156,7 +156,7 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
-mkdir -p "$HOME/.cache/mole"
+mkdir -p "$HOME/.cache/void"
 export XDG_CACHE_HOME="$HOME/.cache"
 export TERM="dumb"
 PURGE_SEARCH_PATHS=("$HOME/www")
@@ -218,7 +218,7 @@ SCRIPT
 	project_id0=$(grep '^PROJECT_ID\[0\]=' "$capture_file" | head -1 | cut -d= -f2-)
 	project_path0=$(grep '^PROJECT_PATH\[0\]=' "$capture_file" | head -1 | cut -d= -f2-)
 	rm -f "$capture_file"
-	expected_project_id0=$(/bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/core/common.sh'; mole_path_identity '$HOME/www/beta'")
+	expected_project_id0=$(/bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/core/common.sh'; void_path_identity '$HOME/www/beta'")
 
 	# PURGE_CATEGORY_SIZES must be sorted descending (largest first).
 	[ "${sizes[0]}" -gt "${sizes[1]}" ]
@@ -251,7 +251,7 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
-mkdir -p "$HOME/.cache/mole"
+mkdir -p "$HOME/.cache/void"
 export XDG_CACHE_HOME="$HOME/.cache"
 export TERM="dumb"
 PURGE_SEARCH_PATHS=("$HOME/www")
@@ -314,7 +314,7 @@ SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
-mkdir -p "$HOME/.cache/mole"
+mkdir -p "$HOME/.cache/void"
 export XDG_CACHE_HOME="$HOME/.cache"
 export TERM="dumb"
 PURGE_SEARCH_PATHS=("$HOME/www")
@@ -347,7 +347,7 @@ SCRIPT
 	project_path0=$(grep '^PROJECT_PATH\[0\]=' "$capture_file" | cut -d= -f2-)
 	project_path1=$(grep '^PROJECT_PATH\[1\]=' "$capture_file" | cut -d= -f2-)
 	rm -f "$capture_file"
-	expected_project_id=$(/bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/core/common.sh'; mole_path_identity '$HOME/www/unmarked'")
+	expected_project_id=$(/bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/core/common.sh'; void_path_identity '$HOME/www/unmarked'")
 	printf -v expected_project_path '~%s' '/www/unmarked'
 
 	[ "$project_id0" = "$expected_project_id" ] || return 1
@@ -370,7 +370,7 @@ SCRIPT
 	cat > "$script_file" << SCRIPT
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
-mkdir -p "$HOME/.cache/mole"
+mkdir -p "$HOME/.cache/void"
 export XDG_CACHE_HOME="$HOME/.cache"
 export TERM="dumb"
 PURGE_SEARCH_PATHS=("$HOME/www" "$HOME/Library/CloudStorage")
@@ -495,7 +495,7 @@ EOF
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
-unset MOLE_PURGE_YES MOLE_DRY_RUN
+unset VOID_PURGE_YES VOID_DRY_RUN
 clean_project_artifacts
 EOF
     [ "$status" -ne 0 ]
@@ -594,7 +594,7 @@ touch -t 202001010101 "$HOME/www/test-project/node_modules/pkg/index.js" \
     "$HOME/www/test-project/node_modules" "$HOME/www/test-project/package.json" "$HOME/www/test-project"
 PURGE_SEARCH_PATHS=("$HOME/www")
 purge_artifact_has_authored_content() { return 2; }
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 clean_project_artifacts
 echo "OUTCOME=$PURGE_RUN_OUTCOME"
 [[ -d "$HOME/www/test-project/node_modules" ]]
@@ -626,7 +626,7 @@ purge_artifact_has_authored_content() {
     printf '%s\n' "$1" >> "$probe_log"
     return 1
 }
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 clean_project_artifacts
 echo "PROBES=$(wc -l < "$probe_log" | tr -d ' ')"
 EOF_INNER
@@ -661,7 +661,7 @@ purge_artifact_has_authored_content() {
     printf '%s\n' "$1" >> "$probe_log"
     [[ $(wc -l < "$probe_log") -gt 1 ]]
 }
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 clean_project_artifacts
 [[ -d "$HOME/www/test-project/node_modules" ]] || exit 1
 EOF_INNER
@@ -710,8 +710,8 @@ esac
 EOF_FIND
 chmod +x "$HOME/activity-bin/find"
 export PATH="$HOME/activity-bin:$PATH"
-export MO_PURGE_ACTIVITY_TOTAL_TIMEOUT_SEC=5 MO_PURGE_ACTIVITY_TIMEOUT_SEC=5
-export MOLE_DRY_RUN=1
+export VO_PURGE_ACTIVITY_TOTAL_TIMEOUT_SEC=5 VO_PURGE_ACTIVITY_TIMEOUT_SEC=5
+export VOID_DRY_RUN=1
 clean_project_artifacts </dev/null
 [[ -e "$HOME/fast-probed" ]] || exit 1
 for name in a-slow b-fast c-recent d-error e-later f-later-error; do
@@ -752,7 +752,7 @@ is_recently_modified() {
     esac
 }
 register_temp_file() { printf '%s\n' "$1" >> "$HOME/registered-results"; }
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 result=0
 clean_project_artifacts </dev/null || result=$?
 printf 'RESULT=%s OUTCOME=%s\n' "$result" "$PURGE_RUN_OUTCOME"
@@ -796,7 +796,7 @@ caller_trap=$(trap -p TERM)
     while [[ ! -e "$HOME/activity-started" ]]; do sleep 0.05; done
     kill -TERM "$$"
 ) & sender=$!
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 result=0
 clean_project_artifacts </dev/null || result=$?
 wait "$sender"
@@ -847,7 +847,7 @@ caller_trap=$(trap -p TERM)
     sleep 0.1
     kill -TERM "$$"
 ) & sender=$!
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 result=0
 clean_project_artifacts </dev/null || result=$?
 wait "$sender"
@@ -928,8 +928,8 @@ fi
 wait "$child"
 EOF_FIND
 chmod +x "$HOME/activity-bin/find"
-export PATH="$HOME/activity-bin:$PATH" MOLE_DRY_RUN=1
-export MO_PURGE_ACTIVITY_TIMEOUT_SEC=1 MO_PURGE_ACTIVITY_TOTAL_TIMEOUT_SEC=3
+export PATH="$HOME/activity-bin:$PATH" VOID_DRY_RUN=1
+export VO_PURGE_ACTIVITY_TIMEOUT_SEC=1 VO_PURGE_ACTIVITY_TOTAL_TIMEOUT_SEC=3
 export PURGE_ACTIVITY_TEST_PID=$$
 trap 'echo CALLER_TERM' TERM
 caller_trap=$(trap -p TERM)
@@ -976,7 +976,7 @@ printf() {
     [[ "$1" != '%s %s %s\n' ]] || return 7
     builtin printf "$@"
 }
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 result=0
 clean_project_artifacts </dev/null || result=$?
 [[ "$result" -eq 143 && "$PURGE_RUN_OUTCOME" == cancelled ]] || exit 1
@@ -988,7 +988,7 @@ EOF_SIGNAL_WRITE
 }
 
 @test "activity batch does not launch a refill after TERM during result setup" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF_REFILL'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF_REFILL'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 fixture=$(mktemp -d "$HOME/activity-refill.XXXXXX")
@@ -1038,7 +1038,7 @@ EOF_REFILL
 }
 
 @test "size batch does not launch a worker after TERM during result setup" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF_SIZE_REFILL'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF_SIZE_REFILL'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 fixture=$(mktemp -d "$HOME/size-refill.XXXXXX")
@@ -1126,7 +1126,7 @@ exec /usr/bin/find "$@"
 EOF_FIND
 chmod +x "$fixture/bin/find"
 export ACTIVITY_WINDOW_FIXTURE="$fixture" PATH="$fixture/bin:$PATH"
-export MO_PURGE_ACTIVITY_TOTAL_TIMEOUT_SEC=5 MO_PURGE_ACTIVITY_TIMEOUT_SEC=2 MOLE_DRY_RUN=1
+export VO_PURGE_ACTIVITY_TOTAL_TIMEOUT_SEC=5 VO_PURGE_ACTIVITY_TIMEOUT_SEC=2 VOID_DRY_RUN=1
 clean_project_artifacts </dev/null
 [[ -e "$fixture/later-probed" ]] || exit 1
 for name in a-waits b-fast c-recent d-error e-later f-later-error; do
@@ -1178,7 +1178,7 @@ printf() {
     fi
     builtin printf "$@"
 }
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 clean_project_artifacts </dev/null
 printf 'FIXTURE=%s\n' "$fixture"
 EOF_INDEX
@@ -1226,7 +1226,7 @@ rm() {
     if is_registered_scratch "$@"; then printf 'x\n' >> "$fixture/rm-calls"; fi
     command rm "$@"
 }
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 clean_project_artifacts </dev/null
 while IFS= read -r scratch; do
     [[ ! -e "$scratch" ]] || { echo "LEFT:$scratch"; exit 1; }
@@ -1267,14 +1267,14 @@ get_dir_size_kb() { echo 1; }
 safe_remove() { printf 'SELECTED:%s\n' "$1"; }
 is_path_whitelisted() { printf 'WL\n' >> "$fixture/phase-log"; return 1; }
 is_recently_modified() { printf 'ACT\n' >> "$fixture/phase-log"; _PURGE_ACTIVITY_STATE=old; return 1; }
-_mole_path_matches_identity() {
+_void_path_matches_identity() {
     printf 'ID\n' >> "$fixture/phase-log"
-    _mole_snapshot_path_identity "$1" || return 1
-    [[ "$_MOLE_PATH_SNAPSHOT_PARENT" == "$2" ]] || return 1
-    [[ "$_MOLE_PATH_SNAPSHOT_PARENT_ID" == "$3" ]] || return 1
-    [[ "$_MOLE_PATH_SNAPSHOT_TARGET_ID" == "$4" ]]
+    _void_snapshot_path_identity "$1" || return 1
+    [[ "$_VOID_PATH_SNAPSHOT_PARENT" == "$2" ]] || return 1
+    [[ "$_VOID_PATH_SNAPSHOT_PARENT_ID" == "$3" ]] || return 1
+    [[ "$_VOID_PATH_SNAPSHOT_TARGET_ID" == "$4" ]]
 }
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 clean_project_artifacts </dev/null
 bind_checks=$(awk '$0 == "WL" { bind = 1 } $0 == "ACT" { exit } bind && $0 == "ID" { n++ } END { print n + 0 }' "$fixture/phase-log")
 printf 'BIND_IDENTITY_CHECKS=%s\n' "$bind_checks"
@@ -1314,7 +1314,7 @@ is_path_whitelisted() {
     fi
     return 1
 }
-export MOLE_DRY_RUN=1
+export VOID_DRY_RUN=1
 clean_project_artifacts </dev/null
 printf 'OUTCOME=%s\n' "$PURGE_RUN_OUTCOME"
 EOF_SWAP
@@ -1528,7 +1528,7 @@ EOF_LATE
     mkdir -p "$HOME/www/test-project/node_modules"
     touch "$HOME/www/test-project/package.json"
     local plain="$BATS_TEST_TMPDIR/plain" asked="$BATS_TEST_TMPDIR/asked" failed="$BATS_TEST_TMPDIR/failed"
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PLAIN="$plain" ASKED="$asked" FAILED="$failed" MO_USE_FIND=1 \
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PLAIN="$plain" ASKED="$asked" FAILED="$failed" VO_USE_FIND=1 \
         /bin/bash --noprofile --norc <<'EOF_SIDECAR'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
@@ -1584,9 +1584,9 @@ run_with_timeout() {
     if [[ "$PROBE_SOURCE" == find && "$2" == /usr/bin/find ]]; then return "$PROBE_CODE"; fi
     original_run_with_timeout "$@"
 }
-mole_git_ls_files() { return "$PROBE_CODE"; }
+void_git_ls_files() { return "$PROBE_CODE"; }
 is_safe_configured_purge_artifact() { return 0; }
-for layer in purge_artifact_has_authored_content is_protected_purge_artifact _mole_purge_final_remove_guard; do
+for layer in purge_artifact_has_authored_content is_protected_purge_artifact _void_purge_final_remove_guard; do
     rc=0
     "$layer" "$HOME/repo/build" || rc=$?
     expected="$PROBE_CODE"
@@ -1620,7 +1620,7 @@ EOF
 set -euo pipefail
 mkdir -p "$HOME/www/a/node_modules" "$HOME/www/b/node_modules"
 HOME=$(cd "$HOME" && pwd -P)
-mkdir -p "$HOME/.cache/mole"
+mkdir -p "$HOME/.cache/void"
 touch "$HOME/www/a/package.json" "$HOME/www/b/package.json"
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
@@ -1641,7 +1641,7 @@ purge_artifact_has_authored_content() {
 }
 safe_remove() {
     [[ "$1" != */b/node_modules ]] || echo LATER_SINK >> "$HOME/later"
-    _mole_purge_final_remove_guard "$1"
+    _void_purge_final_remove_guard "$1"
 }
 rc=0
 clean_project_artifacts || rc=$?
@@ -1668,7 +1668,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
-_MOLE_PURGE_FIND=find  # route the purge walk through the stub
+_VOID_PURGE_FIND=find  # route the purge walk through the stub
 run_with_timeout() { shift; "$@"; }
 fd() { return 1; }
 find() {
@@ -1708,7 +1708,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
-_MOLE_PURGE_FIND=find  # route the purge walk through the stub
+_VOID_PURGE_FIND=find  # route the purge walk through the stub
 run_with_timeout() { shift; "$@"; }
 fd() { echo "FD_USED" >> "$HOME/walk.log"; return 1; }
 # A real dataless flag needs a File Provider, so the stub stands in for it with
@@ -1795,8 +1795,8 @@ EOF
         run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" SIGNAL="$signal" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
-_MOLE_PURGE_FIND=find  # route the purge walk through the stub
-mkdir -p "$HOME/.cache/mole" "$HOME/projects/app/node_modules"
+_VOID_PURGE_FIND=find  # route the purge walk through the stub
+mkdir -p "$HOME/.cache/void" "$HOME/projects/app/node_modules"
 touch "$HOME/projects/app/package.json"
 run_with_timeout() { shift; "$@"; }
 fd() { return 1; }

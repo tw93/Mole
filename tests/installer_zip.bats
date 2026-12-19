@@ -3,7 +3,7 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home installers-home
+    void_test_setup_home installers-home
 
     if command -v zip > /dev/null 2>&1; then
         export ZIP_AVAILABLE=1
@@ -23,7 +23,7 @@ setup_file() {
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 setup() {
@@ -33,7 +33,7 @@ setup() {
         return 1
     fi
     export TERM="xterm-256color"
-    export MO_DEBUG=0
+    export VO_DEBUG=0
 
     # Create standard scan directories
     mkdir -p "$HOME/Downloads"
@@ -81,7 +81,7 @@ require_unzip_support() {
     (cd "$HOME/Downloads" && zip -q -r large-installer.zip large-app)
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         if is_installer_zip "'"$HOME/Downloads/large-installer.zip"'"; then
             echo "INSTALLER"
@@ -104,7 +104,7 @@ require_unzip_support() {
     (cd "$HOME/Downloads" && zip -q -r app.zip app-content)
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         if is_installer_zip "'"$HOME/Downloads/app.zip"'"; then
             echo "INSTALLER"
@@ -135,7 +135,7 @@ require_unzip_support() {
     (cd "$HOME/Downloads" && zip -q deep.zip "${ordered_entries[@]}")
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         if is_installer_zip "'"$HOME/Downloads/deep.zip"'"; then
             echo "INSTALLER"
@@ -171,7 +171,7 @@ EOF
     (cd "$HOME/Downloads" && zip -q -r realapp.zip RealApp.app)
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         if is_installer_zip "'"$HOME/Downloads/realapp.zip"'"; then
             echo "INSTALLER"
@@ -195,7 +195,7 @@ EOF
     (cd "$HOME/Downloads" && zip -q -r data.zip data)
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         if is_installer_zip "'"$HOME/Downloads/data.zip"'"; then
             echo "INSTALLER"
@@ -212,7 +212,7 @@ EOF
     touch "$HOME/Downloads/empty.zip"
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         ZIP_LIST_CMD=()
         if is_installer_zip "$2"; then
@@ -236,7 +236,7 @@ EOF
     (cd "$HOME/Downloads" && zip -q -r app.zip app-content)
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         ZIP_LIST_CMD=(unzip -Z -1)
         if is_installer_zip "$2"; then
@@ -263,7 +263,7 @@ EOF
     (cd "$HOME/Downloads" && zip -q -r installer.zip app-content)
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_all_installers
     ' bash "$PROJECT_ROOT/bin/installer.sh"
@@ -284,7 +284,7 @@ EOF
     (cd "$HOME/Downloads" && zip -q -r data.zip data)
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_all_installers
     ' bash "$PROJECT_ROOT/bin/installer.sh"
@@ -314,7 +314,7 @@ EOF
     fi
     for scan_path in "${scan_paths[@]}"; do
         # shellcheck disable=SC2016 # The child shell expands its positional arguments.
-        run env PATH="$scan_path" MOLE_TEST_MODE=1 /bin/bash -euo pipefail -c '
+        run env PATH="$scan_path" VOID_TEST_MODE=1 /bin/bash -euo pipefail -c '
             source "$1"
             scan_installers_in_path "$2" | tr "\000" "\n" | sort
         ' bash "$PROJECT_ROOT/bin/installer.sh" "$fixtures"
@@ -338,7 +338,7 @@ EOF
     echo "This is not a valid ZIP file" > "$HOME/Downloads/corrupt.zip"
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2"
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -368,7 +368,7 @@ EOF
     chmod 000 "$HOME/Downloads/restricted.zip"
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2"
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -396,7 +396,7 @@ EOF
     echo "garbage data" > "$HOME/Downloads/corrupt.zip"
 
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2"
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$HOME/Downloads"
@@ -409,9 +409,9 @@ EOF
 
 @test "ZIP inspection consumes a complete large listing without losing an early match" {
     # shellcheck disable=SC2016 # Expanded by the fake command at execution time.
-    mole_test_fake_command zipinfo 'printf "Installer.app/\n"; i=0; while [[ $i -lt 12000 ]]; do printf "ordinary-file-%s.txt\n" "$i"; i=$((i + 1)); done'
+    void_test_fake_command zipinfo 'printf "Installer.app/\n"; i=0; while [[ $i -lt 12000 ]]; do printf "ordinary-file-%s.txt\n" "$i"; i=$((i + 1)); done'
     run /bin/bash --noprofile --norc -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         is_installer_zip "$HOME/Downloads/large.zip"
     ' bash "$PROJECT_ROOT/bin/installer.sh"
@@ -421,11 +421,11 @@ EOF
 @test "one stalled ZIP inspection is skipped and the rest still publish" {
     touch "$HOME/Downloads/first.dmg" "$HOME/Downloads/stalled.zip"
     # shellcheck disable=SC2016 # Expanded by the fake command at execution time.
-    mole_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/first.dmg" "$HOME/Downloads/stalled.zip"'
-    mole_test_fake_command zipinfo 'printf "Installer.app/\n"; exec sleep 30'
+    void_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/first.dmg" "$HOME/Downloads/stalled.zip"'
+    void_test_fake_command zipinfo 'printf "Installer.app/\n"; exec sleep 30'
     # shellcheck disable=SC2016 # The child shell evaluates this script.
-    run env MOLE_TIMEOUT_SHORT_QUERY_SEC=2 /bin/bash --noprofile --norc -c '
-        export MOLE_TEST_MODE=1
+    run env VOID_TIMEOUT_SHORT_QUERY_SEC=2 /bin/bash --noprofile --norc -c '
+        export VOID_TEST_MODE=1
         source "$1"
         scan_all_installers() { scan_installers_in_path "$HOME/Downloads" "$1"; }
         rc=0
@@ -442,11 +442,11 @@ EOF
     touch "$HOME/Downloads/first.zip" "$HOME/Downloads/second.zip" "$HOME/Downloads/third.zip"
     export INSTALLER_TRACE="$BATS_TEST_TMPDIR/archive-trace"
     # shellcheck disable=SC2016 # Expanded by the fake command at execution time.
-    mole_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/first.zip" "$HOME/Downloads/second.zip" "$HOME/Downloads/third.zip"'
-    mole_test_fake_command zipinfo 'printf "Installer.app/\n"'
+    void_test_fake_command fd 'printf "%s\0" "$HOME/Downloads/first.zip" "$HOME/Downloads/second.zip" "$HOME/Downloads/third.zip"'
+    void_test_fake_command zipinfo 'printf "Installer.app/\n"'
     # shellcheck disable=SC2016 # The child shell evaluates this script.
-    run env MOLE_TIMEOUT_DISK_VERIFY_SEC=6 MOLE_TIMEOUT_SHORT_QUERY_SEC=7 /bin/bash --noprofile --norc -c '
-        export MOLE_TEST_MODE=1
+    run env VOID_TIMEOUT_DISK_VERIFY_SEC=6 VOID_TIMEOUT_SHORT_QUERY_SEC=7 /bin/bash --noprofile --norc -c '
+        export VOID_TEST_MODE=1
         source "$1"
         # Isolate cumulative deadline arithmetic from shell startup and scheduling.
         # Unsetting SECONDS removes its automatic clock before assigning test time.
@@ -463,7 +463,7 @@ EOF
         }
         rc=0
         scan_installers_in_path "$HOME/Downloads" > "$2" || rc=$?
-        mole_rc_timeout "$rc" || exit 1
+        void_rc_timeout "$rc" || exit 1
         [[ ! -s "$2" && $SECONDS -eq 6 ]] || exit 1
         [[ "$(cat "$INSTALLER_TRACE")" == "$(printf "6 first.zip\n3 second.zip")" ]] || exit 1
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$BATS_TEST_TMPDIR/scan-output"
@@ -524,7 +524,7 @@ EOF
     for backend in "${backends[@]}"; do
         # shellcheck disable=SC2016 # The child shell expands its positional arguments.
         run /bin/bash -euo pipefail -c '
-            export MOLE_TEST_MODE=1
+            export VOID_TEST_MODE=1
             source "$1"
             work="$2"
             backend="$3"
@@ -586,7 +586,7 @@ EOF
 
     # shellcheck disable=SC2016 # The child shell expands its positional arguments.
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         scan_installers_in_path "$2" | tr "\000" "\n" | sort
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$work/scan"
@@ -609,7 +609,7 @@ EOF
     # 1. Even when the parent dir does not exist, run_with_timeout is reached (cd is not run before it).
     # shellcheck disable=SC2016 # The child shell expands its positional arguments.
     run /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         source "$1"
         trace="$2"
         run_with_timeout() {
@@ -627,14 +627,14 @@ EOF
     [[ "$output" == *"CMD=/bin/bash DIR=$work/missing[1] ARG=foo\\bar.zip"* ]] || { echo "$output"; return 1; }
 
     # 2. A stalled child inside the bounded directory-change wrapper times out under run_with_timeout.
-    mole_test_fake_command zipinfo 'exec sleep 30'
+    void_test_fake_command zipinfo 'exec sleep 30'
     # shellcheck disable=SC2016 # The child shell expands its positional arguments.
-    run env MOLE_TIMEOUT_SHORT_QUERY_SEC=1 /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+    run env VOID_TIMEOUT_SHORT_QUERY_SEC=1 /bin/bash -euo pipefail -c '
+        export VOID_TEST_MODE=1
         source "$1"
         rc=0
         is_installer_zip "$2" || rc=$?
-        mole_rc_timeout "$rc" || { echo "expected timeout, got rc=$rc"; exit 1; }
+        void_rc_timeout "$rc" || { echo "expected timeout, got rc=$rc"; exit 1; }
         [[ $SECONDS -lt 6 ]] || { echo "took too long: ${SECONDS}s"; exit 1; }
     ' bash "$PROJECT_ROOT/bin/installer.sh" "$work/dir[1]/foo\\bar.zip"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -675,7 +675,7 @@ DECOY
         rm -f "$work/decoy-ran"
         # shellcheck disable=SC2016 # The child shell expands its positional arguments.
         run env PATH=".:$PATH" /bin/bash -euo pipefail -c '
-            export MOLE_TEST_MODE=1
+            export VOID_TEST_MODE=1
             cd -- "$5"
             source "$1"
             if [[ "$4" == "zipinfo" ]]; then
@@ -704,7 +704,7 @@ DECOY
     ln -sf "$real_zipinfo" "$work/caller-cwd/-/dash-zip-tool"
     # shellcheck disable=SC2016 # The child shell expands its positional arguments.
     run env PATH="-:$PATH" /bin/bash -euo pipefail -c '
-        export MOLE_TEST_MODE=1
+        export VOID_TEST_MODE=1
         cd -- "$2"
         cd -- "$3"
         source "$1"

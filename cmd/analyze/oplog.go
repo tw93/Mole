@@ -16,7 +16,7 @@ import (
 )
 
 // deleteAudit writes one analyze delete batch into the logs the shell side
-// keeps: operations.log rows in the shared format Mole Mac and the support
+// keeps: operations.log rows in the shared format Void Mac and the support
 // diagnostic read ('[local time] [analyze run=<id>] ACTION path (detail)',
 // framed by session markers), plus one deletions.log TSV row per item.
 // Without it a Trash move made from analyze left no trace anywhere.
@@ -42,19 +42,19 @@ func newDeleteAudit(sizes map[string]int64) *deleteAudit {
 }
 
 func operationsLogEnabled() bool {
-	return os.Getenv("MO_NO_OPLOG") != "1"
+	return os.Getenv("VO_NO_OPLOG") != "1"
 }
 
-func moleLogDir() (string, bool) {
+func voidLogDir() (string, bool) {
 	home := os.Getenv("HOME")
 	if home == "" {
 		return "", false
 	}
-	return filepath.Join(home, "Library", "Logs", "mole"), true
+	return filepath.Join(home, "Library", "Logs", "void"), true
 }
 
 func operationsLogPath() (string, bool) {
-	dir, ok := moleLogDir()
+	dir, ok := voidLogDir()
 	if !ok {
 		return "", false
 	}
@@ -62,17 +62,17 @@ func operationsLogPath() (string, bool) {
 }
 
 func deletionsLogPath() (string, bool) {
-	if custom := os.Getenv("MOLE_DELETE_LOG"); custom != "" {
+	if custom := os.Getenv("VOID_DELETE_LOG"); custom != "" {
 		return custom, true
 	}
-	dir, ok := moleLogDir()
+	dir, ok := voidLogDir()
 	if !ok {
 		return "", false
 	}
 	return filepath.Join(dir, "deletions.log"), true
 }
 
-// escapeLogValue mirrors _mole_escape_log_value in lib/core/base.sh: control
+// escapeLogValue mirrors _void_escape_log_value in lib/core/base.sh: control
 // bytes are written as \n, \r, \t or \xHH so a name cannot forge a record,
 // and backslashes stay literal so history shows the name as it is on disk.
 func escapeLogValue(value string) string {

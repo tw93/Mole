@@ -41,7 +41,7 @@ run_hook() {
     run_hook "$payload"
 
     [ "$status" -eq 0 ]
-    [ "$(cat "$FORMAT_LOG")" = "goimports:-w -local github.com/tw93/mole $TEST_REPO/cmd/demo/main.go" ]
+    [ "$(cat "$FORMAT_LOG")" = "goimports:-w -local github.com/PandaUprising/void $TEST_REPO/cmd/demo/main.go" ]
 }
 
 @test "hook refuses files and symlink targets outside the repository" {
@@ -69,7 +69,7 @@ run_hook() {
     local skill
     local skill_link
 
-    for skill in mole release-flow release-notes weekly-audit; do
+    for skill in void release-flow release-notes weekly-audit; do
         skill_link="$PROJECT_ROOT/.agents/skills/$skill"
         [ -L "$skill_link" ]
         [ "$(readlink "$skill_link")" = "../../.claude/skills/$skill" ]

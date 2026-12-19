@@ -3,7 +3,7 @@
 load helpers/common
 
 setup_file() {
-	mole_test_setup_home completion-home
+	void_test_setup_home completion-home
 
 	ORIGINAL_PATH="${PATH:-}"
 	export ORIGINAL_PATH
@@ -13,7 +13,7 @@ setup_file() {
 }
 
 teardown_file() {
-	mole_test_teardown_home
+	void_test_teardown_home
 	if [[ -n "${ORIGINAL_PATH:-}" ]]; then
 		export PATH="$ORIGINAL_PATH"
 	fi
@@ -43,15 +43,15 @@ setup() {
 @test "completion --help shows usage" {
 	run "$PROJECT_ROOT/bin/completion.sh" --help
 	[ "$status" -eq 0 ]
-	[[ "$output" == *"Usage: mole completion"* ]] || return 1
+	[[ "$output" == *"Usage: void completion"* ]] || return 1
 	[[ "$output" == *"Auto-install"* ]]
 }
 
 @test "completion bash generates valid bash script" {
 	run "$PROJECT_ROOT/bin/completion.sh" bash
 	[ "$status" -eq 0 ]
-	[[ "$output" == *"_mole_completions"* ]] || return 1
-	[[ "$output" == *"complete -F _mole_completions mole mo"* ]]
+	[[ "$output" == *"_void_completions"* ]] || return 1
+	[[ "$output" == *"complete -F _void_completions void vo"* ]]
 }
 
 @test "completion bash script includes all commands" {
@@ -68,10 +68,10 @@ setup() {
 	[[ "$output" == *"completion"* ]]
 }
 
-@test "completion bash script supports mo command" {
+@test "completion bash script supports vo command" {
 	run "$PROJECT_ROOT/bin/completion.sh" bash
 	[ "$status" -eq 0 ]
-	[[ "$output" == *"complete -F _mole_completions mole mo"* ]]
+	[[ "$output" == *"complete -F _void_completions void vo"* ]]
 }
 
 @test "completion bash includes current clean, analyze, history, and purge options only" {
@@ -87,16 +87,16 @@ setup() {
 }
 
 @test "completion bash can be loaded in bash" {
-	run /bin/bash -c "eval \"\$(\"$PROJECT_ROOT/bin/completion.sh\" bash)\" && complete -p mole"
+	run /bin/bash -c "eval \"\$(\"$PROJECT_ROOT/bin/completion.sh\" bash)\" && complete -p void"
 	[ "$status" -eq 0 ]
-	[[ "$output" == *"_mole_completions"* ]]
+	[[ "$output" == *"_void_completions"* ]]
 }
 
 @test "completion zsh generates valid zsh script" {
 	run "$PROJECT_ROOT/bin/completion.sh" zsh
 	[ "$status" -eq 0 ]
-	[[ "$output" == *"#compdef mole mo"* ]] || return 1
-	[[ "$output" == *"_mole()"* ]]
+	[[ "$output" == *"#compdef void vo"* ]] || return 1
+	[[ "$output" == *"_void()"* ]]
 }
 
 @test "completion zsh includes command descriptions" {
@@ -125,16 +125,16 @@ setup() {
 @test "completion fish generates valid fish script" {
 	run "$PROJECT_ROOT/bin/completion.sh" fish
 	[ "$status" -eq 0 ]
-	[[ "$output" == *"complete -f -c mole"* ]] || return 1
-	[[ "$output" == *"complete -f -c mo"* ]]
+	[[ "$output" == *"complete -f -c void"* ]] || return 1
+	[[ "$output" == *"complete -f -c vo"* ]]
 }
 
-@test "completion fish includes both mole and mo commands" {
+@test "completion fish includes both void and vo commands" {
 	output="$("$PROJECT_ROOT/bin/completion.sh" fish)"
-	mole_count=$(echo "$output" | grep -c "complete -f -c mole")
-	mo_count=$(echo "$output" | grep -c "complete -f -c mo")
+	void_count=$(echo "$output" | grep -c "complete -f -c void")
+	mo_count=$(echo "$output" | grep -c "complete -f -c vo")
 
-	[ "$mole_count" -gt 0 ]
+	[ "$void_count" -gt 0 ]
 	[ "$mo_count" -gt 0 ]
 }
 
@@ -165,14 +165,14 @@ setup() {
 
 	[ -f "$HOME/.zshrc" ] || skip "Auto-install didn't create .zshrc"
 
-	run grep -E "mole[[:space:]]+completion" "$HOME/.zshrc"
+	run grep -E "void[[:space:]]+completion" "$HOME/.zshrc"
 	[ "$status" -eq 0 ]
 }
 
 @test "completion auto-install detects already installed" {
 	mkdir -p "$HOME"
 	# shellcheck disable=SC2016
-	echo 'eval "$(mole completion zsh)"' >"$HOME/.zshrc"
+	echo 'eval "$(void completion zsh)"' >"$HOME/.zshrc"
 
 	run env SHELL=/bin/zsh "$PROJECT_ROOT/bin/completion.sh"
 	[ "$status" -eq 0 ]
@@ -192,17 +192,17 @@ setup() {
 }
 
 @test "completion subcommand supports bash/zsh/fish" {
-	run "$PROJECT_ROOT/mole" completion bash
+	run "$PROJECT_ROOT/void" completion bash
 	[ "$status" -eq 0 ]
-	[[ "$output" == *"_mole_completions"* ]] || return 1
+	[[ "$output" == *"_void_completions"* ]] || return 1
 
-	run "$PROJECT_ROOT/mole" completion zsh
+	run "$PROJECT_ROOT/void" completion zsh
 	[ "$status" -eq 0 ]
-	[[ "$output" == *"#compdef mole mo"* ]] || return 1
+	[[ "$output" == *"#compdef void vo"* ]] || return 1
 
-	run "$PROJECT_ROOT/mole" completion fish
+	run "$PROJECT_ROOT/void" completion fish
 	[ "$status" -eq 0 ]
-	[[ "$output" == *"__fish_mole_no_subcommand"* ]]
+	[[ "$output" == *"__fish_void_no_subcommand"* ]]
 }
 
 @test "completion fish includes explicit unattended purge consent" {
@@ -221,10 +221,10 @@ setup() {
 	[ -L "$HOME/.zshrc" ] || return 1
 	[ "$(readlink "$HOME/.zshrc")" = "$HOME/dotfiles/zshrc" ] || return 1
 	grep -Fq '# user zsh setting' "$HOME/dotfiles/zshrc" || return 1
-	grep -Eq '(mole|mo)[[:space:]]+completion' "$HOME/dotfiles/zshrc"
+	grep -Eq '(void|vo)[[:space:]]+completion' "$HOME/dotfiles/zshrc"
 }
 
-@test "completion auto-install does not mistake another tool's completion line for Mole" {
+@test "completion auto-install does not mistake another tool's completion line for Void" {
 	printf 'gizmo completion zsh\n' >"$HOME/.zshrc"
 
 	run env SHELL=/bin/zsh "$PROJECT_ROOT/bin/completion.sh" --dry-run
@@ -233,25 +233,25 @@ setup() {
 	[ "$(cat "$HOME/.zshrc")" = "gizmo completion zsh" ]
 }
 
-@test "completion normalization keeps user lines mentioning Mole completion" {
+@test "completion normalization keeps user lines mentioning Void completion" {
     cat > "$HOME/expected-user-lines" <<'RC'
-export NOTE="mo completion zsh"
-alias setup='mo completion zsh; echo keep'
-if command -v mole; then source <(mole completion zsh); export KEEP=yes; fi
-# Run mole completion zsh to inspect the script
+export NOTE="vo completion zsh"
+alias setup='vo completion zsh; echo keep'
+if command -v void; then source <(void completion zsh); export KEEP=yes; fi
+# Run void completion zsh to inspect the script
 RC
     cat "$HOME/expected-user-lines" > "$HOME/.zshrc"
     # shellcheck disable=SC2016 # Assert literal shell configuration, not execution.
-    printf '%s\n' '# Mole shell completion' 'eval "$(mole completion zsh)"' >> "$HOME/.zshrc"
+    printf '%s\n' '# Void shell completion' 'eval "$(void completion zsh)"' >> "$HOME/.zshrc"
     run env SHELL=/bin/zsh "$PROJECT_ROOT/bin/completion.sh"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     while IFS= read -r line; do
         grep -Fxq "$line" "$HOME/.zshrc" || return 1
     done < "$HOME/expected-user-lines"
     # shellcheck disable=SC2016 # Assert literal shell configuration.
-    ! grep -Fxq 'eval "$(mole completion zsh)"' "$HOME/.zshrc" || return 1
+    ! grep -Fxq 'eval "$(void completion zsh)"' "$HOME/.zshrc" || return 1
     # shellcheck disable=SC2016 # Assert literal shell configuration.
-    grep -Fxq 'if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi' "$HOME/.zshrc" || return 1
+    grep -Fxq 'if output="$(void completion zsh 2>/dev/null)"; then eval "$output"; fi' "$HOME/.zshrc" || return 1
 }
 
 @test "completion confirmation cancels on closed input (#1837)" {
@@ -265,8 +265,8 @@ RC
 	run /bin/bash -c "SHELL=/bin/fish \"$PROJECT_ROOT/bin/completion.sh\" </dev/null"
 	[ "$status" -ne 0 ]
 	[[ "$output" == *"Cancelled"* ]] || return 1
-	[ ! -f "$HOME/.config/fish/completions/mole.fish" ]
-	[ ! -f "$HOME/.config/fish/completions/mo.fish" ]
+	[ ! -f "$HOME/.config/fish/completions/void.fish" ]
+	[ ! -f "$HOME/.config/fish/completions/vo.fish" ]
 }
 
 @test "completion fish completes shell names only under completion subcommand" {
@@ -274,7 +274,7 @@ RC
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 
 	local cmd shell_name expected
-	for cmd in mole mo; do
+	for cmd in void vo; do
 		for shell_name in bash zsh fish; do
 			expected="complete -f -c $cmd -n \"__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish\" -a $shell_name -d \"generate $shell_name completion\""
 			[[ "$output" == *"$expected"* ]] || return 1
@@ -289,8 +289,8 @@ RC
     cat > "$HOME/expected-zshrc" <<'RC'
 export KEEP_FIRST=yes
 export KEEP_LAST=yes
-# Mole shell completion
-eval "$(mole completion zsh)"
+# Void shell completion
+eval "$(void completion zsh)"
 RC
     cp "$HOME/expected-zshrc" "$HOME/.zshrc"
     # A grep that stops after one line and fails, like a copy cut short by a
@@ -313,8 +313,8 @@ SH
 @test "completion leaves the shell config unchanged when the temporary file cannot be written" {
     cat > "$HOME/expected-zshrc" <<'RC'
 export KEEP_FIRST=yes
-# Mole shell completion
-eval "$(mole completion zsh)"
+# Void shell completion
+eval "$(void completion zsh)"
 RC
     cp "$HOME/expected-zshrc" "$HOME/.zshrc"
     # The redirect then fails with status 1, the same status as a grep that kept no line.
@@ -322,7 +322,7 @@ RC
     cat > "$HOME/readonly-bin/mktemp" <<'SH'
 #!/bin/bash
 file=$(/usr/bin/mktemp "$@") || exit
-[[ "$file" != */.mole-completion.* ]] || chmod 400 "$file"
+[[ "$file" != */.void-completion.* ]] || chmod 400 "$file"
 printf '%s\n' "$file"
 SH
     chmod +x "$HOME/readonly-bin/mktemp"
@@ -333,25 +333,25 @@ SH
 
 @test "completion keeps the shell config when noclobber is inherited" {
     # shellcheck disable=SC2016 # Literal shell configuration, not execution.
-    printf '%s\n' 'export KEEP_FIRST=yes' 'export KEEP_LAST=yes' '# Mole shell completion' 'eval "$(mole completion zsh)"' > "$HOME/.zshrc"
+    printf '%s\n' 'export KEEP_FIRST=yes' 'export KEEP_LAST=yes' '# Void shell completion' 'eval "$(void completion zsh)"' > "$HOME/.zshrc"
     run env SHELL=/bin/zsh SHELLOPTS=noclobber "$PROJECT_ROOT/bin/completion.sh"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     grep -Fxq 'export KEEP_FIRST=yes' "$HOME/.zshrc" || { cat "$HOME/.zshrc"; return 1; }
     grep -Fxq 'export KEEP_LAST=yes' "$HOME/.zshrc" || { cat "$HOME/.zshrc"; return 1; }
     # shellcheck disable=SC2016 # Assert literal shell configuration.
-    grep -Fxq 'if output="$(mole completion zsh 2>/dev/null)"; then eval "$output"; fi' "$HOME/.zshrc"
+    grep -Fxq 'if output="$(void completion zsh 2>/dev/null)"; then eval "$output"; fi' "$HOME/.zshrc"
 }
 
 @test "completion fish updates existing completion files when noclobber is inherited" {
     local fish_dir="$HOME/.config/fish/completions"
     mkdir -p "$fish_dir"
-    printf 'stale mole completion\n' > "$fish_dir/mole.fish"
-    printf 'stale mo completion\n' > "$fish_dir/mo.fish"
+    printf 'stale void completion\n' > "$fish_dir/void.fish"
+    printf 'stale vo completion\n' > "$fish_dir/vo.fish"
 
     run env SHELL=/bin/fish SHELLOPTS=noclobber "$PROJECT_ROOT/bin/completion.sh"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    grep -Fq '# Completions for mole' "$fish_dir/mole.fish" || { cat "$fish_dir/mole.fish"; return 1; }
-    grep -Fxq "source $fish_dir/mole.fish" "$fish_dir/mo.fish" || { cat "$fish_dir/mo.fish"; return 1; }
+    grep -Fq '# Completions for void' "$fish_dir/void.fish" || { cat "$fish_dir/void.fish"; return 1; }
+    grep -Fxq "source $fish_dir/void.fish" "$fish_dir/vo.fish" || { cat "$fish_dir/vo.fish"; return 1; }
 }
 
 @test "bash analyze completion suggests literal paths after the terminator" {
@@ -362,20 +362,20 @@ cd "$HOME"
 mkdir './--json folder'
 eval "$("$PROJECT_ROOT/bin/completion.sh" bash)"
 
-COMP_WORDS=(mo analyze --j)
+COMP_WORDS=(vo analyze --j)
 COMP_CWORD=2
-_mole_completions
+_void_completions
 [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == "--json" ]] || exit 1
 
-COMP_WORDS=(mo analyse --json -- --j)
+COMP_WORDS=(vo analyse --json -- --j)
 COMP_CWORD=4
-_mole_completions
+_void_completions
 printf 'completion=<%s>\n' "${COMPREPLY[@]}"
 [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == '--json\ folder' ]] || exit 1
 
-COMP_WORDS=(mo history -- --j)
+COMP_WORDS=(vo history -- --j)
 COMP_CWORD=3
-_mole_completions
+_void_completions
 [[ ${#COMPREPLY[@]} -eq 0 ]]
 INNER
     [ "$status" -eq 0 ]
@@ -387,12 +387,12 @@ INNER
 }
 
 @test "completion accepts its shell operand after the terminator and rejects a flag-shaped operand" {
-    run "$PROJECT_ROOT/mole" completion -- bash
+    run "$PROJECT_ROOT/void" completion -- bash
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [[ "$output" == *"_mole_completions"* ]] || return 1
+    [[ "$output" == *"_void_completions"* ]] || return 1
 
-    run "$PROJECT_ROOT/mole" completion bash -- --dry-run
+    run "$PROJECT_ROOT/void" completion bash -- --dry-run
     [ "$status" -eq 1 ] || { echo "$output"; return 1; }
-    [[ "$output" == *"Usage: mo completion"* ]] || return 1
-    [[ "$output" != *"_mole_completions"* ]]
+    [[ "$output" == *"Usage: vo completion"* ]] || return 1
+    [[ "$output" != *"_void_completions"* ]]
 }

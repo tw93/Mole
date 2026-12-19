@@ -3,7 +3,7 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_project_root
+    void_test_setup_project_root
 }
 
 @test "optimize exposes no manual memory purge task (#1309)" {
@@ -13,7 +13,7 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/catalog.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 
-for action in "${MOLE_OPTIMIZE_ACTIONS[@]}"; do
+for action in "${VOID_OPTIMIZE_ACTIONS[@]}"; do
     [[ "$action" != "memory_pressure_relief" ]] || exit 1
 done
 if declare -F is_memory_pressure_high > /dev/null 2>&1; then
@@ -103,14 +103,14 @@ CONTRACT
 )
 
 actual=""
-for ((index = 0; index < ${#MOLE_OPTIMIZE_ACTIONS[@]}; index++)); do
+for ((index = 0; index < ${#VOID_OPTIMIZE_ACTIONS[@]}; index++)); do
     printf -v row '%s|%s|%s|%s|%s|%s' \
-        "${MOLE_OPTIMIZE_ACTIONS[$index]}" \
-        "${MOLE_OPTIMIZE_HANDLERS[$index]}" \
-        "${MOLE_OPTIMIZE_HEALTH_NAMES[$index]}" \
-        "${MOLE_OPTIMIZE_WHITELIST_NAMES[$index]}" \
-        "${MOLE_OPTIMIZE_DESCRIPTIONS[$index]}" \
-        "${MOLE_OPTIMIZE_SAFE_VALUES[$index]}"
+        "${VOID_OPTIMIZE_ACTIONS[$index]}" \
+        "${VOID_OPTIMIZE_HANDLERS[$index]}" \
+        "${VOID_OPTIMIZE_HEALTH_NAMES[$index]}" \
+        "${VOID_OPTIMIZE_WHITELIST_NAMES[$index]}" \
+        "${VOID_OPTIMIZE_DESCRIPTIONS[$index]}" \
+        "${VOID_OPTIMIZE_SAFE_VALUES[$index]}"
     actual+="${actual:+$'\n'}$row"
 done
 
@@ -224,8 +224,8 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/optimize/tasks.sh"
 
-[[ ${#MOLE_OPTIMIZE_ACTIONS[@]} -eq 19 ]] || exit 1
-for handler in "${MOLE_OPTIMIZE_HANDLERS[@]}"; do
+[[ ${#VOID_OPTIMIZE_ACTIONS[@]} -eq 19 ]] || exit 1
+for handler in "${VOID_OPTIMIZE_HANDLERS[@]}"; do
     if ! declare -F "$handler" >/dev/null; then
         echo "missing handler: $handler"
         exit 1

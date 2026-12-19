@@ -3,17 +3,17 @@
 load helpers/common
 
 setup_file() {
-    mole_test_setup_home apps-module
+    void_test_setup_home apps-module
 
     # Prevent AppleScript permission dialogs during tests
-    MOLE_TEST_MODE=1
-    export MOLE_TEST_MODE
+    VOID_TEST_MODE=1
+    export VOID_TEST_MODE
 
     mkdir -p "$HOME"
 }
 
 teardown_file() {
-    mole_test_teardown_home
+    void_test_teardown_home
 }
 
 @test "clean_ds_store_tree reports dry-run summary" {
@@ -67,8 +67,8 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
-mkdir -p "$HOME/.cache/mole"
-printf '%s\n%s\n' "com.example.App" "$INSTALLED_APPS_CACHE_COMPLETE_MARKER" > "$HOME/.cache/mole/installed_apps_cache"
+mkdir -p "$HOME/.cache/void"
+printf '%s\n%s\n' "com.example.App" "$INSTALLED_APPS_CACHE_COMPLETE_MARKER" > "$HOME/.cache/void/installed_apps_cache"
 get_file_mtime() { date +%s; }
 debug_log() { :; }
 create_temp_dir() { echo "UNEXPECTED_SCAN"; return 1; }
@@ -79,17 +79,17 @@ EOF
     [ "$status" -eq 0 ]
     [[ "$output" == "com.example.App" ]] || return 1
     [[ "$output" != *"UNEXPECTED_SCAN"* ]] || return 1
-    [[ "$output" != *"mole-installed-apps-cache"* ]]
+    [[ "$output" != *"void-installed-apps-cache"* ]]
 }
 
 @test "scan_installed_apps fails closed when a complete cache cannot reach scan output" {
-    run env HOME="$HOME/cache-output-failure" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME/cache-output-failure" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
 
-mkdir -p "$HOME/.cache/mole" "$HOME/installed-output"
-printf '%s\n%s\n' "com.example.App" "$INSTALLED_APPS_CACHE_COMPLETE_MARKER" > "$HOME/.cache/mole/installed_apps_cache"
+mkdir -p "$HOME/.cache/void" "$HOME/installed-output"
+printf '%s\n%s\n' "com.example.App" "$INSTALLED_APPS_CACHE_COMPLETE_MARKER" > "$HOME/.cache/void/installed_apps_cache"
 get_file_mtime() { date +%s; }
 debug_log() { :; }
 scan_status=0
@@ -101,13 +101,13 @@ EOF
 }
 
 @test "scan_installed_apps rejects the previous complete-cache schema and finds the installed app" {
-    run env HOME="$HOME/unmarked-cache" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME/unmarked-cache" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
 
-mkdir -p "$HOME/.cache/mole" "$HOME/Applications/Present.app/Contents"
-printf '%s\n%s\n' "com.example.Missing" "# mole-installed-apps-cache:v2:complete" > "$HOME/.cache/mole/installed_apps_cache"
+mkdir -p "$HOME/.cache/void" "$HOME/Applications/Present.app/Contents"
+printf '%s\n%s\n' "com.example.Missing" "# void-installed-apps-cache:v2:complete" > "$HOME/.cache/void/installed_apps_cache"
 cat > "$HOME/Applications/Present.app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -131,13 +131,13 @@ EOF
 }
 
 @test "scan_installed_apps rejects a cache timestamp from the future" {
-    run env HOME="$HOME/future-cache" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME/future-cache" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
 
-mkdir -p "$HOME/.cache/mole" "$HOME/Applications/FuturePresent.app/Contents"
-printf '%s\n%s\n' "com.example.FutureStale" "$INSTALLED_APPS_CACHE_COMPLETE_MARKER" > "$HOME/.cache/mole/installed_apps_cache"
+mkdir -p "$HOME/.cache/void" "$HOME/Applications/FuturePresent.app/Contents"
+printf '%s\n%s\n' "com.example.FutureStale" "$INSTALLED_APPS_CACHE_COMPLETE_MARKER" > "$HOME/.cache/void/installed_apps_cache"
 cat > "$HOME/Applications/FuturePresent.app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -161,13 +161,13 @@ EOF
 }
 
 @test "scan_installed_apps ignores same-directory staging files" {
-    run env HOME="$HOME/staged-cache" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME/staged-cache" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
 
-mkdir -p "$HOME/.cache/mole" "$HOME/Applications/StagePresent.app/Contents"
-printf '%s\n%s\n' "com.example.PartialStage" "$INSTALLED_APPS_CACHE_COMPLETE_MARKER" > "$HOME/.cache/mole/installed_apps_cache.tmp.interrupted"
+mkdir -p "$HOME/.cache/void" "$HOME/Applications/StagePresent.app/Contents"
+printf '%s\n%s\n' "com.example.PartialStage" "$INSTALLED_APPS_CACHE_COMPLETE_MARKER" > "$HOME/.cache/void/installed_apps_cache.tmp.interrupted"
 cat > "$HOME/Applications/StagePresent.app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -190,12 +190,12 @@ EOF
 }
 
 @test "scan_installed_apps keeps the previous complete cache when publish fails" {
-    run env HOME="$HOME/publish-failure" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME/publish-failure" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
 
-cache_file="$HOME/.cache/mole/installed_apps_cache"
+cache_file="$HOME/.cache/void/installed_apps_cache"
 mkdir -p "$(dirname "$cache_file")" "$HOME/Applications/CurrentScan.app/Contents"
 printf '%s\n%s\n' "com.example.Previous" "$INSTALLED_APPS_CACHE_COMPLETE_MARKER" > "$cache_file"
 cat > "$HOME/Applications/CurrentScan.app/Contents/Info.plist" <<'PLIST'
@@ -226,14 +226,14 @@ EOF
 }
 
 @test "scan_installed_apps fails closed when a discovered app has no readable bundle id" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
 
 # HOME is shared across tests in this file; drop any cache a prior test wrote
 # so this one exercises a real scan rather than reading a stale cache.
-rm -f "$HOME/.cache/mole/installed_apps_cache"
+rm -f "$HOME/.cache/void/installed_apps_cache"
 
 # A plist that cannot be parsed at all. This is the case that has to fail
 # closed: the app may well have a CFBundleIdentifier that simply could not be
@@ -261,7 +261,7 @@ debug_log() { :; }
 scan_status=0
 scan_installed_apps "$HOME/installed.txt" || scan_status=$?
 [[ $scan_status -ne 0 ]] || exit 1
-[[ ! -e "$HOME/.cache/mole/installed_apps_cache" ]] || exit 1
+[[ ! -e "$HOME/.cache/void/installed_apps_cache" ]] || exit 1
 printf 'APP_METADATA_FAILURE_CLOSED\n'
 EOF
 
@@ -274,7 +274,7 @@ EOF
     rm -rf "$scan_home"
     mkdir -p "$scan_home"
 
-    run env HOME="$scan_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$scan_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -309,7 +309,7 @@ debug_log() { :; }
 scan_status=0
 scan_installed_apps "$HOME/installed.txt" || scan_status=$?
 [[ $scan_status -ne 0 ]] || exit 1
-[[ ! -e "$HOME/.cache/mole/installed_apps_cache" ]] || exit 1
+[[ ! -e "$HOME/.cache/void/installed_apps_cache" ]] || exit 1
 printf 'AUXILIARY_PROBE_FAILURE_CLOSED\n'
 EOF
 
@@ -318,8 +318,8 @@ EOF
 }
 
 @test "scan_installed_apps keeps find traversal options before predicates" {
-    rm -f "$HOME/.cache/mole/installed_apps_cache"
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    rm -f "$HOME/.cache/void/installed_apps_cache"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -370,7 +370,7 @@ EOF
 }
 
 @test "scan_installed_apps aggregates LaunchAgent bundle names without scratch paths" {
-    run env HOME="$HOME/agent-scan" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME/agent-scan" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -417,20 +417,20 @@ _write_launch_agent_fixture() {
 }
 
 # Runs scan_installed_apps under the fixture HOME $1; the rest are extra env
-# assignments. MOLE_TEST_PREAMBLE names a file sourced before the scan.
-# Judging shares MOLE_TIMEOUT_MEDIUM_PROBE_SEC as its wall-clock budget, and
+# assignments. VOID_TEST_PREAMBLE names a file sourced before the scan.
+# Judging shares VOID_TIMEOUT_MEDIUM_PROBE_SEC as its wall-clock budget, and
 # past it agents keep their claim, so a loaded CI runner kept claims a fixture
 # expected dropped. The helper gives a wide budget; a caller's own value wins.
 _scan_launch_agent_claims() {
     local agent_home="$1"
     shift
-    run env HOME="$agent_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 \
-        MOLE_TIMEOUT_MEDIUM_PROBE_SEC=60 "$@" /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$agent_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 \
+        VOID_TIMEOUT_MEDIUM_PROBE_SEC=60 "$@" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
 debug_log() { :; }
-[[ -z "${MOLE_TEST_PREAMBLE:-}" ]] || source "$MOLE_TEST_PREAMBLE"
+[[ -z "${VOID_TEST_PREAMBLE:-}" ]] || source "$VOID_TEST_PREAMBLE"
 scan_installed_apps "$HOME/installed.txt"
 cat "$HOME/installed.txt"
 EOF
@@ -480,10 +480,10 @@ _assert_launch_agent_claims() {
     local AGENT_DIR="$agent_home/Library/LaunchAgents" upper_home=""
     upper_home=$(tr '[:lower:]' '[:upper:]' <<< "$agent_home")
     _write_launch_agent_fixture com.example.control "$agent_home/opt/gone"
-    _write_launch_agent_fixture com.example.volumeslower "/volumes/MoleTestNoSuchDisk-$$/bin/agent"
-    _write_launch_agent_fixture com.example.firmvolumes "/System/Volumes/Data/Volumes/MoleTestNoSuchDisk-$$/bin/agent"
-    _write_launch_agent_fixture com.example.nofollowvolumes "/.nofollow/Volumes/MoleTestNoSuchDisk-$$/bin/agent"
-    _write_launch_agent_fixture com.example.resolvevolumes "/.resolve/1/Volumes/MoleTestNoSuchDisk-$$/bin/agent"
+    _write_launch_agent_fixture com.example.volumeslower "/volumes/VoidTestNoSuchDisk-$$/bin/agent"
+    _write_launch_agent_fixture com.example.firmvolumes "/System/Volumes/Data/Volumes/VoidTestNoSuchDisk-$$/bin/agent"
+    _write_launch_agent_fixture com.example.nofollowvolumes "/.nofollow/Volumes/VoidTestNoSuchDisk-$$/bin/agent"
+    _write_launch_agent_fixture com.example.resolvevolumes "/.resolve/1/Volumes/VoidTestNoSuchDisk-$$/bin/agent"
     _write_launch_agent_fixture com.example.firmdocuments "/System/Volumes/Data$agent_home/Documents/gone/agent"
     _write_launch_agent_fixture com.example.lowerdocuments "$agent_home/documents/gone/agent"
     _write_launch_agent_fixture com.example.upperhome "$upper_home/DOWNLOADS/gone/agent"
@@ -496,7 +496,7 @@ _assert_launch_agent_claims() {
         com.example.firmdocuments com.example.lowerdocuments com.example.upperhome
 
     _write_launch_agent_fixture com.example.slashhome "$agent_home/Documents/gone/agent"
-    rm -f "$agent_home/.cache/mole/installed_apps_cache"
+    rm -f "$agent_home/.cache/void/installed_apps_cache"
     _scan_launch_agent_claims "$agent_home/"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     _assert_launch_agent_claims "$output" keep com.example.slashhome
@@ -520,7 +520,7 @@ _assert_launch_agent_claims() {
     _assert_launch_agent_claims "$output" keep com.example.listless
 
     # A stat probe that times out (a stale NFS or autofs path) keeps the claim.
-    rm -f "$agent_home/.cache/mole/installed_apps_cache"
+    rm -f "$agent_home/.cache/void/installed_apps_cache"
     _write_launch_agent_fixture com.example.slowprobe "$agent_home/slow/gone/agent"
     cat > "$agent_home/preamble.sh" <<'SH'
 run_with_timeout() {
@@ -529,7 +529,7 @@ run_with_timeout() {
     "$@"
 }
 SH
-    _scan_launch_agent_claims "$agent_home" MOLE_TEST_PREAMBLE="$agent_home/preamble.sh"
+    _scan_launch_agent_claims "$agent_home" VOID_TEST_PREAMBLE="$agent_home/preamble.sh"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     _assert_launch_agent_claims "$output" keep com.example.slowprobe com.example.control
 
@@ -538,12 +538,12 @@ SH
         ! sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2> /dev/null; then
         skip "sandbox-exec unavailable"
     fi
-    rm -f "$agent_home/.cache/mole/installed_apps_cache"
+    rm -f "$agent_home/.cache/void/installed_apps_cache"
     _write_launch_agent_fixture com.example.denied "$agent_home/Library/Mail/V10/agent"
     printf '(version 1)\n(allow default)\n(deny file-read-metadata file-read-data (subpath "%s"))\n' \
         "$agent_home/Library/Mail/V10" > "$agent_home/deny.sb"
     run sandbox-exec -f "$agent_home/deny.sb" env HOME="$agent_home" PROJECT_ROOT="$PROJECT_ROOT" \
-        MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+        VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -567,7 +567,7 @@ EOF
         "$agent_home/auto/home" "$etc/auto_direct" > "$etc/auto_master"
     printf '%s\tnas:/export\n' "$agent_home/direct/share" > "$etc/auto_direct"
     cat > "$agent_home/preamble.sh" <<SH
-_mole_launch_agent_mount_config_files() {
+_void_launch_agent_mount_config_files() {
     printf '%s\n' "fstab $etc/fstab" "master $etc/auto_master"
 }
 SH
@@ -577,15 +577,15 @@ SH
     _write_launch_agent_fixture com.example.masterpoint "$agent_home/auto/home/me/agent"
     _write_launch_agent_fixture com.example.directmap "$agent_home/direct/share/agent"
 
-    _scan_launch_agent_claims "$agent_home" MOLE_TEST_PREAMBLE="$agent_home/preamble.sh"
+    _scan_launch_agent_claims "$agent_home" VOID_TEST_PREAMBLE="$agent_home/preamble.sh"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     _assert_launch_agent_claims "$output" drop com.example.control
     _assert_launch_agent_claims "$output" keep com.example.fstabdisk com.example.fstabspace \
         com.example.masterpoint com.example.directmap
 
-    rm -f "$agent_home/.cache/mole/installed_apps_cache"
+    rm -f "$agent_home/.cache/void/installed_apps_cache"
     chmod 000 "$etc/auto_direct"
-    _scan_launch_agent_claims "$agent_home" MOLE_TEST_PREAMBLE="$agent_home/preamble.sh"
+    _scan_launch_agent_claims "$agent_home" VOID_TEST_PREAMBLE="$agent_home/preamble.sh"
     chmod 644 "$etc/auto_direct"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     _assert_launch_agent_claims "$output" keep com.example.control
@@ -688,8 +688,8 @@ SH
     _assert_launch_agent_claims "$output" keep com.example.multiline com.example.envsplit
 
     # A zero budget judges nothing, so even the dead control keeps its claim.
-    rm -f "$agent_home/.cache/mole/installed_apps_cache"
-    _scan_launch_agent_claims "$agent_home" MOLE_TIMEOUT_MEDIUM_PROBE_SEC=0
+    rm -f "$agent_home/.cache/void/installed_apps_cache"
+    _scan_launch_agent_claims "$agent_home" VOID_TIMEOUT_MEDIUM_PROBE_SEC=0
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     _assert_launch_agent_claims "$output" keep com.example.control
 }
@@ -713,7 +713,7 @@ SH
     _write_launch_agent_fixture com.example.scriptlive "" /bin/bash --rcfile "$opt/gone.rc" "$opt/live.sh"
     _write_launch_agent_fixture com.example.envgone "" /usr/bin/env -u NAME node "$opt/gone.js"
 
-    run env HOME="$agent_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$agent_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -744,9 +744,9 @@ EOF
     mkdir -p "$agent_home/Library/LaunchAgents" "$agent_home/locked/inner"
 
     local AGENT_DIR="$agent_home/Library/LaunchAgents"
-    _write_launch_agent_fixture com.example.bare "mole-test-no-such-tool"
+    _write_launch_agent_fixture com.example.bare "void-test-no-such-tool"
     _write_launch_agent_fixture com.example.relative "" "bin/agent"
-    _write_launch_agent_fixture com.example.volumes "/Volumes/MoleTestNoSuchDisk-$$/bin/agent"
+    _write_launch_agent_fixture com.example.volumes "/Volumes/VoidTestNoSuchDisk-$$/bin/agent"
     _write_launch_agent_fixture com.example.inline "" /bin/zsh -lc "$agent_home/gone.sh"
     _write_launch_agent_fixture com.example.documents "$agent_home/Documents/gone/agent"
     _write_launch_agent_fixture com.example.locked "$agent_home/locked/inner/agent"
@@ -760,7 +760,7 @@ EOF
     chmod 000 "$agent_home/Library/LaunchAgents/com.example.unreadable.plist"
     chmod 000 "$agent_home/locked"
 
-    run env HOME="$agent_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$agent_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -782,12 +782,12 @@ EOF
 }
 
 @test "scan_installed_apps fails closed when scan result aggregation fails" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
 
-rm -f "$HOME/.cache/mole/installed_apps_cache"
+rm -f "$HOME/.cache/void/installed_apps_cache"
 stub_dir="$HOME/stub-bin-aggregation"
 mkdir -p "$stub_dir" "$HOME/Applications"
 cat > "$stub_dir/find" <<'SH'
@@ -832,16 +832,16 @@ EOF
     rm -rf "$scan_home"
     mkdir -p "$scan_home"
 
-    run env HOME="$scan_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$scan_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 
-mkdir -p "$HOME/mole-tmp"
-export TMPDIR="$HOME/mole-tmp"
+mkdir -p "$HOME/void-tmp"
+export TMPDIR="$HOME/void-tmp"
 
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
 
-rm -f "$HOME/.cache/mole/installed_apps_cache"
+rm -f "$HOME/.cache/void/installed_apps_cache"
 
 stub_dir="$HOME/stub-bin-registry"
 mkdir -p "$stub_dir"
@@ -868,8 +868,8 @@ debug_log() {
 
 scan_installed_apps "$HOME/installed.txt"
 
-[[ -s "$MOLE_TEMP_REGISTRY_FILE" ]] || exit 1
-scan_tmp_dir=$(head -n 1 "$MOLE_TEMP_REGISTRY_FILE")
+[[ -s "$VOID_TEMP_REGISTRY_FILE" ]] || exit 1
+scan_tmp_dir=$(head -n 1 "$VOID_TEMP_REGISTRY_FILE")
 [[ -d "$scan_tmp_dir" ]] || exit 1
 [[ ! -s "$remove_calls" ]] || exit 1
 
@@ -888,7 +888,7 @@ EOF
 }
 
 @test "clean_orphaned_app_data fails closed when the installed app scan fails" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -930,7 +930,7 @@ EOF
     rm -rf "$scan_home"
     mkdir -p "$scan_home"
 
-    run env HOME="$scan_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$scan_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -939,7 +939,7 @@ mkdir -p "$HOME/Applications/LiveApp.app" \
     "$HOME/Applications/Partial.app/Contents" \
     "$HOME/Library/Caches/com.example.LiveApp"
 touch -t "$(/bin/date -v-31d +%Y%m%d%H%M.%S)" "$HOME/Library/Caches/com.example.LiveApp"
-rm -f "$HOME/.cache/mole/installed_apps_cache"
+rm -f "$HOME/.cache/void/installed_apps_cache"
 
 cat > "$HOME/Applications/Partial.app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -988,7 +988,7 @@ set -e
 
 [[ $rc -eq 0 ]] || exit 1
 [[ ! -e "$HOME/safe-clean-called" ]] || exit 1
-[[ ! -e "$HOME/.cache/mole/installed_apps_cache" ]] || exit 1
+[[ ! -e "$HOME/.cache/void/installed_apps_cache" ]] || exit 1
 printf 'APP_DIRECTORY_SCAN_FAILURE_CLOSED\n'
 EOF
 
@@ -1002,7 +1002,7 @@ EOF
     rm -rf "$scan_home"
     mkdir -p "$scan_home"
 
-    run env HOME="$scan_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$scan_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 VO_DEBUG=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -1010,7 +1010,7 @@ source "$PROJECT_ROOT/lib/clean/apps.sh"
 mkdir -p "$HOME/Applications/Broken.app/Contents" \
     "$HOME/Library/Caches/com.example.LiveApp"
 touch -t "$(/bin/date -v-31d +%Y%m%d%H%M.%S)" "$HOME/Library/Caches/com.example.LiveApp"
-rm -f "$HOME/.cache/mole/installed_apps_cache"
+rm -f "$HOME/.cache/void/installed_apps_cache"
 
 stub_dir="$HOME/stub-bin-errexit-scan"
 mkdir -p "$stub_dir"
@@ -1062,7 +1062,7 @@ EOF
     rm -rf "$scan_home"
     mkdir -p "$scan_home"
 
-    run env HOME="$scan_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 NO_COLOR=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$scan_home" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 NO_COLOR=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -1108,7 +1108,7 @@ EOF
 
 @test "is_bundle_orphaned returns true for old uninstalled bundle" {
     # Spotlight has no app for this bundle id; the real index is never read.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -1199,7 +1199,7 @@ EOF
 
 @test "is_bundle_orphaned reads the age of the files inside the directory" {
     # Spotlight has no app for this bundle id; the real index is never read.
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -2000,8 +2000,8 @@ _ORPHAN_CLEANUP_EXPECTED_TARGET_ID="$_ORPHAN_CANDIDATE_TARGET_ID"
 _ORPHAN_CLEANUP_BUNDLE_ID="com.test.bound-orphan"
 _ORPHAN_CLEANUP_KIND="bundle"
 DRY_RUN=false
-MOLE_CURRENT_COMMAND=clean
-MOLE_CLEAN_CANCEL_STATUS=0
+VOID_CURRENT_COMMAND=clean
+VOID_CLEAN_CANCEL_STATUS=0
 files_cleaned=0
 total_size_cleaned=0
 total_items=0
@@ -2257,10 +2257,10 @@ EOF
 
 @test "clean_orphaned_system_services respects dry-run" {
     # Spotlight has no app for this bundle id; the real index is never read.
-    mole_test_fake_command mdfind
-    # Without MOLE_TEST_MODE=0 the sweep early-returns under setup_file's
-    # MOLE_TEST_MODE=1, leaving $output empty and both negative assertions true.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+    void_test_fake_command mdfind
+    # Without VOID_TEST_MODE=0 the sweep early-returns under setup_file's
+    # VOID_TEST_MODE=1, leaving $output empty and both negative assertions true.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2327,9 +2327,9 @@ EOF
 
 @test "clean_orphaned_system_services never takes a brew services job under either label" {
     # Homebrew 7 writes sh.brew.<formula>; older services keep homebrew.mxcl.<formula>.
-    # A job whose program is gone is still brew's to manage, never Mole's orphan.
-    mole_test_fake_command mdfind
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+    # A job whose program is gone is still brew's to manage, never Void's orphan.
+    void_test_fake_command mdfind
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2392,15 +2392,15 @@ EOF
 }
 
 @test "clean_orphaned_system_services reports an authorization timeout" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
 # The label check reads one installed-app list; an empty one keeps this case
 # independent of the apps and caches other cases leave in the shared HOME.
 scan_installed_apps() { : > "$1"; }
-_mole_bounded_sudo() { return 124; }
+_void_bounded_sudo() { return 124; }
 note_activity() { printf 'ACTIVITY\n'; }
 clean_orphaned_system_services
 EOF
@@ -2411,8 +2411,8 @@ EOF
 }
 
 @test "clean_orphaned_system_services reports a budget exhausted by an empty inventory" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2423,8 +2423,8 @@ start_section_spinner() { :; }
 stop_section_spinner() { :; }
 note_activity() { printf 'ACTIVITY\n'; }
 debug_log() { :; }
-_mole_bounded_sudo() { return 0; }
-_mole_materialize_bounded_sudo_find() {
+_void_bounded_sudo() { return 0; }
+_void_materialize_bounded_sudo_find() {
     : > "$1"
     SECONDS=$((SECONDS + 61))
     return 0
@@ -2438,7 +2438,7 @@ EOF
 }
 
 @test "clean_orphaned_system_services reads unreadable plists through sudo PlistBuddy" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2501,8 +2501,8 @@ EOF
 }
 
 @test "orphan service program lookup reads Program before ProgramArguments (#2148)" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=true MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=true VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2512,7 +2512,7 @@ stop_section_spinner() { :; }
 note_activity() { :; }
 debug_log() { :; }
 _privileged_helper_root_exists() { return 1; }
-_mole_materialize_bounded_sudo_find() { : > "$1"; }
+_void_materialize_bounded_sudo_find() { : > "$1"; }
 sudo() {
     [[ "${1:-}" == "-n" ]] && shift
     case "$1" in
@@ -2552,8 +2552,8 @@ EOF
 }
 
 @test "clean_orphaned_system_services keeps earlier candidates when a later privileged inventory times out" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2575,7 +2575,7 @@ cat > "$tmp_plist" <<PLIST
 PLIST
 
 scan_calls=0
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     scan_calls=$((scan_calls + 1))
     printf 'SCAN:%s\n' "$3"
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
@@ -2630,8 +2630,8 @@ EOF
 }
 
 @test "clean_orphaned_system_services propagates an interrupted plist probe before deletion" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2648,7 +2648,7 @@ tmp_dir=$(mktemp -d)
 tmp_plist="$tmp_dir/com.example.interrupt.plist"
 trace="$tmp_dir/probe.trace"
 touch "$tmp_plist"
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
     else
@@ -2684,8 +2684,8 @@ EOF
 }
 
 @test "clean_orphaned_system_services propagates an interrupted parent-app resolver" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2704,7 +2704,7 @@ bundle_has_installed_app() { return 130; }
 tmp_dir=$(mktemp -d)
 tmp_plist="$tmp_dir/com.example.helper.plist"
 touch "$tmp_plist"
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
     else
@@ -2742,8 +2742,8 @@ EOF
 }
 
 @test "clean_orphaned_system_services propagates an interrupted protect-pattern mdfind" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2784,7 +2784,7 @@ fi
 
 tmp_plist="$tmp_dir/$bundle_id.plist"
 touch "$tmp_plist"
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
     else
@@ -2823,8 +2823,8 @@ EOF
 }
 
 @test "clean_orphaned_system_services never changes launchd state when removal is refused (#1447)" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2841,7 +2841,7 @@ should_protect_path() { return 1; }
 tmp_dir=$(mktemp -d)
 tmp_plist="$tmp_dir/com.example.refused-removal.plist"
 touch "$tmp_plist"
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
     else
@@ -2870,7 +2870,7 @@ sudo() {
 }
 safe_sudo_remove() {
     printf 'REMOVE_REFUSED:%s\n' "$1"
-    return "$MOLE_ERR_PROTECTED_PATH"
+    return "$VOID_ERR_PROTECTED_PATH"
 }
 
 clean_orphaned_system_services
@@ -2883,8 +2883,8 @@ EOF
 }
 
 @test "clean_orphaned_system_services does not remove a plist replaced after classification" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2903,7 +2903,7 @@ tmp_plist="$tmp_dir/com.example.replaced.plist"
 replacement="$tmp_dir/replacement.plist"
 marker="$tmp_dir/identity-recorded"
 touch "$tmp_plist" "$replacement"
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
     else
@@ -2949,8 +2949,8 @@ EOF
 }
 
 @test "clean_orphaned_system_services binds the discovered plist identity to the sudo sink" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -2968,7 +2968,7 @@ tmp_dir=$(mktemp -d)
 tmp_plist="$tmp_dir/com.example.sink-race.plist"
 replacement="$tmp_dir/replacement.plist"
 touch "$tmp_plist" "$replacement"
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
     else
@@ -2999,7 +2999,7 @@ safe_sudo_remove() {
     printf 'BOUND:%s:%s:%s\n' "$expected_parent" "$expected_parent_id" "$expected_target_id"
     rm -f "$1"
     mv "$replacement" "$1"
-    if _mole_path_matches_identity \
+    if _void_path_matches_identity \
         "$1" "$expected_parent" "$expected_parent_id" "$expected_target_id"; then
         printf 'UNEXPECTED_REMOVE:%s\n' "$1"
         rm -f "$1"
@@ -3022,10 +3022,10 @@ EOF
 
 @test "clean_orphaned_system_services does not count protected skips as cleaned" {
     # Spotlight has no app for this bundle id; the real index is never read.
-    mole_test_fake_command mdfind
-    # setup_file exports MOLE_TEST_MODE=1, under which clean_orphaned_system_services
+    void_test_fake_command mdfind
+    # setup_file exports VOID_TEST_MODE=1, under which clean_orphaned_system_services
     # returns immediately and leaves $output empty. Override it as the sibling cases do.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3095,16 +3095,16 @@ EOF
 }
 
 # 48ca1090 (#1082) made this sweep call should_protect_path under
-# MOLE_UNINSTALL_MODE=1, which deliberately stops consulting DATA_PROTECTED_BUNDLES
+# VOID_UNINSTALL_MODE=1, which deliberately stops consulting DATA_PROTECTED_BUNDLES
 # so orphaned vendor helpers can be reclaimed; only SYSTEM_CRITICAL_BUNDLES still
 # block. AmneziaWG sits in the data-protected list, so an orphan whose parent app
 # is gone is removed by design, exactly like the com.docker case asserted below.
 # The older "must stay protected" expectation outlived that change only because
 # the assertion sat mid-test and could not fail.
 @test "clean_orphaned_system_services reclaims an AmneziaWG helper once its app is gone" {
-    # setup_file exports MOLE_TEST_MODE=1, under which clean_orphaned_system_services
+    # setup_file exports VOID_TEST_MODE=1, under which clean_orphaned_system_services
     # returns immediately and leaves $output empty. Override it as the sibling cases do.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3175,9 +3175,9 @@ EOF
 # Dortania and only symlinks it into /Applications, so the installed-app scan
 # and Spotlight miss it and its privileged helper looked orphaned (#2459).
 _run_oclp_helper_sweep() {
-    mole_test_fake_command mdfind
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    void_test_fake_command mdfind
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3192,13 +3192,13 @@ _privileged_helper_root_exists() { return 0; }
 # Spotlight and the installed-app scan miss the symlinked bundle, as in #2459.
 bundle_has_installed_app() { return 1; }
 _privileged_helper_is_developer_id_signed() { return 0; }
-mole_spotlight_answers_bundle_queries() { return 0; }
+void_spotlight_answers_bundle_queries() { return 0; }
 
 tmp_dir="$(mktemp -d)"
 helper="$tmp_dir/com.dortania.opencore-legacy-patcher.privileged-helper"
 printf 'helper' > "$helper"
 
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/PrivilegedHelperTools" ]]; then
         printf '%s\0' "$helper" > "$1"
     else
@@ -3247,7 +3247,7 @@ EOF
 }
 
 @test "clean_orphaned_system_services adds the removed services to the run totals (#2045)" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3314,8 +3314,8 @@ EOF
     # PrivilegedHelperTools rather than inside a parent app in /Applications.
     # The existing executable and enclosing helper app are exact ownership
     # evidence: the plist must never reach launchctl unload or removal.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3339,7 +3339,7 @@ helper_binary="/Library/PrivilegedHelperTools/ChromeRemoteDesktopHost.app/Conten
 probe_trace="$tmp_dir/probe-trace"
 /usr/libexec/PlistBuddy -c "Add :Program string $helper_binary" "$tmp_plist" > /dev/null 2>&1 || true
 
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     printf 'SCAN_RAN:%s\n' "$3" >&2
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
@@ -3392,9 +3392,9 @@ EOF
     # VendorCloudPrintUpdater: a plain file name, not a reverse-DNS id. With
     # the binary present, asking whether an app with that "bundle id" is
     # installed always answers no, so the running KeepAlive daemon and its
-    # plist were offered as orphaned (Mole Mac field report 2026-10-20).
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    # plist were offered as orphaned (Void Mac field report 2026-10-20).
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3417,7 +3417,7 @@ tmp_plist="$tmp_dir/com.vendor.cloudprint.updater.plist"
 helper_binary="/Library/PrivilegedHelperTools/VendorCloudPrintUpdater"
 /usr/libexec/PlistBuddy -c "Add :Program string $helper_binary" "$tmp_plist" > /dev/null 2>&1
 
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
     else
@@ -3460,12 +3460,12 @@ EOF
     # A user compiled a helper with clang into /Library/PrivilegedHelperTools/
     # com.local.lid.helper and registered it as a LaunchDaemon itself. There is
     # no parent app, so "parent app gone" proved nothing and the running
-    # daemon was offered as orphaned (Mole Mac field report 2026-11-02). Only a
+    # daemon was offered as orphaned (Void Mac field report 2026-11-02). Only a
     # Developer ID signed helper, one an app shipped, can outlive its app.
     local signed
     for signed in 0 1; do
-        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-            DRY_RUN=false MOLE_DRY_RUN=0 SIGNED="$signed" /bin/bash --noprofile --norc <<'EOF'
+        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+            DRY_RUN=false VOID_DRY_RUN=0 SIGNED="$signed" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3479,7 +3479,7 @@ note_activity() { :; }
 debug_log() { :; }
 should_protect_path() { return 1; }
 bundle_has_installed_app() { return 1; }
-mole_spotlight_answers_bundle_queries() { return 0; }
+void_spotlight_answers_bundle_queries() { return 0; }
 _privileged_helper_is_developer_id_signed() {
     printf 'SIGNATURE_CHECK:%s\n' "$1"
     [[ "$SIGNED" == "1" ]]
@@ -3490,7 +3490,7 @@ tmp_plist="$tmp_dir/com.local.lid.plist"
 helper_binary="/Library/PrivilegedHelperTools/com.local.lid.helper"
 /usr/libexec/PlistBuddy -c "Add :Program string $helper_binary" "$tmp_plist" > /dev/null 2>&1
 
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
     else
@@ -3534,13 +3534,13 @@ EOF
     # elsewhere (a Downloads copy, an external disk) is found only through
     # Spotlight. A Spotlight that cannot find Finder (indexing off) proves
     # nothing by missing, so a signed live helper stays, through the launchd
-    # plist and straight from the helper root; Mole Mac's root helper refuses
+    # plist and straight from the helper root; Void Mac's root helper refuses
     # the same way. The same fixture with Spotlight answering removes both, so
     # the refusal cannot pass by never reaching the question.
     local spotlight
     for spotlight in no yes; do
-    run env SPOTLIGHT="$spotlight" HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env SPOTLIGHT="$spotlight" HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3554,7 +3554,7 @@ note_activity() { :; }
 debug_log() { printf 'DEBUG:%s\n' "$*"; }
 should_protect_path() { return 1; }
 bundle_has_installed_app() { return 1; }
-mole_spotlight_answers_bundle_queries() {
+void_spotlight_answers_bundle_queries() {
     printf 'SPOTLIGHT_ASKED\n'
     [[ "$SPOTLIGHT" == yes ]]
 }
@@ -3568,7 +3568,7 @@ helper_binary="/Library/PrivilegedHelperTools/com.vendor.live.helper"
 bare_helper="$tmp_dir/com.vendor.bare.helper"
 touch "$bare_helper"
 
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
     elif [[ "$3" == "/Library/PrivilegedHelperTools" ]]; then
@@ -3626,8 +3626,8 @@ EOF
     # .plist beside one stay; a signed vendor helper whose app is gone is
     # still offered. GitHub runners have no /Library/PrivilegedHelperTools,
     # so the root check is stubbed and the listing comes from the sudo mock.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3641,7 +3641,7 @@ note_activity() { :; }
 debug_log() { :; }
 should_protect_path() { return 1; }
 bundle_has_installed_app() { return 1; }
-mole_spotlight_answers_bundle_queries() { return 0; }
+void_spotlight_answers_bundle_queries() { return 0; }
 _privileged_helper_is_developer_id_signed() { [[ "$1" == *com.vendor.gone.helper ]]; }
 _privileged_helper_root_exists() { return 0; }
 
@@ -3700,8 +3700,8 @@ EOF
 }
 
 @test "clean_orphaned_system_services keeps a standalone helper app plist during an executable update gap" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3724,7 +3724,7 @@ tmp_plist="$tmp_dir/org.chromium.chromoting.broker.plist"
 helper_binary="/Library/PrivilegedHelperTools/ChromeRemoteDesktopHost.app/Contents/MacOS/remoting_agent_process_broker"
 /usr/libexec/PlistBuddy -c "Add :Program string $helper_binary" "$tmp_plist" > /dev/null 2>&1
 
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
     else
@@ -3756,8 +3756,8 @@ EOF
 }
 
 @test "orphan helper eligibility refuses a helper still referenced by a surviving plist" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3771,7 +3771,7 @@ note_activity() { :; }
 debug_log() { :; }
 should_protect_path() { return 1; }
 bundle_has_installed_app() { return 1; }
-mole_spotlight_answers_bundle_queries() { return 0; }
+void_spotlight_answers_bundle_queries() { return 0; }
 
 tmp_dir=$(mktemp -d)
 tmp_plist="$tmp_dir/com.example.helper.plist"
@@ -3779,7 +3779,7 @@ helper_binary="/Library/PrivilegedHelperTools/com.example.helper"
 /usr/libexec/PlistBuddy -c "Add :Program string $helper_binary" "$tmp_plist" > /dev/null 2>&1
 
 reference_scan=false
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$reference_scan" == "true" && "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
     else
@@ -3815,8 +3815,8 @@ EOF
 }
 
 @test "orphan helper reference scan fails closed when a surviving plist is unreadable" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3835,7 +3835,7 @@ tmp_dir=$(mktemp -d)
 tmp_plist="$tmp_dir/com.example.unreadable.plist"
 : > "$tmp_plist"
 reference_scan=false
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$reference_scan" == "true" && "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$tmp_plist" > "$1"
     else
@@ -3872,8 +3872,8 @@ EOF
 }
 
 @test "orphan helper reference scan reads each unchanged registration once across helpers (#2130)" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
-        DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 \
+        DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -3907,7 +3907,7 @@ for name in one two three; do
     plists+=("$plist")
 done
 reference_scan=false
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$reference_scan" == "true" && "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "${plists[@]}" > "$1"
     else
@@ -3996,7 +3996,7 @@ EOF
 
 run_orphan_service_registration_recheck() {
     run env HOME="$BATS_TEST_TMPDIR/home" PROJECT_ROOT="$PROJECT_ROOT" RECHECK_CASE="$1" \
-        MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 SYSTEM_CLEAN=true \
+        VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 SYSTEM_CLEAN=true \
         /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -4026,7 +4026,7 @@ write_registration() {
 }
 
 reference_scan=false
-_mole_materialize_bounded_sudo_find() {
+_void_materialize_bounded_sudo_find() {
     if [[ "$reference_scan" == "true" && "$3" == "/Library/LaunchDaemons" ]]; then
         printf '%s\0' "$registration" > "$1"
     else
@@ -4034,7 +4034,7 @@ _mole_materialize_bounded_sudo_find() {
     fi
 }
 
-_mole_bounded_sudo() {
+_void_bounded_sudo() {
     shift
     if [[ "$*" == "-n true" ]]; then return 0; fi
     [[ "${1:-}" == -n && "${2:-}" == /usr/libexec/PlistBuddy ]] || return 99
@@ -4135,7 +4135,7 @@ EOF
     # uninstall mode so a verified orphan is not blocked by data protection.
     # Routed through /Library/LaunchDaemons (always present) rather than
     # /Library/PrivilegedHelperTools (absent on CI runners).
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -4196,7 +4196,7 @@ EOF
     # beside daemons that still run. The vendor's own uninstaller is the way to
     # finish that, so these are never offered as orphans. A genuinely orphaned
     # service in the same scan must still be found, which proves the scan ran.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -4259,9 +4259,9 @@ EOF
 
 @test "clean_orphaned_system_services never nominates AutoUpdate, MDM, security or VPN services" {
     # Microsoft AutoUpdate serves products no app root proves, and management,
-    # security and VPN daemons keep running after their app looks gone. Mole
+    # security and VPN daemons keep running after their app looks gone. Void
     # Mac never offers them; a genuine orphan in the same scan still is.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -4342,7 +4342,7 @@ EOF
     # as an orphan and removed, breaking the product. The binary must be
     # re-probed with sudo before being treated as missing. A genuinely missing
     # binary must still be detected, which also proves the scan actually ran.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -4411,7 +4411,7 @@ EOF
 }
 
 @test "clean_orphaned_system_services counts safe_sudo protected skips as protected (#1141)" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=false MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=false VOID_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -4424,7 +4424,7 @@ stop_section_spinner() { :; }
 note_activity() { :; }
 debug_log() { echo "debug: $*"; }
 should_protect_path() {
-  if [[ "${MOLE_UNINSTALL_MODE:-0}" == "1" ]]; then
+  if [[ "${VOID_UNINSTALL_MODE:-0}" == "1" ]]; then
     return 1
   fi
   return 0
@@ -4483,10 +4483,10 @@ EOF
 }
 
 @test "clean_orphaned_system_services dry-run skips protected paths (#886)" {
-    # MOLE_TEST_NO_AUTH=0 overrides the CI default (=1) so the function actually
+    # VOID_TEST_NO_AUTH=0 overrides the CI default (=1) so the function actually
     # runs past the auth-skip guard in apps.sh; the sudo() mock satisfies the
     # `sudo -n true` probe.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -4536,7 +4536,7 @@ EOF
     # Same fixture and stub as the real-run case above: uninstall mode lets a
     # vendor helper plist through the first check, and the sink's validation
     # then refuses it by name. Both runs must report it as protected.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -4549,7 +4549,7 @@ stop_section_spinner() { :; }
 note_activity() { :; }
 debug_log() { echo "debug: $*"; }
 should_protect_path() {
-  if [[ "${MOLE_UNINSTALL_MODE:-0}" == "1" ]]; then
+  if [[ "${VOID_UNINSTALL_MODE:-0}" == "1" ]]; then
     return 1
   fi
   return 0
@@ -4584,7 +4584,7 @@ EOF
 }
 
 @test "a service named after an installed app is not orphaned when its program is gone (#2111)" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -4629,7 +4629,7 @@ EOF
 }
 
 @test "a service whose program is on an unplugged /Volumes disk is not orphaned" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -4645,10 +4645,10 @@ tmp_dir="$(mktemp -d)"
 offline="$tmp_dir/com.example.backuptool.daemon.plist"
 gone="$tmp_dir/com.example.goneapp.daemon.plist"
 doubled="$tmp_dir/com.example.syncagent.daemon.plist"
-/usr/libexec/PlistBuddy -c "Add :Program string /Volumes/MoleOfflineDisk/BackupTool.app/Contents/MacOS/backupd" "$offline" > /dev/null
-/usr/libexec/PlistBuddy -c "Add :Program string //Volumes/MoleOfflineDisk/SyncAgent/syncd" "$doubled" > /dev/null
+/usr/libexec/PlistBuddy -c "Add :Program string /Volumes/VoidOfflineDisk/BackupTool.app/Contents/MacOS/backupd" "$offline" > /dev/null
+/usr/libexec/PlistBuddy -c "Add :Program string //Volumes/VoidOfflineDisk/SyncAgent/syncd" "$doubled" > /dev/null
 /usr/libexec/PlistBuddy -c "Add :Program string $tmp_dir/missing-daemon" "$gone" > /dev/null
-[[ ! -e /Volumes/MoleOfflineDisk ]] || exit 1
+[[ ! -e /Volumes/VoidOfflineDisk ]] || exit 1
 
 sudo() {
   if [[ "$1" == "-n" && "$2" == "true" ]]; then
@@ -4678,16 +4678,16 @@ EOF
 @test "an unreadable installed-app list keeps a service whose program is gone, and a signal cancels (#2111)" {
     # Positive control: a scan that succeeds and claims nothing leaves the
     # helper orphaned, so the fixture does reach the label check.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true SCAN_RC=0 /bin/bash --noprofile --norc "$BATS_TEST_DIRNAME/helpers/orphan_label_index_case.sh"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true SCAN_RC=0 /bin/bash --noprofile --norc "$BATS_TEST_DIRNAME/helpers/orphan_label_index_case.sh"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"installed-app scan asked"* && "$output" == *"Would remove orphaned service"* ]] || { echo "$output"; return 1; }
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true SCAN_RC=1 /bin/bash --noprofile --norc "$BATS_TEST_DIRNAME/helpers/orphan_label_index_case.sh"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true SCAN_RC=1 /bin/bash --noprofile --norc "$BATS_TEST_DIRNAME/helpers/orphan_label_index_case.sh"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"installed-app scan asked"* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"Would remove orphaned service"* ]] || { echo "$output"; return 1; }
 
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true SCAN_RC=130 /bin/bash --noprofile --norc "$BATS_TEST_DIRNAME/helpers/orphan_label_index_case.sh"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true SCAN_RC=130 /bin/bash --noprofile --norc "$BATS_TEST_DIRNAME/helpers/orphan_label_index_case.sh"
     [ "$status" -eq 130 ] || { echo "status=$status $output"; return 1; }
     [[ "$output" == *"installed-app scan asked"* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"Would remove orphaned service"* ]] || return 1
@@ -4713,8 +4713,8 @@ EOF
 }
 
 @test "clean_orphaned_system_services dry-run reports unprotected orphans (#886)" {
-    # MOLE_TEST_NO_AUTH=0 overrides CI default so the function executes.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
+    # VOID_TEST_NO_AUTH=0 overrides CI default so the function executes.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -4758,8 +4758,8 @@ EOF
 }
 
 @test "clean_orphaned_system_services dry-run writes orphan paths to the export list (#1210)" {
-    # MOLE_TEST_NO_AUTH=0 overrides CI default so the function executes.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
+    # VOID_TEST_NO_AUTH=0 overrides CI default so the function executes.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -4944,7 +4944,7 @@ set +e
 # Keep this policy probe independent of the checkout location. A detached
 # worktree commonly lives below /private/var/folders, whose children are
 # intentionally accepted as disposable temp data before app protection runs.
-stub="/Users/mole-clean-apps-fixture-$$/Library/Containers/com.macpaw.CleanMyMac-mas"
+stub="/Users/void-clean-apps-fixture-$$/Library/Containers/com.macpaw.CleanMyMac-mas"
 plist="$stub/.com.apple.containermanagerd.metadata.plist"
 
 validate_path_for_deletion "$stub" > /dev/null 2>&1
@@ -5105,7 +5105,7 @@ EOF
     # whitelist filter's `orphaned_files=("${kept_files[@]}")` aborted the whole
     # clean run with "kept_files[@]: unbound variable". Force /bin/bash so the
     # 3.2 expansion behaviour is exercised regardless of any newer bash on PATH.
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -5157,11 +5157,11 @@ EOF
 	# ship one with no CFBundleIdentifier. Both used to fail the scan closed,
 	# which skipped App leftovers entirely. A plist that will not parse still
 	# must fail closed, because there the id may exist and be unreadable.
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
-rm -f "$HOME/.cache/mole/installed_apps_cache"
+rm -f "$HOME/.cache/void/installed_apps_cache"
 
 apps="$HOME/Applications"
 rm -rf "$apps"; mkdir -p "$apps/Good.app/Contents" "$apps/Wrapped.app/Wrapper/Inner.app" "$apps/NoId.app/Contents"
@@ -5183,7 +5183,7 @@ grep -Fxq "com.example.wrapped" "$HOME/installed.txt" || { echo "MISSING_WRAPPED
 
 # A plist that cannot be parsed still fails the scan closed.
 printf 'not a plist' > "$apps/NoId.app/Contents/Info.plist"
-rm -f "$HOME/.cache/mole/installed_apps_cache"
+rm -f "$HOME/.cache/void/installed_apps_cache"
 if scan_installed_apps "$HOME/installed2.txt"; then
 	echo "CORRUPT_NOT_FAILED"; exit 1
 fi
@@ -5195,11 +5195,11 @@ EOF
 }
 
 @test "installed-app scan reads mixed-case outer and wrapped app bundles" {
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
-rm -f "$HOME/.cache/mole/installed_apps_cache"
+rm -f "$HOME/.cache/void/installed_apps_cache"
 
 apps="$HOME/Applications"
 rm -rf "$apps"
@@ -5231,11 +5231,11 @@ EOF
 	# links back into the PlayCover container. Before this it failed the scan
 	# closed and skipped App leftovers for every PlayCover user. Only the strict
 	# alias shape counts; a directory that merely resembles it stays unreadable.
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
 set -uo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
-rm -f "$HOME/.cache/mole/installed_apps_cache"
+rm -f "$HOME/.cache/void/installed_apps_cache"
 apps="$HOME/Applications"
 bundle="$HOME/Library/Containers/io.playcover.PlayCover/Applications/com.example.game.app"
 rm -rf "$apps" "$HOME/Library/Containers/io.playcover.PlayCover"
@@ -5254,7 +5254,7 @@ grep -Fxq "com.example.game" "$HOME/installed.txt" || { echo "MISSING_GAME"; exi
 # A flat directory outside the PlayCover launcher folder is not that alias.
 mkdir -p "$apps/Lookalike.app"
 printf "$plist" com.example.lookalike > "$apps/Lookalike.app/Info.plist"
-rm -f "$HOME/.cache/mole/installed_apps_cache"
+rm -f "$HOME/.cache/void/installed_apps_cache"
 if scan_installed_apps "$HOME/installed2.txt"; then
 	echo "LOOKALIKE_NOT_FAILED"; exit 1
 fi
@@ -5266,7 +5266,7 @@ EOF
 }
 
 @test "installed-app scan reads a flat bundle with its executable and fails closed on other flat layouts (#2044)" {
-    run env HOME="$HOME/flat-bundle-scan" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME/flat-bundle-scan" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -5288,12 +5288,12 @@ find() {
     esac
 }
 expect_scan_failure() {
-    rm -f "$HOME/.cache/mole/installed_apps_cache"
+    rm -f "$HOME/.cache/void/installed_apps_cache"
     if scan_installed_apps "$HOME/$1.txt"; then
         echo "NOT_FAILED_$1"
         exit 1
     fi
-    [[ "$MOLE_APP_SCAN_FAILURE_DETAIL" == "~/Applications/NetBird UI.app" ]] || exit 1
+    [[ "$VOID_APP_SCAN_FAILURE_DETAIL" == "~/Applications/NetBird UI.app" ]] || exit 1
 }
 scan_installed_apps "$HOME/installed.txt"
 grep -Fxq io.netbird.client "$HOME/installed.txt" || exit 1
@@ -5332,11 +5332,11 @@ EOF
 	# that does not exist, so no readable plist anywhere. It owns no
 	# bundle-id-named data, so skipping it invents no orphan; before this it
 	# failed the whole App-leftovers scan closed on that machine.
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
 set -uo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
-rm -f "$HOME/.cache/mole/installed_apps_cache"
+rm -f "$HOME/.cache/void/installed_apps_cache"
 apps="$HOME/Applications"
 rm -rf "$apps"
 mkdir -p "$apps/Good.app/Contents" "$apps/AudioCopy.app"
@@ -5356,11 +5356,11 @@ EOF
 	# The dangling-symlink skip is narrow: an app with no plist and no
 	# WrappedBundle symlink at all keeps failing the scan closed, since its
 	# identity is genuinely unknown rather than provably absent.
-	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOID_TEST_MODE=1 /bin/bash --noprofile --norc << 'EOF'
 set -uo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
-rm -f "$HOME/.cache/mole/installed_apps_cache"
+rm -f "$HOME/.cache/void/installed_apps_cache"
 apps="$HOME/Applications"
 rm -rf "$apps"
 mkdir -p "$apps/Good.app/Contents" "$apps/Mystery.app/Contents"
@@ -5377,10 +5377,10 @@ EOF
 }
 
 @test "clean_orphaned_system_services keeps a spinner up while it rechecks candidates" {
-    mole_test_fake_command mdfind
+    void_test_fake_command mdfind
     local order_log="$BATS_TEST_TMPDIR/orphan-order.log"
     : > "$order_log"
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" ORDER_LOG="$order_log" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" ORDER_LOG="$order_log" VOID_TEST_MODE=0 VOID_TEST_NO_AUTH=0 DRY_RUN=true VOID_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
@@ -5458,7 +5458,7 @@ export PATH="$HOME/bin:$PATH"
 alpha="$HOME/Applications/Alpha.app/Contents/Info.plist"
 beta="$HOME/Applications/Beta.app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string com.example.beta" "$beta" >/dev/null
-_mole_plutil_batch_extract_cfbundle_ids() {
+_void_plutil_batch_extract_cfbundle_ids() {
     [[ $# -eq 3 && $3 == "$beta" ]] || return 1
     /usr/bin/plutil -extract CFBundleIdentifier raw "$beta" > "$1" || return 1
     # Alpha finishes installing after only Beta was submitted.
@@ -5475,7 +5475,7 @@ EOF
 }
 
 @test "installed app bundle scan batches Info.plist reads and preserves fail-closed fallback" {
-    rm -rf "${HOME:?}/Applications" "${HOME:?}/.cache/mole"
+    rm -rf "${HOME:?}/Applications" "${HOME:?}/.cache/void"
     mkdir -p "$HOME/Applications/Alpha.app/Contents" \
         "$HOME/Applications/Beta.app/Contents" \
         "$HOME/Applications/NoId.app/Contents"
@@ -5493,11 +5493,11 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/apps.sh"
-_orig_batch=$(declare -f _mole_plutil_batch_extract_cfbundle_ids)
-eval "${_orig_batch/_mole_plutil_batch_extract_cfbundle_ids ()/_mole_plutil_batch_extract_cfbundle_ids_orig ()}"
-_mole_plutil_batch_extract_cfbundle_ids() {
+_orig_batch=$(declare -f _void_plutil_batch_extract_cfbundle_ids)
+eval "${_orig_batch/_void_plutil_batch_extract_cfbundle_ids ()/_void_plutil_batch_extract_cfbundle_ids_orig ()}"
+_void_plutil_batch_extract_cfbundle_ids() {
     printf 'BATCH:%d\n' $(($# - 2)) >> "$BATCH_LOG"
-    _mole_plutil_batch_extract_cfbundle_ids_orig "$@"
+    _void_plutil_batch_extract_cfbundle_ids_orig "$@"
 }
 scan_installed_apps "$INSTALLED_OUT"
 EOF
@@ -5508,7 +5508,7 @@ EOF
     grep -q "^BATCH:" "$batch_calls_log"
 
     # Corrupt plist must still fail a cold scan closed.
-    rm -rf "${HOME:?}/.cache/mole"
+    rm -rf "${HOME:?}/.cache/void"
     mkdir -p "$HOME/Applications/Broken.app/Contents"
     printf 'not a valid plist' > "$HOME/Applications/Broken.app/Contents/Info.plist"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" INSTALLED_OUT="$installed_out" \

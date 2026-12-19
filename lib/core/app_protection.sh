@@ -1,29 +1,29 @@
 #!/bin/bash
-# Mole - Application Protection
+# Void - Application Protection
 # System critical and data-protected application lists
 
 set -euo pipefail
 
-if [[ -n "${MOLE_APP_PROTECTION_LOADED:-}" ]]; then
+if [[ -n "${VOID_APP_PROTECTION_LOADED:-}" ]]; then
     return 0
 fi
-readonly MOLE_APP_PROTECTION_LOADED=1
+readonly VOID_APP_PROTECTION_LOADED=1
 
-if [[ -z "${_MOLE_CORE_DIR:-}" ]]; then
-    _mole_src="${BASH_SOURCE[0]}"
-    _mole_dir="${_mole_src%/*}"
-    [[ "$_mole_dir" == "$_mole_src" ]] && _mole_dir="."
-    _MOLE_CORE_DIR="$(cd "$_mole_dir" && pwd)"
-    unset _mole_src _mole_dir
+if [[ -z "${_VOID_CORE_DIR:-}" ]]; then
+    _void_src="${BASH_SOURCE[0]}"
+    _void_dir="${_void_src%/*}"
+    [[ "$_void_dir" == "$_void_src" ]] && _void_dir="."
+    _VOID_CORE_DIR="$(cd "$_void_dir" && pwd)"
+    unset _void_src _void_dir
 fi
-[[ -z "${MOLE_BASE_LOADED:-}" ]] && source "$_MOLE_CORE_DIR/base.sh"
-if [[ -z "${MOLE_TIMEOUT_LOADED:-}" ]]; then
+[[ -z "${VOID_BASE_LOADED:-}" ]] && source "$_VOID_CORE_DIR/base.sh"
+if [[ -z "${VOID_TIMEOUT_LOADED:-}" ]]; then
     # shellcheck source=lib/core/timeout.sh
-    source "$_MOLE_CORE_DIR/timeout.sh"
+    source "$_VOID_CORE_DIR/timeout.sh"
 fi
-if [[ -z "${MOLE_TIMEOUTS_LOADED:-}" ]]; then
+if [[ -z "${VOID_TIMEOUTS_LOADED:-}" ]]; then
     # shellcheck source=lib/core/timeouts.sh
-    source "$_MOLE_CORE_DIR/timeouts.sh"
+    source "$_VOID_CORE_DIR/timeouts.sh"
 fi
 
 # Declare WHITELIST_PATTERNS if not already set (used by is_path_whitelisted)
@@ -34,28 +34,28 @@ fi
 # Bundle ID / pattern data is sourced from a sibling file so this file
 # stays focused on logic. See app_protection_data.sh for the lists.
 # shellcheck source=lib/core/app_protection_data.sh
-source "$_MOLE_CORE_DIR/app_protection_data.sh"
+source "$_VOID_CORE_DIR/app_protection_data.sh"
 
 # Each protected list joined once into an @(a|b|...) alternation. Clean
 # checks every candidate against about 480 patterns; one [[ == ]] on the
 # alternation runs that loop in bash's matcher instead of in shell code.
 # [[ == ]] reads @(...) without the extglob option. The patterns contain no
 # |, ( or ), so the alternation matches exactly what each pattern would.
-_MOLE_DATA_PROTECTED_GLOB=""
-_MOLE_CLEAN_PROTECTED_GLOB=""
-_mole_build_protected_globs() {
+_VOID_DATA_PROTECTED_GLOB=""
+_VOID_CLEAN_PROTECTED_GLOB=""
+_void_build_protected_globs() {
     local IFS='|'
-    _MOLE_DATA_PROTECTED_GLOB="@(${DATA_PROTECTED_BUNDLES[*]})"
-    _MOLE_CLEAN_PROTECTED_GLOB="@(${SYSTEM_CRITICAL_BUNDLES[*]}|${DATA_PROTECTED_BUNDLES[*]})"
+    _VOID_DATA_PROTECTED_GLOB="@(${DATA_PROTECTED_BUNDLES[*]})"
+    _VOID_CLEAN_PROTECTED_GLOB="@(${SYSTEM_CRITICAL_BUNDLES[*]}|${DATA_PROTECTED_BUNDLES[*]})"
 }
-_mole_build_protected_globs
+_void_build_protected_globs
 
 # True when $1 matches the alternation $2. Bash 3.2 matches in wide
 # characters under a UTF-8 locale, which for this pattern costs about 1 MiB
 # of peak memory; the patterns are ASCII, so the C locale's byte matching
 # gives the same answer. A caller with nocasematch keeps its own locale,
 # because case folding of non-ASCII letters depends on it.
-_mole_matches_protected_glob() {
+_void_matches_protected_glob() {
     local value="$1"
     local alternation="$2"
     shopt -q nocasematch || local LC_ALL=C
@@ -66,7 +66,7 @@ _mole_matches_protected_glob() {
 # Return 0 when Xcode/build tooling is active, 1 after reliable no-match
 # results, and 2 when process ownership cannot be established.
 xcode_build_tooling_process_state() {
-    mole_pgrep_any -x Xcode -x xcodebuild -x xctest -x XCTRunner \
+    void_pgrep_any -x Xcode -x xcodebuild -x xctest -x XCTRunner \
         -x XCBBuildService -x swift-frontend
 }
 
@@ -163,7 +163,7 @@ should_protect_from_uninstall() {
 }
 
 # Print the vendor name when an app must be removed through its official
-# uninstaller instead of Mole's generic Trash/delete path.
+# uninstaller instead of Void's generic Trash/delete path.
 official_uninstaller_vendor() {
     local bundle_id="${1:-}"
     local display_name="${2:-}"
@@ -254,13 +254,13 @@ should_protect_data() {
             ;;
         com.tencent.* | com.sogou.* | com.baidu.* | com.googlecode.* | im.rime.*)
             # These might have wildcards, check detailed list
-            _mole_matches_protected_glob "$bundle_id" "$_MOLE_DATA_PROTECTED_GLOB"
+            _void_matches_protected_glob "$bundle_id" "$_VOID_DATA_PROTECTED_GLOB"
             return
             ;;
     esac
 
     # Fallback: check against the full DATA_PROTECTED_BUNDLES list
-    _mole_matches_protected_glob "$bundle_id" "$_MOLE_DATA_PROTECTED_GLOB"
+    _void_matches_protected_glob "$bundle_id" "$_VOID_DATA_PROTECTED_GLOB"
 }
 
 # Endpoint security / EDR / MDM agents (CrowdStrike Falcon, SentinelOne, ESET,
@@ -282,8 +282,8 @@ is_endpoint_security_cache_path() {
     case "$path" in
         /private/var/folders/* | /var/folders/*) ;;
         *)
-            if ! declare -f _mole_path_is_within_existing_root > /dev/null 2>&1 ||
-                ! _mole_path_is_within_existing_root "$path" "/private/var/folders"; then
+            if ! declare -f _void_path_is_within_existing_root > /dev/null 2>&1 ||
+                ! _void_path_is_within_existing_root "$path" "/private/var/folders"; then
                 return 1
             fi
             ;;
@@ -312,7 +312,7 @@ is_licence_darwin_cache_path() {
     # Fast reject before lowercasing: this runs for every protection check.
     [[ "$1" == /[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/* ]] || return 1
     local lower_path=""
-    mole_ascii_lowercase lower_path "$1"
+    void_ascii_lowercase lower_path "$1"
     case "$lower_path" in
         /private/var/folders/*/c/com.native-instruments* | \
             /private/var/folders/*/c/com.avid.mediacomposer* | \
@@ -368,11 +368,11 @@ holds_compiled_model_cache() {
 # before they are compared, so a HOME spelled `/Users/x//` still anchors every
 # home-relative arm. Memoized on the HOME value: should_protect_path runs once
 # per candidate in hot loops, and this keeps it fork-free.
-_MOLE_LOWER_HOME_KEY=""
-_MOLE_LOWER_HOME_VALUE=""
-_MOLE_LOWER_HOME_SET=false
-_mole_lower_home() {
-    if [[ "$_MOLE_LOWER_HOME_SET" != true || "$_MOLE_LOWER_HOME_KEY" != "${HOME:-}" ]]; then
+_VOID_LOWER_HOME_KEY=""
+_VOID_LOWER_HOME_VALUE=""
+_VOID_LOWER_HOME_SET=false
+_void_lower_home() {
+    if [[ "$_VOID_LOWER_HOME_SET" != true || "$_VOID_LOWER_HOME_KEY" != "${HOME:-}" ]]; then
         local _home="${HOME:-}" _slash="/" _double_slash="//"
         while [[ "$_home" == *"$_double_slash"* ]]; do
             _home="${_home//$_double_slash/$_slash}"
@@ -384,11 +384,11 @@ _mole_lower_home() {
             _home="${_home%/.}"
         done
         _home="${_home%/}"
-        mole_ascii_lowercase _MOLE_LOWER_HOME_VALUE "$_home"
-        _MOLE_LOWER_HOME_KEY="${HOME:-}"
-        _MOLE_LOWER_HOME_SET=true
+        void_ascii_lowercase _VOID_LOWER_HOME_VALUE "$_home"
+        _VOID_LOWER_HOME_KEY="${HOME:-}"
+        _VOID_LOWER_HOME_SET=true
     fi
-    printf -v "$1" '%s' "$_MOLE_LOWER_HOME_VALUE"
+    printf -v "$1" '%s' "$_VOID_LOWER_HOME_VALUE"
 }
 
 # Shared XDG and user-local roots contain state owned by many unrelated tools.
@@ -396,10 +396,10 @@ _mole_lower_home() {
 # roots with different casing, which still resolves to the same directory on a
 # default case-insensitive APFS volume. Protect the shared roots themselves but
 # not app-specific children such as ~/.config/zed or ~/.local/share/firefox.
-_mole_is_shared_home_state_root() {
+_void_is_shared_home_state_root() {
     local lower_path="" lower_home=""
-    mole_ascii_lowercase lower_path "${1%/}"
-    _mole_lower_home lower_home
+    void_ascii_lowercase lower_path "${1%/}"
+    _void_lower_home lower_home
     case "$lower_path" in
         "$lower_home"/.cache | \
             "$lower_home"/.config | \
@@ -419,12 +419,12 @@ _mole_is_shared_home_state_root() {
 # userdata under this one root, so an uninstall must never offer the root or
 # anything inside it, whichever app is being removed. Exact root only: ASCII
 # lowercasing covers case-insensitive APFS spellings of the same directory,
-# not similarly named siblings. mo clean still reaches the rebuildable caches
+# not similarly named siblings. vo clean still reaches the rebuildable caches
 # inside it, so callers apply this in uninstall mode only.
-_mole_is_steam_library_path() {
+_void_is_steam_library_path() {
     local lower_path="" lower_home=""
-    mole_ascii_lowercase lower_path "${1%/}"
-    _mole_lower_home lower_home
+    void_ascii_lowercase lower_path "${1%/}"
+    _void_lower_home lower_home
     case "$lower_path" in
         "$lower_home/library/application support/steam" | \
             "$lower_home/library/application support/steam/"*)
@@ -454,7 +454,7 @@ _is_wechat_web_profile_cache_child() {
 # Check if a path is protected from deletion
 # Centralized logic to protect system settings, control center, and critical apps
 #
-# In uninstall mode (MOLE_UNINSTALL_MODE=1), only system-critical components are protected.
+# In uninstall mode (VOID_UNINSTALL_MODE=1), only system-critical components are protected.
 # Data-protected apps (VPNs, dev tools, etc.) can be uninstalled when user explicitly chooses to.
 #
 # Args: $1 - path to check
@@ -483,9 +483,9 @@ should_protect_path() {
         done
     fi
     local lower_path="" lower_home=""
-    mole_ascii_lowercase lower_path "${norm_path%/}"
+    void_ascii_lowercase lower_path "${norm_path%/}"
     [[ -n "$lower_path" ]] || lower_path="/"
-    _mole_lower_home lower_home
+    _void_lower_home lower_home
 
     # Credential stores never belong in any automated cleanup or uninstall sweep.
     case "$lower_path" in
@@ -496,7 +496,7 @@ should_protect_path() {
 
     # Local database/session state, installed dependencies and recovery copies are not rebuildable caches.
     # Explicit uninstall retains its separate reviewed-data policy.
-    if [[ "${MOLE_UNINSTALL_MODE:-0}" != "1" ]]; then
+    if [[ "${VOID_UNINSTALL_MODE:-0}" != "1" ]]; then
         case "$lower_path" in
             "$lower_home/.prometheus/data" | "$lower_home/.prometheus/data/"* | \
                 "$lower_home/.jupyter/runtime" | "$lower_home/.jupyter/runtime/"* | \
@@ -507,9 +507,9 @@ should_protect_path() {
                 return 0
                 ;;
             # Chromium extension storage: settings, state, declarative rules and
-            # the MV3 service worker scripts. Mole Mac once offered Service
+            # the MV3 service worker scripts. Void Mac once offered Service
             # Worker/ScriptCache and broke MV3 extensions. No rule lists these;
-            # this keeps a future glob from reaching them (Mole CLI (Windows)
+            # this keeps a future glob from reaching them (Void CLI (Windows)
             # e4e29c99). Service Worker/CacheStorage stays cleanable.
             */"local extension settings" | */"local extension settings/"* | \
                 */"sync extension settings" | */"sync extension settings/"* | \
@@ -524,11 +524,11 @@ should_protect_path() {
         esac
     fi
 
-    if _mole_is_shared_home_state_root "$norm_path"; then
+    if _void_is_shared_home_state_root "$norm_path"; then
         return 0
     fi
 
-    if [[ "${MOLE_UNINSTALL_MODE:-0}" == "1" ]] && _mole_is_steam_library_path "$norm_path"; then
+    if [[ "${VOID_UNINSTALL_MODE:-0}" == "1" ]] && _void_is_steam_library_path "$norm_path"; then
         return 0
     fi
 
@@ -634,7 +634,7 @@ should_protect_path() {
             "$norm_path" == "$HOME/Library/Containers/com.tencent.xinWeChat/Data/.wxapplet/WMPF/"* ]] ||
             _is_wechat_web_profile_cache_child "$norm_path"; then
             _container_cache_path=true
-        elif [[ "${MOLE_UNINSTALL_MODE:-0}" != "1" ]] && should_protect_data "$bundle_id"; then
+        elif [[ "${VOID_UNINSTALL_MODE:-0}" != "1" ]] && should_protect_data "$bundle_id"; then
             return 0
         fi
     fi
@@ -669,8 +669,8 @@ should_protect_path() {
         */library/preferences/com.apple.dock.plist | */library/preferences/com.apple.finder.plist)
             return 0
             ;;
-        # Protect Mole's own runtime logs so cleanup cannot delete its active log targets.
-        */library/logs/mole | */library/logs/mole/*)
+        # Protect Void's own runtime logs so cleanup cannot delete its active log targets.
+        */library/logs/void | */library/logs/void/*)
             return 0
             ;;
         # Codex Crashpad pending crash reports are disposable diagnostics and
@@ -709,7 +709,7 @@ should_protect_path() {
             */.claude/history.jsonl)
             return 0
             ;;
-        # The other AI tool stores Mole Mac's PathGuard refuses: plans, tasks,
+        # The other AI tool stores Void Mac's PathGuard refuses: plans, tasks,
         # plugins, skills, memories, attachments, generated images and session
         # archives are user data, not caches. No rule reaches them today.
         */.claude/plans | */.claude/plans/* | */.claude/tasks | */.claude/tasks/* | \
@@ -829,7 +829,7 @@ should_protect_path() {
     # Skip for container cache/tmp paths: bundle ID was already checked in step 3,
     # and critical containers are caught by steps 1/4/5.
     if [[ "$_container_cache_path" != "true" && "$_known_rebuildable_cache_path" != "true" ]]; then
-        if [[ "${MOLE_UNINSTALL_MODE:-0}" == "1" ]]; then
+        if [[ "${VOID_UNINSTALL_MODE:-0}" == "1" ]]; then
             # Uninstall mode: first check if it's an uninstallable Apple app
             for pattern in "${APPLE_UNINSTALLABLE_APPS[@]}"; do
                 # shellcheck disable=SC2053 # unquoted RHS is the glob, as in bundle_matches_pattern
@@ -846,14 +846,14 @@ should_protect_path() {
             done
         else
             # Normal mode (cleanup): protect both system-critical and data-protected bundles
-            if _mole_matches_protected_glob "$path" "$_MOLE_CLEAN_PROTECTED_GLOB"; then
+            if _void_matches_protected_glob "$path" "$_VOID_CLEAN_PROTECTED_GLOB"; then
                 return 0
             fi
         fi
 
         # 7. Check if the filename itself matches any protected patterns
         # Skip in uninstall mode - user explicitly chose to remove this app
-        if [[ "${MOLE_UNINSTALL_MODE:-0}" != "1" ]]; then
+        if [[ "${VOID_UNINSTALL_MODE:-0}" != "1" ]]; then
             local filename="${path##*/}"
             if should_protect_data "$filename"; then
                 return 0
@@ -866,14 +866,14 @@ should_protect_path() {
 
 # Match one path segment $1 against glob/escaped pattern segment $2 without
 # letting Bash 3.2 extglob syntax like @(foo) reinterpret literal parentheses.
-# With _mole_glob_fold_plain set (is_path_whitelisted does, for an entry with a
+# With _void_glob_fold_plain set (is_path_whitelisted does, for an entry with a
 # bracket expression), a pattern segment without "[" ignores ASCII letter case.
-_mole_glob_segment_matches() {
+_void_glob_segment_matches() {
     local t_seg="$1"
     local p_seg="$2"
-    if [[ -n "${_mole_glob_fold_plain:-}" && "$p_seg" != *\[* ]]; then
-        mole_ascii_lowercase t_seg "$t_seg"
-        mole_ascii_lowercase p_seg "$p_seg"
+    if [[ -n "${_void_glob_fold_plain:-}" && "$p_seg" != *\[* ]]; then
+        void_ascii_lowercase t_seg "$t_seg"
+        void_ascii_lowercase p_seg "$p_seg"
     fi
     case "$p_seg" in
         *\** | *\?* | *\[* | *\\*) ;;
@@ -936,7 +936,7 @@ _mole_glob_segment_matches() {
 
 # Unescape odd backslashes before "/" (e.g. folder\/keep*.dat -> folder/keep*.dat)
 # while preserving even backslashes (folder\\/keep*.dat -> literal \ + / separator).
-_mole_glob_unescape_slashes() {
+_void_glob_unescape_slashes() {
     local raw="$1"
     local out="" i=0 len=${#raw} ch
     while ((i < len)); do
@@ -961,31 +961,31 @@ _mole_glob_unescape_slashes() {
     printf '%s\n' "$out"
 }
 
-# Match segment arrays _mole_glob_t_segs[ti..] against _mole_glob_p_segs[pi..]
+# Match segment arrays _void_glob_t_segs[ti..] against _void_glob_p_segs[pi..]
 # (exact, parent, or child), resolving "**" across 0+ segments while still
 # requiring any trailing suffix segments after "**" to match.
-_mole_glob_match_from() {
+_void_glob_match_from() {
     local ti="$1"
     local pi="$2"
-    local t_len="${#_mole_glob_t_segs[@]}"
-    local p_len="${#_mole_glob_p_segs[@]}"
+    local t_len="${#_void_glob_t_segs[@]}"
+    local p_len="${#_void_glob_p_segs[@]}"
 
     while ((ti < t_len && pi < p_len)); do
-        if [[ "${_mole_glob_p_segs[pi]}" == "**" ]]; then
-            while ((pi < p_len)) && [[ "${_mole_glob_p_segs[pi]}" == "**" ]]; do
+        if [[ "${_void_glob_p_segs[pi]}" == "**" ]]; then
+            while ((pi < p_len)) && [[ "${_void_glob_p_segs[pi]}" == "**" ]]; do
                 pi=$((pi + 1))
             done
             ((pi >= p_len)) && return 0
             local k
             for ((k = ti; k < t_len; k++)); do
-                if _mole_glob_match_from "$k" "$pi"; then
+                if _void_glob_match_from "$k" "$pi"; then
                     return 0
                 fi
             done
             return 1
         fi
 
-        _mole_glob_segment_matches "${_mole_glob_t_segs[ti]}" "${_mole_glob_p_segs[pi]}" || return 1
+        _void_glob_segment_matches "${_void_glob_t_segs[ti]}" "${_void_glob_p_segs[pi]}" || return 1
         ti=$((ti + 1))
         pi=$((pi + 1))
     done
@@ -996,7 +996,7 @@ _mole_glob_match_from() {
 # Match normalized absolute path $1 against normalized absolute glob/escaped
 # whitelist pattern $2 (exact, parent, or child) segment by segment so "*"
 # never crosses "/" and escaped wildcards like keep\* keep child protection.
-_mole_glob_path_matches() {
+_void_glob_path_matches() {
     local target="$1"
     local pattern="$2"
     local p_before_meta="${pattern%%[*?\\[]*}"
@@ -1016,19 +1016,19 @@ _mole_glob_path_matches() {
     fi
 
     if [[ "/$p_rest/" == *"/**/"* ]]; then
-        local -a _mole_glob_t_segs=()
-        local -a _mole_glob_p_segs=()
+        local -a _void_glob_t_segs=()
+        local -a _void_glob_p_segs=()
         while [[ "$t_rest" == */* ]]; do
-            _mole_glob_t_segs+=("${t_rest%%/*}")
+            _void_glob_t_segs+=("${t_rest%%/*}")
             t_rest="${t_rest#*/}"
         done
-        _mole_glob_t_segs+=("$t_rest")
+        _void_glob_t_segs+=("$t_rest")
         while [[ "$p_rest" == */* ]]; do
-            _mole_glob_p_segs+=("${p_rest%%/*}")
+            _void_glob_p_segs+=("${p_rest%%/*}")
             p_rest="${p_rest#*/}"
         done
-        _mole_glob_p_segs+=("$p_rest")
-        _mole_glob_match_from 0 0
+        _void_glob_p_segs+=("$p_rest")
+        _void_glob_match_from 0 0
         return
     fi
 
@@ -1052,7 +1052,7 @@ _mole_glob_path_matches() {
             t_done=1
         fi
 
-        _mole_glob_segment_matches "$t_seg" "$p_seg" || return 1
+        _void_glob_segment_matches "$t_seg" "$p_seg" || return 1
 
         ((t_done || p_done)) && return 0
     done
@@ -1066,25 +1066,25 @@ _mole_glob_path_matches() {
 # array's contents: the entries joined with the unit separator, which the
 # whitelist loaders reject inside an entry. A list holding one anyway is
 # folded again on every call, since its key could match another list.
-_MOLE_WHITELIST_FOLD_KEY=""
-_MOLE_WHITELIST_FOLDED_PATTERNS=()
-_mole_fold_whitelist_patterns() {
+_VOID_WHITELIST_FOLD_KEY=""
+_VOID_WHITELIST_FOLDED_PATTERNS=()
+_void_fold_whitelist_patterns() {
     local IFS=$'\x1f'
     local key="${#WHITELIST_PATTERNS[@]}"$'\x1f'"${WHITELIST_PATTERNS[*]}"
-    [[ -n "$_MOLE_WHITELIST_FOLD_KEY" && "$key" == "$_MOLE_WHITELIST_FOLD_KEY" ]] && return 0
-    _MOLE_WHITELIST_FOLDED_PATTERNS=()
+    [[ -n "$_VOID_WHITELIST_FOLD_KEY" && "$key" == "$_VOID_WHITELIST_FOLD_KEY" ]] && return 0
+    _VOID_WHITELIST_FOLDED_PATTERNS=()
     local entry folded cacheable=1
     for entry in "${WHITELIST_PATTERNS[@]}"; do
         [[ "$entry" == *$'\x1f'* ]] && cacheable=0
         if [[ "$entry" == *\[* ]]; then
             folded="$entry"
         else
-            mole_ascii_lowercase folded "$entry"
+            void_ascii_lowercase folded "$entry"
         fi
-        _MOLE_WHITELIST_FOLDED_PATTERNS+=("$folded")
+        _VOID_WHITELIST_FOLDED_PATTERNS+=("$folded")
     done
-    _MOLE_WHITELIST_FOLD_KEY=""
-    [[ $cacheable -eq 1 ]] && _MOLE_WHITELIST_FOLD_KEY="$key"
+    _VOID_WHITELIST_FOLD_KEY=""
+    [[ $cacheable -eq 1 ]] && _VOID_WHITELIST_FOLD_KEY="$key"
     return 0
 }
 
@@ -1105,7 +1105,7 @@ is_path_whitelisted() {
     # does (I-158). In an entry with a bracket expression, each folder without
     # one ignores case and each folder with one matches exactly. Every path the
     # exact match keeps is still kept, so for a keep rule this only keeps more.
-    _mole_fold_whitelist_patterns
+    _void_fold_whitelist_patterns
 
     # Normalize path (collapse consecutive slashes, remove trailing slash while
     # preserving "/"). Callers sometimes concat a glob expansion that already
@@ -1126,11 +1126,11 @@ is_path_whitelisted() {
     # Most targets are already lowercase; skip the 26 substitutions for them.
     # The letters are listed, not ranged, so no locale widens the test.
     if [[ "$normalized_target" == *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]* ]]; then
-        mole_ascii_lowercase folded_target "$normalized_target"
+        void_ascii_lowercase folded_target "$normalized_target"
     fi
     local pattern
     if [[ -z "$normalized_target" ]]; then
-        for pattern in "${_MOLE_WHITELIST_FOLDED_PATTERNS[@]}"; do
+        for pattern in "${_VOID_WHITELIST_FOLDED_PATTERNS[@]}"; do
             [[ "$pattern" == /* ]] && return 0
         done
         return 1
@@ -1141,9 +1141,9 @@ is_path_whitelisted() {
     [[ "$normalized_target" == /* ]] && target_is_abs=1
 
     local check_pattern lit folded_lit folded_head
-    local _mole_glob_fold_plain=""
-    for pattern in "${_MOLE_WHITELIST_FOLDED_PATTERNS[@]}"; do
-        _mole_glob_fold_plain=""
+    local _void_glob_fold_plain=""
+    for pattern in "${_VOID_WHITELIST_FOLDED_PATTERNS[@]}"; do
+        _void_glob_fold_plain=""
         if [[ "$pattern" == *\[* ]]; then
             normalized_target="$exact_target"
         else
@@ -1157,7 +1157,7 @@ is_path_whitelisted() {
             *\?* | *\[* | *\**?*)
                 # General glob pattern (?, [, mid-path *, **, or * before suffix).
                 check_pattern="$pattern"
-                [[ "$check_pattern" == *"\\/"* ]] && check_pattern=$(_mole_glob_unescape_slashes "$check_pattern")
+                [[ "$check_pattern" == *"\\/"* ]] && check_pattern=$(_void_glob_unescape_slashes "$check_pattern")
                 while [[ "$check_pattern" == *"$_slash_double"* ]]; do
                     check_pattern="${check_pattern//$_slash_double/$_slash_single}"
                 done
@@ -1173,7 +1173,7 @@ is_path_whitelisted() {
                         lit="${check_pattern%%[*?\\[]*}"
                         lit="${lit%/*}"
                         if [[ -n "$lit" ]]; then
-                            mole_ascii_lowercase folded_lit "$lit"
+                            void_ascii_lowercase folded_lit "$lit"
                             # folded_target is the whole target folded, so its
                             # head is the target's prefix folded. A target that
                             # is neither under the prefix nor above it can't match.
@@ -1185,8 +1185,8 @@ is_path_whitelisted() {
                             check_pattern="$folded_lit${check_pattern:${#lit}}"
                             normalized_target="$folded_head${normalized_target:${#lit}}"
                         fi
-                        _mole_glob_fold_plain=1
-                        _mole_glob_path_matches "$normalized_target" "$check_pattern" && return 0
+                        _void_glob_fold_plain=1
+                        _void_glob_path_matches "$normalized_target" "$check_pattern" && return 0
                         continue
                     fi
                     if [[ "$check_pattern" != *\\* ]]; then
@@ -1194,10 +1194,10 @@ is_path_whitelisted() {
                         [[ "$lit" == "$target_prefix"* ]] && return 0
                         [[ "$normalized_target" == "$lit"* ]] || continue
                     fi
-                    _mole_glob_path_matches "$normalized_target" "$check_pattern" && return 0
+                    _void_glob_path_matches "$normalized_target" "$check_pattern" && return 0
                 else
                     [[ "$check_pattern" == /* ]] && continue
-                    _mole_glob_segment_matches "$normalized_target" "$check_pattern" && return 0
+                    _void_glob_segment_matches "$normalized_target" "$check_pattern" && return 0
                 fi
                 ;;
             *\*)
@@ -1205,16 +1205,16 @@ is_path_whitelisted() {
                 # common <literal>* rules inline with zero function calls.
                 if [[ "$pattern" == *\\* ]]; then
                     check_pattern="$pattern"
-                    [[ "$check_pattern" == *"\\/"* ]] && check_pattern=$(_mole_glob_unescape_slashes "$check_pattern")
+                    [[ "$check_pattern" == *"\\/"* ]] && check_pattern=$(_void_glob_unescape_slashes "$check_pattern")
                     while [[ "$check_pattern" == *"$_slash_double"* ]]; do
                         check_pattern="${check_pattern//$_slash_double/$_slash_single}"
                     done
                     if ((target_is_abs)); then
                         [[ "$check_pattern" == /* ]] || continue
-                        _mole_glob_path_matches "$normalized_target" "$check_pattern" && return 0
+                        _void_glob_path_matches "$normalized_target" "$check_pattern" && return 0
                     else
                         [[ "$check_pattern" == /* ]] && continue
-                        _mole_glob_segment_matches "$normalized_target" "$check_pattern" && return 0
+                        _void_glob_segment_matches "$normalized_target" "$check_pattern" && return 0
                     fi
                     continue
                 fi
@@ -1255,13 +1255,13 @@ is_path_whitelisted() {
     return 1
 }
 
-_mole_uninstall_lower() {
+_void_uninstall_lower() {
     printf '%s' "${1:-}" | /usr/bin/tr '[:upper:]' '[:lower:]'
 }
 
-_mole_uninstall_is_common_app_name() {
+_void_uninstall_is_common_app_name() {
     local lower_name
-    lower_name=$(_mole_uninstall_lower "${1:-}")
+    lower_name=$(_void_uninstall_lower "${1:-}")
     case "$lower_name" in
         music | notes | photos | finder | safari | preview | calendar | contacts | messages | \
             reminders | clock | weather | stocks | books | news | podcasts | voice | files | \
@@ -1274,9 +1274,9 @@ _mole_uninstall_is_common_app_name() {
     return 1
 }
 
-_mole_uninstall_vendor_product_tokens() {
+_void_uninstall_vendor_product_tokens() {
     local bundle_id="${1:-}"
-    mole_is_reverse_dns_bundle_id "$bundle_id" || return 1
+    void_is_reverse_dns_bundle_id "$bundle_id" || return 1
 
     local product_token="${bundle_id##*.}"
     local without_product="${bundle_id%.*}"
@@ -1288,7 +1288,7 @@ _mole_uninstall_vendor_product_tokens() {
     printf '%s|%s\n' "$vendor_token" "$product_token"
 }
 
-_mole_uninstall_name_variant_matches() {
+_void_uninstall_name_variant_matches() {
     local candidate_lower="$1"
     shift
 
@@ -1309,7 +1309,7 @@ _mole_uninstall_name_variant_matches() {
 
 # IDEs glue a year and version to their product name. A bare prefix also
 # claims sibling products and backups, which an uninstall does not own.
-_mole_uninstall_versioned_product_matches() {
+_void_uninstall_versioned_product_matches() {
     local leaf="$1" product="$2"
     [[ -n "$product" ]] || return 1
     [[ "$leaf" == "$product" ]] && return 0
@@ -1325,22 +1325,22 @@ _mole_uninstall_versioned_product_matches() {
 # whole plan. This keeps an unreadable best-effort leftovers root from blocking
 # removal of the exact app the user selected without ever consuming partial
 # discovery output.
-_mole_uninstall_materialize_find0() {
+_void_uninstall_materialize_find0() {
     local output_file="$1"
     shift
 
     : > "$output_file" || return 1
-    local scan_timeout="$MOLE_TIMEOUT_MEDIUM_PROBE_SEC"
-    if [[ -n "${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-}" ]]; then
-        scan_timeout=$(_mole_timeout_with_deadline "$scan_timeout" \
-            "$_MOLE_UNINSTALL_DISCOVERY_DEADLINE") || return $?
+    local scan_timeout="$VOID_TIMEOUT_MEDIUM_PROBE_SEC"
+    if [[ -n "${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-}" ]]; then
+        scan_timeout=$(_void_timeout_with_deadline "$scan_timeout" \
+            "$_VOID_UNINSTALL_DISCOVERY_DEADLINE") || return $?
     fi
     local scan_rc=0
     run_with_timeout "$scan_timeout" find \
         "$@" < /dev/null > "$output_file" 2> /dev/null || scan_rc=$?
     if [[ $scan_rc -ne 0 ]]; then
         : > "$output_file" || true
-        if mole_rc_timeout_or_signal "$scan_rc"; then
+        if void_rc_timeout_or_signal "$scan_rc"; then
             return "$scan_rc"
         fi
         debug_log "Skipping incomplete uninstall discovery root: ${1:-unknown}"
@@ -1354,7 +1354,7 @@ _mole_uninstall_materialize_find0() {
 # name matches and text mentions do not establish that ownership. Callers
 # recheck before teardown and removal. Returns 0 for owned, 1 for unproven,
 # or the timeout/signal status of a bounded plist probe.
-mole_uninstall_launch_agent_owned_by_app() {
+void_uninstall_launch_agent_owned_by_app() {
     local plist="$1"
     local bundle_id="$2"
     local app_path="$3"
@@ -1366,27 +1366,27 @@ mole_uninstall_launch_agent_owned_by_app() {
     [[ "$plist" == *.plist ]] || return 1
     [[ -f "$plist" && ! -L "$plist" ]] || return 1
     [[ "${plist##*/}" != com.apple.* ]] || return 1
-    if mole_is_reverse_dns_bundle_id "$bundle_id" &&
+    if void_is_reverse_dns_bundle_id "$bundle_id" &&
         [[ "${plist##*/}" == "$bundle_id.plist" ]]; then
         return 0
     fi
     [[ "$app_path" == /* && "$app_path" != / ]] || return 1
 
-    local deadline="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_QUICK_DETECT_SEC))}"
+    local deadline="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_QUICK_DETECT_SEC))}"
     local timeout=""
-    timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         "$deadline") || return $?
     local program="" probe_rc=0
     program=$(run_with_timeout "$timeout" plutil -extract Program raw \
         "$plist" 2> /dev/null) || probe_rc=$?
-    mole_rc_timeout_or_signal "$probe_rc" && return "$probe_rc"
+    void_rc_timeout_or_signal "$probe_rc" && return "$probe_rc"
     if [[ $probe_rc -ne 0 ]]; then
-        timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
             "$deadline") || return $?
         probe_rc=0
         program=$(run_with_timeout "$timeout" plutil -extract \
             ProgramArguments.0 raw "$plist" 2> /dev/null) || probe_rc=$?
-        mole_rc_timeout_or_signal "$probe_rc" && return "$probe_rc"
+        void_rc_timeout_or_signal "$probe_rc" && return "$probe_rc"
         [[ $probe_rc -eq 0 ]] || return 1
     fi
 
@@ -1408,23 +1408,23 @@ find_vendor_nested_app_paths() {
     local bundle_id="$1"
     local app_name="$2"
     shift 2
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))}"
 
     [[ -n "$app_name" && ${#app_name} -ge 4 ]] || return 0
-    _mole_uninstall_is_common_app_name "$app_name" && return 0
+    _void_uninstall_is_common_app_name "$app_name" && return 0
 
     local token_pair
-    token_pair=$(_mole_uninstall_vendor_product_tokens "$bundle_id" 2> /dev/null) || return 0
+    token_pair=$(_void_uninstall_vendor_product_tokens "$bundle_id" 2> /dev/null) || return 0
     local vendor_token product_token
     IFS='|' read -r vendor_token product_token <<< "$token_pair"
 
     local vendor_lower product_lower app_lower nospace_lower hyphen_lower underscore_lower
-    vendor_lower=$(_mole_uninstall_lower "$vendor_token")
-    product_lower=$(_mole_uninstall_lower "$product_token")
-    app_lower=$(_mole_uninstall_lower "$app_name")
-    nospace_lower=$(_mole_uninstall_lower "${app_name// /}")
-    hyphen_lower=$(_mole_uninstall_lower "${app_name// /-}")
-    underscore_lower=$(_mole_uninstall_lower "${app_name// /_}")
+    vendor_lower=$(_void_uninstall_lower "$vendor_token")
+    product_lower=$(_void_uninstall_lower "$product_token")
+    app_lower=$(_void_uninstall_lower "$app_name")
+    nospace_lower=$(_void_uninstall_lower "${app_name// /}")
+    hyphen_lower=$(_void_uninstall_lower "${app_name// /-}")
+    underscore_lower=$(_void_uninstall_lower "${app_name// /_}")
 
     local scan_file=""
     scan_file=$(create_temp_file) || return 1
@@ -1433,7 +1433,7 @@ find_vendor_nested_app_paths() {
     for root in "$@"; do
         [[ -d "$root" ]] || continue
         local scan_rc=0
-        _mole_uninstall_materialize_find0 "$scan_file" "$root" \
+        _void_uninstall_materialize_find0 "$scan_file" "$root" \
             -mindepth 2 -maxdepth 2 -type d -print0 || scan_rc=$?
         if [[ $scan_rc -ne 0 ]]; then
             rm -f -- "$scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
@@ -1442,12 +1442,12 @@ find_vendor_nested_app_paths() {
         while IFS= read -r -d '' candidate; do
             parent_dir="${candidate%/*}"
             parent_base="${parent_dir##*/}"
-            parent_lower=$(_mole_uninstall_lower "$parent_base")
+            parent_lower=$(_void_uninstall_lower "$parent_base")
             [[ "$parent_lower" == "$vendor_lower" ]] || continue
 
             child_base="${candidate##*/}"
-            child_lower=$(_mole_uninstall_lower "$child_base")
-            if _mole_uninstall_name_variant_matches "$child_lower" \
+            child_lower=$(_void_uninstall_lower "$child_base")
+            if _void_uninstall_name_variant_matches "$child_lower" \
                 "$app_lower" "$nospace_lower" "$hyphen_lower" "$underscore_lower" "$product_lower"; then
                 matched_paths+=("$candidate")
             fi
@@ -1463,11 +1463,11 @@ find_shared_app_paths() {
     local bundle_id="$1"
     local app_name="$2"
     shift 2
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))}"
 
     local product_token=""
     local token_pair
-    if token_pair=$(_mole_uninstall_vendor_product_tokens "$bundle_id" 2> /dev/null); then
+    if token_pair=$(_void_uninstall_vendor_product_tokens "$bundle_id" 2> /dev/null); then
         IFS='|' read -r _ product_token <<< "$token_pair"
     fi
 
@@ -1476,32 +1476,32 @@ find_shared_app_paths() {
     # (/Users/Shared/UURemote, bundle id com.netease.uuremote), which an
     # English locale already reached through the name. Such a name still
     # reaches the folder through the product token alone, held to the same
-    # length and common-name gate (Mole Mac alternateIdentityPatterns).
+    # length and common-name gate (Void Mac alternateIdentityPatterns).
     # A common display name ("Music", "Files") stops discovery instead: its
     # product token is just as generic and /Users/Shared/Audio is not its own.
-    _mole_uninstall_is_common_app_name "$app_name" && return 0
+    _void_uninstall_is_common_app_name "$app_name" && return 0
     local name_usable=true
     if [[ -z "$app_name" || ${#app_name} -lt 5 ]]; then
         name_usable=false
     fi
     if [[ "$name_usable" != "true" ]]; then
         [[ ${#product_token} -ge 5 ]] || return 0
-        _mole_uninstall_is_common_app_name "$product_token" && return 0
+        _void_uninstall_is_common_app_name "$product_token" && return 0
         # Platform words name no product on their own (com.thebrowser.Browser,
         # com.vendor.desktop), so they never stand in for the display name.
-        case "$(_mole_uninstall_lower "$product_token")" in
+        case "$(_void_uninstall_lower "$product_token")" in
             browser | desktop | macos | application | mac-app | macapp | osx-app) return 0 ;;
         esac
     fi
 
     local app_lower="" nospace_lower="" hyphen_lower="" underscore_lower="" product_lower
     if [[ "$name_usable" == "true" ]]; then
-        app_lower=$(_mole_uninstall_lower "$app_name")
-        nospace_lower=$(_mole_uninstall_lower "${app_name// /}")
-        hyphen_lower=$(_mole_uninstall_lower "${app_name// /-}")
-        underscore_lower=$(_mole_uninstall_lower "${app_name// /_}")
+        app_lower=$(_void_uninstall_lower "$app_name")
+        nospace_lower=$(_void_uninstall_lower "${app_name// /}")
+        hyphen_lower=$(_void_uninstall_lower "${app_name// /-}")
+        underscore_lower=$(_void_uninstall_lower "${app_name// /_}")
     fi
-    product_lower=$(_mole_uninstall_lower "$product_token")
+    product_lower=$(_void_uninstall_lower "$product_token")
 
     local scan_file=""
     scan_file=$(create_temp_file) || return 1
@@ -1510,7 +1510,7 @@ find_shared_app_paths() {
     for root in "$@"; do
         [[ -d "$root" ]] || continue
         local scan_rc=0
-        _mole_uninstall_materialize_find0 "$scan_file" "$root" \
+        _void_uninstall_materialize_find0 "$scan_file" "$root" \
             -mindepth 1 -maxdepth 1 -print0 || scan_rc=$?
         if [[ $scan_rc -ne 0 ]]; then
             rm -f -- "$scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
@@ -1518,14 +1518,14 @@ find_shared_app_paths() {
         fi
         while IFS= read -r -d '' candidate; do
             base="${candidate##*/}"
-            lower_base=$(_mole_uninstall_lower "$base")
+            lower_base=$(_void_uninstall_lower "$base")
             if [[ "$name_usable" != "true" ]]; then
                 # The product token alone names only its exact folder, never
                 # "<token> Data" or "<token>-cache" (com.vendor.player).
                 [[ "$lower_base" == "$product_lower" ]] && matched_paths+=("$candidate")
                 continue
             fi
-            if _mole_uninstall_name_variant_matches "$lower_base" \
+            if _void_uninstall_name_variant_matches "$lower_base" \
                 "$app_lower" "$nospace_lower" "$hyphen_lower" "$underscore_lower" "$product_lower"; then
                 matched_paths+=("$candidate")
             fi
@@ -1581,52 +1581,52 @@ _path_belongs_to_independent_cli() {
 
 # Metadata-backed leftovers use the same bounded owner probe at discovery
 # and immediately before their individual sink. A missing answer never owns it.
-mole_uninstall_jetbrains_selector() {
+void_uninstall_jetbrains_selector() {
     local app_path="$1" bundle_id="$2" selector="" rc=0 timeout=""
-    mole_ascii_lowercase bundle_id "$bundle_id"
+    void_ascii_lowercase bundle_id "$bundle_id"
     [[ "$bundle_id" == com.jetbrains.* && -f "$app_path/Contents/Info.plist" &&
         ! -L "$app_path/Contents/Info.plist" ]] || return 1
-    timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
-        "${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_QUICK_DETECT_SEC))}") || return 1
+    timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
+        "${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_QUICK_DETECT_SEC))}") || return 1
     selector=$(run_with_timeout "$timeout" /usr/libexec/PlistBuddy \
         -c 'Print :JVMOptions:Properties:idea.paths.selector' \
         "$app_path/Contents/Info.plist" 2> /dev/null) || rc=$?
-    mole_rc_signal "$rc" && return "$rc"
+    void_rc_signal "$rc" && return "$rc"
     [[ $rc -eq 0 && "$selector" =~ ^[A-Za-z][A-Za-z0-9]*[0-9]{4}\.[0-9]+([.][0-9]+)?$ ]] || return 1
     printf '%s\n' "$selector"
 }
 
-mole_uninstall_uuid_container_owned() {
+void_uninstall_uuid_container_owned() {
     local path="$1" bundle_id="$2" name="${1##*/}"
     [[ "${path%/*}" == "$HOME/Library/Containers" && -d "$path" && ! -L "$path" ]] || return 1
     [[ "$name" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] || return 1
-    mole_is_reverse_dns_bundle_id "$bundle_id" || return 1
+    void_is_reverse_dns_bundle_id "$bundle_id" || return 1
     local metadata="$path/.com.apple.containermanagerd.metadata.plist"
     [[ -f "$metadata" && ! -L "$metadata" ]] || return 1
     local owner="" timeout="" rc=0
-    timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
-        "${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_QUICK_DETECT_SEC))}") || return 1
+    timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
+        "${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_QUICK_DETECT_SEC))}") || return 1
     owner=$(run_with_timeout "$timeout" /usr/bin/plutil -extract MCMMetadataIdentifier raw "$metadata" 2> /dev/null) || rc=$?
-    mole_rc_signal "$rc" && return "$rc"
+    void_rc_signal "$rc" && return "$rc"
     [[ $rc -eq 0 && "$owner" == "$bundle_id" ]]
 }
 
-mole_uninstall_native_manifest_owned() {
+void_uninstall_native_manifest_owned() {
     local path="$1" app_path="$2"
     [[ "${path%/*}" == "$HOME/Library/Application Support/"*/NativeMessagingHosts &&
         "$path" == *.json && -f "$path" && ! -L "$path" &&
         "$app_path" == /*.app && ! "$app_path" =~ [[:cntrl:]] ]] || return 1
     local bytes="" host="" timeout="" rc=0
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_QUICK_DETECT_SEC))}"
-    timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
-        "$_MOLE_UNINSTALL_DISCOVERY_DEADLINE") || return 1
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_QUICK_DETECT_SEC))}"
+    timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
+        "$_VOID_UNINSTALL_DISCOVERY_DEADLINE") || return 1
     bytes=$(run_with_timeout "$timeout" "$STAT_BSD" -f%z "$path" 2> /dev/null) || rc=$?
-    mole_rc_signal "$rc" && return "$rc"
+    void_rc_signal "$rc" && return "$rc"
     [[ $rc -eq 0 && "$bytes" =~ ^[0-9]+$ && ${#bytes} -le 5 && "$bytes" -le 65536 ]] || return 1
-    timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
-        "$_MOLE_UNINSTALL_DISCOVERY_DEADLINE") || return 1
+    timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
+        "$_VOID_UNINSTALL_DISCOVERY_DEADLINE") || return 1
     host=$(run_with_timeout "$timeout" /usr/bin/plutil -extract path raw "$path" 2> /dev/null) || rc=$?
-    mole_rc_signal "$rc" && return "$rc"
+    void_rc_signal "$rc" && return "$rc"
     [[ $rc -eq 0 && "$host" == "$app_path"/* &&
         ! "$host" =~ (^|/)\.\.(/|$) && ! "$host" =~ [[:cntrl:]] ]] || return 1
     # While the bundle exists, prove the executable's physical parent too.
@@ -1640,12 +1640,12 @@ mole_uninstall_native_manifest_owned() {
     fi
 }
 
-_mole_uninstall_embedded_bundle_ids() {
+_void_uninstall_embedded_bundle_ids() {
     local app_path="${1:-}"
     local primary_bundle_id="${2:-}"
     local max_info_plists=128
     local scanned=0
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))}"
 
     [[ -n "$app_path" && -d "$app_path/Contents" ]] || return 0
     [[ "$app_path" == /* && "$app_path" != *$'\n'* && "$app_path" != *"/.."* ]] || return 0
@@ -1653,7 +1653,7 @@ _mole_uninstall_embedded_bundle_ids() {
     local scan_file=""
     scan_file=$(create_temp_file) || return 1
     local scan_rc=0
-    _mole_uninstall_materialize_find0 "$scan_file" "$app_path/Contents" \
+    _void_uninstall_materialize_find0 "$scan_file" "$app_path/Contents" \
         -maxdepth 12 -type f -path "*/Contents/Info.plist" -print0 || scan_rc=$?
     if [[ $scan_rc -ne 0 ]]; then
         rm -f -- "$scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
@@ -1670,7 +1670,7 @@ _mole_uninstall_embedded_bundle_ids() {
         [[ "$bundle_root" != "$app_path" ]] || continue
         bundle_name="${bundle_root##*/}"
         # Extensions are ASCII; an unexpected byte only fails the match below.
-        mole_ascii_lowercase ext "${bundle_name##*.}"
+        void_ascii_lowercase ext "${bundle_name##*.}"
 
         case "$ext" in
             xpc | appex) ;;
@@ -1684,7 +1684,7 @@ _mole_uninstall_embedded_bundle_ids() {
         esac
 
         embedded_id=$(plutil -extract CFBundleIdentifier raw "$info" 2> /dev/null || true)
-        mole_is_reverse_dns_bundle_id "$embedded_id" || continue
+        void_is_reverse_dns_bundle_id "$embedded_id" || continue
         [[ "$embedded_id" == "$primary_bundle_id" ]] && continue
         # Shared framework services are not owned by every app that embeds them.
         case "$embedded_id" in
@@ -1704,13 +1704,13 @@ _mole_uninstall_embedded_bundle_ids() {
 # PlayCover installs each iOS app as a flat bundle named <bundle-id>.app inside
 # its own container, and links a launcher alias into ~/Applications/PlayCover
 # whose every entry is a symlink back into that bundle (#1715).
-mole_playcover_apps_dir() {
+void_playcover_apps_dir() {
     printf '%s\n' "$HOME/Library/Containers/io.playcover.PlayCover/Applications"
 }
 
 # 0 when app_path is an installed PlayCover bundle: a real directory directly
 # in PlayCover's Applications dir with a root Info.plist and no Contents/.
-mole_is_playcover_app() {
+void_is_playcover_app() {
     local app_path="$1"
     [[ "${app_path%/*}" == "$HOME/Library/Containers/io.playcover.PlayCover/Applications" ]] || return 1
     [[ -d "$app_path" && ! -L "$app_path" ]] || return 1
@@ -1724,7 +1724,7 @@ mole_is_playcover_app() {
 # link in older aliases and a copy since PlayCover's macOS 27 change
 # (LaunchServices refuses to open the alias while it is a link); a copy must
 # carry the bundle's id. A Finder .DS_Store is the other regular file tolerated.
-mole_playcover_alias_target() {
+void_playcover_alias_target() {
     local alias_path="$1"
     [[ "${alias_path%/*}" == "$HOME/Applications/PlayCover" ]] || return 1
     [[ -d "$alias_path" && ! -L "$alias_path" && -e "$alias_path/Info.plist" ]] || return 1
@@ -1741,7 +1741,7 @@ mole_playcover_alias_target() {
             return 1
         fi
     done
-    [[ -n "$target" ]] && mole_is_playcover_app "$target" || return 1
+    [[ -n "$target" ]] && void_is_playcover_app "$target" || return 1
 
     local alias_id="" bundle_id=""
     for entry in "$alias_path"/* "$alias_path"/.[!.]* "$alias_path"/..?*; do
@@ -1765,9 +1765,9 @@ mole_playcover_alias_target() {
 # ("Zed.app"), a channel ("Zed Nightly.app") or a second copy of the same name
 # in /Applications or ~/Applications, other than the app being removed. Its
 # name-derived folders ("Application Support/Zed") are that build's data too,
-# so an uninstall must not take them (Mole Mac RemnantScanner
+# so an uninstall must not take them (Void Mac RemnantScanner
 # markingDefaultSelectableData). Only ever narrows what is removed.
-_mole_app_family_sibling_installed() {
+_void_app_family_sibling_installed() {
     local family="$1"
     local app_path="${2:-}"
     local suffixes="$3"
@@ -1775,9 +1775,9 @@ _mole_app_family_sibling_installed() {
     local -a roots=("/Applications" "$HOME/Applications")
     # Test-only: Bats exports BATS_TEST_FILENAME, so a suite never reads the
     # host's /Applications (tests/helpers/common.bash sets an empty root).
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ||
-        -n "${BATS_TEST_FILENAME:-}" ]] && [[ -n "${MOLE_TEST_APP_FAMILY_ROOT:-}" ]]; then
-        roots=("$MOLE_TEST_APP_FAMILY_ROOT")
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ||
+        -n "${BATS_TEST_FILENAME:-}" ]] && [[ -n "${VOID_TEST_APP_FAMILY_ROOT:-}" ]]; then
+        roots=("$VOID_TEST_APP_FAMILY_ROOT")
     fi
     local root candidate stem channel
     for root in "${roots[@]}"; do
@@ -1800,19 +1800,19 @@ _mole_app_family_sibling_installed() {
 # The base name an app's family shares: "Zed Nightly" and "Zed" are both "Zed",
 # and so are "Alfred 4" and "Alfred 5" (#2027). This list only narrows what an
 # uninstall takes, so a release number counts without bundle evidence.
-_mole_app_family_suffixes="Nightly|Beta|Alpha|Dev|Canary|Preview|Insider|Edge|Stable|Release|RC|LTS"
-_mole_app_family_suffixes+="|Developer Edition|Technology Preview|[0-9]+"
+_void_app_family_suffixes="Nightly|Beta|Alpha|Dev|Canary|Preview|Insider|Edge|Stable|Release|RC|LTS"
+_void_app_family_suffixes+="|Developer Edition|Technology Preview|[0-9]+"
 
 # Print the lowercase name leaves ("zed", "zed-nightly"...) of the family that
 # another installed build still uses, or nothing when no other build is
 # installed. While one is, those name-derived leaves are its data too.
-_mole_app_family_shared_leaves() {
+_void_app_family_shared_leaves() {
     local app_name="$1" app_path="${2:-}"
     local base_name="$app_name"
-    if [[ "$app_name" =~ ^(.+)[[:space:]]+(${_mole_app_family_suffixes})$ ]]; then
+    if [[ "$app_name" =~ ^(.+)[[:space:]]+(${_void_app_family_suffixes})$ ]]; then
         base_name="${BASH_REMATCH[1]}"
     fi
-    _mole_app_family_sibling_installed "$base_name" "$app_path" "$_mole_app_family_suffixes" || return 0
+    _void_app_family_sibling_installed "$base_name" "$app_path" "$_void_app_family_suffixes" || return 0
     local variant
     for variant in "$base_name" "${base_name// /}" "${base_name// /-}" "${base_name// /_}"; do
         printf '%s\n' "$variant" | /usr/bin/tr '[:upper:]' '[:lower:]'
@@ -1820,7 +1820,7 @@ _mole_app_family_shared_leaves() {
 }
 
 # 0 when the path's leaf, minus .plist or .savedState, is one of the leaves.
-_mole_path_is_family_leaf() {
+_void_path_is_family_leaf() {
     local candidate_leaf="${1%/}"
     shift
     candidate_leaf="${candidate_leaf##*/}"
@@ -1842,13 +1842,13 @@ _mole_path_is_family_leaf() {
 # ~/Documents or onto a network share never raises a privacy prompt or waits on
 # a dead mount. Never mounts volumes or shows UI, and skips if any resolved
 # target still exists outside the outgoing bundle.
-_mole_find_app_finder_aliases() {
+_void_find_app_finder_aliases() {
     local app_path="${1%/}"
     [[ -n "$app_path" && "$app_path" == *.[aA][pP][pP] ]] || return 0
 
     local sys_apps_dir="/Applications"
-    if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]] && [[ -n "${MOLE_UNINSTALL_SYSTEM_APPS_DIR:-}" ]]; then
-        sys_apps_dir="$MOLE_UNINSTALL_SYSTEM_APPS_DIR"
+    if [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]] && [[ -n "${VOID_UNINSTALL_SYSTEM_APPS_DIR:-}" ]]; then
+        sys_apps_dir="$VOID_UNINSTALL_SYSTEM_APPS_DIR"
     fi
     local -a roots=()
     [[ -d "$sys_apps_dir" && -w "$sys_apps_dir" ]] && roots+=("${sys_apps_dir%/}")
@@ -1868,7 +1868,7 @@ _mole_find_app_finder_aliases() {
             [[ -f "$candidate" && ! -L "$candidate" && -O "$candidate" ]] || continue
             size_bytes=$("$STAT_BSD" -f %z "$candidate" 2> /dev/null) || continue
             [[ "$size_bytes" =~ ^[0-9]+$ && $size_bytes -ge 1 && $size_bytes -le 65536 ]] || continue
-            if declare -f should_protect_path > /dev/null 2>&1 && MOLE_UNINSTALL_MODE=1 should_protect_path "$candidate"; then
+            if declare -f should_protect_path > /dev/null 2>&1 && VOID_UNINSTALL_MODE=1 should_protect_path "$candidate"; then
                 continue
             fi
             candidates+=("$candidate")
@@ -1959,7 +1959,7 @@ function run(argv) {
 JXA
     )
     local probe_out="" probe_rc=0
-    probe_out=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+    probe_out=$(run_with_timeout "$VOID_TIMEOUT_QUICK_DETECT_SEC" \
         /usr/bin/osascript -l JavaScript -e "$jxa_script" "$app_path" "$HOME/.Trash" "${candidates[@]}" 2> /dev/null) || probe_rc=$?
     [[ $probe_rc -eq 0 && -n "$probe_out" ]] || return 0
     printf '%s\n' "$probe_out"
@@ -1969,7 +1969,7 @@ find_app_files() {
     local bundle_id="$1"
     local app_name="$2"
     local app_path="${3:-}"
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))}"
 
     # Early validation: require at least one valid identifier
     # Skip scanning if both bundle_id and app_name are invalid
@@ -2013,7 +2013,7 @@ find_app_files() {
                 "$app_path/Contents/Info.plist" 2> /dev/null) || bundle_short_name=""
         fi
         if [[ "$bundle_short_name" == "$numbered_base" ]] &&
-            ! _mole_uninstall_is_common_app_name "$numbered_base"; then
+            ! _void_uninstall_is_common_app_name "$numbered_base"; then
             base_name="$numbered_base"
         fi
     fi
@@ -2023,7 +2023,7 @@ find_app_files() {
     # validation. A malformed Info.plist should not be able to traverse out of
     # Library subtrees or broaden matches with glob metacharacters.
     local bundle_id_valid="false"
-    if mole_is_reverse_dns_bundle_id "$bundle_id"; then
+    if void_is_reverse_dns_bundle_id "$bundle_id"; then
         bundle_id_valid="true"
     fi
 
@@ -2093,8 +2093,8 @@ find_app_files() {
         # The per-user Darwin cache root holds a folder named by the exact
         # bundle id too. An unresolved root skips this one path, a signal stops.
         local darwin_cache_root="" darwin_cache_rc=0
-        darwin_cache_root=$(mole_darwin_user_cache_root 2> /dev/null) || darwin_cache_rc=$?
-        if mole_rc_signal "$darwin_cache_rc" 2> /dev/null; then
+        darwin_cache_root=$(void_darwin_user_cache_root 2> /dev/null) || darwin_cache_rc=$?
+        if void_rc_signal "$darwin_cache_rc" 2> /dev/null; then
             return "$darwin_cache_rc"
         fi
         if [[ $darwin_cache_rc -eq 0 && -n "$darwin_cache_root" ]]; then
@@ -2106,7 +2106,7 @@ find_app_files() {
     # Shared runtime names cannot establish an updater or crash-folder owner.
     if [[ ${#app_name} -ge 3 && "$app_name" != *[/\\]* &&
         ! "$app_name" =~ [[:cntrl:]] ]] &&
-        ! _mole_uninstall_is_common_app_name "$app_name" &&
+        ! _void_uninstall_is_common_app_name "$app_name" &&
         [[ "$lowercase_name" != electron ]]; then
         user_patterns+=(
             "$HOME/Library/Caches/SentryCrash/$app_name"
@@ -2212,7 +2212,7 @@ find_app_files() {
     # Example: uninstalling dev.zed.Zed-Nightly should also detect dev.zed.Zed-Preview leftovers.
     if [[ "$bundle_id_valid" == "true" && "$bundle_id" =~ ^dev\.zed\.Zed- ]] && [[ -d "$HOME/Library/HTTPStorages" ]]; then
         discovery_scan_rc=0
-        _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+        _void_uninstall_materialize_find0 "$discovery_scan_file" \
             "$HOME/Library/HTTPStorages" -maxdepth 1 \
             -name "dev.zed.Zed-*" -print0 || discovery_scan_rc=$?
         if [[ $discovery_scan_rc -ne 0 ]]; then
@@ -2256,11 +2256,11 @@ find_app_files() {
 
         # Skip XDG dotdirs that belong to independent CLI tools sharing a name
         # with the GUI app being uninstalled (issue #993).
-        if _mole_is_shared_home_state_root "$expanded_path"; then
+        if _void_is_shared_home_state_root "$expanded_path"; then
             debug_log "Skipping shared home state root: $expanded_path"
             continue
         fi
-        if _mole_is_steam_library_path "$expanded_path"; then
+        if _void_is_steam_library_path "$expanded_path"; then
             debug_log "Skipping Steam library root: $expanded_path"
             continue
         fi
@@ -2303,7 +2303,7 @@ find_app_files() {
         [[ -d ~/Library/Preferences/"$bundle_id" ]] && files_to_clean+=("$HOME/Library/Preferences/$bundle_id")
         if [[ -d ~/Library/Preferences/ByHost ]]; then
             discovery_scan_rc=0
-            _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+            _void_uninstall_materialize_find0 "$discovery_scan_file" \
                 "$HOME/Library/Preferences/ByHost" -maxdepth 1 -type f \
                 -name "*.plist" -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
@@ -2311,7 +2311,7 @@ find_app_files() {
                 return "$discovery_scan_rc"
             fi
             while IFS= read -r -d '' pref; do
-                if mole_name_starts_with_bundle_id_boundary "$pref" "$bundle_id"; then
+                if void_name_starts_with_bundle_id_boundary "$pref" "$bundle_id"; then
                     files_to_clean+=("$pref")
                 fi
             done < "$discovery_scan_file"
@@ -2324,7 +2324,7 @@ find_app_files() {
         # Group Containers (special handling)
         if [[ -d ~/Library/Group\ Containers ]]; then
             discovery_scan_rc=0
-            _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+            _void_uninstall_materialize_find0 "$discovery_scan_file" \
                 "$HOME/Library/Group Containers" -maxdepth 1 -type d \
                 -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
@@ -2332,7 +2332,7 @@ find_app_files() {
                 return "$discovery_scan_rc"
             fi
             while IFS= read -r -d '' container; do
-                if mole_name_has_bundle_id_boundary "$container" "$bundle_id"; then
+                if void_name_has_bundle_id_boundary "$container" "$bundle_id"; then
                     files_to_clean+=("$container")
                 fi
             done < "$discovery_scan_file"
@@ -2352,14 +2352,14 @@ find_app_files() {
         for derived_root in "${derived_bundle_roots[@]}"; do
             [[ -d "$derived_root" ]] || continue
             discovery_scan_rc=0
-            _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+            _void_uninstall_materialize_find0 "$discovery_scan_file" \
                 "$derived_root" -maxdepth 1 -type d -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
             fi
             while IFS= read -r -d '' derived_path; do
-                mole_name_has_bundle_id_boundary "$derived_path" "$bundle_id" || continue
+                void_name_has_bundle_id_boundary "$derived_path" "$bundle_id" || continue
                 already_added=false
                 if [[ ${#files_to_clean[@]} -gt 0 ]]; then
                     for existing_path in "${files_to_clean[@]}"; do
@@ -2377,7 +2377,7 @@ find_app_files() {
     # UUID container names carry no app identity; their owner metadata does.
     if [[ "$bundle_id_valid" == true && -d "$HOME/Library/Containers" ]]; then
         discovery_scan_rc=0
-        _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+        _void_uninstall_materialize_find0 "$discovery_scan_file" \
             "$HOME/Library/Containers" -mindepth 1 -maxdepth 1 -type d -print0 || discovery_scan_rc=$?
         if [[ $discovery_scan_rc -ne 0 ]]; then
             rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
@@ -2387,8 +2387,8 @@ find_app_files() {
         # shellcheck disable=SC2094 # On failure remove the tracked scan after its last read.
         while IFS= read -r -d '' candidate; do
             owner_rc=0
-            mole_uninstall_uuid_container_owned "$candidate" "$bundle_id" || owner_rc=$?
-            if mole_rc_timeout_or_signal "$owner_rc"; then
+            void_uninstall_uuid_container_owned "$candidate" "$bundle_id" || owner_rc=$?
+            if void_rc_timeout_or_signal "$owner_rc"; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$owner_rc"
             fi
@@ -2404,7 +2404,7 @@ find_app_files() {
             "$HOME/Library/Application Support/"*/*/NativeMessagingHosts; do
             [[ -d "$hosts_root" && ! -L "$hosts_root" ]] || continue
             discovery_scan_rc=0
-            _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+            _void_uninstall_materialize_find0 "$discovery_scan_file" \
                 "$hosts_root" -mindepth 1 -maxdepth 1 -type f -name '*.json' -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
@@ -2413,8 +2413,8 @@ find_app_files() {
             # shellcheck disable=SC2094 # On failure remove the tracked scan after its last read.
             while IFS= read -r -d '' manifest; do
                 manifest_rc=0
-                mole_uninstall_native_manifest_owned "$manifest" "$app_path" || manifest_rc=$?
-                if mole_rc_timeout_or_signal "$manifest_rc"; then
+                void_uninstall_native_manifest_owned "$manifest" "$app_path" || manifest_rc=$?
+                if void_rc_timeout_or_signal "$manifest_rc"; then
                     rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                     return "$manifest_rc"
                 fi
@@ -2429,7 +2429,7 @@ find_app_files() {
     if [[ "$bundle_id_valid" == "true" ]] &&
         [[ -d "$HOME/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments" ]]; then
         discovery_scan_rc=0
-        _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+        _void_uninstall_materialize_find0 "$discovery_scan_file" \
             "$HOME/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments" \
             -maxdepth 1 -type f \
             \( -name "${bundle_id}.sfl2" -o -name "${bundle_id}.sfl3" -o -name "${bundle_id}.sfl4" \) \
@@ -2451,7 +2451,7 @@ find_app_files() {
     if [[ "$bundle_id_valid" == "true" && -n "$app_path" ]]; then
         local embedded_id embedded_candidate embedded_ids_output=""
         discovery_scan_rc=0
-        embedded_ids_output=$(_mole_uninstall_embedded_bundle_ids \
+        embedded_ids_output=$(_void_uninstall_embedded_bundle_ids \
             "$app_path" "$bundle_id") || discovery_scan_rc=$?
         if [[ $discovery_scan_rc -ne 0 ]]; then
             rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
@@ -2472,7 +2472,7 @@ find_app_files() {
             done
             if [[ -d "$HOME/Library/Preferences/ByHost" ]]; then
                 discovery_scan_rc=0
-                _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+                _void_uninstall_materialize_find0 "$discovery_scan_file" \
                     "$HOME/Library/Preferences/ByHost" -maxdepth 1 -type f \
                     -name "${embedded_id}.*.plist" -print0 || discovery_scan_rc=$?
                 if [[ $discovery_scan_rc -ne 0 ]]; then
@@ -2496,7 +2496,7 @@ find_app_files() {
             search_agent_name=true
         fi
         discovery_scan_rc=0
-        _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+        _void_uninstall_materialize_find0 "$discovery_scan_file" \
             "$HOME/Library/LaunchAgents" -maxdepth 1 -type f \
             -name '*.plist' -print0 || discovery_scan_rc=$?
         if [[ $discovery_scan_rc -ne 0 ]]; then
@@ -2522,9 +2522,9 @@ find_app_files() {
                 [[ "$agent_phase" == named && "$named_candidate" != true ]] && continue
                 [[ "$agent_phase" == other && "$named_candidate" == true ]] && continue
                 local agent_rc=0
-                mole_uninstall_launch_agent_owned_by_app "$plist" \
+                void_uninstall_launch_agent_owned_by_app "$plist" \
                     "$bundle_id" "$app_path" || agent_rc=$?
-                if mole_rc_timeout_or_signal "$agent_rc"; then
+                if void_rc_timeout_or_signal "$agent_rc"; then
                     agent_scan_rc=$agent_rc
                     break
                 fi
@@ -2544,14 +2544,14 @@ find_app_files() {
     # regenerable cache/derived paths belong here. If a toolchain dir is mixed
     # (config + cache), skip the whole tree rather than guess.
     #
-    # MOLE_UNINSTALL_SIBLING_SURVIVES=1 skips the whole heuristic section
+    # VOID_UNINSTALL_SIBLING_SURVIVES=1 skips the whole heuristic section
     # below (through Raycast). The batch uninstall sibling guard sets it when
     # another install sharing this bundle id stays on disk (Xcode.app vs
     # Xcode-beta.app): these blocks match by regex substring, so the demoted
     # bundle id alone does not stop them, and every path they collect is a
     # toolchain cache the surviving install still uses.
     local collect_toolchain_leftovers=true
-    if [[ "${MOLE_UNINSTALL_SIBLING_SURVIVES:-0}" == "1" ]]; then
+    if [[ "${VOID_UNINSTALL_SIBLING_SURVIVES:-0}" == "1" ]]; then
         collect_toolchain_leftovers=false
     fi
 
@@ -2581,7 +2581,7 @@ find_app_files() {
         done
         if [[ -d ~/Library/Application\ Support/Google ]]; then
             discovery_scan_rc=0
-            _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+            _void_uninstall_materialize_find0 "$discovery_scan_file" \
                 "$HOME/Library/Application Support/Google" -maxdepth 1 \
                 -name "AndroidStudio*" -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
@@ -2589,7 +2589,7 @@ find_app_files() {
                 return "$discovery_scan_rc"
             fi
             while IFS= read -r -d '' d; do
-                _mole_uninstall_versioned_product_matches "${d##*/}" "AndroidStudio" || continue
+                _void_uninstall_versioned_product_matches "${d##*/}" "AndroidStudio" || continue
                 files_to_clean+=("$d")
             done < "$discovery_scan_file"
         fi
@@ -2621,30 +2621,30 @@ find_app_files() {
         for base in ~/Library/Application\ Support/JetBrains ~/Library/Caches/JetBrains ~/Library/Logs/JetBrains; do
             [[ -d "$base" ]] || continue
             discovery_scan_rc=0
-            _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+            _void_uninstall_materialize_find0 "$discovery_scan_file" \
                 "$base" -maxdepth 1 -name "${app_name}*" -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
             fi
             while IFS= read -r -d '' d; do
-                _mole_uninstall_versioned_product_matches "${d##*/}" "$app_name" || continue
+                _void_uninstall_versioned_product_matches "${d##*/}" "$app_name" || continue
                 files_to_clean+=("$d")
             done < "$discovery_scan_file"
         done
     fi
 
     local selector_bundle_id
-    mole_ascii_lowercase selector_bundle_id "$bundle_id"
+    void_ascii_lowercase selector_bundle_id "$bundle_id"
     if [[ "$collect_toolchain_leftovers" == true && "$selector_bundle_id" == com.jetbrains.* && -n "$app_path" ]]; then
         local selector="" selector_rc=0
-        if [[ "$app_path" == "${_MOLE_UNINSTALL_SELECTOR_APP:-}" ]]; then
-            selector="${_MOLE_UNINSTALL_SELECTED_SELECTOR:-}"
+        if [[ "$app_path" == "${_VOID_UNINSTALL_SELECTOR_APP:-}" ]]; then
+            selector="${_VOID_UNINSTALL_SELECTED_SELECTOR:-}"
             [[ -n "$selector" ]] || selector_rc=1
         else
-            selector=$(mole_uninstall_jetbrains_selector "$app_path" "$bundle_id") || selector_rc=$?
+            selector=$(void_uninstall_jetbrains_selector "$app_path" "$bundle_id") || selector_rc=$?
         fi
-        if mole_rc_timeout_or_signal "$selector_rc"; then
+        if void_rc_timeout_or_signal "$selector_rc"; then
             rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
             return "$selector_rc"
         fi
@@ -2737,7 +2737,7 @@ find_app_files() {
         for dir in "${raycast_dirs[@]}"; do
             [[ -d "$dir" ]] || continue
             discovery_scan_rc=0
-            _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+            _void_uninstall_materialize_find0 "$discovery_scan_file" \
                 "$dir" -maxdepth 1 -type d -iname "*raycast*" \
                 ! -iname "*raycast-x*" -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
@@ -2756,7 +2756,7 @@ find_app_files() {
         # Cache (deeper search)
         if [[ -d "$HOME/Library/Caches" ]]; then
             discovery_scan_rc=0
-            _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+            _void_uninstall_materialize_find0 "$discovery_scan_file" \
                 "$HOME/Library/Caches" -maxdepth 2 -type d -iname "*raycast*" \
                 ! -iname "*raycast-x*" -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
@@ -2772,7 +2772,7 @@ find_app_files() {
         local vscode_global="$HOME/Library/Application Support/Code/User/globalStorage"
         if [[ -d "$vscode_global" ]]; then
             discovery_scan_rc=0
-            _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+            _void_uninstall_materialize_find0 "$discovery_scan_file" \
                 "$vscode_global" -maxdepth 1 -type d -iname "*raycast*" \
                 ! -iname "*raycast-x*" -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
@@ -2789,7 +2789,7 @@ find_app_files() {
     local crash_reporter_dir="$HOME/Library/Application Support/CrashReporter"
     if [[ -d "$crash_reporter_dir" && ${#nospace_name} -ge 3 ]]; then
         discovery_scan_rc=0
-        _mole_uninstall_materialize_find0 "$discovery_scan_file" \
+        _void_uninstall_materialize_find0 "$discovery_scan_file" \
             "$crash_reporter_dir" -maxdepth 1 -type f \
             \( -name "${app_name}_*.plist" -o -name "${nospace_name}_*.plist" \) \
             -print0 || discovery_scan_rc=$?
@@ -2805,7 +2805,7 @@ find_app_files() {
     # PlayCover keeps per-app settings beside the installed bundle under exact
     # <bundle-id> names, plus the launcher alias (#1715). PlayChain is the
     # app's emulated keychain and stays, like every other keychain store.
-    if [[ "$bundle_id_valid" == "true" ]] && mole_is_playcover_app "$app_path" &&
+    if [[ "$bundle_id_valid" == "true" ]] && void_is_playcover_app "$app_path" &&
         [[ "${app_path##*/}" == "$bundle_id.app" ]]; then
         local playcover_root="${app_path%/Applications/*}"
         local playcover_file
@@ -2822,7 +2822,7 @@ find_app_files() {
         local playcover_alias
         for playcover_alias in "$HOME/Applications/PlayCover"/*.[aA][pP][pP]; do
             [[ -d "$playcover_alias" ]] || continue
-            [[ "$(mole_playcover_alias_target "$playcover_alias" 2> /dev/null)" == "$app_path" ]] &&
+            [[ "$(void_playcover_alias_target "$playcover_alias" 2> /dev/null)" == "$app_path" ]] &&
                 files_to_clean+=("$playcover_alias")
         done
     fi
@@ -2833,7 +2833,7 @@ find_app_files() {
         local finder_alias_path=""
         while IFS= read -r finder_alias_path; do
             [[ -n "$finder_alias_path" ]] && files_to_clean+=("$finder_alias_path")
-        done < <(_mole_find_app_finder_aliases "$app_path")
+        done < <(_void_find_app_finder_aliases "$app_path")
     fi
 
     # While another build of the family is installed, the family's
@@ -2845,7 +2845,7 @@ find_app_files() {
     local family_leaf_line
     while IFS= read -r family_leaf_line; do
         [[ -n "$family_leaf_line" ]] && family_leaves+=("$family_leaf_line")
-    done < <(_mole_app_family_shared_leaves "$app_name" "$app_path")
+    done < <(_void_app_family_shared_leaves "$app_name" "$app_path")
     [[ ${#family_leaves[@]} -gt 0 ]] && family_shared=true
 
     # Preserve discovery order while collapsing exact duplicates. A leftover
@@ -2859,7 +2859,7 @@ find_app_files() {
         for candidate_path in "${files_to_clean[@]}"; do
             duplicate_path=false
             if [[ "$family_shared" == "true" ]] &&
-                _mole_path_is_family_leaf "$candidate_path" "${family_leaves[@]}"; then
+                _void_path_is_family_leaf "$candidate_path" "${family_leaves[@]}"; then
                 continue
             fi
             if [[ ${#unique_files_to_clean[@]} -gt 0 ]]; then
@@ -2884,7 +2884,7 @@ get_diagnostic_report_paths_for_app() {
     local app_path="$1"
     local app_name="$2"
     local directory="$3"
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))}"
     local prefix=""
     local exec_name=""
     local nospace_name="${app_name// /}"
@@ -2903,11 +2903,11 @@ get_diagnostic_report_paths_for_app() {
     fi
     # Every unrenamed Electron app reports as Electron-*.ips; that prefix
     # would take other apps' reports, so use the app name instead.
-    mole_is_shared_runtime_executable "$exec_name" && exec_name=""
+    void_is_shared_runtime_executable "$exec_name" && exec_name=""
     prefix="${exec_name:-$nospace_name}"
     [[ -z "$prefix" || ${#prefix} -lt 3 ]] && return 0
     # The Electron runtime app itself has no reports of its own to claim.
-    mole_is_shared_runtime_executable "$prefix" && return 0
+    void_is_shared_runtime_executable "$prefix" && return 0
     local -a prefixes=("$prefix")
     if [[ "$prefix" != *" Helper" ]]; then
         prefixes+=("$prefix Helper")
@@ -2918,7 +2918,7 @@ get_diagnostic_report_paths_for_app() {
     local scan_file=""
     scan_file=$(create_temp_file) || return 1
     local scan_rc=0
-    _mole_uninstall_materialize_find0 "$scan_file" "$dir_abs" \
+    _void_uninstall_materialize_find0 "$scan_file" "$dir_abs" \
         -maxdepth 1 -type f -print0 || scan_rc=$?
     if [[ $scan_rc -ne 0 ]]; then
         rm -f -- "$scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
@@ -2954,7 +2954,7 @@ find_app_system_files() {
     local bundle_id="$1"
     local app_name="$2"
     local app_path="${3:-}"
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))}"
     local -a system_files=()
     local system_scan_file=""
     system_scan_file=$(create_temp_file) || return 1
@@ -3071,11 +3071,11 @@ find_app_system_files() {
     # The two -name patterns are anchored at the dot boundary so that, e.g.,
     # bundle "com.foo" matches "com.foo.plist" and "com.foo.helper.plist" but
     # NOT "com.foobar.plist" from an unrelated vendor.
-    if mole_is_reverse_dns_bundle_id "$bundle_id"; then
+    if void_is_reverse_dns_bundle_id "$bundle_id"; then
         for base in /Library/LaunchAgents /Library/LaunchDaemons; do
             [[ -d "$base" ]] || continue
             system_scan_rc=0
-            _mole_uninstall_materialize_find0 "$system_scan_file" "$base" \
+            _void_uninstall_materialize_find0 "$system_scan_file" "$base" \
                 -maxdepth 1 \( -name "${bundle_id}.plist" -o \
                 -name "${bundle_id}.*.plist" \) -print0 || system_scan_rc=$?
             if [[ $system_scan_rc -ne 0 ]]; then
@@ -3096,7 +3096,7 @@ find_app_system_files() {
         for base in /Library/LaunchAgents /Library/LaunchDaemons; do
             [[ -d "$base" ]] || continue
             system_scan_rc=0
-            _mole_uninstall_materialize_find0 "$system_scan_file" "$base" \
+            _void_uninstall_materialize_find0 "$system_scan_file" "$base" \
                 -maxdepth 1 -name "*$app_name*.plist" -print0 || system_scan_rc=$?
             if [[ $system_scan_rc -ne 0 ]]; then
                 rm -f -- "$system_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
@@ -3113,17 +3113,17 @@ find_app_system_files() {
 
     # Privileged Helper Tools and Receipts (special handling)
     # Only search with bundle_id if it's valid (not empty and not "unknown")
-    if mole_is_reverse_dns_bundle_id "$bundle_id"; then
+    if void_is_reverse_dns_bundle_id "$bundle_id"; then
         if [[ -d /Library/PrivilegedHelperTools ]]; then
             system_scan_rc=0
-            _mole_uninstall_materialize_find0 "$system_scan_file" \
+            _void_uninstall_materialize_find0 "$system_scan_file" \
                 /Library/PrivilegedHelperTools -maxdepth 1 -print0 || system_scan_rc=$?
             if [[ $system_scan_rc -ne 0 ]]; then
                 rm -f -- "$system_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$system_scan_rc"
             fi
             while IFS= read -r -d '' helper; do
-                if mole_name_starts_with_bundle_id_boundary "$helper" "$bundle_id"; then
+                if void_name_starts_with_bundle_id_boundary "$helper" "$bundle_id"; then
                     system_files+=("$helper")
                 fi
             done < "$system_scan_file"
@@ -3131,14 +3131,14 @@ find_app_system_files() {
 
         if [[ -d /private/var/db/receipts ]]; then
             system_scan_rc=0
-            _mole_uninstall_materialize_find0 "$system_scan_file" \
+            _void_uninstall_materialize_find0 "$system_scan_file" \
                 /private/var/db/receipts -maxdepth 1 -print0 || system_scan_rc=$?
             if [[ $system_scan_rc -ne 0 ]]; then
                 rm -f -- "$system_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$system_scan_rc"
             fi
             while IFS= read -r -d '' receipt; do
-                if mole_name_starts_with_bundle_id_boundary "$receipt" "$bundle_id"; then
+                if void_name_starts_with_bundle_id_boundary "$receipt" "$bundle_id"; then
                     system_files+=("$receipt")
                 fi
             done < "$system_scan_file"
@@ -3151,7 +3151,7 @@ find_app_system_files() {
     # words case-insensitively and require each matched variant to be at least
     # 5 characters, since nospace variants can be shorter than app_name itself.
     local -a helper_name_variants=()
-    if ! _mole_uninstall_is_common_app_name "$app_name"; then
+    if ! _void_uninstall_is_common_app_name "$app_name"; then
         local name_variant
         for name_variant in "$lowercase_name" "$lowercase_nospace" "$lowercase_hyphen" "$lowercase_underscore"; do
             if [[ ${#name_variant} -ge 5 ]]; then
@@ -3161,7 +3161,7 @@ find_app_system_files() {
     fi
     if [[ ${#helper_name_variants[@]} -gt 0 && -d /Library/PrivilegedHelperTools ]]; then
         system_scan_rc=0
-        _mole_uninstall_materialize_find0 "$system_scan_file" \
+        _void_uninstall_materialize_find0 "$system_scan_file" \
             /Library/PrivilegedHelperTools -maxdepth 1 -print0 || system_scan_rc=$?
         if [[ $system_scan_rc -ne 0 ]]; then
             rm -f -- "$system_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
@@ -3172,8 +3172,8 @@ find_app_system_files() {
             local helper_lower
             helper_name=$(basename "$helper")
             [[ "$helper_name" =~ ^com\.apple\. ]] && continue
-            helper_lower=$(_mole_uninstall_lower "$helper_name")
-            if _mole_uninstall_name_variant_matches "$helper_lower" "${helper_name_variants[@]}"; then
+            helper_lower=$(_void_uninstall_lower "$helper_name")
+            if _void_uninstall_name_variant_matches "$helper_lower" "${helper_name_variants[@]}"; then
                 system_files+=("$helper")
             fi
         done < "$system_scan_file"
@@ -3183,7 +3183,7 @@ find_app_system_files() {
     if [[ "$bundle_id" == "com.raycast.macos" ]]; then
         if [[ -d "/Library/Application Support" ]]; then
             system_scan_rc=0
-            _mole_uninstall_materialize_find0 "$system_scan_file" \
+            _void_uninstall_materialize_find0 "$system_scan_file" \
                 "/Library/Application Support" -maxdepth 1 -type d \
                 -iname "*raycast*" ! -iname "*raycast-x*" -print0 || system_scan_rc=$?
             if [[ $system_scan_rc -ne 0 ]]; then
@@ -3210,12 +3210,12 @@ find_app_system_files() {
     local family_leaf_line
     while IFS= read -r family_leaf_line; do
         [[ -n "$family_leaf_line" ]] && family_leaves+=("$family_leaf_line")
-    done < <(_mole_app_family_shared_leaves "$app_name" "$app_path")
+    done < <(_void_app_family_shared_leaves "$app_name" "$app_path")
     local combined_files="" system_file
     if [[ ${#system_files[@]} -gt 0 ]]; then
         for system_file in "${system_files[@]}"; do
             if [[ ${#family_leaves[@]} -gt 0 ]] &&
-                _mole_path_is_family_leaf "$system_file" "${family_leaves[@]}"; then
+                _void_path_is_family_leaf "$system_file" "${family_leaves[@]}"; then
                 continue
             fi
             combined_files+="${combined_files:+$'\n'}$system_file"
@@ -3239,13 +3239,13 @@ find_app_system_files() {
 # Locate files using installation receipts (BOM)
 find_app_receipt_files() {
     local bundle_id="$1"
-    local _MOLE_UNINSTALL_DISCOVERY_DEADLINE="${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}"
+    local _VOID_UNINSTALL_DISCOVERY_DEADLINE="${_VOID_UNINSTALL_DISCOVERY_DEADLINE:-$((SECONDS + VOID_TIMEOUT_DISK_VERIFY_SEC))}"
 
     # Skip if no bundle ID
     [[ -z "$bundle_id" || "$bundle_id" == "unknown" ]] && return 0
 
     # Validate bundle_id format to prevent wildcard or defaults-domain abuse.
-    if ! mole_is_reverse_dns_bundle_id "$bundle_id"; then
+    if ! void_is_reverse_dns_bundle_id "$bundle_id"; then
         debug_log "Invalid bundle_id format: $bundle_id"
         return 0
     fi
@@ -3259,7 +3259,7 @@ find_app_receipt_files() {
     # Usually in /var/db/receipts/
     if [[ -d /private/var/db/receipts ]]; then
         local receipt_scan_rc=0
-        _mole_uninstall_materialize_find0 "$receipt_scan_file" \
+        _void_uninstall_materialize_find0 "$receipt_scan_file" \
             /private/var/db/receipts -maxdepth 1 -name "*.bom" \
             -print0 || receipt_scan_rc=$?
         if [[ $receipt_scan_rc -ne 0 ]]; then
@@ -3267,7 +3267,7 @@ find_app_receipt_files() {
             return "$receipt_scan_rc"
         fi
         while IFS= read -r -d '' bom; do
-            if mole_name_starts_with_bundle_id_boundary "$bom" "$bundle_id"; then
+            if void_name_starts_with_bundle_id_boundary "$bom" "$bundle_id"; then
                 bom_files+=("$bom")
             fi
         done < "$receipt_scan_file"
@@ -3284,14 +3284,14 @@ find_app_receipt_files() {
             local bom_content=""
             local bom_rc=0
             local bom_timeout=""
-            bom_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" \
-                "$_MOLE_UNINSTALL_DISCOVERY_DEADLINE") || bom_rc=$?
+            bom_timeout=$(_void_timeout_with_deadline "$VOID_TIMEOUT_MEDIUM_PROBE_SEC" \
+                "$_VOID_UNINSTALL_DISCOVERY_DEADLINE") || bom_rc=$?
             if [[ $bom_rc -eq 0 ]]; then
                 bom_content=$(run_with_timeout "$bom_timeout" lsbom \
                     -f -s "$bom_file" < /dev/null 2> /dev/null) || bom_rc=$?
             fi
             if [[ $bom_rc -ne 0 ]]; then
-                if mole_rc_timeout_or_signal "$bom_rc"; then
+                if void_rc_timeout_or_signal "$bom_rc"; then
                     rm -f -- "$receipt_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                     return "$bom_rc"
                 fi
@@ -3349,7 +3349,7 @@ receipt_payload_path_is_allowlisted() {
     base=$(basename "$clean_path")
 
     [[ -n "$clean_path" && -n "$bundle_id" ]] || return 1
-    mole_is_reverse_dns_bundle_id "$bundle_id" || return 1
+    void_is_reverse_dns_bundle_id "$bundle_id" || return 1
 
     case "$clean_path" in
         /Library/LaunchAgents/*.plist | /Library/LaunchDaemons/*.plist)
@@ -3357,7 +3357,7 @@ receipt_payload_path_is_allowlisted() {
             return
             ;;
         /Library/PrivilegedHelperTools/*)
-            mole_name_starts_with_bundle_id_boundary "$base" "$bundle_id"
+            void_name_starts_with_bundle_id_boundary "$base" "$bundle_id"
             return
             ;;
         /private/var/db/receipts/*)
@@ -3372,11 +3372,11 @@ receipt_payload_path_is_allowlisted() {
 # A CFBundleExecutable is attacker-controlled, and pgrep/pkill read their
 # argument as an extended regular expression: a crafted ".*" matches nearly
 # every process, turning a name-based probe or kill into a machine-wide one.
-# Escape the same ERE metacharacters as _mole_regex_escape (a backslash before
+# Escape the same ERE metacharacters as _void_regex_escape (a backslash before
 # any other byte is undefined in POSIX ERE and GNU grep warns "stray \") and
 # reject the shapes a real executable name cannot have, so callers fail closed
 # instead of handing pgrep an empty pattern, which matches every process.
-_mole_process_pattern_literal() {
+_void_process_pattern_literal() {
     local value="${1:-}"
 
     [[ -n "$value" ]] || return 1
@@ -3393,9 +3393,9 @@ _mole_process_pattern_literal() {
 # user has implicitly accepted by confirming.
 # Poll after a signal so an already-exited app does not consume the whole
 # grace period. Keep the original two-second sleep budget and signal statuses.
-# The pattern is a name already escaped by _mole_process_pattern_literal, so
+# The pattern is a name already escaped by _void_process_pattern_literal, so
 # pgrep matches it as a literal instead of an ERE.
-_mole_wait_for_app_exit() {
+_void_wait_for_app_exit() {
     local pattern="$1" ticks=20 probe_rc=0 sleep_rc=0
     while :; do
         probe_rc=0
@@ -3414,7 +3414,7 @@ force_kill_app() {
     local app_name="$1"
     local app_path="${2:-""}"
 
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+    if [[ "${VOID_DRY_RUN:-0}" == "1" ]]; then
         debug_log "[DRY RUN] Would terminate running app: $app_name"
         return 0
     fi
@@ -3427,7 +3427,7 @@ force_kill_app() {
     local info_plist="$app_path/Contents/Info.plist"
     # A flat PlayCover bundle keeps its plist at the root; falling back to the
     # display name there could match a different app with the same name.
-    [[ -n "$app_path" ]] && mole_is_playcover_app "$app_path" && info_plist="$app_path/Info.plist"
+    [[ -n "$app_path" ]] && void_is_playcover_app "$app_path" && info_plist="$app_path/Info.plist"
     if [[ -n "$app_path" && -e "$info_plist" ]]; then
         # Targeted key reads (see the CFBundleExecutable note above): defaults
         # read parses the entire plist for one value.
@@ -3455,22 +3455,22 @@ force_kill_app() {
     # app, so name-based probes and kills would reach apps the user did not
     # select. Only Apple Events addressed by bundle id stay exact: quit the app
     # if it runs, and report it as possibly running when it does not exit.
-    if mole_is_shared_runtime_executable "$match_pattern"; then
+    if void_is_shared_runtime_executable "$match_pattern"; then
         debug_log "force_kill_app: no name-based kill for shared runtime executable '$match_pattern'"
-        [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]] && return 0
+        [[ "${VOID_TEST_MODE:-0}" == "1" || "${VOID_TEST_NO_AUTH:-0}" == "1" ]] && return 0
         command -v osascript > /dev/null 2>&1 || return 1
-        mole_is_reverse_dns_bundle_id "$bundle_id" || return 1
+        void_is_reverse_dns_bundle_id "$bundle_id" || return 1
         local shared_state="" shared_rc=0 shared_wait=20
         while true; do
             shared_rc=0
-            shared_state=$(run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" \
+            shared_state=$(run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" \
                 osascript -e "application id \"$bundle_id\" is running" 2> /dev/null < /dev/null) || shared_rc=$?
             [[ $shared_rc -ge 128 ]] && return "$shared_rc"
             [[ $shared_rc -eq 0 && "$shared_state" == "false" ]] && return 0
             [[ $shared_rc -eq 0 && "$shared_state" == "true" ]] || return 1
             [[ $shared_wait -gt 0 ]] || return 1
             if [[ $shared_wait -eq 20 ]]; then
-                run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" \
+                run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" \
                     osascript -e "tell application id \"$bundle_id\" to quit" > /dev/null 2>&1 < /dev/null || shared_rc=$?
                 [[ $shared_rc -ge 128 ]] && return "$shared_rc"
             fi
@@ -3479,12 +3479,12 @@ force_kill_app() {
         done
     fi
 
-    # match_pattern comes from the bundle, not from Mole: probe and signal its
+    # match_pattern comes from the bundle, not from Void: probe and signal its
     # literal name only. A name that cannot be a real process name (empty or
     # holding a control byte) is refused instead of reaching pgrep, whose
     # empty pattern matches every process.
     local escaped_pattern="" pattern_rc=0
-    escaped_pattern=$(_mole_process_pattern_literal "$match_pattern") || pattern_rc=$?
+    escaped_pattern=$(_void_process_pattern_literal "$match_pattern") || pattern_rc=$?
     if [[ $pattern_rc -ne 0 ]]; then
         debug_log "force_kill_app: refusing unsafe process pattern '$match_pattern'"
         return 1
@@ -3504,19 +3504,19 @@ force_kill_app() {
     # flow (including unsaved-state prompts). osascript is best-effort: we
     # cap the wait so a hung app, an automation-permission dialog, or a
     # missing osascript binary can never stall the uninstall.
-    if [[ "${MOLE_TEST_MODE:-0}" != "1" && "${MOLE_TEST_NO_AUTH:-0}" != "1" ]] &&
+    if [[ "${VOID_TEST_MODE:-0}" != "1" && "${VOID_TEST_NO_AUTH:-0}" != "1" ]] &&
         command -v osascript > /dev/null 2>&1; then
         local quit_target=""
-        if mole_is_reverse_dns_bundle_id "$bundle_id"; then
+        if void_is_reverse_dns_bundle_id "$bundle_id"; then
             quit_target="id \"$bundle_id\""
         else
             # Escape embedded double quotes in app_name before passing into
             # the AppleScript literal.
             local escaped_name=""
-            mole_applescript_escape escaped_name "$app_name"
+            void_applescript_escape escaped_name "$app_name"
             quit_target="\"$escaped_name\""
         fi
-        run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" osascript -e "tell application $quit_target to quit" > /dev/null 2>&1 < /dev/null &
+        run_with_timeout "$VOID_TIMEOUT_SHORT_QUERY_SEC" osascript -e "tell application $quit_target to quit" > /dev/null 2>&1 < /dev/null &
         local quit_pid=$!
         # Poll briefly so the kill ladder skips when the app exits cleanly.
         local quit_wait=20
@@ -3551,7 +3551,7 @@ force_kill_app() {
     pkill -x "$escaped_pattern" 2> /dev/null || kill_rc=$?
     [[ $kill_rc -ge 128 ]] && return "$kill_rc"
     local sleep_rc=0
-    _mole_wait_for_app_exit "$escaped_pattern" || sleep_rc=$?
+    _void_wait_for_app_exit "$escaped_pattern" || sleep_rc=$?
     [[ $sleep_rc -ge 128 ]] && return "$sleep_rc"
     process_probe_rc=0
     pgrep -x "$escaped_pattern" > /dev/null 2>&1 || process_probe_rc=$?
@@ -3564,7 +3564,7 @@ force_kill_app() {
     pkill -9 -x "$escaped_pattern" 2> /dev/null || kill_rc=$?
     [[ $kill_rc -ge 128 ]] && return "$kill_rc"
     sleep_rc=0
-    _mole_wait_for_app_exit "$escaped_pattern" || sleep_rc=$?
+    _void_wait_for_app_exit "$escaped_pattern" || sleep_rc=$?
     [[ $sleep_rc -ge 128 ]] && return "$sleep_rc"
     process_probe_rc=0
     pgrep -x "$escaped_pattern" > /dev/null 2>&1 || process_probe_rc=$?
@@ -3574,7 +3574,7 @@ force_kill_app() {
     fi
 
     local sudo_probe_rc=1
-    if [[ "${MOLE_TEST_MODE:-0}" != "1" && "${MOLE_TEST_NO_AUTH:-0}" != "1" ]]; then
+    if [[ "${VOID_TEST_MODE:-0}" != "1" && "${VOID_TEST_NO_AUTH:-0}" != "1" ]]; then
         sudo_probe_rc=0
         sudo -n true 2> /dev/null || sudo_probe_rc=$?
         [[ $sudo_probe_rc -ge 128 ]] && return "$sudo_probe_rc"
@@ -3584,7 +3584,7 @@ force_kill_app() {
         sudo pkill -9 -x "$escaped_pattern" 2> /dev/null || kill_rc=$?
         [[ $kill_rc -ge 128 ]] && return "$kill_rc"
         sleep_rc=0
-        _mole_wait_for_app_exit "$escaped_pattern" || sleep_rc=$?
+        _void_wait_for_app_exit "$escaped_pattern" || sleep_rc=$?
         [[ $sleep_rc -ge 128 ]] && return "$sleep_rc"
     fi
 

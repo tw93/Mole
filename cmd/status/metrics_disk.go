@@ -554,10 +554,10 @@ func finderPurgeableBytes(rawFree, finderFree uint64) uint64 {
 	return finderFree - rawFree
 }
 
-// authPromptsDisabled mirrors the shell test-mode guard: MOLE_TEST_MODE or
-// MOLE_TEST_NO_AUTH set to 1 means nothing may raise an authorization prompt.
+// authPromptsDisabled mirrors the shell test-mode guard: VOID_TEST_MODE or
+// VOID_TEST_NO_AUTH set to 1 means nothing may raise an authorization prompt.
 func authPromptsDisabled() bool {
-	return os.Getenv("MOLE_TEST_MODE") == "1" || os.Getenv("MOLE_TEST_NO_AUTH") == "1"
+	return os.Getenv("VOID_TEST_MODE") == "1" || os.Getenv("VOID_TEST_NO_AUTH") == "1"
 }
 
 // getFinderStartupDiskFreeBytes queries Finder via osascript for the startup
