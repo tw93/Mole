@@ -212,6 +212,8 @@ The Mole CLI (macOS) fix in tw93/Mole#2340 also applies to Mole CLI (Linux). Imp
 
 Mole CLI (Linux) and Mole CLI (macOS) use each interface's previous counter and sample time together in `cmd/status/metrics_network.go`. `TestNetworkRatesUseEachInterfacesLastSample` distinguishes a successful poll omitting one interface, an entirely failed poll, and a counter reset. The Linux fix has no package release yet.
 
+On 2026-12-19, `TestNetworkRatesAcrossLongWatchIntervals` reproduced the same expiry of consecutive samples on Linux `c8692bbc` and macOS branch `e9aa6e20`. Both fixes keep a baseline across consecutive slow polls and expire it after an interface goes missing. The Linux CLI retained the interface on the first 61-second watch tick. Windows uses a separate counter implementation without this expiry.
+
 ## 2026-12-12 Analyze overview snapshots
 
 Mole CLI (Linux) implements the cross-process cache contract from Mole CLI (macOS) [#2398](https://github.com/tw93/Mole/pull/2398) in `cmd/analyze/cache.go`. `TestOverviewSnapshotAcrossProcesses` verifies that a warm reader, a writer and an invalidation all preserve another process's refresh and removal. Mole CLI (Windows) has no shared overview JSON store.
