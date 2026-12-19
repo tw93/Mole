@@ -231,6 +231,63 @@ struct VoidOrb: View {
     }
 }
 
+/// A slim rounded bar that shows a 0...1 fraction.
+struct MetricBar: View {
+    let fraction: Double
+    let tint: Color
+    var height: CGFloat = 8
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.08))
+                Capsule()
+                    .fill(LinearGradient(colors: [tint.opacity(0.80), tint], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(0, min(1, fraction)) * geo.size.width)
+            }
+        }
+        .frame(height: height)
+    }
+}
+
+/// One label/value line inside a card.
+struct InfoRow: View {
+    let label: String
+    let value: String
+
+    init(_ label: String, _ value: String) {
+        self.label = label
+        self.value = value
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(Color.voidMuted)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.caption.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(Color.voidInk)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+}
+
+/// Shared size and number formatting for the Status and Analyze viewers.
+enum VoidFormat {
+    static func bytes(_ value: UInt64) -> String {
+        VoidModel.formatVoidSize(Int64(min(value, UInt64(Int64.max))))
+    }
+
+    static func bytesFromInt(_ value: Int64) -> String {
+        guard value > 0 else { return "\u{2014}" }
+        return VoidModel.formatVoidSize(value)
+    }
+}
+
 /// A glass-friendly text button used inside cards.
 struct SoftButtonStyle: ButtonStyle {
     var prominent: Bool = false

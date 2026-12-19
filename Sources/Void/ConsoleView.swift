@@ -6,6 +6,10 @@ struct ConsoleView: View {
     var body: some View {
         if model.voidPhase != .idle {
             VoidRunView(model: model)
+        } else if model.selected == .status {
+            StatusView(model: model)
+        } else if model.selected == .analyze {
+            AnalyzeView(model: model)
         } else {
             VStack(alignment: .leading, spacing: 14) {
                 header

@@ -288,6 +288,20 @@ final class VoidModel: ObservableObject {
     @Published var scanOptimizeSelected = false
     @Published var scanError: String?
 
+    // MARK: Live system monitor (Status)
+    @Published var statusSnapshot: VoidStatusSnapshot?
+    @Published var statusLive = false
+    @Published var statusError: String?
+
+    // MARK: Disk usage viewer (Analyze)
+    @Published var analyzeResult: VoidAnalyzeResult?
+    @Published var analyzeScanning = false
+    @Published var analyzeError: String?
+    /// The folder being looked at. nil is the machine-wide overview.
+    @Published var analyzeTarget: String?
+    /// Previous targets for the Back button; nil entries are the overview.
+    @Published var analyzeBackStack: [String?] = []
+
     // MARK: Environment
     @Published var facts: [SystemFact] = []
     @Published var engineError: String?
@@ -309,6 +323,11 @@ final class VoidModel: ObservableObject {
     private var toolBaseBytes: Int64 = 0
     private var toolBaseItems = 0
     private var scanTask: Task<Void, Never>?
+    private var statusProcess: Process?
+    private var statusBuffer = ""
+    private var statusStopRequested = false
+    private var analyzeProcess: Process?
+    private var analyzeStopRequested = false
 
     var version: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
@@ -317,6 +336,8 @@ final class VoidModel: ObservableObject {
     var actionTitle: String {
         if running { return "Stop" }
         if selected == .clean && !dryRun { return "Send to Void" }
+        if selected == .status { return statusLive ? "Stop" : "Run" }
+        if selected == .analyze { return analyzeScanning ? "Stop" : "Run" }
         return "Run"
     }
 
@@ -404,6 +425,14 @@ final class VoidModel: ObservableObject {
     func run() {
         if running {
             stop()
+            return
+        }
+        if selected == .status {
+            startStatusMonitor()
+            return
+        }
+        if selected == .analyze {
+            startAnalyze()
             return
         }
         if selected == .uninstall {
@@ -613,6 +642,29 @@ final class VoidModel: ObservableObject {
     }
 
     func stop() {
+        if statusLive {
+            statusStopRequested = true
+            statusLive = false
+            let proc = statusProcess
+            statusProcess = nil
+            proc?.terminate()
+            running = false
+            timer?.invalidate()
+            timer = nil
+            return
+        }
+        if analyzeScanning {
+            analyzeStopRequested = true
+            analyzeScanning = false
+            let proc = analyzeProcess
+            analyzeProcess = nil
+            proc?.terminate()
+            running = false
+            timer?.invalidate()
+            timer = nil
+            if analyzeResult == nil { analyzeError = "The scan was stopped." }
+            return
+        }
         guard let proc = process, proc.isRunning else { return }
         if voidPhase == .running { stopRequested = true }
         proc.terminate()
@@ -1119,6 +1171,250 @@ final class VoidModel: ObservableObject {
         while value.hasSuffix("0") { value.removeLast() }
         if value.hasSuffix(".") { value.removeLast() }
         return value
+    }
+
+    // MARK: - Status (live system monitor)
+
+    /// Start the live system monitor. The engine streams one JSON snapshot at
+    /// a time with `status --watch --interval 2s`, and StatusView draws it as
+    /// gauges and a process list. This only reads system stats.
+    func startStatusMonitor() {
+        if statusLive { stop(); return }
+        guard !running else { return }
+        guard let engine = engineURL else {
+            startup()
+            return
+        }
+        statusError = nil
+        statusStopRequested = false
+        statusBuffer = ""
+        statusLive = true
+        running = true
+        startedAt = Date()
+        elapsed = 0
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+        proc.arguments = [engine.path, "status", "--watch", "--interval", "2s"]
+        proc.currentDirectoryURL = engine.deletingLastPathComponent()
+
+        var env = ProcessInfo.processInfo.environment
+        env["NO_COLOR"] = "1"
+        env["TERM"] = "dumb"
+        let path = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(path)"
+        proc.environment = env
+
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        proc.standardInput = FileHandle.nullDevice
+
+        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            Task { @MainActor [weak self] in self?.consumeStatus(data) }
+        }
+        errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            Task { @MainActor [weak self] in
+                if !text.isEmpty { self?.statusError = text }
+            }
+        }
+        proc.terminationHandler = { [weak self] finished in
+            outPipe.fileHandleForReading.readabilityHandler = nil
+            errPipe.fileHandleForReading.readabilityHandler = nil
+            let rest = outPipe.fileHandleForReading.readDataToEndOfFile()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !rest.isEmpty { self.consumeStatus(rest, flush: true) }
+                guard self.statusProcess === finished else { return }
+                self.timer?.invalidate()
+                self.timer = nil
+                if let startedAt = self.startedAt {
+                    self.elapsed = Date().timeIntervalSince(startedAt)
+                }
+                self.statusLive = false
+                self.running = false
+                self.statusProcess = nil
+                if !self.statusStopRequested && self.statusSnapshot == nil && self.statusError == nil {
+                    self.statusError = "Status exited (code \(finished.terminationStatus))."
+                }
+                self.statusStopRequested = false
+            }
+        }
+
+        do {
+            try proc.run()
+        } catch {
+            statusLive = false
+            running = false
+            statusError = "Could not start the Void engine: \(error.localizedDescription)"
+            return
+        }
+        statusProcess = proc
+        startTimer()
+    }
+
+    private func consumeStatus(_ data: Data, flush: Bool = false) {
+        statusBuffer += String(decoding: data, as: UTF8.self)
+        var lines = statusBuffer.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if flush {
+            statusBuffer = ""
+        } else {
+            statusBuffer = lines.popLast() ?? ""
+        }
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, let raw = trimmed.data(using: .utf8) else { continue }
+            if let snapshot = VoidStatusSnapshot.decode(raw) {
+                statusSnapshot = snapshot
+                statusError = nil
+            }
+        }
+    }
+
+    // MARK: - Analyze (disk usage viewer)
+
+    /// Run the read-only disk usage scan for the current folder, or the
+    /// machine-wide overview when no folder is set.
+    func startAnalyze() {
+        if analyzeScanning { stop(); return }
+        guard !running else { return }
+        runAnalyze(target: analyzeTarget)
+    }
+
+    /// Go back to the machine-wide overview.
+    func analyzeOverview() {
+        guard !running, !analyzeScanning else { return }
+        analyzeBackStack.removeAll()
+        analyzeTarget = nil
+        runAnalyze(target: nil)
+    }
+
+    /// Open a folder from the list and show what is inside it.
+    func analyzeOpen(_ path: String) {
+        guard !running, !analyzeScanning else { return }
+        analyzeBackStack.append(analyzeTarget)
+        analyzeTarget = path
+        runAnalyze(target: path)
+    }
+
+    /// Go back to the previous folder or to the overview.
+    func analyzeBack() {
+        guard !running, !analyzeScanning, !analyzeBackStack.isEmpty else { return }
+        let previous = analyzeBackStack.removeLast()
+        analyzeTarget = previous
+        runAnalyze(target: previous)
+    }
+
+    /// Let the user pick a folder to analyze. Only reads folder sizes.
+    func chooseAnalyzeFolder() {
+        guard !running, !analyzeScanning else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: analyzeTarget ?? NSHomeDirectory())
+        panel.prompt = "Analyze"
+        panel.message = "Choose a folder to measure disk usage. Nothing is changed."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        analyzeBackStack.append(analyzeTarget)
+        analyzeTarget = url.path
+        runAnalyze(target: url.path)
+    }
+
+    private func runAnalyze(target: String?) {
+        guard let engine = engineURL else {
+            startup()
+            return
+        }
+        analyzeError = nil
+        analyzeStopRequested = false
+        analyzeScanning = true
+        running = true
+        startedAt = Date()
+        elapsed = 0
+        exitCode = nil
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+        var args = ["analyze", "--json"]
+        if let target, !target.isEmpty { args.append(target) }
+        proc.arguments = [engine.path] + args
+        proc.currentDirectoryURL = engine.deletingLastPathComponent()
+
+        var env = ProcessInfo.processInfo.environment
+        env["NO_COLOR"] = "1"
+        env["TERM"] = "dumb"
+        let path = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(path)"
+        proc.environment = env
+
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        proc.standardInput = FileHandle.nullDevice
+
+        proc.terminationHandler = { [weak self] finished in
+            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            Task { @MainActor [weak self] in
+                guard let self, self.analyzeProcess === finished else { return }
+                self.finishAnalyze(out: outData, err: errData, status: finished.terminationStatus)
+            }
+        }
+
+        do {
+            try proc.run()
+        } catch {
+            analyzeScanning = false
+            running = false
+            analyzeError = "Could not start the Void engine: \(error.localizedDescription)"
+            return
+        }
+        analyzeProcess = proc
+        startTimer()
+    }
+
+    private func finishAnalyze(out: Data, err: Data, status: Int32) {
+        timer?.invalidate()
+        timer = nil
+        if let startedAt {
+            elapsed = Date().timeIntervalSince(startedAt)
+        }
+        exitCode = status
+        analyzeScanning = false
+        running = false
+        analyzeProcess = nil
+        refreshFacts()
+
+        if analyzeStopRequested {
+            analyzeStopRequested = false
+            if analyzeResult == nil {
+                analyzeError = "The scan was stopped."
+            }
+            return
+        }
+        if let result = VoidAnalyzeResult.decode(out) {
+            analyzeResult = result
+            analyzeError = nil
+            return
+        }
+        let errText = String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let outText = String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        output = errText.isEmpty ? outText : errText
+        if status == 0 {
+            analyzeError = "The engine returned no disk data for this folder."
+        } else {
+            analyzeError = errText.isEmpty
+                ? (outText.isEmpty ? "Analyze failed (exit \(status))." : outText)
+                : errText
+        }
     }
 
     // MARK: - Run in Terminal (optional fallback)

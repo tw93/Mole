@@ -155,6 +155,23 @@ The other tools stay in the sidebar.
   pickers. No run needs it.
 - Clear the output with **Clear** or `⌘K`.
 
+### Status and Analyze views
+
+Two read-only tools have their own native views instead of console text:
+
+- **Status** is a live resource viewer. It runs `void status --watch
+  --interval 2s` and draws each snapshot as gauges: CPU use with a bar per
+  core, memory use and pressure, disk use and read/write speed, network rates
+  with a small history graph, battery and thermals, and a sortable list of the
+  top processes (sort by name, CPU or memory, and filter by text).
+- **Analyze** is a disk usage viewer. It runs `void analyze --json` and shows
+  the biggest folders and files with share bars. The machine-wide overview
+  loads first; click a folder to look inside it, use **Back** to return, or
+  pick any folder with **Choose Folder**. The view also lists large files.
+
+Neither view changes anything. The **Terminal** button still opens the
+original interactive terminal tools when you want them.
+
 ### The Void
 
 A Send to Void batch gets its own stage instead of a console:
