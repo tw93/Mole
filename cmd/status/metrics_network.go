@@ -92,7 +92,9 @@ func (c *Collector) collectNetwork(now time.Time) []NetworkStatus {
 			continue
 		}
 		prev, ok := c.prevNet[cur.Name]
-		if !ok || now.Sub(prev.at) > networkSampleTTL {
+		// The TTL bounds gaps for missing interfaces. Consecutive polls can
+		// be more than a minute apart with --watch --interval 1m or longer.
+		if !ok || (!prev.at.Equal(c.lastNetAt) && now.Sub(prev.at) > networkSampleTTL) {
 			continue
 		}
 		elapsed := max(now.Sub(prev.at), minNetworkSampleInterval).Seconds()
