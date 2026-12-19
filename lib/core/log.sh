@@ -430,6 +430,24 @@ operation_log_command() {
     fi
 }
 
+# Stream one removed-item event to a front end (Void.app) without writing the
+# audit log. One line on stderr; tabs and newlines in a path or detail are
+# folded to spaces so one item is always one line.
+void_progress_removed() {
+    [[ -n "${VOID_PROGRESS_STREAM:-}" ]] || return 0
+    local event_path="${1:-}" event_detail="${2:-}"
+    [[ -n "$event_path" ]] || return 0
+    if [[ "$event_path" == *$'\t'* || "$event_path" == *$'\n'* ]]; then
+        event_path="${event_path//$'\t'/ }"
+        event_path="${event_path//$'\n'/ }"
+    fi
+    if [[ "$event_detail" == *$'\t'* || "$event_detail" == *$'\n'* ]]; then
+        event_detail="${event_detail//$'\t'/ }"
+        event_detail="${event_detail//$'\n'/ }"
+    fi
+    printf '@@VOID_REMOVED\t%s\t%s\n' "$event_path" "$event_detail" >&2 || true
+}
+
 # Log an operation to the operations log file
 # Usage: log_operation <command> <action> <path> [detail]
 # Example: log_operation "clean" "REMOVED" "/path/to/file" "15.2MB"
@@ -456,19 +474,20 @@ log_operation() {
     [[ -n "$detail" ]] && log_line+=" ($detail)"
 
     # Machine-readable stream for front ends: one line per removed item, with
-    # the path and the human size recorded in the audit log. Tabs and newlines
-    # in a path are folded to spaces so one item is always one line.
-    if [[ -n "${VOID_PROGRESS_STREAM:-}" && "$action" == "REMOVED" ]]; then
-        local event_path="$path" event_detail="$detail"
-        if [[ "$event_path" == *$'\t'* || "$event_path" == *$'\n'* ]]; then
-            event_path="${event_path//$'\t'/ }"
-            event_path="${event_path//$'\n'/ }"
-        fi
-        if [[ "$event_detail" == *$'\t'* || "$event_detail" == *$'\n'* ]]; then
-            event_detail="${event_detail//$'\t'/ }"
-            event_detail="${event_detail//$'\n'/ }"
-        fi
-        printf '@@VOID_REMOVED\t%s\t%s\n' "$event_path" "$event_detail" >&2 || true
+    # the path and the human size recorded in the audit log. Slim records
+    # "REBUILT" with "removed Intel code, <size>"; the stream sends the size as
+    # the detail so a front end can show what each item freed.
+    if [[ -n "${VOID_PROGRESS_STREAM:-}" ]]; then
+        case "$action" in
+            REMOVED)
+                void_progress_removed "$path" "$detail"
+                ;;
+            REBUILT)
+                if [[ "$detail" == "removed Intel code, "* ]]; then
+                    void_progress_removed "$path" "${detail#removed Intel code, }"
+                fi
+                ;;
+        esac
     fi
 
     append_log_line "$OPERATIONS_LOG_FILE" "$log_line"

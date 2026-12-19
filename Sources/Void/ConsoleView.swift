@@ -145,6 +145,11 @@ struct ConsoleView: View {
                      tint: model.dryRun ? .voidCyan : .voidWarn)
             }
 
+            if let notice = model.adminNotice, !notice.isEmpty {
+                Chip("admin steps skipped", icon: "lock.open.fill", tint: .voidWarn)
+                    .help(notice)
+            }
+
             if model.running {
                 ProgressView()
                     .controlSize(.small)
@@ -235,7 +240,7 @@ struct ConsoleView: View {
             return "Press Run to pick apps from your installed applications. Void shows a confirmation sheet, then runs the uninstall here and streams the result in this window. Turn Dry run on to preview without removing anything."
         }
         if model.selected.isDestructive && !model.dryRun {
-            return "\(model.selected.title) changes files. Press Run to review it and start it here; Void asks for confirmation and an optional Mac password for admin steps, then streams the result in this window."
+            return "\(model.selected.title) changes files. Press Run to review it and start it here. Void lists the admin steps that need your Mac password, then the run plays out behind the Void stage. Leave the password blank to skip admin steps."
         }
         if model.selected.isDestructive {
             return "Press Run to preview \(model.selected.title.lowercased()) here. A dry run removes nothing."

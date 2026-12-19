@@ -877,6 +877,11 @@ execute_installer_delete_plan() {
                     estimated_freed_bytes=$((estimated_freed_bytes + allocated_blocks * 512))
                 fi
                 total_deleted=$((total_deleted + 1))
+                if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
+                    local progress_size_human
+                    progress_size_human=$(bytes_to_human "$file_size" 2> /dev/null || echo "${file_size}B")
+                    void_progress_removed "$file_path" "$progress_size_human"
+                fi
             else
                 record_installer_delete_failure "$file_path" "still exists"
             fi
@@ -1151,6 +1156,8 @@ main() {
         printf '\n'
     fi
 
+    log_operation_session_start "installer"
+
     hide_cursor
     # Capture the status without tripping errexit: a bare call under set -e
     # would exit the script before the case handler below could report
@@ -1158,6 +1165,7 @@ main() {
     local exit_code=0
     perform_installers || exit_code=$?
     show_cursor
+    log_operation_session_end "installer" "${total_deleted:-0}" "$(( ${estimated_freed_bytes:-0} / 1024 ))"
 
     case $exit_code in
         0)

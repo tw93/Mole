@@ -3427,6 +3427,9 @@ _batch_execute_removals() {
             fi
 
             total_size_freed=$((total_size_freed + total_kb))
+            if [[ "${VOID_DRY_RUN:-0}" != "1" ]]; then
+                void_progress_removed "$app_path" "$(bytes_to_human "$((total_kb * 1024))" 2> /dev/null || echo "${total_kb}KB")"
+            fi
             success_count=$((success_count + 1))
             [[ "$used_brew_successfully" == "true" ]] && brew_apps_removed=$((brew_apps_removed + 1))
             files_cleaned=$((files_cleaned + 1))

@@ -137,16 +137,22 @@ The other tools stay in the sidebar.
   Read-only tools use their JSON or snapshot mode, so the output is plain text.
 - Every tool can run without opening Terminal. With **Dry run** off, **Run**
   opens a confirmation sheet in the app first:
-  - **Clean** runs behind the Void stage, as before.
-  - **Uninstall** opens an app picker with search, then previews or uninstalls
-    the selected apps in the console. The picker reads `void uninstall --list`.
-  - **Optimize**, **Purge**, **Installer** and **Slim** run in the console and
-    stream their output in this window.
-- The confirmation sheet has an optional **Admin access** password field.
-  A password starts a `sudo` session so admin-only steps (system caches,
-  maintenance tasks, system app removal) run without another prompt. Leave it
-  blank to run without admin steps. The password goes only to `sudo`, is never
-  stored, and the sheet stays open with a message if it is not accepted.
+  - **Clean**, **Optimize**, **Purge**, **Installer**, **Slim** and **Uninstall**
+    all run behind the Void stage. Each chip is a real item the engine reported,
+    and the counter sums the sizes it reported. Installer, Slim and Uninstall
+    send their own progress events for this, so the CLI output is unchanged.
+  - **Uninstall** opens an app picker first. The picker shows app icons, sorts
+    by size (largest first) or name, has search, Select All and Clear, and
+    reads `void uninstall --list`. A dry run previews the uninstall in the
+    console; a live run goes behind the Void stage.
+- The confirmation sheet lists the **admin steps** in the run (for example,
+  system caches for Clean, system maintenance for Optimize, system-level app
+  files for Uninstall). A password starts a `sudo` session so those steps run
+  without another prompt. Leave it blank to skip them: the sheet marks every
+  admin step as *will be skipped*, and the result screen says which steps were
+  skipped. Tools with no admin steps show that no password is needed and hide
+  the field. The password goes only to `sudo`, is never stored, and the sheet
+  stays open with a message if it is not accepted.
 - The engine side of this is small: `purge --yes` already existed, and
   `slim --yes`, `installer --yes` and `uninstall --yes` select all eligible
   items (or skip the uninstall prompt) after the app has asked. The safety
@@ -174,7 +180,8 @@ original interactive terminal tools when you want them.
 
 ### The Void
 
-A Send to Void batch gets its own stage instead of a console:
+A Send to Void batch, and every live run of Clean, Optimize, Purge, Installer,
+Slim or Uninstall, gets its own stage instead of a console:
 
 - a black hole sitting where the preview total was: a dark event horizon, a
   thin white-hot photon ring with a warm orange and gold bloom, and a tilted

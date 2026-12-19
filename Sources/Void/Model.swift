@@ -202,6 +202,9 @@ struct VoidUninstallApp: Identifiable, Decodable, Hashable {
 
     var id: String { path + "|" + uninstallName }
 
+    /// The size text the engine gave, as bytes, for sorting and totals.
+    var sizeBytes: Int64 { VoidModel.parseHumanSize(size) }
+
     enum CodingKeys: String, CodingKey {
         case name
         case bundleID = "bundle_id"
@@ -209,6 +212,65 @@ struct VoidUninstallApp: Identifiable, Decodable, Hashable {
         case uninstallName = "uninstall_name"
         case path
         case size
+    }
+}
+
+/// One tool run behind the Void stage: which tool, and the exact engine
+/// arguments that run it without a terminal.
+struct VoidRunSpec: Identifiable {
+    let id = UUID()
+    let tool: VoidTool
+    let arguments: [String]
+
+    init(tool: VoidTool, arguments: [String]? = nil) {
+        self.tool = tool
+        self.arguments = arguments ?? Self.defaultArguments(for: tool)
+    }
+
+    static func defaultArguments(for tool: VoidTool) -> [String] {
+        switch tool {
+        case .clean: return ["clean"]
+        case .optimize: return ["optimize"]
+        case .purge: return ["purge", "--yes"]
+        case .installer: return ["installer", "--yes"]
+        case .slim: return ["slim", "--yes"]
+        case .uninstall: return ["uninstall", "--yes"]
+        default: return [tool.rawValue]
+        }
+    }
+}
+
+/// The steps in a run that need admin rights. When the password field is left
+/// blank these steps are skipped, and the app says so before and after the run.
+enum VoidAdminPlan {
+    static func steps(for kind: VoidPendingRun.Kind) -> [String] {
+        switch kind {
+        case .batch(let tools):
+            var steps: [String] = []
+            if tools.contains(.clean) {
+                steps.append("System caches and logs in protected folders")
+            }
+            if tools.contains(.optimize) {
+                steps.append("System maintenance tasks such as DNS and system cache refreshes")
+            }
+            if tools.contains(.uninstall) {
+                steps.append("System-level app files and login items")
+            }
+            return steps
+        case .console(let tool, _):
+            switch tool {
+            case .clean:
+                return ["System caches and logs in protected folders"]
+            case .optimize:
+                return ["System maintenance tasks such as DNS and system cache refreshes"]
+            case .uninstall:
+                return ["System-level app files and login items"]
+            default:
+                return []
+            }
+        case .uninstall(_, let dryRun):
+            return dryRun ? [] : ["System-level app files and login items"]
+        }
     }
 }
 
@@ -278,6 +340,8 @@ final class VoidModel: ObservableObject {
     @Published var pendingRun: VoidPendingRun?
     @Published var uninstallPickerOpen = false
     @Published var liveResult: VoidLiveResult?
+    /// Set when a run started without a password and skipped admin steps.
+    @Published var adminNotice: String?
 
     // MARK: Scan
     @Published var showScan = true
@@ -315,7 +379,7 @@ final class VoidModel: ObservableObject {
     private var stopRequested = false
     private var doneBytes: Int64 = 0
     private var doneItems: Int = 0
-    private var batchTools: [VoidTool] = []
+    private var batchRuns: [VoidRunSpec] = []
     private var batchIndex = 0
     private var batchBytes: Int64 = 0
     private var batchItems: Int = 0
@@ -494,6 +558,11 @@ final class VoidModel: ObservableObject {
             if let failure { return failure }
         }
         pendingRun = nil
+        let steps = VoidAdminPlan.steps(for: pending.kind)
+        var skipNotice: String?
+        if password.isEmpty && !steps.isEmpty && !pending.isPreview {
+            skipNotice = "Admin steps were skipped (no password): " + steps.joined(separator: "; ") + "."
+        }
         switch pending.kind {
         case .batch(let tools):
             showScan = false
@@ -503,7 +572,7 @@ final class VoidModel: ObservableObject {
             resetVoidRun()
             selected = tool
             dryRun = false
-            startConsoleRun(arguments: arguments)
+            startVoidBatch(runs: [VoidRunSpec(tool: tool, arguments: arguments)])
         case .uninstall(let names, let isDryRun):
             showScan = false
             resetVoidRun()
@@ -513,8 +582,13 @@ final class VoidModel: ObservableObject {
             if isDryRun { args.append("--dry-run") }
             args.append("--")
             args.append(contentsOf: names)
-            startConsoleRun(arguments: args)
+            if isDryRun {
+                startConsoleRun(arguments: args)
+            } else {
+                startVoidBatch(runs: [VoidRunSpec(tool: .uninstall, arguments: args)])
+            }
         }
+        adminNotice = skipNotice
         return nil
     }
 
@@ -823,7 +897,14 @@ final class VoidModel: ObservableObject {
     /// deleting in its own process; this app only reads the progress stream.
     /// Totals add up across tools, and the chips keep coming.
     func startVoidBatch(_ tools: [VoidTool]) {
-        guard !running, !tools.isEmpty else { return }
+        startVoidBatch(runs: tools.map { VoidRunSpec(tool: $0) })
+    }
+
+    /// Run one or more tool runs behind the Void stage, each with its own
+    /// engine arguments. Purge, Installer, Slim and Uninstall use --yes so the
+    /// engine runs unattended after the app's confirmation sheet.
+    func startVoidBatch(runs: [VoidRunSpec]) {
+        guard !running, !runs.isEmpty else { return }
         guard let engine = engineURL else {
             startup()
             return
@@ -842,12 +923,12 @@ final class VoidModel: ObservableObject {
         stopRequested = false
         voidPhase = .running
         voidStatus = .working
-        batchTools = tools
+        batchRuns = runs
         batchIndex = 0
         batchBytes = 0
         batchItems = 0
         batchOptimizations = 0
-        launchVoidTool(tools[0], engine: engine)
+        launchVoidTool(runs[0], engine: engine)
         if running { startTimer() }
     }
 
@@ -856,7 +937,7 @@ final class VoidModel: ObservableObject {
         startVoidBatch([.clean])
     }
 
-    private func launchVoidTool(_ tool: VoidTool, engine: URL) {
+    private func launchVoidTool(_ run: VoidRunSpec, engine: URL) {
         doneBytes = 0
         doneItems = 0
         toolBaseBytes = removedBytes
@@ -865,7 +946,7 @@ final class VoidModel: ObservableObject {
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/bash")
-        proc.arguments = [engine.path, tool.rawValue]
+        proc.arguments = [engine.path] + run.arguments
         proc.currentDirectoryURL = engine.deletingLastPathComponent()
 
         var env = ProcessInfo.processInfo.environment
@@ -944,7 +1025,8 @@ final class VoidModel: ObservableObject {
         outBuffer = []
         errBuffer = []
         stopRequested = false
-        batchTools = []
+        adminNotice = nil
+        batchRuns = []
         batchIndex = 0
         batchBytes = 0
         batchItems = 0
@@ -1072,21 +1154,21 @@ final class VoidModel: ObservableObject {
 
         // The engine's session total is authoritative. If a tool does not
         // write one, use what its own removed events added.
-        let tool = batchTools[batchIndex]
+        let tool = batchRuns[batchIndex].tool
         batchBytes += doneBytes > 0 ? doneBytes : max(0, removedBytes - toolBaseBytes)
-        if tool == .clean {
-            batchItems += doneItems > 0 ? doneItems : max(0, removedCount - toolBaseItems)
-        } else {
+        if tool == .optimize {
             // Optimize reports maintenance tasks, not removed items.
             batchOptimizations += doneItems
+        } else {
+            batchItems += doneItems > 0 ? doneItems : max(0, removedCount - toolBaseItems)
         }
         let cancelled = stopRequested
         let failed = proc.terminationStatus != 0 && !cancelled
 
-        if !cancelled, !failed, batchIndex + 1 < batchTools.count, let engine = engineURL {
+        if !cancelled, !failed, batchIndex + 1 < batchRuns.count, let engine = engineURL {
             batchIndex += 1
             running = true
-            launchVoidTool(batchTools[batchIndex], engine: engine)
+            launchVoidTool(batchRuns[batchIndex], engine: engine)
             if running { startTimer() }
             return
         }

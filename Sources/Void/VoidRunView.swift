@@ -151,7 +151,7 @@ struct VoidStageView: View {
         while chips.count >= maxChips { chips.removeFirst() }
 
         let icon: String
-        if item.sizeText.hasPrefix("owner command") {
+        if item.sizeText.hasPrefix("owner command") || item.path.hasSuffix(".app") || item.path.hasSuffix(".app/") {
             icon = "folder.fill"
         } else if item.sizeText == "symlink" {
             icon = "link"
@@ -571,7 +571,7 @@ struct VoidRunView: View {
                     .font(.title2.weight(.bold))
                     .foregroundStyle(Color.voidInk)
                 Text(model.voidPhase == .running
-                     ? "Clean is running. Each chip is a real item the engine removed."
+                     ? "Each chip is a real item the engine reported. Nothing moves without real work."
                      : "The run finished.")
                     .font(.callout)
                     .foregroundStyle(Color.voidMuted)
@@ -706,6 +706,20 @@ struct VoidRunView: View {
                             .foregroundStyle(Color.voidWarn)
                             .multilineTextAlignment(.center)
                     }
+                    if let notice = model.adminNotice, !notice.isEmpty {
+                        Label(notice, systemImage: "lock.open.fill")
+                            .font(.caption)
+                            .foregroundStyle(Color.voidWarn)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: 460, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(Color.voidWarn.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(Color.voidWarn.opacity(0.28), lineWidth: 1)
+                            )
+                    }
                 }
 
                 HStack(spacing: 10) {
@@ -743,17 +757,25 @@ struct VoidRunView: View {
 
     private func resultHeadline(_ result: VoidLiveResult) -> String {
         if result.cancelled { return "Stopped before the end" }
-        if result.failed { return "Clean finished with a problem" }
-        return result.items == 0
-            ? "Nothing needed cleaning"
-            : "\(result.items) \(result.items == 1 ? "item" : "items") sent to Void"
+        if result.failed { return "The run finished with a problem" }
+        if result.items > 0 {
+            return "\(result.items) \(result.items == 1 ? "item" : "items") sent to Void"
+        }
+        if result.optimizations > 0 {
+            return "\(result.optimizations) \(result.optimizations == 1 ? "optimization" : "optimizations") applied"
+        }
+        return "Nothing needed doing"
     }
 
     private func resultDetail(_ result: VoidLiveResult) -> String {
         var parts: [String] = []
-        parts.append(result.bytes == 0
-                     ? "No space was freed this run."
-                     : "\(VoidModel.formatVoidSize(result.bytes)) removed in total.")
+        if result.bytes == 0 {
+            parts.append(result.optimizations > 0 && result.items == 0
+                         ? "Maintenance tasks ran in place; no files were removed."
+                         : "No space was freed this run.")
+        } else {
+            parts.append("\(VoidModel.formatVoidSize(result.bytes)) removed in total.")
+        }
         parts.append(String(format: "Took %.1f s.", result.elapsed))
         if result.optimizations > 0 {
             parts.append("Applied \(result.optimizations) \(result.optimizations == 1 ? "optimization" : "optimizations").")
