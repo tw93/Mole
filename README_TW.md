@@ -507,6 +507,7 @@ Raycast 裝好後要手動設定一次：
 
 - 購買 [Mole for Mac](https://mole.fit) 是支持 Mole 持續開發最直接的方式
 - 想要 iPhone 版的 Mole？試試 [Yado](https://yado.house/tw/)，在 Mac 上清理和管理你的 iPhone。
+- 在 Mac 上跑 Coding Agent？試試 [Clam](https://clam.day/zh/)，用原生 Mac 與手機用戶端管理 Claude、Codex 等多款 Agent。
 - 如果 Mole 幫到了你，歡迎給予 Star、[分享給朋友](https://x.com/intent/tweet?url=https://github.com/tw93/Mole&text=Mole%20-%20Deep%20clean%20and%20optimize%20your%20Mac.)，或在 GitHub 提交 Issue 和 PR
 - 我養了兩隻貓，湯圓和可樂，如果 Mole 用著順手，歡迎請她們吃一頓 <a href="https://cats.tw93.fun?name=Mole" target="_blank">罐頭 🥩</a>
 

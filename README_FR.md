@@ -507,6 +507,7 @@ Vous préférez un tutoriel vidéo ? Regardez la [présentation de Mole](https:/
 
 - L'achat de [Mole for Mac](https://mole.fit) est le moyen le plus direct d'encourager le développement continu de Mole
 - Vous cherchez Mole pour iPhone ? Avec [Yado](https://yado.house/fr/), faites de la place sur votre iPhone et gérez-le depuis votre Mac.
+- Vous utilisez des agents de code sur Mac ? Découvrez [Clam](https://clam.day/fr/), un client natif Mac et mobile pour Claude, Codex et plus.
 - Si Mole vous rend service, laissez-lui une étoile sur GitHub, [partagez-le sur X](https://x.com/intent/tweet?url=https://github.com/tw93/Mole&text=Mole%20-%20Deep%20clean%20and%20optimize%20your%20Mac.) ou proposez une issue / PR
 - J'ai deux chattes, TangYuan et Coke, et si Mole vous simplifie la vie, n'hésitez pas à leur offrir <a href="https://cats.tw93.fun?name=Mole" target="_blank">une boîte de pâtée 🥩</a>
 
