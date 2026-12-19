@@ -20,11 +20,27 @@ fi
 
 # --- engine helpers ---------------------------------------------------
 # The disk analyzer and the status dashboard are Go binaries. build.sh builds
-# them when Go is present; the rest of the engine is shell and always ships.
+# them when Go is present. Without Go on an Apple Silicon Mac it copies the
+# prebuilt helpers from prebuilt/darwin-arm64/, so Status and Analyze work and
+# Go is not needed to build the app.
 if command -v go >/dev/null 2>&1; then
     make build >/dev/null
 else
-    echo "note: Go not found; building Void.app without fresh analyze-go/status-go helpers." >&2
+    prebuilt_dir="prebuilt/darwin-arm64"
+    if [ "$(uname -m)" = "arm64" ]; then
+        for helper in analyze-go status-go; do
+            if [ ! -x "bin/$helper" ] && [ -f "$prebuilt_dir/$helper" ]; then
+                mkdir -p bin
+                cp "$prebuilt_dir/$helper" "bin/$helper"
+                chmod +x "bin/$helper"
+            fi
+        done
+    fi
+    if [ -x bin/analyze-go ] && [ -x bin/status-go ]; then
+        echo "note: Go not found; using the prebuilt Apple Silicon helpers in $prebuilt_dir." >&2
+    else
+        echo "note: Go not found; building Void.app without analyze-go/status-go helpers, so Status and Analyze will not work." >&2
+    fi
 fi
 
 # --- Swift app ---------------------------------------------------------

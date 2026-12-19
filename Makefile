@@ -1,6 +1,6 @@
 # Makefile for Void
 
-.PHONY: all build clean check format test test-go verify release release-amd64 release-arm64 mod-download
+.PHONY: all build clean check format test test-go verify prebuilt-arm64 release release-amd64 release-arm64 mod-download
 
 # Output directory
 BIN_DIR := bin
@@ -68,6 +68,13 @@ release-arm64: mod-download
 	@echo "Building release binaries (arm64)..."
 	$(RELEASE_GO_ENV) GOOS=darwin GOARCH=arm64 $(GO) build -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/$(ANALYZE)-darwin-arm64 $(ANALYZE_SRC)
 	$(RELEASE_GO_ENV) GOOS=darwin GOARCH=arm64 $(GO) build -ldflags="$(LDFLAGS)" -o $(BIN_DIR)/$(STATUS)-darwin-arm64 $(STATUS_SRC)
+
+# Refresh the helpers checked in under prebuilt/ for Apple Silicon Macs that
+# build Void.app without Go. build.sh copies these when go is not installed.
+prebuilt-arm64: mod-download
+	mkdir -p prebuilt/darwin-arm64
+	$(RELEASE_GO_ENV) GOOS=darwin GOARCH=arm64 $(GO) build -ldflags="$(LDFLAGS)" -o prebuilt/darwin-arm64/$(ANALYZE)-go $(ANALYZE_SRC)
+	$(RELEASE_GO_ENV) GOOS=darwin GOARCH=arm64 $(GO) build -ldflags="$(LDFLAGS)" -o prebuilt/darwin-arm64/$(STATUS)-go $(STATUS_SRC)
 
 clean:
 	@echo "Cleaning binaries..."

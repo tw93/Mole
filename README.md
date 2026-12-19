@@ -89,6 +89,11 @@ open Void.app
 iconset with `iconutil` and packs everything into `Void.app`, including the
 engine under `Contents/Resources/engine/`.
 
+Go is optional when building. If `go` is not installed on an Apple Silicon
+Mac, `build.sh` copies the prebuilt helpers from `prebuilt/darwin-arm64/`, so
+Status and Analyze work with no Go on your Mac. To refresh those files after
+changing the Go code, run `make prebuilt-arm64`.
+
 ### Install the command-line engine
 
 ```bash
@@ -300,6 +305,7 @@ install.sh                 CLI installer
 scripts/                   check.sh, test.sh, make_dmg.sh, make_release.py
 tests/                     shell test suite (Bats) and Go tests live in cmd/
 Icons/                     the app icon and its iconset
+prebuilt/darwin-arm64/     prebuilt analyze-go and status-go for Go-less builds
 build.sh                   build helpers + app into Void.app
 VERSION                    current version
 ```
