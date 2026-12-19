@@ -217,8 +217,11 @@ Void uses its own dark palette:
 - a midnight indigo backdrop with violet, indigo and cyan aurora glows and a
   little star dust;
 - glass cards, chips and buttons with a cool violet rim;
-- the Void orb — a dark centre inside a violet-to-cyan ring — used as the
-  app icon, the sidebar mark and the empty-console emblem;
+- the Void orb — a small animated black hole with a dark shadow, a turning
+  orange and indigo disk and a bright photon ring — used as the sidebar mark,
+  the empty-console emblem and the other Void marks in the app. It pauses when
+  the window is hidden or the screen sleeps, and shows one still frame with
+  Reduce Motion on;
 - on **macOS 26+**, surfaces use the system Liquid Glass effect
   (`glassEffect`) when the SDK provides it; on older macOS versions they fall
   back to an ultra-thin material with the same rim and shadow.

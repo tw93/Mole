@@ -183,52 +183,239 @@ struct Chip: View {
     }
 }
 
-/// Void's emblem: a dark orb inside a violet-to-cyan ring. Drawn in code so the
-/// window, the sidebar and the empty console all share one mark.
+/// Void's emblem: a small animated black hole. It has a dark shadow, a turning
+/// orange, gold and indigo accretion disk, lensed arcs and a bright photon
+/// ring, like the big stage in a smaller frame. Every Void mark in the app
+/// shares this view. It pauses when the window is hidden or the screen sleeps,
+/// and draws one still frame with Reduce Motion on.
 struct VoidOrb: View {
     var size: CGFloat = 64
     var glow: Bool = true
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var paused = false
+
     var body: some View {
-        ZStack {
-            if glow {
-                Circle()
-                    .fill(Color.voidViolet.opacity(0.55))
-                    .frame(width: size * 1.5, height: size * 1.5)
-                    .blur(radius: size * 0.42)
+        Group {
+            if reduceMotion {
+                Canvas { context, canvasSize in
+                    drawMiniBlackHole(context: &context, canvasSize: canvasSize, time: 2.4, glow: glow)
+                }
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: paused)) { timeline in
+                    let time = timeline.date.timeIntervalSinceReferenceDate
+                    Canvas { context, canvasSize in
+                        drawMiniBlackHole(context: &context, canvasSize: canvasSize, time: time, glow: glow)
+                    }
+                }
             }
-
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [Color.black, Color(red: 0.07, green: 0.05, blue: 0.16), Color.black],
-                        center: .center,
-                        startRadius: 1,
-                        endRadius: size * 0.52
-                    )
-                )
-                .frame(width: size * 0.74, height: size * 0.74)
-                .overlay(
-                    Circle().strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.32), Color.clear],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: max(1, size * 0.025)
-                    )
-                )
-
-            Circle()
-                .trim(from: 0.06, to: 0.94)
-                .stroke(Color.voidAuroraRing, style: StrokeStyle(lineWidth: max(2, size * 0.075), lineCap: .round))
-                .rotationEffect(.degrees(-72))
-                .frame(width: size * 0.92, height: size * 0.92)
-                .shadow(color: Color.voidViolet.opacity(0.85), radius: size * 0.12)
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didHideNotification)) { _ in paused = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didUnhideNotification)) { _ in paused = false }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) { _ in paused = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification)) { _ in paused = false }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in paused = true }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidWakeNotification)) { _ in paused = false }
     }
+}
+
+private struct VoidMiniStar {
+    let x: Double
+    let y: Double
+    let radius: Double
+    let phase: Double
+    let speed: Double
+    let warm: Bool
+}
+
+private let voidMiniStars: [VoidMiniStar] = {
+    var result: [VoidMiniStar] = []
+    var seed: UInt64 = 0x5A17_0B1E
+    func next() -> Double {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Double((seed >> 33) % 10000) / 10000.0
+    }
+    for index in 0..<16 {
+        result.append(VoidMiniStar(
+            x: next(),
+            y: next(),
+            radius: 0.55 + next() * 0.75,
+            phase: next() * Double.pi * 2,
+            speed: 0.4 + next() * 0.9,
+            warm: index % 4 == 0
+        ))
+    }
+    return result
+}()
+
+private func drawMiniBlackHole(context: inout GraphicsContext, canvasSize: CGSize, time: Double, glow: Bool) {
+    let side = min(canvasSize.width, canvasSize.height)
+    guard side > 2 else { return }
+    let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
+    let ring = side * 0.235
+    let breathing = 0.5 + 0.5 * sin(time * 0.8)
+
+    // Soft warm and indigo halo around the hole.
+    if glow {
+        let halo = ring * 2.15
+        let rect = CGRect(x: center.x - halo, y: center.y - halo, width: halo * 2, height: halo * 2)
+        context.fill(
+            Path(ellipseIn: rect),
+            with: .radialGradient(
+                Gradient(stops: [
+                    .init(color: Color.voidWarm.opacity(0.34 + 0.08 * breathing), location: 0.0),
+                    .init(color: Color.voidGold.opacity(0.12), location: 0.34),
+                    .init(color: Color.voidIndigo.opacity(0.20), location: 0.62),
+                    .init(color: Color.clear, location: 1.0)
+                ]),
+                center: center,
+                startRadius: ring * 0.45,
+                endRadius: halo
+            )
+        )
+    }
+
+    // A few dim stars twinkle behind the disk.
+    let offsetX = (canvasSize.width - side) / 2
+    let offsetY = (canvasSize.height - side) / 2
+    for star in voidMiniStars.prefix(side >= 70 ? 16 : 8) {
+        let twinkle = 0.16 + 0.34 * (0.5 + 0.5 * sin(time * star.speed + star.phase))
+        let x = offsetX + CGFloat(star.x) * side
+        let y = offsetY + CGFloat(star.y) * side
+        let radius = CGFloat(max(0.5, star.radius * side * 0.011))
+        let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
+        let color = star.warm ? Color.voidGold : Color.white
+        context.fill(Path(ellipseIn: rect), with: .color(color.opacity(twinkle)))
+    }
+
+    // The far half of the accretion disk, behind the hole.
+    drawMiniDisk(context: &context, center: center, ring: ring, time: time, front: false)
+
+    // Event horizon: a true black shadow with a faint indigo lip.
+    let hole = ring * 0.985
+    let holeRect = CGRect(x: center.x - hole, y: center.y - hole, width: hole * 2, height: hole * 2)
+    context.fill(
+        Path(ellipseIn: holeRect),
+        with: .radialGradient(
+            Gradient(stops: [
+                .init(color: Color.black, location: 0.0),
+                .init(color: Color.black, location: 0.80),
+                .init(color: Color(red: 0.05, green: 0.035, blue: 0.13), location: 1.0)
+            ]),
+            center: center,
+            startRadius: 0,
+            endRadius: hole
+        )
+    )
+
+    // Lensed light: thin arcs of disk wrapped over and under the shadow.
+    let haloRadius = ring * 1.10
+    let upper = Path { path in
+        path.addArc(center: center, radius: haloRadius, startAngle: .degrees(198), endAngle: .degrees(342), clockwise: false)
+    }
+    let lower = Path { path in
+        path.addArc(center: center, radius: haloRadius * 1.03, startAngle: .degrees(22), endAngle: .degrees(158), clockwise: false)
+    }
+    context.stroke(upper, with: .color(Color.voidGold.opacity(0.78)), style: StrokeStyle(lineWidth: max(1, ring * 0.085), lineCap: .round))
+    context.stroke(lower, with: .color(Color.voidWarm.opacity(0.70)), style: StrokeStyle(lineWidth: max(1, ring * 0.09), lineCap: .round))
+
+    // The near half of the disk crosses in front of the shadow.
+    drawMiniDisk(context: &context, center: center, ring: ring, time: time, front: true)
+
+    // Photon ring: a bright turning ring with a soft bloom and a white-hot rim.
+    let ringRect = CGRect(x: center.x - ring, y: center.y - ring, width: ring * 2, height: ring * 2)
+    let angle = time * 0.55
+    let colors: [Color] = [
+        Color.voidGold,
+        Color.voidWarm,
+        Color(red: 1.0, green: 0.90, blue: 0.72),
+        Color.voidGold,
+        Color.voidIndigo.opacity(0.85),
+        Color.voidWarm,
+        Color.voidGold
+    ]
+    let ringPath = Path(ellipseIn: ringRect)
+
+    var bloom = context
+    bloom.addFilter(.blur(radius: max(1, ring * 0.16)))
+    bloom.stroke(
+        ringPath,
+        with: .conicGradient(Gradient(colors: colors.map { $0.opacity(0.72) }), center: center, angle: .radians(angle)),
+        lineWidth: max(1.6, ring * 0.22)
+    )
+
+    context.stroke(
+        ringPath,
+        with: .conicGradient(Gradient(colors: colors), center: center, angle: .radians(angle)),
+        lineWidth: max(1.2, ring * 0.12)
+    )
+
+    let hotRect = ringRect.insetBy(dx: ring * 0.012, dy: ring * 0.012)
+    context.stroke(
+        Path(ellipseIn: hotRect),
+        with: .conicGradient(
+            Gradient(colors: [
+                Color.white.opacity(0.85),
+                Color.white.opacity(0.22),
+                Color.white.opacity(0.06),
+                Color.white.opacity(0.02),
+                Color.white.opacity(0.32),
+                Color.white.opacity(0.85)
+            ]),
+            center: center,
+            angle: .radians(angle * 0.35)
+        ),
+        lineWidth: max(0.8, ring * 0.045)
+    )
+}
+
+/// A tilted, squashed disk of orbiting gas for the small emblem.
+private func drawMiniDisk(context: inout GraphicsContext, center: CGPoint, ring: CGFloat, time: Double, front: Bool) {
+    let squash: CGFloat = 0.34
+    let outer = ring * 1.95
+
+    var disk = context
+    disk.translateBy(x: center.x, y: center.y)
+    disk.rotate(by: .radians(-0.22))
+    disk.scaleBy(x: 1, y: squash)
+    disk.clip(to: Path(CGRect(x: -outer, y: front ? 0 : -outer, width: outer * 2, height: outer)))
+
+    let bands = 4
+    for index in 0..<bands {
+        let t = Double(index) / Double(bands - 1)
+        let radius = ring * CGFloat(1.24 + 0.68 * t)
+        let width = ring * CGFloat(0.22 - 0.13 * t)
+        let angle = time * (1.05 - 0.40 * t) + Double(index) * 0.52
+        let alpha = (front ? 0.95 : 0.60) * (1.0 - 0.5 * t)
+        let colors: [Color] = [
+            Color.voidWarm.opacity(0.0),
+            Color.voidWarm.opacity(alpha),
+            Color.voidGold.opacity(alpha),
+            Color(red: 1.0, green: 0.88, blue: 0.66).opacity(alpha * 0.95),
+            Color.voidWarm.opacity(alpha * 0.85),
+            Color.voidIndigo.opacity(alpha * 0.55),
+            Color.voidWarm.opacity(0.0)
+        ]
+        let rect = CGRect(x: -radius, y: -radius, width: radius * 2, height: radius * 2)
+        disk.stroke(
+            Path(ellipseIn: rect),
+            with: .conicGradient(Gradient(colors: colors), center: .zero, angle: .radians(angle)),
+            lineWidth: width
+        )
+    }
+
+    // One bright hot spot that orbits through the disk.
+    let spotRadius = ring * 1.52
+    let start = time * 1.2
+    let arc = Path { path in
+        path.addArc(center: .zero, radius: spotRadius, startAngle: .radians(start), endAngle: .radians(start + 0.5), clockwise: false)
+    }
+    var glow = disk
+    glow.addFilter(.blur(radius: max(1, ring * 0.12)))
+    glow.stroke(arc, with: .color(Color.voidWarm.opacity(0.65)), style: StrokeStyle(lineWidth: max(1.4, ring * 0.13), lineCap: .round))
+    disk.stroke(arc, with: .color(Color(red: 1.0, green: 0.86, blue: 0.62).opacity(0.9)), style: StrokeStyle(lineWidth: max(0.8, ring * 0.055), lineCap: .round))
 }
 
 /// A slim rounded bar that shows a 0...1 fraction.
