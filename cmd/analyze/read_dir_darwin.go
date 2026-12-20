@@ -237,6 +237,21 @@ func openScanDir(root string) (int, error) {
 // via getattrlistbulk(2), falling back to os.ReadDir when the filesystem does
 // not support bulk attribute reads.
 func readScanDir(root string) ([]scanDirEntry, error) {
+	return readScanDirWithBulk(root, getScanDirBulk)
+}
+
+func getScanDirBulk(fd int, list attrList, buf []byte, options uintptr) (uintptr, unix.Errno) {
+	count, _, errno := unix.Syscall6(unix.SYS_GETATTRLISTBULK, //nolint:gosec,staticcheck // x/sys has no getattrlistbulk wrapper; KeepAlive pins buffers below
+		uintptr(fd), uintptr(unsafe.Pointer(&list)), //nolint:gosec // see above
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), //nolint:gosec // see above
+		options, 0)
+	runtime.KeepAlive(&list)
+	runtime.KeepAlive(buf)
+
+	return count, errno
+}
+
+func readScanDirWithBulk(root string, readBulk func(int, attrList, []byte, uintptr) (uintptr, unix.Errno)) ([]scanDirEntry, error) {
 	fd, err := openScanDir(root)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: root, Err: err}
@@ -258,12 +273,7 @@ func readScanDir(root string) ([]scanDirEntry, error) {
 
 	var entries []scanDirEntry
 	for {
-		count, _, errno := unix.Syscall6(unix.SYS_GETATTRLISTBULK, //nolint:gosec,staticcheck // x/sys has no getattrlistbulk wrapper; KeepAlive pins buffers below
-			uintptr(fd), uintptr(unsafe.Pointer(&list)), //nolint:gosec // see above
-			uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), //nolint:gosec // see above
-			options, 0)
-		runtime.KeepAlive(&list)
-		runtime.KeepAlive(bufPtr)
+		count, errno := readBulk(fd, list, buf, options)
 
 		if errno == unix.EINTR {
 			continue
