@@ -54,10 +54,11 @@ show_touchid_help() {
 }
 
 show_uninstall_help() {
-    echo "Usage: mo uninstall [OPTIONS] [APP_NAME ...]"
+    echo "Usage: mo uninstall [OPTIONS] [APP_NAME | APP_PATH ...]"
     echo ""
     echo "Interactively remove applications and their leftover files."
-    echo "Optionally specify one or more app names to uninstall directly."
+    echo "Optionally specify one or more app names to uninstall directly, or an"
+    echo "app path such as /Applications/Slack.app when two apps share a name."
     echo "For leftovers from apps that are already gone, use mo clean."
     echo ""
     echo "Examples:"

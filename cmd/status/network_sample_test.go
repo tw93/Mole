@@ -8,6 +8,34 @@ import (
 	"github.com/shirou/gopsutil/v4/net"
 )
 
+func TestNetworkRatesAcrossLongWatchIntervals(t *testing.T) {
+	const mib = 1 << 20
+	base := time.Now()
+	c := Collector{cachedNetIPs: map[string]string{}}
+	stats := []net.IOCountersStat{{Name: "en0"}, {Name: "en1"}}
+	old := ioCountersFunc
+	t.Cleanup(func() { ioCountersFunc = old })
+	ioCountersFunc = func(bool) ([]net.IOCountersStat, error) { return stats, nil }
+
+	c.lastNetIPAt = base
+	c.collectNetwork(base)
+	for tick := 1; tick <= 2; tick++ {
+		now := base.Add(time.Duration(tick) * 90 * time.Second)
+		c.lastNetIPAt = now
+		stats[0].BytesRecv += 90 * mib
+		stats[0].BytesSent += 180 * mib
+		if tick == 1 {
+			stats = stats[:1]
+		} else {
+			stats = append(stats, net.IOCountersStat{Name: "en1", BytesRecv: 900 * mib})
+		}
+		got := c.collectNetwork(now)
+		if len(got) != 1 || got[0].Name != "en0" || got[0].RxRateMBs != 1 || got[0].TxRateMBs != 2 {
+			t.Errorf("tick %d: want only en0 at 1 MiB/s down and 2 MiB/s up, got %+v", tick, got)
+		}
+	}
+}
+
 func TestNetworkRatesUseEachInterfacesLastSample(t *testing.T) {
 	const mib = 1 << 20
 	interfaceStats := func(name string, rx, tx uint64) net.IOCountersStat {

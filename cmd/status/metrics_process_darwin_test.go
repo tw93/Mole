@@ -39,7 +39,25 @@ func TestNativeProcessSampleMatchesPS(t *testing.T) {
 		t.Fatalf("start child: %v", err)
 	}
 	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
-	time.Sleep(300 * time.Millisecond)
+
+	// The child's startup CPU can still decay by more than the tolerance
+	// between the native and ps reads. Let ps see the startup cost first,
+	// then wait until even a drop to zero fits the comparison below.
+	const cpuTolerance = 0.5
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		time.Sleep(300 * time.Millisecond)
+		rows, err := runPSForPIDs([]int{child.Process.Pid})
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("ps for idle child: rows=%v, err=%v", rows, err)
+		}
+		if rows[0].CPU <= cpuTolerance {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("idle child CPU did not settle: %.1f%%", rows[0].CPU)
+		}
+	}
 
 	// Watching everything names every process, so names compare too.
 	native, err := collectNativeProcesses(processNameNeeds{top: topProcessLimit, watch: true, watchThreshold: 0})
@@ -72,7 +90,7 @@ func TestNativeProcessSampleMatchesPS(t *testing.T) {
 			// State feeds only zombie detection and a native row is never a
 			// zombie; CPU is a decaying average that moves between reads.
 			if got.PPID != want.PPID || got.Name != want.Name || got.Command != want.Command ||
-				got.Memory != want.Memory || got.MemoryBytes != want.MemoryBytes || math.Abs(got.CPU-want.CPU) > 0.5 {
+				got.Memory != want.Memory || got.MemoryBytes != want.MemoryBytes || math.Abs(got.CPU-want.CPU) > cpuTolerance {
 				t.Errorf("idle child: native %#v != ps %#v", got, want)
 			}
 		}

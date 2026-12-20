@@ -507,6 +507,7 @@ Raycast потребує одного ручного налаштування:
 
 - Придбати [Mole for Mac](https://mole.fit): це найпряміший спосіб підтримати розробку Mole
 - Шукаєте Mole для iPhone? За допомогою [Yado](https://yado.house/) можна звільнити місце на iPhone і керувати ним з Mac.
+- Працюєте з кодинг-агентами на Mac? Спробуйте [Clam](https://clam.day/), нативний клієнт для Mac і телефона для Claude, Codex та інших.
 - Якщо Mole вам допоміг, поставте зірку, [розкажіть про нього](https://x.com/intent/tweet?url=https://github.com/tw93/Mole&text=Mole%20-%20Deep%20clean%20and%20optimize%20your%20Mac.) або відкрийте issue чи PR
 - У мене двоє котів, TangYuan і Coke; якщо Mole хоч трохи полегшив вам життя, можете пригостити їх <a href="https://cats.tw93.fun?name=Mole" target="_blank">консервами 🥩</a>
 

@@ -3,9 +3,14 @@
 package main
 
 import (
+	"crypto/rand"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	gopsutilnet "github.com/shirou/gopsutil/v4/net"
+	"golang.org/x/sys/unix"
 )
 
 func TestDarwinHostInfoParity(t *testing.T) {
@@ -119,5 +124,63 @@ func BenchmarkCountDarwinProcs(b *testing.B) {
 		if n := countDarwinProcs(); n == 0 {
 			b.Fatal("expected non-zero Darwin process count")
 		}
+	}
+}
+
+func TestScanTrashSizeCountsAPFSClonesOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	trash := filepath.Join(home, ".Trash")
+	for _, sub := range []string{"a", "b", "c"} {
+		if err := os.MkdirAll(filepath.Join(trash, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const unit = 1 << 20
+	orig := filepath.Join(trash, "a", "orig.bin")
+	clone1 := filepath.Join(trash, "b", "clone1.bin")
+	clone2 := filepath.Join(trash, "b", "clone2.bin")
+	edited := filepath.Join(trash, "c", "edited.bin")
+	plain := filepath.Join(trash, "c", "plain.bin")
+
+	for _, p := range []string{orig, plain} {
+		data := make([]byte, unit)
+		if _, err := rand.Read(data); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dst := range []string{clone1, clone2, edited} {
+		if err := unix.Clonefile(orig, dst, 0); err != nil {
+			if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EXDEV) {
+				t.Skipf("volume does not support APFS clones: %v", err)
+			}
+			t.Fatalf("clonefile %s: %v", dst, err)
+		}
+	}
+	rw, err := os.OpenFile(edited, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rw.WriteAt([]byte{0xAA}, 100); err != nil {
+		_ = rw.Close()
+		t.Fatal(err)
+	}
+	if err := rw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	size, approx := scanTrashSize()
+	if approx {
+		t.Fatalf("scanTrashSize() approx = true, want false")
+	}
+	// orig + clone1 + clone2 share all blocks (counted once); edited owns blocks
+	// and counts in full alongside plain.
+	const want = uint64(3 * unit)
+	if size != want {
+		t.Fatalf("scanTrashSize() = %d, want %d (shared APFS clones counted once)", size, want)
 	}
 }

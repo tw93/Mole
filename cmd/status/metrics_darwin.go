@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ func init() {
 	readMemoryPressureLevelFunc = readDarwinMemoryPressureLevel
 	readCoreTopologyFunc = readDarwinCoreTopology
 	readOSProductVersionFunc = readDarwinOSProductVersion
+	trashCloneIdentityFunc = readDarwinTrashCloneIdentity
 }
 
 func readDarwinMemoryPressureLevel() (string, error) {
@@ -322,4 +324,44 @@ func readDarwinDiskPartitions(_ bool) ([]disk.PartitionStat, error) {
 		})
 	}
 	return ret, nil
+}
+
+const (
+	trashAttrCmnextCloneID  uint32 = 0x00000100
+	trashAttrCmnextExtFlags uint32 = 0x00000200
+	trashEFSharesAllBlocks  uint64 = 0x00000040
+)
+
+type trashAttrList struct {
+	bitmapCount uint16
+	reserved    uint16
+	commonAttr  uint32
+	volAttr     uint32
+	dirAttr     uint32
+	fileAttr    uint32
+	forkAttr    uint32
+}
+
+// readDarwinTrashCloneIdentity reports an APFS file's clone id and whether it
+// still shares every block with another file, matching cmd/analyze/clone_darwin.go.
+func readDarwinTrashCloneIdentity(path string) (cloneID uint64, sharesAll bool, ok bool) {
+	p, err := unix.BytePtrFromString(path)
+	if err != nil {
+		return 0, false, false
+	}
+	list := trashAttrList{
+		bitmapCount: unix.ATTR_BIT_MAP_COUNT,
+		forkAttr:    trashAttrCmnextCloneID | trashAttrCmnextExtFlags,
+	}
+	var buf [20]byte
+	_, _, errno := unix.Syscall6(unix.SYS_GETATTRLIST, //nolint:gosec,staticcheck // x/sys has no getattrlist wrapper; KeepAlive pins buffers below
+		uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&list)), //nolint:gosec // see above
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), //nolint:gosec // see above
+		uintptr(unix.FSOPT_NOFOLLOW|unix.FSOPT_ATTR_CMN_EXTENDED), 0)
+	runtime.KeepAlive(p)
+	runtime.KeepAlive(&list)
+	if errno != 0 || binary.LittleEndian.Uint32(buf[0:4]) < uint32(len(buf)) {
+		return 0, false, false
+	}
+	return binary.LittleEndian.Uint64(buf[4:12]), binary.LittleEndian.Uint64(buf[12:20])&trashEFSharesAllBlocks != 0, true
 }

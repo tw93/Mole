@@ -2163,7 +2163,44 @@ uninstall_warn_ambiguous_name() {
         IFS='|' read -r _ ambiguous_path _ <<< "${apps_data[$ambiguous_idx]}"
         echo "  $(mole_terminal_safe_text "$ambiguous_path")"
     done
-    echo "Run mo uninstall without a name to choose one."
+    echo "Run mo uninstall without a name to choose one, or pass one of these paths."
+}
+
+# A query that starts with /, ./, ../ or ~/ names one bundle by its path, so
+# same-named apps (a renamed product beside its predecessor, a native app and
+# its web app) can be told apart without the interactive picker. It matches
+# the inventory path as listed, or the folder that path resolves to through a
+# symlink or a relative form; never a display name, and never as a substring.
+# Other queries keep name matching, so "AC/DC" is still a name.
+uninstall_query_is_path() {
+    # shellcheck disable=SC2088  # A quoted ~/ reaches us unexpanded; match it literally.
+    case "$1" in
+        /* | ./* | ../* | "~/"*) return 0 ;;
+    esac
+    return 1
+}
+
+# Prints the apps_data index of the row a path query names; returns 1 for none.
+uninstall_app_index_for_path() {
+    local typed="$1" physical="" row row_path idx=0
+    # shellcheck disable=SC2088  # A quoted ~/ reaches us unexpanded; expand it here.
+    [[ "$typed" == "~/"* ]] && typed="$HOME/${typed#"~/"}"
+    while [[ "$typed" == */ && "$typed" != "/" ]]; do
+        typed="${typed%/}"
+    done
+    [[ "$typed" == /* ]] || typed="$PWD/$typed"
+    if [[ -d "$typed" ]]; then
+        physical=$(cd -P -- "$typed" 2> /dev/null && pwd -P) || physical=""
+    fi
+    for row in "${apps_data[@]+"${apps_data[@]}"}"; do
+        IFS='|' read -r _ row_path _ <<< "$row"
+        if [[ "$row_path" == "$typed" || (-n "$physical" && "$row_path" == "$physical") ]]; then
+            printf '%s\n' "$idx"
+            return 0
+        fi
+        idx=$((idx + 1))
+    done
+    return 1
 }
 
 match_apps_by_name() {
@@ -2228,6 +2265,14 @@ match_apps_by_name() {
     # cannot pass "T3 Code (Beta)" unquoted, and "Code" alone also took
     # Xcode and CrommaCode.
     if [[ ${#search_terms[@]} -gt 1 ]]; then
+        # An unquoted path with spaces arrives as several words; matching
+        # "Creator" alone would take "Pages Creator Studio" by substring.
+        local joined_path_idx=""
+        if uninstall_query_is_path "${search_terms[0]}" &&
+            joined_path_idx=$(uninstall_app_index_for_path "${search_terms[*]}"); then
+            selected_apps=("${apps_data[$joined_path_idx]}")
+            return 0
+        fi
         local every_word_exact=true
         local word word_lower word_hit word_idx
         for word in "${search_terms[@]}"; do
@@ -2277,6 +2322,22 @@ match_apps_by_name() {
     fi
 
     for search_term in "${search_terms[@]}"; do
+        if uninstall_query_is_path "$search_term"; then
+            local path_idx="" path_seen=false path_mi
+            if path_idx=$(uninstall_app_index_for_path "$search_term"); then
+                for path_mi in "${matched_indices[@]+"${matched_indices[@]}"}"; do
+                    [[ "$path_mi" == "$path_idx" ]] && path_seen=true && break
+                done
+                if [[ "$path_seen" == "false" ]]; then
+                    selected_apps+=("${apps_data[$path_idx]}")
+                    matched_indices+=("$path_idx")
+                fi
+            else
+                # %s, not echo -e: a typed \c would cut the line short.
+                printf '%b %s\n' "${YELLOW}Warning:${NC}" "No installed application at '$search_term'"
+            fi
+            continue
+        fi
         local search_lower
         search_lower=$(printf '%s\n' "$search_term" | uninstall_run_with_user_locale /usr/bin/tr '[:upper:]' '[:lower:]' 2> /dev/null) ||
             search_lower=$(printf '%s\n' "$search_term" | LC_ALL=C /usr/bin/tr '[:upper:]' '[:lower:]')

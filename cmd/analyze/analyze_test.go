@@ -2656,6 +2656,56 @@ func TestLiveScanStartPreservesEntryFilterBackingList(t *testing.T) {
 	}
 }
 
+func TestLiveScanSurvivesResizeAndAcceptsCtrlC(t *testing.T) {
+	root := t.TempDir()
+	m := newModel(root, false)
+	id, publication := m.newLiveScanRequest()
+	defer publication.cancel()
+	events := make(chan liveScanEventMsg)
+	entries := make([]dirEntry, 24)
+	for i := range entries {
+		name := fmt.Sprintf("child-%02d", i)
+		entries[i] = dirEntry{Name: name, Path: filepath.Join(root, name), IsDir: true, Size: -1}
+	}
+	updated, _ := m.Update(liveScanStartMsg{
+		id: id, path: root, entries: entries, events: events, cancel: publication.cancel,
+	})
+	m = updated.(model)
+	m.selected = 18
+	child := m.entries[m.selected]
+	for _, height := range []int{12, 32} {
+		updated, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: height})
+		m = updated.(model)
+		if !m.scanning || m.liveScanEvents != events || publication.ctx.Err() != nil {
+			t.Fatalf("resize to height %d interrupted the live scan", height)
+		}
+		if m.selectedEntryPath() != child.Path || !strings.Contains(m.View().Content, child.Name) {
+			t.Fatalf("resize to height %d lost selected child %s", height, child.Name)
+		}
+	}
+
+	// A message already in flight must still reach the original listing.
+	child.Size = 4096
+	updated, _ = m.Update(liveScanEventMsg{id: id, path: root, kind: liveScanChildProgress, entry: child})
+	m = updated.(model)
+	if m.totalSize != child.Size {
+		t.Fatalf("progress after resize: got %d bytes, want %d", m.totalSize, child.Size)
+	}
+	final, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	if cmd == nil {
+		t.Fatal("Ctrl+C during scan returned no command")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("Ctrl+C during scan did not request quit")
+	}
+	// runTUIMode stops measurements on the model returned by Bubble Tea.
+	exiting := final.(model)
+	exiting.stopMeasurementsForExit()
+	if publication.ctx.Err() != context.Canceled {
+		t.Fatal("exit left the resized scan active")
+	}
+}
+
 func TestLiveScanIgnoresStaleEventsAfterNavigation(t *testing.T) {
 	root := t.TempDir()
 	other := t.TempDir()

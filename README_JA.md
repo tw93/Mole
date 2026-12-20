@@ -507,6 +507,7 @@ PAPAYA 電腦教室 による [Moleチュートリアル動画](https://www.yout
 
 - [Mole for Mac](https://mole.fit) の購入が、Moleの継続開発を支援する最も直接的な方法です
 - iPhone 版の Mole をお探しですか？ [Yado](https://yado.house/) なら、Mac から iPhone を整理・管理できます。
+- Mac で Coding Agent を使っていますか？Claude や Codex などをまとめて扱える Mac とスマホ向けネイティブクライアント [Clam](https://clam.day/) もぜひ。
 - Moleが役に立った場合は、GitHubのStarや [Xでのシェア](https://x.com/intent/tweet?url=https://github.com/tw93/Mole&text=Mole%20-%20Deep%20clean%20and%20optimize%20your%20Mac.)、Issue・PRでのフィードバックをお願いします
 - 我が家には「湯圓（タンユエン）」と「コーラ」という2匹の猫がいて、Moleが役に立ったら彼女たちに <a href="https://cats.tw93.fun?name=Mole" target="_blank">缶詰 🥩</a> をごちそうしてもらえるとうれしいです
 
