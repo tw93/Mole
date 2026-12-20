@@ -1187,3 +1187,27 @@ MOCK
         ! grep -q "issue create" calls || return 1
     done
 }
+
+@test "bundle audit finds deeply grouped system apps without entering app bundles" {
+    setup_bundle_audit
+    local root="$HOME/audit"
+    mkdir -p "$root/system/Group/Sub Group/Tools/New.app/Contents" \
+        "$root/system/Known.app/Contents/Helpers/Private.app/Contents" \
+        "$root/apps/Group/Sub/Local.app/Contents" "$root/external/Linked.app/Contents"
+    printf 'org.example.deep\n' > "$root/system/Group/Sub Group/Tools/New.app/Contents/Info.plist"
+    printf 'org.example.private\n' > "$root/system/Known.app/Contents/Helpers/Private.app/Contents/Info.plist"
+    printf 'org.example.local\n' > "$root/apps/Group/Sub/Local.app/Contents/Info.plist"
+    printf 'org.example.linked\n' > "$root/external/Linked.app/Contents/Info.plist"
+    ln -s "$root/external/Linked.app" "$root/system/Linked.app"
+    ln -s "$root/system" "$root/system/Group/loop"
+
+    run /bin/bash "$root/scripts/audit.sh"
+    [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"org.example.deep"* && "$output" == *"org.example.linked"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"org.example.private"* && "$output" != *"org.example.local"* ]] || return 1
+
+    ln -s "$root/absent" "$root/system/Group/Sub Group/Tools/Gone.app"
+    run /bin/bash "$root/scripts/audit.sh"
+    [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"inventory incomplete"* && "$output" == *"org.example.deep"* ]] || return 1
+}
