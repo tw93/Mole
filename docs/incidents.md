@@ -277,3 +277,4 @@ when it was confirmed by reading the history, otherwise `unknown`.
 | I-240 | 2026-12-17 | `mole --version` reported Manual through the Homebrew opt alias because bin/mole points to ../libexec/mole | unknown | 19062997 | unit | `mole --version recognizes only a same-prefix Homebrew opt alias` |
 | I-241 | 2026-12-17 | A read-only clean-list.txt stopped `mo clean --dry-run` before the terminal preview | unknown | af12f28a | unit | `mo clean --dry-run keeps the terminal preview when the detailed list is read-only` |
 | I-242 | 2026-12-17 | Raycast opened a blank shell alongside the Mole window when Terminal was not running (#2543) | unknown | 3e4ded35 | unit | `Raycast runs the command before activating Terminal on cold start (#2543)` |
+| I-245 | 2026-12-20 | `mo status` assigned a second Bluetooth device’s battery to the first when its name ended in Battery Level | unknown | 69fd6d93 | unit | `TestParseSPBluetoothDeviceNamedLikeBatteryField` |
