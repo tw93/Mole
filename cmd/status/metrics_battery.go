@@ -79,9 +79,9 @@ func collectBatteriesWith(sb *smartBatteryReader) (batts []BatteryStatus, err er
 
 func parsePMSet(raw string, health string, cycles int, capacity int) []BatteryStatus {
 	var out []BatteryStatus
-	var timeLeft string
 
 	for line := range strings.Lines(raw) {
+		var timeLeft string
 		// Time remaining.
 		if strings.Contains(line, "remaining") {
 			parts := strings.Fields(line)
