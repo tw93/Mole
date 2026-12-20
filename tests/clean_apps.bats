@@ -608,6 +608,15 @@ SH
     _write_launch_agent_fixture com.example.noderedirect "" "$bin/node" --redirect-warnings "$missing" "$opt/live.sh"
     _write_launch_agent_fixture com.example.fishout "" "$bin/fish" -o "$missing" "$opt/live.sh"
     _write_launch_agent_fixture com.example.npmcache "" "$bin/npm" --cache "$missing" run start
+    # macOS env accepts -iu as -i followed by -u and its operand.
+    _write_launch_agent_fixture com.example.envcluster "" /usr/bin/env -iu "$missing" "$bin/node" "$opt/live.sh"
+    _write_launch_agent_fixture com.example.envdash "" /usr/bin/env -- -S/env "$missing=1" /usr/bin/true
+    _write_launch_agent_fixture com.example.envassign "" /usr/bin/env NAME=value -S/env "$missing=1" /usr/bin/true
+    _write_launch_agent_fixture com.example.envdasheq "" /usr/bin/env -- -S=x /usr/bin/env "$missing=1" /usr/bin/true
+    _write_launch_agent_fixture com.example.envassigneq "" /usr/bin/env NAME=value -S=x /usr/bin/env "$missing=1" /usr/bin/true
+    _write_launch_agent_fixture com.example.envnested "" /usr/bin/env /usr/bin/env "$missing=1" /usr/bin/true
+    _write_launch_agent_fixture com.example.envunknown "" /usr/bin/env --argv0 "$missing" "$bin/node" "$opt/live.sh"
+    _write_launch_agent_fixture com.example.envsplitquote "" /usr/bin/env -S "'$missing" "$opt/live.sh"
     _write_launch_agent_fixture com.example.uvcache "" /usr/bin/env uv --cache-dir "$missing" run "$opt/live.sh"
     _write_launch_agent_fixture com.example.bashstdin "" "$bin/bash" -s "$missing"
     _write_launch_agent_fixture com.example.pythondash "" "$bin/python3" - "$missing"
@@ -662,10 +671,13 @@ SH
     _drop_case "$bin/java" -Xmx1g -Dkey=value -jar
     _drop_case "$bin/node" --no-warnings --max-old-space-size=64
     _drop_case /usr/bin/open -n -g -a
+    _drop_case /usr/bin/env -i --
 
     _scan_launch_agent_claims "$agent_home"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    _assert_launch_agent_claims "$output" keep com.example.noderedirect com.example.fishout \
+    _assert_launch_agent_claims "$output" keep com.example.envnested com.example.envdasheq com.example.envassigneq \
+        com.example.envdash com.example.envassign com.example.noderedirect com.example.fishout \
+        com.example.envcluster com.example.envunknown com.example.envsplitquote \
         com.example.npmcache com.example.uvcache com.example.bashstdin com.example.pythondash \
         com.example.perlcode com.example.pythonmodule com.example.pythonmodulearg \
         com.example.bashcluster com.example.openunknown com.example.openargs \
