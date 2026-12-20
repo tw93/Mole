@@ -121,7 +121,8 @@ def git(*args: str) -> list[str]:
 
 def pending_paths() -> list[str]:
     base = (git("merge-base", "HEAD", "@{upstream}") or git("merge-base", "HEAD", "origin/main") or [""])[0]
-    paths = set(git("diff", "--name-only", base)) if base else set()
+    # A rename touches both paths. Otherwise --name-only drops the old path's tiers.
+    paths = set(git("diff", "--no-renames", "--name-only", base)) if base else set()
     paths.update(git("ls-files", "--others", "--exclude-standard"))
     return sorted(p for p in paths if p)
 
