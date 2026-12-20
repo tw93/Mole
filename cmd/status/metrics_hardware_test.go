@@ -241,3 +241,21 @@ func TestCollectHardwareStaticUsesNativeSysctlOSVersionWithoutSubprocess(t *test
 		t.Fatalf("sw_vers called %d times, want 0", swVersCalls.Load())
 	}
 }
+
+func TestParseRefreshRateDisplayName(t *testing.T) {
+	const text = "    Gaming 240Hz:\n        Resolution: 1920 x 1080 @ 60Hz"
+	if got := parseRefreshRate(text); got != "60Hz" {
+		t.Fatalf("expected text mode 60Hz, got %q", got)
+	}
+	const raw = `{
+		"SPDisplaysDataType": [{
+			"spdisplays_ndrvs": [{
+				"_name": "Gaming 240Hz",
+				"_spdisplays_resolution": "1920 x 1080 @ 60Hz"
+			}]
+		}]
+	}`
+	if got := parseRefreshRate(raw); got != "60Hz" {
+		t.Fatalf("expected active mode 60Hz, got %q", got)
+	}
+}
