@@ -2067,3 +2067,33 @@ EOF
     assert_output_contains "AGENT_BROWSER_UNKNOWN_KEPT"
     assert_output_contains "agent-browser old Chrome · stopped (process state unknown)"
 }
+
+@test "versioned agent pins the exact active directory or file with trailing newlines" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+for kind in directory file; do
+    root="$HOME/$kind"
+    active="$root/"$'1.0\n\n'
+    mkdir -p "$root/0.1" "$root/2.0"
+    if [[ "$kind" == directory ]]; then
+        mkdir "$root/1.0" "$active"
+    else
+        touch "$root/1.0" "$active"
+    fi
+    touch -t 202401010000 "$active" "$root/0.1"
+    ln -s "$kind/"$'1.0\n\n' "$HOME/current-$kind"
+    _resolve_versioned_agent_active_path "$root" "$HOME/current-$kind"
+    [[ "$_MOLE_VERSIONED_AGENT_ACTIVE_PATH" == "$active" ]] || exit 1
+    _plan_versioned_agent_cleanup_targets "$root" 1 "$_MOLE_VERSIONED_AGENT_ACTIVE_PATH"
+    found=false
+    for target in "${_MOLE_VERSIONED_AGENT_RETENTION_TARGETS[@]}"; do
+        [[ "$target" != "$active" ]] || exit 1
+        if [[ "$target" == "$root/0.1" ]]; then found=true; fi
+    done
+    [[ "$found" == true ]] || exit 1
+done
+EOF
+    assert_run_success
+}
