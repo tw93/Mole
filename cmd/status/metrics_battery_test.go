@@ -12,6 +12,14 @@ import (
 	"time"
 )
 
+func TestParsePMSetSeparateEstimates(t *testing.T) {
+	got := parsePMSet(`-InternalBattery-0 (id=1) 65%; discharging; 2:15 remaining present: true
+ -UPS-0 (id=2) 100%; charged; present: true`, "", 0, 0)
+	if len(got) != 2 || got[0].TimeLeft != "2:15" || got[1].TimeLeft != "" {
+		t.Fatalf("expected an estimate only for the first source: %+v", got)
+	}
+}
+
 func TestParseSystemPowerJSON(t *testing.T) {
 	raw := `{
   "SPPowerDataType" : [
