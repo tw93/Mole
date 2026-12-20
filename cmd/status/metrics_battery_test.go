@@ -489,3 +489,10 @@ func TestSystemPowerJSONReusedAcrossBatteryAndThermal(t *testing.T) {
 		t.Fatalf("expected 1 system_profiler call across battery and thermal, got %d", got)
 	}
 }
+
+func TestParsePMSetAttached(t *testing.T) {
+	got := parsePMSet("-InternalBattery-0 (id=1) 80%; AC attached; not charging present: true", "", 0, 0)
+	if len(got) != 1 || got[0].Status != "AC attached" {
+		t.Fatalf("lost multi-word power state: %+v", got)
+	}
+}

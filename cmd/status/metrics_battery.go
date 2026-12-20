@@ -109,6 +109,12 @@ func parsePMSet(raw string, health string, cycles int, capacity int) []BatterySt
 					found = true
 					if i+1 < len(fields) {
 						status = strings.TrimSuffix(fields[i+1], ";")
+						// Preserve multi-word states such as "AC attached".
+						if _, rest, ok := strings.Cut(line, "%;"); ok {
+							if state, _, complete := strings.Cut(rest, ";"); complete && strings.TrimSpace(state) != "" {
+								status = strings.TrimSpace(state)
+							}
+						}
 					}
 				}
 				break
