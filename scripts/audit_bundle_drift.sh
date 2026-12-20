@@ -25,7 +25,15 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 list_bundle_ids() {
     local dir="$1"
     [[ -d "$dir" ]] || return 1
-    find "$dir" -maxdepth 2 -name '*.app' -print0 | (
+    # System apps can sit under several grouping folders. Stop at the
+    # bundle itself so nested helpers do not become standalone inventory.
+    local -a scope
+    if [[ "$dir" == /System/Applications ]]; then
+        scope=(-name '*.app' -prune)
+    else
+        scope=(-maxdepth 2 -name '*.app')
+    fi
+    find "$dir" "${scope[@]}" -print0 | (
         local app info bundle incomplete=0
         while IFS= read -r -d '' app; do
             info="$app/Contents/Info.plist"
