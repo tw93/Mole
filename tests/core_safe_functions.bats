@@ -4893,3 +4893,32 @@ _mole_user_cache_owner_process_state "com.example.MissingApp" || rc=$?
 BASH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "cache probes preserve explicitly disabled dotglob even when GLOBIGNORE is exported" {
+    mkdir -p "$HOME/Library/Caches/example-updater/pending" "$HOME/Library/Caches/com.example.State"
+    touch "$HOME/Library/Caches/example-updater/pending/temp-active" "$HOME/Library/Caches/com.example.State/.hidden.db"
+
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+_mole_user_cache_owner_process_state() { return 1; }
+_mole_paths_have_open_handle() { [[ "$1" == */temp-active ]] || exit 2; return 130; }
+_mole_user_cache_sqlite_has_open_handle() { [[ "$1" == */.hidden.db ]] || exit 2; return 130; }
+export GLOBIGNORE='*.db:temp-*'
+shopt -s failglob
+for probe in updater sqlite; do
+    shopt -u dotglob
+    rc=0
+    if [[ "$probe" == updater ]]; then
+        _mole_incomplete_download_open_state "$HOME/Library/Caches/example-updater" || rc=$?
+    else
+        validate_path_for_deletion "$HOME/Library/Caches/com.example.State" || rc=$?
+    fi
+    [[ $rc -eq 130 ]] || { echo "$probe returned $rc"; exit 1; }
+    if shopt -q dotglob; then echo "$probe enabled dotglob"; exit 1; fi
+    shopt -q failglob || exit 1
+    [[ "$GLOBIGNORE" == '*.db:temp-*' ]] || exit 1
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
