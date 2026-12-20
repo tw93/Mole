@@ -343,6 +343,31 @@ _mole_is_electron_updater_cache_dir() {
     esac
 }
 
+# Populate the caller's local cache_candidates without letting GLOBIGNORE
+# hide an active transfer or database. Restoring a nonempty GLOBIGNORE can
+# itself enable dotglob, so restore the options outside this variable scope.
+_mole_expand_cache_candidates() {
+    local GLOBIGNORE="" || return 2
+    shopt -u failglob
+    case "$1" in
+        updater) cache_candidates=("$2"/temp-* "$2"/*-temp-*) ;;
+        sqlite)
+            shopt -s dotglob
+            cache_candidates=("$2"/*)
+            ;;
+    esac
+}
+
+_mole_collect_cache_candidates() {
+    local had_dotglob=false had_failglob=false rc=0
+    if shopt -q dotglob; then had_dotglob=true; fi
+    if shopt -q failglob; then had_failglob=true; fi
+    _mole_expand_cache_candidates "$1" "$2" || rc=$?
+    if [[ "$had_dotglob" == true ]]; then shopt -s dotglob; else shopt -u dotglob; fi
+    if [[ "$had_failglob" == true ]]; then shopt -s failglob; fi
+    return "$rc"
+}
+
 # Check whether path is an in-use incomplete download file or an
 # electron-updater cache directory holding an active `pending/temp-*` transfer.
 # Returns: 0 = in use, 1 = idle or no partial download present, 2 = could not
@@ -364,25 +389,13 @@ _mole_incomplete_download_open_state() {
     [[ -d "$pending_dir" && ! -L "$pending_dir" ]] || return 1
     [[ -r "$pending_dir" ]] || return 2
 
-    # Shadow GLOBIGNORE and turn off failglob so caller shell state cannot hide
-    # in-flight temp-* files or abort an empty pending/ directory.
-    local GLOBIGNORE=""
-    local restore_failglob=false
-    if shopt -q failglob; then
-        restore_failglob=true
-        shopt -u failglob
-    fi
-    # Broad *-temp-* glob avoids a shfmt v3.13 parser quirk on [0-9]* inside
-    # arrays; the regex check below narrows to <n>-temp-* and temp-*.
-    local -a raw_candidates=("$pending_dir"/temp-* "$pending_dir"/*-temp-*)
-    if [[ "$restore_failglob" == "true" ]]; then
-        shopt -s failglob
-    fi
+    local -a cache_candidates=()
+    _mole_collect_cache_candidates updater "$pending_dir" || return $?
 
     local -a partial_files=()
     local candidate base
-    if [[ ${#raw_candidates[@]} -gt 0 ]]; then
-        for candidate in "${raw_candidates[@]}"; do
+    if [[ ${#cache_candidates[@]} -gt 0 ]]; then
+        for candidate in "${cache_candidates[@]}"; do
             [[ -f "$candidate" && ! -L "$candidate" ]] || continue
             base="${candidate##*/}"
             [[ "$base" == temp-* || "$base" =~ ^[0-9]+-temp- ]] || continue
@@ -1150,38 +1163,16 @@ _mole_should_refuse_live_user_cache_path() {
             return 0
         fi
     elif [[ -d "$path" ]]; then
-        # A caller's GLOBIGNORE would silently hide database files from this
-        # glob, which reads as "no SQLite here" and unblocks the delete. Shadow
-        # it with an empty local: bash restores the caller's value AND its
-        # attributes on return, so no manual save, `declare -p` parsing, or
-        # export-state replay is needed. An empty GLOBIGNORE also turns off the
-        # dotglob that bash auto-enables for a non-empty one, so dotglob is set
-        # explicitly below and restored by hand (shopt state is not scoped).
-        # failglob off keeps an empty cache directory yielding a literal that
-        # the -f test drops. Both shopt flags are saved because cleanup helpers
-        # elsewhere in the tree set them without restoring. nullglob is left
-        # alone: either state reaches the same -f filter.
-        local GLOBIGNORE=""
         local candidate open_state family_base seen_base already_seen
-        local restore_dotglob=false
-        local restore_failglob=false
-        local -a sqlite_candidates=()
+        local -a cache_candidates=()
         local -a sqlite_family_bases=()
+        local glob_rc=0
+        _mole_collect_cache_candidates sqlite "$path" || glob_rc=$?
+        if mole_rc_timeout_or_signal "$glob_rc"; then return "$glob_rc"; fi
+        [[ $glob_rc -eq 0 ]] || return 0
 
-        if shopt -q dotglob; then
-            restore_dotglob=true
-        fi
-        if shopt -q failglob; then
-            restore_failglob=true
-        fi
-        shopt -s dotglob
-        shopt -u failglob
-        sqlite_candidates=("$path"/*)
-        if [[ "$restore_dotglob" != "true" ]]; then shopt -u dotglob; fi
-        if [[ "$restore_failglob" == "true" ]]; then shopt -s failglob; fi
-
-        if [[ ${#sqlite_candidates[@]} -gt 0 ]]; then
-            for candidate in "${sqlite_candidates[@]}"; do
+        if [[ ${#cache_candidates[@]} -gt 0 ]]; then
+            for candidate in "${cache_candidates[@]}"; do
                 [[ -f "$candidate" ]] || continue
                 _mole_is_user_cache_sqlite_family_path "$candidate" || continue
                 family_base=$(_mole_sqlite_family_base_path "$candidate")
