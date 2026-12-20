@@ -2705,6 +2705,8 @@ cat > "$HOME/Library/Preferences/com.apple.Spotlight.plist" << 'PLIST'
 </dict></plist>
 PLIST
 
+# The host's defaults domain may lack the key even though the fixture has it.
+defaults() { [[ "$*" == "read com.apple.Spotlight EnabledPreferenceRules" ]]; }
 PLUTIL_LOG="$HOME/plutil.log"
 : > "$PLUTIL_LOG"
 eval "$(declare -f opt_prune_spotlight_orphan_rules | sed 's|/usr/bin/plutil|mock_plutil|g')"
