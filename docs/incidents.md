@@ -278,3 +278,5 @@ when it was confirmed by reading the history, otherwise `unknown`.
 | I-241 | 2026-12-17 | A read-only clean-list.txt stopped `mo clean --dry-run` before the terminal preview | unknown | af12f28a | unit | `mo clean --dry-run keeps the terminal preview when the detailed list is read-only` |
 | I-242 | 2026-12-17 | Raycast opened a blank shell alongside the Mole window when Terminal was not running (#2543) | unknown | 3e4ded35 | unit | `Raycast runs the command before activating Terminal on cold start (#2543)` |
 | I-243 | 2026-12-17 | Loading the logger printed a shell redirection error for mole.log before the audit warning in a read-only log directory | unknown | 29cc1bd6 | unit | `a read-only log directory reports only the audit warning during preview` |
+| I-244 | 2026-12-20 | `mo status` truncated multi-word pmset states such as AC attached to AC | unknown | dfe7e7c5 | unit | `TestParsePMSetAttached` |
+| I-245 | 2026-12-20 | `mo status` assigned a second Bluetooth device's battery to the first when its name ended in Battery Level | unknown | 74ddbc66 | unit | `TestParseSPBluetoothDeviceNamedLikeBatteryField` |
