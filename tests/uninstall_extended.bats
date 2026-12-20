@@ -4986,3 +4986,27 @@ INNER
     [[ "$output" == *"dry_run=1 delete_mode=trash data=own debug=0"* ]] || return 1
     [[ "$output" == *$'name=<--list>\nname=<--help>\nname=<--permanent>\nname=<--with-data>\nname=<--debug>\nname=<Two words>\nname=<-->'* ]]
 }
+
+@test "selected summary formats sizes once per row in the caller and preserves the selection" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+trap - EXIT INT TERM
+tput() { echo 96; }
+uninstall_app_is_steam_launcher() {
+    printf '%s:%s\n' "$BASH_SUBSHELL" "${1##*/}" >> "$HOME/probes"
+    [[ "$1" == */Game.app ]]
+}
+selected_apps=(
+    "1|$HOME/Tools.app|工具|org.test.tools|Unknown|Never|0"
+    "2|$HOME/Game.app|Écran|org.test.game|1MB|2 days ago|1024"
+)
+before=$(declare -p selected_apps)
+_uninstall_print_selected_summary "Selected" > "$HOME/rows"
+[[ "$(declare -p selected_apps)" == "$before" ]] || exit 1
+grep -Eq '工具 +N/A +[|] +Last: Unknown$' "$HOME/rows" || exit 1
+grep -Eq 'Écran +N/A \(Steam-managed\) +[|] +Last: 2d ago$' "$HOME/rows" || exit 1
+diff -u <(printf '0:Tools.app\n0:Game.app\n') "$HOME/probes"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
