@@ -504,3 +504,42 @@ func TestParsePMSetAttached(t *testing.T) {
 		t.Fatalf("lost multi-word power state: %+v", got)
 	}
 }
+
+func TestParsePMSetInternalBatteryMetadataStaysOffUPS(t *testing.T) {
+	cases := []struct {
+		name     string
+		raw      string
+		internal int
+		ups      int
+	}{
+		{
+			name: "internal then ups",
+			raw: `-InternalBattery-0 (id=1) 65%; discharging; 2:15 remaining present: true
+ -UPS-0 (id=2) 100%; charged; present: true`,
+			internal: 0,
+			ups:      1,
+		},
+		{
+			name: "ups then internal",
+			raw: ` -UPS-0 (id=2) 100%; charged; present: true
+ -InternalBattery-0 (id=1) 65%; discharging; 2:15 remaining present: true`,
+			internal: 1,
+			ups:      0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parsePMSet(tc.raw, "Normal", 42, 96)
+			if len(got) != 2 {
+				t.Fatalf("expected 2 entries, got %+v", got)
+			}
+			if b := got[tc.internal]; b.Health != "Normal" || b.CycleCount != 42 || b.Capacity != 96 {
+				t.Fatalf("internal battery lost health metadata: %+v", b)
+			}
+			if u := got[tc.ups]; u.Health != "" || u.CycleCount != 0 || u.Capacity != 0 {
+				t.Fatalf("UPS inherited internal battery metadata: %+v", u)
+			}
+		})
+	}
+}

@@ -124,14 +124,19 @@ func parsePMSet(raw string, health string, cycles int, capacity int) []BatterySt
 			continue
 		}
 
-		out = append(out, BatteryStatus{
-			Percent:    percent,
-			Status:     status,
-			TimeLeft:   timeLeft,
-			Health:     health,
-			CycleCount: cycles,
-			Capacity:   capacity,
-		})
+		batt := BatteryStatus{
+			Percent:  percent,
+			Status:   status,
+			TimeLeft: timeLeft,
+		}
+		// Health, cycle count, and max capacity come from the Mac's internal
+		// battery probes and must not be copied onto external UPS entries.
+		if strings.HasPrefix(strings.TrimLeft(line, " \t-"), "InternalBattery") {
+			batt.Health = health
+			batt.CycleCount = cycles
+			batt.Capacity = capacity
+		}
+		out = append(out, batt)
 	}
 	return out
 }
