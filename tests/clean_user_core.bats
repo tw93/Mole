@@ -318,23 +318,16 @@ EOF
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
+DRY_RUN=true
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 clean_trash() { :; }
 _clean_recent_items() { :; }
 _clean_mail_downloads() { :; }
-safe_clean() {
-    local description="${!#}"
-    while [[ $# -gt 1 ]]; do
-        printf 'CLEAN=%s|%s\n' "$description" "$1"
-        shift
-    done
-}
-safe_clean_guarded() {
-    shift
-    safe_clean "$@"
-}
+safe_clean() { :; }
+record_dry_run_cleanup_target() { printf 'CLEAN=%s|%s\n' "$description" "$1"; }
 clean_user_essentials
 EOF
 
@@ -356,23 +349,16 @@ EOF
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
+DRY_RUN=true
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 clean_trash() { :; }
 _clean_recent_items() { :; }
 _clean_mail_downloads() { :; }
-safe_clean() {
-    local description="${!#}"
-    while [[ $# -gt 1 ]]; do
-        printf 'CLEAN=%s|%s\n' "$description" "$1"
-        shift
-    done
-}
-safe_clean_guarded() {
-    shift
-    safe_clean "$@"
-}
+safe_clean() { :; }
+record_dry_run_cleanup_target() { printf 'CLEAN=%s|%s\n' "$description" "$1"; }
 clean_user_essentials
 EOF
 
@@ -391,23 +377,16 @@ EOF
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
+DRY_RUN=true
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 clean_trash() { :; }
 _clean_recent_items() { :; }
 _clean_mail_downloads() { :; }
-safe_clean() {
-    local description="${!#}"
-    while [[ $# -gt 1 ]]; do
-        printf 'CLEAN=%s|%s\n' "$description" "$1"
-        shift
-    done
-}
-safe_clean_guarded() {
-    shift
-    safe_clean "$@"
-}
+safe_clean() { :; }
+record_dry_run_cleanup_target() { printf 'CLEAN=%s|%s\n' "$description" "$1"; }
 clean_user_essentials
 EOF
 
@@ -435,7 +414,9 @@ EOF
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
+DRY_RUN=true
 support="$HOME/Library/Application Support"
 # Brave's lock sits one folder below its vendor folder and Edge's at the top;
 # Arc's cannot be read; Vivaldi's was left by a crash and names no process.
@@ -448,17 +429,8 @@ stop_section_spinner() { :; }
 clean_trash() { :; }
 _clean_recent_items() { :; }
 _clean_mail_downloads() { :; }
-safe_clean() {
-    local description="${!#}"
-    while [[ $# -gt 1 ]]; do
-        printf 'CLEAN=%s|%s\n' "$description" "$1"
-        shift
-    done
-}
-safe_clean_guarded() {
-    shift
-    safe_clean "$@"
-}
+safe_clean() { :; }
+record_dry_run_cleanup_target() { printf 'CLEAN=%s|%s\n' "$description" "$1"; }
 clean_user_essentials
 EOF
 
