@@ -300,12 +300,27 @@ _mole_launch_agent_target() {
     if [[ "$name" == "env" ]]; then
         while [[ $# -gt 0 ]]; do
             case "$1" in
-                -S*) return 1 ;;
-                -u | -P | -L | -U | -C)
+                --)
                     shift
-                    [[ $# -eq 0 ]] || shift
+                    break
                     ;;
-                -* | *=*) shift ;;
+                -i | -v | -0) shift ;;
+                -u | -P | -L | -U | -C)
+                    [[ $# -ge 2 ]] || return 1
+                    shift 2
+                    ;;
+                # Unknown or clustered options can consume the following
+                # path as data (e.g. env -iu NAME), not as the executable.
+                -*) return 1 ;;
+                *) break ;;
+            esac
+        done
+        # After -- or an assignment, keep ambiguous dash-prefixed tokens
+        # even when they contain '='. Do not infer a command from their operands.
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                -*) return 1 ;;
+                *=*) shift ;;
                 *) break ;;
             esac
         done
@@ -313,6 +328,7 @@ _mole_launch_agent_target() {
         local command="$1"
         shift
         mole_ascii_lowercase runner "${command##*/}"
+        [[ "$runner" != env ]] || return 1
         if ! _mole_launch_agent_is_interpreter "$runner"; then
             [[ "$command" == /* ]] || return 1
             _MOLE_LAUNCH_AGENT_TARGET="$command"
