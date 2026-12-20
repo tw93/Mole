@@ -339,3 +339,75 @@ func TestScanDirEntryCompactSizeAndSysFields(t *testing.T) {
 		t.Fatalf("unexpected Stat_t fields: %+v", st)
 	}
 }
+
+func TestSparseCloneHardlinkAccounting(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "source")
+	edited := filepath.Join(root, "edited")
+	if err := os.WriteFile(src, make([]byte, 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Extending by truncation leaves a hole. A tail write may allocate it.
+	if err := os.Truncate(src, (16<<20)+4); err != nil {
+		t.Fatal(err)
+	}
+	for _, dst := range []string{filepath.Join(root, "shared"), edited} {
+		if err := unix.Clonefile(src, dst, 0); errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EXDEV) {
+			t.Skip(err)
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := os.OpenFile(edited, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := f.WriteAt([]byte("edit"), 0)
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	// A CoW write can materialize the hole, so only require sparsity on the source.
+	if err := os.Link(edited, filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	allocated := func(path string) int64 {
+		t.Helper()
+		var st unix.Stat_t
+		if err := unix.Stat(path, &st); err != nil {
+			t.Fatal(err)
+		}
+		n := st.Blocks * 512
+		if n <= 0 || (path == src && n >= st.Size) {
+			t.Fatalf("expected sparse file %s: allocated=%d size=%d", path, n, st.Size)
+		}
+		return min(n, st.Size)
+	}
+	want := allocated(src) + allocated(edited)
+	entries, err := readScanDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen sync.Map
+	var total int64
+	duplicates := 0
+	for i := range entries {
+		e := &entries[i]
+		if !e.bulkOK {
+			t.Fatalf("no bulk attributes for %s", e.Name())
+		}
+		size, attr, _, err := e.countableSize(filepath.Join(root, e.Name()), &seen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += size
+		if attr == fileSizeDuplicate {
+			duplicates++
+		}
+	}
+	if total != want || duplicates != 2 {
+		t.Fatalf("got %d bytes and %d duplicates, want %d bytes and 2 duplicates", total, duplicates, want)
+	}
+}
