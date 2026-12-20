@@ -280,3 +280,4 @@ when it was confirmed by reading the history, otherwise `unknown`.
 | I-243 | 2026-12-17 | Loading the logger printed a shell redirection error for mole.log before the audit warning in a read-only log directory | unknown | 29cc1bd6 | unit | `a read-only log directory reports only the audit warning during preview` |
 | I-244 | 2026-12-20 | `mo status` truncated multi-word pmset states such as AC attached to AC | unknown | dfe7e7c5 | unit | `TestParsePMSetAttached` |
 | I-245 | 2026-12-20 | `mo status` assigned a second Bluetooth device's battery to the first when its name ended in Battery Level | unknown | 74ddbc66 | unit | `TestParseSPBluetoothDeviceNamedLikeBatteryField` |
+| I-246 | 2026-12-20 | `mo status` carried a battery time estimate into a second power source without one | unknown | f3a79ddd | unit | `TestParsePMSetSeparateEstimates` |
