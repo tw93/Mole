@@ -205,3 +205,22 @@ func TestParseSPBluetoothMixedIndentDevicesStaySeparate(t *testing.T) {
 		t.Fatalf("expected %+v, got %+v", want, got)
 	}
 }
+
+func TestParseSPBluetoothDeviceNamedLikeBatteryField(t *testing.T) {
+	raw := `Bluetooth:
+      Connected:
+          Mouse:
+              Battery Level: 75%
+          Desk Battery Level:
+              Address: AA:BB:CC:00:00:01
+              Left Battery Level:
+              Battery Level: 40%
+`
+	want := []BluetoothDevice{
+		{Name: "Mouse", Connected: true, Battery: "75%"},
+		{Name: "Desk Battery Level", Connected: true, Battery: "40%"},
+	}
+	if got := parseSPBluetooth(raw); !slices.Equal(got, want) {
+		t.Fatalf("expected %+v, got %+v", want, got)
+	}
+}

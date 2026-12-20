@@ -71,6 +71,7 @@ func readBluetoothCTLDevices() ([]BluetoothDevice, error) {
 func parseSPBluetooth(raw string) []BluetoothDevice {
 	var devices []BluetoothDevice
 	var currentName string
+	var deviceIndent int
 	var connected bool
 	var batteryParts map[string]string
 	// macOS lists devices under "Connected:" and "Not Connected:" group headers
@@ -106,10 +107,13 @@ func parseSPBluetooth(raw string) []BluetoothDevice {
 			continue
 		}
 		if strings.HasPrefix(line, "        ") && strings.HasSuffix(trim, ":") {
-			if isSPBluetoothEmptyBatteryLine(trim) {
+			// A peer device name can itself end in "Battery Level".
+			indent := len(line) - len(strings.TrimLeft(line, " "))
+			if currentName != "" && indent > deviceIndent && isSPBluetoothEmptyBatteryLine(trim) {
 				continue
 			}
 			flush()
+			deviceIndent = indent
 			currentName = strings.TrimSuffix(trim, ":")
 			connected = groupConnected
 			continue
