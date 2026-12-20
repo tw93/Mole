@@ -640,3 +640,38 @@ func TestPriorSchemaVersionOverviewSnapshotsRejected(t *testing.T) {
 		t.Fatalf("expected schema v%d snapshot to be rejected, got size %d", previousSchemaVersion, size)
 	}
 }
+
+func TestOverviewSnapshotRecoversAfterDamage(t *testing.T) {
+	for name, damaged := range map[string]string{"truncated": "{", "invalid": "not JSON", "null": "null"} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+			resetOverviewSnapshotForTest()
+			t.Cleanup(resetOverviewSnapshotForTest)
+			if err := storeOverviewSize(home, 4096); err != nil {
+				t.Fatal(err)
+			}
+			store, err := getOverviewSizeStorePath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(store, []byte(damaged), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if size, _, err := loadStoredOverviewMeasurement(home); err == nil || size != 0 {
+				t.Fatalf("damaged store returned %d, %v", size, err)
+			}
+			if raw, err := os.ReadFile(store); err != nil || string(raw) != damaged {
+				t.Fatalf("reader changed the store: %q, %v", raw, err)
+			}
+			if err := storeOverviewSize(home, 8192); err != nil {
+				t.Fatal(err)
+			}
+			resetOverviewSnapshotForTest()
+			if size, state, err := loadStoredOverviewMeasurement(home); err != nil || state != scanComplete || size != 8192 {
+				t.Fatalf("reloaded snapshot: %d, %v, %v", size, state, err)
+			}
+		})
+	}
+}
