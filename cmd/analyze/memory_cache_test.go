@@ -204,3 +204,77 @@ func TestEnterEvictedDirectoryFallsBackToScanAndResetsSelection(t *testing.T) {
 		t.Fatalf("entering evicted dir should clear parent entries and selection: entries=%d selected=%d", len(next.entries), next.selected)
 	}
 }
+
+func TestEvictedDirectoryReentryScansReplacement(t *testing.T) {
+	home := scanHome(t)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	root := filepath.Join(home, "root")
+	a, b, c := filepath.Join(root, "A"), filepath.Join(root, "B"), filepath.Join(root, "C")
+	if err := os.MkdirAll(b, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFileWithSize(t, filepath.Join(b, "before"), 4096)
+	m := newModel(root, false)
+	old := runScanResultCmd(t, m.scanFreshCmd(b))
+	if old.err != nil || old.result.TotalFiles != 1 {
+		t.Fatalf("initial scan: %+v", old)
+	}
+	if err := saveCacheToDisk(b, old.result); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadCacheFromDisk(b); err != nil || got.TotalFiles != 1 {
+		t.Fatalf("warm disk cache: %v, %v", got, err)
+	}
+
+	// Leave two evictable slots without changing the production capacity.
+	for i := range maxInMemoryCacheEntries - 2 {
+		p := filepath.Join(home, fmt.Sprintf("pinned-%d", i))
+		entry := historyEntry{Path: p}
+		m.history = append(m.history, entry)
+		m.putCache(p, entry)
+	}
+	m.putCache(a, historyEntry{Path: a})
+	m.putCache(b, historyEntryFromScanResult(b, old.result, historyEntry{}, false))
+	if _, ok := m.getCache(a); !ok {
+		t.Fatal("A missing before touch")
+	}
+	m.putCache(c, historyEntry{Path: c})
+	if _, ok := m.cache[b]; ok || m.cache[a].Path != a || m.cache[c].Path != c || len(m.cache) != maxInMemoryCacheEntries {
+		t.Fatal("A B A C must evict only B")
+	}
+
+	before, err := os.Stat(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(b, filepath.Join(home, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(b, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFileWithSize(t, filepath.Join(b, "after"), 8192)
+	if err := os.Chtimes(b, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatal("expected a new directory with the original timestamp")
+	}
+	m.entries = []dirEntry{{Name: "B", Path: b, IsDir: true}}
+	m.entriesAll = m.entries
+	updated, cmd := m.enterSelectedDir()
+	next := updated.(model)
+	defer next.cancelLiveScan()
+	if cmd == nil || !next.scanning || next.path != b || len(next.entries) != 0 || next.lastTotalFiles != 0 {
+		t.Fatal("reentry retained a listing or file count from the old directory")
+	}
+	got := runScanResultCmd(t, cmd)
+	if got.err != nil || got.stale || got.result.State != scanComplete || len(got.result.Entries) != 1 || got.result.Entries[0].Name != "after" {
+		t.Fatalf("replacement scan: %+v", got)
+	}
+}
