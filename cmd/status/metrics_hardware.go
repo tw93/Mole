@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"runtime"
 	"strings"
@@ -125,9 +126,36 @@ func finishHardware(hw HardwareInfo, totalRAM uint64, disks []DiskStatus) Hardwa
 
 // parseRefreshRate extracts the highest refresh rate from system_profiler display output.
 func parseRefreshRate(output string) string {
+	// The shared GPU probe returns JSON. Monitor names can advertise a
+	// higher refresh rate than the active mode.
+	if strings.HasPrefix(strings.TrimSpace(output), "{") {
+		var report struct {
+			GPUs []struct {
+				Displays []struct {
+					Resolution string `json:"_spdisplays_resolution"`
+					Mode       string `json:"spdisplays_resolution"`
+					Refresh    string `json:"spdisplays_refresh-rate"`
+				} `json:"spdisplays_ndrvs"`
+			} `json:"SPDisplaysDataType"`
+		}
+		if json.Unmarshal([]byte(output), &report) != nil {
+			return ""
+		}
+		var modes []string
+		for _, gpu := range report.GPUs {
+			for _, display := range gpu.Displays {
+				modes = append(modes, display.Resolution, display.Mode, display.Refresh)
+			}
+		}
+		output = strings.Join(modes, "\n")
+	}
 	maxHz := 0
 
 	for line := range strings.Lines(output) {
+		// In the text probe a display name is a section heading.
+		if strings.HasSuffix(strings.TrimSpace(line), ":") {
+			continue
+		}
 		lower := strings.ToLower(line)
 		// Look for patterns like "@ 60Hz", "@ 60.00Hz", or "Refresh Rate: 120 Hz".
 		if strings.Contains(lower, "hz") {
