@@ -1178,6 +1178,27 @@ EOF
     grep -Fq "] [clean] SKIPPED $victim (protected)" "$oplog" || { cat "$oplog"; return 1; }
 }
 
+@test "a read-only log directory reports only the audit warning during preview" {
+    local preview_home="$SANDBOX/preview-home"
+    local logs="$preview_home/Library/Logs/mole"
+    mkdir -p "$logs"
+    chmod 0500 "$logs"
+
+    run env HOME="$preview_home" MOLE_DRY_RUN=1 MO_NO_OPLOG=0 /bin/bash --noprofile --norc <<EOF
+$(prelude)
+log_operation_session_start clean
+log_operation clean SKIPPED /tmp/preview
+log_operation_session_end clean 0 0
+EOF
+
+    chmod 0700 "$logs"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "${#lines[@]}" -eq 1 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"audit log unavailable"*"operations.log"* ]] || return 1
+    [ ! -e "$logs/mole.log" ]
+    [ ! -e "$logs/operations.log" ]
+}
+
 @test "an unwritable operations.log warns once instead of failing silently" {
     local oplog_home="$SANDBOX/readonly-oplog-home"
     mkdir -p "$oplog_home/Library/Logs/mole"
