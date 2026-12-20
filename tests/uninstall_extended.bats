@@ -1945,8 +1945,7 @@ batch_uninstall_applications() {
     rmdir "$HOME/Applications/FirstApp.app"
     fingerprint_state="after"
 }
-uninstall_normalize_size_display() { printf '%s\n' "$1"; }
-uninstall_normalize_last_used_display() { printf '%s\n' "$1"; }
+uninstall_app_is_steam_launcher() { return 1; }
 scan_applications() {
     local scan_count
     scan_count=$(cat "$scan_state_file")
@@ -2013,8 +2012,7 @@ select_apps_for_uninstall() {
 }
 batch_uninstall_applications() { :; }
 uninstall_app_inventory_fingerprint() { printf 'stable\n'; }
-uninstall_normalize_size_display() { printf '%s\n' "$1"; }
-uninstall_normalize_last_used_display() { printf '%s\n' "$1"; }
+uninstall_app_is_steam_launcher() { return 1; }
 get_display_width() { printf '%s\n' "${#1}"; }
 truncate_by_display_width() { printf '%s\n' "$1"; }
 mole_tty_is_foreground() { return 0; }
@@ -2533,7 +2531,7 @@ load_applications() {
 is_homebrew_available() { return 1; }
 get_brew_cask_name() { return 1; }
 # Stubbed so the size column never probes a real /Applications bundle.
-uninstall_normalize_size_display() { local s="${1:-}"; [[ -z "$s" || "$s" == "0" || "$s" == "Unknown" ]] && echo "N/A" || echo "$s"; }
+uninstall_app_is_steam_launcher() { return 1; }
 
 # Force text mode by simulating a TTY for stdout via /dev/tty redirect not
 # available in bats; instead pipe through a wrapper that fakes -t 1. Simplest:
@@ -2581,7 +2579,7 @@ load_applications() {
 }
 is_homebrew_available() { return 1; }
 get_brew_cask_name() { return 1; }
-uninstall_normalize_size_display() { echo "$1"; }
+uninstall_app_is_steam_launcher() { return 1; }
 main --list
 DRIVER
 
@@ -2639,7 +2637,7 @@ load_applications() {
 is_homebrew_available() { return 1; }
 get_brew_cask_name() { return 1; }
 # Stubbed so the size column never probes a real /Applications bundle.
-uninstall_normalize_size_display() { local s="${1:-}"; [[ -z "$s" || "$s" == "0" || "$s" == "Unknown" ]] && echo "N/A" || echo "$s"; }
+uninstall_app_is_steam_launcher() { return 1; }
 
 main --list
 INNER
@@ -2912,7 +2910,7 @@ load_applications() {
 is_homebrew_available() { return 1; }
 get_brew_cask_name() { return 1; }
 # Stubbed so the size column never probes a real /Applications bundle.
-uninstall_normalize_size_display() { local s="${1:-}"; [[ -z "$s" || "$s" == "0" || "$s" == "Unknown" ]] && echo "N/A" || echo "$s"; }
+uninstall_app_is_steam_launcher() { return 1; }
 
 main --list
 INNER
@@ -2951,7 +2949,7 @@ is_homebrew_available() { return 0; }
 get_brew_cask_name() { printf '%s' "visual-studio-code"; return 0; }
 # Keep the listing snapshot off the real Caskroom and PATH brew.
 _mole_brew_prepare_batch_inventory() { :; }
-uninstall_normalize_size_display() { local s="${1:-}"; [[ -z "$s" || "$s" == "0" || "$s" == "Unknown" ]] && echo "N/A" || echo "$s"; }
+uninstall_app_is_steam_launcher() { return 1; }
 
 main --list
 INNER
@@ -2986,7 +2984,7 @@ load_applications() {
         apps_data+=("$epoch|$app_path|$app_name|$bundle_id|$size|$last_used|${size_kb:-0}")
     done < "$1"
 }
-uninstall_normalize_size_display() { echo "$1"; }
+uninstall_app_is_steam_launcher() { return 1; }
 mkdir -p "$HOME/Caskroom/bee/1.0/Bee.app"
 _mole_brew_caskroom_roots() {
     echo room >> "$HOME/room-scans"
