@@ -1257,3 +1257,9 @@ MOCK
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"Ran "* ]]
 }
+
+@test "audit regression for unclosed final test" {
+    run python3 -B "$PROJECT_ROOT/tests/test_audit_bats_assertions.py"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Ran "* ]]
+}
