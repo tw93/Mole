@@ -168,7 +168,8 @@ def main():
         sample.write_bytes(os.urandom(16 * 1024))
         for name in ("mo", "mole"):
             launcher = package / "bin" / name
-            version_output = run(launcher, ["--version"], text=version)
+            version_output = run(launcher, ["--version"])
+            assert f"Mole version {version}" in version_output.splitlines(), version_output
             assert "Install: Nix" in version_output, version_output
             run(launcher, ["--help"], text="COMMANDS")
             run(launcher, ["history"], text="No operation history yet")
