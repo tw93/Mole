@@ -107,3 +107,32 @@ func TestNetworkRatesUseEachInterfacesLastSample(t *testing.T) {
 		})
 	}
 }
+
+func TestNetworkRatesForSubsecondSamples(t *testing.T) {
+	base := time.Unix(100, 0)
+	c := Collector{cachedNetIPs: map[string]string{}, lastNetIPAt: base}
+	stats := []net.IOCountersStat{{Name: "en0", BytesRecv: 1 << 20, BytesSent: 2 << 20}}
+	old := ioCountersFunc
+	t.Cleanup(func() { ioCountersFunc = old })
+	ioCountersFunc = func(bool) ([]net.IOCountersStat, error) { return stats, nil }
+	c.collectNetwork(base)
+
+	// Each poll transfers 256 KiB down and 64 KiB up. Only the first
+	// interval needs the 100 ms floor to avoid inflating burst rates.
+	now := base
+	for _, step := range []struct {
+		interval time.Duration
+		down, up float64
+	}{
+		{25 * time.Millisecond, 2.5, 0.625},
+		{250 * time.Millisecond, 1, 0.25},
+	} {
+		now = now.Add(step.interval)
+		stats[0].BytesRecv += 256 << 10
+		stats[0].BytesSent += 64 << 10
+		got := c.collectNetwork(now)
+		if len(got) != 1 || got[0].RxRateMBs != step.down || got[0].TxRateMBs != step.up {
+			t.Errorf("after %v: got %+v, want %g down and %g up (MiB/s)", step.interval, got, step.down, step.up)
+		}
+	}
+}
