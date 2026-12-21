@@ -219,3 +219,7 @@ On 2026-12-19, `TestNetworkRatesAcrossLongWatchIntervals` reproduced the same ex
 Mole CLI (Linux) implements the cross-process cache contract from Mole CLI (macOS) [#2398](https://github.com/tw93/Mole/pull/2398) in `cmd/analyze/cache.go`. `TestOverviewSnapshotAcrossProcesses` verifies that a warm reader, a writer and an invalidation all preserve another process's refresh and removal. Mole CLI (Windows) has no shared overview JSON store.
 
 Mole CLI (Linux) also follows Mole CLI (macOS) [#2406](https://github.com/tw93/Mole/pull/2406) in taking the file lock before the in-process mutex. `TestOverviewReadWhileWriterWaitsForFileLock` checks that a reader gets the last complete snapshot while the writer waits and the new value after it finishes.
+
+## Status proxy credentials
+
+Mole CLI (Linux) implements the credential part of Mole CLI (macOS) [#2577](https://github.com/tw93/Mole/pull/2577) in `cmd/status/metrics_network.go`. When an unescaped `%` or `[` in the password makes `url.Parse` reject a proxy variable, `mo status --json` now reports only the host, as on `main`, instead of the whole value. `TestCollectProxyFromEnvNeverLeaksCredentialsOnParseFailure` fails on the previous code. The IPv6 part of #2577 is Not applicable: it is for hosts read from `scutil --proxy`, and nothing here calls `joinHostPort`.
