@@ -952,6 +952,8 @@ incident_ledger() {
         "Fixed is not a commit=${good/$head/later}"
         "Introduced is not a commit=${good/unknown/soon}"
         "Reported is not a date=${good/2026-10-26/Oct 26}"
+        "Reported is not a date=${good/2026-10-26/2025-02-29}"
+        "Symptom is empty=${good/A defect/ }"
         "I-01 repeats=$good"$'\n'"$good"
         "expected 7 cells=${good/ unit |/}"
     )
@@ -965,6 +967,13 @@ incident_ledger() {
         [[ "$(printf '%s\n' "$output" | grep -c .)" -eq 1 ]] || { echo "$expected: $output"; return 1; }
         [[ "$output" == *"$expected"* ]] || { echo "$expected: $output"; return 1; }
     done
+}
+
+@test "incident audit rejects a missing Incidents heading" {
+    printf '## Archive\n' > "$BATS_TEST_TMPDIR/incidents.md"
+    run python3 "$PROJECT_ROOT/scripts/audit_incidents.py" --ledger "$BATS_TEST_TMPDIR/incidents.md"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"missing ## Incidents"* ]]
 }
 
 @test "incident audit finds Bats, Go and Python tests and gate scripts as catchers" {

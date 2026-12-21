@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 
@@ -104,6 +105,8 @@ def resolves(sha: str) -> bool:
 
 def problems(text: str, label: str, defined: set[str], check_commits: bool) -> list[str]:
     found: list[str] = []
+    if not any(line.rstrip() == "## Incidents" for line in text.splitlines()):
+        return [f"{label}: missing ## Incidents"]
     seen: set[str] = set()
     for number, cells in rows(text):
         where = f"{label}:{number}"
@@ -114,8 +117,13 @@ def problems(text: str, label: str, defined: set[str], check_commits: bool) -> l
         if row["ID"] in seen:
             found.append(f"{where}: {row['ID']} repeats")
         seen.add(row["ID"])
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", row["Reported"]):
+        try:
+            if date.fromisoformat(row["Reported"]).isoformat() != row["Reported"]:
+                raise ValueError
+        except ValueError:
             found.append(f"{where}: Reported is not a date: {row['Reported']}")
+        if not row["Symptom"]:
+            found.append(f"{where}: Symptom is empty")
         for column, optional in (("Fixed", False), ("Introduced", True)):
             value = row[column]
             if optional and value == "unknown":
