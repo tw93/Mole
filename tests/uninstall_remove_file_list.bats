@@ -485,7 +485,7 @@ remove_file_list "$list" "false"
 EOF
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *"5"* ]] # remove_file_list echoes count
+    [[ "$output" == "5" ]] || return 1 # remove_file_list echoes count
 
     # All five files moved to the stub trash dir.
     local in_trash

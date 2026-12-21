@@ -1242,3 +1242,9 @@ MOCK
     [ "$status" -eq 1 ] || { echo "$output"; return 1; }
     [[ "$output" == *"inventory incomplete"* && "$output" == *"org.example.deep"* ]] || return 1
 }
+
+@test "audit regression for assertion comments" {
+    run python3 -B "$PROJECT_ROOT/tests/test_audit_bats_comments.py"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Ran "* ]]
+}
