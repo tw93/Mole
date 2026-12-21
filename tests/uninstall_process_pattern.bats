@@ -206,3 +206,38 @@ EOF
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 	[[ "$output" == *"pattern-helper:guarded"* ]] || { echo "$output"; return 1; }
 }
+
+@test "force_kill_app refuses a malformed executable before probing the display name" {
+	local app="$HOME/Applications/Probe.app"
+	mkdir -p "$app/Contents"
+	touch "$app/Contents/Info.plist"
+
+	run env PROJECT_ROOT="$PROJECT_ROOT" APP="$app" MOLE_DRY_RUN=0 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+plutil() {
+    case "$2" in
+        CFBundleExecutable) printf '%s' "$executable" ;;
+        CFBundleIdentifier) printf '%s' com.example.Probe ;;
+        *) return 1 ;;
+    esac
+}
+pgrep() { echo "probe $*" >> "$HOME/calls"; return 1; }
+pkill() { echo signal >> "$HOME/calls"; return 1; }
+osascript() { echo quit >> "$HOME/calls"; return 1; }
+sudo() { echo sudo >> "$HOME/calls"; return 1; }
+
+# A present but invalid executable must not fall back to the display name.
+executable=$'Bad\tName'
+rc=0
+force_kill_app Probe "$APP" || rc=$?
+[[ ! -e "$HOME/calls" ]] || { cat "$HOME/calls"; exit 1; }
+[[ "$rc" == 1 ]] || exit 1
+
+# An absent executable still permits the exact display-name probe.
+executable=''
+force_kill_app Probe "$APP"
+[[ "$(cat "$HOME/calls")" == 'probe -x Probe' ]] || exit 1
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
