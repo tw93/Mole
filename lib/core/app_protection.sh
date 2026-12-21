@@ -2107,6 +2107,16 @@ find_app_files() {
             "$HOME/Library/Caches/com.crashlytics.data/$bundle_id"
             "$HOME/Library/Application Support/com.bugsnag.Bugsnag/$bundle_id"
         )
+        # Some apps name their data folder by the bundle id plus a release
+        # channel: Qoder (com.qoder.app) writes Application Support/
+        # com.qoder.app.stable (#2603). Only the version_suffixes channel words
+        # above are taken, as exact leaves; any other suffix after the dot can
+        # be another product (com.jetbrains.intellij.ce), which a dot boundary
+        # alone does not tell apart.
+        local release_channel
+        for release_channel in nightly beta alpha dev canary preview insider edge stable release rc lts; do
+            user_patterns+=("$HOME/Library/Application Support/$bundle_id.$release_channel")
+        done
         # The per-user Darwin cache root holds a folder named by the exact
         # bundle id too. An unresolved root skips this one path, a signal stops.
         local darwin_cache_root="" darwin_cache_rc=0

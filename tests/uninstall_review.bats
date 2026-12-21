@@ -464,6 +464,45 @@ SH
     [[ "$plain" == *"Personal data kept"* && "$plain" == *"/.antigravity"* ]] || { echo "$output"; return 1; }
 }
 
+@test "a release-channel data folder is kept by a default uninstall and removed with --with-data (#2603)" {
+    run env HOME="$HOME/channel-review" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/ui/menu_paginated.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+id="com.qoder.app"
+app="$HOME/Applications/Qoder.app"
+own="$HOME/Library/Application Support/$id"
+channel="$HOME/Library/Application Support/$id.stable"
+mkdir -p "$app" "$own" "$channel"
+encoded=$(find_app_files "$id" Qoder "$app" | base64 | tr -d '\n')
+running_apps=() sudo_apps=() brew_cask_apps=() leftover_notes=()
+get_path_size_kb() { printf '10\n'; }
+calculate_total_size() { if [[ -n "$1" ]]; then printf '1\n'; else printf '0\n'; fi; }
+drain_pending_input() { :; }
+paginated_multi_select() { return 9; }
+review() {
+    app_details=("Qoder|$app|$id|12|$encoded||true|false|false|||||none||||")
+    total_estimated_size=12
+    MOLE_UNINSTALL_WITH_DATA="$1" MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< ''
+    IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
+    printf 'SELECTED:\n'
+    decode_file_list "$result" Qoder
+}
+default_run=$(review own 2>&1)
+selected="${default_run##*SELECTED:}"
+grep -Fxq -- "$own" <<< "$selected" || { echo "own data not selected"; exit 1; }
+! grep -Fxq -- "$channel" <<< "$selected" || { echo "channel folder selected by default"; exit 1; }
+preview=$(printf '%s' "${default_run%%SELECTED:*}" | sed $'s/\033\\[[0-9;]*m//g')
+[[ "$preview" == *"Personal data kept"* && "$preview" == *"/com.qoder.app.stable"* ]] || { echo "$default_run"; exit 1; }
+with_data_run=$(review 1 2>&1)
+selected="${with_data_run##*SELECTED:}"
+grep -Fxq -- "$channel" <<< "$selected" || { echo "$with_data_run"; exit 1; }
+[[ -d "$app" && -d "$own" && -d "$channel" ]] || exit 1
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "--with-data preselects every app's personal data but holds back browser profiles and App Groups" {
     run env HOME="$HOME/with-data-review" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
