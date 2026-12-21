@@ -58,6 +58,7 @@ stop_section_spinner() { :; }
 note_activity() { :; }
 run_with_timeout() { shift; "$@"; }
 clean_tool_cache() { echo "clean_tool_cache:$1"; }
+pgrep() { return 1; }
 safe_clean() { echo "safe_clean:$2"; }
 command() {
     if [[ "$1" == "-v" && "$2" == "corepack" ]]; then
