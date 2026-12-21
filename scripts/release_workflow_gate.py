@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 
+RUN_LIMIT = 100
 REQUIRED = ("Check", "Validation", "CodeQL", "Nix", "Secrets")
 EVIDENCE_EVENTS = {"push", "workflow_dispatch", "schedule"}
 
@@ -104,7 +105,7 @@ def _gh(args: list[str]) -> str:
 
 
 def runs_for(repo: str, sha: str) -> list[dict]:
-    out = _gh(["run", "list", "--repo", repo, "--commit", sha, "--limit", "100",
+    out = _gh(["run", "list", "--repo", repo, "--commit", sha, "--limit", str(RUN_LIMIT),
                "--json", "name,event,status,conclusion"])
     return json.loads(out or "[]")
 
@@ -183,6 +184,12 @@ def evaluate(repo: str, target: str, api=None, limit: int = 100) -> tuple[list[s
                     problems.append(f"{workflow} on {sha[:12]} did not pass (failed, cancelled or still running)")
                 else:
                     notes.append(f"{workflow} skipped {target[:12]} by its path filter; inherits green from {sha[:12]}")
+                break
+            # A failed run may be just beyond the returned page. Only a
+            # complete list can establish absence for path-filter inheritance.
+            if len(runs(sha)) >= RUN_LIMIT:
+                problems.append(f"{workflow} has no run among the first {RUN_LIMIT} results on {sha[:12]}; "
+                                "cannot prove a path-filter skip")
                 break
             changed, parent = commit(sha)
             if changed is None:
