@@ -474,6 +474,9 @@ mkdir -p "${file%/*}"
 printf firmware > "$file"
 # This fixture owns every handle involved. Use real lsof without asking for sudo;
 # production still requires complete process visibility before allowing removal.
+mkdir -p "$HOME/firmware-bin"
+ln -s /usr/sbin/lsof "$HOME/firmware-bin/lsof"
+export PATH="$HOME/firmware-bin:$PATH"
 _mole_complete_lsof_mode() { _MOLE_COMPLETE_LSOF_MODE=direct; return 0; }
 get_path_size_kb() { echo 1; }
 files_cleaned=0 total_size_cleaned=0 total_items=0

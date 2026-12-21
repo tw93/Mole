@@ -1642,14 +1642,16 @@ EOF
 }
 
 @test "container cache guard detects a real open descendant through bounded lsof (#1471)" {
-    command -v lsof > /dev/null 2>&1 || skip "lsof is unavailable"
+    [[ -x /usr/sbin/lsof ]] || skip "lsof is unavailable"
     local cache_dir="$HOME/Library/Group Containers/TEAM.com.example.shared/Library/Caches/RealHandle"
     local live_file="$cache_dir/segments/events.jsonl"
     mkdir -p "${live_file%/*}"
     printf 'event\n' > "$live_file"
 
+    mkdir -p "$BATS_TEST_TMPDIR/probe"
+    ln -s /usr/sbin/lsof "$BATS_TEST_TMPDIR/probe/lsof"
     exec 9> "$live_file"
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc <<'EOF'
+    run env PATH="$BATS_TEST_TMPDIR/probe:$PATH" HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 _mole_user_cache_owner_process_state() { return 1; }
@@ -1659,6 +1661,14 @@ EOF
     exec 9>&-
 
     [ "$status" -eq 1 ] || return 1
+    run env PATH="$BATS_TEST_TMPDIR/probe:$PATH" HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" cache_dir="$cache_dir" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+_mole_user_cache_owner_process_state() { return 1; }
+_MOLE_COMPLETE_LSOF_MODE=direct
+validate_path_for_deletion "$cache_dir"
+EOF
+    [ "$status" -eq 0 ] || return 1
 }
 
 @test "safe_remove rechecks container handles at the final deletion boundary (#1471)" {
