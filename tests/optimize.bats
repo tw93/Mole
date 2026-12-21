@@ -2634,6 +2634,100 @@ EOF
 	[[ ! -e "$test_home/removed.log" ]] || return 1
 }
 
+@test "fix_broken_preferences keeps preferences and stops splitting on plutil exec errors (#2585)" {
+	local test_home="$HOME/fixprefs-plutil-exec-error"
+	run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/maintenance.sh"
+source "$PROJECT_ROOT/lib/optimize/tasks.sh"
+
+prefs="$HOME/Library/Preferences"
+mkdir -p "$prefs"
+printf '<?xml version="1.0"?><plist version="1.0"><dict/></plist>\n' > "$prefs/com.example.one.plist"
+printf '<?xml version="1.0"?><plist version="1.0"><dict/></plist>\n' > "$prefs/com.example.two.plist"
+
+CALL_LOG="$HOME/lint-calls.log"
+: > "$CALL_LOG"
+_mole_plutil_lint() {
+    printf 'lint:%d\n' "$#" >> "$CALL_LOG"
+    return 127
+}
+safe_remove() {
+    printf 'REMOVE:%s\n' "$1" >> "$HOME/removed.log"
+    return 0
+}
+
+execute_optimization fix_broken_configs
+[[ -f "$prefs/com.example.one.plist" ]] || exit 1
+[[ -f "$prefs/com.example.two.plist" ]] || exit 1
+[[ ! -e "$HOME/removed.log" ]] || exit 1
+[[ "$(wc -l < "$CALL_LOG" | tr -d ' ')" == "1" ]] || exit 1
+[[ "$(optimize_outcome_count failed)" == "1" ]] || exit 1
+[[ "$(optimize_outcome_count applied)" == "0" ]] || exit 1
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"Failed to validate preference files"* ]] || { echo "$output"; return 1; }
+	[[ "$output" != *"All preference files valid"* ]] || { echo "$output"; return 1; }
+	[[ "$output" != *"time budget"* ]] || { echo "$output"; return 1; }
+}
+
+@test "fix_broken_preferences propagates plutil signals without removing preferences (#2585)" {
+	local test_home="$HOME/fixprefs-plutil-signal"
+	run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/maintenance.sh"
+source "$PROJECT_ROOT/lib/optimize/tasks.sh"
+
+prefs="$HOME/Library/Preferences"
+mkdir -p "$prefs"
+printf '<?xml version="1.0"?><plist version="1.0"><dict/></plist>\n' > "$prefs/com.example.one.plist"
+printf '<?xml version="1.0"?><plist version="1.0"><dict/></plist>\n' > "$prefs/com.example.two.plist"
+
+CALL_LOG="$HOME/signal-calls.log"
+: > "$CALL_LOG"
+_mole_plutil_lint() {
+    printf 'lint:%d\n' "$#" >> "$CALL_LOG"
+    return 130
+}
+safe_remove() {
+    printf 'REMOVE:%s\n' "$1" >> "$HOME/removed.log"
+    return 0
+}
+
+optimize_task_start
+rc=0
+opt_fix_broken_configs || rc=$?
+[[ $rc -eq 130 ]] || { echo "batch_rc=$rc"; exit 1; }
+[[ ! -e "$HOME/removed.log" ]] || exit 1
+[[ "$(wc -l < "$CALL_LOG" | tr -d ' ')" == "1" ]] || exit 1
+
+rm -f "$prefs/com.example.two.plist"
+optimize_outcomes_reset
+CALL_COUNT_FILE="$HOME/single-count"
+printf '0\n' > "$CALL_COUNT_FILE"
+_mole_plutil_lint() {
+    local n
+    n=$(cat "$CALL_COUNT_FILE")
+    n=$((n + 1))
+    printf '%s\n' "$n" > "$CALL_COUNT_FILE"
+    if [[ $n -eq 1 ]]; then
+        return 1
+    fi
+    return 143
+}
+
+optimize_task_start
+rc=0
+opt_fix_broken_configs || rc=$?
+[[ $rc -eq 143 ]] || { echo "single_rc=$rc"; exit 1; }
+[[ ! -e "$HOME/removed.log" ]] || exit 1
+[[ -f "$prefs/com.example.one.plist" ]] || exit 1
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "opt_prune_spotlight_orphan_rules parses rules in one Perl pass without per-index plutil forks" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
