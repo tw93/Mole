@@ -81,6 +81,24 @@ func TestHumanizeBytes(t *testing.T) {
 	}
 }
 
+func TestScanSummaryZeroMeasurement(t *testing.T) {
+	// A partial scan with no measured bytes cannot establish an empty directory.
+	for _, tc := range []struct {
+		state scanState
+		size  int64
+		want  string
+	}{
+		{scanComplete, 0, "Scanned 0 B"},
+		{scanPartial, 0, "Partial scan · unknown"},
+		{scanUnavailable, 0, "Partial scan · unknown"},
+		{scanPartial, 1, "Partial scan · 1 B+"},
+	} {
+		if got := scanSummary(tc.size, tc.state); got != tc.want {
+			t.Errorf("scanSummary(%d, %v) = %q, want %q", tc.size, tc.state, got, tc.want)
+		}
+	}
+}
+
 func TestFormatNumber(t *testing.T) {
 	tests := []struct {
 		input int64
