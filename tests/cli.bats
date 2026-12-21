@@ -237,6 +237,40 @@ EOF
 	[[ "$output" == *"Channel: Nightly"* ]]
 }
 
+@test "mole --version reports SIP status without here-document temp files" {
+	if ! command -v sandbox-exec > /dev/null 2>&1 ||
+		! sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2> /dev/null; then
+		skip "sandbox-exec unavailable"
+	fi
+
+	local fake_bin scratch profile
+	fake_bin="$(mktemp -d "${BATS_TEST_TMPDIR}/fake-bin.XXXXXX")"
+	scratch="$(mktemp -d "${BATS_TEST_TMPDIR}/scratch.XXXXXX")"
+	cat > "$fake_bin/csrutil" <<'SCRIPT'
+#!/bin/bash
+printf 'System Integrity Protection status: %s.\n' "$SAMPLE_SIP"
+SCRIPT
+	chmod +x "$fake_bin/csrutil"
+	profile='(version 1)(allow default)(deny network*)(deny file-write* (regex #"/sh-thd.*"))'
+
+	local sample expected
+	for sample in enabled disabled unavailable; do
+		case "$sample" in
+			enabled) expected="Enabled" ;;
+			disabled) expected="Disabled" ;;
+			*) expected="Unknown" ;;
+		esac
+		run sandbox-exec -p "$profile" env HOME="$HOME" \
+			PATH="$fake_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+			MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 NO_COLOR=1 TERM=xterm \
+			TMPDIR="$scratch" SAMPLE_SIP="$sample" \
+			/bin/bash "$PROJECT_ROOT/mole" --version
+		[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+		[[ "$output" == *"SIP: $expected"$'\n'* ]] || { echo "$output"; return 1; }
+		[[ "$output" != *"cannot create temp file"* ]] || { echo "$output"; return 1; }
+	done
+}
+
 @test "mole unknown command returns error" {
 	run env HOME="$HOME" "$PROJECT_ROOT/mole" unknown-command
 	[ "$status" -ne 0 ]
@@ -412,6 +446,34 @@ show_main_menu 1 true > /dev/null
 EOF
 
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "show_main_menu renders banner and update notice without here-document temp files" {
+	if ! command -v sandbox-exec > /dev/null 2>&1 ||
+		! sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2> /dev/null; then
+		skip "sandbox-exec unavailable"
+	fi
+
+	local scratch profile
+	scratch="$(mktemp -d "${BATS_TEST_TMPDIR}/scratch.XXXXXX")"
+	profile='(version 1)(allow default)(deny network*)(deny file-write* (regex #"/sh-thd.*"))'
+
+	run sandbox-exec -p "$profile" env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		MOLE_TEST_MODE=1 MOLE_SKIP_MAIN=1 MOLE_TEST_NO_AUTH=1 NO_COLOR=1 TERM=xterm \
+		TMPDIR="$scratch" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/mole"
+MAIN_MENU_BANNER=$'Mole demo\nsecond line'
+MAIN_MENU_UPDATE_MESSAGE="A new version is available"
+MAIN_MENU_SHOW_UPDATE=false
+show_main_menu 1 true
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"Mole demo"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"second line"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"A new version is available"* ]] || { echo "$output"; return 1; }
+	[[ "$output" != *"cannot create temp file"* ]] || { echo "$output"; return 1; }
 }
 
 @test "interactive_main_menu ignores U shortcut when update notice is hidden" {

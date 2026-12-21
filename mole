@@ -221,15 +221,15 @@ show_main_menu() {
     local line=""
     printf '\r\033[2K\n'
 
-    while IFS= read -r line || [[ -n "$line" ]]; do
+    printf '%s\n' "$banner" | while IFS= read -r line || [[ -n "$line" ]]; do
         printf '\r\033[2K%s\n' "$line"
-    done <<< "$banner"
+    done
 
     if [[ -n "$update_message" ]]; then
         update_message="$(_main_menu_update_notice "$update_message")"
-        while IFS= read -r line || [[ -n "$line" ]]; do
+        printf '%s\n' "$update_message" | while IFS= read -r line || [[ -n "$line" ]]; do
             printf '\r\033[2K%s\n' "$line"
-        done <<< "$update_message"
+        done
     fi
 
     printf '\r\033[2K\n'
