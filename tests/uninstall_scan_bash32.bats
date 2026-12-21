@@ -492,8 +492,9 @@ source "$SRC_PATH"
 # Seed the production cache schema after sourcing so the language signature
 # exactly matches the preference snapshot used by this scan.
 mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR"
-printf '%s|%s|4|0|0|com.test.TestApp|TestApp|%s\n' \
-	"$APPS_ROOT/TestApp.app" "$APP_MTIME" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" \
+now=$(date +%s)
+printf '%s|%s|4|%s|%s|com.test.TestApp|TestApp|%s\n' \
+	"$APPS_ROOT/TestApp.app" "$APP_MTIME" "$now" "$now" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" \
 	> "$MOLE_UNINSTALL_META_CACHE_FILE"
 
 # Skip the real pkgutil receipt scan: it walks every package on the host and
@@ -514,8 +515,14 @@ uninstall_resolve_display_name() {
 	printf 'TestApp\n'
 }
 
+# A fully warm row must not start a writer that can outlive this test's HOME.
+start_uninstall_metadata_refresh() {
+	[[ ! -s "$1" ]] || : > "$HOME/refresh-requested"
+}
+
 scan_applications > /dev/null
 [[ ! -e "$HOME/name-resolved" ]] || exit 2
+: > "$HOME/warm-scan-passed"
 EOF
 		: > "$done_marker"
 	) &
@@ -543,6 +550,8 @@ EOF
 		cat "$HOME/scan.err" >&2 2> /dev/null || true
 		false
 	}
+	[ -e "$HOME/warm-scan-passed" ] || return 1
+	[ ! -e "$HOME/refresh-requested" ] || return 1
 	# Use `run` + status check rather than bare `! grep`: bats SC2314 rejects
 	# a trailing `!` because earlier bats versions ignored it. `run` records
 	# the inverted status explicitly so the assertion is portable.
