@@ -135,6 +135,33 @@ setup() {
     [[ ! "$result" =~ Library/Containers/com.tencent.otherapp.Helper ]]
 }
 
+@test "find_app_files takes the release-channel data folder named by the bundle id (#2603)" {
+    local support="$HOME/Library/Application Support"
+    mkdir -p "$support/com.qoder.app.stable" "$support/com.qoder.app.nightly" \
+        "$support/com.qoder.application" "$support/com.qoder.app2.stable" \
+        "$support/com.qoder.app.ce" "$support/com.qoder.app.stable.backup" \
+        "$support/com.qoder.other.stable" "$HOME/Library/Preferences"
+    touch "$HOME/Library/Preferences/com.qoder.app.stable.plist"
+
+    result=$(find_app_files "com.qoder.app" "Qoder")
+
+    grep -Fxq -- "$support/com.qoder.app.stable" <<< "$result" || return 1
+    grep -Fxq -- "$support/com.qoder.app.nightly" <<< "$result" || return 1
+    # A longer id, a suffix that is not a release channel (another product can
+    # sit there, as com.jetbrains.intellij.ce does), a copy, another app of the
+    # same vendor and preference domains all stay.
+    local kept
+    for kept in "$support/com.qoder.application" "$support/com.qoder.app2.stable" \
+        "$support/com.qoder.app.ce" "$support/com.qoder.app.stable.backup" \
+        "$support/com.qoder.other.stable" "$HOME/Library/Preferences/com.qoder.app.stable.plist"; do
+        ! grep -Fxq -- "$kept" <<< "$result" || { echo "claimed: $kept"; return 1; }
+    done
+    # The sibling guard demotes a shared bundle id to unknown; nothing is
+    # derived from it then.
+    result=$(find_app_files "unknown" "Qoder")
+    [[ "$result" != *"com.qoder.app."* ]]
+}
+
 @test "find_app_files handles the first derived bundle match under bash 3.2 set -u" {
     mkdir -p "$HOME/Library/Containers/com.example.Widget.Helper"
 
