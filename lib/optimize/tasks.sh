@@ -1429,6 +1429,7 @@ opt_shared_file_list_repair() {
 
     local repaired=0
     local scan_failed=0
+    local lint_failed=0
     local remove_failed=0
     local scan_file=""
     if ! scan_file=$(mktemp_file "optimize-shared-file-lists"); then
@@ -1497,7 +1498,12 @@ opt_shared_file_list_repair() {
         else
             /usr/bin/plutil -lint "$sfl_file" > /dev/null 2>&1 || lint_rc=$?
         fi
-        if [[ $lint_rc -ne 0 ]]; then
+        if mole_rc_signal "$lint_rc"; then
+            return "$lint_rc"
+        fi
+        # plutil -lint exits 1 for an invalid plist; any other nonzero status
+        # leaves the file unknown rather than corrupt (#2585).
+        if [[ $lint_rc -eq 1 ]]; then
             local remove_rc=0
             if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
                 safe_remove "$sfl_file" true > /dev/null 2>&1 || remove_rc=$?
@@ -1509,18 +1515,27 @@ opt_shared_file_list_repair() {
             else
                 remove_failed=$((remove_failed + 1))
             fi
+        elif [[ $lint_rc -ne 0 ]]; then
+            debug_log "Kept shared file list after plutil lint failure (exit $lint_rc): $sfl_file"
+            if declare -f log_operation > /dev/null 2>&1; then
+                log_operation "optimize" "SKIPPED" "$sfl_file" "plutil lint failed"
+            fi
+            lint_failed=$((lint_failed + 1))
         fi
     done < "$scan_file"
 
     if [[ $repaired -gt 0 ]]; then
         opt_msg "Repaired $repaired corrupted shared file list(s)"
-    elif [[ $scan_failed -eq 0 && $remove_failed -eq 0 ]]; then
+    elif [[ $scan_failed -eq 0 && $lint_failed -eq 0 && $remove_failed -eq 0 ]]; then
         opt_msg "Shared file lists all healthy"
+    fi
+    if [[ $lint_failed -gt 0 ]]; then
+        echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to validate $lint_failed shared file list(s)"
     fi
     if [[ $remove_failed -gt 0 ]]; then
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to repair $remove_failed corrupted shared file list(s)"
     fi
-    optimize_task_result_from_counts "$repaired" "$((scan_failed + remove_failed))"
+    optimize_task_result_from_counts "$repaired" "$((scan_failed + lint_failed + remove_failed))"
 }
 
 # Resolve the live Notification Center SQLite database.
