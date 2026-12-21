@@ -224,3 +224,26 @@ func TestParseSPBluetoothDeviceNamedLikeBatteryField(t *testing.T) {
 		t.Fatalf("expected %+v, got %+v", want, got)
 	}
 }
+
+func TestParseSPBluetoothDeviceOverridesStayLocal(t *testing.T) {
+	raw := `Bluetooth:
+      Connected:
+          Mouse:
+              Connected: No
+          Keyboard:
+              Minor Type: Keyboard
+      Not Connected:
+          Headset:
+              Connected: Yes
+          Speaker:
+              Minor Type: Speaker`
+	want := []BluetoothDevice{
+		{Name: "Mouse", Connected: false},
+		{Name: "Keyboard", Connected: true},
+		{Name: "Headset", Connected: true},
+		{Name: "Speaker", Connected: false},
+	}
+	if got := parseSPBluetooth(raw); !slices.Equal(got, want) {
+		t.Fatalf("device states = %+v, want %+v", got, want)
+	}
+}
