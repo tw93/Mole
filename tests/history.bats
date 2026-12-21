@@ -1263,3 +1263,30 @@ assert sessions[0]["actions"]["removed"] == 1, sessions[0]
     [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
     printf '%s\n' "$output" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["sessions"]==[] and d["deletions"]==[]'
 }
+
+@test "rotated legacy session times and deletion status escape only in text" {
+    local logs="$HOME/Library/Logs/mole"
+    {
+        printf '# ========== clean session started at start\033[2J ==========\n'
+        printf '# ========== clean session ended at end\rhidden, 1 items, 4KB ==========\n'
+    } > "$logs/operations.log.old"
+    printf 'then\ttrash\t4\tok\007alert\t/tmp/archive\n' > "$logs/deletions.log.old"
+
+    run "$PROJECT_ROOT/mole" history
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'start\x1b[2J, 1 items, 4KB'* ]] || return 1
+    [[ "$output" == *'ended end\rhidden'* ]] || return 1
+    [[ "$output" == *'ok\x07alert'*'/tmp/archive'* ]] || return 1
+
+    run "$PROJECT_ROOT/mole" history --json
+    [ "$status" -eq 0 ]
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+session, = data["sessions"]
+entry, = data["deletions"]
+assert session["started_at"] == "start\x1b[2J"
+assert session["ended_at"] == "end\rhidden"
+assert entry["status"] == "ok\x07alert"
+'
+}
