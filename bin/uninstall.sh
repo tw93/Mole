@@ -2257,10 +2257,34 @@ match_apps_by_name() {
         # An unquoted path with spaces arrives as several words; matching
         # "Creator" alone would take "Pages Creator Studio" by substring.
         local joined_path_idx=""
-        if uninstall_query_is_path "${search_terms[0]}" &&
-            joined_path_idx=$(uninstall_app_index_for_path "${search_terms[*]}"); then
-            selected_apps=("${apps_data[$joined_path_idx]}")
-            return 0
+        if uninstall_query_is_path "${search_terms[0]}"; then
+            if joined_path_idx=$(uninstall_app_index_for_path "${search_terms[*]}"); then
+                selected_apps=("${apps_data[$joined_path_idx]}")
+                return 0
+            fi
+            # A missing unquoted path with spaces must not fall through and
+            # match its trailing words as app names by substring (#2581).
+            # Keep mixed calls (complete .app path + name, or several paths)
+            # on the per-argument loop below.
+            local first_path_term="${search_terms[0]}"
+            while [[ "$first_path_term" == */ && "$first_path_term" != "/" ]]; do
+                first_path_term="${first_path_term%/}"
+            done
+            if [[ "$first_path_term" != *.[aA][pP][pP] ]] &&
+                ! uninstall_app_index_for_path "${search_terms[0]}" > /dev/null; then
+                local trailing_has_path=false trailing_term
+                for trailing_term in "${search_terms[@]:1}"; do
+                    if uninstall_query_is_path "$trailing_term"; then
+                        trailing_has_path=true
+                        break
+                    fi
+                done
+                if [[ "$trailing_has_path" == "false" ]]; then
+                    # %s, not echo -e: a typed \c would cut the line short.
+                    printf '%b %s\n' "${YELLOW}Warning:${NC}" "No installed application at '${search_terms[*]}'"
+                    return 0
+                fi
+            fi
         fi
         local every_word_exact=true
         local word word_lower word_hit word_idx
