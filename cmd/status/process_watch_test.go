@@ -641,3 +641,39 @@ func TestMetricsSnapshotJSONDistinguishesUnmeasuredFromZeroZombies(t *testing.T)
 		t.Fatalf("measured zero snapshot should include zombie_count: %s", measured)
 	}
 }
+
+func TestAuxFallbackRejectsMalformedColumnsAfterValidRow(t *testing.T) {
+	original := runCmd
+	t.Cleanup(func() { runCmd = original })
+	const prefix = "USER PID %CPU %MEM VSZ RSS TT STAT STARTED TIME COMMAND\n" +
+		"app 12 3.2 0.1 1000 32 ?? S 10:00AM 0:00 first app\n"
+	row := "app 34 0.0 0.0 128 8 ?? Z+ 11:00AM 0:01 second app"
+	runCmd = func(_ context.Context, name string, args ...string) (string, error) {
+		if name != "ps" || len(args) == 0 {
+			t.Fatalf("unexpected command %s %v", name, args)
+		}
+		switch args[0] {
+		case "-Aceo":
+			return "", context.DeadlineExceeded
+		case "aux":
+			return prefix + row, nil
+		default:
+			t.Fatalf("unexpected ps arguments %v", args)
+			return "", nil
+		}
+	}
+	good, err := collectProcessesWithPS()
+	if err != nil || good.parentsAvailable || len(good.processes) != 2 ||
+		good.processes[1].Command != "second app" || good.processes[1].MemoryBytes != 8192 {
+		t.Fatalf("valid fallback: %+v, %v", good, err)
+	}
+	fields := strings.Fields(row)
+	for column, bad := range map[int]string{1: "0", 2: "busy", 3: "unknown", 4: "-1", 5: "8KB", 7: "invalid"} {
+		modified := append([]string(nil), fields...)
+		modified[column] = bad
+		row = strings.Join(modified, " ")
+		if sample, err := collectProcessesWithPS(); err == nil || len(sample.processes) != 0 || sample.parentsAvailable {
+			t.Errorf("bad column %d yielded %+v, %v", column, sample, err)
+		}
+	}
+}
