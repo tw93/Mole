@@ -701,3 +701,30 @@ EOF
 	[[ "$output" != *"Launch Agents all healthy"* ]] || return 1
 	[[ "$output" != *"imed out"* ]]
 }
+
+@test "one network probe error vetoes a repair suggested by the other probe" {
+	local broken
+	for broken in route dscacheutil; do
+		run env HOME="$TEST_HOME/mixed-$broken" PROJECT_ROOT="$PROJECT_ROOT" BROKEN="$broken" MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/tasks.sh"
+has_active_vpn_interface() { return 1; }
+run_with_timeout() {
+    echo "$2" >> "$HOME/calls"
+    if [[ "$2" == "$BROKEN" ]]; then return 2; fi
+    return 1
+}
+optimize_sudo_available() { echo gate >> "$HOME/calls"; return 0; }
+sudo() { echo "sudo $*" >> "$HOME/calls"; return 0; }
+
+execute_optimization network_stack_optimize
+[[ "$(optimize_outcome_count failed)" == 1 ]] || exit 1
+[[ "$(optimize_outcome_count applied)" == 0 ]] || exit 1
+EOF
+		[[ "$(sort "$TEST_HOME/mixed-$broken/calls")" == $'dscacheutil\nroute' ]] || return 1
+		[[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
+		[[ "$output" == *"Failed to inspect network health"* ]] || return 1
+	done
+}
