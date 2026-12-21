@@ -1496,7 +1496,7 @@ args=" $* "
 case "$args" in
     *" --type d "*)
         [[ "$args" == *" --prune "* ]] || exit 9
-        printf '%s\n' "$HOME/www/test-project/node_modules"
+        printf '%s\0' "$HOME/www/test-project/node_modules"
         ;;
     *" --type f "*)
         [[ "$args" == *" --exclude node_modules "* ]] || exit 10
@@ -1540,7 +1540,7 @@ EOF
 #!/bin/bash
 args=" $* "
 if [[ "$args" == *" --type d "* ]]; then
-    printf '%s\n' \
+    printf '%s\0' \
         "$HOME/www/test-project/node_modules" \
         "$HOME/www/test-project/node_modules/nested/dist"
 fi
@@ -1647,7 +1647,7 @@ EOF
 	mkdir -p "$mock_bin"
 	cat > "$mock_bin/fd" <<'EOF'
 #!/bin/bash
-printf '%s\n' "$HOME/www/test-project/node_modules"
+printf '%s\0' "$HOME/www/test-project/node_modules"
 EOF
 	chmod +x "$mock_bin/fd"
 	cat > "$mock_bin/find" <<'EOF'
@@ -1698,7 +1698,7 @@ mkdir -p "$fixture/project/node_modules" "$fixture/bin"
 cat > "$fixture/bin/fd" <<'STUB'
 #!/bin/bash
 case " $* " in
-    *" --type d "*) printf '%s\n' "$FIXTURE/project/node_modules" ;;
+    *" --type d "*) printf '%s\0' "$FIXTURE/project/node_modules" ;;
 esac
 exit 0
 STUB
@@ -2029,7 +2029,7 @@ run_with_timeout() {
     case "$1" in
         fd)
             if [[ "$probe_mode" == cancelled ]]; then return 130; fi
-            printf '%s\n' "$HOME/probe/project/node_modules"
+            printf '%s\0' "$HOME/probe/project/node_modules"
             printf 'Permission denied\n' >&2
             ;;
         find)
@@ -3494,3 +3494,46 @@ EOF
 	[[ "$result" == "SKIPPED" ]]
 }
 
+
+@test "scan_purge_targets: newline paths never reach line filters as sibling candidates" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+root=$(mktemp -d "$HOME/line-scan.XXXXXX")
+mkdir -p "$root/normal/node_modules" "$root/bad"$'\n'"/node_modules" "$root/mid"$'\n'"name/node_modules" "$HOME/.cache/mole"
+export TRACE="$root/trace"
+is_safe_project_artifact() {
+    printf '%s\n' "$1" >> "$TRACE"
+    return 1
+}
+MO_USE_FIND=1 scan_purge_targets "$root" "$root/result" || exit 1
+[[ "$(cat "$TRACE")" == "$root/normal/node_modules" ]] || { cat "$TRACE"; exit 1; }
+mkdir -p "$root/mock"
+cat > "$root/mock/fd" <<'STUB'
+#!/bin/bash
+[[ " $* " == *" --print0 "* ]] || exit 9
+if [[ " $* " == *" --type d "* ]]; then
+    printf "%s\0" "$FIX/bad"$'\n'"/node_modules" "$FIX/fd-only/node_modules"
+fi
+echo called >> "$FIX/calls"
+STUB
+chmod +x "$root/mock/fd"
+export FIX="$root" PATH="$root/mock:$PATH"
+: > "$TRACE"
+MO_USE_FIND=0 scan_purge_targets "$root" "$root/result" || exit 1
+[[ "$(cat "$TRACE")" == "$root/fd-only/node_modules" && -s "$root/calls" ]] || exit 1
+: > "$TRACE"
+cat > "$root/mock/stat" <<'STUB'
+#!/bin/bash
+if [[ "$*" == *".walk" ]]; then exit 143; fi
+exec /usr/bin/stat "$@"
+STUB
+chmod +x "$root/mock/stat"
+rc=0
+STAT_BSD="$root/mock/stat" MO_USE_FIND=0 scan_purge_targets "$root" "$root/result" || rc=$?
+[[ "$rc" == 143 && ! -s "$TRACE" && ! -s "$root/result" ]] || { echo "status $rc"; exit 1; }
+MO_USE_FIND=1 scan_purge_targets "$root/bad"$'\n' "$root/result"
+[[ ! -s "$TRACE" && ! -s "$root/result" ]]
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
