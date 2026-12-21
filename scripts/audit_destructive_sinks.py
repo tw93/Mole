@@ -82,11 +82,14 @@ def has_find_delete(command: str) -> bool:
     )
 
 
-def has_unquoted_comment(line: str) -> bool:
+def comment_start(line: str) -> int | None:
     single_quoted = False
     double_quoted = False
     escaped = False
+    boundary = True
     for index, char in enumerate(line):
+        starts_word = boundary
+        boundary = not (escaped or single_quoted or double_quoted) and char in " \t;|&()"
         if escaped:
             escaped = False
             continue
@@ -103,10 +106,19 @@ def has_unquoted_comment(line: str) -> bool:
             char == "#"
             and not single_quoted
             and not double_quoted
-            and (index == 0 or line[index - 1].isspace())
+            and starts_word
         ):
-            return True
-    return False
+            return index
+    return None
+
+
+def has_safety_comment(line: str, prefix: str) -> bool:
+    start = comment_start(prefix + line)
+    if start is None or start < len(prefix):
+        return False
+    start -= len(prefix)
+    # The marker includes the whitespace before the comment.
+    return SAFE_MARKER.search(line, max(0, start - 1)) is not None
 
 
 def logical_blocks(lines: list[str]) -> list[tuple[int, str, list[str]]]:
@@ -119,7 +131,7 @@ def logical_blocks(lines: list[str]) -> list[tuple[int, str, list[str]]]:
             start = line_number
         physical.append(line)
         stripped = line.rstrip()
-        if stripped.endswith("\\") and not has_unquoted_comment(stripped):
+        if stripped.endswith("\\") and comment_start("".join(joined) + stripped) is None:
             joined.append(stripped[:-1])
             continue
         joined.append(line)
@@ -146,16 +158,15 @@ def inspect_file(path: Path) -> list[tuple[int, str]]:
         find_delete = has_find_delete(command)
         if not recursive_rm and not find_delete:
             continue
-        if recursive_rm:
-            annotated = any(
-                RM_COMMAND.search(line) and SAFE_MARKER.search(line)
-                for line in physical_lines
-            )
-        else:
-            annotated = any(
-                FIND_DELETE.search(line) and SAFE_MARKER.search(line)
-                for line in physical_lines
-            )
+        marker = RM_COMMAND if recursive_rm else FIND_DELETE
+        prefix = ""
+        annotated = False
+        for line in physical_lines:
+            if marker.search(line) and has_safety_comment(line, prefix):
+                annotated = True
+                break
+            # Backslash-newline joins words without adding a separator.
+            prefix += line.rstrip()[:-1]
         if annotated:
             continue
         kind = "raw recursive rm" if recursive_rm else "raw find -delete"
