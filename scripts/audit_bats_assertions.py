@@ -51,14 +51,15 @@ def is_bare_negation(statement: str) -> bool:
     return statement.startswith("! ") and "||" not in statement
 
 
-def scan_quotes(line: str, open_quotes: tuple[str, ...]) -> tuple[str, ...]:
-    """Return the quoting still open after `line`, innermost last.
+def scan_quotes(line: str, open_quotes: tuple[str, ...]) -> tuple[tuple[str, ...], str]:
+    """Return open quotes (innermost last) and the line without its comment.
 
     Each entry is a quote (`'`, `$'`, `"`) or a command substitution (`$(`),
     which starts a fresh unquoted context inside double quotes.
     """
     stack = list(open_quotes)
     index = 0
+    word_start = 0
     while index < len(line):
         char = line[index]
         top = stack[-1] if stack else ""
@@ -80,7 +81,10 @@ def scan_quotes(line: str, open_quotes: tuple[str, ...]) -> tuple[str, ...]:
                 index += 1
         elif char == "\\":
             index += 1
-        elif char == "#" and (index == 0 or line[index - 1].isspace()):
+        elif char in " \t":
+            # Escaped whitespace belongs to the current word.
+            word_start = index + 1
+        elif char == "#" and index == word_start:
             break
         elif line.startswith("$'", index):
             stack.append("$'")
@@ -95,7 +99,7 @@ def scan_quotes(line: str, open_quotes: tuple[str, ...]) -> tuple[str, ...]:
         elif top and char == ")":
             stack.pop()
         index += 1
-    return tuple(stack)
+    return tuple(stack), line[:index].rstrip()
 
 
 class Body:
@@ -140,8 +144,8 @@ class Body:
 
         if not self.buffer:
             self.buffer_start = number
+        self.quote, stripped = scan_quotes(stripped, self.quote)
         self.buffer.append(stripped)
-        self.quote = scan_quotes(stripped, self.quote)
         heredoc = HEREDOC.search(stripped)
         if heredoc:
             # The heredoc body starts on the next line even when the command
