@@ -2159,3 +2159,20 @@ found=$(find_app_files com.example.doubaowork DoubaoWork "$app")
 SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "find_vendor_nested_app_paths normalizes spaces and hyphens in vendor folder names (#2603)" {
+    mkdir -p "$HOME/Library/Application Support/Citro Labs/ego lite"
+    mkdir -p "$HOME/Library/Application Support/Citro Labs/Other Tool"
+    mkdir -p "$HOME/Library/Application Support/Citro-Labs/ego-lite"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+find_vendor_nested_app_paths "com.citrolabs.ego.lite" "ego lite" "$HOME/Library/Application Support"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"$HOME/Library/Application Support/Citro Labs/ego lite"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"$HOME/Library/Application Support/Citro-Labs/ego-lite"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Other Tool"* ]] || { echo "$output"; return 1; }
+}
