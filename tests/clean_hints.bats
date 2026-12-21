@@ -686,3 +686,40 @@ calls=$(cat "$calls_file")
 BASH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "_hint_dir_has_non_artifact_child preserves dotglob, nullglob, and failglob (#2583)" {
+    local root="$HOME/hints-glob-options"
+    mkdir -p "$root/only-artifacts/.git" "$root/only-artifacts/node_modules" "$root/with-packages/packages"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" HINTS_ROOT="$root" /bin/bash --noprofile --norc <<'BASH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/hints.sh"
+
+export GLOBIGNORE='packages'
+shopt -u dotglob
+shopt -u nullglob
+shopt -s failglob
+
+rc=0
+_hint_dir_has_non_artifact_child "$HINTS_ROOT/with-packages" || rc=$?
+[[ $rc -eq 0 ]] || { echo "with-packages returned $rc"; exit 1; }
+if shopt -q dotglob; then echo "leaked dotglob with GLOBIGNORE"; exit 1; fi
+if shopt -q nullglob; then echo "leaked nullglob"; exit 1; fi
+shopt -q failglob || { echo "cleared failglob"; exit 1; }
+[[ "$GLOBIGNORE" == 'packages' ]] || { echo "changed GLOBIGNORE=$GLOBIGNORE"; exit 1; }
+
+unset GLOBIGNORE
+shopt -s dotglob
+shopt -s nullglob
+shopt -u failglob
+
+rc=0
+_hint_dir_has_non_artifact_child "$HINTS_ROOT/only-artifacts" || rc=$?
+[[ $rc -eq 1 ]] || { echo "only-artifacts returned $rc"; exit 1; }
+shopt -q dotglob || { echo "cleared dotglob"; exit 1; }
+shopt -q nullglob || { echo "cleared nullglob"; exit 1; }
+if shopt -q failglob; then echo "enabled failglob"; exit 1; fi
+BASH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

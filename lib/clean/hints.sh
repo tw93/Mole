@@ -54,34 +54,42 @@ hint_is_local_dir() {
     [[ -n "$found" ]]
 }
 
-# Fast local precheck so projects that only hold build artifacts or dotfiles skip
-# spawning a per-project mktemp + find + rm subprocess pass.
-_hint_dir_has_non_artifact_child() {
+# Scan direct child directories without letting GLOBIGNORE hide non-artifact
+# folders. Restoring a nonempty GLOBIGNORE enables dotglob in Bash, so the
+# wrapper below restores glob options outside this variable scope (#2583).
+_hint_dir_has_non_artifact_child_scan() {
     local dir="$1"
-    local GLOBIGNORE=""
-    local restore_nullglob=false restore_failglob=false
-    shopt -q nullglob && restore_nullglob=true
-    shopt -q failglob && restore_failglob=true
+    # Fall back to the full nested scan if GLOBIGNORE cannot be localized.
+    local GLOBIGNORE="" || return 0
     shopt -s nullglob
     shopt -u failglob
+    shopt -u dotglob
 
-    local child name found=1
+    local child name
     for child in "$dir"/*/; do
         [[ -d "$child" ]] || continue
         name="${child%/}"
         name="${name##*/}"
         case "$name" in
             .* | node_modules | target | build | dist | DerivedData | Pods) continue ;;
-            *)
-                found=0
-                break
-                ;;
+            *) return 0 ;;
         esac
     done
+    return 1
+}
 
-    [[ "$restore_nullglob" == true ]] || shopt -u nullglob
-    [[ "$restore_failglob" == true ]] && shopt -s failglob
-    return "$found"
+# Fast local precheck so projects that only hold build artifacts or dotfiles skip
+# spawning a per-project mktemp + find + rm subprocess pass.
+_hint_dir_has_non_artifact_child() {
+    local had_dotglob=false had_nullglob=false had_failglob=false rc=0
+    if shopt -q dotglob; then had_dotglob=true; fi
+    if shopt -q nullglob; then had_nullglob=true; fi
+    if shopt -q failglob; then had_failglob=true; fi
+    _hint_dir_has_non_artifact_child_scan "$1" || rc=$?
+    if [[ "$had_dotglob" == true ]]; then shopt -s dotglob; else shopt -u dotglob; fi
+    if [[ "$had_nullglob" == true ]]; then shopt -s nullglob; else shopt -u nullglob; fi
+    if [[ "$had_failglob" == true ]]; then shopt -s failglob; else shopt -u failglob; fi
+    return "$rc"
 }
 
 # shellcheck disable=SC2329
