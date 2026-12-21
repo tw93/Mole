@@ -67,8 +67,8 @@ func newPopulatedDirModel(dir string) model {
 		dirsScanned:        &dirs,
 		bytesScanned:       &bytes,
 		currentPath:        &current,
-		multiSelected:      make(map[string]bool),
-		largeMultiSelected: make(map[string]bool),
+		multiSelected:      map[string]bool{stalePath: true},
+		largeMultiSelected: map[string]bool{stalePath: true},
 		cache: map[string]historyEntry{
 			dir: {
 				Path:       dir,
@@ -79,6 +79,31 @@ func newPopulatedDirModel(dir string) model {
 				State:      scanComplete,
 			},
 		},
+	}
+}
+
+// Verify the initial reset, then isolate the failure handler from it.
+func reselectDuringRescan(t *testing.T, m *model) {
+	t.Helper()
+	if !m.scanning || len(m.multiSelected) != 0 || len(m.largeMultiSelected) != 0 {
+		t.Fatalf("rescan did not start with empty selections: scanning=%v entries=%v large=%v", m.scanning, m.multiSelected, m.largeMultiSelected)
+	}
+	m.multiSelected[filepath.Join(m.path, "stale.bin")] = true
+	m.largeMultiSelected[filepath.Join(m.path, "stale.bin")] = true
+}
+
+func assertFailedRescanSafe(t *testing.T, m model) {
+	t.Helper()
+	if len(m.multiSelected) != 0 || len(m.largeMultiSelected) != 0 {
+		t.Fatalf("stale selections: entries=%v large=%v", m.multiSelected, m.largeMultiSelected)
+	}
+	for _, large := range []bool{false, true} {
+		m.showLargeFiles = large
+		updated, _ := m.updateKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
+		after := updated.(model)
+		if after.deleteConfirm || after.deleteTarget != nil || after.deleting {
+			t.Fatalf("Backspace armed deletion after failed rescan (large=%v)", large)
+		}
 	}
 }
 
@@ -115,8 +140,10 @@ func TestManualRefreshFailureClearsStaleRowsAndCache(t *testing.T) {
 		}
 
 		startMsg := extractLiveScanStartMsg(t, cmd)
+		reselectDuringRescan(t, &m)
 		updated, _ = m.Update(startMsg)
 		m = updated.(model)
+		assertFailedRescanSafe(t, m)
 
 		if m.scanning {
 			t.Fatal("expected scanning to stop after failed refresh")
@@ -141,12 +168,6 @@ func TestManualRefreshFailureClearsStaleRowsAndCache(t *testing.T) {
 		if !strings.Contains(view, "Total: unknown") {
 			t.Fatalf("expected Total: unknown in View(), got:\n%s", view)
 		}
-
-		updated, _ = m.updateKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
-		m = updated.(model)
-		if m.deleteConfirm || m.deleteTarget != nil {
-			t.Fatalf("Backspace must not confirm delete after failed refresh: confirm=%v target=%+v", m.deleteConfirm, m.deleteTarget)
-		}
 	})
 
 	t.Run("active filter does not hide scan error on manual refresh failure", func(t *testing.T) {
@@ -154,14 +175,16 @@ func TestManualRefreshFailureClearsStaleRowsAndCache(t *testing.T) {
 		m.entryFilter = "stale"
 		m.applyEntryFilter()
 
-		updated, _ := m.updateKey(tea.KeyPressMsg{Code: 'r', Text: "r"})
+		updated, _ := m.updateKey(tea.KeyPressMsg{Code: 'R', Text: "R"})
 		m = updated.(model)
+		reselectDuringRescan(t, &m)
 		updated, _ = m.Update(liveScanStartMsg{
 			id:   m.liveScanID,
 			path: dir,
 			err:  fs.ErrPermission,
 		})
 		m = updated.(model)
+		assertFailedRescanSafe(t, m)
 
 		view := m.View().Content
 		if !strings.Contains(view, "Scan failed:") {
@@ -209,8 +232,10 @@ func TestPostDeleteRescanFailureClearsStaleRows(t *testing.T) {
 				t.Fatalf("expected post-delete rescan to start: cmd=%v scanning=%v id=%d", cmd != nil, m.scanning, m.liveScanID)
 			}
 
+			reselectDuringRescan(t, &m)
 			updated, _ = m.Update(tc.failMsg(m.liveScanID, dir))
 			m = updated.(model)
+			assertFailedRescanSafe(t, m)
 
 			if m.scanning {
 				t.Fatal("expected scanning to stop after failed post-delete rescan")
@@ -231,12 +256,6 @@ func TestPostDeleteRescanFailureClearsStaleRows(t *testing.T) {
 			}
 			if !strings.Contains(view, "Scan failed:") {
 				t.Fatalf("expected Scan failed in View(), got:\n%s", view)
-			}
-
-			updated, _ = m.updateKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
-			m = updated.(model)
-			if m.deleteConfirm || m.deleteTarget != nil {
-				t.Fatalf("Backspace must not confirm delete after failed post-delete rescan: confirm=%v target=%+v", m.deleteConfirm, m.deleteTarget)
 			}
 		})
 	}
