@@ -2736,3 +2736,53 @@ out=$(mole_print_release_highlights 9.8.7)
 SCRIPT
  [ "$status" -eq 0 ]
 }
+
+@test "update keeps a relative Cellar link under a custom prefix out of manual installation" {
+	local prefix="$TEST_ROOT/custom brew"
+	mkdir -p "$prefix/bin" "$prefix/Cellar/mole/9.9.9/bin"
+	touch "$prefix/Cellar/mole/9.9.9/bin/mole"
+	ln -s ../Cellar/mole/9.9.9/bin/mole "$prefix/bin/mole"
+
+	run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_ENTRY_SCRIPT="$prefix/bin/mole" /bin/bash <<'EOF'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/update.sh"
+VERSION=9.9.9
+brew_mole_formula_installed() { return 1; }
+update_via_homebrew() { echo "BREW $1"; }
+resolve_latest_stable_version() { touch "$HOME/manual"; return 1; }
+update_mole
+EOF
+	[ "$status" -eq 0 ]
+	[ "$output" = "BREW 9.9.9" ]
+	[ ! -e "$HOME/manual" ]
+}
+
+@test "update discards partial installers after curl retries without running them or self-healing" {
+	touch "$HOME/mole"
+	run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_ENTRY_SCRIPT="$HOME/mole" /bin/bash <<'EOF'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/update.sh"
+VERSION=1.0.0
+SCRIPT_DIR="$HOME"
+resolve_latest_stable_version() { echo 2.0.0; }
+get_install_channel() { echo stable; }
+sleep() { :; }
+mktemp_file() { echo "$HOME/staged"; }
+curl() {
+    printf '%s\n' "$*" >> "$HOME/attempts"
+    [[ "${!#}" == "$HOME/staged" ]] || return 22
+    printf '#!/bin/bash\ntouch "$HOME/ran"\n' > "$HOME/staged"
+    return 18
+}
+update_install_requires_sudo() { touch "$HOME/auth-check"; return 1; }
+_update_self_heal_reinstall() { touch "$HOME/heal"; return 1; }
+update_mole
+EOF
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"curl error: 18"* ]] || return 1
+	[ "$(grep -c '/V2.0.0/install.sh' "$HOME/attempts")" -eq 3 ]
+	[ ! -e "$HOME/staged" ]
+	[ ! -e "$HOME/ran" ]
+	[ ! -e "$HOME/auth-check" ]
+	[ ! -e "$HOME/heal" ]
+}
