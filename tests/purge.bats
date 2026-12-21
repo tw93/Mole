@@ -3451,6 +3451,77 @@ EOF
 }
 
 # Integration test for bin scanning
+@test "purge drops a failed unit read even when another root covers its partial results" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+mkdir -p "$HOME/www/"{bad,good}/dist
+touch "$HOME/www/"{bad,good}/package.json
+PURGE_SEARCH_PATHS=("$HOME/www" "$HOME/www/bad")
+scan_purge_targets() {
+    if [[ "$1" == "$HOME/www" ]]; then
+        printf '%s\n' "$1/good/dist" > "$2"
+    else
+        printf '%s\n' "$1/dist" > "$2"
+        printf '%s\n' "$2" > "$HOME/bad-unit"
+    fi
+}
+cat() {
+    if [[ -f "$HOME/bad-unit" && "${1:-}" == "$(< "$HOME/bad-unit")" ]]; then
+        command cat "$1"
+        echo hit > "$HOME/injected"
+        return 7
+    fi
+    command cat "$@"
+}
+get_dir_size_kb() { echo 4; }
+is_recently_modified() { _PURGE_ACTIVITY_STATE=old; return 1; }
+purge_target_activity_still_safe() { return 0; }
+safe_remove() { printf 'REVIEW:%s\n' "$1"; }
+MOLE_DRY_RUN=1 clean_project_artifacts </dev/null
+[[ -s "$HOME/injected" && "$PURGE_RUN_OUTCOME" == incomplete ]]
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"REVIEW:$HOME/www/good/dist"* ]] || { echo "$output"; return 1; }
+	[[ "$output" != *"REVIEW:$HOME/www/bad/dist"* ]] || { echo "$output"; return 1; }
+}
+
+@test "purge rejects partial deduplication output on sort failure" {
+	local code
+	for code in 7 124 130; do
+		run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" FAIL_CODE="$code" XDG_CACHE_HOME="$HOME/cache-$code" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+export MOLE_SKIP_MAIN=1 MOLE_DRY_RUN=1
+source "$PROJECT_ROOT/bin/purge.sh"
+mkdir -p "$HOME/www/good/dist"
+touch "$HOME/www/good/package.json"
+PURGE_SEARCH_PATHS=("$HOME/www")
+scan_purge_targets() { printf '%s\n' "$1/good/dist" > "$2"; }
+sort() {
+    if [[ "${1:-}" == -u && "${2:-}" == *mole-purge-dedupe* ]]; then
+        command sort "$@"
+        echo hit > "$HOME/sort-failed-$FAIL_CODE"
+        return "$FAIL_CODE"
+    fi
+    command sort "$@"
+}
+get_dir_size_kb() { echo 4; }
+is_recently_modified() { _PURGE_ACTIVITY_STATE=old; return 1; }
+purge_target_activity_still_safe() { return 0; }
+safe_remove() { printf 'REVIEW:%s\n' "$1"; }
+log_operation_session_end() { echo "END:$*"; }
+start_purge
+[[ -f "$XDG_CACHE_HOME/mole/purge_scanning" ]] || exit 2
+perform_purge </dev/null
+EOF
+		[ "$status" -eq "$code" ] || { echo "$output"; return 1; }
+		[ -s "$HOME/sort-failed-$code" ]
+		[ ! -e "$HOME/cache-$code/mole/purge_scanning" ]
+		[[ "$output" != *"REVIEW:"* ]] || { echo "$output"; return 1; }
+		[[ "$output" == *"END:purge 0 0"* ]] || { echo "$output"; return 1; }
+	done
+}
+
 @test "scan_purge_targets: includes .NET bin directories with Debug/Release" {
 	mkdir -p "$HOME/www/dotnet-app/bin/Debug"
 	touch "$HOME/www/dotnet-app/MyProject.csproj"

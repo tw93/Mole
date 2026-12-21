@@ -3352,7 +3352,7 @@ clean_project_artifacts() {
 
     # Collect all results and deduplicate once. This avoids an O(N²) shell loop
     # when overlapping search roots produce the same artifact many times.
-    local dedupe_output
+    local dedupe_output unit_results sorted_results="" merge_rc=0
     dedupe_output=$(mktemp_file "mole-purge-dedupe") || return 1
     # Candidates a completed discovery probe already found clean. The review
     # below walks only the rest: a repeat walk of every artifact tree was the
@@ -3395,7 +3395,12 @@ clean_project_artifacts() {
             scan_status=1
         fi
         if [[ $scan_status -eq 0 ]]; then
-            if cat "$scan_output" >> "$dedupe_output"; then
+            # A failed read can leave complete lines behind. An overlapping
+            # root could otherwise bind those lines as its own candidates.
+            if unit_results=$(cat "$scan_output"); then
+                if [[ -n "$unit_results" ]]; then
+                    printf '%s\n' "$unit_results" >> "$dedupe_output" || merge_rc=$?
+                fi
                 completed_scan_count=$((completed_scan_count + 1))
                 root_completed[scan_index]=true
                 if [[ -s "${scan_output}.verified" ]]; then
@@ -3405,6 +3410,10 @@ clean_project_artifacts() {
                     done < "${scan_output}.verified"
                 fi
             else
+                scan_status=$?
+                if mole_rc_signal "$scan_status"; then
+                    merge_rc=$scan_status
+                fi
                 scan_status=1
                 debug_log "Purge scan output unreadable: ${unit_paths[$unit_index]}"
             fi
@@ -3432,14 +3441,22 @@ clean_project_artifacts() {
             scan_statuses[scan_index]=0
         fi
     done
-    if [[ -s "$dedupe_output" ]]; then
-        while IFS= read -r item; do
-            [[ -n "$item" ]] && all_found_items+=("$item")
-        done < <(LC_COLLATE=C sort -u "$dedupe_output")
+    # Do not publish a sorted prefix before sort reports success.
+    if [[ $merge_rc -eq 0 && -s "$dedupe_output" ]]; then
+        sorted_results=$(LC_COLLATE=C sort -u "$dedupe_output") || merge_rc=$?
     fi
     rm -f "$dedupe_output"
-    # Restore caller traps after this function completes.
     _restore_purge_scan_traps
+    if [[ $merge_rc -ne 0 ]]; then
+        PURGE_RUN_OUTCOME="scan_failed"
+        # perform_purge must stop the monitor and close the operation log
+        # before returning the failure under errexit.
+        PURGE_SCAN_FAILURE_STATUS=$merge_rc
+        return 0
+    fi
+    while IFS= read -r item; do
+        [[ -n "$item" ]] && all_found_items+=("$item")
+    done <<< "$sorted_results"
     if [[ $failed_scan_count -gt 0 ]]; then
         PURGE_RUN_OUTCOME="incomplete"
         local root_text="root"

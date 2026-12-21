@@ -235,6 +235,7 @@ perform_purge() {
         echo -e "${PURPLE_BOLD}Purge Project Artifacts${NC}"
     fi
 
+    local PURGE_SCAN_FAILURE_STATUS=1
     clean_project_artifacts
     local purge_outcome="${PURGE_RUN_OUTCOME:-scan_failed}"
 
@@ -247,7 +248,7 @@ perform_purge() {
             # start_purge already wrote the start marker; without the end
             # marker mo history lists this finished run as never ended.
             log_operation_session_end "purge" 0 0
-            [[ "$purge_outcome" != "scan_failed" ]] || return 1
+            [[ "$purge_outcome" != "scan_failed" ]] || return "$PURGE_SCAN_FAILURE_STATUS"
             return 0
             ;;
         completed | incomplete) ;;
