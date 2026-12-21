@@ -5532,3 +5532,24 @@ scan_installed_apps "$INSTALLED_OUT"
 EOF
     [ "$status" -ne 0 ]
 }
+
+@test "scan_installed_apps indexes real bundles but skips broken and cyclic app links" {
+    local fixture="$BATS_TEST_TMPDIR/home" apps="$BATS_TEST_TMPDIR/home/Applications"
+    mkdir -p "$fixture/bin" "$apps/Real.app/Contents"
+    /usr/bin/plutil -create xml1 "$apps/Real.app/Contents/Info.plist"
+    /usr/bin/plutil -insert CFBundleIdentifier -string com.example.real "$apps/Real.app/Contents/Info.plist"
+    ln -s "$fixture/Missing.app" "$apps/Broken.app"
+    ln -s Loop.app "$apps/Loop.app"
+
+    # Keep the real find predicates for the fixture and exclude host inventories.
+    cat > "$fixture/bin/find" <<'SH'
+#!/bin/sh
+[ "$1" = "$HOME/Applications" ] || exit 0
+exec /usr/bin/find "$@"
+SH
+    printf '#!/bin/sh\nexit 0\n' > "$fixture/bin/lsappinfo"
+    chmod +x "$fixture/bin/find" "$fixture/bin/lsappinfo"
+    _scan_launch_agent_claims "$fixture" PATH="$fixture/bin:$PATH"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$fixture/installed.txt")" = com.example.real ]
+}
