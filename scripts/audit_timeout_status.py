@@ -18,6 +18,9 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {PROJECT_ROOT / "lib" / "core" / "timeout.sh"}
+# Numeric case arms can group a timeout with signals, e.g. (130|124|143).
+STATUS = r"""(?:[0-9]+|'[0-9]+'|"[0-9]+")"""
+CASE_ARM = re.compile(rf"^\s*\(?\s*({STATUS}(?:\s*\|\s*{STATUS})+)\s*\)")
 COMPARISON = re.compile(
     r"(?:-eq|-ne|==|!=)\s*[\"']?124\b"
     r"|\b124\s*(?:-eq|-ne|==|!=)"
@@ -37,7 +40,8 @@ def inspect_file(path: Path) -> list[int]:
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if line.lstrip().startswith("#"):
             continue
-        if COMPARISON.search(line):
+        arm = CASE_ARM.match(line)
+        if COMPARISON.search(line) or (arm and "124" in re.findall(r"[0-9]+", arm[1])):
             findings.append(number)
     return findings
 
