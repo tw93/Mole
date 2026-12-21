@@ -162,8 +162,14 @@ EOF
     local rel_link="$SANDBOX/sys_dangling_rel"
     local rel_missing_prefix="$SANDBOX/sys_dangling_rel_missing_prefix"
     ln -s "/System/Library/missing_dir/missing" "$abs_link"
-    ln -s "../../../../../../../../../../../../System/Library/missing_dir/missing" "$rel_link"
-    ln -s "missing_intermediate/../../../../../../../../../../../../System/Library/missing_dir/missing" "$rel_missing_prefix"
+    # Reach the filesystem root even in a deeply nested checkout.
+    local parent="$SANDBOX" up=""
+    while [[ -n "$parent" && "$parent" != "/" ]]; do
+        up="../$up"
+        parent="${parent%/*}"
+    done
+    ln -s "${up}System/Library/missing_dir/missing" "$rel_link"
+    ln -s "missing_intermediate/../${up}System/Library/missing_dir/missing" "$rel_missing_prefix"
 
     run /bin/bash --noprofile --norc <<EOF
 $(prelude)
