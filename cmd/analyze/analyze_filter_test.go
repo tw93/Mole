@@ -521,3 +521,30 @@ func filterRuneModel(t *testing.T, m model, r rune) model {
 	m, _ = filterRune(t, m, r)
 	return m
 }
+
+func TestTrashConfirmationRequiresAnEnterPress(t *testing.T) {
+	m := treeFixture()
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+	m = next.(model)
+	if cmd != nil || !m.deleteConfirm || m.deleteTarget == nil {
+		t.Fatal("Delete did not open a confirmation")
+	}
+	target := m.deleteTarget.Path
+	for _, input := range []tea.Msg{
+		tea.PasteMsg{Content: "\r"},
+		tea.KeyReleaseMsg{Code: tea.KeyEnter},
+		tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt},
+		tea.KeyPressMsg{Code: tea.KeyDown},
+	} {
+		next, cmd = m.Update(input)
+		m = next.(model)
+		if cmd != nil || m.deleting || !m.deleteConfirm || m.deleteTarget == nil || m.deleteTarget.Path != target || m.selected != 0 {
+			t.Fatalf("%T (%v) dispatched an action or changed the pending target", input, input)
+		}
+	}
+	// Check dispatch only. Never run the returned Trash command.
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil || !next.(model).deleting || next.(model).deleteConfirm {
+		t.Fatal("plain Enter did not dispatch the confirmed move")
+	}
+}
