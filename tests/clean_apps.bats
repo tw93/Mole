@@ -292,7 +292,7 @@ PLIST
 cat > "$HOME/stub-bin/find" <<'SH'
 #!/bin/sh
 if [ "${1:-}" = "$HOME/Applications" ]; then
-    printf '%s\n' "$HOME/Applications/ProbeApp.app"
+    printf '%s\0' "$HOME/Applications/ProbeApp.app"
 fi
 exit 0
 SH
@@ -335,15 +335,15 @@ case "$root" in
 esac
 if [ "${1:-}" != "-maxdepth" ] ||
     [ "${2:-}" != "3" ] ||
-    [ "${3:-}" != "-type" ] ||
-    [ "${4:-}" != "d" ] ||
-    [ "${5:-}" != "-iname" ] ||
-    [ "${6:-}" != "*.app" ]; then
+    [ "${3:-}" != "-iname" ] ||
+    [ "${4:-}" != "*.app" ] ||
+    [ "${5:-}" != "(" ] ||
+    [ "${6:-} ${7:-} ${8:-} ${9:-} ${10:-} ${11:-} ${12:-}" != "-type d -o -type l ) -print0" ]; then
     exit 64
 fi
 
 if [ "$root" = "$HOME/Applications" ]; then
-    printf '%s\n' "$HOME/Applications/Ordered.app"
+    printf '%s\0' "$HOME/Applications/Ordered.app"
 fi
 SH
 chmod +x "$stub_dir/find"
@@ -525,7 +525,7 @@ _assert_launch_agent_claims() {
     cat > "$agent_home/preamble.sh" <<'SH'
 run_with_timeout() {
     shift
-    case " $* " in *" /usr/bin/stat "*) return 124 ;; esac
+    case " $* " in *" /usr/bin/stat -f %N "*) return 124 ;; esac
     "$@"
 }
 SH
@@ -972,7 +972,7 @@ if [ "${1:-}" = "$HOME/Applications" ]; then
     exit 64
 fi
 if [ "${1:-}" = "/Applications" ]; then
-    printf '%s\n' "$HOME/Applications/Partial.app"
+    printf '%s\0' "$HOME/Applications/Partial.app"
 fi
 exit 0
 SH
@@ -1029,7 +1029,7 @@ mkdir -p "$stub_dir"
 cat > "$stub_dir/find" <<'SH'
 #!/bin/sh
 if [ "${1:-}" = "$HOME/Applications" ]; then
-    printf '%s\n' "$HOME/Applications/Broken.app"
+    printf '%s\0' "$HOME/Applications/Broken.app"
 fi
 exit 0
 SH
@@ -1089,7 +1089,7 @@ mkdir -p "$stub_dir"
 cat > "$stub_dir/find" <<'SH'
 #!/bin/sh
 if [ "${1:-}" = "$HOME/Applications" ]; then
-    printf '%s\n' "$HOME/Applications/$BAD_APP_NAME"
+    printf '%s\0' "$HOME/Applications/$BAD_APP_NAME"
 fi
 exit 0
 SH
@@ -5462,7 +5462,7 @@ mkdir -p "$HOME/bin" "$HOME/Applications/"{Alpha,Beta}.app/Contents
 cat > "$HOME/bin/find" <<'FIND'
 #!/bin/bash
 if [[ $1 == "$HOME/Applications" ]]; then
-    printf '%s\n' "$HOME/Applications/Alpha.app" "$HOME/Applications/Beta.app"
+    printf '%s\0' "$HOME/Applications/Alpha.app" "$HOME/Applications/Beta.app"
 fi
 FIND
 chmod +x "$HOME/bin/find"
@@ -5552,4 +5552,101 @@ SH
     _scan_launch_agent_claims "$fixture" PATH="$fixture/bin:$PATH"
     [ "$status" -eq 0 ]
     [ "$(cat "$fixture/installed.txt")" = com.example.real ]
+}
+
+@test "a linked app protects its helper until removed (#2459)" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+mkdir -p "$HOME/bin" "$HOME/Applications" "$HOME/vendor/Real.app/Contents"
+cat > "$HOME/bin/find" <<'SH'
+#!/bin/sh
+[ "$1" = "$HOME/Applications" ] || exit 0
+exec /usr/bin/find "$@"
+SH
+printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/lsappinfo"
+chmod +x "$HOME/bin/find" "$HOME/bin/lsappinfo"
+export PATH="$HOME/bin:$PATH"
+apps="$HOME/Applications"
+target="$HOME/vendor/Real.app"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string org.example.linked' "$target/Contents/Info.plist"
+ln -s "$target" "$apps/Linked App.app"
+ln -s missing "$apps/Dead.app"
+ln -s Loop.app "$apps/Loop.app"
+ln -s "$target/Contents/Info.plist" "$apps/File.app"
+# Exercise only the two read-only predicates, leaving the no-auth gate intact.
+eval "$(sed -n '/^    _orphan_service_label_has_installed_app() {/,/^    }$/p; /^    _live_helper_app_ruled_out() {/,/^    }$/p' "$PROJECT_ROOT/lib/clean/apps.sh")"
+declare -F _orphan_service_label_has_installed_app _live_helper_app_ruled_out >/dev/null
+bundle_has_installed_app() { return 1; }
+mole_spotlight_answers_bundle_queries() { return 0; }
+service_cleanup_deadline=$((SECONDS + 60))
+helper=org.example.linked.helper
+cache="$HOME/.cache/mole/installed_apps_cache"
+for phase in fresh legacy denied removed; do
+    case "$phase" in
+        legacy) printf '%s\n' org.example.other '# mole-installed-apps-cache:v3:complete' > "$cache" ;;
+        denied)
+            mv "$cache" "$HOME/expired"
+            STAT_BSD=/usr/bin/false
+            ;;
+        removed)
+            [[ ! -e "$cache" ]] || exit 1
+            STAT_BSD=/usr/bin/stat
+            mv "$apps/Linked App.app" "$HOME/detached"
+            ;;
+    esac
+    orphan_app_index_state=""
+    rc=0
+    _live_helper_app_ruled_out "$helper" || rc=$?
+    echo "$phase:${orphan_app_index_state}:$rc"
+    if [[ "$phase" == denied ]]; then
+        [[ "$orphan_app_index_state" == unavailable && $rc -eq 1 ]] || exit 1
+        continue
+    fi
+    [[ "$orphan_app_index_state" == ready ]] || exit 1
+    if [[ "$phase" == removed ]]; then
+        [[ $rc -eq 0 ]] || exit 1
+    else
+        [[ $rc -eq 1 ]] || exit 1
+        grep -Fxq org.example.linked "$orphan_app_index"
+    fi
+done
+EOF
+    [ "$status" -eq 0 ] || return 1
+    [[ "$output" == *"fresh:ready:1"* ]] || return 1
+    [[ "$output" == *"legacy:ready:1"* ]] || return 1
+    [[ "$output" == *"denied:unavailable:1"* ]] || return 1
+    [[ "$output" == *"removed:ready:0"* ]]
+}
+
+@test "installed application inventory rejects a truncated path and an exhausted worker budget" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+mkdir -p "$HOME/bin" "$HOME/Applications"
+printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/lsappinfo"
+cat > "$HOME/bin/find" <<'SH'
+#!/bin/sh
+[ "$1" = "$HOME/Applications" ] || exit 0
+if [ "$MODE" = truncated ]; then
+    printf '%s' "$HOME/Applications/Incomplete.app"
+else
+    printf '%s\0' "$HOME/Applications/Linked.app"
+fi
+SH
+chmod +x "$HOME/bin/find" "$HOME/bin/lsappinfo"
+export PATH="$HOME/bin:$PATH"
+ln -s missing "$HOME/Applications/Linked.app"
+for MODE in truncated expired; do
+    export MODE
+    if [[ "$MODE" == expired ]]; then
+        _mole_timeout_with_deadline() { return 124; }
+    fi
+    if scan_installed_apps "$HOME/list"; then exit 1; fi
+    [[ ! -e "$HOME/.cache/mole/installed_apps_cache" ]] || exit 1
+done
+EOF
+    [ "$status" -eq 0 ]
 }
