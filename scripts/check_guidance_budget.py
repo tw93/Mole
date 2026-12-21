@@ -63,7 +63,18 @@ def rule_paths(text: str) -> list[str]:
     end = text.find("\n---", 4)
     if end == -1:
         return []
-    return re.findall(r'^\s*-\s*"([^"]+)"\s*$', text[4:end], re.M)
+    paths = []
+    in_paths = False
+    for line in text[4:end].splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace() and not line.startswith("- "):
+            in_paths = bool(re.fullmatch(r"paths:\s*(?:#.*)?", line))
+        elif in_paths:
+            item = re.fullmatch(r'\s*-\s*"([^"]+)"\s*(?:#.*)?', line)
+            if item:
+                paths.append(item.group(1))
+    return paths
 
 
 def tracked_files() -> list[str] | None:
