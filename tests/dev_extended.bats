@@ -3731,3 +3731,22 @@ sys.exit(1 if bad or missing else 0)
 PY
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "clean_xcode_xctest_devices stops when Xcode starts after the first clone" {
+    local root="$HOME/RacingXCTestDevices"
+    mkdir -p "$root"/{11111111,22222222,33333333}-2222-3333-4444-555555555555
+    run env MOLE_XCODE_XCTEST_DEVICES_DIR="$root" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=false
+pgrep() { [[ -f "$BATS_TEST_TMPDIR/xcode-started" && "$2" == *Xcode* ]]; }
+_coresimulator_booted_device_state() { return 1; }
+safe_remove() {
+    printf '%s\n' "$1" >> "$BATS_TEST_TMPDIR/xcode-started"
+}
+clean_xcode_xctest_devices
+EOF
+    [ "$status" -eq 0 ] || return 1
+    [ "$(wc -l < "$BATS_TEST_TMPDIR/xcode-started")" -eq 1 ] || return 1
+    [[ "$(cat "$BATS_TEST_TMPDIR/xcode-started")" == "$root/"*-2222-3333-4444-555555555555 ]]
+}
