@@ -41,8 +41,18 @@ _repair_preference_plists_lint_batch() {
         return 2
     fi
 
-    if _mole_plutil_lint "${batch[@]}" > /dev/null 2>&1; then
+    local batch_lint_rc=0
+    _mole_plutil_lint "${batch[@]}" > /dev/null 2>&1 || batch_lint_rc=$?
+    if [[ $batch_lint_rc -eq 0 ]]; then
         return 0
+    fi
+    if mole_rc_signal "$batch_lint_rc"; then
+        return "$batch_lint_rc"
+    fi
+    # plutil -lint exits 1 for an invalid plist; any other nonzero status
+    # (for example exec failure) leaves the batch unknown instead of splitting.
+    if [[ $batch_lint_rc -ne 1 ]]; then
+        return 3
     fi
 
     if ((count > 1)); then
@@ -67,14 +77,29 @@ _repair_preference_plists_lint_batch() {
         fi
         return 0
     fi
-    _mole_plutil_lint "$candidate" > /dev/null 2>&1 && return 0
+    local single_lint_rc=0
+    _mole_plutil_lint "$candidate" > /dev/null 2>&1 || single_lint_rc=$?
+    if [[ $single_lint_rc -eq 0 ]]; then
+        return 0
+    fi
+    if mole_rc_signal "$single_lint_rc"; then
+        return "$single_lint_rc"
+    fi
+    if [[ $single_lint_rc -ne 1 ]]; then
+        return 3
+    fi
     if declare -f should_protect_path > /dev/null 2>&1 && should_protect_path "$candidate"; then
         return 0
     fi
     if declare -f is_path_whitelisted > /dev/null 2>&1 && is_path_whitelisted "$candidate"; then
         return 0
     fi
-    if safe_remove "$candidate" true > /dev/null 2>&1; then
+    local remove_rc=0
+    safe_remove "$candidate" true > /dev/null 2>&1 || remove_rc=$?
+    if mole_rc_signal "$remove_rc"; then
+        return "$remove_rc"
+    fi
+    if [[ $remove_rc -eq 0 ]]; then
         debug_file_action "Removed corrupted preference" "$candidate"
         _repaired_broken_count=$((_repaired_broken_count + 1))
     fi
@@ -111,6 +136,7 @@ _repair_preference_plists_in_dir() {
     # run. Returns 1 when it stopped early so callers can report partial results.
     local deadline=$((SECONDS + ${MOLE_TIMEOUT_HINT_SCAN_SEC:-15}))
     local partial=0
+    local lint_failed=0
     local batch_size=512
     local -a batch=()
     local _repaired_broken_count=0
@@ -129,30 +155,48 @@ _repair_preference_plists_in_dir() {
             batch_rc=0
             _repair_preference_plists_lint_batch "$protect_loginwindow" "$deadline" "${batch[@]}" || batch_rc=$?
             batch=()
+            if mole_rc_signal "$batch_rc"; then
+                echo "$_repaired_broken_count"
+                return "$batch_rc"
+            fi
             if [[ $batch_rc -eq 2 ]]; then
                 partial=1
+                break
+            elif [[ $batch_rc -ne 0 ]]; then
+                lint_failed=1
                 break
             fi
         fi
     done < <(command find "${find_args[@]}" 2> /dev/null || true)
 
-    if [[ $partial -eq 0 && ${#batch[@]} -gt 0 ]]; then
+    if [[ $partial -eq 0 && $lint_failed -eq 0 && ${#batch[@]} -gt 0 ]]; then
         if [[ $SECONDS -ge $deadline ]]; then
             partial=1
         else
             batch_rc=0
             _repair_preference_plists_lint_batch "$protect_loginwindow" "$deadline" "${batch[@]}" || batch_rc=$?
-            [[ $batch_rc -ne 2 ]] || partial=1
+            if mole_rc_signal "$batch_rc"; then
+                echo "$_repaired_broken_count"
+                return "$batch_rc"
+            fi
+            if [[ $batch_rc -eq 2 ]]; then
+                partial=1
+            elif [[ $batch_rc -ne 0 ]]; then
+                lint_failed=1
+            fi
         fi
     fi
 
     echo "$_repaired_broken_count"
+    if [[ $lint_failed -ne 0 ]]; then
+        return 2
+    fi
     return "$partial"
 }
 
 # Remove corrupted preference files.
 # Prints the repaired count; returns 1 when a scan stopped at its time
-# budget and the count is therefore partial.
+# budget (partial), 2 when plutil failed to validate, or a signal status.
 fix_broken_preferences() {
     local prefs_dir="$HOME/Library/Preferences"
     [[ -d "$prefs_dir" ]] || return 0
@@ -160,14 +204,40 @@ fix_broken_preferences() {
     local broken_count=0
     local repaired_count=0
     local partial=0
+    local lint_failed=0
+    local dir_rc=0
 
-    repaired_count=$(_repair_preference_plists_in_dir "$prefs_dir" 1 true) || partial=1
-    broken_count=$((broken_count + repaired_count))
+    repaired_count=$(_repair_preference_plists_in_dir "$prefs_dir" 1 true) || dir_rc=$?
+    broken_count=$((broken_count + ${repaired_count:-0}))
+    if mole_rc_signal "$dir_rc"; then
+        echo "$broken_count"
+        return "$dir_rc"
+    fi
+    if [[ $dir_rc -eq 2 ]]; then
+        lint_failed=1
+    elif [[ $dir_rc -ne 0 ]]; then
+        partial=1
+    fi
 
     # Check ByHost preferences recursively.
-    repaired_count=$(_repair_preference_plists_in_dir "$prefs_dir/ByHost" 0 false) || partial=1
-    broken_count=$((broken_count + repaired_count))
+    if [[ $lint_failed -eq 0 ]]; then
+        dir_rc=0
+        repaired_count=$(_repair_preference_plists_in_dir "$prefs_dir/ByHost" 0 false) || dir_rc=$?
+        broken_count=$((broken_count + ${repaired_count:-0}))
+        if mole_rc_signal "$dir_rc"; then
+            echo "$broken_count"
+            return "$dir_rc"
+        fi
+        if [[ $dir_rc -eq 2 ]]; then
+            lint_failed=1
+        elif [[ $dir_rc -ne 0 ]]; then
+            partial=1
+        fi
+    fi
 
     echo "$broken_count"
+    if [[ $lint_failed -ne 0 ]]; then
+        return 2
+    fi
     return "$partial"
 }

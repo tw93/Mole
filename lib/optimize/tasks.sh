@@ -394,12 +394,16 @@ opt_fix_broken_configs() {
     fi
 
     local broken_prefs=""
-    local prefs_partial=0
-    broken_prefs=$(fix_broken_preferences) || prefs_partial=1
+    local prefs_rc=0
+    broken_prefs=$(fix_broken_preferences) || prefs_rc=$?
     broken_prefs=${broken_prefs:-0}
 
     if [[ "$spinner_started" == "true" ]]; then
         stop_inline_spinner
+    fi
+
+    if mole_rc_signal "$prefs_rc"; then
+        return "$prefs_rc"
     fi
 
     if [[ "${MO_DEBUG:-}" == "1" ]]; then
@@ -407,6 +411,14 @@ opt_fix_broken_configs() {
     fi
 
     export OPTIMIZE_CONFIGS_REPAIRED="${broken_prefs}"
+    if [[ $prefs_rc -eq 2 ]]; then
+        echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to validate preference files"
+        optimize_task_result_from_counts "$broken_prefs" 1
+        return 0
+    fi
+
+    local prefs_partial=0
+    [[ $prefs_rc -eq 0 ]] || prefs_partial=1
     if [[ $broken_prefs -gt 0 ]]; then
         if [[ $prefs_partial -ne 0 ]]; then
             echo -e "  ${YELLOW}${ICON_WARNING}${NC} Preference scan hit its time budget, repaired ${broken_prefs:-0} so far"
