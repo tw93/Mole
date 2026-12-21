@@ -37,7 +37,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLAIN_TAG = re.compile(r"^V(\d+)\.(\d+)\.(\d+)$")
 # A sentence may end right after a tag ("released in V1.68.0."); V1.68.0-linux is not plain.
-PLAIN_TAG_IN_TEXT = re.compile(r"(?<![\w.-])V\d+\.\d+\.\d+(?![\w-]|\.\d)")
+PLAIN_TAG_IN_TEXT = re.compile(r"(?<![\w.-])V\d+\.\d+\.\d+(?![\w+-]|\.\w)")
 SHORT_SHA = re.compile(r"`([0-9a-f]{7,12})`")
 ANY_SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 FIX_SUBJECT = re.compile(r"^fix(\([^)]*\))?!?:")
