@@ -1161,7 +1161,10 @@ show_version() {
     local sip_status
     if command -v csrutil > /dev/null; then
         sip_status=$(csrutil status 2> /dev/null | grep -o "enabled\|disabled" || echo "Unknown")
-        sip_status="$(LC_ALL=C tr '[:lower:]' '[:upper:]' <<< "${sip_status:0:1}")${sip_status:1}"
+        case "$sip_status" in
+            enabled) sip_status="Enabled" ;;
+            disabled) sip_status="Disabled" ;;
+        esac
     else
         sip_status="Unknown"
     fi
