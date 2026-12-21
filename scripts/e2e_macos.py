@@ -325,25 +325,48 @@ def install(run):
     return f"installed {APP_PATH}, notarized, team {team.group(1) if team else 'unknown'}"
 
 
+def wait_for_fixture_traces(timeout):
+    """Wait for two matching nonempty inventories, bounded even if writes continue."""
+    deadline = time.monotonic() + timeout
+    previous = []
+    while True:
+        current = fixture_traces()
+        remaining = deadline - time.monotonic()
+        if current and current == previous:
+            return current
+        if remaining <= 0:
+            return []
+        previous = current
+        time.sleep(min(0.5, remaining))
+
+
 def launch(run):
     capture(["/usr/bin/open", "-g", str(APP_PATH)])
     deadline = time.monotonic() + 30
     while not fixture_pids():
-        if time.monotonic() > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             raise StepFailed(f"{FIXTURE_APP} never started")
-        time.sleep(0.5)
-    time.sleep(10)
+        time.sleep(min(0.5, remaining))
+    # Some traces are only flushed on exit. Always stop the fixture first.
+    wait_for_fixture_traces(10)
     for pid in fixture_pids():
         os.kill(pid, signal.SIGTERM)
     deadline = time.monotonic() + 15
     while fixture_pids():
-        if time.monotonic() > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             for pid in fixture_pids():
                 os.kill(pid, signal.SIGKILL)
+            deadline = time.monotonic() + 2
+            while fixture_pids():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise StepFailed(f"{FIXTURE_APP} did not stop after SIGKILL")
+                time.sleep(min(0.5, remaining))
             break
-        time.sleep(0.5)
-    time.sleep(2)
-    run.leftovers = fixture_traces()
+        time.sleep(min(0.5, remaining))
+    run.leftovers = wait_for_fixture_traces(2)
     if not run.leftovers:
         raise StepFailed(f"{FIXTURE_APP} left nothing behind, so the uninstall has nothing to prove")
     return f"{len(run.leftovers)} leftovers: " + ", ".join(Path(p).name for p in run.leftovers)

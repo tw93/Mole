@@ -18,6 +18,89 @@ E2E = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(E2E)
 
 
+class LaunchTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.now = 0
+        self.stopped = None
+        self.run_state = SimpleNamespace(leftovers=[])
+        stack.enter_context(patch.object(E2E, "capture"))
+        stack.enter_context(patch.object(E2E, "time", monotonic=lambda: self.now, sleep=self.advance))
+        stack.enter_context(patch.object(E2E.os, "kill", side_effect=self.stop))
+        self.pids = stack.enter_context(patch.object(E2E, "fixture_pids", side_effect=self.running))
+        self.traces = stack.enter_context(patch.object(E2E, "fixture_traces"))
+
+    def advance(self, seconds):
+        self.assertGreater(seconds, 0)
+        self.now += seconds
+        self.assertLessEqual(self.now, 57)
+
+    def running(self):
+        return [123] if self.stopped is None else []
+
+    def stop(self, pid, sig):
+        self.assertEqual((pid, sig), (123, E2E.signal.SIGTERM))
+        self.stopped = self.now
+
+    def test_fast_launch_waits_for_a_stable_nonempty_snapshot(self):
+        self.traces.side_effect = lambda: ["a"] if self.now < 0.5 else ["a", "b"]
+        E2E.launch(self.run_state)
+        self.assertGreaterEqual(self.stopped, 1)
+        self.assertLess(self.stopped, 10)
+        self.assertEqual(self.run_state.leftovers, ["a", "b"])
+
+    def test_slow_launch_and_traces_first_written_on_exit(self):
+        self.pids.side_effect = lambda: [] if self.now < 29 else self.running()
+        self.traces.side_effect = lambda: ["late"] if self.now >= 40 else []
+        E2E.launch(self.run_state)
+        self.assertEqual(self.stopped, 39)
+        self.assertEqual(self.run_state.leftovers, ["late"])
+
+    def test_no_traces_still_terminates_fixture_and_refuses_uninstall(self):
+        self.traces.return_value = []
+        with self.assertRaisesRegex(E2E.StepFailed, "left nothing"):
+            E2E.launch(self.run_state)
+        self.assertEqual(self.stopped, 10)
+        self.assertEqual(self.now, 12)
+
+    def test_changing_traces_stop_at_deadline(self):
+        self.traces.side_effect = lambda: [str(self.now)]
+        self.assertEqual(E2E.wait_for_fixture_traces(1.25), [])
+        self.assertEqual(self.now, 1.25)
+
+    def test_unstable_inventory_refuses_uninstall(self):
+        self.traces.side_effect = lambda: ["a"] if self.stopped is None else [str(self.now)]
+        with self.assertRaisesRegex(E2E.StepFailed, "left nothing"):
+            E2E.launch(self.run_state)
+        self.assertEqual(self.run_state.leftovers, [])
+
+    def test_shutdown_timeout_signals_only_the_fixture(self):
+        self.traces.return_value = ["a"]
+        self.pids.side_effect = lambda: [123]
+        signals = []
+        with patch.object(E2E.os, "kill", side_effect=lambda pid, sig: signals.append((self.now, pid, sig))):
+            with self.assertRaisesRegex(E2E.StepFailed, "did not stop"):
+                E2E.launch(self.run_state)
+        self.assertEqual(signals, [(0.5, 123, E2E.signal.SIGTERM), (15.5, 123, E2E.signal.SIGKILL)])
+
+    def test_never_started(self):
+        self.pids.side_effect = lambda: []
+        with self.assertRaisesRegex(E2E.StepFailed, "never started"):
+            E2E.launch(self.run_state)
+        self.assertEqual(self.now, 30)
+        self.assertIsNone(self.stopped)
+        self.traces.assert_not_called()
+
+    def test_preflight_refusal_exits_two(self):
+        with patch.object(E2E.platform, "system", return_value="Darwin"), \
+                patch.object(E2E, "Run") as run, patch("sys.argv", ["e2e", "--skip-build"]), \
+                redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as result:
+            run.return_value.step.side_effect = E2E.Refused("fixture already present")
+            E2E.main()
+        self.assertEqual(result.exception.code, 2)
+
+
 class DependencyTests(unittest.TestCase):
     def run_candidate(self, failed=None, keep_going=True, skip_build=False, download_fixture=None):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
@@ -108,6 +191,7 @@ class DownloadTests(unittest.TestCase):
         asset = {"name": "fixture.dmg", "browser_download_url": "https://fixture.invalid/fixture.dmg",
                  "digest": "sha256:" + hashlib.sha256(image).hexdigest()}
         limited = E2E.urllib.error.HTTPError("https://api.github.com", 403, "rate limit exceeded", {}, None)
+        self.addCleanup(limited.close)
         gh = SimpleNamespace(returncode=0, stdout=json.dumps({"tag_name": "v1", "assets": [asset]}), stderr="")
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp)
