@@ -543,3 +543,18 @@ func TestParsePMSetInternalBatteryMetadataStaysOffUPS(t *testing.T) {
 		})
 	}
 }
+
+func TestParsePMSetZeroChargeAndInvalidReadings(t *testing.T) {
+	got := parsePMSet(`-UPS-0 (id=1) --%; discharging; 1:10 remaining present: true
+ -InternalBattery-0 (id=2) 0%; charging; (no estimate) present: true
+ -UPS-1 (id=3) 75%; discharging; 0:30 remaining present: true`, "Normal", 42, 96)
+	if len(got) != 2 {
+		t.Fatalf("want the empty internal battery and valid UPS, got %+v", got)
+	}
+	if b := got[0]; b.Percent != 0 || b.Status != "charging" || b.TimeLeft != "" || b.CycleCount != 42 {
+		t.Errorf("zero-charge battery = %+v", b)
+	}
+	if b := got[1]; b.Percent != 75 || b.TimeLeft != "0:30" {
+		t.Errorf("following UPS = %+v", b)
+	}
+}
