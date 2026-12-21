@@ -147,6 +147,21 @@ class GateDecisions(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("Next action:", out.getvalue())
 
+    def test_full_run_page_cannot_prove_a_filtered_skip(self):
+        runs = secrets_only() + [{"name": "Other", **GREEN}] * 99 + [{"name": "Check", **RED}]
+
+        def run_list(args):
+            sha = args[args.index("--commit") + 1]
+            limit = int(args[args.index("--limit") + 1])
+            return json.dumps(runs[:limit] if sha == "tag" else all_green())
+
+        with patch.object(gate, "_gh", side_effect=run_list), \
+                patch.object(gate, "commit_for", return_value=(["SYNC.md"], "parent")):
+            notes, problems = gate.evaluate("tw93/Mole", "tag")
+            self.assertTrue(any(p.startswith("Check ") for p in problems), (notes, problems))
+            runs[:100] = all_green() * 20
+            self.assertEqual(gate.evaluate("tw93/Mole", "tag"), ([], []))
+
     def test_a_red_run_on_an_intermediate_docs_commit_blocks(self):
         # README.md is read by Check, so Check ran there and failed.
         notes, problems = evaluate([
