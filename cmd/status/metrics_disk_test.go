@@ -682,6 +682,36 @@ func TestCounterDeltaClampsCounterReset(t *testing.T) {
 	}
 }
 
+func TestAPFSContainerUsageCorrectionThreshold(t *testing.T) {
+	origRun, origExists := runCmd, commandExists
+	t.Cleanup(func() { runCmd, commandExists = origRun, origExists })
+	commandExists = func(name string) bool { return name == "diskutil" }
+
+	const gib = 1 << 30
+	const total, rawUsed = 8 * gib, 5 * gib
+	for _, tc := range []struct {
+		name          string
+		containerFree uint64
+		wantUsed      uint64
+		wantPercent   float64
+	}{
+		{"exactly one GiB lower", 4 * gib, rawUsed, 62.5},
+		{"one byte past threshold", 4*gib + 1, 4*gib - 1, 50 - 100.0/total},
+		{"two GiB higher", gib, rawUsed, 62.5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runCmd = func(context.Context, string, ...string) (string, error) {
+				return fmt.Sprintf("<dict><key>APFSContainerFree</key><integer>%d</integer></dict>", tc.containerFree), nil
+			}
+			used, percent, purgeable := correctAPFSDiskUsage("/Volumes/Data", total, rawUsed, total-rawUsed)
+			if used != tc.wantUsed || percent != tc.wantPercent || purgeable != 0 {
+				t.Errorf("got %d bytes, %g%%, %d purgeable; want %d bytes, %g%%, 0 purgeable",
+					used, percent, purgeable, tc.wantUsed, tc.wantPercent)
+			}
+		})
+	}
+}
+
 func TestCorrectAPFSDiskUsageReportsFinderPurgeable(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("APFS Finder corrections are macOS-only")
