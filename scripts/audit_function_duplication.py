@@ -55,8 +55,8 @@ ALLOWED_GROUPS: dict[tuple[str, ...], str] = {
     ),
 }
 
-FUNC_START = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{\s*$")
-FUNC_END = re.compile(r"^\}\s*$")
+FUNC_START = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{(?:\s+#.*)?\s*$")
+FUNC_END = re.compile(r"^\}(?:\s+#.*)?\s*$")
 
 
 def normalize(body: list[str]) -> str:
