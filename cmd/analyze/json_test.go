@@ -193,6 +193,33 @@ func TestJSONEntriesFromDirEntriesIncludesMetadata(t *testing.T) {
 	}
 }
 
+func TestJSONLastAccessUTCAndOmission(t *testing.T) {
+	// Crossing midnight makes a local wall time mislabeled as UTC observable.
+	access := time.Date(2026, 1, 1, 0, 15, 30, 0, time.FixedZone("UTC+0530", 5*3600+30*60))
+	entries := jsonEntriesFromDirEntries([]dirEntry{
+		{Name: "known", LastAccess: access},
+		{Name: "unknown"},
+	}, false, nil)
+
+	raw, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("expected two entries, got %s", raw)
+	}
+	if got := string(rows[0]["last_access"]); got != `"2025-12-31T18:45:30Z"` {
+		t.Errorf("last_access = %s, want previous day in UTC (2025-12-31T18:45:30Z)", got)
+	}
+	if got, present := rows[1]["last_access"]; present {
+		t.Errorf("unknown last_access must be omitted, got %s", got)
+	}
+}
+
 func TestJSONEntriesFromDirEntriesMarksOverviewInsights(t *testing.T) {
 	entry := dirEntry{
 		Name:  "Old Downloads (90d+)",
