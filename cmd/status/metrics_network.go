@@ -283,7 +283,11 @@ func collectProxyFromEnv(getenv func(string) string) ProxyStatus {
 
 		host := parseProxyHost(val)
 		if host == "" {
-			host = val
+			if strings.Contains(val, "@") {
+				host = "Proxy"
+			} else {
+				host = val
+			}
 		}
 		return ProxyStatus{Enabled: true, Type: proxyType, Host: host}
 	}
@@ -334,14 +338,23 @@ func parseProxyHost(raw string) string {
 		target = "http://" + target
 	}
 	parsed, err := url.Parse(target)
-	if err != nil {
-		return ""
+	if err == nil && parsed.Host != "" {
+		return strings.TrimPrefix(parsed.Host, "@")
 	}
-	host := parsed.Host
-	if host == "" {
-		return ""
+
+	// Fall back without userinfo when unescaped password characters (such as %,
+	// @, or [) prevent url.Parse from parsing the authority.
+	authority := raw
+	if idx := strings.Index(authority, "://"); idx != -1 {
+		authority = authority[idx+3:]
 	}
-	return strings.TrimPrefix(host, "@")
+	if idx := strings.IndexAny(authority, "/?#"); idx != -1 {
+		authority = authority[:idx]
+	}
+	if at := strings.LastIndex(authority, "@"); at != -1 {
+		authority = authority[at+1:]
+	}
+	return strings.TrimSpace(authority)
 }
 
 func joinHostPort(host, port string) string {

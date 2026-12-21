@@ -29,6 +29,55 @@ func TestCollectProxyFromEnvSupportsAllProxy(t *testing.T) {
 	}
 }
 
+func TestCollectProxyFromEnvNeverLeaksCredentialsOnParseFailure(t *testing.T) {
+	cases := []struct {
+		name     string
+		raw      string
+		wantHost string
+	}{
+		{
+			name:     "percent_in_password",
+			raw:      "http://alice:sec%ZZret@proxy.corp.local:8080/path",
+			wantHost: "proxy.corp.local:8080",
+		},
+		{
+			name:     "at_sign_in_password",
+			raw:      "https://alice:p@ssword@proxy.corp.local:8443",
+			wantHost: "proxy.corp.local:8443",
+		},
+		{
+			name:     "brackets_in_password",
+			raw:      "socks5://alice:pa[1]ss@10.0.0.5:1080",
+			wantHost: "10.0.0.5:1080",
+		},
+		{
+			name:     "credentials_with_no_host",
+			raw:      "http://alice:sec%ZZret@",
+			wantHost: "Proxy",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := collectProxyFromEnv(func(key string) string {
+				if key == "HTTP_PROXY" {
+					return tc.raw
+				}
+				return ""
+			})
+			if !got.Enabled {
+				t.Fatalf("expected proxy enabled")
+			}
+			if got.Host != tc.wantHost {
+				t.Fatalf("host = %q, want %q", got.Host, tc.wantHost)
+			}
+			if strings.Contains(got.Host, "alice") || strings.Contains(got.Host, "sec%ZZret") || strings.Contains(got.Host, "p@ssword") || strings.Contains(got.Host, "pa[1]ss") {
+				t.Fatalf("proxy credentials leaked in host: %q", got.Host)
+			}
+		})
+	}
+}
+
 func TestCollectIOCountersSafelyRecoversPanic(t *testing.T) {
 	original := ioCountersFunc
 	ioCountersFunc = func(bool) ([]gopsutilnet.IOCountersStat, error) {
