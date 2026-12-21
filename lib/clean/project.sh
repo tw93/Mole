@@ -791,9 +791,56 @@ _purge_open_listing() {
     return 0
 }
 
+# pgrep flattens argv. Join path-like words to the same pid's lsof cwd,
+# without walking arbitrary paths supplied by another process.
+_purge_relative_project_args() {
+    local project="$1" evidence="$2" deadline="$3" probe_timeout commands hits rc=0
+    while [[ "$project" != "/" && "$project" == */ ]]; do
+        project="${project%/}"
+    done
+    [[ "$project" != "/" && -n "${project##*/}" ]] || return 2
+    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
+    commands=$(run_with_timeout "$probe_timeout" pgrep -ifl "(^|[[:space:]/=])$(_purge_path_regex "${project##*/}")" 2> /dev/null) || rc=$?
+    [[ $rc -le 128 ]] || return "$rc"
+    [[ $rc -ne 1 ]] || return 1
+    [[ $rc -eq 0 && -n "$commands" ]] || return 2
+    hits=$(PROJECT="$project" LC_ALL=C /usr/bin/awk '
+        BEGIN { target = tolower(ENVIRON["PROJECT"]) "/"; n = split(target, dirs, "/"); name = dirs[n-1] }
+        /^p[0-9]+$/ { pid = substr($0, 2); next }
+        /^n\// { cwd[pid] = substr($0, 2); next }
+        /^[[:space:]]*[0-9]+[[:space:]]/ {
+            # A flattened argument with spaces has no reliable word boundaries.
+            if (target ~ /[[:space:]]/) { unknown = 1; next }
+            for (i = 2; i <= NF; i++) {
+                arg = $i
+                sub(/^(-[[:alnum:]_-]+|[[:alpha:]_][[:alnum:]_]*)=/, "", arg)
+                if (arg == "" || arg ~ /^\//) continue
+                if (!index("/" tolower(arg) "/", "/" name "/")) continue
+                if (!($1 in cwd) || (arg != $i && $i !~ /^-/)) { unknown = 1; next }
+                n = split(cwd[$1] "/" arg, parts, "/")
+                path = ""
+                for (j = 1; j <= n; j++) {
+                    if (parts[j] == "" || parts[j] == ".") continue
+                    if (parts[j] == "..") sub(/\/[^\/]*$/, "", path)
+                    else path = path "/" parts[j]
+                }
+                if (index(tolower(path) "/", target) == 1) { print $1; next }
+            }
+        }
+        END { if (unknown) exit 2 }' <<< "$evidence
+$commands") || rc=$?
+    [[ $rc -le 128 ]] || return "$rc"
+    [[ $rc -eq 0 ]] || return 2
+    [[ -n "$hits" ]] || return 1
+    _purge_outside_process_among "$hits" "$deadline"
+}
+
 purge_node_project_running() {
     local project="$1" deadline="${2:-}" evidence rc=0 line saw_cwd=false
     [[ "$project" == /* && ! "$project" =~ [[:cntrl:]] ]] || return 2
+    while [[ "$project" != "/" && "$project" == */ ]]; do
+        project="${project%/}"
+    done
     _purge_open_listing "$deadline" || rc=$?
     [[ $rc -le 128 ]] || return "$rc"
     [[ $rc -eq 0 ]] || return 2
@@ -820,7 +867,10 @@ purge_node_project_running() {
         esac
     done <<< "$evidence"
     [[ "$saw_cwd" == true ]] || return 2
-    _purge_other_process_matches "$(_purge_path_regex "$project")" "$deadline"
+    rc=0
+    _purge_other_process_matches "$(_purge_path_regex "$project")" "$deadline" || rc=$?
+    [[ $rc -eq 1 ]] || return "$rc"
+    _purge_relative_project_args "$project" "$evidence" "$deadline"
 }
 
 # Lockfiles make reinstall possible; the package-manager record separates
