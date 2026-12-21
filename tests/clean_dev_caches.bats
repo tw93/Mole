@@ -3061,6 +3061,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
+pgrep() { return 1; }
 safe_clean() { echo "$2|$1"; }
 clean_tool_cache() { :; }
 note_activity() { :; }
@@ -7014,4 +7015,36 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"local=0 remote=1 local=0 fail=2 interrupted=130 "* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"CALLS=5"* ]] || { echo "$output"; return 1; }
+}
+
+@test "Corepack and mise off PATH keep busy or unknown caches and allow idle cleanup" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" PATH=/usr/bin:/bin COREPACK_HOME="" MISE_CACHE_DIR="" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+mkdir -p "$HOME/.cache/node/corepack/v1" "$HOME/Library/Caches/mise/item"
+safe_clean() { echo "SINK:$state:$1"; }
+note_activity() { :; }
+pgrep() {
+    case "$state" in
+        busy)
+            if [[ "$1" == -x ]]; then
+                [[ mise =~ ^($2)$ ]]
+            else
+                [[ "node /opt/tools/corepack/dist/pnpm.js install" =~ $2 ]]
+            fi ;;
+        unknown) return 2 ;;
+        idle) return 1 ;;
+    esac
+}
+for state in busy unknown idle; do
+    clean_corepack_cache
+    clean_dev_mise
+done
+EOF
+    [ "$status" -eq 0 ] || return 1
+    [[ "$output" != *"SINK:busy:"* ]] || return 1
+    [[ "$output" != *"SINK:unknown:"* ]] || return 1
+    [[ "$output" == *"SINK:idle:$BATS_TEST_TMPDIR/.cache/node/corepack/v1"* ]] || return 1
+    [[ "$output" == *"SINK:idle:$BATS_TEST_TMPDIR/Library/Caches/mise/item"* ]]
 }

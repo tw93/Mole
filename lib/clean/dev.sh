@@ -187,6 +187,11 @@ clean_tool_cache() {
     return 0
 }
 
+corepack_process_state() {
+    # Node can run Corepack through a package manager shim outside PATH.
+    mole_pgrep_any -x corepack -f '(^|[[:space:]]|/)(corepack|pnpm|pnpx|yarn|yarnpkg)([.]c?js)?([[:space:]]|$)'
+}
+
 clean_corepack_cache() {
     local default_corepack_home="$HOME/.cache/node/corepack"
     local corepack_home="$default_corepack_home"
@@ -219,7 +224,7 @@ clean_corepack_cache() {
                 return 0
             fi
         fi
-        safe_clean "$corepack_home"/* "Corepack cache"
+        _dev_safe_clean_owner_absent_cache corepack_process_state "Corepack" "$corepack_home"/* "Corepack cache"
     fi
 }
 
@@ -1502,6 +1507,10 @@ get_mise_cache_path() {
     echo "$HOME/Library/Caches/mise"
 }
 
+mise_process_state() {
+    mole_pgrep_any -x mise
+}
+
 clean_dev_mise() {
     local mise_cache_path mise_cache_rc=0
     mise_cache_path=$(get_mise_cache_path) || mise_cache_rc=$?
@@ -1523,7 +1532,7 @@ clean_dev_mise() {
         return 0
     fi
 
-    safe_clean "$mise_cache_path"/* "mise cache"
+    _dev_safe_clean_owner_absent_cache mise_process_state "mise" "$mise_cache_path"/* "mise cache"
 }
 
 # Validate an environment- or tool-supplied cache/home root before using it.
