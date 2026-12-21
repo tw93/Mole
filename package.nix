@@ -33,7 +33,7 @@ buildGo126Module {
     ];
   };
 
-  vendorHash = "sha256-eW1rIRBPJTtKiYAvses6wOpS1N9ThIfOAL0VADeRvOg=";
+  vendorHash = "sha256-ScDEnAYOueSI7S0Om3XyKr1RYBFThF0OoIVG04X5uYA=";
 
   subPackages = [
     "cmd/analyze"
