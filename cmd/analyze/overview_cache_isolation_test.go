@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -101,6 +102,87 @@ func TestFilteredInsightOverviewSizeSurvivesFullBrowse(t *testing.T) {
 			defer m.cancelBackgroundCacheWrites(nil)
 			if got := m.overviewSizeCache[backup]; got != want {
 				t.Fatalf("TUI overview reused the browse total: got %d, want %d", got, want)
+			}
+		})
+	}
+}
+
+func TestOverviewSurvivesInterruptedScan(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+	path := filepath.Join(home, "project")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int64{path: 123, filepath.Join(home, "other"): 456}
+	for key, size := range want {
+		if err := storeOverviewSize(key, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, scenario := range []string{"start failure", "result failure", "child failure then cancel"} {
+		t.Run(scenario, func(t *testing.T) {
+			m := newModel(path, false)
+			defer func() { m.cancelLiveScan(); m.cancelBackgroundCacheWrites(nil) }()
+			m.overviewSizeCache = maps.Clone(want)
+			m.scanning = true
+			id, publication := m.newLiveScanRequest()
+			m.liveScanEvents = make(chan liveScanEventMsg)
+			late := scanResult{State: scanComplete, TotalSize: 999}
+			check := func() {
+				t.Helper()
+				if !maps.Equal(m.overviewSizeCache, want) {
+					t.Fatalf("overview = %v, want %v", m.overviewSizeCache, want)
+				}
+			}
+			// Only the event loop owns the model. A worker may still try
+			// to publish after its context is canceled.
+			done := make(chan error, 1)
+			go func() {
+				<-publication.ctx.Done()
+				done <- publication.commit(func() error { return storeOverviewSize(path, late.TotalSize) })
+			}()
+			switch scenario {
+			case "start failure":
+				next, _ := m.Update(liveScanStartMsg{id: id, path: path, err: os.ErrPermission})
+				m = next.(model)
+			case "result failure":
+				next, _ := m.Update(scanResultMsg{id: id, path: path, result: late, err: os.ErrPermission})
+				m = next.(model)
+			case "child failure then cancel":
+				child := dirEntry{Path: filepath.Join(path, "child"), State: scanUnavailable}
+				m.liveScanningPaths = map[string]bool{child.Path: true}
+				next, wait := m.Update(liveScanEventMsg{id: id, path: path, kind: liveScanFailed, entry: child, err: os.ErrPermission})
+				m = next.(model)
+				if wait == nil || m.liveScanningPaths[child.Path] || m.scanState != scanPartial {
+					t.Fatal("child failure was not applied")
+				}
+				check()
+				m.cancelLiveScan()
+			}
+			if m.liveScanID != 0 || publication.ctx.Err() != context.Canceled {
+				t.Fatal("request still active")
+			}
+			if scenario != "child failure then cancel" && (m.scanning || m.scanState != scanUnavailable || m.scanErr == "") {
+				t.Fatal("scan failure was not applied")
+			}
+			check()
+			next, _ := m.Update(liveScanEventMsg{id: id, path: path, kind: liveScanComplete, result: late})
+			m = next.(model)
+			check()
+			next, _ = m.Update(scanResultMsg{id: id, path: path, result: late})
+			m = next.(model)
+			check()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatalf("late publication = %v", err)
+			}
+			resetOverviewSnapshotForTest()
+			for key, size := range want {
+				if got, err := loadStoredOverviewSize(key); err != nil || got != size {
+					t.Fatalf("stored %s = %d, %v, want %d", key, got, err, size)
+				}
 			}
 		})
 	}
