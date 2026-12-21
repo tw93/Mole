@@ -744,6 +744,41 @@ EOF
     [[ "$output" != *"Creator Tools"* ]]
 }
 
+@test "match_apps_by_name does not match trailing words of an unquoted missing path (#2581)" {
+    run /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+selected_apps=()
+apps_data=(
+	"1000|/Applications/Pages.app|Pages|com.apple.iWork.Pages|460 MB|1000000|471040"
+	"1001|/Applications/Pages Creator Studio.app|Pages|com.apple.Pages|600 MB|1000001|614400"
+	"1002|/Applications/Creator Tools.app|Creator Tools|com.example.creator|5 MB|1000002|5120"
+)
+mole_terminal_safe_text() { printf '%s' "$1"; }
+source "$PROJECT_ROOT/tests/test_match_apps_helper.sh"
+match_apps_by_name "/Applications/Page" "Creator" "Studio.app"
+echo "missing_abs=${#selected_apps[@]}"
+match_apps_by_name "~/Missing" "Creator" "Tool.app"
+echo "missing_home=${#selected_apps[@]}"
+match_apps_by_name "/Applications/Pages.app" "Creator Tools"
+echo "mixed_valid=${#selected_apps[@]}|${selected_apps[0]-}::${selected_apps[1]-}"
+match_apps_by_name "/Applications/Missing.app/" "Creator Tools"
+echo "mixed_missing=${#selected_apps[@]}|${selected_apps[0]-}"
+match_apps_by_name "/Applications/Page" "/Applications/Pages.app"
+echo "two_paths=${#selected_apps[@]}|${selected_apps[0]-}"
+EOF
+
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"No installed application at '/Applications/Page Creator Studio.app'"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"missing_abs=0"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"No installed application at '~/Missing Creator Tool.app'"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"missing_home=0"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"mixed_valid=2|1000|/Applications/Pages.app|"*"::1002|/Applications/Creator Tools.app|"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"No installed application at '/Applications/Missing.app/'"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"mixed_missing=1|1002|/Applications/Creator Tools.app|"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"No installed application at '/Applications/Page'"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"two_paths=1|1000|/Applications/Pages.app|"* ]]
+}
+
 @test "match_apps_by_name selects none of several apps a joined multi-word name fits" {
     run /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
