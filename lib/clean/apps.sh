@@ -5,7 +5,7 @@ set -euo pipefail
 readonly ORPHAN_AGE_THRESHOLD=${MOLE_ORPHAN_AGE_DAYS:-30}
 readonly CLAUDE_VM_ORPHAN_AGE_THRESHOLD=7
 readonly ORPHAN_AGE_WALK_BUDGET_SEC=60
-readonly INSTALLED_APPS_CACHE_COMPLETE_MARKER="# mole-installed-apps-cache:v3:complete"
+readonly INSTALLED_APPS_CACHE_COMPLETE_MARKER="# mole-installed-apps-cache:v4:complete"
 # Args: $1=target_dir, $2=label, optional $3=scan stderr file, $4...=find exclusions
 clean_ds_store_tree() {
     local target="$1"
@@ -613,8 +613,11 @@ scan_installed_apps() {
         [[ -d "$app_dir" ]] || continue
         (
             local worker_started_at=$SECONDS
-            local app_paths
-            if ! app_paths=$(command find "$app_dir" -maxdepth 3 -type d -iname '*.app' 2> /dev/null); then
+            local worker_deadline=$((scan_started_at + ${MOLE_TIMEOUT_HINT_SCAN_SEC%%.*}))
+            local path_bytes=0 expected_bytes probe_timeout
+            local app_paths="$scan_tmp_dir/apps_${dir_idx}.nul"
+            if ! command find "$app_dir" -maxdepth 3 -iname '*.app' \( -type d -o -type l \) \
+                -print0 > "$app_paths" 2> /dev/null; then
                 printf '%s\n' "$app_dir" >> "$scan_tmp_dir/scan_failures.list"
                 exit 1
             fi
@@ -622,8 +625,27 @@ scan_installed_apps() {
             local -a worker_plists=()
             local -a worker_batch_pos=()
             local -a batch_plists=()
-            while IFS= read -r app_path; do
-                [[ -n "$app_path" ]] || continue
+            expected_bytes=$("$STAT_BSD" -f %z "$app_paths") || exit 1
+            [[ "$expected_bytes" =~ ^[0-9]+$ ]] || exit 1
+            local LC_ALL=C
+            while IFS= read -r -d '' app_path; do
+                path_bytes=$((path_bytes + ${#app_path} + 1))
+                [[ $SECONDS -lt $worker_deadline ]] || exit 1
+                # Never follow links during traversal. A trailing slash probes only
+                # this app as a directory, including a relative or cross-volume link.
+                if [[ -L "$app_path" ]]; then
+                    local link_error="" link_rc=0
+                    probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$worker_deadline") || exit 1
+                    link_error=$(run_with_timeout "$probe_timeout" /usr/bin/env LC_ALL=C \
+                        "$STAT_BSD" -f %HT -- "$app_path/" 2>&1 > /dev/null < /dev/null) || link_rc=$?
+                    if [[ $link_rc -ne 0 ]]; then
+                        case "$link_rc:$link_error" in
+                            1:*": No such file or directory" | 1:*": Not a directory" | 1:*": Too many levels of symbolic links") continue ;;
+                        esac
+                        printf '%s\n' "$app_path" >> "$scan_tmp_dir/scan_failures.list"
+                        exit 1
+                    fi
+                fi
                 # The wrapped payload inside an iOS app is the same install as
                 # the bundle containing it, and the outer one already reports
                 # that id. Enumerating it separately only produced a bundle
@@ -673,7 +695,8 @@ scan_installed_apps() {
                 fi
                 worker_apps+=("$app_path")
                 worker_plists+=("$plist_path")
-            done <<< "$app_paths"
+            done < "$app_paths" || exit 1
+            [[ $path_bytes -eq $expected_bytes && $SECONDS -lt $worker_deadline ]] || exit 1
 
             local -a batch_ids=()
             local batch_active=false
