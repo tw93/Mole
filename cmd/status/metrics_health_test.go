@@ -456,3 +456,20 @@ func TestDiskIsCriticalNeedsNinetyPercentAndUnderThirtyGBFree(t *testing.T) {
 		})
 	}
 }
+
+func TestCalculateHealthScoreFailingSMARTNeverRaisesScore(t *testing.T) {
+	// CPU and memory pressure alone can put the score below the SMART cap.
+	scoreFor := func(status string) (int, string) {
+		return calculateHealthScore(CPUStatus{Usage: 100},
+			MemoryStatus{UsedPercent: 100, Pressure: "critical"},
+			[]DiskStatus{{SmartStatus: status}}, DiskIOStatus{}, ThermalStatus{}, nil, 0)
+	}
+	baseline, _ := scoreFor(smartStatusVerified)
+	if baseline <= 0 || baseline >= 44 {
+		t.Fatalf("fixture needs a positive score below 44, got %d", baseline)
+	}
+	score, msg := scoreFor(smartStatusFailing)
+	if score != baseline || !strings.Contains(msg, "Disk SMART Failing") {
+		t.Fatalf("baseline %d, failing SMART gave %d %q", baseline, score, msg)
+	}
+}
