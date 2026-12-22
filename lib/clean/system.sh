@@ -272,8 +272,11 @@ macos_installer_candidate_still_eligible() {
 # directories contain caches and per-user state unrelated to idleassetsd.
 _materialize_idleassetsd_temp_dirs() {
     local output="$1" timeout="$2" root="${3:-/private/var/folders}"
-    # Once the walk reaches the third level, only a T subtree may continue.
+    # idleassetsd runs as root, and macOS keeps every system account under zz.
+    # A login user's own T can hold hundreds of thousands of entries, enough to
+    # use up the whole time limit. Below zz, only a T subtree may continue.
     _mole_materialize_bounded_sudo_find "$output" "$timeout" "$root" -maxdepth 5 \
+        \( -path "$root/*" ! -path "$root/zz" ! -path "$root/zz/*" \) -prune -o \
         \( -path "$root/*/*/*" ! -path "$root/*/*/T" ! -path "$root/*/*/T/*" \) -prune -o \
         -type d -name "com.apple.idleassetsd" -path "$root/*/*/T/*" -print0 -prune
 }
