@@ -4860,6 +4860,41 @@ EOF
     [[ "$output" == *"MISSING_RC=1"* ]] || { echo "$output"; return 1; }
 }
 
+@test "a failed process table conversion or search is unknown, never an idle owner" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/core/file_ops.sh"
+
+_MOLE_PROCESS_TABLE=$'/Applications/Example.app/Contents/MacOS/Example com.example.MyOwner'
+_MOLE_PROCESS_TABLE_STATE="ok"
+_MOLE_USER_CACHE_OWNER_STATE_CACHE=""
+tr() { return 1; }
+rc=0
+_mole_user_cache_owner_process_state "com.example.MyOwner" || rc=$?
+[[ "$rc" -eq 2 ]] || { echo "failed conversion rc=$rc"; exit 1; }
+
+# The failure is not cached: the next lookup converts again.
+unset -f tr
+rc=0
+_mole_user_cache_owner_process_state "com.example.MyOwner" || rc=$?
+[[ "$rc" -eq 0 ]] || { echo "recovered lookup rc=$rc"; exit 1; }
+
+# A failed grep (above 1) is unknown too; only "no line" reads as idle.
+_MOLE_PROCESS_TABLE=$'/opt/example/bin/MyOwner --serve'
+_MOLE_USER_CACHE_OWNER_STATE_CACHE=""
+grep() { return 2; }
+rc=0
+_mole_user_cache_owner_process_state "com.example.MyOwner" || rc=$?
+[[ "$rc" -eq 2 ]] || { echo "failed grep rc=$rc"; exit 1; }
+unset -f grep
+rc=0
+_mole_user_cache_owner_process_state "com.example.MyOwner" || rc=$?
+[[ "$rc" -eq 0 ]] || { echo "grep recovered rc=$rc"; exit 1; }
+BASH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "_mole_user_cache_owner_process_state skips grep and sed when leaf is absent" {
     local calls_log="$HOME/grep-sed-calls.log"
     run env HOME="$HOME" CALLS_LOG="$calls_log" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'

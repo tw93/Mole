@@ -501,7 +501,8 @@ clean_user_essentials() {
             case "${user_cache_target##*/}" in
                 # The Browsers row owns Ardia's Chromium caches. Keep its Sparkle state.
                 # TypeScript's typings cache is owned by clean_dev_frontend with editor guards.
-                Google | mbx | Homebrew | com.ardia.browser | typescript | TypeScript) continue ;;
+                # mise's is owned by clean_dev_mise: its own command, or a running-owner check.
+                Google | mbx | mise | Homebrew | com.ardia.browser | typescript | TypeScript) continue ;;
             esac
             # Another Chromium browser keeps its live cache in a plain folder
             # here the way Chrome does under Google; leave it while that

@@ -586,7 +586,8 @@ _mole_user_cache_owner_process_state() {
     local table="$_MOLE_PROCESS_TABLE"
     if [[ "$_MOLE_PROCESS_TABLE_LOWER_SET" != true || "$_MOLE_PROCESS_TABLE_LOWER_SRC" != "$table" ]]; then
         if [[ -n "$table" ]]; then
-            _MOLE_PROCESS_TABLE_LOWER=$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<< "$table")
+            # A failed conversion is unknown, not an empty table with no owner.
+            _MOLE_PROCESS_TABLE_LOWER=$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<< "$table") || return 2
         else
             _MOLE_PROCESS_TABLE_LOWER=""
         fi
@@ -639,13 +640,16 @@ _mole_user_cache_owner_process_state() {
             # Two passes, so both tokens must land on the SAME line. Materialize
             # the first result instead of piping into a `grep -q`, for the same
             # broken-pipe reason as the substring check above.
-            local leaf_lines=""
+            # grep exits 1 for no match; anything above it is unknown, not idle.
+            local leaf_lines="" grep_rc=0
             leaf_lines=$(LC_ALL=C grep -iE -- \
-                "${boundary_open}${escaped_leaf}${boundary_close}" <<< "$table") || leaf_lines=""
+                "${boundary_open}${escaped_leaf}${boundary_close}" <<< "$table") || grep_rc=$?
+            [[ $grep_rc -le 1 ]] || return 2
             local corroborated_lines=""
             if [[ -n "$leaf_lines" ]]; then
                 corroborated_lines=$(LC_ALL=C grep -iE -- \
-                    "${boundary_open}(${alternation})${boundary_close}" <<< "$leaf_lines") || corroborated_lines=""
+                    "${boundary_open}(${alternation})${boundary_close}" <<< "$leaf_lines") || grep_rc=$?
+                [[ $grep_rc -le 1 ]] || return 2
             fi
             local line
             while IFS= read -r line; do

@@ -368,6 +368,34 @@ EOF
     rm -rf "$test_home"
 }
 
+@test "clean_user_essentials leaves the mise cache root to its guarded developer row" {
+    # clean_dev_mise checks for a running mise off PATH; the sweep does not.
+    local test_home="$HOME/mise-cache-home"
+    mkdir -p "$test_home/Library/Caches/mise/node" \
+        "$test_home/Library/Caches/ordinary-app/junk"
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+DRY_RUN=true
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+safe_clean() { :; }
+record_dry_run_cleanup_target() { printf 'CLEAN=%s|%s\n' "$description" "$1"; }
+clean_user_essentials
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"User app cache|$test_home/Library/Caches/mise"* ]] || return 1
+    [[ "$output" == *"User app cache|$test_home/Library/Caches/ordinary-app"* ]] || return 1
+    rm -rf "$test_home"
+}
+
 @test "clean_user_essentials leaves the Homebrew cache root to brew cleanup (#2110)" {
     # api/ holds the formula and cask name lists zsh completion rebuilds from.
     local test_home="$HOME/brew-cache-home"
