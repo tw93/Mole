@@ -7048,3 +7048,13 @@ EOF
     [[ "$output" == *"SINK:idle:$BATS_TEST_TMPDIR/.cache/node/corepack/v1"* ]] || return 1
     [[ "$output" == *"SINK:idle:$BATS_TEST_TMPDIR/Library/Caches/mise/item"* ]]
 }
+
+@test "shared stubs block host cache tools in child shells" {
+    local tool
+    for tool in lsof pip3 uv docker; do
+        [ "$(type -P "$tool")" = "$BATS_FILE_TMPDIR/mole-unstubbed-bin/$tool" ]
+        run /bin/bash --noprofile --norc -c 'exec "$1" --version' _ "$tool"
+        [ "$status" -eq 97 ]
+        [ "$output" = "UNSTUBBED $tool --version" ]
+    done
+}
