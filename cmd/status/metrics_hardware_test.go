@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"runtime"
 	"sync"
@@ -257,5 +258,22 @@ func TestParseRefreshRateDisplayName(t *testing.T) {
 	}`
 	if got := parseRefreshRate(raw); got != "60Hz" {
 		t.Fatalf("expected active mode 60Hz, got %q", got)
+	}
+}
+
+func TestParseHardwareModelJSON(t *testing.T) {
+	model, cpu := parseHardwareModelJSON(json.RawMessage(`[{"machine_name":"MacBook Pro","chip_type":"Apple M5 Pro"}]`))
+	if model != "MacBook Pro" || cpu != "Apple M5 Pro" {
+		t.Fatalf("Apple Silicon parse = (%q, %q), want (MacBook Pro, Apple M5 Pro)", model, cpu)
+	}
+
+	model, cpu = parseHardwareModelJSON(json.RawMessage(`[{"machine_name":"iMac","cpu_type":"Intel Core i9"}]`))
+	if model != "iMac" || cpu != "Intel Core i9" {
+		t.Fatalf("Intel fallback parse = (%q, %q), want (iMac, Intel Core i9)", model, cpu)
+	}
+
+	model, cpu = parseHardwareModelJSON(json.RawMessage(`[]`))
+	if model != "" || cpu != "" {
+		t.Fatalf("empty parse = (%q, %q), want empty strings", model, cpu)
 	}
 }

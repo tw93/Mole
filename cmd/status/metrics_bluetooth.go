@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"runtime"
 	"slices"
@@ -14,9 +15,19 @@ const (
 	bluetoothctlTimeout = 1500 * time.Millisecond
 )
 
-func (c *Collector) collectBluetooth(now time.Time) []BluetoothDevice {
+func (c *Collector) collectBluetoothWith(now time.Time, dp *displaysProfilerReader) []BluetoothDevice {
 	if len(c.lastBT) > 0 && !c.lastBTAt.IsZero() && now.Sub(c.lastBTAt) < bluetoothCacheTTL {
 		return c.lastBT
+	}
+
+	if dp != nil {
+		if raw, ok := dp.sectionRaw("SPBluetoothDataType"); ok {
+			if devs, parsed := parseSPBluetoothJSON(raw); parsed && len(devs) > 0 {
+				c.lastBTAt = now
+				c.lastBT = devs
+				return devs
+			}
+		}
 	}
 
 	if devs, err := readSystemProfilerBluetooth(); err == nil && len(devs) > 0 {
@@ -36,6 +47,55 @@ func (c *Collector) collectBluetooth(now time.Time) []BluetoothDevice {
 		c.lastBT = []BluetoothDevice{{Name: "No Bluetooth info", Connected: false}}
 	}
 	return c.lastBT
+}
+
+func parseSPBluetoothJSON(raw json.RawMessage) ([]BluetoothDevice, bool) {
+	var sections []struct {
+		Connected    []map[string]map[string]any `json:"device_connected"`
+		NotConnected []map[string]map[string]any `json:"device_not_connected"`
+	}
+	if json.Unmarshal(raw, &sections) != nil || len(sections) == 0 {
+		return nil, false
+	}
+
+	var devices []BluetoothDevice
+	appendGroup := func(group []map[string]map[string]any, connected bool) {
+		for _, item := range group {
+			for name, props := range item {
+				var batteryParts map[string]string
+				for k, v := range props {
+					rawVal, isString := v.(string)
+					if !isString {
+						continue
+					}
+					val := strings.TrimSpace(rawVal)
+					if val == "" {
+						continue
+					}
+					if suffix, ok := strings.CutPrefix(k, "device_batteryLevel"); ok {
+						if batteryParts == nil {
+							batteryParts = make(map[string]string)
+						}
+						batteryParts[suffix] = val
+					}
+				}
+				devices = append(devices, BluetoothDevice{
+					Name:      name,
+					Connected: connected,
+					Battery:   formatSPBluetoothBattery(batteryParts),
+				})
+			}
+		}
+	}
+
+	for _, sec := range sections {
+		appendGroup(sec.Connected, true)
+		appendGroup(sec.NotConnected, false)
+	}
+	if len(devices) == 0 {
+		return []BluetoothDevice{{Name: "No devices", Connected: false}}, true
+	}
+	return devices, true
 }
 
 func readSystemProfilerBluetooth() ([]BluetoothDevice, error) {

@@ -20,6 +20,10 @@ func collectHardwareStatic() HardwareInfo {
 }
 
 func collectHardwareStaticWith(dp *displaysProfilerReader) HardwareInfo {
+	return collectHardwareStaticWithProfilers(dp, dp)
+}
+
+func collectHardwareStaticWithProfilers(dp, hwProfiler *displaysProfilerReader) HardwareInfo {
 	if runtime.GOOS != "darwin" {
 		return HardwareInfo{
 			Model:       "Unknown",
@@ -36,8 +40,16 @@ func collectHardwareStaticWith(dp *displaysProfilerReader) HardwareInfo {
 		wg                                      sync.WaitGroup
 	)
 
-	// Model and CPU from system_profiler.
+	// Model and CPU from system_profiler (reuse batched JSON when available).
 	wg.Go(func() {
+		if hwProfiler != nil {
+			if raw, ok := hwProfiler.sectionRaw("SPHardwareDataType"); ok {
+				model, cpuModel = parseHardwareModelJSON(raw)
+				if model != "" || cpuModel != "" {
+					return
+				}
+			}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		out, err := runCmd(ctx, "system_profiler", "SPHardwareDataType")
@@ -85,6 +97,23 @@ func collectHardwareStaticWith(dp *displaysProfilerReader) HardwareInfo {
 		OSVersion:   osVersion,
 		RefreshRate: refreshRate,
 	}
+}
+
+func parseHardwareModelJSON(raw json.RawMessage) (model, cpuModel string) {
+	var items []struct {
+		MachineName string `json:"machine_name"`
+		ChipType    string `json:"chip_type"`
+		CPUType     string `json:"cpu_type"`
+	}
+	if json.Unmarshal(raw, &items) != nil || len(items) == 0 {
+		return "", ""
+	}
+	model = strings.TrimSpace(items[0].MachineName)
+	cpuModel = strings.TrimSpace(items[0].ChipType)
+	if cpuModel == "" {
+		cpuModel = strings.TrimSpace(items[0].CPUType)
+	}
+	return model, cpuModel
 }
 
 // parseHardwareModel reads the model name and chip (or Intel processor name)

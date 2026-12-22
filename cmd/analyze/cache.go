@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"container/heap"
 	"context"
 	"encoding/gob"
@@ -818,6 +819,12 @@ func loadStaleCacheFromDisk(path string) (*cacheEntry, error) {
 	return entry, nil
 }
 
+var cacheEncodeBufPool = sync.Pool{
+	New: func() any {
+		return new(bytes.Buffer)
+	},
+}
+
 func saveCacheToDiskWithOptions(publication *scanPublication, path string, result scanResult, needsRefresh bool) error {
 	if result.hasSharedFiles || !result.persistable() {
 		return nil
@@ -860,6 +867,13 @@ func saveCacheToDiskWithOptions(publication *scanPublication, path string, resul
 		SchemaVersion:          cacheSchemaVersion,
 	}
 
+	buf := cacheEncodeBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer cacheEncodeBufPool.Put(buf)
+	if err := gob.NewEncoder(buf).Encode(entry); err != nil {
+		return err
+	}
+
 	// Written through a temp file so a kill mid-encode cannot leave a truncated
 	// entry in place of a good one, and so two analyzers scanning the same tree
 	// never interleave into one file.
@@ -873,7 +887,7 @@ func saveCacheToDiskWithOptions(publication *scanPublication, path string, resul
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	if err := gob.NewEncoder(tmp).Encode(entry); err != nil {
+	if _, err := tmp.Write(buf.Bytes()); err != nil {
 		tmp.Close() //nolint:errcheck
 		_ = os.Remove(tmpPath)
 		return err

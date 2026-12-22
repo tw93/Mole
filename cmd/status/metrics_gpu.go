@@ -27,9 +27,11 @@ var (
 )
 
 type displaysProfilerReader struct {
-	once sync.Once
-	out  string
-	err  error
+	dataTypes []string
+	once      sync.Once
+	out       string
+	sections  map[string]json.RawMessage
+	err       error
 }
 
 func (r *displaysProfilerReader) read() (string, error) {
@@ -38,11 +40,46 @@ func (r *displaysProfilerReader) read() (string, error) {
 			r.err = errors.New("system_profiler unavailable")
 			return
 		}
+		args := make([]string, 0, len(r.dataTypes)+1)
+		args = append(args, "-json")
+		if len(r.dataTypes) > 0 {
+			args = append(args, r.dataTypes...)
+		} else {
+			args = append(args, "SPDisplaysDataType")
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), systemProfilerTimeout)
 		defer cancel()
-		r.out, r.err = runCmd(ctx, "system_profiler", "-json", "SPDisplaysDataType")
+		r.out, r.err = runCmd(ctx, "system_profiler", args...)
+		if r.err == nil && r.out != "" {
+			var parsed map[string]json.RawMessage
+			if json.Unmarshal([]byte(r.out), &parsed) == nil {
+				r.sections = parsed
+			}
+		}
 	})
 	return r.out, r.err
+}
+
+func (r *displaysProfilerReader) sectionRaw(key string) (json.RawMessage, bool) {
+	if r == nil {
+		return nil, false
+	}
+	if _, err := r.read(); err != nil {
+		return nil, false
+	}
+	raw, ok := r.sections[key]
+	if !ok || len(raw) == 0 {
+		return nil, false
+	}
+	return raw, true
+}
+
+func (r *displaysProfilerReader) sectionJSON(key string) (string, bool) {
+	raw, ok := r.sectionRaw(key)
+	if !ok {
+		return "", false
+	}
+	return `{"` + key + `":` + string(raw) + `}`, true
 }
 
 func (c *Collector) collectGPUWith(now time.Time, dp *displaysProfilerReader) ([]GPUStatus, error) {
