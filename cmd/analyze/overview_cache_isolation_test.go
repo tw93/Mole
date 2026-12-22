@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -365,6 +366,66 @@ func TestLoadOverviewCachedMeasurementSkipsFullBrowseFallbackForHomeAndLibrary(t
 	}
 	if size, state, err := loadOverviewCachedMeasurement(library); err != nil || size != byPath[library] || state != scanComplete {
 		t.Fatalf("warm loadOverviewCachedMeasurement(library) = (%d, %s, %v), want %d", size, state, err, byPath[library])
+	}
+}
+
+func TestMeasureOverviewSizeIgnoresOwnAtomicTempFiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+
+	docs := filepath.Join(home, "Docs")
+	cacheDir := filepath.Join(home, ".cache", "mole", "analyzer")
+	otherDir := t.TempDir()
+	for _, dir := range []string{docs, cacheDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFileWithSize(t, filepath.Join(docs, "doc.bin"), 16*1024)
+	writeFileWithSize(t, filepath.Join(home, ".cache", "other.bin"), 32*1024)
+	writeFileWithSize(t, filepath.Join(cacheDir, overviewCacheFile+".12345.tmp"), 512*1024)
+	writeFileWithSize(t, filepath.Join(otherDir, overviewCacheFile+".12345.tmp"), 512*1024)
+
+	ctx := context.Background()
+	homeSize, err := measureOverviewSize(ctx, home)
+	if err != nil {
+		t.Fatalf("measureOverviewSize(home): %v", err)
+	}
+	// Real ~/.cache bytes and ~/Docs stay counted, while Mole's atomic temp file is excluded.
+	if homeSize < 48*1024 || homeSize >= 256*1024 {
+		t.Fatalf("measureOverviewSize(home) = %d, want real bytes without 512 KiB cache temp file", homeSize)
+	}
+
+	otherSize, err := measureOverviewSize(ctx, otherDir)
+	if err != nil {
+		t.Fatalf("measureOverviewSize(otherDir): %v", err)
+	}
+	if otherSize < 512*1024 {
+		t.Fatalf("measureOverviewSize(otherDir) = %d, want >= 512 KiB (non-Home scan must not ignore temp name)", otherSize)
+	}
+}
+
+func TestStripMoleCacheTempDuErrors(t *testing.T) {
+	cacheDir := "/tmp/home/.cache/mole/analyzer"
+	onlyTemp := "du: " + cacheDir + "/overview_sizes.json.123.tmp: No such file or directory\n" +
+		"du: " + cacheDir + "/entry-456.tmp: No such file or directory\n"
+	if _, rem, stripped := stripMoleCacheTempDuErrors([]byte(onlyTemp), cacheDir); !stripped || rem != 0 {
+		t.Fatalf("expected stripped=true and 0 remaining lines for Mole cache temp ENOENTs, got stripped=%v rem=%d", stripped, rem)
+	}
+	withReal := onlyTemp + "du: /tmp/home/Docs/real.bin: No such file or directory\n"
+	got, rem, stripped := stripMoleCacheTempDuErrors([]byte(withReal), cacheDir)
+	if !stripped || rem != 1 || !strings.Contains(string(got), "Docs/real.bin") {
+		t.Fatalf("expected real ENOENT kept, got stripped=%v rem=%d stderr=%q", stripped, rem, string(got))
+	}
+	withPerm := onlyTemp + "du: /tmp/home/Secret: Permission denied\n"
+	got, rem, stripped = stripMoleCacheTempDuErrors([]byte(withPerm), cacheDir)
+	if !stripped || rem != 1 || !duReportedOnlyPermissionDenials(got) {
+		t.Fatalf("expected remaining permission denial classified, got stripped=%v rem=%d stderr=%q", stripped, rem, string(got))
+	}
+	if _, rem, stripped = stripMoleCacheTempDuErrors([]byte("\n"), cacheDir); stripped || rem != 0 {
+		t.Fatalf("expected blank stderr untouched, got stripped=%v rem=%d", stripped, rem)
 	}
 }
 
