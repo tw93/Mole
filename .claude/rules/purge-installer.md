@@ -44,4 +44,5 @@ paths:
 
 - `bin/installer.sh` owns installer discovery, immutable delete-plan validation, the paginated selection flow, and incomplete-cleanup exit semantics. Run `MOLE_TEST_NO_AUTH=1 bats tests/installer.bats tests/installer_fd.bats tests/installer_zip.bats`.
 
+- Purge batches check the interrupt status again after creating a worker's scratch file and before launching it, or a signal during setup still starts one more worker (fixed twice, #2405 and #2468). Locked by `activity batch does not launch a refill after TERM during result setup` and `size batch does not launch a worker after TERM during result setup`.
 - Installer menu selection and final deletion confirmation require a successful read. EOF cancels at either boundary, never acts as Enter, even after a selection exists. Locked by `installer selection EOF never confirms the menu or deletion` and `installer final confirmation refuses EOF after a valid selection` in `tests/installer.bats`.

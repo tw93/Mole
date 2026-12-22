@@ -29,7 +29,8 @@ You read code and tests.
 4. Treat raw removal outside `lib/core/file_ops.sh` as P0 unless the call site
    has a narrow `# SAFE:` exception for an already verified exact path and a
    regression test that proves why the shared funnel cannot be used. Never
-   generalize one exception into a second deletion API.
+   generalize one exception into a second deletion API. A scratch file the
+   function itself created with mktemp needs only the annotation.
 5. For new `sudo`, `osascript`, `launchctl`, package-manager, or service teardown
    calls, verify test/auth guards, non-interactive test behavior, exact preview,
    and failure propagation. Typed password input must not be mistaken for skip.

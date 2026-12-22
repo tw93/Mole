@@ -44,3 +44,6 @@ paths:
 - `cmd/analyze/analyze_test.go` and `cmd/status/view_test.go` are test hotspots. Add new cases near related behavior; split later only when touching many adjacent cases. Run `go test ./cmd/...`.
 - Bubble Tea v2 redraws only changed cells, so a PTY driver never sees a redrawn line whole: wait for the fragment that changed after a recorded offset (`scripts/e2e_macos.py` waits for `(1 matches)` after typing the filter), and assert whole-screen content on `model.View()` in a Go test.
 - `cmd/*/usage_test.go` own the flag-parser assertions that the core Bats subset job cannot reach (`.claude/rules/tests.md`).
+- Take the overview file lock before `overviewSnapshotMu`, so a reader never waits on another process (#2406). Locked by `TestPlanOverviewReadDuringWriterContention`.
+- Each `pmset` power source keeps its own state, estimate and health, and nothing carries to the next (fixed three times: #2561, #2562, #2573). Locked by `TestParsePMSetSeparateEstimates` and `TestParsePMSetInternalBatteryMetadataStaysOffUPS`.
+- `parseProxyHost` names no host when an `@` follows the first `/`, `?` or `#`: an unescaped one in the password ends the authority early, and what is left is userinfo. Users paste `mo status --json` into issues. Locked by `TestCollectProxyFromEnvNeverLeaksCredentialsOnParseFailure`.
