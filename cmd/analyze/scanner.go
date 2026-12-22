@@ -336,60 +336,60 @@ func scanPathConcurrentWithLimiter(ctx context.Context, root string, filesScanne
 	}
 
 	collectAllEntries := entryLimit <= 0
-	var collectedEntries []dirEntry
+	var (
+		entryMu          sync.Mutex
+		collectedEntries []dirEntry
+		entriesHeap      entryHeap
+		largeFileMu      sync.Mutex
+		largeFilesHeap   largeFileHeap
+		largeFileMinSize int64 = largeFileWarmupMinSize
+	)
 
-	// Keep Top N heaps when a limit is requested.
-	entriesHeap := &entryHeap{}
-	if !collectAllEntries {
-		heap.Init(entriesHeap)
+	recordEntry := func(entry dirEntry) {
+		if ctx.Err() != nil {
+			return
+		}
+		entryMu.Lock()
+		if collectAllEntries {
+			if collectedEntries == nil {
+				collectedEntries = make([]dirEntry, 0, len(children))
+			}
+			collectedEntries = append(collectedEntries, entry)
+			entryMu.Unlock()
+			return
+		}
+		if entriesHeap.Len() < entryLimit {
+			heap.Push(&entriesHeap, entry)
+		} else if sizePathBefore(entry.Size, entry.Path, entriesHeap[0].Size, entriesHeap[0].Path) {
+			heap.Pop(&entriesHeap)
+			heap.Push(&entriesHeap, entry)
+		}
+		entryMu.Unlock()
 	}
 
-	largeFilesHeap := &largeFileHeap{}
-	heap.Init(largeFilesHeap)
-	largeFileMinSize := int64(largeFileWarmupMinSize)
+	recordLargeFile := func(file fileEntry) {
+		if ctx.Err() != nil {
+			return
+		}
+		if file.Size < atomic.LoadInt64(&largeFileMinSize) {
+			return
+		}
+		largeFileMu.Lock()
+		if largeFilesHeap.Len() < maxLargeFiles {
+			heap.Push(&largeFilesHeap, file)
+			if largeFilesHeap.Len() == maxLargeFiles {
+				atomic.StoreInt64(&largeFileMinSize, largeFilesHeap[0].Size)
+			}
+		} else if sizePathBefore(file.Size, file.Path, largeFilesHeap[0].Size, largeFilesHeap[0].Path) {
+			heap.Pop(&largeFilesHeap)
+			heap.Push(&largeFilesHeap, file)
+			atomic.StoreInt64(&largeFileMinSize, largeFilesHeap[0].Size)
+		}
+		largeFileMu.Unlock()
+	}
 
 	duQueueSem := limiter.duQueueSem
 	var wg sync.WaitGroup
-
-	// Collect results via channels.
-	// Cap buffer size to prevent memory spikes with huge directories.
-	entryBufSize := max(min(len(children), 4096), 1)
-	entryChan := make(chan dirEntry, entryBufSize)
-	largeFileChan := make(chan fileEntry, maxLargeFiles*2)
-
-	var collectorWg sync.WaitGroup
-	collectorWg.Go(func() {
-		for entry := range entryChan {
-			if collectAllEntries {
-				if collectedEntries == nil {
-					collectedEntries = make([]dirEntry, 0, len(children))
-				}
-				collectedEntries = append(collectedEntries, entry)
-				continue
-			}
-
-			if entriesHeap.Len() < entryLimit {
-				heap.Push(entriesHeap, entry)
-			} else if sizePathBefore(entry.Size, entry.Path, (*entriesHeap)[0].Size, (*entriesHeap)[0].Path) {
-				heap.Pop(entriesHeap)
-				heap.Push(entriesHeap, entry)
-			}
-		}
-	})
-	collectorWg.Go(func() {
-		for file := range largeFileChan {
-			if largeFilesHeap.Len() < maxLargeFiles {
-				heap.Push(largeFilesHeap, file)
-				if largeFilesHeap.Len() == maxLargeFiles {
-					atomic.StoreInt64(&largeFileMinSize, (*largeFilesHeap)[0].Size)
-				}
-			} else if sizePathBefore(file.Size, file.Path, (*largeFilesHeap)[0].Size, (*largeFilesHeap)[0].Path) {
-				heap.Pop(largeFilesHeap)
-				heap.Push(largeFilesHeap, file)
-				atomic.StoreInt64(&largeFileMinSize, (*largeFilesHeap)[0].Size)
-			}
-		}
-	})
 
 	isRootDir := root == "/"
 	rootDevice := scanDeviceOf(root)
@@ -416,15 +416,15 @@ scanChildren:
 				noteFailure(err)
 				continue
 			}
-			atomic.AddInt64(&total, size)
+			localBytesScanned += size
 
-			trySend(ctx, entryChan, dirEntry{
+			recordEntry(dirEntry{
 				Name:       child.Name() + " →",
 				Path:       fullPath,
 				Size:       size,
 				IsDir:      isDir,
 				LastAccess: lastAccess,
-			}, scanSendTimeout)
+			})
 			continue
 
 		}
@@ -444,14 +444,14 @@ scanChildren:
 			// part of this directory's size.
 			if rootDevice.isScanEntryMountPoint(fullPath, child) {
 				atomic.AddInt64(dirsScanned, 1)
-				trySend(ctx, entryChan, dirEntry{
+				recordEntry(dirEntry{
 					Name:    child.Name(),
 					Path:    fullPath,
 					Size:    0,
 					State:   scanComplete,
 					IsDir:   true,
 					IsMount: true,
-				}, scanSendTimeout)
+				})
 				continue
 			}
 
@@ -483,14 +483,14 @@ scanChildren:
 					}
 					atomic.AddInt64(dirsScanned, 1)
 
-					trySend(ctx, entryChan, dirEntry{
+					recordEntry(dirEntry{
 						Name:       child.Name(),
 						Path:       fullPath,
 						Size:       folded.size,
 						State:      measurementState(folded.size, err),
 						IsDir:      true,
 						LastAccess: time.Time{},
-					}, scanSendTimeout)
+					})
 				})
 				continue
 			}
@@ -499,7 +499,7 @@ scanChildren:
 				if ctx.Err() != nil {
 					return
 				}
-				result := scanSubdirWithCache(ctx, path, largeFileChan, limiter, filesScanned, dirsScanned, bytesScanned, currentPath, cachePolicy, publication)
+				result := scanSubdirWithCacheSink(ctx, path, recordLargeFile, limiter, filesScanned, dirsScanned, bytesScanned, currentPath, cachePolicy, publication)
 				if ctx.Err() != nil {
 					return
 				}
@@ -513,14 +513,14 @@ scanChildren:
 				}
 				atomic.AddInt64(dirsScanned, 1)
 
-				trySend(ctx, entryChan, dirEntry{
+				recordEntry(dirEntry{
 					Name:       name,
 					Path:       path,
 					Size:       result.TotalSize,
 					State:      result.State,
 					IsDir:      true,
 					LastAccess: time.Time{},
-				}, scanSendTimeout)
+				})
 			}
 			if limiter.tryAcquireEntry() {
 				wg.Go(func() {
@@ -542,40 +542,32 @@ scanChildren:
 		if attribution != fileSizeIndependent {
 			hasSharedFiles.Store(true)
 		}
-		atomic.AddInt64(&total, size)
 		localFilesScanned++
 		localBytesScanned += size
 
-		trySend(ctx, entryChan, dirEntry{
+		recordEntry(dirEntry{
 			Name:       child.Name(),
 			Path:       fullPath,
 			Size:       size,
 			IsDir:      false,
 			LastAccess: lastAccess,
-		}, scanSendTimeout)
+		})
 
-		// Track large files only.
-		if !shouldSkipFileForLargeTracking(fullPath) {
-			minSize := atomic.LoadInt64(&largeFileMinSize)
-			if size >= minSize {
-				trySend(ctx, largeFileChan, fileEntry{Name: child.Name(), Path: fullPath, Size: size}, scanSendTimeout)
-			}
+		// Check size threshold before path extension/lowercasing.
+		if size >= atomic.LoadInt64(&largeFileMinSize) && !shouldSkipFileForLargeTracking(fullPath) {
+			recordLargeFile(fileEntry{Name: child.Name(), Path: fullPath, Size: size})
 		}
 	}
 
+	if localBytesScanned > 0 {
+		atomic.AddInt64(&total, localBytesScanned)
+		atomic.AddInt64(bytesScanned, localBytesScanned)
+	}
 	if localFilesScanned > 0 {
 		atomic.AddInt64(filesScanned, localFilesScanned)
 	}
-	if localBytesScanned > 0 {
-		atomic.AddInt64(bytesScanned, localBytesScanned)
-	}
 
 	wg.Wait()
-
-	// Close channels and wait for collectors.
-	close(entryChan)
-	close(largeFileChan)
-	collectorWg.Wait()
 	if err := ctx.Err(); err != nil {
 		return scanResult{}, err
 	}
@@ -583,19 +575,19 @@ scanChildren:
 	// Convert heaps to sorted slices (descending).
 	var entries []dirEntry
 	if collectAllEntries {
-		// The collector has exited, so its listing can be sorted in place.
+		// All workers have exited, so the listing can be sorted in place.
 		entries = collectedEntries
 		sortDirEntriesBySize(entries)
 	} else {
 		entries = make([]dirEntry, entriesHeap.Len())
 		for i := range slices.Backward(entries) {
-			entries[i] = heap.Pop(entriesHeap).(dirEntry)
+			entries[i] = heap.Pop(&entriesHeap).(dirEntry)
 		}
 	}
 
 	largeFiles := make([]fileEntry, largeFilesHeap.Len())
 	for i := range slices.Backward(largeFiles) {
-		largeFiles[i] = heap.Pop(largeFilesHeap).(fileEntry)
+		largeFiles[i] = heap.Pop(&largeFilesHeap).(fileEntry)
 	}
 
 	// Use Spotlight only when the walk found fewer than maxLargeFiles;
@@ -629,15 +621,7 @@ scanChildren:
 	}, nil
 }
 
-func publishLargeFiles(ctx context.Context, files []fileEntry, largeFileChan chan<- fileEntry) {
-	for _, file := range files {
-		if !trySend(ctx, largeFileChan, file, scanSendTimeout) && ctx.Err() != nil {
-			return
-		}
-	}
-}
-
-func loadCachedSubdirResult(ctx context.Context, path string, largeFileChan chan<- fileEntry) (scanResult, bool) {
+func loadCachedSubdirResult(ctx context.Context, path string, onLargeFile func(fileEntry)) (scanResult, bool) {
 	if ctx.Err() != nil {
 		return scanResult{}, false
 	}
@@ -654,16 +638,27 @@ func loadCachedSubdirResult(ctx context.Context, path string, largeFileChan chan
 		TotalSize:  cached.TotalSize,
 		TotalFiles: cached.TotalFiles,
 	}
-	publishLargeFiles(ctx, result.LargeFiles, largeFileChan)
+	for _, file := range result.LargeFiles {
+		if ctx.Err() != nil {
+			break
+		}
+		onLargeFile(file)
+	}
 	return result, true
 }
 
 func scanSubdirWithCache(ctx context.Context, root string, largeFileChan chan<- fileEntry, limiter *scanLimiter, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value, cachePolicy scanCachePolicy, publication *scanPublication) scanResult {
+	return scanSubdirWithCacheSink(ctx, root, func(file fileEntry) {
+		trySend(ctx, largeFileChan, file, scanSendTimeout)
+	}, limiter, filesScanned, dirsScanned, bytesScanned, currentPath, cachePolicy, publication)
+}
+
+func scanSubdirWithCacheSink(ctx context.Context, root string, onLargeFile func(fileEntry), limiter *scanLimiter, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value, cachePolicy scanCachePolicy, publication *scanPublication) scanResult {
 	if ctx.Err() != nil {
 		return scanResult{}
 	}
 	if cachePolicy == scanCacheReuse {
-		if cached, ok := loadCachedSubdirResult(ctx, root, largeFileChan); ok {
+		if cached, ok := loadCachedSubdirResult(ctx, root, onLargeFile); ok {
 			if ctx.Err() != nil {
 				return scanResult{}
 			}
@@ -682,7 +677,12 @@ func scanSubdirWithCache(ctx context.Context, root string, largeFileChan chan<- 
 		if ctx.Err() != nil {
 			return scanResult{}
 		}
-		publishLargeFiles(ctx, result.LargeFiles, largeFileChan)
+		for _, file := range result.LargeFiles {
+			if ctx.Err() != nil {
+				break
+			}
+			onLargeFile(file)
+		}
 		if ctx.Err() != nil {
 			return scanResult{}
 		}

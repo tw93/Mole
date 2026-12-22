@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -455,10 +456,30 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 	}
 
 	// Share one AppleSmartBattery ioreg read across the concurrent battery
-	// and thermal collectors in this sweep, and one SPDisplaysDataType read
-	// across the GPU and hardware collectors.
+	// and thermal collectors in this sweep, one SPDisplaysDataType read across
+	// GPU and hardware (the critical-path profiler call), and batch the faster
+	// hardware/power/bluetooth types into a single parallel subprocess so they
+	// finish behind SPDisplaysDataType without spawning three extra processes.
 	sb := &smartBatteryReader{}
 	dp := &displaysProfilerReader{}
+	needHW := !c.hasStatic || now.Sub(c.lastHWAt) > 10*time.Minute
+	needBT := !c.skipTUIUnused && (now.Sub(c.lastBTAt) > 30*time.Second || len(c.lastBT) == 0)
+	var fastTypes []string
+	if runtime.GOOS == "darwin" {
+		if needHW {
+			fastTypes = append(fastTypes, "SPHardwareDataType")
+		}
+		if powerJSONCacheExpired(now) {
+			fastTypes = append(fastTypes, "SPPowerDataType")
+		}
+		if needBT {
+			fastTypes = append(fastTypes, "SPBluetoothDataType")
+		}
+	}
+	var fastProfiler *displaysProfilerReader
+	if len(fastTypes) > 0 {
+		fastProfiler = &displaysProfilerReader{dataTypes: fastTypes}
+	}
 
 	// Launch independent collection tasks.
 	tasks := []func() error{
@@ -488,12 +509,12 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			return nil
 		},
 		func() error {
-			collected.batteryStats, _ = collectBatteriesWith(sb)
+			collected.batteryStats, _ = collectBatteriesWithProfiler(sb, fastProfiler)
 			next.batteries = slices.Clone(collected.batteryStats)
 			return nil
 		},
 		func() error {
-			collected.thermalStats = collectThermalWith(sb)
+			collected.thermalStats = collectThermalWithProfiler(sb, fastProfiler)
 			next.thermal = collected.thermalStats
 			return nil
 		},
@@ -517,8 +538,8 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			},
 			func() (err error) {
 				// Bluetooth is slow; cache for 30s.
-				if now.Sub(c.lastBTAt) > 30*time.Second || len(c.lastBT) == 0 {
-					collected.btStats = c.collectBluetooth(now)
+				if needBT {
+					collected.btStats = c.collectBluetoothWith(now, fastProfiler)
 					c.lastBT = collected.btStats
 					c.lastBTAt = now
 				} else {
@@ -533,9 +554,9 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 	// minutes. Its subprocesses join the burst instead of running after it.
 	var hwStatic HardwareInfo
 	hwDone := false
-	if !c.hasStatic || now.Sub(c.lastHWAt) > 10*time.Minute {
+	if needHW {
 		tasks = append(tasks, func() error {
-			hwStatic = collectHardwareStaticWith(dp)
+			hwStatic = collectHardwareStaticWithProfilers(dp, fastProfiler)
 			hwDone = true
 			return nil
 		})

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 )
@@ -245,5 +246,42 @@ func TestParseSPBluetoothDeviceOverridesStayLocal(t *testing.T) {
 	}
 	if got := parseSPBluetooth(raw); !slices.Equal(got, want) {
 		t.Fatalf("device states = %+v, want %+v", got, want)
+	}
+}
+
+func TestParseSPBluetoothJSON(t *testing.T) {
+	raw := json.RawMessage(`[{
+		"device_connected": [
+			{"AirPods Pro": {
+				"device_batteryLevelCase": "80%",
+				"device_batteryLevelRight": "95%",
+				"device_batteryLevelLeft": "90%",
+				"device_batteryLevelMain": "  ",
+				"device_productID": 8228
+			}},
+			{"Desk Mouse": {"device_batteryLevel": "60%", "device_rssi": -47}}
+		],
+		"device_not_connected": [
+			{"Studio Buds": {"device_minorType": "Headphones"}}
+		]
+	}]`)
+	want := []BluetoothDevice{
+		{Name: "AirPods Pro", Connected: true, Battery: "Left 90%, Right 95%, Case 80%"},
+		{Name: "Desk Mouse", Connected: true, Battery: "60%"},
+		{Name: "Studio Buds", Connected: false},
+	}
+	got, ok := parseSPBluetoothJSON(raw)
+	if !ok || !slices.Equal(got, want) {
+		t.Fatalf("parseSPBluetoothJSON() = (%+v, %t), want (%+v, true)", got, ok, want)
+	}
+
+	emptyGot, ok := parseSPBluetoothJSON(json.RawMessage(`[{}]`))
+	emptyWant := []BluetoothDevice{{Name: "No devices", Connected: false}}
+	if !ok || !slices.Equal(emptyGot, emptyWant) {
+		t.Fatalf("parseSPBluetoothJSON(empty) = (%+v, %t), want (%+v, true)", emptyGot, ok, emptyWant)
+	}
+
+	if _, ok := parseSPBluetoothJSON(json.RawMessage(`[]`)); ok {
+		t.Fatal("expected empty array to report unparsed so caller falls back")
 	}
 }

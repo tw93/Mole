@@ -30,6 +30,10 @@ func collectBatteries() (batts []BatteryStatus, err error) {
 }
 
 func collectBatteriesWith(sb *smartBatteryReader) (batts []BatteryStatus, err error) {
+	return collectBatteriesWithProfiler(sb, nil)
+}
+
+func collectBatteriesWithProfiler(sb *smartBatteryReader, dp *displaysProfilerReader) (batts []BatteryStatus, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			// Swallow panics to keep UI alive.
@@ -43,7 +47,7 @@ func collectBatteriesWith(sb *smartBatteryReader) (batts []BatteryStatus, err er
 		defer cancel()
 		if out, err := runCmd(ctx, "pmset", "-g", "batt"); err == nil {
 			// Health/cycles/capacity from AppleSmartBattery and cached system_profiler.
-			health, cycles, capacity := getCachedPowerData(sb)
+			health, cycles, capacity := getCachedPowerDataWith(sb, dp)
 			if batts := parsePMSet(out, health, cycles, capacity); len(batts) > 0 {
 				return batts, nil
 			}
@@ -143,13 +147,17 @@ func parsePMSet(raw string, health string, cycles int, capacity int) []BatterySt
 
 // getCachedPowerData returns condition, cycles, and capacity from macOS power sources.
 func getCachedPowerData(sb *smartBatteryReader) (health string, cycles int, capacity int) {
-	health, cycles, capacity = getCachedSystemPowerData()
+	return getCachedPowerDataWith(sb, nil)
+}
+
+func getCachedPowerDataWith(sb *smartBatteryReader, dp *displaysProfilerReader) (health string, cycles int, capacity int) {
+	health, cycles, capacity = getCachedSystemPowerDataWith(dp)
 	ioregCycles, ioregCapacity := getAppleSmartBatteryHealthData(sb)
 	return mergeBatteryHealthData(health, cycles, capacity, ioregCycles, ioregCapacity)
 }
 
-func getCachedSystemPowerData() (health string, cycles int, capacity int) {
-	if out := getSystemPowerJSONOutput(); out != "" {
+func getCachedSystemPowerDataWith(dp *displaysProfilerReader) (health string, cycles int, capacity int) {
+	if out := getSystemPowerJSONOutputWith(dp); out != "" {
 		if health, cycles, capacity, ok := parseSystemPowerJSON(out); ok {
 			return health, cycles, capacity
 		}
@@ -327,24 +335,51 @@ func batteryHealthPercent(design, nominal, rawMax int) int {
 	return int(pct)
 }
 
-func getSystemPowerJSONOutput() string {
+func powerJSONCacheExpired(now time.Time) bool {
+	powerCacheMu.Lock()
+	defer powerCacheMu.Unlock()
+	return cachedPowerJSON == "" || now.Sub(lastPowerJSONAt) >= powerCacheTTL
+}
+
+func getSystemPowerJSONOutputWith(dp *displaysProfilerReader) string {
 	if runtime.GOOS != "darwin" {
 		return ""
 	}
 
 	powerCacheMu.Lock()
-	defer powerCacheMu.Unlock()
-
 	now := time.Now()
+	if cachedPowerJSON != "" && now.Sub(lastPowerJSONAt) < powerCacheTTL {
+		out := cachedPowerJSON
+		powerCacheMu.Unlock()
+		return out
+	}
+	powerCacheMu.Unlock()
+
+	// Read the shared batch outside powerCacheMu so concurrent battery/thermal
+	// callers block on dp.once rather than holding the cache lock.
+	var out string
+	if dp != nil {
+		if sec, ok := dp.sectionJSON("SPPowerDataType"); ok {
+			out = sec
+		}
+	}
+
+	powerCacheMu.Lock()
+	defer powerCacheMu.Unlock()
+	now = time.Now()
 	if cachedPowerJSON != "" && now.Sub(lastPowerJSONAt) < powerCacheTTL {
 		return cachedPowerJSON
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	out, err := runCmd(ctx, "system_profiler", "SPPowerDataType", "-json")
-	if err == nil {
+	if out == "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		var err error
+		out, err = runCmd(ctx, "system_profiler", "SPPowerDataType", "-json")
+		if err != nil {
+			return cachedPowerJSON
+		}
+	}
+	if out != "" {
 		cachedPowerJSON = out
 		lastPowerJSONAt = now
 	}
@@ -397,6 +432,10 @@ func parseSystemPowerFanSpeed(raw string) int {
 }
 
 func collectThermalWith(sb *smartBatteryReader) ThermalStatus {
+	return collectThermalWithProfiler(sb, nil)
+}
+
+func collectThermalWithProfiler(sb *smartBatteryReader, dp *displaysProfilerReader) ThermalStatus {
 	if runtime.GOOS != "darwin" {
 		return ThermalStatus{}
 	}
@@ -404,7 +443,7 @@ func collectThermalWith(sb *smartBatteryReader) ThermalStatus {
 	var thermal ThermalStatus
 
 	// Fan info from cached system_profiler (reuse JSON payload before text fallback).
-	out := getSystemPowerJSONOutput()
+	out := getSystemPowerJSONOutputWith(dp)
 	if out == "" {
 		out = getSystemPowerOutput()
 	}
