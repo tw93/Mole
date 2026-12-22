@@ -57,6 +57,26 @@ func TestCollectProxyFromEnvNeverLeaksCredentialsOnParseFailure(t *testing.T) {
 			raw:      "http://alice:sec%ZZret@",
 			wantHost: "Proxy",
 		},
+		{
+			name:     "hash_in_password",
+			raw:      "http://alice:sec#ret@proxy.corp.local:8080",
+			wantHost: "Proxy",
+		},
+		{
+			name:     "slash_in_password",
+			raw:      "http://alice:sec/ret@proxy.corp.local:8080",
+			wantHost: "Proxy",
+		},
+		{
+			name:     "at_sign_and_slash_in_password",
+			raw:      "http://alice:p@ss/ret@proxy.corp.local:8080",
+			wantHost: "Proxy",
+		},
+		{
+			name:     "question_mark_after_digits",
+			raw:      "http://alice:12?ret@proxy.corp.local:8080",
+			wantHost: "Proxy",
+		},
 	}
 
 	for _, tc := range cases {
