@@ -285,3 +285,13 @@ func TestParseSPBluetoothJSON(t *testing.T) {
 		t.Fatal("expected empty array to report unparsed so caller falls back")
 	}
 }
+
+// system_profiler -json names a single battery device_batteryLevelMain; the
+// text report prints it as "Battery Level", with no component label.
+func TestSPBluetoothMainBatteryMatchesTextReport(t *testing.T) {
+	text := parseSPBluetooth("Bluetooth:\n\n      Connected:\n          Desk Mouse:\n              Battery Level: 60%\n")
+	got, ok := parseSPBluetoothJSON(json.RawMessage(`[{"device_connected":[{"Desk Mouse":{"device_batteryLevelMain":"60%"}}]}]`))
+	if !ok || !slices.Equal(got, text) {
+		t.Fatalf("parseSPBluetoothJSON() = (%+v, %t), want text parser result %+v", got, ok, text)
+	}
+}
