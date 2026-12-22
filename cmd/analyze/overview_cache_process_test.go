@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Warm two process-local views before either saves, then verify the readers'
@@ -95,6 +97,42 @@ func TestOverviewCacheChildProcess(t *testing.T) {
 			b, _ := loadStoredOverviewSize(second)
 			fmt.Println(a, b)
 			continue
+		case "hold":
+			err = updateOverviewSnapshots(func() bool {
+				snapshot, ok := overviewSnapshotCache[first]
+				if !ok {
+					t.Fatal("missing first snapshot")
+				}
+				snapshot.Size = 200
+				overviewSnapshotCache[first] = snapshot
+				fmt.Println("locked")
+				if !scanner.Scan() || scanner.Text() != "release" {
+					t.Fatal("missing release")
+				}
+				return true
+			})
+		case "contend":
+			path, err := getOverviewSizeStorePath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			lock, err := os.OpenFile(path+".lock", os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			probe := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+			if err := lock.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if probe != unix.EWOULDBLOCK {
+				t.Fatalf("expected busy lock, got %v", probe)
+			}
+			fmt.Println("busy")
+			// The next read command cannot run until this write completes.
+			if err := storeOverviewSize(second, 300); err != nil {
+				t.Fatal(err)
+			}
+			continue
 		case "refresh":
 			err = storeOverviewSize(first, 200)
 		case "store":
@@ -114,4 +152,27 @@ func TestOverviewCacheChildProcess(t *testing.T) {
 	if err := scanner.Err(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestOverviewSnapshotContendedWriters(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+	first, second := filepath.Join(home, "first"), filepath.Join(home, "second")
+	if err := storeOverviewSize(first, 100); err != nil {
+		t.Fatal(err)
+	}
+	a := startOverviewCacheProcess(t, first, second)
+	b := startOverviewCacheProcess(t, first, second)
+	reader := startOverviewCacheProcess(t, first, second)
+	b("read", "100 0")
+	a("hold", "locked")
+	b("contend", "busy")
+	// A cold reader must see the last committed value before we release A.
+	reader("read", "100 0")
+	a("release", "ok")
+	b("read", "200 300")
+	reader("read", "200 300")
+	a("read", "200 300")
 }
