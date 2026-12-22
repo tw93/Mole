@@ -176,6 +176,7 @@ class Body:
 def inspect_file(path: Path) -> list[tuple[int, str]]:
     findings: list[tuple[int, str]] = []
     body: Body | None = None
+    header = 0
 
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if body is not None and body.terminator:
@@ -184,6 +185,7 @@ def inspect_file(path: Path) -> list[tuple[int, str]]:
         if TEST_START.match(raw):
             if body is not None:
                 findings.append((number, "unparsed"))
+            header = number
             body = Body(shell_heredoc=False)
             continue
         if body is None:
@@ -193,12 +195,16 @@ def inspect_file(path: Path) -> list[tuple[int, str]]:
             body = None
             continue
         body.feed(number, raw, findings)
+    # At EOF there is no next test header to expose a lost closing brace.
+    if body is not None:
+        findings.append((header, "unclosed"))
     return sorted(findings)
 
 
 MESSAGES = {
     "bracket": "bare [[ ]] before the last statement never fails on bash 3.2; append '|| return 1', or '|| exit 1' in a heredoc script",
     "arithmetic": "bare (( )) comparison before the last statement never fails on bash 3.2; append '|| return 1', or '|| exit 1' in a heredoc script",
+    "unclosed": "this test never closed before the end of the file",
     "unparsed": "the previous test never closed; an unbalanced quote, heredoc, or function body hid it from this audit",
     "negation": "bare '! cmd' before the last statement never fails; append '|| return 1', or '|| exit 1' in a heredoc script",
 }
