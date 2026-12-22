@@ -1440,7 +1440,7 @@ find_vendor_nested_app_paths() {
     local scan_file=""
     scan_file=$(create_temp_file) || return 1
     local -a matched_paths=()
-    local root candidate parent_dir parent_base parent_lower parent_compact child_base child_lower
+    local root candidate parent_dir parent_base parent_lower parent_compact child_base child_lower product_variant
     for root in "$@"; do
         [[ -d "$root" ]] || continue
         local scan_rc=0
@@ -1455,17 +1455,24 @@ find_vendor_nested_app_paths() {
             parent_base="${parent_dir##*/}"
             parent_lower=$(_mole_uninstall_lower "$parent_base")
             parent_compact="${parent_lower//[ -]/}"
-            if [[ "$parent_lower" != "$vendor_lower" ]] &&
-                ! { [[ ${#vendor_compact} -ge 4 && "$parent_compact" == "$vendor_compact" ]]; } &&
-                ! { [[ -n "$domain_vendor_lower" && "$parent_lower" == "$domain_vendor_lower" ]]; } &&
-                ! { [[ ${#domain_vendor_compact} -ge 4 && "$parent_compact" == "$domain_vendor_compact" ]]; }; then
+            # The bundle id's last word names the product only under the word
+            # before it. Under the domain's folder that word may be another
+            # app's name (com.acme.writer.studio beside com.acme.studio), so
+            # that match rests on the app's own name alone.
+            if [[ "$parent_lower" == "$vendor_lower" ]] ||
+                [[ ${#vendor_compact} -ge 4 && "$parent_compact" == "$vendor_compact" ]]; then
+                product_variant="$product_lower"
+            elif [[ -n "$domain_vendor_lower" && "$parent_lower" == "$domain_vendor_lower" ]] ||
+                [[ ${#domain_vendor_compact} -ge 4 && "$parent_compact" == "$domain_vendor_compact" ]]; then
+                product_variant=""
+            else
                 continue
             fi
 
             child_base="${candidate##*/}"
             child_lower=$(_mole_uninstall_lower "$child_base")
             if _mole_uninstall_name_variant_matches "$child_lower" \
-                "$app_lower" "$nospace_lower" "$hyphen_lower" "$underscore_lower" "$product_lower"; then
+                "$app_lower" "$nospace_lower" "$hyphen_lower" "$underscore_lower" "$product_variant"; then
                 matched_paths+=("$candidate")
             fi
         done < "$scan_file"

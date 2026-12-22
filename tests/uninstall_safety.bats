@@ -2176,3 +2176,21 @@ EOF
     [[ "$output" == *"$HOME/Library/Application Support/Citro-Labs/ego-lite"* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"Other Tool"* ]] || { echo "$output"; return 1; }
 }
+
+@test "a domain-only vendor folder match never takes another product by the bundle id's last word" {
+    mkdir -p "$HOME/Library/Caches/Acme/Acme Writer" \
+        "$HOME/Library/Caches/Acme/Studio" \
+        "$HOME/Library/Caches/Acme/Studio Renders" \
+        "$HOME/Library/Caches/Writer/Studio"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+find_vendor_nested_app_paths "com.acme.writer.studio" "Acme Writer" "$HOME/Library/Caches"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"$HOME/Library/Caches/Acme/Acme Writer"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"$HOME/Library/Caches/Writer/Studio"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"/Acme/Studio"* ]] || { echo "$output"; return 1; }
+}
