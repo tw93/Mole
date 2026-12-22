@@ -173,6 +173,33 @@ EOF
 	done
 }
 
+@test "shared file list repair never calls a corrupt protected list healthy" {
+	local dry
+	for dry in 0 1; do
+		run env HOME="$TEST_HOME/shared-list-protected-$dry" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN="$dry" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/tasks.sh"
+
+sfl_dir="$HOME/Library/Application Support/com.apple.sharedfilelist"
+mkdir -p "$sfl_dir"
+list="$sfl_dir/com.apple.LSSharedFileList.FavoriteItems.sfl4"
+printf '<plist><dict><key>' > "$list"
+should_protect_path "$list" || exit 1
+log_operation() { printf 'LOG:%s\n' "$*"; }
+
+execute_optimization shared_file_list_repair
+[[ -e "$list" ]] || exit 1
+[[ "$(optimize_outcome_count applied)" == "0" ]] || exit 1
+[[ "$(optimize_outcome_count failed)" == "1" ]] || exit 1
+EOF
+		[ "$status" -eq 0 ] || { echo "dry=$dry: $output"; return 1; }
+		[[ "$output" == *"Failed to repair 1 corrupted shared file list(s)"* ]] || { echo "dry=$dry: $output"; return 1; }
+		[[ "$output" == *"LOG:optimize SKIPPED"*"protected shared file list"* ]] || { echo "dry=$dry: $output"; return 1; }
+		[[ "$output" != *"all healthy"* ]] || { echo "dry=$dry: $output"; return 1; }
+	done
+}
+
 @test "shared file list repair ignores broken plutil shims on PATH" {
 	run env HOME="$TEST_HOME/shared-list-path-shim" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail

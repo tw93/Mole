@@ -1486,9 +1486,6 @@ opt_shared_file_list_repair() {
             fi
             continue
         fi
-        if declare -f should_protect_path > /dev/null 2>&1 && should_protect_path "$sfl_file"; then
-            continue
-        fi
         if declare -f is_path_whitelisted > /dev/null 2>&1 && is_path_whitelisted "$sfl_file"; then
             continue
         fi
@@ -1504,6 +1501,14 @@ opt_shared_file_list_repair() {
         # plutil -lint exits 1 for an invalid plist; any other nonzero status
         # leaves the file unknown rather than corrupt (#2585).
         if [[ $lint_rc -eq 1 ]]; then
+            # A corrupt protected list stays, and is never counted as healthy.
+            if declare -f should_protect_path > /dev/null 2>&1 && should_protect_path "$sfl_file"; then
+                if declare -f log_operation > /dev/null 2>&1; then
+                    log_operation "optimize" "SKIPPED" "$sfl_file" "protected shared file list"
+                fi
+                remove_failed=$((remove_failed + 1))
+                continue
+            fi
             local remove_rc=0
             if [[ "${MOLE_DRY_RUN:-0}" != "1" ]]; then
                 safe_remove "$sfl_file" true > /dev/null 2>&1 || remove_rc=$?
