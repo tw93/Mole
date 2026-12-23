@@ -31,7 +31,7 @@
   "author": "Tw93 <hitw93@gmail.com> (https://github.com/tw93)",
   "license": "GPL-3.0",
   "engines": {
-    "dsh": ">=0.2.0 <0.3.0"
+    "dsh": ">=0.2.0 <0.4.0"
   },
   "dsh": {
     "bundle": {
