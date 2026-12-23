@@ -1043,6 +1043,28 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     [[ "$output" != *"Unused Flatpak runtimes (system)"* ]]
 }
 
+@test "core dumps are counted from the stored files, not from the journal's crash records" {
+    dumps="$TEST_ROOT/coredump"
+    mkdir -p "$dumps"
+    # The journal keeps a record of every crash after its file is gone.
+    fake_command coredumpctl 'for i in {1..500}; do echo "Thu 2026-12-17 17:53:15 WET $i 997 1003 SIGABRT missing /usr/bin/crashd -"; done'
+    mole_run clean 'COREDUMP_DIR="'"$dumps"'"; report_coredumps; echo done'
+    [ "$status" -eq 0 ]
+    [ "$output" = "done" ]
+
+    head -c 1500000 /dev/zero > "$dumps/core.crashd.997.boot.1.1.zst"
+    head -c 5000000 /dev/zero > "$dumps/other"
+    mole_run clean 'COREDUMP_DIR="'"$dumps"'"; report_coredumps'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Core dumps · 1 dump, "*"1.5MB"* ]]
+
+    head -c 1500000 /dev/zero > "$dumps/core.crashd.997.boot.2.2.zst"
+    mole_run clean 'COREDUMP_DIR="'"$dumps"'"; report_coredumps'
+    [[ "$output" == *"Core dumps · 2 dumps, "*"3.0MB"* ]]
+    [ -f "$dumps/core.crashd.997.boot.1.1.zst" ]
+    [ -f "$dumps/core.crashd.997.boot.2.2.zst" ]
+}
+
 # A btrfs root at $TEST_ROOT/sys that snapper snapshots, holding the package cache.
 snapshotted_pkg_cache() {
     mkdir -p "$TEST_ROOT/sys/var/cache/pacman/pkg" "$TEST_ROOT/snapper/configs"
