@@ -1183,15 +1183,34 @@ pkg_cache_run() {
     for d in CacheStorage HSTS AlternativeServices; do [ -f "$w/$d/entry/blob" ]; done
 }
 
-@test "Thunderbird's network cache waits for Betterbird too, which shares it" {
-    make_cache "$HOME/.cache/thunderbird/abc.default/cache2"
-    start_owner betterbird
+@test "the Firefox cache waits for each name the browser runs under, and goes once it stops" {
+    local name
+    make_cache "$HOME/.cache/mozilla/firefox/abc.default"
+    for name in firefox firefox-esr firefox-bin; do
+        start_owner "$name"
+        mole_run clean 'clean_user_rules'
+        kill "$OWNER_PID"; wait "$OWNER_PID" 2> /dev/null || true
+        OWNER_PID=""
+        [[ "$output" == *"Firefox cache · skipped while $name is running"* ]]
+        [ -f "$HOME/.cache/mozilla/firefox/abc.default/entry/blob" ]
+    done
     mole_run clean 'clean_user_rules'
-    kill "$OWNER_PID"; wait "$OWNER_PID" 2> /dev/null || true
-    OWNER_PID=""
-    # The note names the rule's first owner, as for every multi-owner rule.
-    [[ "$output" == *"Thunderbird cache · skipped while"* ]]
-    [ -f "$HOME/.cache/thunderbird/abc.default/cache2/entry/blob" ]
+    [[ "$output" != *"Firefox cache · skipped"* ]]
+    [ -d "$HOME/.cache/mozilla/firefox" ]
+    [ ! -e "$HOME/.cache/mozilla/firefox/abc.default" ]
+}
+
+@test "Thunderbird's network cache waits for Betterbird too, which shares it" {
+    local name
+    make_cache "$HOME/.cache/thunderbird/abc.default/cache2"
+    for name in betterbird betterbird-bin; do
+        start_owner "$name"
+        mole_run clean 'clean_user_rules'
+        kill "$OWNER_PID"; wait "$OWNER_PID" 2> /dev/null || true
+        OWNER_PID=""
+        [[ "$output" == *"Thunderbird cache · skipped while $name is running"* ]]
+        [ -f "$HOME/.cache/thunderbird/abc.default/cache2/entry/blob" ]
+    done
 }
 
 @test "Thunderbird, Telegram, Heroic and GNOME Software: caches go, profiles, keys and settings stay" {
