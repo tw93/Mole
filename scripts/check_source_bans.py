@@ -7,7 +7,9 @@ Each ban below is written in AGENTS.md (Safety contract) or .claude/rules/clean-
 mechanical enough that a pattern decides it:
 
 - Package-manager scope (No root path deletion; Uninstall delegates removal): never `paccache -rk0`,
-  `pacman -Scc`, `apt-get clean`, `apt-get purge`, `apt-get --autoremove`, `journalctl --vacuum-size=1`;
+  `pacman -Scc`, `apt-get clean`, `apt-get purge`, `apt-get --autoremove`, `dnf clean`, `dnf autoremove`,
+  `journalctl --vacuum-size=1`, nor rpm-ostree dropping a deployment, every layer or the session (`cleanup --pending`
+  or `--rollback`, `uninstall --all` or `--reboot`, `reset`, `rollback`, `rebase`, `override remove`); a line that only shows the user such a command passes;
   the owner keeps its own confirmation, so no `--noconfirm`, no `-y` / `--yes` / `--assume-yes` passed
   to a package manager (also inside combined short flags such as apt's `-qy`; pacman, yay and paru only
   for a bare `-y`, since in their combined flags `y` means refresh), no `yes |` piped into one, and no
@@ -37,18 +39,26 @@ ROOT = Path(__file__).resolve().parent.parent
 CMD = r"(?<![\w/${.-])"
 ARGS = r"\s+(?:[^\s;|&]+\s+)*?"
 END = r"(?=$|[\s;|&)\"'])"
-PM = r"(?:pacman|yay|paru|apt-get|apt|aptitude|dnf|zypper|flatpak|snap)"
-PM_YES_SHORT = r"(?:apt-get|apt|aptitude|dnf|zypper|flatpak|snap)"
+PM = r"(?:pacman|yay|paru|apt-get|apt|aptitude|dnf5?|rpm-ostree|zypper|flatpak|snap)"
+PM_YES_SHORT = r"(?:apt-get|apt|aptitude|dnf5?|rpm-ostree|zypper|flatpak|snap)"
 SYSTEM_TARGETS = (
     "MOLE_SYS_APPS_DIR|MOLE_SNAP_DESKTOP_DIR|MOLE_SNAP_SNAPS_DIR|MOLE_PACMAN_DBPATH"
-    "|MOLE_DOCKER_SYSTEM_SOCKETS|APT_ARCHIVES_DIR|SNAPD_SNAPS_DIR"
+    "|MOLE_DOCKER_SYSTEM_SOCKETS|APT_ARCHIVES_DIR|SNAPD_SNAPS_DIR|DNF4_CACHE_DIR|DNF5_CACHE_DIR"
+    "|RPM_OSTREE_CACHE_DIR|MOLE_OSTREE_BOOTED|MOLE_OS_RELEASE"
 )
+
+# A line that only prints a command for the user to run is not that command.
+NOT_SHOWN = r"^(?!\s*(?:opt_hint|review_line)\b).*?"
 
 BANS = [
     ("paccache keep 0", re.compile(CMD + r"paccache" + ARGS + r"(?:-[A-Za-z]*k\s*0(?!\d)|--keep(?:=|\s+)0(?!\d))")),
     ("pacman -Scc", re.compile(CMD + r"pacman" + ARGS + r"-S[A-Za-z]*c[A-Za-z]*c")),
     ("apt-get clean or purge", re.compile(CMD + r"apt-get" + ARGS + r"(?:clean|purge)" + END)),
     ("apt-get --autoremove", re.compile(CMD + r"apt-get" + ARGS + r"--autoremove" + END)),
+    ("dnf clean or autoremove", re.compile(NOT_SHOWN + CMD + r"dnf5?" + ARGS + r"(?:clean|autoremove)" + END)),
+    ("rpm-ostree drops a deployment", re.compile(
+        NOT_SHOWN + CMD + r"rpm-ostree" + ARGS + r"(?:cleanup" + ARGS + r"(?:-[A-Za-z]*[pr][A-Za-z]*|--pending|--rollback)|(?:uninstall|install)" + ARGS
+        + r"(?:--all|--reboot|-[A-Za-z]*r[A-Za-z]*)|reset|rollback|rebase|override\s+remove|remove" + ARGS + r"--all)" + END)),
     ("journalctl --vacuum-size=1", re.compile(r"--vacuum-size(?:=|\s+)1(?!\d)")),
     ("--noconfirm", re.compile(r"--noconfirm(?![\w-])")),
     ("yes flag to a package manager", re.compile(CMD + PM + ARGS + r"(?:-y|--yes|--assume-yes|--assumeyes)" + END)),
@@ -145,6 +155,8 @@ SAMPLES = {
     "combined short flag with y to a package manager": 'sudo apt-get remove -qy -- "${apkgs[@]}"',
     "yes piped into a package manager": 'yes | sudo pacman -Rns -- "${pkgs[@]}"',
     "flatpak uninstall --noninteractive outside --unused": 'local -a fp=(flatpak uninstall "$flag" --noninteractive -- "${APP_ID[i]}")',
+    "dnf clean or autoremove": "mole_c sudo dnf clean packages > /dev/null 2>&1",
+    "rpm-ostree drops a deployment": "mole_c sudo rpm-ostree cleanup --base --rollback",
     "BSD sed -i ''": "sed -i '' -e 's/a/b/' \"$f\"",
     "BSD du -I": 'du -sk -I .snapshots "$dir"',
     "BSD find -flags": 'find "$root" -type f -flags +nodump',
@@ -163,6 +175,9 @@ CLEAN_SAMPLES = [
     "out=$(mole_c apt-get -s autoremove 2> /dev/null) || rc=$?",
     "if mole_c timeout 900 flatpak uninstall --user --unused --noninteractive > /dev/null 2>&1; then",
     "        --yes | -y) ASSUME_YES=true ;;",
+    'opt_hint "Review with dnf repoquery --unneeded, remove with sudo dnf autoremove"',
+    "elif mole_c sudo rpm-ostree cleanup --base --repomd > /dev/null 2>&1; then",
+    'sudo rpm-ostree uninstall "${opkgs[@]}" || true',
     'echo "${#pkgs[@]} packages"  # sudo pacman -Scc',
     "mole_c sudo journalctl --vacuum-time=2weeks > /dev/null 2>&1",
     "MOLE_SYS_APPS_DIR=/usr/share/applications",

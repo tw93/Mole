@@ -191,6 +191,11 @@ main() {
         run_task "Leftover Package Configs" task_apt_residual
         run_task "Pending Config Merges" task_dpkg_merges
     fi
+    if mole_dnf_system; then
+        run_task "Unneeded Packages" task_dnf_unneeded
+        run_task "Pending Config Merges" task_rpm_merges
+    fi
+    mole_ostree_system && run_task "System Image" task_ostree_deployments
     run_task "Browser Databases" task_browser_dbs
     run_task "Disk TRIM" task_trim
     run_task "Power Management" task_power

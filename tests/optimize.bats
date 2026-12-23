@@ -656,6 +656,53 @@ done'
     [[ "$output" == *"No removed packages left configuration behind"* ]]
 }
 
+# ---- Fedora ----
+
+@test "dnf: unneeded packages come from dnf's own record, a failed dnf is unavailable" {
+    fake_command dnf '[[ "$*" == "-q -C repoquery --unneeded"* ]] && { printf "libXt\n\nlibXaw\n"; exit 0; }; exit 1'
+    mole_run optimize 'task_dnf_unneeded; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
+    [[ "$output" == *"2 packages were installed as dependencies that nothing needs any more"* ]]
+    [[ "$output" == *"libXaw libXt"* && "$output" == *"sudo dnf autoremove"* && "$output" == *"outcome=attention"* ]]
+    fake_command dnf 'exit 0'
+    mole_run optimize 'task_dnf_unneeded; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
+    [[ "$output" == *"No packages dnf would remove as unneeded"* && "$output" == *"outcome=unchanged"* ]]
+    fake_command dnf 'exit 1'
+    mole_run optimize 'task_dnf_unneeded; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
+    [[ "$output" == *"dnf could not be asked"* && "$output" == *"outcome=unavailable"* ]]
+}
+
+@test "rpm config files waiting to merge are listed by suffix and left alone" {
+    local etc="$TEST_ROOT/etc" before
+    mkdir -p "$etc/ssh"
+    : > "$etc/ssh/sshd_config.rpmnew"; : > "$etc/chrony.conf.rpmsave"; : > "$etc/x.pacnew"; : > "$etc/a.rpmnew.txt"
+    export OPT_ETC_DIR="$etc"
+    before=$(tree_state "$etc")
+    mole_run optimize 'task_rpm_merges; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
+    [[ "$output" == *"2 config files in $etc waiting for you to merge (1 .rpmnew, 1 .rpmsave)"* ]]
+    [[ "$output" == *"<file>.rpmnew"* && "$output" != *"x.pacnew"* && "$output" == *"outcome=attention"* ]]
+    [ "$(tree_state "$etc")" = "$before" ]
+}
+
+@test "rpm-ostree: a system waiting for the restart is reported, a kept previous one is not a problem" {
+    local ask='task_ostree_deployments; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
+    fake_ostree null "false a xterm xterm" "true b xterm xterm"
+    mole_run optimize "$ask"
+    [[ "$output" == *"Another system image starts at the next restart, version 45.a"* && "$output" == *"outcome=attention"* ]]
+    # After a rollback the waiting system is the good older one.
+    [[ "$output" != *"cleanup"* ]]
+    fake_ostree null "true a - -" "false b - -"
+    mole_run optimize "$ask"
+    [[ "$output" == *"the previous image is kept for rollback"* && "$output" == *"outcome=unchanged"* ]]
+    fake_ostree null "true a - -"
+    mole_run optimize "$ask"
+    [[ "$output" == *"No system change waiting"* && "$output" != *"rollback"* && "$output" == *"outcome=unchanged"* ]]
+    fake_command rpm-ostree 'exit 1'
+    mole_run optimize "$ask"
+    [[ "$output" == *"could not be asked"* && "$output" == *"outcome=unavailable"* ]]
+    # Only ever asked, never told.
+    [ -z "$(grep -v '^status --json$' "$TEST_ROOT/ostree.log")" ]
+}
+
 @test "opt_bounded_find propagates signals and tool failures while keeping 0 and 1 as ok" {
     mole_run optimize '
         err=$(mktemp)

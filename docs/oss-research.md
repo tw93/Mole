@@ -72,5 +72,5 @@ Ten ports were read on 2026-11-01, nothing executed. None was forked from or cop
 
 ## Open
 
-- dnf and zypper rules come with Fedora and openSUSE support. ncdu (code.blicky.net) could not be cloned on 2026-11-02 (TLS reset); gdu, dust and dua already cover what it would add.
+- zypper rules come with openSUSE support; dnf and rpm-ostree came with 0.11.0. ncdu (code.blicky.net) could not be cloned on 2026-11-02 (TLS reset); gdu, dust and dua already cover what it would add.
 - Not verified on hardware: AMD GPU sysfs names, every battery driver's field names, per-process GPU memory on a real GPU.

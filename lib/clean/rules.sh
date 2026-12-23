@@ -395,6 +395,7 @@ Developer tools|Oh My Zsh cache|$HOME/.oh-my-zsh/cache||except:completions
 Developer tools|Android build cache|$HOME/.android/build-cache|studio,$gradle
 Developer tools|Android cache|$HOME/.android/cache|studio,$gradle
 Developer tools|mise download cache|$c/mise|mise
+Developer tools|dnf user cache|$c/libdnf5|dnf,dnf5
 Developer tools|Homebrew downloads|$c/Homebrew/downloads|brew,cmd:/Library/Homebrew/brew[.]
 RULES
     # Bazel output bases hold read-only trees and live build state, so only

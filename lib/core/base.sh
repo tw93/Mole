@@ -422,6 +422,78 @@ mole_apt_busy() {
     return "$rc"
 }
 
+# 0 when dnf, rpm or yum runs (as root, so any user), 1 when none does, 2 when
+# it cannot tell: with /proc mounted hidepid, root's processes are hidden.
+# packagekitd and dnf5daemon-server idle for the whole session, so they are not
+# asked; dnf waits for its own lock when one of them is working.
+mole_dnf_busy() {
+    local name probe rc=1
+    command -v pgrep > /dev/null 2>&1 || return 2
+    [[ -d "$_MOLE_PROC_ROOT/1" && -r "$_MOLE_PROC_ROOT/1/stat" ]] || return 2
+    for name in dnf dnf5 dnf-3 dnf-automatic yum rpm; do
+        probe=0
+        pgrep -x -- "$name" > /dev/null 2>&1 || probe=$?
+        [[ $probe -eq 0 ]] && return 0
+        [[ $probe -eq 1 ]] || rc=2
+    done
+    return "$rc"
+}
+
+# An OSTree system (Fedora Atomic: Silverblue, Kinoite, Bazzite, Bluefin):
+# packages belong to the booted image, dnf cannot change it, and rpm-ostree
+# writes a new deployment that starts at the next boot. The marker is set here,
+# never from the environment; tests reassign it.
+MOLE_OSTREE_BOOTED=/run/ostree-booted
+mole_ostree_system() { [[ -e "$MOLE_OSTREE_BOOTED" ]] && command -v rpm-ostree > /dev/null 2>&1; }
+# dnf manages this system's packages: Fedora, RHEL and their kin, not an OSTree
+# system. dnf alone does not say so; openSUSE, Debian and Arch package it too.
+MOLE_OS_RELEASE=/etc/os-release
+mole_dnf_system() {
+    [[ ! -e "$MOLE_OSTREE_BOOTED" ]] && command -v dnf > /dev/null 2>&1 && command -v rpm > /dev/null 2>&1 &&
+        grep -qE '^ID(_LIKE)?=(.*[" ])?(fedora|rhel)([" ]|$)' "$MOLE_OS_RELEASE" 2> /dev/null
+}
+
+# 0 when no rpm-ostree transaction (an update, a layering run) is under way, 1
+# when one is, 2 when rpm-ostree cannot be asked.
+mole_ostree_idle() {
+    local out
+    out=$(mole_c timeout 20 rpm-ostree status --json 2> /dev/null) || return 2
+    grep -qE '^  "transaction" : null,?$' <<< "$out" && return 0
+    grep -qE '^  "transaction" : ' <<< "$out" && return 1
+    return 2
+}
+
+# What rpm-ostree says about its deployments, one "<index><TAB><key><TAB><value>"
+# line per fact Mole reads: booted (true or false), version, checksum (its ostree
+# commit), and one line per name in packages (layered now) and
+# requested-packages. Index 0 is the system the next boot starts. The JSON
+# is json-glib's indented form: a deployment opens at four spaces, its keys at
+# six, list items at eight. Fails when rpm-ostree cannot be asked or no
+# deployment was read.
+mole_ostree_deployments() {
+    local out
+    out=$(mole_c timeout 20 rpm-ostree status --json 2> /dev/null) || return 1
+    awk '
+        BEGIN { n = -1; lists = " packages requested-packages " }
+        /^    \{$/ { n++; list = ""; next }
+        n < 0 { next }
+        /^      "[^"]+" : \[$/ { split($0, k, "\""); list = (index(lists, " " k[2] " ") ? k[2] : ""); next }
+        /^      \]/ { list = ""; next }
+        list != "" && /^        "[^"]+",?$/ { split($0, k, "\""); printf "%d\t%s\t%s\n", n, list, k[2]; next }
+        /^      "booted" : (true|false),?$/ { printf "%d\tbooted\t%s\n", n, ($0 ~ /true/ ? "true" : "false"); next }
+        /^      "(version|checksum)" : "[^"]*",?$/ { split($0, k, "\""); printf "%d\t%s\t%s\n", n, k[2], k[4] }
+        END { exit (n < 0) }
+    ' <<< "$out"
+}
+
+# 0 unless rpm-ostree says the system the next boot starts no longer has $1
+# among the packages the user asked for.
+mole_ostree_requested() {
+    local out
+    out=$(mole_ostree_deployments) || return 0
+    awk -F'\t' -v p="$1" '$1 == 0 && $2 == "requested-packages" && $3 == p { f = 1 } END { exit !f }' <<< "$out"
+}
+
 # Seconds flatpak ps may take before its answer counts as unknown.
 MOLE_FLATPAK_PS_TIMEOUT=10
 

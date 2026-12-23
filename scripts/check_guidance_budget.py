@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HARD_CAP = 140_000
 TARGET = 60_000
 CEILINGS = {
-    "AGENTS.md": 12_145,
+    "AGENTS.md": 12_049,
 }
 
 

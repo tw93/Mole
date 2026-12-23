@@ -1,8 +1,17 @@
 name: Real Flatpak and Snap
 
-# The Flatpak, Snap and apt paths against the real tools on a stock Ubuntu runner,
-# where tests/ only has fakes. Each run pulls about 2 GB of Flatpak runtime, so
+# The Flatpak, Snap and apt paths against the real tools on a stock Ubuntu runner
+# and dnf in a Fedora container, where tests/ only has fakes. Each run pulls about 2 GB of Flatpak runtime, so
 # it runs only when the code behind those paths changes.
+#
+# Traps it hit:
+# - flatpak pins an explicitly installed runtime, so --unused keeps it; the job
+#   unpins it, as a dependency-installed runtime is.
+# - Under `set -e` a `! cmd` line never fails the step, so negative checks use
+#   `if cmd; then exit 1; fi`.
+# - A pty for the package manager's prompt also opens Mole's own leftover picker,
+#   which hangs. Every mo call runs under timeout with < /dev/null; the one that
+#   answers dnf in a pty removes an app without config or data leftovers.
 on:
   push:
     branches: [linux]
@@ -173,3 +182,55 @@ jobs:
           grep -n 'apt:xterm' ~/.local/state/mole/operations.log
           timeout 300 ./mo optimize --dry-run 2>&1 | tee /tmp/aopt2.txt
           grep -A3 'Leftover Package Configs' /tmp/aopt2.txt | grep -q xterm
+
+  fedora:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container: fedora:45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Packages
+        run: |
+          set -euxo pipefail
+          dnf -y -q install --setopt=install_weak_deps=False git make golang sudo procps-ng util-linux util-linux-script xterm cowsay
+          useradd -m mole
+          echo 'mole ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/mole
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build helpers
+        # As the owner of the checkout: Go asks git for the revision, and git
+        # refuses a repository another user owns.
+        run: |
+          chown -R mole: .
+          runuser -u mole -- env HOME=/home/mole make build
+      - name: dnf package through Mole
+        timeout-minutes: 8
+        run: |
+          set -euxo pipefail
+          as_mole() { runuser -u mole -- env HOME=/home/mole TERM=xterm timeout 300 "$@"; }
+          as_mole ./mo uninstall --list < /dev/null | tee /tmp/list.txt
+          grep -q '"uninstall_name": "xterm".*"kind": "dnf"' /tmp/list.txt
+          # No launcher: not an app.
+          if grep -q cowsay /tmp/list.txt; then exit 1; fi
+          touch /etc/mole-probe.conf /etc/mole-probe.conf.rpmnew
+          as_mole ./mo optimize --dry-run < /dev/null 2>&1 | tee /tmp/opt.txt
+          grep -q 'Unneeded Packages' /tmp/opt.txt
+          if grep -q 'dnf could not be asked' /tmp/opt.txt; then exit 1; fi
+          grep -q 'mole-probe.conf.rpmnew' /tmp/opt.txt
+          head -c 120000000 /dev/zero > /tmp/kept.rpm
+          install -D -m 644 /tmp/kept.rpm /var/cache/libdnf5/mole-probe/packages/kept.rpm
+          as_mole ./mo clean --dry-run < /dev/null 2>&1 | tee /tmp/dry.txt
+          grep -q 'sudo dnf clean packages' /tmp/dry.txt
+          test -e /var/cache/libdnf5/mole-probe/packages/kept.rpm
+          as_mole ./mo uninstall --dry-run xterm < /dev/null 2>&1 | tee /tmp/udry.txt
+          grep -q 'dnf also removes the dependencies only these use: .*libXaw' /tmp/udry.txt
+          # Off a terminal dnf answers its own prompt with no: nothing goes.
+          as_mole ./mo uninstall --yes xterm < /dev/null 2>&1 | tee /tmp/no.txt || true
+          grep -q 'Nothing was removed' /tmp/no.txt
+          rpm -q xterm
+          # In a terminal the user answers dnf.
+          (sleep 30; echo y; sleep 60) | as_mole script -qec './mo uninstall --yes xterm' /dev/null | tee /tmp/yes.txt
+          if rpm -q xterm; then exit 1; fi
+          rpm -q cowsay
+          grep -n 'REMOVED dnf:xterm' /home/mole/.local/state/mole/operations.log

@@ -16,14 +16,14 @@
   <img src="./docs/img/mole-linux.png" alt="Mole CLI for Linux menu" width="1000" />
 </p>
 
-Mole CLI for Linux is an early release; see the [Linux releases](https://github.com/tw93/Mole/releases?q=linux) for the latest version. Issues and pull requests are welcome. It is built first for [Omarchy](https://omarchy.org) and other Arch-based systems, and covers Debian and Ubuntu with apt and Snap. On other distributions the user-level parts work and the package-manager items do not appear.
+Mole CLI for Linux is an early release; see the [Linux releases](https://github.com/tw93/Mole/releases?q=linux) for the latest version. Issues and pull requests are welcome. It is built first for [Omarchy](https://omarchy.org) and other Arch-based systems, and covers Debian and Ubuntu with apt and Snap, and Fedora with dnf, or rpm-ostree on Atomic systems such as Silverblue and Bazzite. On other distributions the user-level parts work and the package-manager items do not appear.
 
 This branch has its own code, written for Linux paths and tools. The look, the keys and the safety rules match the macOS CLI on the [main branch](https://github.com/tw93/Mole#readme).
 
 ## Features
 
-- **Clean**: Removes caches apps rebuild by themselves, empties the Trash, and trims old packages and journal logs through pacman's, apt's and systemd's own tools
-- **Uninstall**: Removes pacman, AUR, apt, Snap, Flatpak and AppImage apps with their leftovers, matched by the app's exact ID
+- **Clean**: Removes caches apps rebuild by themselves, empties the Trash, and trims old packages and journal logs through pacman's, apt's, rpm-ostree's and systemd's own tools
+- **Uninstall**: Removes pacman, AUR, apt, dnf, rpm-ostree, Snap, Flatpak and AppImage apps with their leftovers, matched by the app's exact ID
 - **Optimize**: Refreshes font, icon and launcher caches, compacts closed browser databases, and reports problems with the command to fix them
 - **Analyze**: Explores disk usage in an interactive map that stays on local disks and follows btrfs subvolumes
 - **Purge**: Removes build output such as `node_modules` and `target` from projects untouched for a week
@@ -36,7 +36,7 @@ This branch has its own code, written for Linux paths and tools. The look, the k
 curl -fsSL https://raw.githubusercontent.com/tw93/Mole/linux/install.sh | bash
 ```
 
-Mole runs on x86_64 and aarch64, installs into `~/.local/share/mole` and links `mo` into `~/.local/bin`, with no sudo. Only `paccache`, `apt-get autoclean` and `journalctl` in `mo clean` and the package removal in `mo uninstall` ask for sudo, and pacman and apt keep their own confirmation.
+Mole runs on x86_64 and aarch64, installs into `~/.local/share/mole` and links `mo` into `~/.local/bin`, with no sudo. Only `paccache`, `apt-get autoclean`, `rpm-ostree cleanup` and `journalctl` in `mo clean` and the package removal in `mo uninstall` ask for sudo, and pacman, apt and dnf keep their own confirmation.
 
 ```bash
 mo update            # install the latest release
@@ -76,7 +76,7 @@ In the menus: arrow keys or `j`/`k` to move, `Space` to select, `Enter` to confi
 - Files you could want back go to the freedesktop Trash, with a `.trashinfo` so your file manager can restore them. Only caches from a fixed list are removed directly, since moving a cache to the Trash frees nothing.
 - A cache is skipped while the app that owns it is running, and when Mole cannot tell whether it runs.
 - Uninstall leftovers are matched by the app's exact ID, never by part of a name. Caches are selected by default; settings and data are not, and browser profiles are never preselected.
-- Mole refuses to run as root, never removes system folders, mount points or other users' files, and never runs `pacman -Scc`, `apt-get clean`, `--noconfirm`, `-y` or `autoremove`.
+- Mole refuses to run as root, never removes system folders, mount points or other users' files, and never runs `pacman -Scc`, `apt-get clean`, `dnf clean`, `--noconfirm`, `-y` or `autoremove`.
 - Purge removes build output directly, after checking each folder again right before it goes: still the same folder, below the project folder through real folders only, yours, and with nothing mounted at it or inside it.
 - Every change is written to `~/.local/state/mole/operations.log`, and `mo history` reads it back.
 
@@ -104,9 +104,9 @@ mo uninstall
 
 <img src="./docs/img/uninstall-linux.png" alt="mo uninstall app list" width="1000" />
 
-Lists pacman, AUR, apt, Snap, Flatpak, AppImage, Omarchy web and terminal apps with their size and last use. Picked apps are removed by their own package manager, with its own confirmation where it has one (Snap has none, so Mole's confirmation is the last step), and their leftovers go to the Trash.
+Lists pacman, AUR, apt, dnf, rpm-ostree, Snap, Flatpak, AppImage, Omarchy web and terminal apps with their size and last use. Picked apps are removed by their own package manager, with its own confirmation where it has one (Snap and rpm-ostree have none, so Mole's confirmation is the last step), and their leftovers go to the Trash.
 
-Before apt runs, Mole names any other package apt would remove with it, such as a desktop metapackage. `mo uninstall --dry-run` shows everything that would happen without running anything.
+Before apt or dnf runs, Mole names any other package it would remove as well, such as a desktop metapackage. On Fedora Atomic a removal takes effect at the next restart, and the current system stays available for rollback. `mo uninstall --dry-run` shows everything that would happen without running anything.
 
 ### Optimize
 
@@ -119,7 +119,7 @@ mo optimize --dry-run
 Needs no sudo and never touches CPU, power or kernel settings. These problems are reported with the command to run:
 
 - Failed services, and launchers, autostart entries and Hyprland start commands whose program is gone
-- Orphan packages, leftover apt configuration, pending `.pacnew` and `.dpkg-dist` merges, AUR packages that need a rebuild, files no package owns and a stale pacman lock
+- Orphan packages, leftover apt configuration, pending `.pacnew`, `.dpkg-dist` and `.rpmnew` merges, a Fedora Atomic system waiting for a restart, AUR packages that need a rebuild, files no package owns and a stale pacman lock
 - Root-owned files in your home and broken links
 - TRIM switched off and power managers that fight each other
 

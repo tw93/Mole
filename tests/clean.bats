@@ -1443,6 +1443,57 @@ fake_snap_proc() {
     [ -z "$(grep -v -x -- "list --all" "$TEST_ROOT/snap.log")" ]
 }
 
+@test "rpm-ostree: only the metadata cache goes, through its own command, and it waits while rpm-ostree works" {
+    local cache="$TEST_ROOT/rpm-ostree" where
+    where='MOLE_OSTREE_BOOTED="'"$TEST_ROOT"'/ostree-booted"; RPM_OSTREE_CACHE_DIR="'"$cache"'"; '
+    mkdir -p "$cache/repomd"
+    head -c 3145728 /dev/zero > "$cache/repomd/primary"
+    fake_ostree null "true b xterm xterm"
+    fake_command sudo 'echo "$*" >> "'"$TEST_ROOT"'/sudo.log"; [[ "$*" == "rpm-ostree cleanup --base --repomd" ]] && rm -f "'"$cache"'/repomd/primary"; exit 0'
+    # The section reaches it, and the sudo prompt counts it.
+    mole_run clean "$where"'PACMAN_CACHE_DIR=/nonexistent; APT_ARCHIVES_DIR=/nonexistent; DRY_RUN=true; clean_system; echo "label=$(sudo_items_label)"'
+    [[ "$output" == *"pm-ostree metadata cache"*"label=Package cache"* ]]
+    mole_run clean "$where"'have_rpm_ostree_cache && DRY_RUN=true; clean_rpm_ostree_cache; echo "total=$TOTAL_KB items=$TOTAL_ITEMS"'
+    [[ "$output" == *"pm-ostree metadata cache"*"items=1"* ]]
+    [ ! -e "$TEST_ROOT/sudo.log" ]
+    fake_ostree upgrade "true b xterm xterm"
+    mole_run clean "$where"'clean_rpm_ostree_cache; echo "total=$TOTAL_KB"'
+    [[ "$output" == *"skipped while rpm-ostree is running"*"total=0"* ]]
+    fake_command rpm-ostree 'exit 1'
+    mole_run clean "$where"'clean_rpm_ostree_cache; echo "total=$TOTAL_KB"'
+    [[ "$output" == *"rpm-ostree could not be asked"*"total=0"* ]]
+    [ ! -e "$TEST_ROOT/sudo.log" ]
+    fake_ostree null "true b xterm xterm"
+    mole_run clean "$where"'clean_rpm_ostree_cache; echo "items=$TOTAL_ITEMS"'
+    [[ "$output" == *"items=1"* ]]
+    [ "$(grep -v '^-' "$TEST_ROOT/sudo.log")" = "rpm-ostree cleanup --base --repomd" ]
+    grep -q "REMOVED $cache (rpm-ostree cleanup --base --repomd)" "$HOME/.local/state/mole/operations.log"
+    # Nothing worth a line below 1MB.
+    mole_run clean "$where"'clean_rpm_ostree_cache; echo "items=$TOTAL_ITEMS"'
+    [ "$output" = "items=0" ]
+}
+
+@test "dnf: downloaded packages that stay are reported with the command, never removed" {
+    local where
+    where="$(fedora_host)"'DNF4_CACHE_DIR="'"$TEST_ROOT"'/dnf"; DNF5_CACHE_DIR="'"$TEST_ROOT"'/libdnf5"; '
+    mkdir -p "$TEST_ROOT/libdnf5/fedora-1/packages" "$TEST_ROOT/dnf/updates-2/packages" "$TEST_ROOT/libdnf5/fedora-1/repodata"
+    fake_command dnf 'echo "$*" >> "'"$TEST_ROOT"'/dnf.log"; exit 0'
+    fake_command rpm 'exit 0'
+    fallocate -l 120M "$TEST_ROOT/dnf/updates-2/packages/b.rpm" 2> /dev/null || head -c 125829120 /dev/zero > "$TEST_ROOT/dnf/updates-2/packages/b.rpm"
+    mole_run clean "$where"'report_dnf_packages; echo "total=$TOTAL_KB"'
+    [[ "$output" == *"Dnf package cache · "*"MB"*"sudo dnf clean packages"*"total=0"* ]]
+    # dnf 5 cannot clean what dnf 4 left, and says nothing about little.
+    fake_command dnf5 'echo "$*" >> "'"$TEST_ROOT"'/dnf.log"; exit 0'
+    mole_run clean "$where"'report_dnf_packages'
+    [[ "$output" == *"Dnf package cache · "* ]]
+    ln -sf dnf5 "$TEST_ROOT/bin/dnf"
+    head -c 1048576 /dev/zero > "$TEST_ROOT/libdnf5/fedora-1/packages/a.rpm"
+    mole_run clean "$where"'report_dnf_packages; echo "total=$TOTAL_KB"'
+    [ "$output" = "total=0" ]
+    [ -e "$TEST_ROOT/dnf/updates-2/packages/b.rpm" ]
+    [ ! -e "$TEST_ROOT/dnf.log" ]
+}
+
 @test "apt: Ubuntu's resident unattended-upgrade-shutdown is not apt running; unattended-upgrade itself is, and hidden /proc cannot tell" {
     local proc="$TEST_ROOT/proc"
     mkdir -p "$proc/1" "$proc/700" "$proc/800"
@@ -1849,6 +1900,7 @@ Wine downloads
 Yarn cache
 Zen cache
 Zig cache
+dnf user cache
 kubectl cache
 mise download cache
 mypy cache

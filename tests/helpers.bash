@@ -89,3 +89,53 @@ hide_host_command() {
     export PATH="$new"
     ! command -v "$name" > /dev/null 2>&1
 }
+
+# An OSTree system for code that reads MOLE_OSTREE_BOOTED ($TEST_ROOT/ostree-booted)
+# and asks rpm-ostree, in the JSON layout rpm-ostree 2026.3 printed on Fedora
+# CoreOS 45. fake_ostree <transaction> <deployment>...: the transaction is null or
+# a word; a deployment is "<booted> <checksum letter> <layered> <requested>",
+# names separated by commas or -, the first one starting at the next boot.
+# `db list <commit> <pkg>` answers from $TEST_ROOT/image.<letter>, one name a line.
+fake_ostree() {
+    local transaction="$1" d booted letter layered wanted n=0 key names name sep
+    shift
+    [[ "$transaction" == null ]] || transaction='[ "'"$transaction"'" ]'
+    : > "$TEST_ROOT/ostree-booted"
+    {
+        printf '{\n  "deployments" : [\n'
+        for d in "$@"; do
+            read -r booted letter layered wanted <<< "$d"
+            n=$((n + 1))
+            printf '    {\n      "unlocked" : "none",\n'
+            for key in packages:$layered requested-packages:$wanted; do
+                names="${key#*:}"
+                if [[ "$names" == - ]]; then
+                    printf '      "%s" : [],\n' "${key%%:*}"
+                    continue
+                fi
+                printf '      "%s" : [\n' "${key%%:*}"
+                sep=""
+                for name in ${names//,/ }; do printf '%b        "%s"' "$sep" "$name"; sep=',\n'; done
+                printf '\n      ],\n'
+            done
+            printf '      "requested-local-packages" : [],\n      "base-commit-meta" : {\n        "version" : "0.0"\n      },\n'
+            printf '      "base-checksum" : "%064d",\n      "checksum" : "%s",\n      "version" : "45.%s",\n      "booted" : %s\n    }%s\n' \
+                0 "$(printf "%064d" 0 | tr 0 "$letter")" "$letter" "$booted" "$([[ $n -lt $# ]] && echo ,)"
+        done
+        printf '  ],\n  "transaction" : %s,\n  "cached-update" : null\n}\n' "$transaction"
+    } > "$TEST_ROOT/ostree.json"
+    fake_command rpm-ostree 'echo "$*" >> "'"$TEST_ROOT"'/ostree.log"
+        case "$1" in
+            status) cat "'"$TEST_ROOT"'/ostree.json" ;;
+            db) echo "ostree commit: $3"; grep -x -- "$4" "'"$TEST_ROOT"'/image.${3:0:1}" 2> /dev/null | sed "s/^/ /; s/$/-1.0-1.fc45.x86_64/" ;;
+            uninstall) [[ "$2" == -- ]] && { echo "error: At least one PACKAGE must be specified" >&2; exit 1; }; [[ -e "'"$TEST_ROOT"'/ostree-next.json" ]] && cp "'"$TEST_ROOT"'/ostree-next.json" "'"$TEST_ROOT"'/ostree.json" ;;
+        esac
+        exit 0'
+}
+
+# Code that asks mole_dnf_system sees Fedora, not the host: prepend to the code
+# of a mole_run.
+fedora_host() {
+    printf 'NAME="Fedora Linux"\nID=fedora\n' > "$TEST_ROOT/os-release"
+    printf 'MOLE_OS_RELEASE="%s"; MOLE_OSTREE_BOOTED="%s"; ' "$TEST_ROOT/os-release" "$TEST_ROOT/ostree-booted"
+}

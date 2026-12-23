@@ -32,8 +32,8 @@ while [[ $# -gt 0 ]]; do
             echo "Usage: mo uninstall [OPTIONS] [APP_NAME ...]"
             echo ""
             echo "Remove apps and their leftover files. Packages are removed by pacman, apt,"
-            echo "flatpak or snap; the first three ask for their own confirmation. Leftovers"
-            echo "go to the Trash."
+            echo "dnf, rpm-ostree, flatpak or snap; all but rpm-ostree and snap ask for their"
+            echo "own confirmation. Leftovers go to the Trash."
             echo ""
             echo "Examples:"
             echo "  mo uninstall                   Open interactive app selector"
@@ -70,6 +70,8 @@ kind_label() {
         pacman) echo "pacman" ;;
         aur) echo "AUR" ;;
         apt) echo "apt" ;;
+        dnf) echo "dnf" ;;
+        rpm-ostree) echo "rpm-ostree" ;;
         snap) echo "Snap" ;;
         flatpak) echo "Flatpak" ;;
         webapp) echo "Web app" ;;
@@ -108,7 +110,7 @@ app_last_used() {
             done
             while IFS= read -r d; do
                 [[ -n "$d" && -d "$d" && ! -L "$d" ]] && dirs+=("$d")
-            done < <(mole_app_alias_paths "${APP_ID[i]}")
+            done < <(mole_app_alias_paths "${APP_ID[i]}" "${APP_KIND[i]}")
             ;;
     esac
     if [[ ${#dirs[@]} -gt 0 ]]; then
@@ -119,7 +121,7 @@ app_last_used() {
     prog=""
     case "${APP_KIND[i]}" in
         appimage) prog="${APP_EXEC[i]}" ;;
-        pacman | aur | apt)
+        pacman | aur | apt | dnf | rpm-ostree)
             if [[ -n "${APP_EXEC[i]}" ]]; then
                 prog=$(command -v -- "${APP_EXEC[i]}" 2> /dev/null) || prog=""
             fi
@@ -330,6 +332,17 @@ load_claims() {
             [[ -n "$path" && -z "${CLAIMED_BY[$path]:-}" ]] && CLAIMED_BY[$path]="${APP_NAME[i]}"
         done < <(mole_app_leftovers "${APP_KIND[i]}" "${APP_ID[i]}" "${APP_DESKTOPS[i]}")
     done
+    # Firefox from the image, or installed with the system, is not in the list
+    # above, and other Gecko browsers keep their profiles beside its own.
+    if mole_ostree_system || mole_dnf_system; then
+        for i in "${SELECTED[@]}"; do [[ "${APP_KIND[i]}:${APP_ID[i]}" =~ ^(dnf|rpm-ostree):firefox$ ]] && return 0; done
+        if mole_c rpm -q --quiet -- firefox > /dev/null 2>&1; then
+            for path in "$HOME/.mozilla" "$MOLE_CONFIG_HOME/mozilla"; do
+                CLAIMED_BY[$path]="${CLAIMED_BY[$path]:-Firefox}"
+            done
+        fi
+    fi
+    return 0
 }
 
 add_left() {
@@ -365,6 +378,11 @@ collect_leftovers() {
             [[ "$class" == cache || "$WITH_DATA" == true ]] && on=true
             if note=$(mole_leftover_holdback "$path"); then
                 on=false
+            elif [[ "$class" == data && "${APP_KIND[i]}" == rpm-ostree && -z "${APP_DESKTOPS[i]}" ]]; then
+                # A tool or service, not an app: ~/.local/share/libvirt holds
+                # virtual machines, ~/.local/share/gopass passwords.
+                on=false
+                note="may hold data of its own"
             else
                 note=""
             fi
@@ -410,14 +428,29 @@ choose_data() {
     done
 }
 
+# What dnf would remove besides the packages given, as "dependent<TAB>name" and
+# "unused<TAB>name" lines, from the transaction it prints and then declines
+# itself (--assumeno, no root, -C nothing downloaded). Nothing when dnf cannot
+# resolve it, or is dnf 4 (RHEL 9 and its kin), which refuses to answer without
+# root; dnf shows the same list again and asks before it removes.
+dnf_remove_preview() {
+    { mole_c timeout 60 dnf -C remove --assumeno -- "$@" 2> /dev/null || true; } | awk '
+        /^Removing dependent packages:/ { s = "dependent"; next }
+        /^Removing unused dependencies:/ { s = "unused"; next }
+        /^[^ ]/ || /^$/ { s = ""; next }
+        s != "" && NF >= 5 { print s "\t" $1 }'
+}
+
 show_plan() {
     local i j label total_kb=0 total_n=0
     echo ""
-    local -a pkgs=() apkgs=() snaps=()
+    local -a pkgs=() apkgs=() dpkgs=() opkgs=() snaps=()
     for i in "${SELECTED[@]}"; do
         case "${APP_KIND[i]}" in
             pacman | aur) pkgs+=("${APP_ID[i]}") ;;
             apt) apkgs+=("${APP_ID[i]}") ;;
+            dnf) dpkgs+=("${APP_ID[i]}") ;;
+            rpm-ostree) opkgs+=("${APP_ID[i]}") ;;
             snap) snaps+=("${APP_ID[i]}") ;;
         esac
     done
@@ -443,17 +476,31 @@ show_plan() {
     [[ -n "$units" ]] && echo -e "  ${GRAY}User services stopped and disabled first: ${units}${NC}"
     ((total_n > 0)) && echo -e "  ${GRAY}Leftovers to Trash: $(mole_count_label "$total_n" item), $(bytes_to_human_kb "$total_kb")${NC}"
     # pacman's own answer to what -Rns takes along, read before any sudo.
+    local extra
     if [[ ${#pkgs[@]} -gt 0 ]]; then
-        local extra
         extra=$(mole_c pacman -Rsp --print-format '%n' -- "${pkgs[@]}" 2> /dev/null | grep -vxF -f <(printf '%s\n' "${pkgs[@]}") | paste -sd ' ') || extra=""
         [[ -n "$extra" ]] && echo -e "  ${GRAY}pacman also removes the dependencies only these use: ${extra}${NC}"
     fi
     # apt's own answer: packages that depend on the picked ones go with them
     # (a metapackage such as ubuntu-desktop), so they are named before sudo.
     if [[ ${#apkgs[@]} -gt 0 ]]; then
-        local extra
         extra=$(mole_c apt-get -s remove -- "${apkgs[@]}" 2> /dev/null | awk '/^Remv [^ ]+/ {print $2}' | grep -vxF -f <(printf '%s\n' "${apkgs[@]}") | paste -sd ' ') || extra=""
         [[ -n "$extra" ]] && echo -e "  ${YELLOW}${ICON_WARNING}${NC} ${GRAY}apt also removes the packages that depend on these: ${extra}${NC}"
+    fi
+    # dnf's own answer, split into what depends on the picked packages and the
+    # dependencies only they use, which dnf removes by default as pacman does.
+    if [[ ${#dpkgs[@]} -gt 0 ]]; then
+        local out
+        out=$(dnf_remove_preview "${dpkgs[@]}")
+        extra=$(awk -F'\t' '$1 == "dependent" { print $2 }' <<< "$out" | paste -sd ' ')
+        [[ -n "$extra" ]] && echo -e "  ${YELLOW}${ICON_WARNING}${NC} ${GRAY}dnf also removes the packages that depend on these: ${extra}${NC}"
+        extra=$(awk -F'\t' '$1 == "unused" { print $2 }' <<< "$out" | paste -sd ' ')
+        [[ -n "$extra" ]] && echo -e "  ${GRAY}dnf also removes the dependencies only these use: ${extra}${NC}"
+    fi
+    if [[ ${#opkgs[@]} -gt 0 ]]; then
+        local now=""
+        ((total_n > 0)) && now="; leftovers go to the Trash now"
+        echo -e "  ${GRAY}rpm-ostree applies this at the next restart and keeps the current system for rollback${now}${NC}"
     fi
     local sn
     for sn in "${snaps[@]+"${snaps[@]}"}"; do
@@ -473,7 +520,7 @@ running_apps() {
             flatpak) mole_flatpak_running "${APP_ID[i]}" || rc=$? ;;
             appimage) mole_exe_running "${APP_EXEC[i]}" || rc=$? ;;
             snap) mole_snap_running "${APP_ID[i]}" || rc=$? ;;
-            pacman | aur | apt)
+            pacman | aur | apt | dnf | rpm-ostree)
                 rc=1
                 if [[ -n "${APP_EXEC[i]}" ]]; then
                     rc=0
@@ -532,7 +579,11 @@ snap_snapshot_note() {
 mole_package_running() {
     local out
     out=$(mole_pkg_files "$1" "$2") || return 2
-    [[ -n "$out" ]] || return 2
+    if [[ -z "$out" ]]; then
+        # A layered metapackage owns no file, so nothing of it can run.
+        [[ "$1" == rpm-ostree ]] && return 1
+        return 2
+    fi
     mole_files_running "$out"
 }
 
@@ -625,11 +676,13 @@ restore_package_units() {
 
 remove_packages() {
     local i
-    local -a pkgs=() apkgs=() no_admin=()
+    local -a pkgs=() apkgs=() dpkgs=() opkgs=() no_admin=()
     for i in "${SELECTED[@]}"; do
         case "${APP_KIND[i]}" in
             pacman | aur) pkgs+=("${APP_ID[i]}") ;;
             apt) apkgs+=("${APP_ID[i]}") ;;
+            dnf) dpkgs+=("${APP_ID[i]}") ;;
+            rpm-ostree) opkgs+=("${APP_ID[i]}") ;;
         esac
     done
     if [[ ${#pkgs[@]} -gt 0 ]]; then
@@ -662,19 +715,58 @@ remove_packages() {
             fi
         fi
     fi
+    if [[ ${#dpkgs[@]} -gt 0 ]]; then
+        local dnf_busy=0
+        mole_dnf_busy || dnf_busy=$?
+        if [[ $dnf_busy -eq 0 ]]; then
+            log_error "dnf or rpm is running; try again when it finishes"
+        elif [[ $dnf_busy -ne 1 ]]; then
+            log_error "Mole cannot tell whether dnf or rpm is running, since /proc hides other users' processes; remove it with sudo dnf remove ${dpkgs[*]}"
+        else
+            # dnf keeps its own confirmation (no -y).
+            echo -e "${PURPLE}${ICON_ADMIN}${NC} dnf removes ${dpkgs[*]} and the dependencies only they use"
+            if mole_sudo_ready; then
+                disable_package_units
+                sudo dnf remove -- "${dpkgs[@]}" || true
+            else
+                no_admin+=("${dpkgs[@]}")
+            fi
+        fi
+    fi
+    if [[ ${#opkgs[@]} -gt 0 ]]; then
+        # rpm-ostree has no confirmation of its own, so Mole's is the last
+        # step. It writes a new system beside the running one, which stays.
+        echo -e "${PURPLE}${ICON_ADMIN}${NC} rpm-ostree prepares a system without ${opkgs[*]}, which can take a few minutes"
+        if mole_sudo_ready; then
+            disable_package_units
+            # rpm-ostree reads "--" as the end of everything, names included;
+            # mole_valid_package_name lets no name start with a dash.
+            sudo rpm-ostree uninstall "${opkgs[@]}" || true
+        else
+            no_admin+=("${opkgs[@]}")
+        fi
+    fi
     local kept_pkg=false
     for i in "${SELECTED[@]}"; do
         case "${APP_KIND[i]}" in
-            pacman | aur | apt)
+            pacman | aur | apt | dnf | rpm-ostree)
                 # Only a manager that says "gone" counts; one that cannot be
                 # asked leaves the app installed, its leftovers untouched.
                 local st=0
                 mole_pkg_installed "${APP_KIND[i]}" "${APP_ID[i]}" || st=$?
                 if [[ $st -eq 1 ]]; then
                     REMOVED+=("$i")
-                    log_operation uninstall REMOVED "${APP_KIND[i]/aur/pacman}:${APP_ID[i]}"
+                    if [[ "${APP_KIND[i]}" == rpm-ostree ]]; then
+                        log_operation uninstall STAGED "rpm-ostree:${APP_ID[i]}" "removed at the next restart"
+                    else
+                        log_operation uninstall REMOVED "${APP_KIND[i]/aur/pacman}:${APP_ID[i]}"
+                    fi
                 else
                     kept_pkg=true
+                    if [[ "${APP_KIND[i]}" == rpm-ostree && $st -eq 0 ]] && ! mole_ostree_requested "${APP_ID[i]}"; then
+                        echo -e "${YELLOW}${ICON_WARNING}${NC} ${APP_ID[i]} stays because another layered package needs it; it goes when that one does"
+                        log_operation uninstall STAGED "rpm-ostree:${APP_ID[i]}" "request dropped, still needed by another package"
+                    fi
                 fi
                 ;;
             snap)
@@ -973,10 +1065,17 @@ run_once() {
 
     local -a details=()
     local final_free removed_names="" note
-    for i in "${REMOVED[@]}"; do removed_names+="${removed_names:+, }${APP_NAME[i]}"; done
-    if [[ ${#REMOVED[@]} -gt 0 ]]; then
-        details+=("Removed: ${removed_names}")
-    fi
+    # rpm-ostree's removals wait for a restart; they are never called removed.
+    local staged_names=""
+    for i in "${REMOVED[@]}"; do
+        if [[ "${APP_KIND[i]}" == rpm-ostree ]]; then
+            staged_names+="${staged_names:+, }${APP_NAME[i]}"
+        else
+            removed_names+="${removed_names:+, }${APP_NAME[i]}"
+        fi
+    done
+    [[ -n "$removed_names" ]] && details+=("Removed: ${removed_names}")
+    [[ -n "$staged_names" ]] && details+=("Gone after you restart: ${staged_names}")
     # Apps the user kept in the data review were never meant to go.
     local wanted
     wanted=$(removable_app_count)
@@ -1001,6 +1100,7 @@ run_once() {
         details+=("Free space: $(bytes_to_human_kb "$final_free") (+$(bytes_to_human_kb $((final_free - initial_free))))")
     fi
     local heading="Uninstall complete"
+    [[ -z "$removed_names" && -n "$staged_names" ]] && heading="Restart to finish uninstalling"
     [[ ${#REMOVED[@]} -eq 0 ]] && heading="Nothing was removed"
     print_summary_block "$heading" "${details[@]}"
     [[ ${#REMOVED[@]} -gt 0 ]]

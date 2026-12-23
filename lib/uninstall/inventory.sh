@@ -5,7 +5,8 @@
 # explicitly installed and ships a .desktop file, a Flatpak app, or an Omarchy
 # web app launcher. Rows are tab separated:
 #   kind  id  name  size_kb  desktop_ids(comma)  exec  scope
-# kind is pacman | aur | flatpak | webapp | tui | appimage | orphan; scope is
+# kind is pacman | aur | apt | dnf | rpm-ostree | snap | flatpak | webapp |
+# tui | appimage | orphan; scope is
 # the Flatpak installation (user, system, or a custom installation's name). An orphan is a Flatpak sandbox home whose app is no
 # longer installed in any installation (flatsweep's test, minus its rmtree).
 
@@ -163,6 +164,22 @@ mole_package_protected() {
     return 1
 }
 
+# The same for Fedora, asked only for rpm packages: its own spellings, the
+# package and image tools, SELinux, the firewall, drivers and kernel modules.
+# GNOME Shell extensions are the user's own choice there.
+_mole_rpm_package_protected() {
+    case "$1" in
+        gnome-shell-extension-*) return 1 ;;
+        dnf | dnf5* | dnf-* | rpm | rpm-libs | rpm-ostree* | rpm-plugin-* | ostree | ostree-* | bootc* | \
+            fedora-release* | fedora-repos* | fedora-logos* | kernel | kernel-core | kernel-modules* | \
+            akmod-* | kmod-* | NetworkManager | NetworkManager-* | PackageKit | PackageKit-* | ModemManager* | \
+            selinux-policy* | setroubleshoot* | firewalld* | firewall-config | anaconda* | initial-setup* | \
+            glibc | glibc-* | grub2-* | shim-* | dracut* | gnome-software* | gnome-initial-setup | systemsettings | \
+            sddm-*) return 0 ;;
+    esac
+    mole_package_protected "$1"
+}
+
 _inventory_pacman() {
     command -v pacman > /dev/null 2>&1 || return 0
     # The package that provides the user's login shell, whatever it is.
@@ -298,6 +315,102 @@ _inventory_apt() {
     done
 }
 
+# The rpm package that provides the user's login shell.
+_mole_rpm_login_shell() {
+    local login_shell owner
+    login_shell=$(getent passwd "$(id -un)" 2> /dev/null | cut -d: -f7) || login_shell=""
+    [[ "$login_shell" == /* ]] || return 0
+    owner=$(mole_c rpm -qf --qf '%{NAME}\n' -- "$login_shell" 2> /dev/null | head -1) || owner=""
+    mole_valid_package_name "$owner" && _MOLE_LOGIN_SHELL_PKG="$owner"
+    return 0
+}
+
+# Rows for installed rpm packages, from rpm's own database: the launchers each
+# package installed and its size. A launcher two packages claim is skipped.
+# $1 kind; $2 "launcher" lists only packages with a visible launcher, "any"
+# lists every name given; the rest are package names.
+_inventory_rpm_rows() {
+    local kind="$1" need="$2" pkg f id cls bytes
+    shift 2
+    local -a names=()
+    for pkg in "$@"; do
+        mole_valid_package_name "$pkg" || continue
+        _mole_rpm_package_protected "$pkg" && continue
+        names+=("$pkg")
+    done
+    [[ ${#names[@]} -gt 0 ]] || return 0
+    declare -A pkg_kb=() pkg_desktops=() pkg_name=() pkg_exec=() owner=()
+    while IFS=$'\t' read -r pkg bytes; do
+        # One row per installed architecture (x86_64 and i686), all removed.
+        [[ "$bytes" =~ ^[0-9]+$ ]] && pkg_kb[$pkg]=$((${pkg_kb[$pkg]:-0} + bytes / 1024))
+    done < <(mole_c rpm -q --qf '%{NAME}\t%{LONGSIZE}\n' -- "${names[@]}" 2> /dev/null)
+    local -a files=()
+    while IFS=$'\t' read -r pkg f; do
+        if [[ -n "${owner[$f]:-}" ]]; then
+            [[ "${owner[$f]}" == "$pkg" ]] || owner[$f]=/
+        else
+            owner[$f]="$pkg"
+            files+=("$f")
+        fi
+    done < <(mole_c rpm -q --qf '[%{=NAME}\t%{FILENAMES}\n]' -- "${names[@]}" 2> /dev/null |
+        awk -F'\t' -v d="$MOLE_SYS_APPS_DIR/" 'index($2, d) == 1 && $2 ~ /\.desktop$/ && index(substr($2, length(d) + 1), "/") == 0')
+    for f in "${files[@]}"; do
+        pkg="${owner[$f]}"
+        [[ "$pkg" != / && -f "$f" ]] || continue
+        mole_desktop_hidden "$f" && continue
+        id="$(basename -- "$f" .desktop)"
+        pkg_desktops[$pkg]="${pkg_desktops[$pkg]:+${pkg_desktops[$pkg]},}$id"
+        cls=$(mole_desktop_wmclass_id "$f")
+        [[ -n "$cls" ]] && pkg_desktops[$pkg]+=",$cls"
+        if [[ -z "${pkg_name[$pkg]:-}" || "$id" == "$pkg" ]]; then
+            pkg_name[$pkg]="$(mole_desktop_field "$f" Name)"
+            pkg_exec[$pkg]="$(mole_desktop_exec "$f")"
+        fi
+    done
+    for pkg in "${names[@]}"; do
+        # Not in rpm's database: not on the running system.
+        [[ -n "${pkg_kb[$pkg]:-}" ]] || continue
+        [[ "$need" == any || -n "${pkg_desktops[$pkg]:-}" ]] || continue
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$pkg" "${pkg_name[$pkg]:-$pkg}" "${pkg_kb[$pkg]}" \
+            "${pkg_desktops[$pkg]:-}" "${pkg_exec[$pkg]:-}" system
+    done
+}
+
+# Fedora Workstation: packages the user or the installer asked for, by dnf's
+# own record, that ship a launcher. -C keeps dnf to what is on disk, so
+# listing never downloads repository data.
+_inventory_dnf() {
+    mole_dnf_system || return 0
+    local out
+    out=$(mole_c timeout 60 dnf -q -C repoquery --userinstalled --qf '%{name}\n' 2> /dev/null) || return 0
+    local -a names=()
+    mapfile -t names < <(printf '%s\n' "$out" | LC_ALL=C sort -u)
+    _mole_rpm_login_shell
+    _inventory_rpm_rows dnf launcher "${names[@]}"
+}
+
+# Fedora Atomic: the packages the user layered on the image, launcher or not,
+# since layering is itself the user's list. Only those layered in the booted
+# system and still layered in the one the next boot starts, so a removal that
+# waits for a restart is not offered again, nor a package the waiting image
+# brings itself. Packages of the image, overrides
+# and local rpm files (which rpm-ostree tracks by full version) are not listed.
+_inventory_rpm_ostree() {
+    mole_ostree_system || return 0
+    local rows
+    rows=$(mole_ostree_deployments) || return 0
+    local -a names=()
+    mapfile -t names < <(awk -F'\t' '
+        $2 == "booted" && $3 == "true" { b = $1 }
+        $2 == "packages" { layered[$1, $3] = 1; order[++n] = $3 }
+        $2 == "requested-packages" { wanted[$1, $3] = 1 }
+        END { for (i = 1; i <= n; i++) if (b != "" && !seen[order[i]]++ && layered[b, order[i]] && layered[0, order[i]] && wanted[0, order[i]]) print order[i] }
+    ' <<< "$rows")
+    [[ ${#names[@]} -gt 0 ]] || return 0
+    _mole_rpm_login_shell
+    _inventory_rpm_rows rpm-ostree any "${names[@]}"
+}
+
 # Snaps with a launcher: snapd writes them as
 # /var/lib/snapd/desktop/applications/<snap>_<app>.desktop, so bases, the
 # core snaps and themes, which have none, never show. Size is the current
@@ -352,6 +465,16 @@ mole_pkg_files() {
                 if [[ -d "$p" && ! -L "$p" ]]; then printf '%s/\n' "$p"; else printf '%s\n' "$p"; fi
             done <<< "$out"
             ;;
+        dnf | rpm-ostree)
+            out=$(mole_c rpm -q --qf '[%{FILEMODES:perms}\t%{FILENAMES}\n]' -- "$pkg" 2> /dev/null) || return 1
+            # rpm-ostree unpacks /opt/<app> to /usr/lib/opt/<app>, where its
+            # processes run, while rpm's database keeps the /opt path.
+            awk -F'\t' -v kind="$kind" '$2 ~ /^\// {
+                p = $2 (substr($1, 1, 1) == "d" ? "/" : "")
+                print p
+                if (kind == "rpm-ostree" && p ~ /^\/opt\/./) print "/usr/lib" p
+            }' <<< "$out"
+            ;;
         *) return 1 ;;
     esac
 }
@@ -385,6 +508,24 @@ mole_pkg_installed() {
                 *) return 0 ;;
             esac
             ;;
+        dnf)
+            mole_c rpm -q --quiet -- "$pkg" > /dev/null 2>&1 && return 0
+            mole_c rpm -q --quiet -- rpm > /dev/null 2>&1 && return 1
+            return 2
+            ;;
+        rpm-ostree)
+            # The running system keeps the package until the restart, so the
+            # question is whether the system the next boot starts holds it; one
+            # another layered package needs stays there after its own removal.
+            local commit
+            out=$(mole_ostree_deployments) || return 2
+            commit=$(awk -F'\t' '$1 == 0 && $2 == "checksum" { print $3 }' <<< "$out")
+            [[ "$commit" =~ ^[0-9a-f]{64}$ ]] || return 2
+            out=$(mole_c timeout 60 rpm-ostree db list "$commit" "$pkg" 2> /dev/null) || return 2
+            [[ "$out" == "ostree commit: $commit"* ]] || return 2
+            grep -q '^ ' <<< "$out" && return 0
+            return 1
+            ;;
         snap)
             out=$(mole_c timeout 20 snap list 2> /dev/null) || return 2
             awk -v n="$pkg" '$1 == n { f = 1 } END { exit !f }' <<< "$out" && return 0
@@ -394,7 +535,12 @@ mole_pkg_installed() {
     esac
 }
 
-mole_native_kind() { [[ "$1" == pacman || "$1" == aur || "$1" == apt ]]; }
+mole_native_kind() {
+    case "$1" in
+        pacman | aur | apt | dnf | rpm-ostree) return 0 ;;
+    esac
+    return 1
+}
 
 # A Flatpak installation name as `flatpak list` prints it: user, system, or
 # the name of a custom installation (/etc/flatpak/installations.d).
@@ -545,6 +691,8 @@ mole_list_apps() {
     {
         _inventory_pacman
         _inventory_apt
+        _inventory_dnf
+        _inventory_rpm_ostree
         _inventory_snap
         _inventory_flatpak
         _inventory_webapps
@@ -613,12 +761,20 @@ mole_webapp_files() {
 
 # Folders in $HOME a known app keeps under a name that is not its ID. Only
 # what the app itself documents: the Code - OSS build Arch ships as `code`
-# keeps ~/.vscode-oss, Microsoft's build ~/.vscode.
+# keeps ~/.vscode-oss, Microsoft's build ~/.vscode, and a deb or rpm named
+# `code` is Microsoft's. $1 package, $2 kind.
 mole_app_alias_paths() {
+    case "$2:$1" in
+        apt:code | dnf:code | rpm-ostree:code)
+            printf '%s\n' "$HOME/.vscode"
+            return 0
+            ;;
+    esac
     case "$1" in
         code) printf '%s\n' "$HOME/.vscode-oss" "$MOLE_CONFIG_HOME/Code - OSS" ;;
-        visual-studio-code-bin | visual-studio-code-insiders-bin) printf '%s\n' "$HOME/.vscode" ;;
-        vscodium | vscodium-bin) printf '%s\n' "$HOME/.vscode-oss" "$MOLE_CONFIG_HOME/VSCodium" ;;
+        visual-studio-code-bin) printf '%s\n' "$HOME/.vscode" ;;
+        visual-studio-code-insiders-bin | code-insiders) printf '%s\n' "$HOME/.vscode-insiders" ;;
+        vscodium | vscodium-bin | codium) printf '%s\n' "$HOME/.vscode-oss" "$MOLE_CONFIG_HOME/VSCodium" ;;
         cursor-bin | cursor) printf '%s\n' "$HOME/.cursor" "$MOLE_CONFIG_HOME/Cursor" ;;
         # Every Firefox build, add-on and language pack claims ~/.mozilla, so
         # it is offered only once none of them stays.
@@ -638,7 +794,8 @@ mole_app_alias_paths() {
 
 # Home paths from xdg-ninja's catalog (MIT, see THIRD-PARTY-NOTICES.md),
 # proposed by scripts/xdg-ninja-aliases.py and kept only after review: the
-# package ships a launcher (uninstall lists nothing else), the path is that
+# package ships a launcher (only layered rpm-ostree packages are listed without
+# one, and their data is never preselected), the path is that
 # program's alone, and it is no credential store. One row per line:
 # class<TAB>path, class as in mole_app_leftovers (cache: logs, pid and lock
 # files the app rewrites; everything else data).
@@ -798,7 +955,7 @@ mole_app_leftovers() {
     done < <(mole_app_xdg_ninja_paths "$id")
     while IFS= read -r d; do
         [[ -n "$d" ]] && emit data "$d"
-    done < <(mole_app_alias_paths "$id")
+    done < <(mole_app_alias_paths "$id" "$kind")
     if [[ "$kind" == aur ]]; then
         local base
         base=$(mole_pkgbase "$id")

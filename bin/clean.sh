@@ -644,6 +644,10 @@ have_journal() { command -v journalctl > /dev/null 2>&1; }
 APT_ARCHIVES_DIR=/var/cache/apt/archives
 have_apt_cache() { command -v apt-get > /dev/null 2>&1 && command -v dpkg > /dev/null 2>&1 && [[ -d "$APT_ARCHIVES_DIR" ]]; }
 SNAPD_SNAPS_DIR=/var/lib/snapd/snaps
+DNF4_CACHE_DIR=/var/cache/dnf
+DNF5_CACHE_DIR=/var/cache/libdnf5
+RPM_OSTREE_CACHE_DIR=/var/cache/rpm-ostree
+have_rpm_ostree_cache() { mole_ostree_system && [[ -d "$RPM_OSTREE_CACHE_DIR" ]]; }
 have_flatpak() { command -v flatpak > /dev/null 2>&1; }
 have_user_flatpak() { have_flatpak && [[ -d "$MOLE_DATA_HOME/flatpak/repo" ]]; }
 SYSTEM_FLATPAK_DIR=/var/lib/flatpak
@@ -652,7 +656,7 @@ have_system_flatpak() { have_flatpak && [[ -d "$SYSTEM_FLATPAK_DIR/repo" ]]; }
 # What the sudo step covers on this machine, for the prompt and skip lines.
 sudo_items_label() {
     local -a items=()
-    if have_paccache || have_apt_cache; then items+=("Package cache"); fi
+    if have_paccache || have_apt_cache || have_rpm_ostree_cache; then items+=("Package cache"); fi
     have_journal && items+=("journal")
     local IFS=','
     local joined="${items[*]}"
@@ -673,7 +677,7 @@ sudo_items_phrase() {
 # cancels.
 prompt_for_system_clean() {
     [[ "$DRY_RUN" != "true" ]] || return 0
-    have_paccache || have_apt_cache || have_journal || return 0
+    have_paccache || have_apt_cache || have_rpm_ostree_cache || have_journal || return 0
     if sudo -n true 2> /dev/null; then
         mole_sudo_ready && SYSTEM_READY=true
         [[ -t 1 ]] && echo -e "${GREEN}${ICON_SUCCESS}${NC} Admin access already available"
@@ -832,9 +836,10 @@ report_container_storage() {
 }
 
 clean_system() {
-    local have_paccache=false have_apt=false have_journal=false user_flatpak=false system_flatpak=false
+    local have_paccache=false have_apt=false have_journal=false have_ostree=false user_flatpak=false system_flatpak=false
     have_paccache && have_paccache=true
     have_apt_cache && have_apt=true
+    have_rpm_ostree_cache && have_ostree=true
     have_journal && have_journal=true
     have_user_flatpak && user_flatpak=true
     have_system_flatpak && system_flatpak=true
@@ -842,15 +847,16 @@ clean_system() {
     start_section "System"
     [[ "$user_flatpak" == "true" ]] && clean_flatpak_unused
 
-    if [[ "$have_paccache" == "true" || "$have_apt" == "true" || "$have_journal" == "true" ]]; then
+    if [[ "$have_paccache" == "true" || "$have_apt" == "true" || "$have_ostree" == "true" || "$have_journal" == "true" ]]; then
         if [[ "$DRY_RUN" != "true" && "$SYSTEM_READY" != "true" ]]; then
             skip_line "$(sudo_items_label) · skipped without sudo"
         else
-            clean_system_sudo_items "$have_paccache" "$have_journal" "$have_apt"
+            clean_system_sudo_items "$have_paccache" "$have_journal" "$have_apt" "$have_ostree"
         fi
     fi
     [[ "$system_flatpak" == "true" ]] && report_system_flatpak_unused
     report_snap_revisions
+    report_dnf_packages
 
     report_coredumps
     report_container_storage
@@ -858,7 +864,7 @@ clean_system() {
 }
 
 clean_system_sudo_items() {
-    local have_paccache="$1" have_journal="$2" have_apt="${3:-false}"
+    local have_paccache="$1" have_journal="$2" have_apt="${3:-false}" have_ostree="${4:-false}"
     if [[ "$have_paccache" == "true" ]]; then
         if mole_whitelisted "Package cache" "$PACMAN_CACHE_DIR"; then
             skip_line "$(whitelist_note "Package cache")"
@@ -897,6 +903,7 @@ clean_system_sudo_items() {
     fi
 
     [[ "$have_apt" == "true" ]] && clean_apt_cache
+    [[ "$have_ostree" == "true" ]] && clean_rpm_ostree_cache
 
     if [[ "$have_journal" == "true" ]]; then
         local before after
@@ -976,6 +983,59 @@ clean_apt_cache() {
     else
         log_error "apt-get autoclean failed"
     fi
+}
+
+# Fedora Atomic: rpm-ostree cleanup --base --repomd removes the repository
+# metadata rpm-ostree downloads again when it needs it and temporary files of
+# interrupted runs, and leaves every deployment as it is. --pending and
+# --rollback, which drop a waiting update or the system to roll back to, are
+# never run. Skipped while rpm-ostree works, or when it cannot be asked.
+clean_rpm_ostree_cache() {
+    local label="rpm-ostree metadata cache" before after
+    if mole_whitelisted "$label" "$RPM_OSTREE_CACHE_DIR"; then
+        skip_line "$(whitelist_note "$label")"
+        return 0
+    fi
+    before=$(mole_path_kb "$RPM_OSTREE_CACHE_DIR")
+    ((before >= 1024)) || return 0
+    local idle=0
+    mole_ostree_idle || idle=$?
+    if [[ $idle -eq 1 ]]; then
+        skip_line "$label · skipped while rpm-ostree is running"
+        return 0
+    elif [[ $idle -ne 0 ]]; then
+        skip_line "$label · skipped, rpm-ostree could not be asked"
+        return 0
+    fi
+    if [[ "$DRY_RUN" == "true" ]]; then
+        report_line "$label" "$before" 1
+        add_total "$before" 1
+    elif mole_c sudo rpm-ostree cleanup --base --repomd > /dev/null 2>&1; then
+        after=$(mole_path_kb "$RPM_OSTREE_CACHE_DIR")
+        log_operation clean REMOVED "$RPM_OSTREE_CACHE_DIR" "rpm-ostree cleanup --base --repomd"
+        ((before > after)) || return 0
+        report_line "$label" "$((before - after))" 1
+        add_total "$((before - after))" 1
+    else
+        log_error "rpm-ostree cleanup failed"
+    fi
+}
+
+# dnf deletes downloaded packages itself after each transaction; what stays
+# (keepcache, a transaction that was cancelled) can only be emptied whole,
+# which Mole does not do, so it is reported with the command.
+report_dnf_packages() {
+    mole_dnf_system || return 0
+    # Each generation cleans only its own folder, and both can be installed;
+    # what counts is the one the dnf command runs.
+    local label="dnf package cache" root="$DNF4_CACHE_DIR" dir kb=0
+    [[ "$(readlink -f -- "$(command -v dnf)")" == */dnf5 ]] && root="$DNF5_CACHE_DIR"
+    mole_whitelisted "$label" "$root" && return 0
+    for dir in "$root"/*/packages; do
+        [[ -d "$dir" && ! -L "$dir" ]] && kb=$((kb + $(mole_path_kb "$dir")))
+    done
+    ((kb >= 102400)) || return 0
+    review_line "${label^} · $(colorize_human_size "$(bytes_to_human_kb "$kb")"), ${GRAY}sudo dnf clean packages${NC}"
 }
 
 # Snap keeps the previous revision of each snap (refresh.retain, at least 2)

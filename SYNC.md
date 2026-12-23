@@ -57,6 +57,16 @@ Released: tag `V0.1.0-linux` on `417e4c2d`, x86_64 and aarch64 archives with `SH
 | status: power draw, zram, CPU clock, P/E cores, peripheral batteries, per-card NVIDIA, sleeping dGPU left asleep, Intel busy | `main` `cmd/status` | Implemented | Peripherals also shown on the Power card (Mac: JSON only). |
 | update: `--force`, prerelease skip, installed-copy guard, menu notice | `main` `mole` update notice, `bin/update` | Implemented | Versions compare by their X.Y.Z core, so a prerelease updates to its stable release and a broken VERSION is repaired; no downgrade, `--force` included; the notice shows only in the installed tree. `--nightly` implemented 2026-11-04 from source like `main`, with a Mole-owned Go toolchain when the user has none (AGENTS.md, Install); Mole CLI (Windows) already updates from its branch head, so it needs no flag; `completion` and `history` left out (maintainer 2026-11-01). |
 
+## Implemented on `linux` for 0.11.0: Fedora and Fedora Atomic (tw93/Mole#2658, maintainer 2026-12-23)
+
+Mole CLI (macOS) and Mole CLI (Windows) have no counterpart; every row is Linux only.
+
+| Contract | Source | Status | Verification |
+| --- | --- | --- | --- |
+| uninstall: dnf apps, and packages layered with rpm-ostree | Mole's apt path | Implemented, Linux only | `sudo dnf remove` with dnf's own prompt; `sudo rpm-ostree uninstall`, logged `STAGED` until the restart. `tests/uninstall.bats`; real removals on Fedora 45 (dnf5) and Fedora CoreOS 45, the latter checked again after a reboot. |
+| clean: rpm-ostree's repository metadata, dnf's per-user cache | none | Implemented, Linux only | `sudo rpm-ostree cleanup --base --repomd`; both deployments stayed on Fedora CoreOS 45. Packages dnf kept are only reported. `tests/clean.bats`. |
+| optimize: unneeded packages, `.rpmnew` merges, a system waiting for a restart | apt's reports | Implemented, Linux only | Report only. `tests/optimize.bats`; real runs on both systems. |
+
 ## Implemented on `linux` for 0.4.0: Debian and Ubuntu (maintainer 2026-11-02; released in V0.4.0-linux on 2026-11-04)
 
 Mole CLI (macOS) and Mole CLI (Windows) have no counterpart; every row is Linux only. Learned from ubuntu-cleaner, mostly what not to do (study ledger in `docs/oss-research.md`). Real tools on 2026-11-02, `real-tools.yml` run 41404562979 on Ubuntu 24.04 (`c65db7c4`): a local two-revision snap was reported as `sudo snap remove mole-probe --revision=x1` and kept, `--yes` refused it while `~/snap/mole-probe` held a file and removed it once empty; xterm was listed, removed through apt and then reported as an `rc` package; optimize also found the runner's own unneeded LLDB libraries, `apport-core-dump-handler` left as `rc` and `/etc/ca-certificates.conf.dpkg-old`.

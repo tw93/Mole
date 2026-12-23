@@ -774,11 +774,17 @@ task_pacnew() { opt_config_merges pacman; }
 # cut off) and the replaced one (.dpkg-old, .ucf-old).
 task_dpkg_merges() { opt_config_merges dpkg; }
 
+# Fedora: rpm keeps the package's new default beside your changed file
+# (.rpmnew), or your file beside the package's (.rpmsave, .rpmorig).
+task_rpm_merges() { opt_config_merges rpm; }
+
 opt_config_merges() {
     local kind="$1" errfile out rc=0 unreadable=0
     local -a names=()
     if [[ "$kind" == pacman ]]; then
         names=(-name '*.pacnew' -o -name '*.pacsave' -o -name '*.pacorig')
+    elif [[ "$kind" == rpm ]]; then
+        names=(-name '*.rpmnew' -o -name '*.rpmsave' -o -name '*.rpmorig')
     else
         names=(-name '*.dpkg-dist' -o -name '*.dpkg-new' -o -name '*.dpkg-old' -o -name '*.ucf-dist' -o -name '*.ucf-new' -o -name '*.ucf-old')
     fi
@@ -821,7 +827,7 @@ opt_config_merges() {
         per[$suffix]=$((${per[$suffix]:-0} + 1))
     done
     local -a known=()
-    if [[ "$kind" == pacman ]]; then known=(.pacnew .pacsave .pacorig); else known=(.dpkg-dist .dpkg-new .dpkg-old .ucf-dist .ucf-new .ucf-old); fi
+    if [[ "$kind" == pacman ]]; then known=(.pacnew .pacsave .pacorig); elif [[ "$kind" == rpm ]]; then known=(.rpmnew .rpmsave .rpmorig); else known=(.dpkg-dist .dpkg-new .dpkg-old .ucf-dist .ucf-new .ucf-old); fi
     for suffix in "${known[@]}"; do
         [[ -n "${per[$suffix]:-}" ]] && kind_list+="${kind_list:+, }${per[$suffix]} $suffix"
     done
@@ -830,6 +836,8 @@ opt_config_merges() {
     opt_list_paths "${files[@]}"
     if [[ "$kind" == dpkg ]]; then
         opt_hint "Compare each with diff -u <file> <file>.dpkg-dist, keep the one you want, then delete the other with sudo"
+    elif [[ "$kind" == rpm ]]; then
+        opt_hint "Compare each with diff -u <file> <file>.rpmnew, keep the one you want, then delete the other with sudo"
     elif command -v pacdiff > /dev/null 2>&1; then
         opt_hint "Merge them with sudo pacdiff, or compare one with diff -u <file> <file>.pacnew"
     else
@@ -864,6 +872,62 @@ task_apt_autoremove() {
     opt_sub "$list"
     opt_hint "Review with apt-get -s autoremove, remove with sudo apt autoremove"
     opt_outcome attention
+}
+
+# Fedora: packages dnf installed as dependencies that nothing needs any more,
+# by dnf's own record; only reported, as with pacman orphans.
+task_dnf_unneeded() {
+    local out rc=0
+    out=$(mole_c timeout 60 dnf -q -C repoquery --unneeded --qf '%{name}\n' 2> /dev/null) || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        opt_gray "Unneeded package check skipped, dnf could not be asked"
+        opt_outcome unavailable
+        return
+    fi
+    local -a pkgs=()
+    mapfile -t pkgs < <(grep . <<< "$out" | LC_ALL=C sort -u)
+    if [[ ${#pkgs[@]} -eq 0 ]]; then
+        opt_line "No packages dnf would remove as unneeded"
+        opt_outcome unchanged
+        return
+    fi
+    local list="${pkgs[*]:0:6}"
+    [[ ${#pkgs[@]} -gt 6 ]] && list+=" and $((${#pkgs[@]} - 6)) more"
+    opt_warn "$(mole_count_label "${#pkgs[@]}" package) $(opt_agree "${#pkgs[@]}" "was installed as a dependency that nothing needs" "were installed as dependencies that nothing needs") any more"
+    opt_sub "$list"
+    opt_hint "Review with dnf repoquery --unneeded, remove with sudo dnf autoremove"
+    opt_outcome attention
+}
+
+# Fedora Atomic: whether the next boot starts another system than the running
+# one (an update or a package change waits, or a rollback was chosen), and
+# whether one is there to roll back to. Mole removes neither.
+task_ostree_deployments() {
+    local rows facts next version older
+    rows=$(mole_ostree_deployments) || rows=""
+    facts=$(awk -F'\t' '
+        $2 == "booted" && $3 == "true" { b = $1; found = 1 }
+        $2 == "version" { v[$1] = $3 }
+        { if ($1 > last) last = $1 }
+        END { if (found) printf "%s\t%s\t%s\n", (b > 0), (last > b), v[0] }' <<< "$rows")
+    if [[ -z "$facts" ]]; then
+        opt_gray "System image check skipped, rpm-ostree could not be asked"
+        opt_outcome unavailable
+        return
+    fi
+    IFS=$'\t' read -r next older version <<< "$facts"
+    if [[ "$next" == 1 ]]; then
+        opt_warn "Another system image starts at the next restart${version:+, version $version}"
+        opt_hint "Restart to use it, compare the two with rpm-ostree status"
+        opt_outcome attention
+        return
+    fi
+    if [[ "$older" == 1 ]]; then
+        opt_line "No system change waiting, the previous image is kept for rollback"
+    else
+        opt_line "No system change waiting"
+    fi
+    opt_outcome unchanged
 }
 
 # Debian and Ubuntu: packages removed without --purge leave their system

@@ -787,7 +787,8 @@ snapshotted_usr() {
     printf 'SUBVOLUME="%s"\n' "$TEST_ROOT/sys" > "$TEST_ROOT/snapper/configs/root"
 }
 
-# run_once with the scan, prompts and removal stubbed; $1 = DRY_RUN, $2 = kinds.
+# run_once with the scan, prompts and removal stubbed; $1 = DRY_RUN, $2 = kind,
+# $3 = code that replaces a stub.
 snapshot_run_once() {
     mole_run uninstall '_MOLE_MOUNTINFO="'"$TEST_ROOT"'/mountinfo"
         _MOLE_SNAPPER_CONFIGS="'"$TEST_ROOT"'/snapper/configs"; _MOLE_SNAPPER_SYSCONFIGS=()
@@ -797,6 +798,7 @@ snapshot_run_once() {
         collect_leftovers() { :; }; choose_data() { :; }; show_plan() { :; }; running_apps() { return 1; }
         remove_packages() { REMOVED=(0); }; plan_leftover_trash() { LEFTOVER_PATHS=(); }
         refresh_after_removal() { :; }; stale_mime_associations() { :; }; get_free_space_kb() { echo 0; }
+        '"${3:-}"'
         run_once false'
 }
 
@@ -1104,4 +1106,268 @@ valid.desktop=$app" ]
     mole_run uninstall '_inventory_appimages | cut -f2'
     [ "$status" -eq 0 ]
     [ "$output" = valid ]
+}
+
+# ---- Fedora: dnf and rpm-ostree ----
+
+fake_rpm() {
+    fake_command rpm '
+        fmt="$*"
+        case "$fmt" in
+            *LONGSIZE*) printf "gnome-software\t1024\nhtop\t512000\nxterm\t2097152\ncowsay\t82000\nshells\t4096\n" ;;
+            *FILEMODES*) printf "drwxr-xr-x\t/usr/share/xterm\n-rwxr-xr-x\t/usr/bin/xterm\n" ;;
+            *FILENAMES*) printf "gnome-software\t'"$TEST_ROOT"'/apps/software.desktop\nhtop\t%s/htop.desktop\nxterm\t%s/xterm.desktop\nxterm\t%s/uxterm.desktop\nxterm\t%s/sub/nested.desktop\nhtop\t%s/shared.desktop\nxterm\t%s/shared.desktop\nshells\t%s/shells.desktop\ncowsay\t/usr/bin/cowsay\n" "'"$TEST_ROOT/apps"'" "'"$TEST_ROOT/apps"'" "'"$TEST_ROOT/apps"'" "'"$TEST_ROOT/apps"'" "'"$TEST_ROOT/apps"'" "'"$TEST_ROOT/apps"'" "'"$TEST_ROOT/apps"'" ;;
+            *-qf*) echo shells ;;
+            *) [[ "$*" == *" rpm" ]] && exit 0; grep -qx -- "${@: -1}" "'"$TEST_ROOT"'/rpmdb" 2> /dev/null || exit 1 ;;
+        esac'
+    mkdir -p "$TEST_ROOT/apps/sub"
+    local id
+    for id in htop xterm uxterm shared shells software sub/nested; do
+        printf '[Desktop Entry]\nName=%s\nExec=%s\n' "${id^}" "$id" > "$TEST_ROOT/apps/$id.desktop"
+    done
+}
+
+@test "dnf: user-installed packages with a launcher are listed; the login shell, protected and shared launchers are not" {
+    fake_rpm
+    fake_command dnf 'echo "$*" >> "'"$TEST_ROOT"'/dnf.log"; printf "xterm\n\nhtop\ncowsay\nshells\ngnome-software\nkernel-core\ndnf5\n-bad\n"'
+    local where
+    where="$(fedora_host)"'MOLE_SYS_APPS_DIR="'"$TEST_ROOT"'/apps"; '
+    mole_run uninstall "$where"'_inventory_dnf | sort'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'dnf\thtop\tHtop\t500\thtop\thtop\tsystem\ndnf\txterm\tXterm\t2048\txterm,uxterm\txterm\tsystem' ]
+    # Listing never downloads repository data.
+    [ -z "$(grep -v -- ' -C ' "$TEST_ROOT/dnf.log")" ]
+    # openSUSE, Debian and Arch package dnf too; it does not manage them.
+    printf 'ID="opensuse-tumbleweed"\nID_LIKE="opensuse suse"\n' > "$TEST_ROOT/os-release"
+    mole_run uninstall "$where"'_inventory_dnf'
+    [ -z "$output" ]
+    printf 'ID="almalinux"\nID_LIKE="rhel centos fedora"\n' > "$TEST_ROOT/os-release"
+    mole_run uninstall "$where"'mole_dnf_system && echo yes'
+    [ "$output" = yes ]
+    # On an OSTree system dnf is not the owner.
+    fake_ostree null "true a - -"
+    mole_run uninstall "$where"'_inventory_dnf'
+    [ -z "$output" ]
+    mole_run uninstall 'mole_pkg_files dnf xterm'
+    [ "$output" = $'/usr/share/xterm/\n/usr/bin/xterm' ]
+    mole_run uninstall 'mole_pkg_files dnf "-rf"'
+    [ "$status" -ne 0 ]
+}
+
+@test "dnf: removal keeps dnf's own confirmation, the plan splits dependents from unused dependencies, a kept package is not removed" {
+    printf 'xterm\nhtop\n' > "$TEST_ROOT/rpmdb"
+    fake_rpm
+    fake_command sudo 'echo "$*" >> "'"$TEST_ROOT"'/sudo.log"; [[ "$1" == -* ]] && exit 0; exec "$@"'
+    fake_command pgrep 'exit 1'
+    # The layout dnf5 prints on Fedora 45; a declined transaction exits 1.
+    fake_command dnf 'echo "$*" >> "'"$TEST_ROOT"'/dnf.log"
+        if [[ "$*" == *--assumeno* ]]; then
+            printf "Package   Arch   Version   Repository   Size\nRemoving:\n xterm   x86_64 0:411-1.fc45 fedora 1.9 MiB\nRemoving dependent packages:\n toolbox-x noarch 0:1-1.fc45 fedora 80.5 KiB\nRemoving unused dependencies:\n libXaw   x86_64 0:1.0.16-6.fc45 fedora 515.0 KiB\n libXt   x86_64 0:1.3.1-5.fc45 fedora 0.0   B\n\nTransaction Summary:\n Removing:          4 packages\n"
+            exit 1
+        fi
+        [[ "$1" == remove ]] && sed -i "/^xterm$/d" "'"$TEST_ROOT"'/rpmdb"
+        exit 0'
+    mole_run uninstall '
+        APP_KIND=(dnf dnf); APP_ID=(xterm htop); APP_NAME=(XTerm Htop); APP_KB=(1 1)
+        APP_DESKTOPS=(xterm htop); APP_EXEC=("" ""); APP_SCOPE=(system system); SELECTED=(0 1)
+        LEFT_PATH=(); show_plan
+        restore_package_units() { echo restored; }
+        remove_packages < /dev/null; echo "removed=${REMOVED[*]}"'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"dnf also removes the packages that depend on these: toolbox-x"$'\n'* ]]
+    [[ "$output" == *"dnf also removes the dependencies only these use: libXaw libXt"$'\n'* ]]
+    grep -qx -- "-C remove --assumeno -- xterm htop" "$TEST_ROOT/dnf.log"
+    grep -qx -- "dnf remove -- xterm htop" "$TEST_ROOT/sudo.log"
+    [ -z "$(grep -E -- '(^| )(-y|--yes|--assumeyes|autoremove)( |$)' "$TEST_ROOT/dnf.log")" ]
+    [[ "$output" == *"removed=0"$'\n'* || "$output" == *"removed=0" ]]
+    [[ "$output" == *"restored"* ]]
+    grep -q 'REMOVED dnf:xterm' "$HOME/.local/state/mole/operations.log"
+    [ -z "$(grep 'htop' "$HOME/.local/state/mole/operations.log")" ]
+}
+
+@test "rpm: Fedora's own packages are protected only there, and both architectures of a package count" {
+    mole_run uninstall 'for p in gnome-software systemsettings firewall-config rpm-build; do mole_package_protected "$p" && echo "shared $p"; done
+        for p in gnome-software dnf5 kernel-core bash rpm; do _mole_rpm_package_protected "$p" || echo "open $p"; done
+        for p in rpm-build fedora-packager kernel-tools gnome-shell-extension-caffeine; do _mole_rpm_package_protected "$p" && echo "closed $p"; done; echo end'
+    [ "$output" = end ]
+    fake_command rpm '[[ "$*" == *LONGSIZE* ]] && printf "steam\t1024000\nsteam\t2048000\n"; exit 0'
+    mole_run uninstall '_inventory_rpm_rows rpm-ostree any steam'
+    [ "$output" = $'rpm-ostree\tsteam\tsteam\t3000\t\t\tsystem' ]
+}
+
+@test "code: a deb or rpm is Microsoft's build, Arch's is Code - OSS, and VSCodium claims its own folder" {
+    mkdir -p "$HOME/.vscode" "$HOME/.vscode-oss" "$HOME/.vscode-insiders"
+    local kind
+    for kind in apt dnf rpm-ostree; do
+        mole_run uninstall "mole_app_leftovers $kind code code"
+        [ "$output" = "data	$HOME/.vscode" ]
+    done
+    mole_run uninstall 'mole_app_leftovers pacman code code'
+    [ "$output" = "data	$HOME/.vscode-oss" ]
+    mole_run uninstall 'mole_app_leftovers dnf codium codium'
+    [ "$output" = "data	$HOME/.vscode-oss" ]
+    mole_run uninstall 'mole_app_leftovers dnf code-insiders code-insiders'
+    [ "$output" = "data	$HOME/.vscode-insiders" ]
+}
+
+@test "dnf: nothing runs while dnf or rpm is busy or Mole cannot tell, and an unreadable rpm database is not a removal" {
+    echo xterm > "$TEST_ROOT/rpmdb"
+    fake_rpm
+    fake_command sudo 'echo "$*" >> "'"$TEST_ROOT"'/sudo.log"; exit 0'
+    fake_command dnf 'exit 0'
+    local probe says
+    for probe in 'case "$*" in *dnf5*) exit 0 ;; esac; exit 1' 'exit 3'; do
+        fake_command pgrep "$probe"
+        says="dnf or rpm is running; try again"
+        [[ "$probe" == 'exit 3' ]] && says="Mole cannot tell whether dnf or rpm is running"
+        mole_run uninstall '
+            APP_KIND=(dnf); APP_ID=(xterm); APP_NAME=(XTerm); APP_SCOPE=(system); SELECTED=(0)
+            restore_package_units() { :; }
+            remove_packages < /dev/null; echo "removed=[${REMOVED[*]-}]"'
+        [[ "$output" == *"$says"* && "$output" == *"removed=[]"* ]]
+    done
+    [ ! -e "$TEST_ROOT/sudo.log" ]
+    fake_command rpm 'exit 1'
+    mole_run uninstall 'rc=0; mole_pkg_installed dnf xterm || rc=$?; echo "rc=$rc"'
+    [[ "$output" == *"rc=2"* ]]
+}
+
+@test "rpm-ostree: layered packages are listed with or without a launcher, those a waiting system already dropped are not" {
+    fake_rpm
+    local where='MOLE_SYS_APPS_DIR="'"$TEST_ROOT"'/apps"; MOLE_OSTREE_BOOTED="'"$TEST_ROOT"'/ostree-booted"; '
+    # The next boot no longer has xterm; an older image had htop.
+    fake_ostree null "false a cowsay cowsay" "true b cowsay,xterm cowsay,xterm" "false c htop htop"
+    mole_run uninstall "$where"'_inventory_rpm_ostree'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'rpm-ostree\tcowsay\tcowsay\t80\t\t\tsystem' ]
+    # The waiting image brings htop itself, so removing the layer removes nothing.
+    fake_ostree null "false a - htop" "true b htop htop"
+    mole_run uninstall "$where"'_inventory_rpm_ostree'
+    [ -z "$output" ]
+    # Asked for but part of the image already (not layered), or an unreadable answer: nothing.
+    fake_ostree null "true a - xterm"
+    mole_run uninstall "$where"'_inventory_rpm_ostree'
+    [ -z "$output" ]
+    echo '{"deployments":[]}' > "$TEST_ROOT/ostree.json"
+    mole_run uninstall "$where"'rc=0; mole_ostree_deployments || rc=$?; _inventory_rpm_ostree; echo "rc=$rc"'
+    [ "$output" = "rc=1" ]
+    rm "$TEST_ROOT/ostree-booted"
+    fake_ostree null "true a xterm xterm"
+    rm "$TEST_ROOT/ostree-booted"
+    mole_run uninstall "$where"'_inventory_rpm_ostree'
+    [ -z "$output" ]
+}
+
+@test "rpm-ostree: a removal waits for the restart, is logged as staged and never as removed" {
+    fake_rpm
+    fake_command sudo 'echo "$*" >> "'"$TEST_ROOT"'/sudo.log"; [[ "$1" == -* ]] && exit 0; exec "$@"'
+    printf 'cowsay\n' > "$TEST_ROOT/image.a"
+    printf 'cowsay\nxterm\n' > "$TEST_ROOT/image.b"
+    fake_ostree null "false a cowsay cowsay" "true b cowsay,xterm cowsay,xterm"
+    mv "$TEST_ROOT/ostree.json" "$TEST_ROOT/ostree-next.json"
+    fake_ostree null "true b cowsay,xterm cowsay,xterm"
+    # cowsay stays in the next image (another package needs it): not removed.
+    mole_run uninstall '
+        APP_KIND=(rpm-ostree rpm-ostree); APP_ID=(xterm cowsay); APP_NAME=(XTerm cowsay); APP_KB=(1 1)
+        APP_DESKTOPS=(xterm ""); APP_EXEC=("" ""); APP_SCOPE=(system system); SELECTED=(0 1)
+        LEFT_PATH=(); show_plan
+        restore_package_units() { echo restored; }
+        remove_packages < /dev/null; echo "removed=[${REMOVED[*]}]"'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"applies this at the next restart and keeps the current system for rollback"* ]]
+    grep -qx -- "rpm-ostree uninstall xterm cowsay" "$TEST_ROOT/sudo.log"
+    [[ "$output" == *"removed=[0]"* && "$output" == *"restored"* ]]
+    grep -q 'STAGED rpm-ostree:xterm (removed at the next restart)' "$HOME/.local/state/mole/operations.log"
+    [ -z "$(grep -E 'REMOVED|cowsay' "$HOME/.local/state/mole/operations.log")" ]
+    # The request went, but the next image still has it for another package.
+    printf 'cowsay\nperl-libs\n' > "$TEST_ROOT/image.a"
+    fake_ostree null "false a cowsay cowsay" "true b cowsay,perl-libs cowsay,perl-libs"
+    rm "$TEST_ROOT/ostree-next.json"
+    mole_run uninstall '
+        APP_KIND=(rpm-ostree); APP_ID=(perl-libs); APP_NAME=(perl-libs); APP_SCOPE=(system); SELECTED=(0)
+        restore_package_units() { :; }
+        remove_packages < /dev/null; echo "removed=[${REMOVED[*]-}]"'
+    [[ "$output" == *"perl-libs stays because another layered package needs it"*"removed=[]"* ]]
+    grep -q 'STAGED rpm-ostree:perl-libs (request dropped, still needed by another package)' "$HOME/.local/state/mole/operations.log"
+}
+
+@test "rpm-ostree: the summary asks for a restart instead of calling the app removed" {
+    snapshotted_usr ext4
+    snapshot_run_once false rpm-ostree
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Restart to finish uninstalling"*"Gone after you restart: Tool"* ]]
+    [[ "$output" != *"Removed:"* && "$output" != *"Uninstall complete"* ]]
+    snapshot_run_once false dnf
+    [[ "$output" == *"Uninstall complete"*"Removed: Tool"* ]]
+    # Both in one run: each is said as it is.
+    snapshot_run_once false rpm-ostree 'load_apps() { APP_KIND=(flatpak rpm-ostree); APP_ID=(a tool); APP_NAME=(App Tool)
+            APP_DESKTOPS=("" ""); APP_EXEC=("" ""); APP_KB=(1 1); }
+        match_names() { SELECTED=(0 1); }; remove_packages() { REMOVED=(0 1); }'
+    [[ "$output" == *"Uninstall complete"*"Removed: App"*"Gone after you restart: Tool"* ]]
+}
+
+@test "rpm-ostree: a package without files can go, one from /opt is seen running from /usr/lib/opt" {
+    fake_command rpm 'exit 0'
+    mole_run uninstall 'rc=0; mole_package_running rpm-ostree meta || rc=$?; echo "rc=$rc"; rc=0; mole_package_running dnf meta || rc=$?; echo "rc=$rc"'
+    [ "$output" = $'rc=1\nrc=2' ]
+    fake_command rpm 'exit 1'
+    mole_run uninstall 'rc=0; mole_package_running rpm-ostree meta || rc=$?; echo "rc=$rc"'
+    [ "$output" = "rc=2" ]
+    fake_command rpm 'printf "drwxr-xr-x\t/opt/tool\n-rwxr-xr-x\t/opt/tool/tool\n"'
+    mole_run uninstall 'mole_pkg_files rpm-ostree tool; echo; mole_pkg_files dnf tool'
+    [ "$output" = $'/opt/tool/\n/usr/lib/opt/tool/\n/opt/tool/tool\n/usr/lib/opt/tool/tool\n\n/opt/tool/\n/opt/tool/tool' ]
+    fake_proc "$TEST_ROOT/proc" 4242 "$(id -u)" tool /usr/lib/opt/tool/tool
+    mole_run uninstall '_MOLE_PROC_ROOT="'"$TEST_ROOT"'/proc"; mole_package_running rpm-ostree tool && echo running'
+    [[ "$output" == *running* ]]
+}
+
+@test "rpm-ostree: --with-data never preselects the data of a layered tool, nor a Firefox profile the image's Firefox uses" {
+    mkdir -p "$HOME/.local/share/libvirt/images" "$HOME/.cache/libvirt" "$HOME/.config/xterm" "$HOME/.mozilla/seamonkey"
+    : > "$TEST_ROOT/ostree-booted"
+    fake_command rpm-ostree 'exit 0'
+    local code='MOLE_OSTREE_BOOTED="'"$TEST_ROOT"'/ostree-booted"; WITH_DATA=true
+        APP_KIND=(rpm-ostree rpm-ostree rpm-ostree); APP_ID=(libvirt xterm seamonkey); APP_NAME=(libvirt XTerm SeaMonkey)
+        APP_DESKTOPS=("" xterm seamonkey); APP_EXEC=("" "" ""); SELECTED=(0 1 2)
+        package_wants_links() { :; }; collect_leftovers
+        for j in "${!LEFT_PATH[@]}"; do echo "${LEFT_PATH[j]}=${LEFT_ON[j]}"; done'
+    fake_command rpm 'exit 0'
+    mole_run uninstall "$code"
+    [[ "$output" == *"$HOME/.local/share/libvirt=false"* && "$output" == *"$HOME/.cache/libvirt=true"* ]]
+    [[ "$output" == *"$HOME/.config/xterm=true"* && "$output" != *".mozilla"* ]]
+    fake_command rpm 'exit 1'
+    mole_run uninstall "$code"
+    [[ "$output" == *"$HOME/.mozilla=false"* ]]
+    # The same with dnf, where Firefox itself can also be the one to go.
+    fake_command rpm 'exit 0'
+    fake_command dnf 'exit 0'
+    rm "$TEST_ROOT/ostree-booted"
+    local app want
+    for app in seamonkey firefox; do
+        mole_run uninstall "$(fedora_host)"'WITH_DATA=true; APP_KIND=(dnf); APP_ID=('"$app"'); APP_NAME=(App); APP_DESKTOPS=(app); APP_EXEC=(""); SELECTED=(0)
+            package_wants_links() { :; }; collect_leftovers
+            for j in "${!LEFT_PATH[@]}"; do echo "${LEFT_PATH[j]}=${LEFT_ON[j]}"; done; echo end'
+        want=end
+        [[ "$app" == firefox ]] && want="$HOME/.mozilla=false"$'\nend'
+        [ "$output" = "$want" ]
+    done
+}
+
+@test "rpm-ostree: an answer that cannot be read leaves the package installed as far as Mole knows" {
+    fake_ostree null "true b xterm xterm"
+    echo xterm > "$TEST_ROOT/image.b"
+    local ask='rc=0; mole_pkg_installed rpm-ostree xterm || rc=$?; echo "rc=$rc"'
+    mole_run uninstall "$ask"
+    [[ "$output" == *"rc=0"* ]]
+    : > "$TEST_ROOT/image.b"
+    mole_run uninstall "$ask"
+    [[ "$output" == *"rc=1"* ]]
+    fake_command rpm-ostree '[[ "$1" == status ]] && { cat "'"$TEST_ROOT"'/ostree.json"; exit 0; }; exit 1'
+    mole_run uninstall "$ask"
+    [[ "$output" == *"rc=2"* ]]
+    fake_command rpm-ostree '[[ "$1" == status ]] && cat "'"$TEST_ROOT"'/ostree.json"; exit 0'
+    mole_run uninstall "$ask"
+    [[ "$output" == *"rc=2"* ]]
+    fake_command rpm-ostree 'exit 1'
+    mole_run uninstall "$ask"
+    [[ "$output" == *"rc=2"* ]]
 }
