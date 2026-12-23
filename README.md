@@ -47,7 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/tw93/mole/main/install.sh | bash
 
 Tell your agent:
 
-> Install Mole for me by reading https://raw.githubusercontent.com/tw93/Mole/main/llms.txt
+> Install Mole for me by reading <https://raw.githubusercontent.com/tw93/Mole/main/llms.txt>
 
 Or install the skill yourself. With it, Claude Code, Codex, Cursor and other agents show every cleanup with `--dry-run` before anything is removed, and leave app uninstalls and administrator steps to you. Update with `npx skills update -g -y`.
 
