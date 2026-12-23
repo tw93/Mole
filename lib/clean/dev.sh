@@ -7089,7 +7089,8 @@ clean_chrome_devtools_mcp_caches() {
 # profile at once, so a busy profile is left out instead of deferring all of
 # them: a Chrome started with that --user-data-dir, or a SingletonLock naming
 # a live pid, keeps it. The idle ones share one row and one guard, which asks
-# again for every profile in the batch right before each delete.
+# again right before each delete, only for the profile that owns the entry:
+# asking for every profile made the probes grow with entries times profiles.
 _MOLE_PLAYWRIGHT_MCP_PROFILES=()
 
 _playwright_mcp_profile_state() {
@@ -7109,6 +7110,13 @@ playwright_mcp_profiles_process_state() {
         local default_dir="${leaf_dir%/*}"
         [[ -d "$mcp_root" && ! -L "$mcp_root" && -d "$leaf_dir" && ! -L "$leaf_dir" ]] || return 2
         codex_staging_physical_path "$default_dir" "$mcp_root" any > /dev/null || return 2
+        local owner="${default_dir%/*}" candidate
+        for candidate in "${_MOLE_PLAYWRIGHT_MCP_PROFILES[@]}"; do
+            [[ "$candidate" == "$owner" ]] || continue
+            _playwright_mcp_profile_state "$owner"
+            return
+        done
+        return 2
     fi
     local profile state aggregate=1
     for profile in "${_MOLE_PLAYWRIGHT_MCP_PROFILES[@]}"; do

@@ -5108,6 +5108,81 @@ EOF
     [[ "$output" != *"UNEXPECTED_CLEAN"* ]]
 }
 
+@test "clean_playwright_mcp_caches asks only for the owning profile before each delete" {
+    root="$HOME/Library/Caches/ms-playwright-mcp"
+    rm -rf "$root"
+    for name in mcp-chrome-a mcp-chrome-b mcp-chrome-c; do
+        mkdir -p "$root/$name/Default/Cache"
+        touch "$root/$name/Default/Cache/one" "$root/$name/Default/Cache/two"
+    done
+    calls="$HOME/pw-mcp-pgrep-calls"
+    rm -f "$calls"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" CALLS="$calls" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+note_activity() { :; }
+pgrep() { echo "$2" >> "$CALLS"; return 1; }
+safe_clean_guarded() {
+    local guard="$1" path
+    shift
+    for path in "${@:1:$#-1}"; do
+        : > "$CALLS"
+        "$guard" "$path" || return 75
+        echo "ALLOW:$path|$(wc -l < "$CALLS" | tr -d ' ')|$(cat "$CALLS")"
+    done
+}
+clean_playwright_mcp_caches
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ $(grep -c "^ALLOW:" <<< "$output") -eq 6 ]] || { echo "$output"; return 1; }
+    for name in mcp-chrome-a mcp-chrome-b mcp-chrome-c; do
+        [[ $(grep -c "^ALLOW:.*/$name/Default/Cache/.*|1|.*/$name(" <<< "$output") -eq 2 ]] || { echo "$output"; return 1; }
+    done
+}
+
+@test "clean_playwright_mcp_caches stops at a profile that started after the scan" {
+    root="$HOME/Library/Caches/ms-playwright-mcp"
+    rm -rf "$root"
+    for name in mcp-chrome-a mcp-chrome-b; do
+        mkdir -p "$root/$name/Default/Cache"
+        touch "$root/$name/Default/Cache/data"
+    done
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+note_activity() { :; }
+STARTED=false
+pgrep() { [[ "$STARTED" == "true" && "$2" == *"mcp-chrome-b"* ]]; }
+mole_defer_cleanup_family() { echo "DEFER:$1"; }
+safe_clean_guarded() {
+    local guard="$1" path
+    shift
+    STARTED=true
+    for path in "${@:1:$#-1}"; do
+        "$guard" "$path" || return 75
+        echo "ALLOW:$path"
+    done
+}
+clean_playwright_mcp_caches
+rc=0
+_MOLE_PLAYWRIGHT_MCP_PROFILES=("$HOME/Library/Caches/ms-playwright-mcp/mcp-chrome-b")
+_MOLE_DEV_GUARDED_PATH="$HOME/Library/Caches/ms-playwright-mcp/mcp-chrome-a/Default/Cache/data" \
+    playwright_mcp_profiles_process_state || rc=$?
+echo "UNLISTED:$rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"ALLOW:$root/mcp-chrome-a/Default/Cache/data"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"ALLOW:$root/mcp-chrome-b/"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"DEFER:Playwright MCP"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"UNLISTED:2"* ]] || { echo "$output"; return 1; }
+}
+
 @test "clean_playwright_mcp_caches refuses linked profiles and cache leaves" {
     root="$HOME/Library/Caches/ms-playwright-mcp"
     outside="$HOME/pw-mcp-outside"
