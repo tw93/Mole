@@ -20,12 +20,26 @@ type mountTable struct {
 	byPoint map[string]mountInfo // the visible (last) mount at each mountpoint
 	points  []string             // mountpoints, longest first
 	foreign []string             // foreign mountpoints, sorted
+	// ostree is set on an OSTree system (Fedora Atomic). There /sysroot is the
+	// physical root, and /usr, /etc and often /var are views of folders in it,
+	// so a scan from above stays out of it or counts the system twice.
+	ostree bool
 	// The scan root, when reached through a symlink, and its real path.
 	aliasFrom, aliasTo string
 }
 
+// ostreeSysroot is where an OSTree system mounts its physical root.
+const ostreeSysroot = "/sysroot"
+
+// ostreeBooted reports whether an OSTree deployment is running (the marker
+// ostree itself documents); tests replace it.
+var ostreeBooted = func() bool {
+	_, err := os.Lstat("/run/ostree-booted")
+	return err == nil
+}
+
 func newMountTable(mounts []mountInfo) *mountTable {
-	t := &mountTable{byPoint: make(map[string]mountInfo, len(mounts))}
+	t := &mountTable{byPoint: make(map[string]mountInfo, len(mounts)), ostree: ostreeBooted()}
 	for _, m := range mounts {
 		if !strings.HasPrefix(m.Mountpoint, "/") {
 			continue
@@ -97,7 +111,8 @@ func localDiskMount(m mountInfo) bool {
 // another filesystem that is not a local disk (a network share, a FUSE mount,
 // 9p or virtiofs, an overlay, tmpfs, squashfs, a pseudo filesystem). A local
 // disk mounted there is walked, and btrfs subvolumes of the same filesystem
-// (@home, @log, @pkg) are the same filesystem anyway.
+// (@home, @log, @pkg) are the same filesystem anyway. The one local disk it
+// does not walk is an OSTree system's /sysroot; opened itself, it is scanned.
 func (t *mountTable) isForeignMount(path string) bool {
 	if t == nil {
 		return false
@@ -107,6 +122,9 @@ func (t *mountTable) isForeignMount(path string) bool {
 		return false
 	}
 	m, ok := t.byPoint[path]
+	if ok && t.ostree && path == ostreeSysroot {
+		return true
+	}
 	if !ok || localDiskMount(m) {
 		return false
 	}

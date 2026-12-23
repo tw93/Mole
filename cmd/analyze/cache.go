@@ -46,7 +46,9 @@ import (
 // v17: full Home scans use directory results instead of size-only overview snapshots.
 // v18: folded scans fall back to a filtered stat walk when du fails without a size.
 // v19: Home fallback totals include siblings after a symlinked ~/.cache.
-const cacheSchemaVersion = 19
+// v20: on an OSTree system a scan from above stays out of /sysroot, so v19
+// totals of / counted the system twice.
+const cacheSchemaVersion = 20
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`

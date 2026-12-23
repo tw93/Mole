@@ -168,7 +168,8 @@ func overviewEntriesForMounts(mounts []mountInfo) []dirEntry {
 			strings.Contains(","+mount.Options+",", ",ro,") ||
 			(mount.FSType != "btrfs" && mount.Root != "/") ||
 			!strings.HasPrefix(path, "/") || filepath.Clean(path) != path ||
-			mountPathSkipped(path) || seenPath[path] {
+			mountPathSkipped(path) || seenPath[path] ||
+			(path == ostreeSysroot && ostreeBooted()) {
 			continue
 		}
 		if mount.FSType == "btrfs" {

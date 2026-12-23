@@ -432,3 +432,49 @@ func writeFileOfSize(t *testing.T, path string, size int) {
 		}
 	}
 }
+
+// Bazzite 45 (tw93/Mole#2659): / is a read-only composefs overlay whose files
+// live in /sysroot/ostree, on the btrfs volume that also holds /var.
+const bazziteMountInfo = `60 1 0:33 / / ro,relatime shared:1 - overlay composefs ro,seclabel,lowerdir+=/run/ostree/.private/cfsroot-lower,datadir+=/sysroot/ostree/repo/objects,redirect_dir=on,metacopy=on
+61 60 0:30 /root /sysroot ro,relatime shared:2 - btrfs /dev/sdb3 rw,subvol=/root
+62 60 0:30 /root/ostree/deploy/default/deploy/abc.0/etc /etc rw,relatime shared:3 - btrfs /dev/sdb3 rw,subvol=/root
+63 60 0:30 /var /var rw,relatime shared:4 - btrfs /dev/sdb3 rw,subvol=/var
+64 63 0:30 /home /var/home rw,relatime shared:5 - btrfs /dev/sdb3 rw,subvol=/home
+65 60 8:18 / /boot rw,relatime shared:6 - ext4 /dev/sdb2 rw
+`
+
+func useOSTree(t *testing.T, booted bool) {
+	t.Helper()
+	previous := ostreeBooted
+	ostreeBooted = func() bool { return booted }
+	t.Cleanup(func() { ostreeBooted = previous })
+}
+
+func TestOSTreeSysrootIsNotCountedAgainFromAbove(t *testing.T) {
+	useOSTree(t, true)
+	table := newMountTable(parseMountInfo(bazziteMountInfo))
+	if got, want := table.foreignMountsUnder("/"), []string{"/sysroot"}; !slices.Equal(got, want) {
+		t.Fatalf("foreignMountsUnder(/) = %q, want %q", got, want)
+	}
+	for _, path := range []string{"/usr", "/etc", "/var", "/var/home", "/boot", "/sysroot/ostree"} {
+		if table.isForeignMount(path) {
+			t.Fatalf("%s must still be walked", path)
+		}
+	}
+	// Opened itself, /sysroot is scanned: nothing inside it is left out.
+	if got := table.foreignMountsUnder("/sysroot"); len(got) != 0 {
+		t.Fatalf("foreignMountsUnder(/sysroot) = %q, want none", got)
+	}
+	for _, entry := range overviewEntriesForMounts(parseMountInfo(strings.Replace(bazziteMountInfo, "/sysroot ro,", "/sysroot rw,", 1))) {
+		if entry.Path == "/sysroot" {
+			t.Fatal("/sysroot must not be an overview row beside /usr and /var")
+		}
+	}
+}
+
+func TestSysrootOnAnOrdinarySystemIsALocalDisk(t *testing.T) {
+	useOSTree(t, false)
+	if newMountTable(parseMountInfo(bazziteMountInfo)).isForeignMount("/sysroot") {
+		t.Fatal("without an OSTree deployment /sysroot is just another local disk")
+	}
+}
