@@ -1,6 +1,6 @@
 # Mole CLI (macOS)
 
-Written against Mole 1.77.0. Check `mo <command> --help` if a flag is rejected on an older install.
+Written against Mole 1.78.0. Check `mo <command> --help` if a flag is rejected on an older install.
 
 ## Install
 
@@ -33,7 +33,7 @@ Without Homebrew, point the user to https://github.com/tw93/Mole#quick-start and
 | `mo clean --whitelist`, `mo optimize --whitelist`, `mo purge --paths` | Interactive editors | User |
 | `mo clean --external <volume>` | Removes `.DS_Store`, `._*`, `.TemporaryItems` on a mounted external volume (never its Trash); preview with `--dry-run` | Agent after consent |
 
-- **Uninstall arguments:** pass `uninstall_name` from `--list`, one or more (`mo uninstall slack zoom`). Never suggest `--permanent` unless the user asks to bypass the Trash.
+- **Uninstall arguments:** pass `uninstall_name` from `--list`, one or more (`mo uninstall slack zoom`). When two apps share a name, pass the full path from `--list` instead, such as `/Applications/Slack.app` (from 1.78.0). Never suggest `--permanent` unless the user asks to bypass the Trash.
 - **Admin access:** never run `sudo`. When a preview shows system items needing sudo, let the user choose before running: either they run `mo clean` / `mo optimize` in their terminal (covers both levels in one pass) or you run user-level only. Do not run both.
 - **Purge:** takes no path argument (`mo purge --help` shows scanned roots; `mo purge --paths` edits them). `--yes` skips artifacts with file activity in the last 7 days, unverified activity, or cloud-synced roots. For selective cleanup, hand the user `mo purge`.
 - **Uninstall personal data:** data under the app's own identifier starts selected and name-matched data stays kept (1.75.0 and older keep all personal data). `--with-data` selects all (except held-back browser/VM/game/App Group stores); `--keep-data` selects none. Show both "Personal data to remove" and "Personal data kept" lists from the dry run, and ask the user to quit running apps first.
