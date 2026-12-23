@@ -191,8 +191,9 @@ func readMacGPUInfoWith(dp *displaysProfilerReader) ([]GPUStatus, error) {
 		if d.Metal != "" {
 			noteParts = append(noteParts, d.Metal)
 		}
-		if d.Vendor != "" {
-			noteParts = append(noteParts, d.Vendor)
+		// system_profiler reports some vendors as identifiers, such as sppci_vendor_Apple.
+		if vendor := strings.TrimPrefix(d.Vendor, "sppci_vendor_"); vendor != "" {
+			noteParts = append(noteParts, vendor)
 		}
 		note := strings.Join(noteParts, " · ")
 		coreCount, _ := strconv.Atoi(d.Cores)
