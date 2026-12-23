@@ -758,14 +758,20 @@ report_system_flatpak_unused() {
     review_line "$label · ${GRAY}sudo flatpak uninstall --system --unused${NC}"
 }
 
-# Report-only: core dumps systemd-coredump kept. Never removed by Mole.
+# Report-only: core dumps systemd-coredump kept. Never removed by Mole. Counts
+# and sizes the core.* files the printed command removes: coredumpctl lists the
+# journal's crash records, which outlive their files and, without journal
+# access, cover only this user's programs.
+COREDUMP_DIR=/var/lib/systemd/coredump
 report_coredumps() {
-    command -v coredumpctl > /dev/null 2>&1 || return 0
-    local count kb
-    count=$(mole_c timeout 10 coredumpctl list --no-pager --no-legend 2> /dev/null | grep -c . || true)
-    [[ "$count" =~ ^[0-9]+$ ]] || return 0
-    ((count > 0)) || return 0
-    kb=$(mole_path_kb /var/lib/systemd/coredump)
+    [[ -d "$COREDUMP_DIR" ]] || return 0
+    local sizes size count=0 kb=0
+    sizes=$(mole_c timeout 10 find "$COREDUMP_DIR" -mindepth 1 -maxdepth 1 -type f -name 'core.*' -printf '%k\n' 2> /dev/null) || return 0
+    while read -r size; do
+        [[ "$size" =~ ^[0-9]+$ ]] || continue
+        count=$((count + 1))
+        kb=$((kb + size))
+    done <<< "$sizes"
     ((kb >= 1024)) || return 0
     review_line "Core dumps · $(mole_count_label "$count" dump), $(colorize_human_size "$(bytes_to_human_kb "$kb")"), ${GRAY}sudo rm /var/lib/systemd/coredump/core.*${NC}"
 }
