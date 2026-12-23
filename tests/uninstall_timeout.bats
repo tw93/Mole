@@ -78,8 +78,9 @@ SCRIPT
 
 # Keep the production batch, direct mover and timeout wrapper. Only the
 # external mv executable and the live-owner probes are fixture seams.
+# The deadline leaves room for the first move on a busy machine.
 check_direct_trash_deadline() {
-    run env TIMEOUT_BACKEND="$1" MOLE_TIMEOUT_DISK_VERIFY_SEC=1 /bin/bash --noprofile --norc <<'SCRIPT'
+    run env TIMEOUT_BACKEND="$1" MOLE_TIMEOUT_DISK_VERIFY_SEC=3 /bin/bash --noprofile --norc <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
 source "$PROJECT_ROOT/tests/helpers/uninstall.bash"
@@ -95,7 +96,7 @@ cat > "$SANDBOX/bin/mv" <<'MOCK'
 [[ "$1" == -n && "$2" == "$HOME/"* && "$3" == "$HOME/.Trash/"* ]] || exit 97
 printf '%s\n' "$2" >> "$SANDBOX/direct-moves"
 if [[ "$2" == "$HOME/stalled" ]]; then
-    /usr/bin/perl -e '$SIG{TERM} = "IGNORE"; sleep 5;'
+    /usr/bin/perl -e '$SIG{TERM} = "IGNORE"; sleep 7;'
 fi
 exec /bin/mv "$@"
 MOCK

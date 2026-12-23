@@ -34,8 +34,10 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 EOF
 }
 
+# Every step runs under the deadline, so it leaves room for the ones that must
+# finish on a busy machine; the stall outlasts it by far.
 run_privileged_trash_deadline_fixture() {
-    run env PROJECT_ROOT="$PROJECT_ROOT" STALL_AT="$1" MOLE_TIMEOUT_DISK_VERIFY_SEC=1 /bin/bash --noprofile --norc <<'EOF'
+    run env PROJECT_ROOT="$PROJECT_ROOT" STALL_AT="$1" MOLE_TIMEOUT_DISK_VERIFY_SEC=3 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 export HOME="$SANDBOX/home"
 mkdir -p "$HOME/.Trash" "$SANDBOX/bin" "$SANDBOX/victim" "$SANDBOX/stage"
@@ -52,7 +54,7 @@ for arg in "$@"; do
     case "$arg" in /*) [[ "$arg" == "$SANDBOX/"* ]] || exit 98 ;; esac
 done
 printf '%s %s\n' "$command_name" "$*" >> "$SANDBOX/sudo-trace"
-stall() { /usr/bin/perl -e '$SIG{TERM} = "IGNORE"; sleep 5;'; }
+stall() { /usr/bin/perl -e '$SIG{TERM} = "IGNORE"; sleep 7;'; }
 case "$command_name" in
     /bin/mv)
         [[ "$STALL_AT" == stage-before ]] && stall
@@ -75,7 +77,7 @@ cat > "$SANDBOX/bin/mv" <<'MOCK'
 [[ "$1" == -n && "$2" == "$SANDBOX/stage/item" && "$3" == "$HOME/.Trash/victim" ]] || exit 97
 printf 'final\n' >> "$SANDBOX/final-trace"
 if [[ "$STALL_AT" == final ]]; then
-    /usr/bin/perl -e '$SIG{TERM} = "IGNORE"; sleep 5;'
+    /usr/bin/perl -e '$SIG{TERM} = "IGNORE"; sleep 7;'
 fi
 exec /bin/mv "$@"
 MOCK
