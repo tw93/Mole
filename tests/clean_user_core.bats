@@ -313,6 +313,8 @@ EOF
     mkdir -p \
         "$test_home/Library/Caches/Google/Chrome/Default/Cache" \
         "$test_home/Library/Caches/com.ardia.browser/org.sparkle-project.Sparkle" \
+        "$test_home/Library/Caches/Dew/Accounts" \
+        "$test_home/Library/Caches/com.dewbrowser.macos/org.sparkle-project.Sparkle" \
         "$test_home/Library/Caches/ordinary-app/junk"
 
     run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
@@ -334,6 +336,8 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" != *"User app cache|$test_home/Library/Caches/Google"* ]] || return 1
     [[ "$output" != *"User app cache|$test_home/Library/Caches/com.ardia.browser"* ]] || return 1
+    [[ "$output" != *"User app cache|$test_home/Library/Caches/Dew"* ]] || return 1
+    [[ "$output" != *"User app cache|$test_home/Library/Caches/com.dewbrowser.macos"* ]] || return 1
     [[ "$output" == *"User app cache|$test_home/Library/Caches/ordinary-app"* ]] || return 1
     rm -rf "$test_home"
 }
@@ -3774,6 +3778,52 @@ _clean_ardia_browser_caches
 [[ -f "$offline/entry" && -f "$updater/entry" && -f "$HOME/other/GPUCache/entry" ]]
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "Dew cleanup waits for Dew to quit and keeps its Accounts folder (#2652)" {
+    run env HOME="$HOME/dew-test" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/bin/clean.sh"
+cache="$HOME/Library/Caches/Dew"
+updater="$HOME/Library/Caches/com.dewbrowser.macos/org.sparkle-project.Sparkle"
+mkdir -p "$cache/fsCachedData" "$cache/Accounts/one" "$updater" "$HOME/Library/Application Support/Dew"
+for file in "$cache/Cache.db" "$cache/fsCachedData/entry" "$cache/Accounts/one/entry" \
+    "$updater/entry" "$HOME/Library/Application Support/Dew/entry"; do
+    printf payload > "$file"
+done
+present() { [[ -f "$cache/Cache.db" && -f "$cache/fsCachedData/entry" && -f "$updater/entry" ]]; }
+pgrep() { return "$owner_state"; }
+# Without admin access an open-state probe cannot answer; this case has it closed.
+_mole_sqlite_database_in_use() { return 1; }
+mole_defer_cleanup_family() { echo "DEFER=$1"; }
+DRY_RUN=false
+for owner_state in 0 2; do
+    echo "OWNER=$owner_state"
+    clean_browsers
+    present || exit 1
+done
+owner_state=1
+echo "PREVIEW"
+DRY_RUN=true
+clean_browsers
+present || exit 1
+echo "REAL"
+DRY_RUN=false
+clean_browsers
+[[ ! -e "$cache/Cache.db" && ! -e "$cache/fsCachedData" && ! -e "$updater" ]] || exit 1
+[[ -f "$cache/Accounts/one/entry" && -f "$HOME/Library/Application Support/Dew/entry" ]] || exit 1
+echo "KEPT_ONLY"
+owner_state=0
+clean_browsers
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local running="${output#*OWNER=0}" preview="${output#*PREVIEW}" real="${output#*REAL}"
+    [[ "${running%%OWNER=2*}" == *"DEFER=Dew"* ]] || { echo "$output"; return 1; }
+    [[ "${preview%%REAL*}" == *"Dew cache"*"dry"* ]] || { echo "$output"; return 1; }
+    [[ "${real%%KEPT_ONLY*}" == *"Dew cache"* ]] || { echo "$output"; return 1; }
+    # Only the Accounts folder is left, so a running Dew has nothing to wait for.
+    [[ "${output#*KEPT_ONLY}" != *"Dew"* ]] || { echo "$output"; return 1; }
 }
 
 @test "clean_browsers covers Arc User Data layout" {
