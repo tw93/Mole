@@ -168,6 +168,15 @@ EOF
     [[ "$output" != *org.c.Empty* ]]
 }
 
+@test "an orphan the Trash move would refuse is not offered (#2657)" {
+    mkdir -p "$TEST_ROOT/elsewhere/app/org.b.Gone/data"
+    ln -s "$TEST_ROOT/elsewhere" "$HOME/.var"
+    fake_command flatpak 'echo org.a.App'
+    mole_run uninstall '_inventory_flatpak_orphans'
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
 @test "no orphan is reported when flatpak cannot list its apps" {
     mkdir -p "$HOME/.var/app/org.b.Gone/data"
     fake_command flatpak 'exit 1'

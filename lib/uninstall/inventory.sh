@@ -533,6 +533,9 @@ _inventory_flatpak_orphans() {
         [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || continue
         grep -qxF -- "$id" <<< "$installed" && continue
         [[ -d "$dir/cache" || -d "$dir/config" || -d "$dir/data" ]] || continue
+        # Offered only when the Trash move would take it, so a preview never
+        # lists a folder the real run refuses (tw93/Mole#2657).
+        mole_path_is_plain_home_item "$dir" || continue
         kb=$(mole_path_kb "$dir")
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' orphan "$id" "$id" "$kb" "" "" user
     done

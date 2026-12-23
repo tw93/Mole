@@ -302,3 +302,14 @@ EOF
     [ "$status" -eq 0 ]
     [ "$output" = "ok" ]
 }
+
+@test "a HOME elsewhere under /var, or /var/home itself, opens nothing" {
+    for h in /var /var/ /var/home /var/home/ /var/home// /var/lib/svc /var/homes/u /var/home/. /var/home/.. /var/home/u/..; do
+        HOME="$h" mole_run core '
+            for p in "${HOME%/}/x" "$HOME/x" /var/lib/x /var/log/x /var/home/other/x; do
+                mole_is_protected_path "$p" || { echo "unprotected:$p"; exit 1; }
+            done
+            echo ok'
+        [ "$output" = "ok" ] || { echo "HOME=$h: $output"; return 1; }
+    done
+}
