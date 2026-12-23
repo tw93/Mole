@@ -50,6 +50,20 @@ load helpers
     [ "$output" = "ok" ]
 }
 
+@test "a home under /var/home keeps only its own protected folders" {
+    # Only path strings are judged, so the home need not exist.
+    export HOME=/var/home/u
+    mole_run core '
+        for p in "$HOME/.cache/pip" "$HOME/.var/app/org.example.App" "$HOME/Projects/web/node_modules"; do
+            mole_is_protected_path "$p" && { echo "protected: $p"; exit 1; }
+        done
+        for p in "$HOME" "$HOME/" "$HOME/.ssh/id" "$HOME/.var/app" "$MOLE_CACHE_HOME" /var /var/home \
+            /var/home/other/file /var/home/u2/file /var/lib/dpkg "$HOME/../other/file"; do
+            mole_is_protected_path "$p" || { echo "not protected: $p"; exit 1; }
+        done; echo ok'
+    [ "$output" = "ok" ]
+}
+
 @test "a cache child on another device (a mount point) is never removed" {
     mkdir -p "$HOME/.cache/tool/mnt/inside" "$HOME/.cache/tool/plain"
     real_stat="$(command -v stat)"
