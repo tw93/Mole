@@ -70,13 +70,15 @@ mole_rule_root_ok() {
 
 mole_clean_rules_unchecked() {
     local c="$MOLE_CACHE_HOME"
+    # Mozilla's builds start as firefox and exec firefox-bin; Debian's process
+    # is firefox-esr.
     cat << RULES
 Browsers|Chromium cache|$c/chromium|chromium
 Browsers|Google Chrome cache|$c/google-chrome|chrome
 Browsers|Brave cache|$c/BraveSoftware|brave
 Browsers|Microsoft Edge cache|$c/microsoft-edge|msedge
 Browsers|Vivaldi cache|$c/vivaldi|vivaldi-bin
-Browsers|Firefox cache|$c/mozilla/firefox|firefox
+Browsers|Firefox cache|$c/mozilla/firefox|firefox,firefox-esr,firefox-bin
 Browsers|Zen cache|$c/zen|zen,zen-bin
 RULES
     mole_browser_profile_rules
@@ -135,7 +137,7 @@ mole_app_cache_rules() {
     for dir in "$c"/thunderbird/*/cache2; do
         [[ -d "$dir" && ! -L "$dir" ]] || continue
         mole_rule_path_ok "$dir" || continue
-        printf 'Apps|Thunderbird cache|%s|thunderbird,thunderbird-bin,betterbird\n' "$dir"
+        printf 'Apps|Thunderbird cache|%s|thunderbird,thunderbird-bin,betterbird,betterbird-bin\n' "$dir"
     done
     # Telegram Desktop (Qt): each account's database folder tdata/user_<data
     # name>/ holds "cache" and "media_cache" (storage_account.cpp cachePath,
