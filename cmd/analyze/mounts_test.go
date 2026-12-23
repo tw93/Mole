@@ -465,9 +465,27 @@ func TestOSTreeSysrootIsNotCountedAgainFromAbove(t *testing.T) {
 	if got := table.foreignMountsUnder("/sysroot"); len(got) != 0 {
 		t.Fatalf("foreignMountsUnder(/sysroot) = %q, want none", got)
 	}
-	for _, entry := range overviewEntriesForMounts(parseMountInfo(strings.Replace(bazziteMountInfo, "/sysroot ro,", "/sysroot rw,", 1))) {
-		if entry.Path == "/sysroot" {
-			t.Fatal("/sysroot must not be an overview row beside /usr and /var")
+}
+
+// Home, /usr and /var have their own rows, so the volume behind /sysroot must
+// add none, whichever of its mounts comes first.
+func TestOSTreeOverviewListsTheSystemVolumeOnce(t *testing.T) {
+	useOSTree(t, true)
+	noEtc := strings.Join(slices.DeleteFunc(strings.SplitAfter(bazziteMountInfo, "\n"), func(line string) bool {
+		return strings.Contains(line, " /etc ")
+	}), "")
+	for name, table := range map[string]string{
+		"read-only sysroot":         bazziteMountInfo,
+		"writable sysroot":          strings.Replace(bazziteMountInfo, "/sysroot ro,", "/sysroot rw,", 1),
+		"no /etc mount":             noEtc,
+		"no /etc, writable sysroot": strings.Replace(noEtc, "/sysroot ro,", "/sysroot rw,", 1),
+	} {
+		var got []string
+		for _, entry := range overviewEntriesForMounts(parseMountInfo(table)) {
+			got = append(got, entry.Path)
+		}
+		if want := []string{"/boot"}; !slices.Equal(got, want) {
+			t.Errorf("%s: rows = %q, want %q", name, got, want)
 		}
 	}
 }

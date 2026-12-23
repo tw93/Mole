@@ -149,6 +149,15 @@ func overviewEntriesForMounts(mounts []mountInfo) []dirEntry {
 	var entries []dirEntry
 	seenPath := make(map[string]bool)
 	seenBtrfs := make(map[string]bool)
+	onOSTree := ostreeBooted()
+	if onOSTree {
+		// / is a composefs overlay there; the volume behind it is /sysroot's.
+		for _, mount := range mounts {
+			if mount.Mountpoint == ostreeSysroot && mount.FSType == "btrfs" {
+				seenBtrfs[mount.FSType+"\x00"+mount.Source] = true
+			}
+		}
+	}
 	for _, mount := range mounts {
 		path := mount.Mountpoint
 		// Each btrfs subvolume mount reports its own st_dev, but they are one
@@ -169,7 +178,7 @@ func overviewEntriesForMounts(mounts []mountInfo) []dirEntry {
 			(mount.FSType != "btrfs" && mount.Root != "/") ||
 			!strings.HasPrefix(path, "/") || filepath.Clean(path) != path ||
 			mountPathSkipped(path) || seenPath[path] ||
-			(path == ostreeSysroot && ostreeBooted()) {
+			(path == ostreeSysroot && onOSTree) {
 			continue
 		}
 		if mount.FSType == "btrfs" {
