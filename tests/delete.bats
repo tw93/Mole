@@ -313,3 +313,14 @@ EOF
         [ "$output" = "ok" ] || { echo "HOME=$h: $output"; return 1; }
     done
 }
+
+@test "the default folders stay protected when XDG names the home's other spelling" {
+    # Fedora Atomic: HOME is /var/home/u while a profile may export /home/u.
+    HOME=/var/home/u XDG_CONFIG_HOME=/home/u/.config XDG_CACHE_HOME=/home/u/.cache \
+        XDG_DATA_HOME=/home/u/.local/share XDG_STATE_HOME=/home/u/.local/state mole_run core '
+        for p in .config .cache .local/share .local/state .local/share/Trash .local/share/keyrings/login.keyring; do
+            mole_is_protected_path "$HOME/$p" || { echo "unprotected:$p"; exit 1; }
+        done
+        echo ok'
+    [ "$output" = "ok" ]
+}

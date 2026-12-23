@@ -759,7 +759,8 @@ mole_app_leftovers() {
         local class="$1" path="$2"
         [[ -n "${seen[$path]:-}" ]] && return 0
         [[ -e "$path" || -L "$path" ]] || return 0
-        mole_is_protected_path "$path" && return 0
+        # Listed only when the Trash move would take it (tw93/Mole#2657).
+        mole_path_is_plain_home_item "$path" || return 0
         seen[$path]=1
         printf '%s\t%s\n' "$class" "$path"
     }

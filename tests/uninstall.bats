@@ -177,6 +177,15 @@ EOF
     [ -z "$output" ]
 }
 
+@test "a leftover the Trash move would refuse is not listed (#2657)" {
+    mkdir -p "$TEST_ROOT/dotfiles/someapp" "$HOME/.cache/someapp"
+    rm -rf "$HOME/.config"
+    ln -s "$TEST_ROOT/dotfiles" "$HOME/.config"
+    mole_run uninstall 'mole_app_leftovers pacman someapp ""'
+    [ "$status" -eq 0 ]
+    [ "$output" = "cache"$'\t'"$HOME/.cache/someapp" ]
+}
+
 @test "no orphan is reported when flatpak cannot list its apps" {
     mkdir -p "$HOME/.var/app/org.b.Gone/data"
     fake_command flatpak 'exit 1'

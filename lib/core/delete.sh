@@ -44,6 +44,8 @@ mole_is_protected_path() {
     fi
     case "$path" in
         "$MOLE_TRASH_DIR" | "$MOLE_DATA_HOME" | "$MOLE_CONFIG_HOME" | "$MOLE_CACHE_HOME" | "$MOLE_STATE_HOME" | \
+            "$home/.config" | "$home/.cache" | "$home/.local/share" | "$home/.local/state" | \
+            "$home/.local/share/Trash" | "$home/.local/share/keyrings" | "$home/.local/share/keyrings/"* | \
             "$home/.local" | "$home/.ssh" | "$home/.ssh/"* | "$home/.gnupg" | "$home/.gnupg/"* | \
             "$home/.aws" | "$home/.aws/"* | "$home/.kube" | "$home/.kube/config" | \
             "$home/.claude" | "$home/.claude/projects" | "$home/.claude/projects/"* | \
