@@ -26,6 +26,21 @@ func mountedVolumeOverviewEntries() []dirEntry {
 	return overviewEntriesForMounts(parseMountInfo(string(data)))
 }
 
+// appendVolumeRows adds the mounted volumes that have no row yet: a /var, /usr,
+// /opt or home folder on its own partition is already in rows.
+func appendVolumeRows(rows, volumes []dirEntry) []dirEntry {
+	listed := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		listed[row.Path] = true
+	}
+	for _, volume := range volumes {
+		if !listed[volume.Path] {
+			rows = append(rows, volume)
+		}
+	}
+	return rows
+}
+
 // unescapeMountField decodes the octal escapes (\040 for a space, \011, \012,
 // \134) the kernel writes into mountinfo path fields.
 func unescapeMountField(s string) string {

@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // A Linux desktop with btrfs subvolumes, a data disk, an NTFS-3g disk, a
 // removable stick, and the runtime/pseudo mounts that must never be listed.
@@ -90,6 +93,21 @@ func TestOverviewEntriesShowOneBtrfsFilesystemOnce(t *testing.T) {
 		case "/mnt/second-sub":
 			t.Errorf("second subvolume of /dev/sde1 was listed besides /mnt/second")
 		}
+	}
+}
+
+func TestOverviewListsAVarPartitionOnce(t *testing.T) {
+	table := `1 0 8:1 / / rw - ext4 /dev/sda1 rw
+2 1 8:2 / /var rw - ext4 /dev/sda2 rw
+3 1 8:3 / /srv/data rw - ext4 /dev/sda3 rw
+`
+	fixed := []dirEntry{{Name: "System (/usr)", Path: "/usr"}, {Name: "Variable Data (/var)", Path: "/var"}}
+	var got []string
+	for _, row := range appendVolumeRows(fixed, overviewEntriesForMounts(parseMountInfo(table))) {
+		got = append(got, row.Name)
+	}
+	if want := []string{"System (/usr)", "Variable Data (/var)", "data"}; !slices.Equal(got, want) {
+		t.Fatalf("overview rows = %q, want %q", got, want)
 	}
 }
 
