@@ -76,6 +76,10 @@ func parseSPBluetoothJSON(raw json.RawMessage) ([]BluetoothDevice, bool) {
 						if batteryParts == nil {
 							batteryParts = make(map[string]string)
 						}
+						// The text report prints Main as a bare "Battery Level".
+						if suffix == "Main" {
+							suffix = ""
+						}
 						batteryParts[suffix] = val
 					}
 				}
