@@ -197,7 +197,7 @@ mole_app_cache_name_kind() {
             [[ "${GPU_SHADERS:-false}" == true ]] && return 1
             echo keep
             ;;
-        JetBrains | Google | lutris | deno | bazel | webkitgtk | thunderbird | pypoetry | node) echo narrow ;;
+        JetBrains | Google | lutris | deno | bazel | webkitgtk | thunderbird | pypoetry | node | Homebrew) echo narrow ;;
         mozilla) echo whole ;;
         *) return 1 ;;
     esac
@@ -209,7 +209,7 @@ mole_app_cache_name_kind() {
 # downloads only (its shaders are opt-in GPU caches, its other folders hold
 # sign-in tokens), Deno's import caches, Bazel's repository cache, WebKitGTK's
 # HTTP and media caches, Thunderbird's cache2, Poetry's cache and artifacts
-# (virtualenvs stay), Corepack. One glob per line.
+# (virtualenvs stay), Corepack, Homebrew's downloads. One glob per line.
 mole_app_cache_leaves() {
     case "$1" in
         JetBrains) echo 'JetBrains/*/log' ;;
@@ -221,6 +221,7 @@ mole_app_cache_leaves() {
         thunderbird) echo 'thunderbird/*/cache2' ;;
         pypoetry) printf '%s\n' pypoetry/cache pypoetry/artifacts ;;
         node) echo 'node/corepack' ;;
+        Homebrew) echo 'Homebrew/downloads' ;;
     esac
 }
 

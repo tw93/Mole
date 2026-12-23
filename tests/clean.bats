@@ -1802,6 +1802,7 @@ Google Cloud logs
 Gradle notifications
 Heroic cache
 Hex cache
+Homebrew downloads
 JetBrains IDE logs
 Lutris cache
 Mesa shader cache
@@ -2034,4 +2035,20 @@ yay build cache"
         wait "$OWNER_PID" 2>/dev/null || true
         OWNER_PID=""
     done
+}
+
+@test "Homebrew's downloads go, its API data and links stay, and a running brew keeps them (#2661)" {
+    local c="$HOME/.cache/Homebrew"
+    mkdir -p "$c/downloads" "$c/api"
+    head -c 65536 /dev/zero > "$c/downloads/abc--jq-1.8.bottle.tar.gz"
+    echo x > "$c/api/formula.jws.json"
+    ln -s downloads/abc--jq-1.8.bottle.tar.gz "$c/jq--1.8"
+    fake_command pgrep '[[ "$*" == *"/Library/Homebrew/brew[.]"* ]] && exit 0; exit 1'
+    mole_run clean 'clean_user_rules'
+    [ -f "$c/downloads/abc--jq-1.8.bottle.tar.gz" ]
+    fake_command pgrep 'exit 1'
+    mole_run clean 'clean_user_rules'
+    [ ! -e "$c/downloads/abc--jq-1.8.bottle.tar.gz" ]
+    [ -f "$c/api/formula.jws.json" ]
+    [ -L "$c/jq--1.8" ]
 }
