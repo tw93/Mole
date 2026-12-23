@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"sort"
 	"strings"
@@ -417,8 +418,9 @@ func renderCPUCard(cpu CPUStatus, thermal ThermalStatus, cpuCores int) cardData 
 
 	// Load line at the end
 	if cpu.PCoreCount > 0 && cpu.ECoreCount > 0 {
-		lines = append(lines, fmt.Sprintf("Load   %.2f / %.2f / %.2f, %dP+%dE",
-			cpu.Load1, cpu.Load5, cpu.Load15, cpu.PCoreCount, cpu.ECoreCount))
+		lines = append(lines, fmt.Sprintf("Load   %.2f / %.2f / %.2f, %d%s+%d%s",
+			cpu.Load1, cpu.Load5, cpu.Load15,
+			cpu.PCoreCount, cmp.Or(cpu.PCoreLabel, "P"), cpu.ECoreCount, cmp.Or(cpu.ECoreLabel, "E")))
 	} else {
 		lines = append(lines, fmt.Sprintf("Load   %.2f / %.2f / %.2f, %d cores",
 			cpu.Load1, cpu.Load5, cpu.Load15, cpu.LogicalCPU))

@@ -134,8 +134,10 @@ type CPUStatus struct {
 	Load15           float64   `json:"load15"`
 	CoreCount        int       `json:"core_count"`
 	LogicalCPU       int       `json:"logical_cpu"`
-	PCoreCount       int       `json:"p_core_count"` // Performance cores (Apple Silicon)
-	ECoreCount       int       `json:"e_core_count"` // Efficiency cores (Apple Silicon)
+	PCoreCount       int       `json:"p_core_count"` // Top core tier (Apple Silicon)
+	ECoreCount       int       `json:"e_core_count"` // Lower core tier (Apple Silicon)
+	PCoreLabel       string    `json:"-"`            // Display letter for the top tier, such as S on M5 Pro
+	ECoreLabel       string    `json:"-"`            // Display letter for the lower tier
 }
 
 type GPUStatus struct {
@@ -297,6 +299,8 @@ type snapshotEnrichment struct {
 	hardware       HardwareInfo
 	cpuPCores      int
 	cpuECores      int
+	cpuPCoreLabel  string
+	cpuECoreLabel  string
 	memoryCached   uint64
 	memoryPressure string
 	disks          []DiskStatus
@@ -453,6 +457,8 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 	if cpuErr == nil {
 		next.cpuPCores = collected.cpuStats.PCoreCount
 		next.cpuECores = collected.cpuStats.ECoreCount
+		next.cpuPCoreLabel = collected.cpuStats.PCoreLabel
+		next.cpuECoreLabel = collected.cpuStats.ECoreLabel
 	}
 
 	// Share one AppleSmartBattery ioreg read across the concurrent battery
@@ -746,6 +752,8 @@ func (e snapshotEnrichment) apply(snapshot *MetricsSnapshot) {
 	snapshot.Hardware = e.hardware
 	snapshot.CPU.PCoreCount = e.cpuPCores
 	snapshot.CPU.ECoreCount = e.cpuECores
+	snapshot.CPU.PCoreLabel = e.cpuPCoreLabel
+	snapshot.CPU.ECoreLabel = e.cpuECoreLabel
 	snapshot.Memory.Cached = e.memoryCached
 	snapshot.Memory.Pressure = e.memoryPressure
 	// Disk capacity is slow-changing and the corrections (APFS purgeable,

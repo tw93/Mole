@@ -292,6 +292,8 @@ func TestCollectorAppliesCachedEnrichmentToFastSnapshot(t *testing.T) {
 	collector.enrichment = snapshotEnrichment{
 		cpuPCores:      8,
 		cpuECores:      4,
+		cpuPCoreLabel:  "S",
+		cpuECoreLabel:  "P",
 		memoryCached:   512,
 		memoryPressure: "warn",
 		hardware:       HardwareInfo{Model: "MacBook Pro", CPUModel: "M3", OSVersion: "macOS 15", RefreshRate: "120Hz"},
@@ -332,6 +334,9 @@ func TestCollectorAppliesCachedEnrichmentToFastSnapshot(t *testing.T) {
 	}
 	if next.CPU.PCoreCount != 8 || next.CPU.ECoreCount != 4 {
 		t.Fatalf("expected CPU topology to be preserved, got %#v", next.CPU)
+	}
+	if next.CPU.PCoreLabel != "S" || next.CPU.ECoreLabel != "P" {
+		t.Fatalf("expected core tier labels to be preserved, got %#v", next.CPU)
 	}
 	if next.Memory.Cached != 512 || next.Memory.Pressure != "warn" {
 		t.Fatalf("expected slow memory annotations to be preserved, got %#v", next.Memory)
