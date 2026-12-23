@@ -7,12 +7,14 @@ One entry per run of `.claude/skills/weekly-audit`, newest first, covering Mole 
 - Frozen sources: main `9d1a298f`, then `5d7f6d2a` (PR #2642), which merged during the run and was read and compared on its own. The windows and linux branches were read only for the SYNC rows, not audited. Read-only passes: cleanup, purge and core; uninstall, optimize and install; the Go TUIs; guidance and ledgers. A separate agent reviewed the fix diff without the first passes' conclusions and found nothing to change.
 - Landed: `b18c02ad` (uninstall), `983916d6` (optimize), `40a59c86` (mise and owner probe), `1747a16d` (proxy host), plus this commit (rules, incidents, SYNC).
 - Verification: each fix has a case that fails on `9d1a298f`. On the merged tree `check.sh --no-format` and `go test -race ./cmd/...` exit 0, and the nine timing-sensitive Bats files pass 577 of 577. The other Bats files passed 3,012 of 3,012 in two groups before #2642, a Go-only change, was merged in. One timing case (`safe_sudo_remove bounds a stalled external sudo rm`) failed once under load and passed in the rerun of its whole group. #2642 was compared with the previous binaries on one Mac: same `status --json` keys, same `analyze --json` output for `lib/`.
-- Next window from: main this entry's commit; windows and linux keep the 2026-12-12 bases.
+- Added before the tag: `c7575cf2` (wallpaper download scan, I-276), `9c6bfd54` (review rows name their path), `29c64298` (`dsh-mole` accepts DSH 0.3, #2653), `27691b46` (Dew caches wait for Dew and keep `Accounts`, #2652; a separate review first found that the sweep's owner check could not see a running Dew), `4dd5c5a7` (Trash deadline fixtures: 1s covered every step and failed three full runs under load).
+- Released: V1.78.0 at `4dd5c5a7`. The full suite passed 3,592 of 3,592, all required CI workflows passed on that SHA, `scripts/e2e_macos.py` passed 9 of 9 on the test Mac, all seven assets match their checksums and attestations, and a script install of V1.77.0 updated to 1.78.0.
+- Next window from: main `4dd5c5a7`; windows and linux keep the 2026-12-12 bases.
 
 | Item | Disposition | Evidence |
 | --- | --- | --- |
-| Uninstall preselected another product's folder when only the domain word of the bundle id matched the vendor folder (`9d3e44b0`, unreleased) | Fixed | `a domain-only vendor folder match never takes another product by the bundle id's last word` |
-| Optimize reported all shared file lists healthy while skipping a corrupt protected one (`05e0458f`, unreleased) | Fixed | `shared file list repair never calls a corrupt protected list healthy` |
+| Uninstall preselected another product's folder when only the domain word of the bundle id matched the vendor folder (`9d3e44b0`, never released) | Fixed | `a domain-only vendor folder match never takes another product by the bundle id's last word` |
+| Optimize reported all shared file lists healthy while skipping a corrupt protected one (`05e0458f`, never released) | Fixed | `shared file list repair never calls a corrupt protected list healthy` |
 | The generic cache sweep took the mise cache ahead of its process guard; a failed process-table filter read as idle | Fixed | I-274; `a failed process table conversion or search is unknown, never an idle owner` |
 | Part of a proxy password shown as the host | Fixed | I-275 |
 | 24 fixes since V1.77.0 without an incident row | Fixed | I-250 to I-273 |
@@ -30,8 +32,9 @@ One entry per run of `.claude/skills/weekly-audit`, newest first, covering Mole 
 
 - `_uninstall_lproj_candidates` in `bin/uninstall.sh` has no caller; removing it waits for the maintainer.
 - Rule volume: AGENTS.md plus `.claude/rules` is about 258,700 bytes, over the 251,000 trigger. Not compressed right before a release; run `references/rule-compression.md` after it.
-- The risk breaker is on: 29 incident rows in seven days. The maintainer reads those fixes before the tag.
-- Not run: `scripts/e2e_macos.py` on the test Mac, a real uninstall, sudo or `mo update`, `e81cdd14` on a payload owned wholly by root, an Intel Mac, macOS 12, the TUIs in a real terminal, and `mo status` with a connected Bluetooth device after #2642.
+- The risk breaker was on at release: 29 incident rows in seven days.
+- What `~/Library/Caches/Dew/Accounts` holds is unknown; Dew was never launched for this, so its folder stays out of cleanup.
+- Not run: a real sudo cleanup, `e81cdd14` on a payload owned wholly by root, an Intel Mac, macOS 12, the TUIs in a real terminal, and `mo status` with a connected Bluetooth device after #2642.
 
 ## 2026-12-12 Pre-release review of main and linux
 
