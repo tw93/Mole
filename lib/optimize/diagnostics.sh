@@ -651,7 +651,7 @@ opt_diag_runaway_process() {
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} ${comm} has burned ${cpu_hours}h CPU over ${run_hours}h of runtime (~${pct}% sustained)"
         echo -e "  ${GRAY}${ICON_REVIEW}${NC} Sustained for its whole lifetime; if it is not doing real work: ${NC}kill -TERM ${pid}${NC}"
         found=0
-    done < <(opt_diag_get_proctime_sample | head -400 |
+    done < <(opt_diag_get_proctime_sample |
         awk -v floor="$pct_floor" -v minh="$min_hours" "$MOLE_OPT_DIAG_TIME_AWK"'
         NF >= 4 {
             name = ""
