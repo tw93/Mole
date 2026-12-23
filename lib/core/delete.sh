@@ -32,10 +32,16 @@ mole_is_protected_path() {
     local home="${HOME%/}"
     case "$path" in
         "" | / | "$home") return 0 ;;
-        /bin | /bin/* | /boot | /boot/* | /dev | /dev/* | /etc | /etc/* | /lib | /lib/* | /lib64 | /lib64/* | \
-            /proc | /proc/* | /root | /root/* | /run | /run/* | /sbin | /sbin/* | /sys | /sys/* | /usr | /usr/* | \
-            /var | /var/* | /nix/store | /nix/store/* | /snap | /snap/*) return 0 ;;
     esac
+    # Fedora Atomic keeps homes in /var/home, so inside the user's own home
+    # there the system roots do not apply; the home rules below still do.
+    if [[ "$home" != /var/home/?* || "$path" != "$home/"* ]]; then
+        case "$path" in
+            /bin | /bin/* | /boot | /boot/* | /dev | /dev/* | /etc | /etc/* | /lib | /lib/* | /lib64 | /lib64/* | \
+                /proc | /proc/* | /root | /root/* | /run | /run/* | /sbin | /sbin/* | /sys | /sys/* | /usr | /usr/* | \
+                /var | /var/* | /nix/store | /nix/store/* | /snap | /snap/*) return 0 ;;
+        esac
+    fi
     case "$path" in
         "$MOLE_TRASH_DIR" | "$MOLE_DATA_HOME" | "$MOLE_CONFIG_HOME" | "$MOLE_CACHE_HOME" | "$MOLE_STATE_HOME" | \
             "$home/.local" | "$home/.ssh" | "$home/.ssh/"* | "$home/.gnupg" | "$home/.gnupg/"* | \
