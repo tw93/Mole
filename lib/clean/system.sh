@@ -108,15 +108,14 @@ show_large_active_powerlog_notice() {
     echo -e "  ${YELLOW}${ICON_WARNING}${NC} Power telemetry database · ${GREEN}${size_human}${NC} · ${GRAY}active, kept · $(format_path_link "$MOLE_ACTIVE_POWERLOG_DB_PATH")${NC}"
 }
 
+# One slow item is not something the user can act on, so it stays out of the
+# output and in the debug log.
 report_system_cleanup_incomplete() {
     local label="$1"
     local status="${2:-1}"
 
     if mole_rc_timeout "$status"; then
-        echo -e "  ${YELLOW}${ICON_WARNING}${NC} ${label} · ${GRAY}timed out, cleanup may be partial${NC}"
-        if declare -F note_activity > /dev/null 2>&1; then
-            note_activity
-        fi
+        debug_log "$label timed out, cleanup may be partial"
     else
         debug_log "$label cleanup incomplete (status $status)"
     fi

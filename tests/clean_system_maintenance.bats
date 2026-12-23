@@ -3376,3 +3376,16 @@ _materialize_idleassetsd_temp_dirs "$result" 3 "$root" || exit 1
 BASH
     [ "$status" -eq 0 ]
 }
+
+@test "a system item that times out stays out of the output and in the debug log" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/system.sh"
+note_activity() { echo ACTIVITY; }
+report_system_cleanup_incomplete "Stale wallpaper downloads" 124
+debug_log() { printf 'DEBUG:%s\n' "$*"; }
+report_system_cleanup_incomplete "Stale wallpaper downloads" 124
+BASH
+    [ "$status" -eq 0 ]
+    [ "$output" = "DEBUG:Stale wallpaper downloads timed out, cleanup may be partial" ] || { echo "$output"; return 1; }
+}

@@ -4816,7 +4816,7 @@ EOF
         [ -d "$review_home/custom-fvm/versions/3.44.0" ]
 }
 
-@test "large files links each review label to its full path" {
+@test "large files shows where each row is and closes with how to look inside" {
     local review_home="$HOME/large-review-short-path"
     mkdir -p "$review_home/Library/Application Support/MobileSync/Backup/00008150-DEVICE" "$review_home/.gradle/caches"
 
@@ -4835,7 +4835,7 @@ run_with_timeout() {
     shift
     "$@"
 }
-# A terminal that renders links: the label carries the path, no path field.
+# A terminal that renders links still spells the path out, as a link.
 MOLE_ANSI_SUPPORTED_CACHE=0
 check_large_file_candidates
 echo "--- plain"
@@ -4847,11 +4847,10 @@ EOF
     local linked plain
     linked=$(printf '%s\n' "$output" | sed -n '1,/^--- plain/p')
     plain=$(printf '%s\n' "$output" | sed -n '/^--- plain/,$p')
-    [[ "$linked" == *"LINK<$review_home/Library/Application Support/MobileSync/Backup>TEXT<iOS backups>"* ]] || { echo "$output"; return 1; }
-    [[ "$linked" == *"LINK<$review_home/.gradle/caches>TEXT<Gradle caches>"* ]] || { echo "$output"; return 1; }
-    [[ "$linked" != *"TEXT<>"* ]] || { echo "$output"; return 1; }
-    # Without links the path stays visible as the last field.
-    [[ "$plain" == *"Gradle caches"*"LINK<$review_home/.gradle/caches>TEXT<>"* ]] || { echo "$output"; return 1; }
+    [[ "$linked" == *"iOS backups · "*"updated 20"*"LINK<$review_home/Library/Application Support/MobileSync/Backup>TEXT<~/Library/Application Support/MobileSync/Backup>"* ]] || { echo "$output"; return 1; }
+    [[ "$linked" == *"Gradle caches"*"LINK<$review_home/.gradle/caches>TEXT<~/.gradle/caches>"* ]] || { echo "$output"; return 1; }
+    [[ "$plain" == *"Gradle caches"*"LINK<$review_home/.gradle/caches>"* ]] || { echo "$output"; return 1; }
+    [ "$(grep -c 'Kept for you to review · mo analyze <path>' <<< "$plain")" -eq 1 ] || { echo "$output"; return 1; }
 }
 
 @test "large files reports backup app snapshots without Time Machine (#1916)" {

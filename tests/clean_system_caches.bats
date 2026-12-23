@@ -590,6 +590,7 @@ find_stub="$HOME/find-stub.sh"
     printf 'exec %q "$@"\n' "$real_find"
 } > "$find_stub"
 chmod +x "$find_stub"
+debug_log() { printf 'DEBUG:%s\n' "$*"; }
 FIND_BSD="$find_stub"
 clean_project_caches
 EOF
@@ -602,7 +603,7 @@ EOF
     # The readable projects root keeps its normal depth-nine scan.
     grep -q -- "$HOME/Projects.*-maxdepth 9" "$HOME/find-calls" || { cat "$HOME/find-calls"; return 1; }
     # Coverage loss is still reported once as a skipped root.
-    [[ "$output" == *"skipped 1 slow/incomplete root scan"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"DEBUG:Project caches · skipped 1 slow/incomplete root scan"* ]] || { printf '%s\n' "$output"; return 1; }
 
     rm -rf "$HOME/.config/mole" "$HOME/Library/CloudStorage" "$HOME/Projects" "$HOME/find-calls" "$HOME/find-stub.sh"
 }
@@ -2081,6 +2082,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/caches.sh"
+debug_log() { printf 'DEBUG:%s\n' "$*"; }
 FIND_BSD=find  # route the scan through the stub
 MO_TIMEOUT_BIN=""
 MO_TIMEOUT_PERL_BIN="${MO_TIMEOUT_PERL_BIN:-$(command -v perl)}"
@@ -2095,7 +2097,7 @@ EOF
     elapsed=$(printf '%s\n' "$output" | awk -F= '/ELAPSED=/{print $2}' | tail -1)
     [[ "$elapsed" =~ ^[0-9]+$ ]] || return 1
     (( elapsed < 5 )) || return 1
-    [[ "$output" == *"Project caches · skipped 1 slow/incomplete root scan"* ]] || return 1
+    [[ "$output" == *"DEBUG:Project caches · skipped 1 slow/incomplete root scan"* ]] || return 1
 
 	rm -rf "$HOME/.config/mole" "$HOME/SlowProjects" "$fake_bin"
 }
@@ -2782,13 +2784,14 @@ BASH
     [ "$output" = "$HOME/selected root" ]
 }
 
-@test "a timed-out project cache root keeps completed sibling units and reports partial coverage" {
+@test "a timed-out project cache root keeps completed sibling units and logs partial coverage" {
     mkdir -p "$HOME/Projects/good/__pycache__" "$HOME/Projects/slow/__pycache__" "$HOME/Projects/node_modules/pkg/__pycache__"
     touch "$HOME/Projects/good/pyproject.toml" "$HOME/Projects/good/__pycache__/good.pyc"
     touch "$HOME/Projects/slow/__pycache__/slow.pyc" "$HOME/Projects/node_modules/pkg/__pycache__/ignored.pyc"
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/caches.sh"
+debug_log() { printf 'DEBUG:%s\n' "$*"; }
 discover_project_cache_roots() { printf '%s\n' "$HOME/Projects"; }
 run_with_timeout() {
     shift
@@ -2805,7 +2808,7 @@ BASH
     [[ "$output" == *"$HOME/Projects/good/__pycache__"* ]] || return 1
     [[ "$output" != *"$HOME/Projects/slow/__pycache__"* ]] || return 1
     [[ "$output" != *"node_modules"* ]] || return 1
-    [[ "$output" == *"Project caches · partial coverage in 1 root scan"* ]]
+    [[ "$output" == *"DEBUG:Project caches · partial coverage in 1 root scan"* ]]
 }
 
 @test "a timed-out project cache root keeps timeout status when no child unit completes" {

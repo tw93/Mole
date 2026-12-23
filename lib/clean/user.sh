@@ -3894,14 +3894,14 @@ report_agent_worktree_candidates() {
         # The caller's "Scanning large files..." spinner is still running;
         # printing over it glues the row onto the spinner frame.
         stop_section_spinner
-        # The linked label no longer shows the path, so name whose they are:
-        # the project for <project>/.claude/worktrees, else the owning app.
+        # Name whose they are: the project for <project>/.claude/worktrees, else the owning app.
         local owner="${container%/*}"
         owner="${owner%/*}"
         owner="${owner##*/}"
         [[ "$container" == */.codex/worktrees ]] && owner="Codex"
         [[ "$container" == */.t3/worktrees ]] && owner="T3 Code"
-        mole_review_row "AI agent worktrees" "$container" "$(bytes_to_human "$((size_kb * 1024))")" "$owner"
+        mole_review_row "AI agent worktrees" "$container" "$(bytes_to_human "$((size_kb * 1024))")" "$owner" path
+        _MOLE_WORKTREE_ROW_SHOWN=true
         note_activity
         start_section_spinner "Scanning large files..."
     }
@@ -4215,6 +4215,7 @@ check_large_file_candidates() {
 _check_large_file_candidates_body() {
     local threshold_kb=$((1024 * 1024)) # 1GB
     local found_any=false
+    local found_path=false
     local size_rc=0
 
     _large_candidate_size_kb() {
@@ -4274,7 +4275,9 @@ _check_large_file_candidates_body() {
         local listing="" count=0
         case "$kind" in
             date)
-                _large_dir_newest_date "$path"
+                local newest_date=""
+                newest_date=$(_large_dir_newest_date "$path") || return 1
+                printf 'updated %s' "$newest_date"
                 ;;
             projects)
                 listing=$(_large_dir_children "$path" 1 '*') || return 1
@@ -4340,8 +4343,9 @@ _check_large_file_candidates_body() {
         local path="$3"
         local fact="${4:-}"
         stop_section_spinner
-        mole_review_row "$label" "$path" "$size_human" "$fact"
+        mole_review_row "$label" "$path" "$size_human" "$fact" path
         found_any=true
+        found_path=true
         start_section_spinner "Scanning large files..."
     }
 
@@ -4654,9 +4658,15 @@ _check_large_file_candidates_body() {
     fi
 
     _large_prefetch_worktree_wait
+    _MOLE_WORKTREE_ROW_SHOWN=false
     report_agent_worktree_candidates "$_lp_worktree_listing"
 
     stop_section_spinner
+
+    # The rows only say what is there, so close with the one way to look inside.
+    if [[ "$found_path" == "true" || "$_MOLE_WORKTREE_ROW_SHOWN" == "true" ]]; then
+        printf '  %s\n' "${GRAY}Kept for you to review · mo analyze <path>${NC}"
+    fi
 
     unset -f _report_large_unused_jetbrains_dirs _large_candidate_size_kb _large_dir_newest_date _report_large_review_dir _report_large_review_row _report_large_or_stop
 

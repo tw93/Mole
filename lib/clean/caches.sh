@@ -1670,23 +1670,11 @@ collect_project_cache_scans() {
         fi
     done
 
+    # A slow root is not something the user can act on; keep it in the debug log.
     if [[ $partial_scan_count -gt 0 ]]; then
-        stop_section_spinner
-        echo -e "  ${GRAY}${ICON_WARNING}${NC} Project caches · partial coverage in $(mole_count_label "$partial_scan_count" "root scan")"
-        if declare -f note_activity > /dev/null 2>&1; then
-            note_activity
-        fi
+        debug_log "Project caches · partial coverage in $(mole_count_label "$partial_scan_count" "root scan")"
     fi
-
     if [[ $failed_scan_count -gt 0 ]]; then
-        stop_section_spinner
-        local scan_noun="root scans"
-        if [[ $failed_scan_count -eq 1 ]]; then
-            scan_noun="root scan"
-        fi
-        echo -e "  ${GRAY}${ICON_WARNING}${NC} Project caches · skipped ${failed_scan_count} slow/incomplete ${scan_noun}"
-        if declare -f note_activity > /dev/null 2>&1; then
-            note_activity
-        fi
+        debug_log "Project caches · skipped $(mole_count_label "$failed_scan_count" "slow/incomplete root scan")"
     fi
 }

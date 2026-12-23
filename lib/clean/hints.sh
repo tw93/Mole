@@ -702,22 +702,22 @@ show_user_launch_agent_hint_notice() {
             continue
         elif [[ -n "$program" ]] && hint_is_app_scoped_launch_target "$program"; then
             if [[ ! -e "$program" ]]; then
-                reason="Missing app/helper target"
+                reason="program missing"
                 target=$(mole_tilde_path "$program")
             elif [[ ! -f "$program" || ! -x "$program" ]]; then
-                reason="Program target is not executable"
+                reason="program not executable"
                 target=$(mole_tilde_path "$program")
             fi
         else
             associated="$_HINT_PLIST_ASSOCIATED"
             if [[ -n "$associated" ]] && ! hint_launch_agent_bundle_exists "$associated"; then
-                reason="Associated app not found"
+                reason="app missing"
                 target="$associated"
             fi
         fi
 
         if [[ -n "$reason" ]]; then
-            sources+=("$(mole_tilde_path "$plist")")
+            sources+=("$plist")
             reasons+=("$reason")
             targets+=("$target")
             if [[ ${#sources[@]} -ge $max_hits ]]; then
@@ -733,6 +733,9 @@ show_user_launch_agent_hint_notice() {
 
     local i
     for i in "${!sources[@]}"; do
-        echo -e "  ${YELLOW}${ICON_WARNING}${NC} Stale login item · ${sources[$i]} · ${GRAY}${reasons[$i]}: ${targets[$i]} · review before removing${NC}"
+        # The target is a long path to something already gone; the plist is
+        # what the user can act on.
+        debug_log "Stale login item ${sources[$i]}: ${reasons[$i]}, ${targets[$i]}"
+        mole_review_row "Stale login item" "${sources[$i]}" "" "${reasons[$i]}" path
     done
 }

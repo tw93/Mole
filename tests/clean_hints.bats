@@ -362,9 +362,12 @@ show_user_launch_agent_hint_notice
 EOT4
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Stale login item · ~/Library/LaunchAgents/com.example.stale.plist"* ]] || return 1
-    [[ "$output" == *"Missing app/helper target"* ]] || return 1
-    [[ "$output" == *"review before removing"* ]] || return 1
+    # One short row: what is wrong and the file to look at, not the long path
+    # of a program that is already gone.
+    local plain
+    plain=$(printf '%s' "$output" | sed $'s/\033\\[[0-9;]*m//g')
+    [ "$plain" = "  ⊙ Stale login item · program missing · ~/Library/LaunchAgents/com.example.stale.plist" ] || { echo "$output"; return 1; }
+    [[ "$output" != *"Missing.app"* ]] || { echo "$output"; return 1; }
 }
 
 @test "show_user_launch_agent_hint_notice trusts an existing executable Program target (#1262)" {
@@ -411,9 +414,9 @@ show_user_launch_agent_hint_notice
 EOT4A
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Stale login item · ~/Library/LaunchAgents/com.google.GoogleUpdater.wake.plist"* ]] || return 1
-    [[ "$output" == *"Program target is not executable"* ]] || return 1
-    [[ "$output" == *"Missing app/helper target"* ]] || return 1
+    [[ "$output" == *"Stale login item"*"~/Library/LaunchAgents/com.google.GoogleUpdater.wake.plist"* ]] || return 1
+    [[ "$output" == *"program not executable"* ]] || return 1
+    [[ "$output" == *"program missing"* ]] || return 1
 }
 
 @test "show_user_launch_agent_hint_notice gives Program precedence over ProgramArguments.0" {
@@ -445,8 +448,8 @@ show_user_launch_agent_hint_notice
 EOT4B
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Stale login item · ~/Library/LaunchAgents/com.example.program-precedence.plist"* ]] || return 1
-    [[ "$output" == *"Missing app/helper target"* ]] || return 1
+    [[ "$output" == *"Stale login item"*"~/Library/LaunchAgents/com.example.program-precedence.plist"* ]] || return 1
+    [[ "$output" == *"program missing"* ]] || return 1
 }
 
 @test "show_user_launch_agent_hint_notice skips custom shell wrappers" {
@@ -569,6 +572,7 @@ PLIST
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/hints.sh"
+debug_log() { printf 'DEBUG:%s\n' "$*"; }
 note_activity() { :; }
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
@@ -578,7 +582,7 @@ EOT8
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"Missing&App.app/Contents/MacOS/Helper"* ]] || return 1
-    [[ "$output" == *"Associated app not found: com.example.gone"* ]] || return 1
+    [[ "$output" == *"app missing, com.example.gone"* ]] || return 1
     local calls
     calls=$(wc -l < "$HOME/plutil-calls" | tr -d ' ')
     [ "$calls" -le 2 ]

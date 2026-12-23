@@ -1469,11 +1469,14 @@ format_path_link() {
 # One review row: "⊙ label · value · fact". On a terminal the label itself
 # links to the path, so the row needs no command or path field; plain output
 # has no links and keeps the path as the last field. path, value and fact
-# may each be empty.
+# may each be empty. A fifth argument of "path" shows the path on a terminal
+# too, for rows whose next step is to go to that folder.
 mole_review_row() {
-    local label="$1" path="${2:-}" value="${3:-}" fact="${4:-}"
+    local label="$1" path="${2:-}" value="${3:-}" fact="${4:-}" show_path="${5:-}"
     local shown="$label" tail=""
-    if [[ -n "$path" ]]; then
+    if [[ -n "$path" && "$show_path" == "path" ]]; then
+        tail=" · ${GRAY}$(format_path_link "$path" "$(mole_tilde_path "$path")")${NC}"
+    elif [[ -n "$path" ]]; then
         # Settle the check here: inside $(...) stdout is a pipe.
         if is_ansi_supported 2> /dev/null; then
             shown=$(format_path_link "$path" "$label")
