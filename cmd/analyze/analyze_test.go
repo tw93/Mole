@@ -1932,7 +1932,7 @@ func TestSpotlightConsumerStopsWhenScanIsCanceled(t *testing.T) {
 		spotlightQueryRunner = originalRunner
 	})
 
-	files, err := findLargeFilesWithSpotlight(ctx, root, 1)
+	files, err := findLargeFilesWithSpotlight(ctx, root, 1, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected canceled Spotlight consumer, got %v", err)
 	}
@@ -1967,7 +1967,7 @@ func TestSpotlightKeepsEveryOutputLine(t *testing.T) {
 		spotlightQueryRunner = originalRunner
 	})
 
-	files, err := findLargeFilesWithSpotlight(context.Background(), root, 1)
+	files, err := findLargeFilesWithSpotlight(context.Background(), root, 1, nil)
 	if err != nil {
 		t.Fatalf("findLargeFilesWithSpotlight returned error: %v", err)
 	}

@@ -590,19 +590,16 @@ scanChildren:
 		largeFiles[i] = heap.Pop(&largeFilesHeap).(fileEntry)
 	}
 
-	// Use Spotlight only when the walk found fewer than maxLargeFiles;
-	// findLargeFilesWithSpotlight returns at most maxLargeFiles items, so it
-	// can never replace a full largeFiles slice via len(spotlightFiles) > len(largeFiles).
+	// Spotlight can fill gaps in a short list, including files missing from
+	// a cached subtree. Keep the full-list fast path free of extra probes.
+	var matches []fileEntry
 	if useSpotlight && len(largeFiles) < maxLargeFiles {
-		spotlightFiles, _ := findLargeFilesWithSpotlight(ctx, root, spotlightMinFileSize)
+		matches, _ = findLargeFilesWithSpotlight(ctx, root, spotlightMinFileSize, &limiter.seen)
 		if err := ctx.Err(); err != nil {
 			return scanResult{}, err
 		}
-		if len(spotlightFiles) > len(largeFiles) {
-			largeFiles = spotlightFiles
-		}
 	}
-	sortFileEntriesBySize(largeFiles)
+	largeFiles = mergeSpotlightMatches(largeFiles, matches)
 
 	state := scanComplete
 	if incomplete.Load() {
@@ -837,8 +834,21 @@ func calculateDirSizeFastResultWithLimiter(ctx context.Context, root string, lim
 	}, failures.err()
 }
 
+// Each input has at most maxLargeFiles entries. The walk can reuse a cached
+// subtree, so prefer the fresh stat for a path returned by both sources.
+func mergeSpotlightMatches(walked, matches []fileEntry) []fileEntry {
+	for _, match := range matches {
+		if i := slices.IndexFunc(walked, func(f fileEntry) bool { return f.Path == match.Path }); i >= 0 {
+			walked[i] = match
+		} else {
+			walked = append(walked, match)
+		}
+	}
+	return topLargeFiles(walked)
+}
+
 // Use Spotlight (mdfind) to quickly find large files.
-func findLargeFilesWithSpotlight(ctx context.Context, root string, minSize int64) ([]fileEntry, error) {
+func findLargeFilesWithSpotlight(ctx context.Context, root string, minSize int64, seen *sync.Map) ([]fileEntry, error) {
 	// Validate root path.
 	if err := validatePath(root); err != nil {
 		return nil, nil
@@ -897,8 +907,12 @@ func findLargeFilesWithSpotlight(ctx context.Context, root string, minSize int64
 			continue
 		}
 
-		// Actual disk usage for sparse/cloud files.
-		actualSize := getActualFileSize(line, info)
+		// Spotlight matches logical length. Use the same allocated size and
+		// shared-file accounting as the walk before ranking candidates.
+		actualSize, _ := countableFileSize(line, info, seen)
+		if actualSize < minSize {
+			continue
+		}
 		candidate := fileEntry{
 			Name: filepath.Base(line),
 			Path: line,
