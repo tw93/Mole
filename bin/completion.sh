@@ -436,7 +436,8 @@ EOF
         printf "        _describe 'subcommand' subcommands\n"
         printf '        return\n'
         printf '    fi\n'
-        printf "    case \"\$words[2]\" in\n"
+        printf '    shift words; (( CURRENT-- ))\n'
+        printf "    case \"\$words[1]\" in\n"
         printf '        clean)\n'
         printf '            _arguments -S \\\n'
         printf "                '--dry-run[Preview cleanup without making changes]' \\\\\n"
@@ -476,7 +477,11 @@ EOF
         printf '            ;;\n'
         printf '    esac\n'
         printf '}\n\n'
-        printf 'compdef _mole mole mo\n'
+        printf "if [[ \"\$funcstack[1]\" == \"_mole\" ]]; then\n"
+        printf '    _mole "$@"\n'
+        printf 'else\n'
+        printf '    compdef _mole mole mo\n'
+        printf 'fi\n'
         ;;
     fish)
         printf '# Completions for mole\n'

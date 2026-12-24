@@ -381,7 +381,7 @@ INNER
     [ "$status" -eq 0 ]
 }
 
-@test "zsh analyze completion suggests literal paths after the terminator" {
+@test "zsh completion offers options and literal paths on the first Tab" {
     run python3 "$PROJECT_ROOT/tests/zsh_completion_pty.py"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
