@@ -103,7 +103,8 @@ type libprocReader struct {
 	usage   [sizeofCoalitionUsage]byte
 	// idle holds the processes whose threads summed to zero usage in the
 	// last sample, and idleNext collects them for the next one.
-	idle, idleNext map[int32]idleProcess
+	idle, idleNext map[int32]idleSample
+	sampleAt       time.Time
 	// others holds other users' rows that ps printed at zero pcpu in the
 	// last sample, with the CPU time of their coalition then; othersNext
 	// collects them for the next sample.
@@ -127,10 +128,7 @@ type idleOtherProcess struct {
 	row ProcessInfo
 }
 
-// idleProcess identifies a process and the CPU time it had used when its
-// threads last summed to zero usage. pth_cpu_usage only grows while a thread
-// runs and decays otherwise, so while that CPU time stands still the sum
-// stays zero and the thread walk, most of a sample's cost, can be skipped.
+// idleProcess identifies one process and its cumulative CPU time.
 type idleProcess struct {
 	startSec, startUsec uint64
 	cpuTime             uint64
@@ -146,11 +144,36 @@ func idleKey(info []byte) idleProcess {
 	}
 }
 
+// A task's CPU time can advance before pth_cpu_usage reflects the burst.
+// Recheck a zero after one process refresh interval before reusing it.
+// A full collection can follow a process-only one much sooner than that.
+type idleSample struct {
+	key       idleProcess
+	confirmAt time.Time // zero once confirmed
+}
+
+// idleCandidate returns what to remember if usage is zero and whether the
+// last sample already confirmed it, in which case no thread walk is needed.
+func (r *libprocReader) idleCandidate(pid int32, key idleProcess) (idleSample, bool) {
+	last, ok := r.idle[pid]
+	if !ok || last.key != key {
+		return idleSample{key: key, confirmAt: r.sampleAt.Add(processWatchInterval)}, false
+	}
+	if last.confirmAt.IsZero() {
+		return last, true
+	}
+	if !r.sampleAt.Before(last.confirmAt) {
+		last.confirmAt = time.Time{}
+	}
+	return last, false
+}
+
 // beginSample makes the idle processes found by the last sample the ones
 // this sample may skip.
 func (r *libprocReader) beginSample() {
+	r.sampleAt = time.Now()
 	if r.idle == nil {
-		r.idle, r.idleNext = make(map[int32]idleProcess), make(map[int32]idleProcess)
+		r.idle, r.idleNext = make(map[int32]idleSample), make(map[int32]idleSample)
 	}
 	r.idle, r.idleNext = r.idleNext, r.idle
 	clear(r.idleNext)
@@ -237,15 +260,16 @@ func (r *libprocReader) readOwn(pid int32) (ProcessInfo, bool) {
 	ppid := binary.LittleEndian.Uint32(info[taskAllInfoPPIDOff:])
 	resident := binary.LittleEndian.Uint64(info[taskAllInfoResidentOff:])
 	threadCount := int(int32(binary.LittleEndian.Uint32(info[taskAllInfoThreadNumOff:])))
-	key := idleKey(info)
+	next, skip := r.idleCandidate(pid, idleKey(info))
 	var usage int64
-	if last, ok := r.idle[pid]; !ok || last != key {
+	if !skip {
+		var ok bool
 		if usage, ok = r.cpuUsage(pid, threadCount); !ok {
 			return ProcessInfo{}, false
 		}
 	}
 	if usage == 0 && r.idleNext != nil {
-		r.idleNext[pid] = key
+		r.idleNext[pid] = next
 	}
 	return ProcessInfo{
 		PID:         int(pid),
