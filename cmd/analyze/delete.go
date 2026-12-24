@@ -222,6 +222,16 @@ func trashDirectoryForPath(absPath string) (string, error) {
 		return "", fmt.Errorf("failed to resolve home directory: %w", err)
 	}
 
+	// A rename moves the link itself. Statfs follows its target, which may
+	// be missing or on a different volume. Keep mount points on their own volume.
+	info, err := os.Lstat(absPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to inspect Trash item: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		absPath = filepath.Dir(absPath)
+	}
+
 	var pathFS, homeFS unix.Statfs_t
 	if err := unix.Statfs(absPath, &pathFS); err != nil {
 		return "", fmt.Errorf("failed to inspect target volume: %w", err)

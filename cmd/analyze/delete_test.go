@@ -711,6 +711,38 @@ func TestMoveToTrashViaFilesystemMovesWithoutOverwritingCollision(t *testing.T) 
 	}
 }
 
+func TestMoveToTrashViaFilesystemMovesLinkItself(t *testing.T) {
+	home, source := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	file := filepath.Join(source, "report")
+	if err := os.WriteFile(file, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, target := range []string{"missing", file} {
+		name := filepath.Base(target) + ".link"
+		link := filepath.Join(source, name)
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := moveToTrashViaFilesystem(link); err != nil {
+			t.Fatalf("moving %s: %v", name, err)
+		}
+		if _, err := os.Lstat(link); !os.IsNotExist(err) {
+			t.Fatalf("source %s still present, Lstat error = %v", name, err)
+		}
+		if got, err := os.Readlink(filepath.Join(home, ".Trash", name)); err != nil || got != target {
+			t.Fatalf("trashed link = %q, %v, want %q", got, err, target)
+		}
+	}
+	if got, err := os.ReadFile(file); err != nil || string(got) != "keep" {
+		t.Fatalf("target changed: %q, %v", got, err)
+	}
+	if _, err := trashDirectoryForPath(filepath.Join(source, "missing")); err == nil {
+		t.Fatal("a missing source is not a dangling link")
+	}
+}
+
 func TestMoveToTrashViaFilesystemRejectsSymlinkedTrash(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
