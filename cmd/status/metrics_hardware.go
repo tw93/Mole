@@ -147,8 +147,8 @@ func parseHardwareModel(out string) (model, cpuModel string) {
 func finishHardware(hw HardwareInfo, totalRAM uint64, disks []DiskStatus) HardwareInfo {
 	hw.TotalRAM = humanBytes(totalRAM)
 	hw.DiskSize = "Unknown"
-	if runtime.GOOS == "darwin" && len(disks) > 0 {
-		hw.DiskSize = humanBytes(disks[0].Total)
+	if disk, ok := rootDisk(disks); runtime.GOOS == "darwin" && ok {
+		hw.DiskSize = humanBytes(disk.Total)
 	}
 	return hw
 }

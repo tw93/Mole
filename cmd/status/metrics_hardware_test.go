@@ -277,3 +277,15 @@ func TestParseHardwareModelJSON(t *testing.T) {
 		t.Fatalf("empty parse = (%q, %q), want empty strings", model, cpu)
 	}
 }
+
+func TestFinishHardwareUsesStartupDiskSize(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("disk size is macOS-only")
+	}
+	data := DiskStatus{Mount: "/Volumes/Data", Total: 1 << 40}
+	root := DiskStatus{Mount: "/", Total: 200 << 30}
+	hw := finishHardware(HardwareInfo{}, 0, []DiskStatus{data, root})
+	if hw.DiskSize != humanBytes(root.Total) {
+		t.Fatalf("hardware disk size = %q, want %q", hw.DiskSize, humanBytes(root.Total))
+	}
+}
