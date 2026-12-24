@@ -25,6 +25,7 @@ func init() {
 	diskPartitionsFunc = readDarwinDiskPartitions
 	readMemoryPressureLevelFunc = readDarwinMemoryPressureLevel
 	readCoreTopologyFunc = readDarwinCoreTopology
+	readCoreTierNamesFunc = readDarwinCoreTierNames
 	readOSProductVersionFunc = readDarwinOSProductVersion
 	trashCloneIdentityFunc = readDarwinTrashCloneIdentity
 }
@@ -44,6 +45,15 @@ func readDarwinCoreTopology() (pCores, eCores int) {
 		return 0, 0
 	}
 	return int(p), int(e)
+}
+
+func readDarwinCoreTierNames() (top, lower string) {
+	top, errTop := unix.Sysctl("hw.perflevel0.name")
+	lower, errLower := unix.Sysctl("hw.perflevel1.name")
+	if errTop != nil || errLower != nil {
+		return "", ""
+	}
+	return top, lower
 }
 
 func readDarwinOSProductVersion() (string, error) {

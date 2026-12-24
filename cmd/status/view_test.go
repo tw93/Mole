@@ -1616,6 +1616,22 @@ func TestRenderCardWrapsOnNarrowWidth(t *testing.T) {
 	}
 }
 
+func TestRenderCPUCardLabelsCoreTiers(t *testing.T) {
+	status := CPUStatus{LogicalCPU: 15, PCoreCount: 5, ECoreCount: 10}
+	for _, tt := range []struct {
+		top, lower, want string
+	}{
+		{"S", "P", "5S+10P"},
+		{"", "", "5P+10E"},
+	} {
+		status.PCoreLabel, status.ECoreLabel = tt.top, tt.lower
+		plain := stripANSI(strings.Join(renderCPUCard(status, ThermalStatus{}, 2).lines, "\n"))
+		if !strings.Contains(plain, tt.want) {
+			t.Fatalf("renderCPUCard() = %q, want core tiers %q", plain, tt.want)
+		}
+	}
+}
+
 func TestRenderCPUCardKeepsOnlyTwoHotCores(t *testing.T) {
 	card := renderCPUCard(CPUStatus{
 		Usage:      6.1,

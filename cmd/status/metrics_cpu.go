@@ -97,8 +97,12 @@ func collectCPUWithOptions(includeSlowFallbacks bool) (CPUStatus, error) {
 
 	// P/E core counts for Apple Silicon.
 	var pCores, eCores int
+	var pLabel, eLabel string
 	if includeSlowFallbacks {
 		pCores, eCores = getCoreTopology()
+		if readCoreTierNamesFunc != nil {
+			pLabel, eLabel = coreTierLabels(readCoreTierNamesFunc())
+		}
 	}
 
 	return CPUStatus{
@@ -112,6 +116,8 @@ func collectCPUWithOptions(includeSlowFallbacks bool) (CPUStatus, error) {
 		LogicalCPU:       logical,
 		PCoreCount:       pCores,
 		ECoreCount:       eCores,
+		PCoreLabel:       pLabel,
+		ECoreLabel:       eLabel,
 	}, nil
 }
 
@@ -163,6 +169,20 @@ func getCoreTopology() (pCores, eCores int) {
 	cachedP, cachedE = pCores, eCores
 	lastTopologyAt = now
 	return pCores, eCores
+}
+
+var readCoreTierNamesFunc func() (top, lower string)
+
+// coreTierLabels returns the letters the CPU card shows for the two core tiers.
+// M5 Pro has Super and Performance cores, so "P+E" would be wrong there. Names
+// only pick the letters; parseCoreTopology explains why they never pick counts.
+func coreTierLabels(top, lower string) (topLabel, lowerLabel string) {
+	letters := map[string]string{"Super": "S", "Performance": "P", "Efficiency": "E"}
+	topLabel, lowerLabel = letters[top], letters[lower]
+	if topLabel == "" || lowerLabel == "" {
+		return "P", "E"
+	}
+	return topLabel, lowerLabel
 }
 
 // parseCoreTopology reads `sysctl -n hw.perflevel0.logicalcpu

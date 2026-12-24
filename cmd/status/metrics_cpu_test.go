@@ -167,3 +167,22 @@ func TestGetCoreTopologyUsesNativeSysctlWithoutSubprocess(t *testing.T) {
 		t.Fatalf("runCmd called %d times, want 0", cmdCalls.Load())
 	}
 }
+
+func TestCoreTierLabelsFollowLevelNames(t *testing.T) {
+	tests := []struct {
+		top, lower         string
+		wantTop, wantLower string
+	}{
+		{"Super", "Performance", "S", "P"},
+		{"Super", "Efficiency", "S", "E"},
+		{"Performance", "Efficiency", "P", "E"},
+		{"", "", "P", "E"},
+		{"Super", "Unknown", "P", "E"},
+	}
+	for _, tt := range tests {
+		top, lower := coreTierLabels(tt.top, tt.lower)
+		if top != tt.wantTop || lower != tt.wantLower {
+			t.Errorf("coreTierLabels(%q, %q) = %q, %q, want %q, %q", tt.top, tt.lower, top, lower, tt.wantTop, tt.wantLower)
+		}
+	}
+}
