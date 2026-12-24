@@ -718,7 +718,9 @@ func TestAPFSUsageWithCorrectedTotal(t *testing.T) {
 	}{
 		{"used fits but comes from a larger total", 836, 700, missing, 324},
 		{"all space free", 1024, 1024, missing, 0},
-		{"free exceeds capacity", 1023, 1025, missing, 0},
+		{"statfs free exceeds capacity", 1023, 1025, missing, 0},
+		{"container free equals capacity", 1348, 700, 1024, 0},
+		{"container free exceeds capacity", 1348, 700, 1025, 324},
 		{"container agrees with used", 836, 700, 188, 836},
 		{"container within one GiB", 836, 700, 189, 836},
 		{"full container with impossible used", 1025, 1023, 0, 1024},
