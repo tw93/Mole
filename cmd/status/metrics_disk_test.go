@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -237,6 +238,50 @@ func TestCounterDeltaClampsCounterReset(t *testing.T) {
 	}
 	if got := counterDelta(10, 100); got != 0 {
 		t.Fatalf("counterDelta reset = %d, want 0", got)
+	}
+}
+
+func TestScanTrashSizeCountsAllocatedBytes(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	files := filepath.Join(data, "Trash", "files")
+	for _, dir := range []string{"a", "b", "mnt"} {
+		if err := os.MkdirAll(filepath.Join(files, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const unit = 1 << 20
+	shared := filepath.Join(files, "a", "shared.bin")
+	if err := os.WriteFile(shared, bytes.Repeat([]byte{0x5A}, unit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(shared, filepath.Join(files, "b", "shared-link.bin")); err != nil {
+		t.Fatal(err)
+	}
+	sparse := filepath.Join(files, "b", "sparse.img")
+	if err := os.WriteFile(sparse, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(sparse, 64*unit); err != nil {
+		t.Fatal(err)
+	}
+	mount := filepath.Join(files, "mnt")
+	if err := os.WriteFile(filepath.Join(mount, "other-disk.bin"), bytes.Repeat([]byte{0x22}, unit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	orig := trashFileDeviceFunc
+	t.Cleanup(func() { trashFileDeviceFunc = orig })
+	trashFileDeviceFunc = func(path string, info fs.FileInfo) (uint64, bool) {
+		if path == mount {
+			return ^uint64(0), true
+		}
+		return orig(path, info)
+	}
+
+	size, approx := scanTrashSize()
+	if size != unit || approx {
+		t.Fatalf("scanTrashSize() = %d, %v; want %d, false", size, approx, unit)
 	}
 }
 

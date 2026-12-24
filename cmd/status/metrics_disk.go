@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/disk"
@@ -247,6 +248,7 @@ var (
 	trashSizeNowFunc         = time.Now
 	trashSizeStatModTimeFunc = trashDirModTime
 	scanTrashSizeFunc        = scanTrashSize
+	trashFileDeviceFunc      = defaultTrashFileDevice
 )
 
 type trashSizeFlight struct {
@@ -379,6 +381,37 @@ func trashDirModTime() (time.Time, bool) {
 	return info.ModTime(), true
 }
 
+type trashInodeKey struct {
+	dev uint64
+	ino uint64
+}
+
+func defaultTrashFileDevice(_ string, info fs.FileInfo) (uint64, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return uint64(st.Dev), true
+}
+
+// countableTrashFileSize reports the bytes a file occupies: a sparse file counts
+// its allocated blocks, and a hard-linked inode counts once per scan.
+func countableTrashFileSize(info fs.FileInfo, seenInodes map[trashInodeKey]struct{}) uint64 {
+	size := uint64(max(info.Size(), 0))
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return size
+	}
+	if st.Nlink > 1 {
+		key := trashInodeKey{dev: uint64(st.Dev), ino: uint64(st.Ino)}
+		if _, exists := seenInodes[key]; exists {
+			return 0
+		}
+		seenInodes[key] = struct{}{}
+	}
+	return min(size, uint64(max(st.Blocks, 0))*512)
+}
+
 func scanTrashSize() (uint64, bool) {
 	env, err := xdgtrash.DefaultEnv()
 	if err != nil {
@@ -389,6 +422,12 @@ func scanTrashSize() (uint64, bool) {
 	var total uint64
 	var incomplete bool
 	trashPath := filepath.Join(env.HomeTrash(), "files")
+	var rootDev uint64
+	var hasRootDev bool
+	if rootInfo, err := os.Lstat(trashPath); err == nil {
+		rootDev, hasRootDev = trashFileDeviceFunc(trashPath, rootInfo)
+	}
+	seenInodes := make(map[trashInodeKey]struct{})
 	_ = filepath.WalkDir(trashPath, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return fs.SkipAll
@@ -402,12 +441,21 @@ func scanTrashSize() (uint64, bool) {
 		if d.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
-		if !d.IsDir() {
-			if info, err := d.Info(); err == nil {
-				total += uint64(info.Size())
-			} else {
-				incomplete = true
+		info, err := d.Info()
+		if err != nil {
+			incomplete = true
+			return nil
+		}
+		if hasRootDev {
+			if dev, ok := trashFileDeviceFunc(path, info); ok && dev != rootDev {
+				if d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
 			}
+		}
+		if !d.IsDir() {
+			total += countableTrashFileSize(info, seenInodes)
 		}
 		return nil
 	})
