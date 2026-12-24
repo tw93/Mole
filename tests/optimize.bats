@@ -164,6 +164,56 @@ systemd_up() { mkdir -p "$TEST_ROOT/run-systemd"; export OPT_SYSTEMD_RUN_DIR="$T
     [[ "$output" == *"outcome=unavailable"* ]]
 }
 
+@test "composefs or overlay root falls back to /var then /sysroot for disk size and TRIM" {
+    systemd_up
+    # Bazzite / Fedora Atomic: / is a composefs overlay, /var is on the real btrfs SSD.
+    fake_command findmnt '
+        target="${*: -1}"
+        case "$target" in
+            /) [[ "$*" == *SOURCE* ]] && echo "composefs"; [[ "$*" == *OPTIONS* ]] && echo "ro,relatime"; exit 0 ;;
+            /var) [[ "$*" == *SOURCE* ]] && echo "/dev/sdb3[/var]"; [[ "$*" == *OPTIONS* ]] && echo "rw,relatime,ssd,discard=async"; exit 0 ;;
+            /sysroot) [[ "$*" == *SOURCE* ]] && echo "/dev/sdb3[/root]"; [[ "$*" == *OPTIONS* ]] && echo "ro,relatime"; exit 0 ;;
+            *) exit 1 ;;
+        esac'
+    fake_command lsblk '[[ "$*" == *ROTA* ]] && echo 0; [[ "$*" == *DISC-GRAN* ]] && echo 4K; [[ "$*" == *TYPE* ]] && echo part; exit 0'
+    fake_command df '
+        target="${*: -1}"
+        echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+        if [[ "$target" == "/var" ]]; then
+            echo "/dev/sdb3 974127104 498073600 476053504 52% /var"
+        else
+            echo "composefs 45056 45056 0 100% /"
+        fi'
+
+    mole_run optimize 'echo "mount=$(opt_system_disk_mount)"; task_trim; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
+    [[ "$output" == *"mount=/var"* ]]
+    [[ "$output" == *"Continuous TRIM is on"* ]]
+    [[ "$output" == *"outcome=unchanged"* ]]
+
+    run env SCRIPT_DIR="$MOLE_TEST_REPO" bash "$MOLE_TEST_REPO/bin/optimize.sh" --dry-run
+    [[ "$output" == *"475/929 GB Disk"* ]]
+    [[ "$output" == *"Continuous TRIM is on"* ]]
+
+    # When /var is not its own mount, /sysroot supplies the backing disk.
+    fake_command findmnt '
+        target="${*: -1}"
+        case "$target" in
+            /) [[ "$*" == *SOURCE* ]] && echo "composefs"; exit 0 ;;
+            /sysroot) [[ "$*" == *SOURCE* ]] && echo "/dev/sdb3[/root]"; [[ "$*" == *OPTIONS* ]] && echo "ro,relatime"; exit 0 ;;
+            *) exit 1 ;;
+        esac'
+    fake_command systemctl 'echo enabled; exit 0'
+    mole_run optimize 'echo "mount=$(opt_system_disk_mount)"; task_trim; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
+    [[ "$output" == *"mount=/sysroot"* ]]
+    [[ "$output" == *"Weekly TRIM is on"* ]]
+
+    # When none of /, /var or /sysroot sits on a /dev block device, stay on /.
+    fake_command findmnt '[[ "$*" == *SOURCE* ]] && echo "overlay"; exit 0'
+    mole_run optimize 'echo "mount=$(opt_system_disk_mount)"; task_trim; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
+    [[ "$output" == *"mount=/"* ]]
+    [[ "$output" == *"Root is not on a local disk, TRIM does not apply"* ]]
+}
+
 @test "orphan packages are listed, never removed" {
     fake_command pacman '[[ "$*" == "-Qtdq" ]] && { printf "%s\n" libfoo libbar; exit 0; }; echo "pacman $*" >> "'"$TEST_ROOT"'/pacman.log"; exit 1'
     mole_run optimize 'task_orphans; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'

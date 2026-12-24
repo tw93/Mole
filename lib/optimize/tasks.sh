@@ -656,16 +656,34 @@ task_browser_dbs() {
     fi
 }
 
+# The mountpoint holding the system disk: / on standard installs, or /var then
+# /sysroot when / is a composefs or overlay root (Fedora Atomic, Bazzite).
+opt_system_disk_mount() {
+    local mp src
+    if command -v findmnt > /dev/null 2>&1; then
+        for mp in / /var /sysroot; do
+            src=$(findmnt -no SOURCE "$mp" 2> /dev/null) || src=""
+            src="${src%%\[*}"
+            if [[ "$src" == /dev/* ]]; then
+                printf '%s\n' "$mp"
+                return 0
+            fi
+        done
+    fi
+    printf '/\n'
+}
+
 task_trim() {
     if ! command -v findmnt > /dev/null 2>&1 || ! command -v lsblk > /dev/null 2>&1; then
         opt_gray "TRIM check skipped, findmnt or lsblk is missing"
         opt_outcome unavailable
         return
     fi
-    local src opts rota gran type timer
-    src=$(findmnt -no SOURCE / 2> /dev/null) || src=""
+    local mount src opts rota gran type timer
+    mount=$(opt_system_disk_mount)
+    src=$(findmnt -no SOURCE "$mount" 2> /dev/null) || src=""
     src="${src%%\[*}"
-    opts=$(findmnt -no OPTIONS / 2> /dev/null) || opts=""
+    opts=$(findmnt -no OPTIONS "$mount" 2> /dev/null) || opts=""
     if [[ "$src" != /dev/* ]]; then
         opt_line "Root is not on a local disk, TRIM does not apply"
         opt_outcome unchanged
