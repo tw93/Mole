@@ -818,3 +818,41 @@ func TestOverviewSnapshotRecoversAfterDamage(t *testing.T) {
 		})
 	}
 }
+
+func TestLibraryOverviewWithCloudStorageSymlink(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+	library := filepath.Join(home, "Library")
+	if err := os.Mkdir(library, 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	const cloudSize = 512 << 10
+	writeFileWithSize(t, filepath.Join(target, "drive.bin"), cloudSize)
+	writeFileWithSize(t, filepath.Join(library, "app.bin"), 32<<10)
+	if err := os.Symlink(target, filepath.Join(library, "CloudStorage")); err != nil {
+		t.Fatal(err)
+	}
+	size, err := measureOverviewSize(context.Background(), library)
+	if err != nil || size <= 0 || size >= cloudSize {
+		t.Fatalf("Library measurement = %d, %v", size, err)
+	}
+
+	// A symlink need not appear in the directory ignore list. A full result
+	// without the ignored-directory flag must still respect the Library key.
+	m := newModel(library, false)
+	m.overviewSizeCache[library] = size
+	m.liveScanID = 1
+	updated, _ := m.Update(scanResultMsg{id: 1, path: library, result: scanResult{State: scanComplete, TotalSize: cloudSize}})
+	got := updated.(model)
+	got.cancelBackgroundCacheWrites(nil)
+	if got.totalSize != cloudSize || got.overviewSizeCache[library] != size {
+		t.Fatalf("browse = %d, overview = %d, want %d and %d", got.totalSize, got.overviewSizeCache[library], cloudSize, size)
+	}
+	resetOverviewSnapshotForTest()
+	if disk, err := loadStoredOverviewSize(library); err != nil || disk != size {
+		t.Fatalf("stored Library = %d, %v, want %d", disk, err, size)
+	}
+}
