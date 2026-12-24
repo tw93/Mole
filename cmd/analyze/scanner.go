@@ -1087,6 +1087,90 @@ func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path strin
 	return runDuSize(path)
 }
 
+// duBatchBytes bounds the operands handed to one du so that a folder with very
+// many children stays below the kernel's argument limit.
+const duBatchBytes = 128 << 10
+
+// getDirectoriesSizeFromDu sizes several folders together: GNU du shares its
+// hardlink set across the operands of one run, so a file linked into two of
+// them counts once. Past duBatchBytes the folders are split, and a link that
+// spans two batches counts once in each.
+func getDirectoriesSizeFromDu(ctx context.Context, paths []string, timeout time.Duration) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var total int64
+	var firstErr error
+	for start := 0; start < len(paths) && ctx.Err() == nil; {
+		end, length := start, 0
+		var excludes []string
+		for ; end < len(paths) && (end == start || length+len(paths[end]) < duBatchBytes); end++ {
+			if err := validatePath(paths[end]); err != nil {
+				return total, err
+			}
+			length += len(paths[end])
+			excludes = append(excludes, currentMountTable().foreignMountsUnder(paths[end])...)
+		}
+		size, err := runDuBatch(ctx, paths[start:end], excludes)
+		total += size
+		if firstErr == nil {
+			firstErr = err
+		}
+		start = end
+	}
+	if firstErr == nil {
+		firstErr = ctx.Err()
+	}
+	return total, firstErr
+}
+
+// runDuBatch runs one du over paths and adds up its per-operand lines. -0 keeps
+// a newline in a folder name from being read as another line.
+func runDuBatch(ctx context.Context, paths, excludes []string) (int64, error) {
+	args := append([]string{"-0"}, duSizeArgs(paths[0], nil, excludes)...)
+	cmd := exec.CommandContext(ctx, duBinary, append(args, paths[1:]...)...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	activeDu.Add(1)
+	runErr := cmd.Run()
+	activeDu.Add(-1)
+
+	var total int64
+	records := 0
+	for record := range strings.SplitSeq(stdout.String(), "\x00") {
+		fields := strings.Fields(record)
+		if len(fields) == 0 {
+			continue
+		}
+		kb, err := strconv.ParseInt(fields[0], 10, 64)
+		if err != nil || kb < 0 {
+			return total, fmt.Errorf("failed to parse du output: %q", fields[0])
+		}
+		total += kb * 1024
+		records++
+	}
+
+	if ctx.Err() != nil {
+		runErr = ctx.Err()
+	} else if runErr != nil {
+		if duReportedOnlyPermissionDenials(stderr.Bytes()) {
+			runErr = fmt.Errorf("%w: %w", runErr, fs.ErrPermission)
+		}
+		runErr = &duError{cause: runErr, reason: duDiagnosticReason(stderr.Bytes())}
+	}
+	// Nonzero exits may still carry useful bytes for readable descendants.
+	if runErr != nil {
+		return total, fmt.Errorf("du incomplete for %d folders: %w", len(paths), runErr)
+	}
+	if records == 0 {
+		return 0, fmt.Errorf("du output empty for %d folders", len(paths))
+	}
+	return total, nil
+}
+
 // duReportedOnlyPermissionDenials reports whether du's stderr holds at least
 // one diagnostic and every one is a permission denial. du runs with LC_ALL=C, so
 // strerror text is not localized and matching the suffix is stable.
