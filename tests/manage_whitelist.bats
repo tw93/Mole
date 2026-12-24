@@ -64,6 +64,46 @@ setup() {
     [[ "$output" == *"$HOME/Applications/Protected.app"* ]]
 }
 
+@test "whitelist loaders read a line copied whole from the dry-run file list" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=true
+CLEAN_PREVIEW_FINAL_FILE="$HOME/.config/mole/clean-list.txt"
+prepare_clean_preview_file
+CURRENT_SECTION="User essentials"
+append_dry_run_cleanup_target "$HOME/Library/Caches/One App" 3000 1 true
+append_dry_run_cleanup_target "$HOME/Library/Caches/com.example.many" 1200000 12 true
+append_dry_run_cleanup_target "$HOME/Library/Caches/com.example.many/nested" 40 1 true
+append_dry_run_cleanup_target "$HOME/Library/Caches/com.example.unknown" 0 2 false
+render_clean_preview_from_ledger
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep "^$HOME/Library/Caches/" "$HOME/.config/mole/clean-list.txt" > "$WHITELIST_PATH"
+    [ "$(grep -c '  # ' "$WHITELIST_PATH")" -eq 4 ] || { cat "$WHITELIST_PATH"; return 1; }
+    # A folder may hold the same marker; only a size note is dropped.
+    printf '%s\n' "$HOME/Library/Caches/Issue  # 12" >> "$WHITELIST_PATH"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/manage/whitelist.sh"
+caches="$HOME/Library/Caches"
+expected=("$caches/One App" "$caches/com.example.many" "$caches/com.example.many/nested"
+    "$caches/com.example.unknown" "$caches/Issue  # 12")
+load_whitelist clean
+for path in "${expected[@]}"; do
+    is_whitelisted "$path" || { echo "editor lost: $path"; exit 1; }
+done
+load_mole_whitelist "$HOME"
+for path in "${expected[@]}"; do
+    is_path_whitelisted "$path" || { echo "clean lost: $path"; exit 1; }
+done
+if is_path_whitelisted "$caches/com.example.other"; then exit 1; fi
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "save_whitelist_patterns keeps unique entries and preserves header" {
     HOME="$HOME" /bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/manage/whitelist.sh'; save_whitelist_patterns \"\$HOME/.cache/foo\" \"\$HOME/.cache/foo\" \"\$HOME/.cache/bar\""
 
