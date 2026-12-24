@@ -1426,6 +1426,59 @@ EOF
     printf "%s\n" "$output" | grep -Fxq "DRY=false BREW=130 RC=130 CANCEL=130 budget=120 bin= args=brew cleanup --prune=30" || { echo "$output"; return 1; }
 }
 
+@test "clean_homebrew stops on an interrupted autoremove preview but keeps advisory failures local" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+source "$PROJECT_ROOT/lib/clean/brew.sh"
+snapshot_homebrew_active_links() { :; }
+restore_homebrew_active_links() { :; }
+note_activity() { :; }
+brew() { return 0; }
+later_step() { later=ran; }
+run_with_timeout() {
+    shift
+    if [[ "$*" == "brew autoremove --dry-run" ]]; then
+        printf 'timeout_bin=%s\n' "${MO_TIMEOUT_BIN-unset}" >> "$BREW_PREVIEW_TRACE"
+        return "$BREW_AUTOREMOVE_RC"
+    fi
+    "$@"
+}
+MO_TIMEOUT_BIN=/usr/bin/timeout
+BREW_PREVIEW_TRACE="$HOME/autoremove-interrupt.trace"
+for DRY_RUN in true false; do
+    for BREW_AUTOREMOVE_RC in 130 143 124 1 0; do
+        rm -f "$HOME/.cache/mole/brew_last_cleanup"
+        : > "$BREW_PREVIEW_TRACE"
+        MOLE_CLEAN_CANCEL_STATUS=0
+        MOLE_CLEAN_CANCEL_SOURCE=""
+        rc=0
+        clean_homebrew > /dev/null || rc=$?
+        # Even a caller that ignored the return code must not resume cleanup.
+        later=skipped
+        _run_developer_cleanup_step later_step || true
+        stamped=no
+        [[ -s "$HOME/.cache/mole/brew_last_cleanup" ]] && stamped=yes
+        printf 'dry=%s preview=%s rc=%s cancel=%s later=%s stamp=%s %s\n' \
+            "$DRY_RUN" "$BREW_AUTOREMOVE_RC" "$rc" "$MOLE_CLEAN_CANCEL_STATUS" "$later" "$stamped" "$(cat "$BREW_PREVIEW_TRACE")"
+    done
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    for dry in true false; do
+        for rc in 130 143; do
+            grep -Fxq "dry=$dry preview=$rc rc=$rc cancel=$rc later=skipped stamp=no timeout_bin=" <<< "$output" || { echo "$output"; return 1; }
+        done
+        stamped=no
+        [[ $dry == false ]] && stamped=yes
+        for rc in 124 1 0; do
+            grep -Fxq "dry=$dry preview=$rc rc=0 cancel=0 later=ran stamp=$stamped timeout_bin=" <<< "$output" || { echo "$output"; return 1; }
+        done
+    done
+}
+
 @test "clean_homebrew prevents cleanup from implicitly autoremoving formulae" {
     run /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
