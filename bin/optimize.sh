@@ -45,10 +45,11 @@ trap 'stop_inline_spinner; show_cursor; echo ""; exit 130' INT TERM
 
 # "⚙ System  6/16 GB RAM | 120/480 GB Disk | Uptime 3d", as on macOS.
 show_system_line() {
-    local mem_total mem_avail disk_total disk_used up
+    local mem_total mem_avail disk_mount disk_total disk_used up
     mem_total=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2> /dev/null || echo 0)
     mem_avail=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo 2> /dev/null || echo 0)
-    read -r disk_total disk_used < <(df -kP / 2> /dev/null | awk 'NR == 2 { print $2, $3 }') || true
+    disk_mount=$(opt_system_disk_mount)
+    read -r disk_total disk_used < <(df -kP "$disk_mount" 2> /dev/null | awk 'NR == 2 { print $2, $3 }') || true
     up=$(awk '{ print $1 }' /proc/uptime 2> /dev/null || echo 0)
     awk -v mt="${mem_total:-0}" -v ma="${mem_avail:-0}" -v dt="${disk_total:-0}" -v du="${disk_used:-0}" -v up="${up:-0}" 'BEGIN {
         g = 1048576
