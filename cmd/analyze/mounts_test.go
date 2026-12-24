@@ -496,3 +496,107 @@ func TestSysrootOnAnOrdinarySystemIsALocalDisk(t *testing.T) {
 		t.Fatal("without an OSTree deployment /sysroot is just another local disk")
 	}
 }
+
+// A data disk with folders bound into the home, as fstab "bind" lines do.
+const bindMountInfo = `1 0 8:2 / / rw,relatime - ext4 /dev/sda2 rw
+2 1 8:17 / /data rw,relatime - ext4 /dev/sdb1 rw
+3 1 8:17 /u/Projects /home/u/Projects rw,relatime - ext4 /dev/sdb1 rw
+4 1 8:17 /u/Music /home/u/Music rw,relatime - ext4 /dev/sdb1 rw
+5 4 8:33 / /home/u/Music/usb rw,relatime - vfat /dev/sdc1 rw
+6 1 8:17 /u/hidden /home/u/hidden rw,relatime - ext4 /dev/sdb1 rw
+7 2 8:65 / /data/u/hidden rw,relatime - ext4 /dev/sde1 rw
+8 1 8:49 / /mnt/disk rw,relatime - ext4 /dev/sdd1 rw
+9 1 8:49 /Videos /home/u/Videos rw,relatime - ext4 /dev/sdd1 rw
+10 1 8:2 /srv/www /home/u/www rw,relatime - ext4 /dev/sda2 rw
+11 1 8:2 /srv/www /home/u/www2 rw,relatime - ext4 /dev/sda2 rw
+12 1 8:17 /u/deep /home/u/deep rw,relatime - ext4 /dev/sdb1 rw
+13 1 8:17 /u/deep/x /home/u/x rw,relatime - ext4 /dev/sdb1 rw
+14 2 8:81 / /data/u/deep/x rw,relatime - ext4 /dev/sdf1 rw
+`
+
+func TestBindMountIsRepeatedOnlyWhereTheScanReachesItsFolder(t *testing.T) {
+	useOSTree(t, false)
+	table := newMountTable(parseMountInfo(bindMountInfo))
+	// Kept from /: Music (another disk is mounted inside it), hidden and x
+	// (another disk covers their folder on the data disk, and deep, which also
+	// shows x, is not walked) and Videos (a scan of / skips /mnt).
+	for root, want := range map[string][]string{
+		"/":       {"/home/u/Projects", "/home/u/deep", "/home/u/www", "/home/u/www2"},
+		"/home":   {"/home/u/www2", "/home/u/x"},
+		"/home/u": {"/home/u/www2", "/home/u/x"},
+		"/data":   nil,
+		"/mnt":    nil,
+	} {
+		got := table.repeatedMountsUnder(root)
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("repeatedMountsUnder(%s) = %q, want %q", root, got, want)
+		}
+	}
+	// btrfs subvolumes beside each other and a separate /home repeat nothing.
+	for name, text := range map[string]string{"omarchy": omarchyMountInfo, "ext4": ext4MountInfo} {
+		if got := newMountTable(parseMountInfo(text)).repeatedMountsUnder("/"); len(got) != 0 {
+			t.Errorf("%s: repeatedMountsUnder(/) = %q, want none", name, got)
+		}
+	}
+}
+
+func TestScanCountsABindMountedFolderOnce(t *testing.T) {
+	const size = subdirCacheMinSize // large enough for a child to be cached
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := filepath.Join(root, "user")
+	folder, bind := filepath.Join(root, "disk", "projects"), filepath.Join(user, "projects")
+	// A bind mount shows the same files at both paths; here each holds a copy.
+	for _, dir := range []string{folder, bind} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFileOfSize(t, filepath.Join(dir, "big.bin"), size)
+	}
+	writeFileOfSize(t, filepath.Join(user, "notes.bin"), size)
+	useMountTable(t, newMountTable(parseMountInfo("1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 8:1 "+folder+" "+bind+" rw - ext4 /dev/sda1 rw\n")))
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+
+	check := func(what string, got int64) {
+		t.Helper()
+		if got < 2*size || got >= 3*size {
+			t.Fatalf("%s = %d, want projects and notes once each (%d)", what, got, 2*size)
+		}
+	}
+	scan := func(path string) scanResult {
+		t.Helper()
+		var files, dirs, bytes int64
+		result, err := scanPathConcurrentAllEntries(context.Background(), path, &files, &dirs, &bytes, &atomic.Value{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+
+	check("scan of the root", scan(root).TotalSize)
+	if cached, err := loadCacheFromDisk(user); err == nil {
+		t.Fatalf("the root scan cached %d for user, which leaves projects out", cached.TotalSize)
+	}
+	opened := scan(user)
+	check("scan of user", opened.TotalSize)
+	// Opening a folder caches it; the root scan must not reuse that size.
+	if err := saveCacheToDisk(user, opened); err != nil {
+		t.Fatal(err)
+	}
+	check("scan of the root after opening user", scan(root).TotalSize)
+
+	if _, err := os.Stat(duBinary); err != nil {
+		return
+	}
+	for _, path := range []string{root, user} {
+		got, err := getDirectorySizeFromDu(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check("du of "+path, got)
+	}
+}

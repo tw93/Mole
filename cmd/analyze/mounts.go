@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -26,6 +28,8 @@ type mountTable struct {
 	ostree bool
 	// The scan root, when reached through a symlink, and its real path.
 	aliasFrom, aliasTo string
+	// repeated holds the bind mounts this scan counts at their other path.
+	repeated []string
 }
 
 // ostreeSysroot is where an OSTree system mounts its physical root.
@@ -113,6 +117,8 @@ func localDiskMount(m mountInfo) bool {
 // disk mounted there is walked, and btrfs subvolumes of the same filesystem
 // (@home, @log, @pkg) are the same filesystem anyway. The one local disk it
 // does not walk is an OSTree system's /sysroot; opened itself, it is scanned.
+// A bind mount whose folder this scan also reaches elsewhere is not walked
+// either (repeatedMountsUnder).
 func (t *mountTable) isForeignMount(path string) bool {
 	if t == nil {
 		return false
@@ -122,7 +128,7 @@ func (t *mountTable) isForeignMount(path string) bool {
 		return false
 	}
 	m, ok := t.byPoint[path]
-	if ok && t.ostree && path == ostreeSysroot {
+	if ok && (t.ostree && path == ostreeSysroot || slices.Contains(t.repeated, path)) {
 		return true
 	}
 	if !ok || localDiskMount(m) {
@@ -135,16 +141,91 @@ func (t *mountTable) isForeignMount(path string) bool {
 	return !sameFilesystem(m, parent)
 }
 
-// foreignMountsUnder lists the foreign mountpoints strictly inside root, for
-// du to exclude. Mounts below a foreign mount are covered by its exclusion.
+// repeatedMountsUnder lists the bind mounts inside root, a real path, that show
+// a folder a scan of root also reaches at another path: a data disk's folder
+// bound into the home, seen from /. Counting both adds the folder twice. The
+// folder is counted where it lives, and of several equal mounts the shortest
+// path is kept. A mount is repeated only when the other path is really walked,
+// and never when something else is mounted inside it, so nothing is left out.
+func (t *mountTable) repeatedMountsUnder(root string) []string {
+	var binds []string
+	for _, point := range t.points {
+		if point != root && pathWithin(point, root) && localDiskMount(t.byPoint[point]) {
+			binds = append(binds, point)
+		}
+	}
+	// Each mount is compared only with the ones sorted before it.
+	before := func(a, b string) int {
+		return cmp.Or(
+			cmp.Compare(len(t.byPoint[a].Root), len(t.byPoint[b].Root)),
+			cmp.Compare(len(a), len(b)),
+			cmp.Compare(a, b),
+		)
+	}
+	slices.SortFunc(binds, before)
+	var repeated []string
+	for _, point := range binds {
+		if slices.ContainsFunc(t.points, func(p string) bool { return p != point && pathWithin(p, point) }) {
+			continue
+		}
+		bind := t.byPoint[point]
+		if slices.ContainsFunc(t.points, func(p string) bool {
+			other := t.byPoint[p]
+			if before(p, point) >= 0 || slices.Contains(repeated, p) ||
+				!localDiskMount(other) || !sameFilesystem(bind, other) || !pathWithin(bind.Root, other.Root) {
+				return false
+			}
+			// The folder's path through the other mount, unless a third one hides it.
+			folder := filepath.Join(p, strings.TrimPrefix(bind.Root, other.Root))
+			holder, ok := t.mountAt(folder)
+			return ok && holder == other && t.walksTo(root, folder)
+		}) {
+			repeated = append(repeated, point)
+		}
+	}
+	return repeated
+}
+
+// walksTo reports whether a scan of root enters path: no folder the walkers
+// skip by name and no foreign mount on the way.
+func (t *mountTable) walksTo(root, path string) bool {
+	if !pathWithin(path, root) {
+		return false
+	}
+	rel := strings.TrimPrefix(strings.TrimPrefix(path, root), "/")
+	for i, name := range strings.Split(rel, "/") {
+		if defaultSkipDirs[name] || (i == 0 && root == "/" && skipSystemDirs[name]) {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(t.foreign, func(p string) bool {
+		return p != root && pathWithin(p, root) && pathWithin(path, p)
+	})
+}
+
+// holdsRepeatedMount reports whether a repeated mount lies inside path. The
+// size of such a folder is right only for this scan, so it is not cached.
+func (t *mountTable) holdsRepeatedMount(path string) bool {
+	path = t.realMountPath(filepath.Clean(path))
+	return slices.ContainsFunc(t.repeated, func(p string) bool { return pathWithin(p, path) })
+}
+
+// foreignMountsUnder lists the foreign mountpoints strictly inside root, and
+// the bind mounts that repeat a folder of root, for du to exclude. Mounts below
+// a foreign mount are covered by its exclusion.
 func (t *mountTable) foreignMountsUnder(root string) []string {
 	if t == nil {
 		return nil
 	}
 	root = filepath.Clean(root)
 	real := t.realMountPath(root)
+	excluded := t.foreign
+	if repeated := t.repeatedMountsUnder(real); len(repeated) > 0 {
+		excluded = slices.Concat(t.foreign, repeated)
+		sort.Strings(excluded)
+	}
 	var kept []string
-	for _, p := range t.foreign {
+	for _, p := range excluded {
 		if p == real || !pathWithin(p, real) {
 			continue
 		}
@@ -205,13 +286,14 @@ func beginScanMounts(root string) *mountTable {
 	} else {
 		copied := *t
 		t = &copied
-		t.aliasFrom, t.aliasTo = "", ""
+		t.aliasFrom, t.aliasTo, t.repeated = "", "", nil
 	}
 	if root != "" {
 		root = filepath.Clean(root)
 		if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
 			t.aliasFrom, t.aliasTo = root, real
 		}
+		t.repeated = t.repeatedMountsUnder(t.realMountPath(root))
 	}
 	activeMountTable.Store(t)
 	return t

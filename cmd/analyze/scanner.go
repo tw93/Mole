@@ -688,7 +688,8 @@ func scanSubdirWithCache(ctx context.Context, root string, largeFileChan chan<- 
 	if ctx.Err() != nil {
 		return scanResult{}
 	}
-	if cachePolicy == scanCacheReuse {
+	scanLocal := currentMountTable().holdsRepeatedMount(root)
+	if cachePolicy == scanCacheReuse && !scanLocal {
 		if cached, ok := loadCachedSubdirResult(ctx, root, largeFileChan); ok {
 			if ctx.Err() != nil {
 				return scanResult{}
@@ -713,8 +714,9 @@ func scanSubdirWithCache(ctx context.Context, root string, largeFileChan chan<- 
 			return scanResult{}
 		}
 		// Shared identities are scan-local. Skip these subtrees even if
-		// they contained the first link and counted its full size.
-		if !result.hasSharedFiles && shouldPersistSubdirCache(result) {
+		// they contained the first link and counted its full size. So is
+		// which path of a repeated mount is counted.
+		if !result.hasSharedFiles && !scanLocal && shouldPersistSubdirCache(result) {
 			_ = saveCacheToDiskWithOptions(publication, root, result, true)
 		} else if cachePolicy == scanCacheBypass && result.persistable() {
 			_ = removeCacheEntryForScan(publication, root)
