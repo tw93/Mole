@@ -269,6 +269,7 @@ load_whitelist() {
                 fi
                 continue
             fi
+            [[ "$mode" != "clean" ]] || mole_whitelist_drop_size_note line "$line"
             patterns+=("$line")
         done < "$config_file"
     else

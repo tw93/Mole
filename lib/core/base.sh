@@ -220,6 +220,19 @@ mole_whitelist_format_from_comment() {
     printf '%s\n' "$detected"
 }
 
+# Sets the variable named by $1 to $2 without the size note `mo clean --dry-run`
+# prints after each path in clean-list.txt ("<path>  # 1.2GB, 3 items"). That
+# file says to append its paths to the whitelist, and a line copied whole
+# matched no path, so what the user meant to keep was still cleaned.
+mole_whitelist_drop_size_note() {
+    local _note="${2##*"  # "}" _note_re='^([0-9][0-9.]*[KMG]?B|size unknown)(,|$)'
+    if [[ "$2" == /* && "$_note" =~ $_note_re ]]; then
+        printf -v "$1" '%s' "${2%"  # "*}"
+    else
+        printf -v "$1" '%s' "$2"
+    fi
+}
+
 declare -a DEFAULT_WHITELIST_PATTERNS=(
     # Exact root, not ms-playwright*: the glob also covered Playwright MCP's
     # profiles, so their cache leaves were never cleaned. should_protect_path
@@ -589,6 +602,7 @@ load_mole_whitelist() {
                 [[ -n "$detected" ]] && format_version="$detected"
                 continue
             fi
+            mole_whitelist_drop_size_note line "$line"
 
             [[ "$line" == ~* ]] && line="${line/#~/$MOLE_USER_HOME}"
             line="${line//\$HOME/$MOLE_USER_HOME}"
