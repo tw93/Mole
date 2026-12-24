@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/ebitengine/purego"
 )
 
 // The C expressions ps uses for pcpu and pmem, printed with %.1f and parsed
@@ -112,6 +114,52 @@ func TestNativeProcessSampleMatchesPS(t *testing.T) {
 	}
 }
 
+// The process time can stop changing before the last burst appears in
+// pth_cpu_usage. Two close samples can both see zero before the update.
+func TestReadOwnRechecksZeroBeforeSkippingThreads(t *testing.T) {
+	r := &libprocReader{memsize: 1 << 30}
+	var usage uint32
+	var walked bool
+	cpuTime := uint64(123)
+	r.pidInfoFn = purego.NewCallback(func(_, flavor, _, _, size uintptr) uintptr {
+		switch flavor {
+		case procPIDTaskAllInfo:
+			binary.LittleEndian.PutUint64(r.info[taskAllInfoUserTimeOff:], cpuTime)
+		case procPIDListThreads:
+			walked = true
+			return 8 // one thread
+		case procPIDThreadInfo:
+			binary.LittleEndian.PutUint32(r.thread[threadInfoCPUUsageOff:], usage)
+		}
+		return size
+	})
+
+	start := time.Now()
+	check := func(at time.Duration, wantCPU float64, wantWalk bool) {
+		t.Helper()
+		r.beginSample()
+		r.sampleAt = start.Add(at)
+		walked = false
+		row, ok := r.readOwn(42)
+		if !ok || row.CPU != wantCPU || walked != wantWalk {
+			t.Fatalf("at %v: CPU = %g, walked = %t, ok = %t, want %g, %t", at, row.CPU, walked, ok, wantCPU, wantWalk)
+		}
+	}
+	check(0, 0, true)
+	check(75*time.Millisecond, 0, true)
+	usage = 75
+	check(150*time.Millisecond, 7.5, true)
+
+	usage = 0
+	check(processWatchInterval, 0, true)
+	check(2*processWatchInterval-time.Nanosecond, 0, true)
+	check(2*processWatchInterval, 0, true)
+	check(3*processWatchInterval, 0, false)
+	cpuTime++
+	usage = 50
+	check(4*processWatchInterval, 5, true)
+}
+
 // A process skipped as idle must be one whose threads still sum to zero, or
 // the skip would show 0.0% for a process ps shows as busy. This walks every
 // skipped process anyway and compares.
@@ -137,20 +185,20 @@ func TestIdleProcessSkipMatchesThreadWalk(t *testing.T) {
 			if pid <= 0 || r.pidInfo(pid, procPIDTaskAllInfo, 0, info) != len(info) {
 				continue
 			}
-			key := idleKey(info)
+			next, skip := r.idleCandidate(pid, idleKey(info))
 			threadCount := int(int32(binary.LittleEndian.Uint32(info[taskAllInfoThreadNumOff:])))
 			usage, ok := r.cpuUsage(pid, threadCount)
 			if !ok {
 				continue
 			}
-			if last, ok := r.idle[pid]; ok && last == key {
+			if skip {
 				skipped++
 				if usage != 0 {
 					t.Errorf("pid %d would be skipped as idle, but its threads sum to %d", pid, usage)
 				}
 			}
 			if usage == 0 {
-				r.idleNext[pid] = key
+				r.idleNext[pid] = next
 			}
 		}
 	}
