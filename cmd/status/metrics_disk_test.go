@@ -757,6 +757,51 @@ func TestCorrectAPFSDiskUsageReportsFinderPurgeable(t *testing.T) {
 	}
 }
 
+func TestAPFSFinderFailureKeepsFallbackUntilRetry(t *testing.T) {
+	t.Setenv("MOLE_TEST_MODE", "")
+	t.Setenv("MOLE_TEST_NO_AUTH", "")
+	origRun, origExists := runCmd, commandExists
+	oldAt, oldFree, oldTotal := finderDiskCachedAt, finderDiskFree, finderDiskTotal
+	t.Cleanup(func() {
+		runCmd, commandExists = origRun, origExists
+		finderDiskCachedAt, finderDiskFree, finderDiskTotal = oldAt, oldFree, oldTotal
+	})
+	finderDiskCachedAt = time.Time{}
+	commandExists = func(name string) bool { return name == "osascript" || name == "diskutil" }
+	calls := 0
+	runCmd = func(_ context.Context, name string, _ ...string) (string, error) {
+		if name == "diskutil" {
+			return "<dict><key>APFSContainerFree</key><integer>25000000000</integer></dict>", nil
+		}
+		calls++
+		if calls == 2 {
+			return "", context.DeadlineExceeded
+		}
+		return "40000000000, 100000000000", nil
+	}
+
+	check := func(wantUsed, wantPurgeable uint64, wantCalls int) {
+		t.Helper()
+		used, _, purgeable := correctAPFSDiskUsage("/", 100e9, 90e9, 10e9)
+		if used != wantUsed || purgeable != wantPurgeable || calls != wantCalls {
+			t.Fatalf("got %d used, %d purgeable, %d Finder calls, want %d, %d, %d",
+				used, purgeable, calls, wantUsed, wantPurgeable, wantCalls)
+		}
+	}
+	check(60e9, 30e9, 1)
+	finderDiskCachedAt = time.Now().Add(-diskCacheTTL)
+	check(75e9, 0, 2) // Timeout falls back to diskutil.
+	check(75e9, 0, 2) // Backoff must not revive the expired sample.
+	commandExists = func(name string) bool { return name == "osascript" }
+	check(90e9, 0, 2) // Without diskutil, use raw statfs.
+	if _, _, err := getFinderStartupDiskFreeBytes(); err == nil {
+		t.Fatal("cached failure reported as a successful Finder reading")
+	}
+	finderDiskCachedAt = time.Now().Add(-diskCacheTTL)
+	check(60e9, 30e9, 3)
+	check(60e9, 30e9, 3) // The new reading is cached again.
+}
+
 func TestCorrectAPFSDiskUsageClampsPurgeableToZero(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("APFS Finder corrections are macOS-only")

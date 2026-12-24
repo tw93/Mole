@@ -574,6 +574,9 @@ func getFinderStartupDiskFreeBytes() (free, total uint64, err error) {
 	defer finderDiskCacheMu.Unlock()
 
 	if !finderDiskCachedAt.IsZero() && time.Since(finderDiskCachedAt) < diskCacheTTL {
+		if finderDiskTotal == 0 {
+			return 0, 0, errors.New("previous Finder query failed")
+		}
 		return finderDiskFree, finderDiskTotal, nil
 	}
 
@@ -584,8 +587,8 @@ func getFinderStartupDiskFreeBytes() (free, total uint64, err error) {
 	out, err := runCmd(ctx, "osascript", "-e",
 		`tell application "Finder" to return {free space of startup disk, capacity of startup disk}`)
 	if err != nil {
-		// Cache the failure timestamp so repeated calls within diskCacheTTL
-		// return immediately instead of each waiting the full 5s timeout.
+		// Back off for the full TTL without giving an expired sample a new timestamp.
+		finderDiskFree, finderDiskTotal = 0, 0
 		finderDiskCachedAt = time.Now()
 		return 0, 0, err
 	}
