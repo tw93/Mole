@@ -414,6 +414,24 @@ func TestFormatUptimeEdgeCases(t *testing.T) {
 	}
 }
 
+func TestHealthScoresRootWhenHomeIsLarger(t *testing.T) {
+	// A separate /home can sort ahead of / in the disk list.
+	home := DiskStatus{Mount: "/home", Total: 1 << 40, Used: 1 << 39, UsedPercent: 50}
+	root := DiskStatus{Mount: "/", Total: 200 << 30, Used: 190 << 30, UsedPercent: 95}
+	check := func(wantScore int, wantWarning bool) {
+		t.Helper()
+		score, msg := calculateHealthScore(CPUStatus{}, MemoryStatus{}, []DiskStatus{home, root}, DiskIOStatus{}, ThermalStatus{}, nil, "")
+		if score != wantScore || strings.Contains(msg, "Disk Almost Full") != wantWarning {
+			t.Fatalf("health = %d, %q, want %d with disk warning %t", score, msg, wantScore, wantWarning)
+		}
+	}
+	check(85, true) // At 95% used the root filesystem costs 15 points.
+
+	home.Used, home.UsedPercent = home.Total, 100
+	root.Used, root.UsedPercent = root.Total/2, 50
+	check(100, false)
+}
+
 func TestDiskCriticalNeedsNinetyPercentAndUnderThirtyGBFree(t *testing.T) {
 	const gb = 1_000_000_000
 	for _, tc := range []struct {

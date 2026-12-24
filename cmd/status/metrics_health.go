@@ -141,8 +141,8 @@ func calculateHealthScore(cpu CPUStatus, mem MemoryStatus, disks []DiskStatus, d
 
 	// Disk penalty.
 	diskPenalty := 0.0
-	if len(disks) > 0 {
-		diskUsage := disks[0].UsedPercent
+	if disk, ok := rootDisk(disks); ok {
+		diskUsage := disk.UsedPercent
 		if diskUsage > diskWarnThreshold {
 			if diskUsage > diskCritThreshold {
 				diskPenalty = healthDiskWeight * (diskUsage - diskWarnThreshold) / (100 - diskWarnThreshold)
@@ -151,7 +151,7 @@ func calculateHealthScore(cpu CPUStatus, mem MemoryStatus, disks []DiskStatus, d
 			}
 		}
 		score -= diskPenalty
-		if diskIsCritical(disks[0]) {
+		if diskIsCritical(disk) {
 			issues = append(issues, "Disk Almost Full")
 		}
 	}
