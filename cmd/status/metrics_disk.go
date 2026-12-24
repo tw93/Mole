@@ -431,15 +431,19 @@ func (p *diskPlistProbe) containerFreeBytes() (uint64, error) {
 // to Bavail, so this equals the (Blocks-Bfree)*Bsize figure gopsutil returned
 // before. Other platforms keep gopsutil's values, where Used still excludes
 // the filesystem reserve.
-func rawDiskUsage(goos string, usage *disk.UsageStat) (used uint64, usedPercent float64) {
+func rawDiskUsage(goos string, usage *disk.UsageStat) (uint64, float64) {
 	if goos != "darwin" {
 		return usage.Used, usage.UsedPercent
 	}
-	if usage.Total == 0 || usage.Free >= usage.Total {
+	return diskUsageFromFree(usage.Total, usage.Free)
+}
+
+func diskUsageFromFree(total, free uint64) (uint64, float64) {
+	if free >= total {
 		return 0, 0
 	}
-	used = usage.Total - usage.Free
-	return used, float64(used) / float64(usage.Total) * 100.0
+	used := total - free
+	return used, float64(used) / float64(total) * 100.0
 }
 
 // diskTotalCache keeps each volume's corrected total between full passes.
@@ -512,7 +516,7 @@ func correctDiskTotalBytesWithProbe(rawTotal uint64, probe *diskPlistProbe) uint
 // "used". Uses a three-tier fallback:
 //  1. Finder via osascript (startup disk only), exact match with macOS Finder
 //  2. diskutil APFSContainerFree, corrects APFS snapshot space
-//  3. Raw gopsutil values, original statfs-based calculation
+//  3. statfs free space against the reported total
 func correctAPFSDiskUsageWithProbe(mountpoint string, total, rawUsed, rawFree uint64, probe *diskPlistProbe) (used uint64, usedPercent float64, purgeable uint64) {
 	// Tier 1: Finder via osascript (startup disk at "/" only).
 	if mountpoint == "/" && commandExists("osascript") {
@@ -528,17 +532,19 @@ func correctAPFSDiskUsageWithProbe(mountpoint string, total, rawUsed, rawFree ui
 	if commandExists("diskutil") {
 		if containerFree, err := probe.containerFreeBytes(); err == nil && containerFree <= total {
 			corrected := total - containerFree
-			// Only apply if it meaningfully differs (>1GB) from raw to avoid noise.
-			if rawUsed > corrected && rawUsed-corrected > 1<<30 {
+			// Ignore small differences unless statfs used exceeds capacity.
+			used = rawUsed
+			if rawUsed > total || (rawUsed > corrected && rawUsed-corrected > 1<<30) {
 				used = corrected
-				usedPercent = float64(used) / float64(total) * 100.0
-				return used, usedPercent, 0
 			}
+			return used, float64(used) / float64(total) * 100.0, 0
 		}
 	}
 
-	// Tier 3: fall back to raw gopsutil values.
-	return rawUsed, float64(rawUsed) / float64(total) * 100.0, 0
+	// Tier 3: statfs may have counted used bytes against a doubled total.
+	// Pair its free space with the same capacity we report to the caller.
+	used, usedPercent = diskUsageFromFree(total, rawFree)
+	return used, usedPercent, 0
 }
 
 // finderPurgeableBytes returns the purgeable portion of Finder's free space:

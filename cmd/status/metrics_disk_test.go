@@ -625,6 +625,8 @@ func TestCollectDisksReadsDiskutilPlistOncePerVolume(t *testing.T) {
 	const rawFree = uint64(700) << 30                // 700 GiB
 	const rawUsed = rawTotal - rawFree               // ~1.3 TiB
 	const correctedUsed = plistTotal - containerFree // 424 GiB
+	const fallbackUsed = 324 << 30
+	const fallbackPercent = 31.640625
 	const mountpoint = "/Volumes/Correction"
 
 	diskPartitionsFunc = func(bool) ([]disk.PartitionStat, error) {
@@ -647,6 +649,9 @@ func TestCollectDisksReadsDiskutilPlistOncePerVolume(t *testing.T) {
 		for _, arg := range args {
 			if arg == "-plist" {
 				plistCalls++
+				if plistCalls == 2 {
+					return "", context.DeadlineExceeded
+				}
 			}
 		}
 		return `<plist><dict>
@@ -655,21 +660,37 @@ func TestCollectDisksReadsDiskutilPlistOncePerVolume(t *testing.T) {
 </dict></plist>`, nil
 	}
 
-	got, err := collectDisks()
+	var totals diskTotalCache
+	got, err := collectDisksWith(&totals)
 	if err != nil {
-		t.Fatalf("collectDisks() error = %v", err)
+		t.Fatalf("collectDisksWith() error = %v", err)
 	}
 	if plistCalls != 1 {
-		t.Fatalf("collectDisks() ran %d `diskutil info -plist` probes for one volume, want 1", plistCalls)
+		t.Fatalf("collectDisksWith() ran %d `diskutil info -plist` probes for one volume, want 1", plistCalls)
 	}
 	if len(got) != 1 {
-		t.Fatalf("collectDisks() returned %d disks, want 1: %#v", len(got), got)
+		t.Fatalf("collectDisksWith() returned %d disks, want 1: %#v", len(got), got)
 	}
 	if got[0].Total != plistTotal {
 		t.Fatalf("Total = %d, want corrected %d", got[0].Total, plistTotal)
 	}
 	if got[0].Used != correctedUsed || got[0].Purgeable != 0 {
 		t.Fatalf("Used/Purgeable = %d/%d, want %d/0", got[0].Used, got[0].Purgeable, correctedUsed)
+	}
+
+	// The total stays cached even if this pass cannot read container free
+	// space. Use the 700 GiB that statfs still reports free on the 1 TiB disk.
+	got, err = collectDisksWith(&totals)
+	if err != nil || len(got) != 1 || plistCalls != 2 {
+		t.Fatalf("second pass: disks = %#v, error = %v, plist calls = %d", got, err, plistCalls)
+	}
+	if d := got[0]; d.Total != plistTotal || d.Used != fallbackUsed || d.UsedPercent != fallbackPercent || d.Purgeable != 0 {
+		t.Fatalf("after diskutil timeout: got %#v, want 324 GiB used of 1 TiB (31.640625%%), no purgeable space", d)
+	}
+
+	got, err = collectDisksWith(&totals)
+	if err != nil || len(got) != 1 || plistCalls != 3 || got[0].Used != correctedUsed {
+		t.Fatalf("after diskutil recovery: disks = %#v, error = %v, plist calls = %d", got, err, plistCalls)
 	}
 }
 
@@ -679,6 +700,41 @@ func TestCounterDeltaClampsCounterReset(t *testing.T) {
 	}
 	if got := counterDelta(10, 100); got != 0 {
 		t.Fatalf("counterDelta reset = %d, want 0", got)
+	}
+}
+
+func TestAPFSUsageWithCorrectedTotal(t *testing.T) {
+	origRun, origExists := runCmd, commandExists
+	t.Cleanup(func() { runCmd, commandExists = origRun, origExists })
+	commandExists = func(name string) bool { return name == "diskutil" }
+
+	// All sizes are in GiB. The reported total is 1024 GiB.
+	const missing = -1
+	for _, tc := range []struct {
+		name             string
+		rawUsed, rawFree uint64
+		containerFree    int64
+		wantUsed         uint64
+	}{
+		{"used fits but comes from a larger total", 836, 700, missing, 324},
+		{"all space free", 1024, 1024, missing, 0},
+		{"free exceeds capacity", 1023, 1025, missing, 0},
+		{"container agrees with used", 836, 700, 188, 836},
+		{"container within one GiB", 836, 700, 189, 836},
+		{"full container with impossible used", 1025, 1023, 0, 1024},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runCmd = func(context.Context, string, ...string) (string, error) {
+				if tc.containerFree == missing {
+					return "<dict/>", nil
+				}
+				return fmt.Sprintf("<dict><key>APFSContainerFree</key><integer>%d</integer></dict>", tc.containerFree<<30), nil
+			}
+			used, pct, purgeable := correctAPFSDiskUsage("/Volumes/Data", 1<<40, tc.rawUsed<<30, tc.rawFree<<30)
+			if used != tc.wantUsed<<30 || pct != float64(tc.wantUsed)*100/1024 || purgeable != 0 {
+				t.Errorf("got %d bytes, %g%%, %d purgeable, want %d GiB used of 1 TiB and no purgeable space", used, pct, purgeable, tc.wantUsed)
+			}
+		})
 	}
 }
 
