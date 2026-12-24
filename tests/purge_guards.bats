@@ -2294,3 +2294,54 @@ printf '%s\n' "/Users/me/my.project/target" | grep -Eq "$re"
 SCRIPT
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "purge anchors relative project arguments to the matching process cwd" {
+    local root="$BATS_TEST_TMPDIR/relative"
+    mkdir -p "$root/tools" "$root/active" "$root/other/active" "$root/idle"
+    touch "$root/active/server.py"
+    (cd "$root/tools" && exec /usr/bin/perl -e 'sleep 20' ../active/server.py) &
+    local holder=$!
+    sleep 0.2
+    run env ROOT="$root" HOLDER="$holder" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+root=$(cd "$ROOT" && pwd -P)
+_PURGE_OPEN_SNAPSHOT=$(LC_ALL=C /usr/sbin/lsof -a -p "$HOLDER" -d cwd -Fpfn 2> /dev/null)
+for project in active other/active idle; do
+    rc=0
+    purge_node_project_running "$root/$project" || rc=$?
+    echo "$project=$rc"
+done
+SCRIPT
+    kill "$holder" 2> /dev/null || true
+    wait "$holder" 2> /dev/null || true
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = $'active=0\nother/active=1\nidle=1' ] || { echo "$output"; return 1; }
+}
+
+@test "missing process cwd and ambiguous spaced arguments cannot establish idle" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+run_with_timeout() { printf '%s\n' "$command_line"; }
+for project in "/work/active" "/work/My Project"; do
+    command_line="123 perl ../active/server.py"
+    evidence=$'p456\nfcwd\nn/work/tools'
+    if [[ "$project" == *" "* ]]; then
+        command_line="123 perl ../My Project/server.py"
+        evidence=$'p123\nfcwd\nn/work/tools'
+    fi
+    rc=0
+    _purge_relative_project_args "$project" "$evidence" "" || rc=$?
+    [[ $rc -eq 2 ]] || exit 1
+done
+command_line="123 perl ../active/server=dev.py"
+_purge_outside_process_among() { [[ "$1" == 123 ]]; }
+_purge_relative_project_args "/work/active" "$evidence" ""
+_purge_relative_project_args "/work/active/" "$evidence" ""
+rc=0
+_purge_relative_project_args "/" "$evidence" "" || rc=$?
+[[ $rc -eq 2 ]] || exit 1
+SCRIPT
+    [ "$status" -eq 0 ]
+}
