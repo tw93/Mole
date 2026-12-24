@@ -4708,6 +4708,8 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
+# Exercise the path checks with both tool owners idle.
+pgrep() { return 1; }
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 note_activity() { :; }
@@ -4772,6 +4774,8 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
+# Exercise the path checks with both tool owners idle.
+pgrep() { return 1; }
 start_section_spinner() { :; }
 stop_section_spinner() { :; }
 note_activity() { :; }

@@ -7126,10 +7126,37 @@ EOF
 
 @test "shared stubs block host cache tools in child shells" {
     local tool
-    for tool in lsof pip3 uv docker; do
+    for tool in lsof pip3 uv docker pnpm corepack bun; do
         [ "$(type -P "$tool")" = "$BATS_FILE_TMPDIR/mole-unstubbed-bin/$tool" ]
-        run /bin/bash --noprofile --norc -c 'exec "$1" --version' _ "$tool"
+        run /bin/bash --noprofile --norc -c '"$1" --version' _ "$tool"
         [ "$status" -eq 97 ]
         [ "$output" = "UNSTUBBED $tool --version" ]
     done
+}
+
+@test "shared stubs isolate inherited package manager functions and PNPM_HOME" {
+    local startup="$BATS_TEST_TMPDIR/startup.bash"
+    cat > "$startup" <<'STARTUP'
+corepack() { echo host; }
+export PNPM_HOME="$HOME/host-pnpm"
+STARTUP
+    run env BATS_FILE_TMPDIR="$BATS_TEST_TMPDIR/fresh" BASH_ENV="$startup" \
+        PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+[[ "$(type -t corepack)" == function && "${PNPM_HOME:-}" == "$HOME/host-pnpm" ]] || { echo "startup fixture missing"; exit 1; }
+source "$PROJECT_ROOT/tests/helpers/common.bash"
+[[ -z "${PNPM_HOME+x}" ]] || { echo "inherited PNPM_HOME"; exit 1; }
+[[ "$(type -t corepack)" == file ]] || { echo "inherited corepack function"; exit 1; }
+/bin/bash --noprofile --norc -c '
+    [[ -z "${PNPM_HOME+x}" && "$(type -t corepack)" == file ]] || { echo "reloaded host startup"; exit 1; }
+'
+
+# A later load must preserve the fixture the test installed.
+corepack() { echo fixture; }
+PNPM_HOME="$HOME/test-pnpm"
+source "$PROJECT_ROOT/tests/helpers/common.bash"
+[[ "${PNPM_HOME:-}" == "$HOME/test-pnpm" ]] || { echo "lost test PNPM_HOME"; exit 1; }
+[[ "$(corepack)" == fixture ]]
+EOF
+    [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
 }

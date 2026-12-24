@@ -65,7 +65,7 @@ export -f mole_source_installer
 # defines a shell function (functions win over PATH) or puts its own stub
 # directory earlier on PATH. Production code that calls an absolute path such
 # as /usr/bin/sudo bypasses these stubs by design.
-MOLE_TEST_UNSTUBBED_COMMANDS=(sudo osascript launchctl mdfind brew xcrun docker lsof pip3 uv micromamba tmutil)
+MOLE_TEST_UNSTUBBED_COMMANDS=(sudo osascript launchctl mdfind brew xcrun docker lsof pip3 uv micromamba tmutil pnpm corepack bun)
 
 # `micromamba shell init` exports where the binary and its root live. Mole
 # reads MAMBA_EXE to find micromamba, and micromamba honors the root, so a
@@ -111,10 +111,18 @@ STUB
 	fi
 	# Prepend once. A later setup_file or setup that puts its own stubs first
 	# must stay ahead, so a per-test reload never moves this directory up.
-	case ":$PATH:" in
-		*":$stub_dir:"*) ;;
-		*) export PATH="$stub_dir:$PATH" ;;
-	esac
+    case ":$PATH:" in
+        *":$stub_dir:"*) ;;
+        *)
+            # An inherited shell function wins over a PATH stub. Clear it only
+            # on first load so later loads preserve test-defined functions.
+            unset -f "${MOLE_TEST_UNSTUBBED_COMMANDS[@]}"
+            # Child shells read BASH_ENV even with --norc. It can restore
+            # those functions or PNPM_HOME, which pnpm probes outside PATH.
+            unset BASH_ENV PNPM_HOME
+            export PATH="$stub_dir:$PATH"
+            ;;
+    esac
 }
 
 mole_test_install_unstubbed_path
