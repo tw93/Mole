@@ -170,6 +170,24 @@ _mem_line() {
     [[ "$output" == *"kill -TERM 785"* ]] || return 1
 }
 
+@test "runaway is found however many processes ps lists before it" {
+    # ps lists by pid and a working Mac runs well over 400 processes, so an app
+    # opened late sits near the end of the listing.
+    run /bin/bash -c "
+        source '$PROJECT_ROOT/lib/core/common.sh'
+        source '$PROJECT_ROOT/lib/optimize/diagnostics.sh'
+        ps() {
+            echo 'PID TIME ELAPSED COMM'
+            /usr/bin/awk 'BEGIN { for (i = 1; i <= 900; i++) print i, \"00:10 16-08:00:00 quietd\" i }'
+            echo '64210 30:00:00 01-12:00:00 /Applications/Stuck App.app/Contents/MacOS/Stuck App'
+        }
+        opt_diag_runaway_process
+    "
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Stuck App has burned 30h CPU over 36h"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"kill -TERM 64210"* ]] || { echo "$output"; return 1; }
+}
+
 @test "runaway ignores a brief spike and short-lived processes" {
     run /bin/bash -c "
         source '$PROJECT_ROOT/lib/core/common.sh'
