@@ -48,7 +48,9 @@ import (
 // v19: Home fallback totals include siblings after a symlinked ~/.cache.
 // v20: on an OSTree system a scan from above stays out of /sysroot, so v19
 // totals of / counted the system twice.
-const cacheSchemaVersion = 20
+// v21: a folder also bind-mounted at a second path inside the scan is counted
+// once; v20 totals counted it at both.
+const cacheSchemaVersion = 21
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`
