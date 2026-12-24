@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,6 +29,62 @@ func writeFileWithSize(t testing.TB, path string, size int) {
 	content := make([]byte, size)
 	if err := os.WriteFile(path, content, 0o644); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func TestMergeSpotlightMatchesKeepsBothSourcesWithinLimit(t *testing.T) {
+	walked := fileEntry{Path: "/movie", Size: 2 << 20}
+	indexed := fileEntry{Path: "/other", Size: 150 << 20}
+	got := mergeSpotlightMatches([]fileEntry{walked}, []fileEntry{indexed})
+	if !reflect.DeepEqual(got, []fileEntry{indexed, walked}) {
+		t.Fatalf("equal-length results lost a file: %+v", got)
+	}
+	// The walk can return a cached size from before the file grew.
+	fresh := fileEntry{Path: walked.Path, Size: 200 << 20}
+	got = mergeSpotlightMatches([]fileEntry{walked}, []fileEntry{indexed, fresh})
+	if !reflect.DeepEqual(got, []fileEntry{fresh, indexed}) {
+		t.Fatalf("expected the current size once, ahead of the smaller file: %+v", got)
+	}
+
+	var full []fileEntry
+	for i := range maxLargeFiles {
+		full = append(full, fileEntry{Path: fmt.Sprintf("/match-%02d", i), Size: 150 << 20})
+	}
+	got = mergeSpotlightMatches([]fileEntry{walked}, full)
+	if !reflect.DeepEqual(got, full) {
+		t.Fatalf("merged results should keep the largest %d: %+v", maxLargeFiles, got)
+	}
+}
+
+func TestSpotlightSkipsHardlinksAlreadyCountedByWalk(t *testing.T) {
+	root := t.TempDir()
+	if isInFoldedDir(root) {
+		t.Skipf("Spotlight ignores folded directory %s", root)
+	}
+	file, link := filepath.Join(root, "file"), filepath.Join(root, "link")
+	other := filepath.Join(root, "other")
+	writeFileWithSize(t, file, 4096)
+	writeFileWithSize(t, other, 4096)
+	if err := os.Link(file, link); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen sync.Map
+	countableFileSize(file, info, &seen)
+	original := spotlightQueryRunner
+	t.Cleanup(func() { spotlightQueryRunner = original })
+	spotlightQueryRunner = func(context.Context, string, string) ([]byte, error) {
+		return []byte(link + "\n" + other + "\n"), nil
+	}
+	got, err := findLargeFilesWithSpotlight(context.Background(), root, 1, &seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Path != other {
+		t.Fatalf("got %+v, want only %s", got, other)
 	}
 }
 

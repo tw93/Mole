@@ -304,7 +304,7 @@ func TestCursorStopsOnMountRows(t *testing.T) {
 }
 
 // mdfind -onlyin descends into mounted volumes, so Spotlight candidates need
-// the same device boundary as the walk before they can replace its list.
+// the same device boundary as the walk before they can join its list.
 func TestSpotlightLargeFilesStopAtMountPoints(t *testing.T) {
 	fx := newCrossMountFixture(t)
 	localBig := filepath.Join(fx.root, "local", "data.bin")
@@ -320,7 +320,7 @@ func TestSpotlightLargeFilesStopAtMountPoints(t *testing.T) {
 	}
 	t.Cleanup(func() { spotlightQueryRunner = originalRunner })
 
-	files, err := findLargeFilesWithSpotlight(context.Background(), fx.root, 1)
+	files, err := findLargeFilesWithSpotlight(context.Background(), fx.root, 1, nil)
 	if err != nil {
 		t.Fatalf("findLargeFilesWithSpotlight returned error: %v", err)
 	}
