@@ -861,6 +861,11 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if len(pathsToDelete) == 0 {
 				m.deleting = false
 				m.status = "Nothing to move to Trash"
+				if m.showLargeFiles {
+					m.clampLargeSelection()
+				} else {
+					m.clampEntrySelection()
+				}
 				return m, nil
 			}
 
@@ -879,6 +884,11 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.status = "Cancelled"
 			m.deleteConfirm = false
 			m.deleteTarget = nil
+			if m.showLargeFiles {
+				m.clampLargeSelection()
+			} else {
+				m.clampEntrySelection()
+			}
 			return m, nil
 		case "ctrl+c":
 			return m, tea.Quit
@@ -1278,6 +1288,7 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				if target != nil {
 					m.deleteConfirm = true
 					m.deleteTarget = target
+					m.clampLargeSelection()
 				} else {
 					m.deleteConfirm = false
 					m.deleteTarget = nil
@@ -1292,6 +1303,7 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 					Size:  selected.Size,
 					IsDir: false,
 				}
+				m.clampLargeSelection()
 			}
 		} else if !m.inOverviewMode() {
 			if len(m.multiSelected) > 0 {
@@ -1312,6 +1324,7 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				if target != nil {
 					m.deleteConfirm = true
 					m.deleteTarget = target
+					m.clampEntrySelection()
 				} else {
 					m.deleteConfirm = false
 					m.deleteTarget = nil
@@ -1325,6 +1338,7 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				}
 				m.deleteConfirm = true
 				m.deleteTarget = &selected
+				m.clampEntrySelection()
 			}
 		}
 	}

@@ -724,6 +724,120 @@ func TestViewDeleteConfirmMultiSelectShowsGenericHint(t *testing.T) {
 	}
 }
 
+func TestViewDeleteConfirmFitsInShortTerminal(t *testing.T) {
+	entries := make([]dirEntry, 15)
+	for i := range entries {
+		name := fmt.Sprintf("folder-%02d", i)
+		entries[i] = dirEntry{
+			Name:  name,
+			Path:  filepath.Join("/tmp/work", name),
+			Size:  int64((15 - i) * 1024),
+			IsDir: true,
+		}
+	}
+
+	assertFits := func(t *testing.T, view string, height int, wantSubstrings ...string) {
+		t.Helper()
+		rendered := strings.TrimSuffix(view, "\n")
+		lines := strings.Split(rendered, "\n")
+		if len(lines) > height {
+			t.Fatalf("rendered %d lines, exceeds terminal height %d:\n%s", len(lines), height, rendered)
+		}
+		visible := strings.Join(lines[:min(len(lines), height)], "\n")
+		for _, want := range wantSubstrings {
+			if !strings.Contains(visible, want) {
+				t.Fatalf("missing %q within %d-row viewport:\n%s", want, height, visible)
+			}
+		}
+	}
+
+	t.Run("directory 15 entries at 21 rows keeps confirm and bottom selection visible", func(t *testing.T) {
+		m := model{
+			path:          "/tmp/work",
+			width:         100,
+			height:        21,
+			entries:       entries,
+			entriesAll:    entries,
+			totalSize:     1 << 20,
+			selected:      14,
+			multiSelected: make(map[string]bool),
+		}
+
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+		m = updated.(model)
+		if !m.deleteConfirm || m.deleteTarget == nil {
+			t.Fatalf("expected deleteConfirm active, got confirm=%v target=%v", m.deleteConfirm, m.deleteTarget)
+		}
+		assertFits(t, m.View().Content, 21, "Move to Trash:", "Press Enter to confirm", "folder-14")
+
+		updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		m = updated.(model)
+		if m.deleteConfirm || m.offset != 0 {
+			t.Fatalf("expected esc to clear confirm and restore offset 0, got confirm=%v offset=%d", m.deleteConfirm, m.offset)
+		}
+	})
+
+	t.Run("app bundle hint fits at 21 rows", func(t *testing.T) {
+		apps := make([]dirEntry, 15)
+		copy(apps, entries)
+		apps[0] = dirEntry{Name: "Safari.app", Path: "/Applications/Safari.app", Size: 2048, IsDir: true}
+		m := model{
+			path:          "/Applications",
+			width:         100,
+			height:        21,
+			entries:       apps,
+			entriesAll:    apps,
+			totalSize:     1 << 20,
+			selected:      0,
+			multiSelected: make(map[string]bool),
+		}
+
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+		m = updated.(model)
+		assertFits(t, m.View().Content, 21, "Press Enter to confirm", "mo uninstall Safari")
+	})
+
+	t.Run("filtered directory and large files view fit at 21 rows", func(t *testing.T) {
+		m := model{
+			path:          "/tmp/work",
+			width:         100,
+			height:        21,
+			entries:       entries,
+			entriesAll:    entries,
+			entryFilter:   "folder",
+			totalSize:     1 << 20,
+			selected:      14,
+			multiSelected: make(map[string]bool),
+		}
+		updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+		m = updated.(model)
+		assertFits(t, m.View().Content, 21, "Filter:", "Press Enter to confirm", "folder-14")
+
+		largeFiles := make([]fileEntry, 16)
+		for i := range largeFiles {
+			name := fmt.Sprintf("large-%02d.bin", i)
+			largeFiles[i] = fileEntry{
+				Name: name,
+				Path: filepath.Join("/tmp/work", name),
+				Size: int64((16 - i) << 20),
+			}
+		}
+		lm := model{
+			path:               "/tmp/work",
+			width:              100,
+			height:             21,
+			showLargeFiles:     true,
+			largeFiles:         largeFiles,
+			largeFilesAll:      largeFiles,
+			largeSelected:      15,
+			largeMultiSelected: make(map[string]bool),
+		}
+		updated, _ = lm.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+		lm = updated.(model)
+		assertFits(t, lm.View().Content, 21, "Press Enter to confirm", "large-15.bin")
+	})
+}
+
 func TestViewShowsEscBackAndCtrlCQuitHints(t *testing.T) {
 	m := model{
 		path:       "/tmp/project",
