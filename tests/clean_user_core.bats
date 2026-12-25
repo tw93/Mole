@@ -6606,3 +6606,79 @@ EOF
     [[ "$output" == *"RC=130 CALLS=1 CANCEL=130"* ]] || { echo "$output"; return 1; }
     rm -rf "$test_home"
 }
+
+@test "clean_application_support_logs propagates safe_remove signals and skips failed items" {
+    local test_home="$HOME/appsupport-cancel-home"
+    local app_dir="$test_home/Library/Application Support/DemoApp/Code Cache"
+    local app2_dir="$test_home/Library/Application Support/SecondApp/Code Cache"
+    local gc_dir="$test_home/Library/Group Containers/group.com.apple.contentdelivery/Logs"
+    mkdir -p "$app_dir" "$app2_dir" "$gc_dir"
+    touch "$app_dir/item1" "$app_dir/item2" "$app2_dir/itemA" "$gc_dir/g1"
+
+    # Item-mode signal (130) must stop before item2 and SecondApp without reporting cleaned.
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+MOLE_CURRENT_COMMAND="clean"
+MOLE_CLEAN_CANCEL_STATUS=0
+DRY_RUN=false
+app_support_dir_in_use() { return 1; }
+calls=0
+safe_remove() {
+    calls=$((calls + 1))
+    return 130
+}
+clean_application_support_logs && rc=0 || rc=$?
+echo "RC=$rc CALLS=$calls CANCEL=${MOLE_CLEAN_CANCEL_STATUS:-}"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC=130 CALLS=1 CANCEL=130"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Application Support logs/caches"* ]] || { echo "$output"; return 1; }
+
+    # Ordinary failure (1) must not count the item as cleaned.
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+MOLE_CURRENT_COMMAND="clean"
+MOLE_CLEAN_CANCEL_STATUS=0
+DRY_RUN=false
+app_support_dir_in_use() { return 1; }
+safe_remove() { return 1; }
+clean_application_support_logs && rc=0 || rc=$?
+echo "RC=$rc"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Application Support logs/caches"* ]] || { echo "$output"; return 1; }
+
+    # Bulk-mode (>100 entries) signal (130) must stop immediately without reporting cleaned.
+    local i
+    for ((i = 1; i <= 105; i++)); do
+        : > "$app_dir/bulk_$i"
+    done
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+MOLE_CURRENT_COMMAND="clean"
+MOLE_CLEAN_CANCEL_STATUS=0
+DRY_RUN=false
+app_support_dir_in_use() { return 1; }
+calls=0
+safe_remove() {
+    calls=$((calls + 1))
+    return 130
+}
+clean_application_support_logs && rc=0 || rc=$?
+echo "RC=$rc CALLS=$calls CANCEL=${MOLE_CLEAN_CANCEL_STATUS:-}"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC=130 CALLS=1 CANCEL=130"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Application Support logs/caches"* ]] || { echo "$output"; return 1; }
+    rm -rf "$test_home"
+}
