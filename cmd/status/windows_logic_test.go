@@ -323,3 +323,61 @@ func TestBatteryHealthUsesEveryPresentPack(t *testing.T) {
 		t.Fatal("unreadable pack accepted")
 	}
 }
+
+func TestCollectNetworkUsesEachInterfacesLastSample(t *testing.T) {
+	const mib = 1 << 20
+	stubPlatform(t)
+	adapters := map[string]netAdapter{
+		"Ethernet": {Name: "Ethernet", IsDefault: true},
+		"Wi-Fi":    {Name: "Wi-Fi"},
+	}
+	var counters map[string]netCounter
+	var readErr error
+	readNetCountersFn = func() (map[string]netCounter, error) { return counters, readErr }
+
+	c := NewCollector(ProcessWatchOptions{})
+	start := time.Now()
+	// Wi-Fi moves 1 MiB/s throughout; poll reports whether it was read.
+	poll := func(second int, wifi bool) []NetworkStatus {
+		counters = map[string]netCounter{"Ethernet": {}}
+		if wifi {
+			counters["Wi-Fi"] = netCounter{rx: uint64(second) * mib, tx: uint64(second) * mib}
+		}
+		return c.collectNetwork(start.Add(time.Duration(second)*time.Second), adapters)
+	}
+	wifiRate := func(stats []NetworkStatus) (float64, bool) {
+		for _, n := range stats {
+			if n.Name == "Wi-Fi" {
+				return n.RxRateMBs, true
+			}
+		}
+		return 0, false
+	}
+
+	poll(0, true)
+	poll(1, false)
+	if rate, ok := wifiRate(poll(3, true)); !ok || rate != 1 {
+		t.Fatalf("after a skipped poll: rate = %v, listed = %v, want 1 MiB/s", rate, ok)
+	}
+
+	readErr = errors.New("counters unavailable")
+	poll(4, true)
+	readErr = nil
+	if rate, ok := wifiRate(poll(6, true)); !ok || rate != 1 {
+		t.Fatalf("after a failed poll: rate = %v, listed = %v, want 1 MiB/s", rate, ok)
+	}
+
+	// Consecutive polls more than the TTL apart still report a rate.
+	if rate, ok := wifiRate(poll(96, true)); !ok || rate != 1 {
+		t.Fatalf("long watch interval: rate = %v, listed = %v, want 1 MiB/s", rate, ok)
+	}
+
+	poll(100, false)
+	poll(150, false)
+	if rate, ok := wifiRate(poll(200, true)); ok {
+		t.Fatalf("an interface gone longer than the TTL has no baseline, got %v MiB/s", rate)
+	}
+	if rate, ok := wifiRate(poll(201, true)); !ok || rate != 1 {
+		t.Fatalf("after returning: rate = %v, listed = %v, want 1 MiB/s", rate, ok)
+	}
+}
