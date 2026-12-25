@@ -4335,6 +4335,39 @@ EOF
     done
 }
 
+@test "uninstall keeps the dry-run notice and name warnings on screen at the preview" {
+    for words in "Zed Postmam" "/Applications/Gone.app Zed" ""; do
+        run env NO_COLOR=1 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TERM="xterm-256color" \
+            WORDS="$words" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+log_operation_session_start() { :; }
+hide_cursor() { :; }
+show_cursor() { :; }
+clear_screen() { printf 'CLEARED\n'; }
+start_uninstall_interactive_screen() { :; }
+stop_uninstall_interactive_screen() { :; }
+uninstall_app_inventory_fingerprint() { printf 'inventory\n'; }
+drain_pending_input() { :; }
+brew_cask_token_app_names() { :; }
+scan_applications() { printf 'fixture\n' > "$HOME/apps.list"; printf '%s\n' "$HOME/apps.list"; }
+load_applications() { apps_data=("1002|/Applications/Zed.app|Zed|dev.zed.Zed|186MB|Today|190464"); }
+select_apps_for_uninstall() { selected_apps=("${apps_data[0]}"); }
+batch_uninstall_applications() { printf 'BATCH_CALLED\n'; exit 0; }
+read -r -a names <<< "$WORDS"
+main --dry-run ${names[@]+"${names[@]}"} < /dev/null
+EOF
+        [ "$status" -eq 0 ] || { echo "$words: $status $output"; return 1; }
+        # Whatever came before the last clear is no longer on screen.
+        local on_screen="${output##*CLEARED}"
+        [[ "$on_screen" == *"DRY RUN MODE"*"1. Zed"*"BATCH_CALLED"* ]] || { echo "$words: $output"; return 1; }
+        case "$words" in
+            "Zed Postmam") [[ "$on_screen" == *"No application found matching 'Postmam'"* ]] || { echo "$output"; return 1; } ;;
+            /*) [[ "$on_screen" == *"No installed application at '/Applications/Gone.app'"* ]] || { echo "$output"; return 1; } ;;
+        esac
+    done
+}
+
 @test "by-name uninstall exits 1 when an app fails and 0 when none did" {
     for failed in 1 0; do
         run env NO_COLOR=1 HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TERM="xterm-256color" \
