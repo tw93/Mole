@@ -95,7 +95,8 @@ def check(cols, choice):
             # starts on a cleared screen so the stale one is not left above it.
             redrawn = reviewed.rsplit(b'\x1b[?1049l', 1)[-1]
             cleared = redrawn.find(b'\x1b[2J')
-            assert -1 < cleared < redrawn.find(b'Files to be removed'), reviewed
+            notice = redrawn.find(b'DRY RUN MODE')
+            assert -1 < cleared < notice < redrawn.find(b'Files to be removed'), reviewed
             wait_for_key_read(slave)
             os.write(master, b'\r')
             expected = b'TEST_REMOVE_DATA' if removes else b'TEST_KEEP_DATA'

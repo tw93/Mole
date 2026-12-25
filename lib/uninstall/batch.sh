@@ -32,6 +32,14 @@ is_uninstall_dry_run() {
     [[ "${MOLE_DRY_RUN:-0}" == "1" ]]
 }
 
+# Printed when a dry run starts and again after each clear before the
+# confirmation prompt, which reads the same in both modes.
+uninstall_show_dry_run_notice() {
+    is_uninstall_dry_run || return 0
+    echo -e "${YELLOW}${ICON_DRY_RUN} DRY RUN MODE${NC}, No app files or settings will be modified"
+    printf '\n'
+}
+
 # High-performance sensitive data detection (pure Bash, no subprocess)
 # Faster than grep for batch operations, especially when processing many apps
 has_sensitive_data() {
@@ -2816,7 +2824,10 @@ _batch_preview_and_confirm() {
                 # The picker restores the screen it left, preview and prompt
                 # included; start the redrawn plan on a clear screen so the
                 # stale one is not left above it.
-                [[ ! -t 1 ]] || clear_screen
+                if [[ -t 1 ]]; then
+                    clear_screen
+                    uninstall_show_dry_run_notice
+                fi
                 continue
                 ;;
             "" | $'\n' | $'\r' | y | Y)
