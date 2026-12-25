@@ -803,6 +803,16 @@ func parseProxyHost(raw string) string {
 	if raw == "" {
 		return ""
 	}
+	// An unescaped /, ? or # in the password ends the authority early, so the
+	// text before it is userinfo that would read as the host. Name no host then.
+	rest := raw
+	if _, after, ok := strings.Cut(rest, "://"); ok {
+		rest = after
+	}
+	if idx := strings.IndexAny(rest, "/?#"); idx != -1 && strings.Contains(rest[idx:], "@") {
+		return ""
+	}
+
 	target := raw
 	if !strings.Contains(target, "://") {
 		target = "http://" + target
