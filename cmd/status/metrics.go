@@ -280,7 +280,7 @@ type Collector struct {
 	lastGPUAt           time.Time
 	cachedGPU           []GPUStatus
 	gpuIdle             gpuIdleTracker
-	prevDiskIO          disk.IOCountersStat
+	prevDiskIO          map[string]disk.IOCountersStat
 	lastDiskAt          time.Time
 
 	watchMu           sync.Mutex
