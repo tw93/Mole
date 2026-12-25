@@ -710,6 +710,10 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.deleteConfirm {
 		switch key {
 		case "enter":
+			// A resize can leave too little room even for the prompt alone.
+			if m.width <= 0 || m.height <= 0 || len(m.deleteMessageLines()) > m.height {
+				return m, nil
+			}
 			m.deleteConfirm = false
 			m.deleting = true
 			var deleteCount int64
@@ -744,6 +748,7 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if len(pathsToDelete) == 0 {
 				m.deleting = false
 				m.status = "Nothing to move to Trash"
+				m.clampActiveSelection()
 				return m, nil
 			}
 
@@ -762,6 +767,7 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.status = "Cancelled"
 			m.deleteConfirm = false
 			m.deleteTarget = nil
+			m.clampActiveSelection()
 			return m, nil
 		case "ctrl+c":
 			return m, tea.Quit
@@ -1204,6 +1210,9 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.deleteConfirm = true
 				m.deleteTarget = &selected
 			}
+		}
+		if m.deleteConfirm {
+			m.clampActiveSelection()
 		}
 	}
 	return m, nil

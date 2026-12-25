@@ -21,6 +21,10 @@ Mole CLI (Linux) renders malformed UTF-8 bytes in legacy log fields as replaceme
 
 Mole CLI (Linux) implements Mole CLI (macOS) #2350 in `cmd/status/main.go`. `TestParseArgsRejectsBadInvocations` covers unexpected positional arguments and options that would otherwise be skipped. [Native Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48923381044)
 
+## Analyze Trash confirmation
+
+Mole CLI (Linux) reserves space for the wrapped confirmation and filter in both lists, following Mole CLI (macOS) `6f3d862c` (#2708). `TestDeleteConfirmationFitsShortTerminal` checks the selected row, prompt and scroll position after cancellation. `TestResizeDuringDeleteConfirmation` checks that Enter waits when the prompt itself cannot fit.
+
 ## Analyze Trash failure feedback
 
 The wrapped Trash failure and audit warning feedback from Mole CLI (macOS) tw93/Mole#2330 is implemented in Mole CLI (Linux) `cmd/analyze/view.go`. This supersedes the earlier pending note for that change. `TestDeleteFailurePartialAndAuditWarningRenderInViews` covers total failure, partial success and an audit log warning. [Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48922422439)

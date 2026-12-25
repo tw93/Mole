@@ -176,6 +176,9 @@ func (m model) viewContent() string {
 		}
 	}
 
+	// Measure and draw the same text, including a wrapped multi-selection prompt.
+	message := m.deleteMessageLines()
+	viewport := m.listRows(m.showLargeFiles, len(message))
 	if m.showLargeFiles {
 		if m.largeFiltering || m.largeFilter != "" {
 			cursor := ""
@@ -195,7 +198,6 @@ func (m model) viewContent() string {
 				fmt.Fprintln(&b, "  No large files found")
 			}
 		} else {
-			viewport := m.listViewport(true)
 			start := max(m.largeOffset, 0)
 			end := min(start+viewport, len(m.largeFiles))
 			maxLargeSize := maxLargeFileSize(m.largeFiles)
@@ -335,7 +337,6 @@ func (m model) viewContent() string {
 			} else {
 				maxSize := maxDirEntrySize(m.entries)
 
-				viewport := m.listViewport(false)
 				indexWidth := max(2, len(strconv.Itoa(len(m.entries))))
 				barW := calculateBarWidth(m.width)
 				nameWidth := max(1, calculateNameWidth(m.width)-(indexWidth-2))
@@ -440,8 +441,31 @@ func (m model) viewContent() string {
 
 	fmt.Fprintln(&b)
 	fmt.Fprintf(&b, "%s%s%s\n", colorGray, m.footerLine(), colorReset)
-	if m.deleteConfirm && m.deleteTarget != nil {
+	if len(message) > 0 {
+		// The list always keeps at least one row. On a very short screen
+		// even that can crowd out the prompt, so give it the whole screen.
+		if m.deleteConfirm && m.height > 0 && strings.Count(b.String(), "\n")+1+len(message) > m.height {
+			if len(message) > m.height {
+				return "Resize to confirm or Esc to cancel"
+			}
+			return strings.Join(message, "\n")
+		}
 		fmt.Fprintln(&b)
+		for _, line := range message {
+			fmt.Fprintln(&b, line)
+		}
+	}
+	return b.String()
+}
+
+// deleteMessageLines wraps both the confirmation and the result notice.
+// The renderer clips each line at the terminal's right edge.
+func (m model) deleteMessageLines() []string {
+	if m.inOverviewMode() {
+		return nil
+	}
+	var b strings.Builder
+	if m.deleteConfirm && m.deleteTarget != nil {
 		var deleteCount int
 		var totalDeleteSize int64
 		deleteState := scanComplete
@@ -485,35 +509,32 @@ func (m model) viewContent() string {
 			fmt.Fprintf(&b, "%sApp bundle: only the bundle moves to Trash. Use %s to also remove its support files.%s\n",
 				colorYellow, uninstallCommandForApp(m.deleteTarget.Name), colorReset)
 		}
-	} else if lines := m.deleteNoticeLines(); len(lines) > 0 {
-		fmt.Fprintln(&b)
-		for _, line := range lines {
-			fmt.Fprintf(&b, "%s%s%s\n", colorYellow, line, colorReset)
-		}
-	}
-	return b.String()
-}
-
-// deleteNoticeLines wraps the Trash result notice to the terminal width. The
-// renderer clips each line at the right edge, so one long line hid the refusal
-// reason or log warning that follows a long path.
-func (m model) deleteNoticeLines() []string {
-	if m.deleteNotice == "" || m.inOverviewMode() || (m.deleteConfirm && m.deleteTarget != nil) {
+	} else if m.deleteNotice != "" {
+		fmt.Fprintf(&b, "%s%s%s\n", colorYellow, m.deleteNotice, colorReset)
+	} else {
 		return nil
 	}
-	notice := m.deleteNotice
+	text := strings.TrimSuffix(b.String(), "\n")
 	if m.width > 0 {
-		notice = ansi.Wrap(notice, m.width, "/")
+		text = ansi.Wrap(text, m.width, "/")
 	}
-	return strings.Split(notice, "\n")
+	return strings.Split(text, "\n")
 }
 
-// listViewport is calculateViewport less the rows the delete notice takes, so
-// the notice does not push the header off the top of the screen.
 func (m model) listViewport(isLargeFiles bool) int {
+	return m.listRows(isLargeFiles, len(m.deleteMessageLines()))
+}
+
+func (m model) listRows(isLargeFiles bool, messageRows int) int {
 	height := m.height
-	if lines := len(m.deleteNoticeLines()); lines > 0 && height > 0 {
-		height = max(height-lines-1, 1)
+	if height > 0 {
+		if messageRows > 0 {
+			height = max(height-messageRows-1, 1) // Blank line before the message.
+		}
+		if (isLargeFiles && (m.largeFiltering || m.largeFilter != "")) ||
+			(!isLargeFiles && !m.inOverviewMode() && (m.entryFiltering || m.entryFilter != "")) {
+			height = max(height-2, 1) // Filter and its blank line.
+		}
 	}
 	return calculateViewport(height, isLargeFiles)
 }
