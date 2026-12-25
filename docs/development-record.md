@@ -2,6 +2,10 @@
 
 This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid Windows app or the macOS CLI. Read [AGENTS.md](../AGENTS.md) and the area rules in `.claude/rules/` for current policy and [development pitfalls](development-pitfalls.md) for reusable lessons. Git history retains individual edits; this file records completed batches and their delivery boundaries. Recheck live state before resuming work.
 
+## 2026-12-25 Status disk rates
+
+[CLI-SYNC-41](../SYNC.md) and [I-43](incidents.md#incidents) track the change to per-volume deltas. With simulated drive counters, the collector from V1.48.0-windows and `4a2e2b93` reported 8,193 MiB/s for a 1 MiB/s read when a volume appeared. The regression, full Go suite and race tests passed on macOS with the fix. Both Windows amd64 and arm64 cross-builds passed. Native drive changes and release delivery remain unverified.
+
 ## 2026-12-14 Literal paths in Analyze
 
 `5a41cad7` (CLI-SYNC-19, I-42) passes a path after `--` through both launcher forms. The router at `6a48f897` matches V1.48.0-windows byte for byte. Both launcher tests failed there and passed with the fix on macOS using PowerShell 7.7.1. All 37 focused Pester cases passed with a stand-in for the four ComSpec exit-code checks. The Go suite and Windows amd64 cross-build passed. Windows PowerShell 5.1, native install tests, real PC checks and release delivery remain unverified.
