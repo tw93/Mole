@@ -420,6 +420,15 @@ func (m *model) moveEntrySelection(delta int) {
 	}
 }
 
+// Entering or leaving a confirmation changes how many rows fit on screen.
+func (m *model) clampActiveSelection() {
+	if m.showLargeFiles {
+		m.clampLargeSelection()
+	} else {
+		m.clampEntrySelection()
+	}
+}
+
 func (m *model) clampEntrySelection() {
 	if len(m.entries) == 0 {
 		m.selected = 0
