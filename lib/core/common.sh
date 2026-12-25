@@ -385,9 +385,6 @@ remove_apps_from_dock() {
 
         [[ -z "$full_path" ]] && continue
 
-        local encoded_path="${full_path// /%20}"
-        local raw_path="$full_path"
-
         local dock_array
         for dock_array in persistent-apps persistent-others recent-apps; do
             local i=0
@@ -400,9 +397,19 @@ remove_apps_from_dock() {
                 url=$(/usr/libexec/PlistBuddy -c "Print :$dock_array:$i:tile-data:file-data:_CFURLString" "$plist" 2> /dev/null || echo "")
                 dock_bundle_id=$(/usr/libexec/PlistBuddy -c "Print :$dock_array:$i:tile-data:bundle-identifier" "$plist" 2> /dev/null || echo "")
 
-                if { [[ -n "$bundle_id" && "$dock_bundle_id" == "$bundle_id" ]] ||
-                    [[ -n "$encoded_path" && "$url" == *"$encoded_path"* ]] ||
-                    [[ -n "$raw_path" && "$url" == *"$raw_path"* ]]; }; then
+                # Compare whole paths: /Applications/Foo.app is also a substring
+                # of ~/Applications/Foo.app. Dock stores percent-encoded URLs.
+                local tile_path="${url%/}"
+                if [[ "$tile_path" == file://* ]]; then
+                    tile_path="${tile_path#file://}"
+                    printf -v tile_path '%b' "${tile_path//\%/\\x}"
+                fi
+
+                # A bundle ID match covers a tile left at an older location, but
+                # not one that still opens another installed copy of the app.
+                if [[ "$tile_path" == "$full_path" ]] ||
+                    { [[ -n "$bundle_id" && "$dock_bundle_id" == "$bundle_id" ]] &&
+                        [[ -z "$tile_path" || ! -e "$tile_path" ]]; }; then
                     if /usr/libexec/PlistBuddy -c "Delete :$dock_array:$i" "$plist" 2> /dev/null; then
                         changed=true
                         log_operation "${MOLE_CURRENT_COMMAND:-uninstall}" "REMOVED" "$full_path" "dock entry"
