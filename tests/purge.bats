@@ -739,7 +739,8 @@ printf '{"name":"khroma"}' > "$HOME/node_modules/khroma/package.json"
 
 # Deleting node_modules/<pkg>/dist leaves the package half-installed and needs
 # a network restore, so the container must never be discovered as a scan root.
-if discover_project_dirs | grep -q "^$HOME/node_modules$"; then
+discovered=$(discover_project_dirs)
+if grep -Fxq "$HOME/node_modules" <<< "$discovered"; then
     echo "FAIL: stray node_modules discovered as a purge search path"
     exit 1
 fi
@@ -759,7 +760,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 mkdir -p "$HOME/CustomProjects/app"
 touch "$HOME/CustomProjects/app/go.mod"
-discover_project_dirs | grep -q "$HOME/CustomProjects"
+discover_project_dirs | grep -Fx "$HOME/CustomProjects"
 EOF
 
 	[ "$status" -eq 0 ]
@@ -770,7 +771,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 mkdir -p "$HOME/.codex/worktrees/checkout/node_modules"
-discover_project_dirs | grep -q "^$HOME/.codex/worktrees$"
+discover_project_dirs | grep -Fx "$HOME/.codex/worktrees"
 EOF
 
 	[ "$status" -eq 0 ]
@@ -781,7 +782,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 mkdir -p "$HOME/.t3/worktrees/project/checkout/node_modules"
-discover_project_dirs | grep -q "^$HOME/.t3/worktrees$"
+discover_project_dirs | grep -Fx "$HOME/.t3/worktrees"
 EOF
 
 	[ "$status" -eq 0 ]
@@ -795,7 +796,7 @@ mkdir -p "$HOME/.t3/worktrees/project/checkout" "$HOME/.t3/userdata" "$HOME/.t3/
 discover_project_dirs | grep -F "$HOME/.t3"
 EOF
 
-	[ "$status" -eq 0 ] || return 1
+	[[ "$status" -eq 0 ]] || return 1
 	[ "$output" = "$HOME/.t3/worktrees" ] || return 1
 }
 
@@ -805,12 +806,13 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 mkdir -p "$HOME/.local/share/app"
 touch "$HOME/.local/share/app/package.json"
-if discover_project_dirs | grep -q "$HOME/.local"; then
+discovered=$(discover_project_dirs)
+if grep -Fq "$HOME/.local" <<< "$discovered"; then
 	echo "leaked"
 fi
 EOF
 
-	[ "$status" -eq 0 ]
+	[[ "$status" -eq 0 ]] || return 1
 	[[ "$output" != *"leaked"* ]] || return 1
 }
 
