@@ -4255,6 +4255,28 @@ func TestOverviewPartialMeasurementKeepsBytesAndUnknownRows(t *testing.T) {
 	}
 }
 
+func TestOverviewPercentagesCountCoveredRowsOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	library := filepath.Join(home, "Library")
+	docker := filepath.Join(library, "Containers", "com.docker.docker", "Data")
+	m := model{path: "/", isOverview: true, width: 100, height: 24, scanState: scanComplete, entries: []dirEntry{
+		{Name: "Home", Path: home, IsDir: true, Size: 300, State: scanComplete},
+		{Name: "User Library", Path: library, IsDir: true, Size: 200, State: scanComplete},
+		{Name: "Docker Data", Path: docker, IsDir: true, Size: -1},
+	}}
+	updated, _ := m.Update(overviewSizeMsg{Path: docker, Size: 50})
+	m = updated.(model)
+	// Docker Data sits inside User Library, so it must not inflate the base
+	// the percentages are taken over (same rule as the JSON total_size).
+	if m.totalSize != 500 {
+		t.Fatalf("overview total = %d, want 500", m.totalSize)
+	}
+	if view := m.View().Content; !strings.Contains(view, "60.0%") || !strings.Contains(view, "10.0%") {
+		t.Fatalf("overview percentages not taken over 500 bytes:\n%s", view)
+	}
+}
+
 func TestOverviewMeasurementFailureStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

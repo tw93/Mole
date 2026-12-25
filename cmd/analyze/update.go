@@ -744,7 +744,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					break
 				}
 			}
-			m.totalSize = sumKnownEntrySizes(m.entries)
+			m.totalSize = overviewTotalSize(m.entries)
 			m.scanState = entryScanState(m.entries)
 			m.ensureVisibleOverviewSelection()
 
@@ -1490,7 +1490,7 @@ func (m model) goBack() (tea.Model, tea.Cmd) {
 		m.viewNeedsRefresh = false
 		m.ensureVisibleOverviewSelection()
 		if hasPendingOverviewEntries(m.entries) {
-			m.totalSize = sumKnownEntrySizes(m.entries)
+			m.totalSize = overviewTotalSize(m.entries)
 			m.scanState = entryScanState(m.entries)
 			cmd := m.scheduleOverviewScans()
 			if cmd == nil && m.overviewScanning {

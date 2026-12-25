@@ -362,7 +362,7 @@ func (m *model) hydrateOverviewEntries() {
 			}
 		}
 	}
-	m.totalSize = sumKnownEntrySizes(m.entries)
+	m.totalSize = overviewTotalSize(m.entries)
 	m.scanState = entryScanState(m.entries)
 	m.scanTransient = false
 	m.ensureVisibleOverviewSelection()
