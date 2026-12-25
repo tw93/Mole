@@ -6514,3 +6514,95 @@ EOF
     [ -f "$helium_root/Default/Service Worker/Database/db" ] || return 1
     rm -rf "$test_home"
 }
+
+@test "clean_trash stops on safe_remove signal but counts local rm timeout as skipped" {
+    local test_home="$HOME/trash-cancel-home"
+    mkdir -p "$test_home/.Trash"
+    touch "$test_home/.Trash/first" "$test_home/.Trash/second"
+
+    # Signal (130) must stop before touching the second item and propagate 130.
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+MOLE_CURRENT_COMMAND="clean"
+MOLE_CLEAN_CANCEL_STATUS=0
+DRY_RUN=false
+calls=0
+safe_remove() {
+    calls=$((calls + 1))
+    return 130
+}
+clean_trash && rc=0 || rc=$?
+echo "RC=$rc CALLS=$calls CANCEL=${MOLE_CLEAN_CANCEL_STATUS:-}"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC=130 CALLS=1 CANCEL=130"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"could not be removed"* ]] || { echo "$output"; return 1; }
+
+    # Per-item rm timeout (124 without sticky MOLE_CLEAN_CANCEL_STATUS) stays local.
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+MOLE_CURRENT_COMMAND="clean"
+MOLE_CLEAN_CANCEL_STATUS=0
+DRY_RUN=false
+calls=0
+safe_remove() {
+    calls=$((calls + 1))
+    return 124
+}
+clean_trash && rc=0 || rc=$?
+echo "RC=$rc CALLS=$calls CANCEL=${MOLE_CLEAN_CANCEL_STATUS:-}"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC=0 CALLS=2 CANCEL=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"2 items could not be removed"* ]] || { echo "$output"; return 1; }
+
+    # Sticky validation timeout (124 with MOLE_CLEAN_CANCEL_STATUS=124) stops early.
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+MOLE_CURRENT_COMMAND="clean"
+MOLE_CLEAN_CANCEL_STATUS=0
+DRY_RUN=false
+calls=0
+safe_remove() {
+    calls=$((calls + 1))
+    MOLE_CLEAN_CANCEL_STATUS=124
+    return 124
+}
+clean_trash && rc=0 || rc=$?
+echo "RC=$rc CALLS=$calls CANCEL=${MOLE_CLEAN_CANCEL_STATUS:-}"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC=124 CALLS=1 CANCEL=124"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"could not be removed"* ]] || { echo "$output"; return 1; }
+
+    # Earlier signal (130) must be preserved when safe_remove returns 124.
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+MOLE_CURRENT_COMMAND="clean"
+MOLE_CLEAN_CANCEL_STATUS=0
+DRY_RUN=false
+calls=0
+safe_remove() {
+    calls=$((calls + 1))
+    MOLE_CLEAN_CANCEL_STATUS=130
+    return 124
+}
+clean_trash && rc=0 || rc=$?
+echo "RC=$rc CALLS=$calls CANCEL=${MOLE_CLEAN_CANCEL_STATUS:-}"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC=130 CALLS=1 CANCEL=130"* ]] || { echo "$output"; return 1; }
+    rm -rf "$test_home"
+}
