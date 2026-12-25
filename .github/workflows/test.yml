@@ -93,6 +93,12 @@ jobs:
             MOLE_TEST_BATS_ONLY=1 ./scripts/test.sh "${other_files[@]}"
           fi
 
+      - name: Check Go data races
+        if: matrix.shard == 'serial'
+        env:
+          MOLE_TEST_NO_AUTH: "1"
+        run: time -p go test -race -count=1 ./...
+
   compatibility:
     name: macOS
     # Hosted runtime coverage is macOS 15 and 26, not macOS 14: the full suite
