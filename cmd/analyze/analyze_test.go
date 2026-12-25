@@ -679,6 +679,8 @@ func TestViewDeleteConfirmShowsUninstallHintForAppBundle(t *testing.T) {
 	m := model{
 		path:          "/Applications",
 		entries:       []dirEntry{entry},
+		width:         120,
+		height:        24,
 		deleteConfirm: true,
 		deleteTarget:  &entry,
 	}
@@ -697,6 +699,8 @@ func TestViewDeleteConfirmNoHintForRegularDirectory(t *testing.T) {
 	m := model{
 		path:          "/tmp",
 		entries:       []dirEntry{entry},
+		width:         120,
+		height:        24,
 		deleteConfirm: true,
 		deleteTarget:  &entry,
 	}
@@ -714,6 +718,8 @@ func TestViewDeleteConfirmMultiSelectShowsGenericHint(t *testing.T) {
 		path:          "/Applications",
 		entries:       []dirEntry{app, cache},
 		multiSelected: map[string]bool{app.Path: true, cache.Path: true},
+		width:         120,
+		height:        24,
 		deleteConfirm: true,
 		deleteTarget:  &cache,
 	}
@@ -843,9 +849,14 @@ func TestDeleteConfirmationAfterResize(t *testing.T) {
 		t.Run(fmt.Sprintf("top=%v", top), func(t *testing.T) {
 			entry := dirEntry{Name: "folder-00", Path: "/tmp/work/folder-00", Size: 10}
 			m := model{
-				path: "/tmp/work", width: 80, height: 21, showLargeFiles: top,
-				entries: []dirEntry{entry}, entryFilter: "folder",
-				largeFiles: []fileEntry{{Name: entry.Name, Path: entry.Path, Size: entry.Size}}, largeFilter: "folder",
+				path:           "/tmp/work",
+				width:          80,
+				height:         21,
+				showLargeFiles: top,
+				entries:        []dirEntry{entry},
+				entryFilter:    "folder",
+				largeFiles:     []fileEntry{{Name: entry.Name, Path: entry.Path, Size: entry.Size}},
+				largeFilter:    "folder",
 			}
 			next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
 			next, _ = next.Update(tea.WindowSizeMsg{Width: 80, Height: 9})
@@ -861,12 +872,35 @@ func TestDeleteConfirmationAfterResize(t *testing.T) {
 	}
 }
 
+func TestDeletePromptKeepsNameAtRightEdge(t *testing.T) {
+	const width = 50
+	// The space after "project" fills the row. The next hyphen needs its own cell.
+	name := "A quite long archive for a project - 2026.zip"
+	entry := dirEntry{Name: name, Path: filepath.Join("/tmp/work", name), Size: 10}
+	m := model{path: "/tmp/work", width: width, height: 6, entries: []dirEntry{entry}}
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+	var visible strings.Builder
+	for line := range strings.SplitSeq(next.View().Content, "\n") {
+		visible.WriteString(ansi.Truncate(ansi.Strip(line), width, ""))
+	}
+	compact := strings.Join(strings.Fields(visible.String()), "")
+	if !strings.Contains(compact, "project-2026.zip") || !strings.Contains(compact, "ESCcancel") {
+		t.Fatalf("clipped confirmation: %q", visible.String())
+	}
+}
+
 func TestDeleteWaitsForVisibleAppPrompt(t *testing.T) {
 	entry := dirEntry{Name: "Safari.app", Path: "/Applications/Safari.app", Size: 1, IsDir: true}
 	m := model{path: "/Applications", width: 80, height: 21, entries: []dirEntry{entry}}
 	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
-	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 1}, {Width: 80}, {Height: 21}} {
+	for _, size := range []tea.WindowSizeMsg{{Width: 20, Height: 1}, {Width: 80}, {Height: 21}} {
 		next, _ = next.Update(size)
+		if size.Width > 0 && size.Height > 0 {
+			hint := ansi.Truncate(next.View().Content, size.Width, "")
+			if !strings.Contains(hint, "Esc") || !strings.Contains(hint, "Resize") {
+				t.Errorf("clipped hint: %q", hint)
+			}
+		}
 		after, cmd := next.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if cmd != nil || !after.(model).deleteConfirm || after.(model).deleting {
 			t.Fatalf("Enter accepted a hidden confirmation at %dx%d", size.Width, size.Height)

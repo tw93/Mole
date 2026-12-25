@@ -828,7 +828,7 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		switch key {
 		case "enter":
 			// A resize can hide even the standalone prompt and its bundle hint.
-			if m.width <= 0 || m.height <= 0 || len(m.deleteConfirmLines()) > m.height {
+			if !m.deletePromptFits(m.deleteConfirmLines()) {
 				return m, nil
 			}
 			m.deleteConfirm = false

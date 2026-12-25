@@ -458,10 +458,10 @@ func (m model) viewContent() string {
 	if lines := m.deleteConfirmLines(); len(lines) > 0 {
 		// The viewport keeps at least one list row. Even that can push the
 		// confirmation below the screen, so let it use the whole terminal.
-		if m.height > 0 && strings.Count(b.String(), "\n")+1+len(lines) > m.height {
-			if len(lines) > m.height {
-				return "Resize to confirm or Esc to cancel"
-			}
+		if !m.deletePromptFits(lines) {
+			return "Esc cancel | Resize"
+		}
+		if strings.Count(b.String(), "\n")+1+len(lines) > m.height {
 			return strings.Join(lines, "\n")
 		}
 		fmt.Fprintln(&b)
@@ -475,6 +475,11 @@ func (m model) viewContent() string {
 		}
 	}
 	return b.String()
+}
+
+// A wide character needs two cells even on a line of its own.
+func (m model) deletePromptFits(lines []string) bool {
+	return m.width >= 2 && m.height > 0 && len(lines) <= m.height
 }
 
 // deleteConfirmLines formats the delete confirmation prompt (and any app
@@ -534,6 +539,9 @@ func (m model) deleteConfirmLines() []string {
 	wrap := func(text string) []string {
 		if m.width > 0 {
 			text = ansi.Wrap(text, m.width, "/")
+			// A hyphen after a space that filled the row can land one cell
+			// past the edge. Keep it in the name and count the extra row.
+			text = ansi.Hardwrap(text, m.width, true)
 		}
 		return strings.Split(text, "\n")
 	}
