@@ -214,11 +214,20 @@ snapshot_homebrew_active_links() {
     BREW_ACTIVE_PREFIX=""
     BREW_ACTIVE_CELLAR=""
 
-    local prefix cellar
+    local prefix="" cellar=""
+    local prefix_rc=0 cellar_rc=0
     prefix=$(HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 \
-        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --prefix 2> /dev/null) || return 0
+        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --prefix 2> /dev/null) || prefix_rc=$?
+    if mole_rc_signal "$prefix_rc"; then
+        return "$prefix_rc"
+    fi
+    [[ $prefix_rc -eq 0 ]] || return 0
     cellar=$(HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 \
-        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --cellar 2> /dev/null) || return 0
+        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --cellar 2> /dev/null) || cellar_rc=$?
+    if mole_rc_signal "$cellar_rc"; then
+        return "$cellar_rc"
+    fi
+    [[ $cellar_rc -eq 0 ]] || return 0
     [[ "$prefix" == /* && "$cellar" == /* && -d "$prefix" && -d "$cellar" ]] || return 0
     prefix=$(cd "$prefix" 2> /dev/null && pwd -P) || return 0
     cellar=$(cd "$cellar" 2> /dev/null && pwd -P) || return 0
@@ -260,11 +269,20 @@ snapshot_homebrew_active_links() {
 restore_homebrew_active_links() {
     [[ ${#BREW_ACTIVE_LINK_PATHS[@]} -gt 0 ]] || return 0
 
-    local prefix cellar
+    local prefix="" cellar=""
+    local prefix_rc=0 cellar_rc=0
     prefix=$(HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 \
-        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --prefix 2> /dev/null) || return 0
+        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --prefix 2> /dev/null) || prefix_rc=$?
+    if mole_rc_signal "$prefix_rc"; then
+        return "$prefix_rc"
+    fi
+    [[ $prefix_rc -eq 0 ]] || return 0
     cellar=$(HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 \
-        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --cellar 2> /dev/null) || return 0
+        run_with_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" brew --cellar 2> /dev/null) || cellar_rc=$?
+    if mole_rc_signal "$cellar_rc"; then
+        return "$cellar_rc"
+    fi
+    [[ $cellar_rc -eq 0 ]] || return 0
     [[ "$prefix" == /* && "$cellar" == /* && -d "$prefix" && -d "$cellar" ]] || return 0
     prefix=$(cd "$prefix" 2> /dev/null && pwd -P) || return 0
     cellar=$(cd "$cellar" 2> /dev/null && pwd -P) || return 0
@@ -389,19 +407,31 @@ clean_homebrew() {
     local brew_tmp_file
     local brew_exit=0
     brew_tmp_file=$(create_temp_file)
-    snapshot_homebrew_active_links || true
+    local snap_rc=0
+    snapshot_homebrew_active_links || snap_rc=$?
+    if mole_rc_signal "$snap_rc"; then
+        debug_log "Homebrew cleanup: link snapshot interrupted (exit $snap_rc)"
+        _mole_record_clean_cancellation "$snap_rc" "Homebrew cleanup"
+        return "$snap_rc"
+    fi
     if [[ -t 1 ]]; then MOLE_SPINNER_PREFIX="  " start_inline_spinner "Homebrew cleanup..."; fi
     # No color, as in the preview: HOMEBREW_COLOR colors even redirected
     # output, and the summary line is read back from this file.
     HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 HOMEBREW_NO_COLOR=1 NONINTERACTIVE=1 \
         run_with_interruptible_timeout "$cleanup_timeout" brew cleanup --prune=30 > "$brew_tmp_file" 2>&1 || brew_exit=$?
     if [[ -t 1 ]]; then stop_inline_spinner; fi
-    restore_homebrew_active_links
+    local restore_rc=0
+    restore_homebrew_active_links || restore_rc=$?
     if mole_rc_signal "$brew_exit"; then
         # Ctrl-C while brew holds the terminal reaches only the child.
         debug_log "Homebrew cleanup: owner command interrupted (exit $brew_exit)"
         _mole_record_clean_cancellation "$brew_exit" "Homebrew cleanup"
         return "$brew_exit"
+    fi
+    if mole_rc_signal "$restore_rc"; then
+        debug_log "Homebrew cleanup: link restore interrupted (exit $restore_rc)"
+        _mole_record_clean_cancellation "$restore_rc" "Homebrew cleanup"
+        return "$restore_rc"
     fi
 
     local brew_success=false
