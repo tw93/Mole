@@ -1453,7 +1453,7 @@ find_vendor_nested_app_paths() {
         while IFS= read -r -d '' candidate; do
             parent_dir="${candidate%/*}"
             parent_base="${parent_dir##*/}"
-            parent_lower=$(_mole_uninstall_lower "$parent_base")
+            mole_ascii_lowercase parent_lower "$parent_base"
             parent_compact="${parent_lower//[ -]/}"
             # The bundle id's last word names the product only under the word
             # before it. Under the domain's folder that word may be another
