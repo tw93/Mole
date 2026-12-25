@@ -162,7 +162,7 @@ func (m model) View() string {
 		var fits bool
 		prompt, fits = m.recyclePrompt()
 		if !fits {
-			return "Resize to confirm or press ESC to cancel"
+			return "ESC cancel | Resize"
 		}
 		// The prompt replaces the normal key hints. Reserve the header,
 		// filter and a blank line before it, or show the prompt alone.

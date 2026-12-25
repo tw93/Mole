@@ -139,10 +139,13 @@ func TestRecyclePromptAfterResize(t *testing.T) {
 		multiSelected: map[string]bool{"a": true, "b": true},
 	}
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDelete})
-	for _, size := range []tea.WindowSizeMsg{{Width: 60, Height: 1}, {Width: 60}, {Height: 10}} {
+	for _, size := range []tea.WindowSizeMsg{{Width: 20, Height: 1}, {Width: 60}, {Height: 10}} {
 		small, _ := next.Update(size)
-		if !strings.Contains(small.View(), "Resize") {
-			t.Errorf("missing resize hint at %dx%d", size.Width, size.Height)
+		if size.Width > 0 && size.Height > 0 {
+			hint := ansi.Truncate(small.View(), size.Width, "")
+			if !strings.Contains(hint, "ESC") || !strings.Contains(hint, "Resize") {
+				t.Errorf("clipped hint: %q", hint)
+			}
 		}
 		after, cmd := small.Update(tea.KeyMsg{Type: tea.KeyEnter})
 		if cmd != nil || !after.(model).deleteConfirm || after.(model).deleting {
