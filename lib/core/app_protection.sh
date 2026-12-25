@@ -3349,7 +3349,7 @@ find_app_receipt_files() {
                 fi
 
                 # Normalize path (remove duplicate slashes)
-                clean_path=$(tr -s "/" <<< "$clean_path")
+                [[ "$clean_path" != *"//"* ]] || clean_path=$(tr -s "/" <<< "$clean_path")
 
                 if receipt_payload_path_is_allowlisted "$clean_path" "$bundle_id" && [[ -e "$clean_path" ]]; then
                     # Skip top-level directories
@@ -3379,8 +3379,7 @@ find_app_receipt_files() {
 receipt_payload_path_is_allowlisted() {
     local clean_path="$1"
     local bundle_id="$2"
-    local base
-    base=$(basename "$clean_path")
+    local base="${clean_path##*/}"
 
     [[ -n "$clean_path" && -n "$bundle_id" ]] || return 1
     mole_is_reverse_dns_bundle_id "$bundle_id" || return 1

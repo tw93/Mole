@@ -249,6 +249,24 @@ EOF
 	[ "$status" -eq 0 ]
 }
 
+@test "reading an install receipt starts no tr or basename for each file it lists" {
+    touch "$HOME/com.example.foo.bom"
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+_mole_uninstall_materialize_find0() { printf '%s\0' "$HOME/com.example.foo.bom" > "$1"; }
+run_with_timeout() { printf '%s\n' ./Applications/Foo.app/Contents/Info.plist ./Library//LaunchAgents/com.example.foo.plist; }
+tr() { echo "tr $*" >&2; command tr "$@"; }
+basename() { echo "basename $*" >&2; command basename "$@"; }
+find_app_receipt_files com.example.foo
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    # Only the path with a repeated slash needs tr.
+    [[ "$output" == "tr -s /" ]] || { echo "$output"; return 1; }
+}
+
 @test "uninstall teardown logs each launchd, login item and Dock change it made" {
 	mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Preferences"
 	touch "$HOME/Library/LaunchAgents/com.example.foo.plist"
