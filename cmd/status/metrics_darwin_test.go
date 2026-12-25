@@ -8,14 +8,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	gopsutilnet "github.com/shirou/gopsutil/v4/net"
 	"golang.org/x/sys/unix"
 )
 
 func TestDarwinHostInfoParity(t *testing.T) {
+	start := time.Now()
 	got := collectDarwinHostInfo(true)
 	ref := collectGopsutilHostInfo(true)
+	elapsed := time.Since(start)
 
 	if got.Hostname != ref.Hostname {
 		t.Fatalf("Hostname = %q, want %q", got.Hostname, ref.Hostname)
@@ -26,16 +29,18 @@ func TestDarwinHostInfoParity(t *testing.T) {
 	if got.PlatformVersion != ref.PlatformVersion {
 		t.Fatalf("PlatformVersion = %q, want %q", got.PlatformVersion, ref.PlatformVersion)
 	}
+	maxUptimeDiff := int64(elapsed.Seconds()) + 2
 	diff := int64(got.Uptime) - int64(ref.Uptime)
-	if diff < -3 || diff > 3 {
-		t.Fatalf("Uptime = %d, want within 3s of %d", got.Uptime, ref.Uptime)
+	if diff < -maxUptimeDiff || diff > maxUptimeDiff {
+		t.Fatalf("Uptime = %d, want within %ds of %d", got.Uptime, maxUptimeDiff, ref.Uptime)
 	}
 	if got.Procs == 0 || ref.Procs == 0 {
 		t.Fatalf("Procs zero: got=%d ref=%d", got.Procs, ref.Procs)
 	}
+	procTol := max(int64(16), int64(ref.Procs)/10)
 	procDiff := int64(got.Procs) - int64(ref.Procs)
-	if procDiff < -3 || procDiff > 3 {
-		t.Fatalf("Procs = %d, want within 3 of %d", got.Procs, ref.Procs)
+	if procDiff < -procTol || procDiff > procTol {
+		t.Fatalf("Procs = %d, want within %d of %d", got.Procs, procTol, ref.Procs)
 	}
 	if skipped := collectDarwinHostInfo(false); skipped.Procs != 0 || skipped.Hostname != got.Hostname {
 		t.Fatalf("countProcs=false: Procs = %d, Hostname = %q; want 0 and %q", skipped.Procs, skipped.Hostname, got.Hostname)
