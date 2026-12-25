@@ -687,41 +687,37 @@ func uint64AbsDiff(a, b uint64) uint64 {
 
 func (c *Collector) collectDiskIO(now time.Time) DiskIOStatus {
 	counters, err := disk.IOCounters()
-	if err != nil || len(counters) == 0 {
+	if err != nil {
+		return DiskIOStatus{}
+	}
+	return c.diskIORates(now, counters)
+}
+
+func (c *Collector) diskIORates(now time.Time, counters map[string]disk.IOCountersStat) DiskIOStatus {
+	// Take ownership of the fresh map from disk.IOCounters. A new or
+	// returning disk can already have a large byte count from before this interval.
+	prev, last := c.prevDiskIO, c.lastDiskAt
+	c.prevDiskIO, c.lastDiskAt = counters, now
+	if len(prev) == 0 {
 		return DiskIOStatus{}
 	}
 
-	var total disk.IOCountersStat
-	for _, v := range counters {
-		total.ReadBytes += v.ReadBytes
-		total.WriteBytes += v.WriteBytes
+	var readBytes, writeBytes uint64
+	for name, cur := range counters {
+		if old, ok := prev[name]; ok {
+			readBytes += counterDelta(cur.ReadBytes, old.ReadBytes)
+			writeBytes += counterDelta(cur.WriteBytes, old.WriteBytes)
+		}
 	}
 
-	if c.lastDiskAt.IsZero() {
-		c.prevDiskIO = total
-		c.lastDiskAt = now
-		return DiskIOStatus{}
-	}
-
-	elapsed := now.Sub(c.lastDiskAt).Seconds()
+	elapsed := now.Sub(last).Seconds()
 	if elapsed <= 0 {
 		elapsed = 1
 	}
-
-	readRate := float64(counterDelta(total.ReadBytes, c.prevDiskIO.ReadBytes)) / 1024 / 1024 / elapsed
-	writeRate := float64(counterDelta(total.WriteBytes, c.prevDiskIO.WriteBytes)) / 1024 / 1024 / elapsed
-
-	c.prevDiskIO = total
-	c.lastDiskAt = now
-
-	if readRate < 0 {
-		readRate = 0
+	return DiskIOStatus{
+		ReadRate:  float64(readBytes) / 1024 / 1024 / elapsed,
+		WriteRate: float64(writeBytes) / 1024 / 1024 / elapsed,
 	}
-	if writeRate < 0 {
-		writeRate = 0
-	}
-
-	return DiskIOStatus{ReadRate: readRate, WriteRate: writeRate}
 }
 
 func counterDelta(current, previous uint64) uint64 {

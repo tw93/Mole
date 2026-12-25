@@ -259,7 +259,7 @@ type Collector struct {
 	cachedGPU           []GPUStatus
 	lastGPUUsageAt      time.Time
 	cachedGPUUsage      float64
-	prevDiskIO          disk.IOCountersStat
+	prevDiskIO          map[string]disk.IOCountersStat
 	lastDiskAt          time.Time
 
 	watchMu           sync.Mutex
