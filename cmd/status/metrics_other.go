@@ -20,7 +20,7 @@ func readCPU() (CPUStatus, error)                     { return CPUStatus{}, errU
 func readMemory() (MemoryStatus, error)               { return MemoryStatus{}, errUnsupportedPlatform }
 func readDisks(map[string]bool) ([]DiskStatus, error) { return nil, errUnsupportedPlatform }
 func readExternalDriveSet() (map[string]bool, error)  { return nil, errUnsupportedPlatform }
-func readDiskIO() (uint64, uint64, error)             { return 0, 0, errUnsupportedPlatform }
+func readDiskIO() (map[string]diskCounter, error)     { return nil, errUnsupportedPlatform }
 func readNetCounters() (map[string]netCounter, error) { return nil, errUnsupportedPlatform }
 func readNetAdapters() ([]netAdapter, error)          { return nil, errUnsupportedPlatform }
 func readSystemProxy() ProxyStatus                    { return ProxyStatus{} }
