@@ -148,6 +148,7 @@ func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, e
 	cutoff := time.Now().AddDate(0, 0, -daysOld)
 	var total int64
 	var seen sync.Map
+	var oldDirs []string
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -177,21 +178,24 @@ func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, e
 				if attribution == fileSizeDuplicate {
 					continue
 				}
-			}
-			if entry.IsDir() {
-				child := filepath.Join(dir, entry.Name())
-				// du measures the filesystem of its own operand, so a share or
-				// FUSE mount here would count as the whole remote volume.
-				if isForeignMountPath(child) {
-					continue
-				}
-				size, err := getDirectorySizeFromDuWithExcludeAndIgnores(ctx, child, "", nil, overviewDuTimeout)
-				failures.record(err)
-				total += size
-			} else {
 				total += getActualFileSize("", info)
+				continue
 			}
+			child := filepath.Join(dir, entry.Name())
+			// du measures the filesystem of its own operand, so a share or
+			// FUSE mount here would count as the whole remote volume.
+			if isForeignMountPath(child) {
+				continue
+			}
+			oldDirs = append(oldDirs, child)
 		}
+	}
+
+	if len(oldDirs) > 0 && ctx.Err() == nil {
+		// One du for the aged folders counts a hard link they share once.
+		size, err := getDirectoriesSizeFromDu(ctx, oldDirs, overviewDuTimeout)
+		failures.record(err)
+		total += size
 	}
 
 	return total, failures.first

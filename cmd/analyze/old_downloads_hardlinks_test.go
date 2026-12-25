@@ -69,3 +69,35 @@ func TestOldDownloadsCountsHardlinksOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestOldDownloadsCountsHardlinksSharedByFoldersOnce(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().AddDate(0, 0, -100)
+	// A newline in a folder name must not add a line to the parsed du output.
+	folders := []string{filepath.Join(dir, "a"), filepath.Join(dir, "b\n4096")}
+	for _, folder := range folders {
+		if err := os.Mkdir(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := filepath.Join(folders[0], "data")
+	if err := os.WriteFile(first, make([]byte, 4<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(first, filepath.Join(folders[1], "data")); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range folders {
+		if err := os.Chtimes(folder, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	size, err := measureOldDownloads(context.Background(), dir, 90)
+	if err != nil {
+		t.Fatalf("measureOldDownloads: %v", err)
+	}
+	if size < 4<<20 || size >= 5<<20 {
+		t.Fatalf("size %d, want the shared 4 MiB file once", size)
+	}
+}
