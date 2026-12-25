@@ -456,6 +456,14 @@ func (m model) viewContent() string {
 	fmt.Fprintln(&b)
 	fmt.Fprintf(&b, "%s%s%s\n", colorGray, m.footerLine(), colorReset)
 	if lines := m.deleteConfirmLines(); len(lines) > 0 {
+		// The viewport keeps at least one list row. Even that can push the
+		// confirmation below the screen, so let it use the whole terminal.
+		if m.height > 0 && strings.Count(b.String(), "\n")+1+len(lines) > m.height {
+			if len(lines) > m.height {
+				return "Resize to confirm or Esc to cancel"
+			}
+			return strings.Join(lines, "\n")
+		}
 		fmt.Fprintln(&b)
 		for _, line := range lines {
 			fmt.Fprintln(&b, line)

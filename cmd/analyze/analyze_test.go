@@ -838,6 +838,53 @@ func TestViewDeleteConfirmFitsInShortTerminal(t *testing.T) {
 	})
 }
 
+func TestDeleteConfirmationAfterResize(t *testing.T) {
+	for _, top := range []bool{false, true} {
+		t.Run(fmt.Sprintf("top=%v", top), func(t *testing.T) {
+			entry := dirEntry{Name: "folder-00", Path: "/tmp/work/folder-00", Size: 10}
+			m := model{
+				path: "/tmp/work", width: 80, height: 21, showLargeFiles: top,
+				entries: []dirEntry{entry}, entryFilter: "folder",
+				largeFiles: []fileEntry{{Name: entry.Name, Path: entry.Path, Size: entry.Size}}, largeFilter: "folder",
+			}
+			next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+			next, _ = next.Update(tea.WindowSizeMsg{Width: 80, Height: 9})
+			view := next.View().Content
+			if strings.Count(view, "\n")+1 > 9 || !strings.Contains(view, entry.Name) || !strings.Contains(view, "Press Enter to confirm") {
+				t.Fatalf("filtered list displaced the confirmation:\n%s", view)
+			}
+			cancelled, cmd := next.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+			if cmd != nil || cancelled.(model).deleteConfirm || !strings.Contains(cancelled.View().Content, "Filter:") {
+				t.Fatal("Esc did not return to the filtered listing")
+			}
+		})
+	}
+}
+
+func TestDeleteWaitsForVisibleAppPrompt(t *testing.T) {
+	entry := dirEntry{Name: "Safari.app", Path: "/Applications/Safari.app", Size: 1, IsDir: true}
+	m := model{path: "/Applications", width: 80, height: 21, entries: []dirEntry{entry}}
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 1}, {Width: 80}, {Height: 21}} {
+		next, _ = next.Update(size)
+		after, cmd := next.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if cmd != nil || !after.(model).deleteConfirm || after.(model).deleting {
+			t.Fatalf("Enter accepted a hidden confirmation at %dx%d", size.Width, size.Height)
+		}
+		next = after
+	}
+	next, _ = next.Update(tea.WindowSizeMsg{Width: 80, Height: 6})
+	view := next.View().Content
+	if strings.Count(view, "\n")+1 > 6 || !strings.Contains(view, "Press Enter to confirm") || !strings.Contains(view, "mo uninstall Safari") {
+		t.Fatalf("missing confirmation or bundle warning:\n%s", view)
+	}
+	// Inspect the returned command without running it.
+	after, cmd := next.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil || !after.(model).deleting {
+		t.Fatal("Enter did not accept the visible confirmation")
+	}
+}
+
 func TestViewShowsEscBackAndCtrlCQuitHints(t *testing.T) {
 	m := model{
 		path:       "/tmp/project",
@@ -5011,6 +5058,7 @@ func TestTickLoopEntrypoints(t *testing.T) {
 		for _, running := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s running=%t", tc.name, running), func(t *testing.T) {
 				m := newTickLoopTestModel(t, false)
+				m.width, m.height = 100, 24
 				defer func() { m.cancelOverviewScans(nil); m.cancelBackgroundCacheWrites(nil) }()
 				tc.setup(&m)
 				m.tickRunning = running
@@ -5360,6 +5408,7 @@ func TestDeleteAfterRefreshCancelsLiveScanBeforeCacheInvalidation(t *testing.T) 
 	entry := dirEntry{Name: "file", Path: removed, Size: 4096}
 	result := scanResult{TotalSize: 4096, TotalFiles: 1, Entries: []dirEntry{entry}}
 	m := newModel(root, false)
+	m.width, m.height = 100, 24
 	m.scanning = false
 	m.entries, m.entriesAll = []dirEntry{entry}, []dirEntry{entry}
 
