@@ -55,6 +55,26 @@ func TestCollectProxyFromEnvNeverLeaksCredentialsOnParseFailure(t *testing.T) {
 			raw:      "http://alice:sec%ZZret@",
 			wantHost: "Proxy",
 		},
+		{
+			name:     "hash_in_password",
+			raw:      "http://alice:sec#ret@proxy.corp.local:8080",
+			wantHost: "Proxy",
+		},
+		{
+			name:     "slash_in_password",
+			raw:      "http://alice:sec/ret@proxy.corp.local:8080",
+			wantHost: "Proxy",
+		},
+		{
+			name:     "at_sign_and_slash_in_password",
+			raw:      "http://alice:p@ss/ret@proxy.corp.local:8080",
+			wantHost: "Proxy",
+		},
+		{
+			name:     "question_mark_after_digits",
+			raw:      "http://alice:12?ret@proxy.corp.local:8080",
+			wantHost: "Proxy",
+		},
 	}
 
 	for _, tc := range cases {
@@ -71,7 +91,7 @@ func TestCollectProxyFromEnvNeverLeaksCredentialsOnParseFailure(t *testing.T) {
 			if got.Host != tc.wantHost {
 				t.Fatalf("host = %q, want %q", got.Host, tc.wantHost)
 			}
-			if strings.Contains(got.Host, "alice") || strings.Contains(got.Host, "sec%ZZret") || strings.Contains(got.Host, "p@ssword") || strings.Contains(got.Host, "pa[1]ss") {
+			if strings.Contains(got.Host, "alice") || strings.Contains(got.Host, "sec%ZZret") || strings.Contains(got.Host, "p@ssword") || strings.Contains(got.Host, "pa[1]ss") || strings.Contains(got.Host, "sec#") || strings.Contains(got.Host, "sec/") || strings.Contains(got.Host, "p@ss") || strings.Contains(got.Host, "12?") {
 				t.Fatalf("proxy credentials leaked in host: %q", got.Host)
 			}
 		})
