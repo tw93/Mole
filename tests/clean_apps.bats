@@ -5549,9 +5549,12 @@ exec /usr/bin/find "$@"
 SH
     printf '#!/bin/sh\nexit 0\n' > "$fixture/bin/lsappinfo"
     chmod +x "$fixture/bin/find" "$fixture/bin/lsappinfo"
+    # A missing fixture would make exclusion pass without exercising the scan.
+    [[ -L "$apps/Broken.app" && -L "$apps/Loop.app" ]] || return 1
     _scan_launch_agent_claims "$fixture" PATH="$fixture/bin:$PATH"
-    [ "$status" -eq 0 ]
-    [ "$(cat "$fixture/installed.txt")" = com.example.real ]
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = com.example.real ] || return 1
+    [[ -L "$apps/Broken.app" && -L "$apps/Loop.app" ]]
 }
 
 @test "a linked app protects its helper until removed (#2459)" {
