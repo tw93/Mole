@@ -694,6 +694,35 @@ func TestCollectDisksReadsDiskutilPlistOncePerVolume(t *testing.T) {
 	}
 }
 
+func TestDiskIORatesTrackEachDevice(t *testing.T) {
+	counter := func(read, write uint64) disk.IOCountersStat {
+		return disk.IOCountersStat{ReadBytes: read << 20, WriteBytes: write << 20}
+	}
+	var c Collector
+	now := time.Unix(100, 0)
+	check := func(counters map[string]disk.IOCountersStat, read, write float64) {
+		t.Helper()
+		got := c.diskIORates(now, counters)
+		if got.ReadRate != read || got.WriteRate != write {
+			t.Errorf("disk IO at %v = %+v, want read %g, write %g MiB/s", now, got, read, write)
+		}
+		now = now.Add(2 * time.Second)
+	}
+
+	check(map[string]disk.IOCountersStat{"disk0": counter(100, 200)}, 0, 0)
+	// A new disk contributes nothing until it has two samples.
+	check(map[string]disk.IOCountersStat{"disk0": counter(102, 204), "disk1": counter(8192, 4096)}, 1, 2)
+	check(map[string]disk.IOCountersStat{"disk0": counter(104, 208), "disk1": counter(8196, 4102)}, 3, 5)
+	// Removing and reconnecting it must not distort disk0's rates.
+	check(map[string]disk.IOCountersStat{"disk0": counter(106, 212)}, 1, 2)
+	check(map[string]disk.IOCountersStat{"disk0": counter(108, 216), "disk1": counter(9000, 8000)}, 1, 2)
+	// A reset affects only that counter on that disk.
+	check(map[string]disk.IOCountersStat{"disk0": counter(110, 0), "disk1": counter(0, 8006)}, 1, 3)
+	check(map[string]disk.IOCountersStat{"disk0": counter(112, 4), "disk1": counter(6, 8008)}, 4, 3)
+	check(map[string]disk.IOCountersStat{}, 0, 0)
+	check(map[string]disk.IOCountersStat{"disk1": counter(10000, 9000)}, 0, 0)
+}
+
 func TestCounterDeltaClampsCounterReset(t *testing.T) {
 	if got := counterDelta(150, 100); got != 50 {
 		t.Fatalf("counterDelta increasing = %d, want 50", got)
