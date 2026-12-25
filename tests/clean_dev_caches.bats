@@ -5329,6 +5329,7 @@ EOF
     mkdir -p "$h/work/app/.git" "$h/work/app/sub" "$h/work/app/.claude/worktrees/a" "$h/work/app/.codex/worktrees/b"
     mkdir -p "$h/clients/tool/.git" "$h/clients/tool/.codex/worktrees/c"
     mkdir -p "$h/threads/svc/.git" "$h/threads/svc/.claude/worktrees/d"
+    mkdir -p "$h/doubled/repo/.git" "$h/doubled/repo/.claude/worktrees/e"
     # Never looked at: a consent folder, Library, a dot folder, a link, a worktree's own .git file, a linked .claude.
     mkdir -p "$h/Documents/secret/.git" "$h/Documents/secret/.claude/worktrees/x"
     mkdir -p "$h/Library/proj/.git" "$h/Library/proj/.claude/worktrees/x"
@@ -5345,6 +5346,7 @@ EOF
   "$h/work/app/sub": {"allowedTools": []},
   "$h/work/app/.claude/worktrees/a/src": {},
   "$h/WORK/app": {},
+  "$h//doubled/repo": {},
   "$h/Documents/secret": {},
   "$h/Library/proj": {},
   "$h/.hidden/proj": {},
@@ -5364,7 +5366,8 @@ JSON
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/user.sh"
-agent_worktree_containers | tr '\0' '\n'
+tr() { printf 'tr\n' >> "$HOME/tr.trace"; command tr "$@"; }
+agent_worktree_containers | command tr '\0' '\n'
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -5373,8 +5376,10 @@ EOF
     local listed
     listed=$(printf '%s\n' "$output" | sed -e "s#^$physical/##" -e "s#^$h/##" | sort)
     local expected
-    expected=$(printf '%s\n' clients/tool/.codex/worktrees threads/svc/.claude/worktrees work/app/.claude/worktrees work/app/.codex/worktrees | sort)
+    expected=$(printf '%s\n' clients/tool/.codex/worktrees doubled/repo/.claude/worktrees threads/svc/.claude/worktrees work/app/.claude/worktrees work/app/.codex/worktrees | sort)
     [[ "$listed" == "$expected" ]] || { echo "listed:"; echo "$listed"; return 1; }
+    # Agents record thousands of folders: only the one with a repeated slash runs tr.
+    [[ "$(cat "$h/tr.trace")" == "tr" ]] || { echo "tr runs: $(wc -l < "$h/tr.trace")"; return 1; }
 }
 
 @test "agent_worktree_containers cuts a recorded worktree path only below HOME" {
