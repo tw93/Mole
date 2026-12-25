@@ -569,8 +569,22 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 	}
 	mergeErr := collectConcurrently(tasks...)
 	if hwDone {
-		c.cachedHW = finishHardware(hwStatic, collected.memStats.Total, collected.diskStats)
-		c.lastHWAt = now
+		freshHW := finishHardware(hwStatic, collected.memStats.Total, collected.diskStats)
+		memOK := collected.memStats.Total > 0
+		_, diskOK := rootDisk(collected.diskStats)
+		if runtime.GOOS != "darwin" {
+			diskOK = true
+		}
+		if !memOK && c.hasStatic && c.cachedHW.TotalRAM != "" && c.cachedHW.TotalRAM != "0 B" {
+			freshHW.TotalRAM = c.cachedHW.TotalRAM
+		}
+		if !diskOK && c.hasStatic && c.cachedHW.DiskSize != "" && c.cachedHW.DiskSize != "Unknown" {
+			freshHW.DiskSize = c.cachedHW.DiskSize
+		}
+		c.cachedHW = freshHW
+		if memOK && diskOK {
+			c.lastHWAt = now
+		}
 		c.hasStatic = true
 	}
 
