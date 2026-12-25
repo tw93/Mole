@@ -267,6 +267,35 @@ func TestDiskStatusJSONAndNDJSONAlwaysIncludeSMARTStatus(t *testing.T) {
 	}
 }
 
+func TestDiskIORatesTrackEachDevice(t *testing.T) {
+	counter := func(read, write uint64) disk.IOCountersStat {
+		return disk.IOCountersStat{ReadBytes: read << 20, WriteBytes: write << 20}
+	}
+	var c Collector
+	now := time.Unix(100, 0)
+	check := func(counters map[string]disk.IOCountersStat, read, write float64) {
+		t.Helper()
+		got := c.diskIORates(now, counters)
+		if got.ReadRate != read || got.WriteRate != write {
+			t.Errorf("disk IO at %v = %+v, want read %g, write %g MiB/s", now, got, read, write)
+		}
+		now = now.Add(2 * time.Second)
+	}
+
+	check(map[string]disk.IOCountersStat{"sda": counter(100, 200)}, 0, 0)
+	// A new disk contributes nothing until it has two samples.
+	check(map[string]disk.IOCountersStat{"sda": counter(102, 204), "sdb": counter(8192, 4096)}, 1, 2)
+	check(map[string]disk.IOCountersStat{"sda": counter(104, 208), "sdb": counter(8196, 4102)}, 3, 5)
+	// Removing and reconnecting it must not distort sda's rates.
+	check(map[string]disk.IOCountersStat{"sda": counter(106, 212)}, 1, 2)
+	check(map[string]disk.IOCountersStat{"sda": counter(108, 216), "sdb": counter(9000, 8000)}, 1, 2)
+	// A reset affects only that counter on that disk.
+	check(map[string]disk.IOCountersStat{"sda": counter(110, 0), "sdb": counter(0, 8006)}, 1, 3)
+	check(map[string]disk.IOCountersStat{"sda": counter(112, 4), "sdb": counter(6, 8008)}, 4, 3)
+	check(map[string]disk.IOCountersStat{}, 0, 0)
+	check(map[string]disk.IOCountersStat{"sdb": counter(10000, 9000)}, 0, 0)
+}
+
 func TestCounterDeltaClampsCounterReset(t *testing.T) {
 	if got := counterDelta(150, 100); got != 50 {
 		t.Fatalf("counterDelta increasing = %d, want 50", got)
