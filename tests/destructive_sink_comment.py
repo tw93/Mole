@@ -44,6 +44,26 @@ find "$scratch" -name 'x # part' -delete # SAFE: isolated scratch files
 """
         self.assertEqual(self.inspect(source), [])
 
+    def test_backticks_and_process_substitution_are_not_output_only(self):
+        source = """\
+echo `rm -rf "$scratch"`
+printf "%s" "`rm -rf "$scratch"`"
+echo <(rm -rf "$scratch")
+echo >(rm -rf "$scratch")
+echo `find "$scratch" -delete`
+echo <(find "$scratch" -delete)
+"""
+        self.assertEqual(self.inspect(source), [
+            (1, "raw recursive rm requires '# SAFE: <one-sentence reason>'"),
+            (2, "raw recursive rm requires '# SAFE: <one-sentence reason>'"),
+            (3, "raw recursive rm requires '# SAFE: <one-sentence reason>'"),
+            (4, "raw recursive rm requires '# SAFE: <one-sentence reason>'"),
+            (5, "raw find -delete requires '# SAFE: <one-sentence reason>'"),
+            (6, "raw find -delete requires '# SAFE: <one-sentence reason>'"),
+        ])
+        # Plain prose mentioning rm/find without executable substitution stays allowed.
+        self.assertEqual(self.inspect('echo "rm -rf $scratch"\nprintf "%s\\n" "find $scratch -delete"\n'), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SAFE_MARKER = re.compile(r"\s#\s*SAFE:\s+\S")
 RM_COMMAND = re.compile(r"(?<![A-Za-z0-9_])(?:(?:/usr)?/bin/)?r\\?m(?=\s)")
-FIND_DELETE = re.compile(r"(?:^|\s)-delete(?=\s|[;&|)]|$)")
+FIND_DELETE = re.compile(r"(?:^|\s)-delete(?=\s|[;&|)`]|$)")
 OUTPUT_ONLY_PREFIXES = ("echo ", "echo\t", "printf ", "printf\t", "log_")
 
 
@@ -41,7 +41,7 @@ def is_output_only_reference(command: str, match_start: int) -> bool:
         return False
     # A command separator before the sink means the output helper finished and
     # the later rm/find is executable code, not prose inside its argument.
-    return re.search(r"(?:;|&&|\|\||\||\$\()", prefix) is None
+    return re.search(r"(?:;|&&|\|\||\||\$\(|[<>]\(|`)", prefix) is None
 
 
 def has_recursive_force_rm(command: str) -> bool:
