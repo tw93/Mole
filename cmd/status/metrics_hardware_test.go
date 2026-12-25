@@ -289,3 +289,47 @@ func TestFinishHardwareUsesStartupDiskSize(t *testing.T) {
 		t.Fatalf("hardware disk size = %q, want %q", hw.DiskSize, humanBytes(root.Total))
 	}
 }
+
+func TestCollectFullDoesNotPinHardwareTTLOnTransientFailure(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("hardware disk caching check targets darwin")
+	}
+	origMem := collectMemoryFunc
+	t.Cleanup(func() { collectMemoryFunc = origMem })
+
+	memFail := true
+	collectMemoryFunc = func() (MemoryStatus, error) {
+		if memFail {
+			return MemoryStatus{}, errors.New("transient memory error")
+		}
+		return MemoryStatus{Total: 16 << 30, Used: 4 << 30}, nil
+	}
+
+	c := NewCollector(ProcessWatchOptions{})
+	c.skipTUIUnused = true
+	snap1, _ := c.collectFull()
+	if !c.lastHWAt.IsZero() {
+		t.Fatalf("lastHWAt = %v after memory failure, want zero so next call retries", c.lastHWAt)
+	}
+	if snap1.Hardware.TotalRAM != "0 B" {
+		t.Fatalf("first TotalRAM = %q, want 0 B on initial failure", snap1.Hardware.TotalRAM)
+	}
+
+	memFail = false
+	snap2, _ := c.collectFull()
+	if snap2.Hardware.TotalRAM != humanBytes(16<<30) {
+		t.Fatalf("recovered TotalRAM = %q, want %q", snap2.Hardware.TotalRAM, humanBytes(16<<30))
+	}
+	if c.lastHWAt.IsZero() {
+		t.Fatalf("lastHWAt stayed zero after recovery")
+	}
+
+	// Simulate TTL expiration followed by a transient memory failure:
+	// the previously valid TotalRAM must not be overwritten with "0 B".
+	c.lastHWAt = time.Now().Add(-15 * time.Minute)
+	memFail = true
+	snap3, _ := c.collectFull()
+	if snap3.Hardware.TotalRAM != humanBytes(16<<30) {
+		t.Fatalf("transient failure overwrote TotalRAM = %q, want preserved %q", snap3.Hardware.TotalRAM, humanBytes(16<<30))
+	}
+}
