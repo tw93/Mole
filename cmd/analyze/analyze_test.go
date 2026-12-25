@@ -4515,6 +4515,7 @@ func TestTickLoopEntrypoints(t *testing.T) {
 		for _, running := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s running=%t", tc.name, running), func(t *testing.T) {
 				m := newTickLoopTestModel(t, false)
+				m.width, m.height = 100, 24
 				defer func() { m.cancelOverviewScans(nil); m.cancelBackgroundCacheWrites(nil) }()
 				tc.setup(&m)
 				m.tickRunning = running
@@ -4864,6 +4865,7 @@ func TestDeleteAfterRefreshCancelsLiveScanBeforeCacheInvalidation(t *testing.T) 
 	entry := dirEntry{Name: "file", Path: removed, Size: 4096}
 	result := scanResult{TotalSize: 4096, TotalFiles: 1, Entries: []dirEntry{entry}}
 	m := newModel(root, false)
+	m.width, m.height = 100, 24
 	m.scanning = false
 	m.entries, m.entriesAll = []dirEntry{entry}, []dirEntry{entry}
 

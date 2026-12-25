@@ -711,7 +711,7 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		switch key {
 		case "enter":
 			// A resize can leave too little room even for the prompt alone.
-			if m.height > 0 && len(m.deleteMessageLines()) > m.height {
+			if m.width <= 0 || m.height <= 0 || len(m.deleteMessageLines()) > m.height {
 				return m, nil
 			}
 			m.deleteConfirm = false

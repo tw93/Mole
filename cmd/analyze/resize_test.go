@@ -127,15 +127,24 @@ func TestResizeDuringDeleteConfirmation(t *testing.T) {
 		t.Fatalf("confirmation clipped after resize:\n%s", view)
 	}
 
-	// Even the prompt alone no longer fits. Enter must not start a move.
-	updated, _ = updated.Update(tea.WindowSizeMsg{Width: 54, Height: 3})
-	updated, cmd := updated.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = updated.(model)
-	if cmd != nil || m.deleting || !m.deleteConfirm || !strings.Contains(m.View().Content, "Resize") {
-		t.Fatalf("expected to wait for room to confirm, got:\n%s", m.View().Content)
+	// Do not dispatch a move until the prompt can be displayed again.
+	for _, size := range []tea.WindowSizeMsg{{Width: 54, Height: 3}, {Width: 54}, {Height: 21}, {}} {
+		resized, _ := updated.Update(size)
+		after, cmd := resized.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = after.(model)
+		if cmd != nil || m.deleting || !m.deleteConfirm {
+			t.Errorf("Enter accepted a hidden prompt at %dx%d", size.Width, size.Height)
+		}
+		if size.Width > 0 && size.Height > 0 && !strings.Contains(m.View().Content, "Resize") {
+			t.Errorf("missing resize instruction at %dx%d", size.Width, size.Height)
+		}
 	}
 	updated, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 21})
 	if !strings.Contains(ansi.Strip(updated.View().Content), "Press Enter to confirm") {
 		t.Fatal("confirmation did not return when the terminal grew")
+	}
+	updated, cmd := updated.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil || !updated.(model).deleting {
+		t.Fatal("Enter did not accept the visible confirmation")
 	}
 }

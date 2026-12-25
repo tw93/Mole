@@ -35,6 +35,7 @@ func TestDeletingCannotDispatchHiddenConfirmation(t *testing.T) {
 	for _, busy := range []bool{false, true} {
 		t.Run(map[bool]string{false: "idle", true: "deleting"}[busy], func(t *testing.T) {
 			m := newModel(t.TempDir(), false)
+			m.width, m.height = 100, 24
 			m.scanning = false
 			m.deleting = busy
 			m.entries = []dirEntry{
