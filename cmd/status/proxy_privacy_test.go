@@ -36,3 +36,26 @@ func TestWindowsProxySettingsNeverEchoCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyHostNamedOnlyWhenPasswordCannotEndAuthority(t *testing.T) {
+	for _, raw := range []string{
+		"http://alice:sec#ret@proxy.corp.local:8080",
+		"http://alice:sec/ret@proxy.corp.local:8080",
+		"http://alice:12/ret@proxy.corp.local:8080",
+		"http://alice:12?ret@proxy.corp.local:8080",
+		"alice:12#ret@proxy.corp.local:8080",
+	} {
+		env := collectProxyFromEnv(func(key string) string {
+			if key == "https_proxy" {
+				return raw
+			}
+			return ""
+		})
+		system := proxyFromInternetSettings(true, raw, "")
+		for _, got := range []ProxyStatus{env, system} {
+			if got.Host != "Unknown" {
+				t.Errorf("%q: host = %q, want %q", raw, got.Host, "Unknown")
+			}
+		}
+	}
+}
