@@ -115,6 +115,14 @@ jobs:
         run: git fetch --no-tags --deepen=100 origin "$GITHUB_SHA"
 
       - name: Run check script
+        shell: bash
         env:
           MOLE_SKILL_AUDIT_REQUIRE_WINDOWS: "1"
-        run: ./scripts/check.sh --no-format
+        run: |
+          expected=0.11.0
+          actual=$(shellcheck --version | awk '$1 == "version:" {print $2}') || actual=unknown
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Check requires ShellCheck $expected, found ${actual:-unknown}. Review diagnostics before updating the pin."
+            exit 1
+          fi
+          ./scripts/check.sh --no-format
