@@ -29,11 +29,36 @@ _ms_get_terminal_height() {
     echo "$height"
 }
 
+# Screen rows the header fills: a title may hold several lines, and a line
+# wider than the terminal wraps. Colors take no columns.
+_ms_header_rows() {
+    local cols="" rows=0 line rest width
+    # stty first, as for the height: with both outputs redirected, the macOS
+    # tput answers 80 whatever the window is.
+    if [[ -t 0 ]] || [[ -t 2 ]]; then
+        cols=$(stty size < /dev/tty 2> /dev/null | awk '{print $2}')
+    fi
+    [[ "$cols" =~ ^[0-9]+$ && $cols -gt 0 ]] || cols=$(tput cols 2> /dev/null || echo 80)
+    [[ "$cols" =~ ^[0-9]+$ && $cols -gt 0 ]] || cols=80
+    while IFS= read -r line; do
+        while [[ "$line" == *$'\033['*m* ]]; do
+            rest="${line#*$'\033['}"
+            line="${line%%$'\033['*}${rest#*m}"
+        done
+        width=$(get_display_width "$line")
+        [[ $width -gt 0 ]] || width=1
+        rows=$((rows + (width + cols - 1) / cols))
+    done <<< "$1"
+    echo "$rows"
+}
+
 # Calculate dynamic items per page based on terminal height
 _ms_calculate_items_per_page() {
     local term_height=$(_ms_get_terminal_height)
-    # Layout: header(1) + spacing(1) + items + spacing(1) + footer(1) + clear(1) = 5 fixed lines
-    local reserved=6 # Increased to prevent header from being overwritten
+    # Layout: header + spacing(1) + items + spacing(1) + footer(1) + clear(1).
+    # One row too many scrolls the title off the screen on every key.
+    local reserved=$((4 + ${1:-1}))
+    [[ $reserved -ge 6 ]] || reserved=6
     local available=$((term_height - reserved))
 
     # Ensure minimum and maximum bounds
@@ -164,9 +189,6 @@ paginated_multi_select() {
 
     # Draw the complete menu
     draw_menu() {
-        # Recalculate items_per_page dynamically to handle window resize
-        items_per_page=$(_ms_calculate_items_per_page)
-
         # Move to home position without clearing (reduces flicker)
         printf "\033[H" >&2
 
@@ -178,6 +200,14 @@ paginated_multi_select() {
         for ((i = 0; i < total_items; i++)); do
             [[ ${selected[i]} == true ]] && selected_count=$((selected_count + 1))
         done
+
+        # Recalculate items_per_page dynamically to handle window resize
+        local header_rows
+        header_rows=$(_ms_header_rows "${title}  ${selected_count}/${total_items} selected")
+        items_per_page=$(_ms_calculate_items_per_page "$header_rows")
+        # The count ends the last header row; clear it, or 9 after 10 selected
+        # reads "selectedd".
+        printf '\033[%d;1H\033[2K\033[H' "$header_rows" >&2
 
         # Header
         printf "${clear_line}${PURPLE_BOLD}%s${NC}  ${GRAY}%d/%d selected${NC}\n" "${title}" "$selected_count" "$total_items" >&2

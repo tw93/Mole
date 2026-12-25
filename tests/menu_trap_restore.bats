@@ -138,6 +138,46 @@ EOF
     [[ "$output" == *"OUTER_CLEANUP_MARKER EXIT"* ]] || return 1
 }
 
+@test "simple menu fits a header that spans several rows" {
+    # The whitelist title has two lines and the second one wraps at 80 columns.
+    # Drawn as one row, the frame was taller than the screen and every key
+    # scrolled the title away.
+    run env PROJECT_ROOT="$PROJECT_ROOT" python3 <<'PY'
+import os
+import re
+import subprocess
+
+script = r'''
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/ui/menu_simple.sh"
+enter_alt_screen() { :; }
+leave_alt_screen() { :; }
+stty() { :; }
+tput() { if [[ "$1" == cols ]]; then echo "$SIZE_COLS"; else echo 24; fi; }
+read_key() { echo QUIT; }
+items=()
+for ((i=0; i<40; i++)); do items+=("Item $i"); done
+paginated_multi_select "$TITLE" "${items[@]}" || true
+'''
+edit = '\x1b[0;2mEdit: ~/.config/mole/whitelist, any path added there is protected too\x1b[0m'
+titles = {'one': 'Pick', 'two': 'Whitelist Manager\n' + edit}
+# Header rows and items shown on a 24-row screen.
+expected = {('one', 80): (1, 18), ('two', 100): (2, 18), ('two', 80): (3, 17), ('two', 40): (4, 16)}
+for (title, cols), (header, shown) in expected.items():
+    env = dict(os.environ, TITLE=titles[title], SIZE_COLS=str(cols))
+    result = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-c', script], env=env,
+                            stdin=subprocess.DEVNULL, capture_output=True, check=True)
+    # Bytes, since text mode would read each \r as a line end.
+    lines = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]|\r', '', result.stderr.decode()).split('\n')
+    rows = [max(1, -(-len(line) // cols)) for line in lines]
+    first_item = next(i for i, line in enumerate(lines) if 'Item 0' in line)
+    assert sum(rows[:first_item]) == header + 1, (title, cols, lines[:first_item])
+    assert sum('Item ' in line for line in lines) == shown, (title, cols, lines)
+    assert sum(rows) <= 24, (title, cols, sum(rows))
+PY
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "footer never drops the Space Select hint before secondary controls (#1382)" {
 	run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
