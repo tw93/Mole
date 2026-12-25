@@ -1103,3 +1103,39 @@ func TestAnalyzeDeleteRefusesHeadFoldersButNotTheirContents(t *testing.T) {
 		}
 	}
 }
+
+func TestContainsProtectedRootFailsClosedWhenTargetUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores 0000 directory permissions")
+	}
+	base := t.TempDir()
+	container := filepath.Join(base, "container")
+	home := filepath.Join(container, "home")
+	library := filepath.Join(home, "Library")
+	mobileDocs := filepath.Join(library, "Mobile Documents")
+	sibling := filepath.Join(container, "sibling")
+	for _, dir := range []string{mobileDocs, sibling} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(library, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(library, 0o755) })
+
+	// Target itself inside an unreadable parent still fails closed.
+	if !containsProtectedRoot(mobileDocs, mobileDocs) {
+		t.Errorf("containsProtectedRoot(mobileDocs, mobileDocs) = false, want true when Library is unreadable")
+	}
+	// Readable ancestors remain protected, unrelated siblings and missing roots stay allowed.
+	if !containsProtectedRoot(container, mobileDocs) || !containsProtectedRoot(home, mobileDocs) {
+		t.Errorf("readable ancestor of unreadable protected root must stay protected")
+	}
+	if containsProtectedRoot(sibling, mobileDocs) {
+		t.Errorf("unrelated sibling must not be protected")
+	}
+	if containsProtectedRoot(container, filepath.Join(home, "absent", "state")) {
+		t.Errorf("missing root must not protect parent")
+	}
+}
