@@ -140,8 +140,23 @@ clean_trash() {
     local skipped_count=0
     local processed_count=0
     while IFS= read -r -d '' item; do
-        if safe_remove "$item" true; then
+        local rm_rc=0
+        safe_remove "$item" true || rm_rc=$?
+        if [[ $rm_rc -eq 0 ]]; then
             cleaned_count=$((cleaned_count + 1))
+        elif mole_rc_signal "$rm_rc" || {
+            mole_rc_timeout "$rm_rc" &&
+                [[ "${MOLE_CURRENT_COMMAND:-}" == "clean" ]] &&
+                mole_rc_timeout_or_signal "${MOLE_CLEAN_CANCEL_STATUS:-0}"
+        }; then
+            [[ -t 1 ]] && stop_inline_spinner
+            local cancel_rc="$rm_rc"
+            if mole_rc_timeout "$rm_rc" && [[ "${MOLE_CURRENT_COMMAND:-}" == "clean" ]] &&
+                mole_rc_timeout_or_signal "${MOLE_CLEAN_CANCEL_STATUS:-0}"; then
+                cancel_rc="$MOLE_CLEAN_CANCEL_STATUS"
+            fi
+            _mole_record_clean_cancellation "$cancel_rc"
+            return "$cancel_rc"
         else
             skipped_count=$((skipped_count + 1))
         fi
