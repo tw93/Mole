@@ -42,6 +42,7 @@ func TestTopFilesRoundTripClearsBothSelections(t *testing.T) {
 func TestDeleteRequiresCurrentRows(t *testing.T) {
 	for _, top := range []bool{false, true} {
 		m := model{
+			width: 80, height: 24,
 			showLargeFiles: top,
 			entries:        []dirEntry{{Path: "visible"}, {Path: "unknown", State: scanUnavailable}},
 			largeFiles:     []fileEntry{{Path: "visible"}},
@@ -75,6 +76,7 @@ func TestDeleteRequiresCurrentRows(t *testing.T) {
 func TestConfirmRequiresSameVisibleSelection(t *testing.T) {
 	for _, top := range []bool{false, true} {
 		m := model{
+			width: 80, height: 24,
 			showLargeFiles: top,
 			entries:        []dirEntry{{Path: "a"}, {Path: "b"}, {Path: "c"}},
 			largeFiles:     []fileEntry{{Path: "a"}, {Path: "b"}, {Path: "c"}},

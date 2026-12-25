@@ -59,6 +59,7 @@ func TestBackspaceGoesBackAndDeleteKeyConfirms(t *testing.T) {
 	child := filepath.Join(parent, "child")
 	file := filepath.Join(child, "file.bin")
 	m := model{
+		width: 80, height: 24,
 		path:    child,
 		history: []historyEntry{{directory: scanDirectoryInfo(parent), Path: parent, Entries: []dirEntry{{Name: "child", Path: child, Size: 1, IsDir: true}}}},
 		entries: []dirEntry{{Name: "file.bin", Path: file, Size: 10}},
@@ -82,6 +83,85 @@ func TestBackspaceGoesBackAndDeleteKeyConfirms(t *testing.T) {
 	updated, _ = got.updateKey(tea.KeyMsg{Type: tea.KeyEsc})
 	if got := updated.(model); got.deleteConfirm || got.status != "Cancelled" {
 		t.Fatalf("Esc in confirmation: deleteConfirm=%v status=%q", got.deleteConfirm, got.status)
+	}
+}
+
+func TestRecyclePromptFitsTerminal(t *testing.T) {
+	for _, top := range []bool{false, true} {
+		t.Run(fmt.Sprintf("top=%v", top), func(t *testing.T) {
+			m := model{width: 80, height: 16, showLargeFiles: top}
+			target := strings.Repeat("资料", 32) + "  report.zip"
+			if top {
+				target = strings.Repeat("a🚗💻", 23) + "report.zip"
+			}
+			for i := range 30 {
+				name := fmt.Sprintf("report-%02d.zip", i)
+				if i == 29 {
+					name = target
+				}
+				m.entries = append(m.entries, dirEntry{Name: name, Path: name, Size: 10})
+				m.largeFiles = append(m.largeFiles, fileEntry{Name: name, Path: name, Size: 10})
+			}
+			m.selected, m.largeSelected = len(m.entries)-1, len(m.largeFiles)-1
+			m.entryFilter, m.largeFilter = "report", "report"
+			m.clampEntrySelection()
+			m.clampLargeSelection()
+			next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+			for _, width := range []int{80, 60, 43} {
+				next, _ = next.Update(tea.WindowSizeMsg{Width: width, Height: m.height})
+				view := stripANSI(next.View())
+				list, prompt, ok := strings.Cut(view, "Move to Recycle Bin:")
+				if !ok || strings.Count(view, "\n")+1 > m.height || !strings.Contains(list, "▶") {
+					t.Fatalf("prompt displaced the selection:\n%s", view)
+				}
+				for _, line := range strings.Split("Move to Recycle Bin:"+prompt, "\n") {
+					if displayWidth(line) > width {
+						t.Fatalf("prompt exceeds %d columns: %q", width, line)
+					}
+				}
+				want := " " + target + ", 10 BPress Enter to confirm  |  ESC cancel"
+				if strings.ReplaceAll(prompt, "\n", "") != want {
+					t.Fatalf("incomplete prompt: %q", prompt)
+				}
+			}
+			next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEsc})
+			if got := next.(model); got.deleteConfirm || got.offset != m.offset || got.largeOffset != m.largeOffset {
+				t.Fatal("cancel changed the listing")
+			}
+		})
+	}
+}
+
+func TestRecyclePromptAfterResize(t *testing.T) {
+	m := model{
+		width: 80, height: 24,
+		entries:       []dirEntry{{Path: "a", Size: 10}, {Path: "b", Size: 20}},
+		multiSelected: map[string]bool{"a": true, "b": true},
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+	for _, size := range []tea.WindowSizeMsg{{Width: 20, Height: 1}, {Width: 60}, {Height: 10}} {
+		small, _ := next.Update(size)
+		if size.Width > 0 && size.Height > 0 {
+			hint := ansi.Truncate(small.View(), size.Width, "")
+			if !strings.Contains(hint, "ESC") || !strings.Contains(hint, "Resize") {
+				t.Errorf("clipped hint: %q", hint)
+			}
+		}
+		after, cmd := small.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if cmd != nil || !after.(model).deleteConfirm || after.(model).deleting {
+			t.Fatalf("Enter accepted a hidden prompt at %dx%d", size.Width, size.Height)
+		}
+		next = after
+	}
+	next, _ = next.Update(tea.WindowSizeMsg{Width: 60, Height: 2})
+	view := stripANSI(next.View())
+	if strings.Count(view, "\n") > 1 || !strings.Contains(view, "2 items, 30 B") || !strings.Contains(view, "ESC cancel") {
+		t.Fatalf("expected just the prompt, got %q", view)
+	}
+	// Inspect the command without running it.
+	after, cmd := next.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || !after.(model).deleting {
+		t.Fatal("Enter did not accept a visible prompt")
 	}
 }
 

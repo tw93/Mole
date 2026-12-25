@@ -602,6 +602,9 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.deleteConfirm {
 		switch msg.String() {
 		case "enter":
+			if _, fits := m.recyclePrompt(); !fits {
+				return m, nil
+			}
 			target, pathsToDelete := m.visibleDeleteTargets()
 			m.deleteConfirm = false
 			confirmed := m.deleteTarget != nil && target != nil && target.Path == m.deleteTarget.Path &&
