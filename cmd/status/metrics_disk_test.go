@@ -1487,3 +1487,29 @@ func TestCollectTrashSizeSkipsBackoffWhenTrashChangesDuringScan(t *testing.T) {
 		t.Fatalf("after mid-scan mutation = (%d, %t), scans=%d; want (768, false), scans=2", gotSize, gotApprox, scans)
 	}
 }
+
+func TestExtractPlistUintRequiresAnchoredInteger(t *testing.T) {
+	raw := `<plist><dict>
+		<key>APFSContainerFree</key><string>N/A</string>
+		<key>Available</key><false/>
+		<key>BlockSize</key><integer>4096</integer>
+	</dict></plist>`
+	if got, err := extractPlistUint(raw, "APFSContainerFree", "Available"); err == nil {
+		t.Fatalf("extractPlistUint returned (%d, nil), want error when target keys are non-integer", got)
+	}
+
+	fallback := `<plist><dict>
+		<key>APFSContainerFree</key><string>N/A</string>
+		<key>BlockSize</key><integer>4096</integer>
+		<key>Available</key><integer>1234</integer>
+	</dict></plist>`
+	got, err := extractPlistUint(fallback, "APFSContainerFree", "Available")
+	if err != nil || got != 1234 {
+		t.Fatalf("extractPlistUint fallback = (%d, %v), want (1234, nil)", got, err)
+	}
+
+	malformed := `<plist><dict><key>APFSContainerFree</key><integer>oops</integer></dict></plist>`
+	if got, err := extractPlistUint(malformed, "APFSContainerFree"); err == nil {
+		t.Fatalf("extractPlistUint malformed = (%d, nil), want parse error", got)
+	}
+}

@@ -625,7 +625,7 @@ func extractPlistUint(plist string, keys ...string) (uint64, error) {
 			continue
 		}
 
-		_, rest, found = strings.Cut(rest, "<integer>")
+		rest, found = strings.CutPrefix(strings.TrimSpace(rest), "<integer>")
 		if !found {
 			continue
 		}
