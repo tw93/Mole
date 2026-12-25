@@ -3442,3 +3442,66 @@ BASH
     [ "$status" -eq 0 ]
     [ "$output" = "DEBUG:Stale wallpaper downloads timed out, cleanup may be partial" ] || { echo "$output"; return 1; }
 }
+
+@test "clean_homebrew propagates signals from active-link snapshot and restore" {
+    # Signal during snapshot must stop before running brew cleanup --prune=30.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/brew.sh"
+MOLE_CURRENT_COMMAND="clean"
+MOLE_CLEAN_CANCEL_STATUS=0
+DRY_RUN=false
+cleanup_called=0
+brew_cleanup_ran_recently() { return 1; }
+run_with_timeout() { shift; "$@"; }
+run_with_interruptible_timeout() { shift; "$@"; }
+brew() {
+    case "$*" in
+        "--prefix") return 130 ;;
+        "cleanup"*) cleanup_called=1; return 0 ;;
+    esac
+    return 0
+}
+clean_homebrew && rc=0 || rc=$?
+echo "RC=$rc CLEANUP=$cleanup_called CANCEL=${MOLE_CLEAN_CANCEL_STATUS:-}"
+BASH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC=130 CLEANUP=0 CANCEL=130"* ]] || { echo "$output"; return 1; }
+
+    # Signal during restore after a successful cleanup must propagate 130.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'BASH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/brew.sh"
+MOLE_CURRENT_COMMAND="clean"
+MOLE_CLEAN_CANCEL_STATUS=0
+DRY_RUN=false
+prefix_dir="$HOME/brew-prefix"
+mkdir -p "$prefix_dir/bin" "$prefix_dir/Cellar/demo/1.0/bin"
+touch "$prefix_dir/Cellar/demo/1.0/bin/demo"
+ln -s "$prefix_dir/Cellar/demo/1.0/bin/demo" "$prefix_dir/bin/demo"
+prefix_calls_file="$HOME/brew-prefix-calls"
+: > "$prefix_calls_file"
+brew_cleanup_ran_recently() { return 1; }
+run_with_timeout() { shift; "$@"; }
+run_with_interruptible_timeout() { shift; "$@"; }
+brew() {
+    case "$*" in
+        "--prefix")
+            echo call >> "$prefix_calls_file"
+            [[ $(wc -l < "$prefix_calls_file" | tr -d ' ') -eq 1 ]] && { echo "$prefix_dir"; return 0; }
+            return 130
+            ;;
+        "--cellar") echo "$prefix_dir/Cellar"; return 0 ;;
+        "cleanup"*) return 0 ;;
+    esac
+    return 0
+}
+clean_homebrew && rc=0 || rc=$?
+prefix_calls=$(wc -l < "$prefix_calls_file" | tr -d ' ')
+echo "RC=$rc PREFIX_CALLS=$prefix_calls CANCEL=${MOLE_CLEAN_CANCEL_STATUS:-}"
+BASH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC=130 PREFIX_CALLS=2 CANCEL=130"* ]] || { echo "$output"; return 1; }
+}
