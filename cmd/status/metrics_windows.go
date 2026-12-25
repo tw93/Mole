@@ -293,20 +293,16 @@ func driveBusType(device string) (uint32, error) {
 	return *(*uint32)(unsafe.Pointer(&out[storageBusTypeOffset])), nil
 }
 
-func readDiskIO() (uint64, uint64, error) {
-	counters, err := disk.IOCounters()
+func readDiskIO() (map[string]diskCounter, error) {
+	stats, err := disk.IOCounters()
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
-	if len(counters) == 0 {
-		return 0, 0, errors.New("no disk counters")
+	counters := make(map[string]diskCounter, len(stats))
+	for name, s := range stats {
+		counters[name] = diskCounter{read: s.ReadBytes, write: s.WriteBytes}
 	}
-	var read, write uint64
-	for _, c := range counters {
-		read += c.ReadBytes
-		write += c.WriteBytes
-	}
-	return read, write, nil
+	return counters, nil
 }
 
 // --- Network ---

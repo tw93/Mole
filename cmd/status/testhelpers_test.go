@@ -19,7 +19,7 @@ func stubPlatformForTest() {
 		return []DiskStatus{{Mount: `C:\`, Device: "C:", Total: 100 << 30, Used: 40 << 30, UsedPercent: 40}}, nil
 	}
 	readExternalDrives = func() (map[string]bool, error) { return map[string]bool{}, nil }
-	readDiskIOFunc = func() (uint64, uint64, error) { return 0, 0, nil }
+	readDiskIOFunc = func() (map[string]diskCounter, error) { return nil, nil }
 	readNetCountersFn = func() (map[string]netCounter, error) {
 		return map[string]netCounter{"Ethernet": {}}, nil
 	}

@@ -175,6 +175,10 @@ const smartStatusFailing = "failing"
 // Raw platform samples. The platform files fill these; everything that turns
 // them into rates, rankings, and snapshots lives here so it can be tested on
 // any OS.
+type diskCounter struct {
+	read, write uint64
+}
+
 type netCounter struct {
 	rx, tx uint64
 }
@@ -243,9 +247,8 @@ type Collector struct {
 	adapters     map[string]netAdapter
 	lastAdaptAt  time.Time
 
-	prevDiskRead  uint64
-	prevDiskWrite uint64
-	lastDiskAt    time.Time
+	prevDiskIO map[string]diskCounter
+	lastDiskAt time.Time
 
 	prevProcs    map[procKey]int64
 	lastProcAt   time.Time
@@ -562,26 +565,33 @@ func (e processEnrichment) apply(snapshot *MetricsSnapshot) {
 // --- Disk I/O ---
 
 func (c *Collector) collectDiskIO(now time.Time) DiskIOStatus {
-	read, write, err := readDiskIOFunc()
+	counters, err := readDiskIOFunc()
 	if err != nil {
 		return DiskIOStatus{}
 	}
-	if c.lastDiskAt.IsZero() {
-		c.prevDiskRead, c.prevDiskWrite = read, write
-		c.lastDiskAt = now
+	// Compare only volumes present in both samples. A new or returning
+	// drive can already have a large byte count from before this interval.
+	prev, last := c.prevDiskIO, c.lastDiskAt
+	c.prevDiskIO, c.lastDiskAt = counters, now
+	if len(prev) == 0 {
 		return DiskIOStatus{}
 	}
-	elapsed := now.Sub(c.lastDiskAt).Seconds()
+
+	var read, write uint64
+	for name, cur := range counters {
+		if old, ok := prev[name]; ok {
+			read += counterDelta(cur.read, old.read)
+			write += counterDelta(cur.write, old.write)
+		}
+	}
+	elapsed := now.Sub(last).Seconds()
 	if elapsed <= 0 {
 		elapsed = 1
 	}
-	status := DiskIOStatus{
-		ReadRate:  float64(counterDelta(read, c.prevDiskRead)) / 1024 / 1024 / elapsed,
-		WriteRate: float64(counterDelta(write, c.prevDiskWrite)) / 1024 / 1024 / elapsed,
+	return DiskIOStatus{
+		ReadRate:  float64(read) / 1024 / 1024 / elapsed,
+		WriteRate: float64(write) / 1024 / 1024 / elapsed,
 	}
-	c.prevDiskRead, c.prevDiskWrite = read, write
-	c.lastDiskAt = now
-	return status
 }
 
 func counterDelta(current, previous uint64) uint64 {

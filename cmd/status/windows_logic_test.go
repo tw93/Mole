@@ -189,6 +189,38 @@ func TestProcessInfoFromSamplesUsesOneCPUScale(t *testing.T) {
 	}
 }
 
+func TestCollectDiskIOTracksEachVolume(t *testing.T) {
+	stubPlatform(t)
+	counter := func(read, write uint64) diskCounter {
+		return diskCounter{read: read << 20, write: write << 20}
+	}
+	var c Collector
+	now := time.Unix(100, 0)
+	check := func(counters map[string]diskCounter, err error, read, write float64) {
+		t.Helper()
+		readDiskIOFunc = func() (map[string]diskCounter, error) { return counters, err }
+		got := c.collectDiskIO(now)
+		if got.ReadRate != read || got.WriteRate != write {
+			t.Errorf("disk I/O at %v = %+v, want read %g, write %g MiB/s", now, got, read, write)
+		}
+		now = now.Add(2 * time.Second)
+	}
+
+	check(map[string]diskCounter{"C:": counter(100, 200)}, nil, 0, 0)
+	// D: starts with a history and then disappears. Neither event hides C:.
+	check(map[string]diskCounter{"C:": counter(102, 204), "D:": counter(8192, 4096)}, nil, 1, 2)
+	check(map[string]diskCounter{"C:": counter(104, 206), "D:": counter(8196, 4102)}, nil, 3, 4)
+	check(map[string]diskCounter{"C:": counter(106, 210)}, nil, 1, 2)
+	check(map[string]diskCounter{"C:": counter(108, 212), "D:": counter(9000, 5000)}, nil, 1, 1)
+	// One counter can reset without affecting the other direction or volume.
+	check(map[string]diskCounter{"C:": counter(110, 0), "D:": counter(0, 5006)}, nil, 1, 3)
+	// A failed read keeps the four-second baseline. An empty sample clears it.
+	check(nil, errors.New("counters unavailable"), 0, 0)
+	check(map[string]diskCounter{"C:": counter(114, 8), "D:": counter(12, 5010)}, nil, 4, 3)
+	check(map[string]diskCounter{}, nil, 0, 0)
+	check(map[string]diskCounter{"C:": counter(4000, 6000)}, nil, 0, 0)
+}
+
 func TestCollectNetworkListsRoutedTunnelOnlyAndShowsDefaultIP(t *testing.T) {
 	stubPlatform(t)
 	c := NewCollector(ProcessWatchOptions{})
