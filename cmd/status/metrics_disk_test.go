@@ -1513,3 +1513,28 @@ func TestExtractPlistUintRequiresAnchoredInteger(t *testing.T) {
 		t.Fatalf("extractPlistUint malformed = (%d, nil), want parse error", got)
 	}
 }
+
+func TestDiskIORatesFloorsSubsecondInterval(t *testing.T) {
+	c := NewCollector(ProcessWatchOptions{})
+	base := time.Date(2026, 12, 26, 1, 0, 0, 0, time.UTC)
+	c.diskIORates(base, map[string]disk.IOCountersStat{
+		"disk0": {ReadBytes: 0, WriteBytes: 0},
+	})
+
+	const oneMiB = 1 << 20
+	// 1ms gap must clamp to minNetworkSampleInterval (100ms), capping rate at 10 MiB/s.
+	got := c.diskIORates(base.Add(time.Millisecond), map[string]disk.IOCountersStat{
+		"disk0": {ReadBytes: oneMiB, WriteBytes: 2 * oneMiB},
+	})
+	if got.ReadRate != 10 || got.WriteRate != 20 {
+		t.Fatalf("subsecond rates = (read=%.2f, write=%.2f), want (10.00, 20.00) MiB/s", got.ReadRate, got.WriteRate)
+	}
+
+	// Non-positive elapsed time falls back to 1s.
+	fallback := c.diskIORates(base, map[string]disk.IOCountersStat{
+		"disk0": {ReadBytes: 3 * oneMiB, WriteBytes: 2 * oneMiB},
+	})
+	if fallback.ReadRate != 2 || fallback.WriteRate != 0 {
+		t.Fatalf("non-positive elapsed rates = (read=%.2f, write=%.2f), want (2.00, 0.00) MiB/s", fallback.ReadRate, fallback.WriteRate)
+	}
+}
