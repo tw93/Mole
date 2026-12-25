@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -127,8 +128,15 @@ func collectDisksFromMounts() ([]DiskStatus, error) {
 		return disks[i].Total > disks[j].Total
 	})
 
-	if len(disks) > 3 {
-		disks = disks[:3]
+	// Health and diagnosis use this same list. Keep the two largest
+	// internal disks in place if a smaller root would miss the cut.
+	const limit = 3
+	if len(disks) > limit {
+		root := slices.IndexFunc(disks, func(d DiskStatus) bool { return d.Mount == "/" })
+		if root >= limit {
+			disks[limit-1] = disks[root]
+		}
+		disks = disks[:limit]
 	}
 
 	return disks, nil

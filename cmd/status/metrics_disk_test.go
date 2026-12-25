@@ -127,6 +127,41 @@ func TestCollectDisksKeepsTwoDistinctSameSizeDisks(t *testing.T) {
 	}
 }
 
+func TestCollectDisksKeepsRootWithinLimit(t *testing.T) {
+	origPartitions, origUsage := diskPartitionsFunc, diskUsageFunc
+	t.Cleanup(func() { diskPartitionsFunc, diskUsageFunc = origPartitions, origUsage })
+
+	diskPartitionsFunc = func(bool) ([]disk.PartitionStat, error) {
+		return []disk.PartitionStat{
+			{Device: "/dev/sda1", Mountpoint: "/", Fstype: "ext4"},
+			{Device: "/dev/sda2", Mountpoint: "/var", Fstype: "ext4"},
+			{Device: "/dev/sdb1", Mountpoint: "/home", Fstype: "ext4"},
+			{Device: "/dev/sdc1", Mountpoint: "/srv", Fstype: "ext4"},
+			{Device: "/dev/sdd1", Mountpoint: "/data", Fstype: "ext4"},
+		}, nil
+	}
+	for _, tc := range []struct {
+		rootGiB uint64
+		want    [3]string
+	}{
+		{200, [3]string{"/home", "/srv", "/"}},   // Smaller than all four data partitions.
+		{900, [3]string{"/home", "/", "/srv"}},   // Already visible.
+		{0, [3]string{"/home", "/srv", "/data"}}, // No usable root.
+	} {
+		sizes := map[string]uint64{"/": tc.rootGiB, "/home": 1024, "/srv": 800, "/data": 600, "/var": 400}
+		diskUsageFunc = func(path string) (*disk.UsageStat, error) {
+			return &disk.UsageStat{Path: path, Total: sizes[path] << 30}, nil
+		}
+		got, err := collectDisks()
+		if err != nil || len(got) != len(tc.want) {
+			t.Fatalf("root %d GiB: collectDisks() = %#v, %v; want three disks", tc.rootGiB, got, err)
+		}
+		if mounts := [3]string{got[0].Mount, got[1].Mount, got[2].Mount}; mounts != tc.want {
+			t.Errorf("root %d GiB: mounts = %v, want %v", tc.rootGiB, mounts, tc.want)
+		}
+	}
+}
+
 func TestCollectDisksDoesNotRunExternalCommands(t *testing.T) {
 	origPartitions, origUsage := diskPartitionsFunc, diskUsageFunc
 	origRunCmd, origCommandExists := runCmd, commandExists
