@@ -379,8 +379,12 @@ install_lock_reauthenticate() {
         return 1
     fi
     [[ -r /dev/tty && -w /dev/tty ]] || return 1
-    # shellcheck disable=SC2024 # sudo's own prompt belongs on the same terminal.
-    sudo -v < /dev/tty > /dev/tty 2> /dev/tty
+    # A detached session may pass the mode checks but fail to open /dev/tty.
+    # Leave the reason and retry to report_install_lock_failure in that case.
+    {
+        # shellcheck disable=SC2024 # sudo's own prompt belongs on the same terminal.
+        sudo -v < /dev/tty > /dev/tty 2> /dev/tty
+    } 2> /dev/null
 }
 
 install_lock_current_shell_pid() {
