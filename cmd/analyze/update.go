@@ -827,6 +827,10 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.deleteConfirm {
 		switch key {
 		case "enter":
+			// A resize can hide even the standalone prompt and its bundle hint.
+			if !m.deletePromptFits(m.deleteConfirmLines()) {
+				return m, nil
+			}
 			m.deleteConfirm = false
 			m.deleting = true
 			var deleteCount int64
