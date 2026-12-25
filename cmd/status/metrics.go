@@ -179,6 +179,12 @@ type netCounter struct {
 	rx, tx uint64
 }
 
+// netSample keeps an interface's counter together with the time it was read.
+type netSample struct {
+	netCounter
+	at time.Time
+}
+
 type netAdapter struct {
 	Name      string
 	IP        string
@@ -203,6 +209,7 @@ type procKey struct {
 const (
 	minNetworkSampleInterval = 100 * time.Millisecond
 	networkAdapterTTL        = 10 * time.Second
+	networkSampleTTL         = time.Minute
 	minProcessSampleWindow   = 250 * time.Millisecond
 	hardwareTTL              = 10 * time.Minute
 )
@@ -229,7 +236,7 @@ type Collector struct {
 	lastHWAt    time.Time
 	hasHardware bool
 
-	prevNet      map[string]netCounter
+	prevNet      map[string]netSample
 	lastNetAt    time.Time
 	rxHistoryBuf *RingBuffer
 	txHistoryBuf *RingBuffer
@@ -281,7 +288,7 @@ type processEnrichment struct {
 
 func NewCollector(options ProcessWatchOptions) *Collector {
 	c := &Collector{
-		prevNet:        make(map[string]netCounter),
+		prevNet:        make(map[string]netSample),
 		rxHistoryBuf:   NewRingBuffer(NetworkHistorySize),
 		txHistoryBuf:   NewRingBuffer(NetworkHistorySize),
 		prevProcs:      make(map[procKey]int64),
@@ -593,7 +600,7 @@ func (c *Collector) primeNetworkCounters(now time.Time) {
 	}
 	c.lastNetAt = now
 	for name, v := range counters {
-		c.prevNet[name] = v
+		c.prevNet[name] = netSample{netCounter: v, at: now}
 	}
 }
 
@@ -628,10 +635,9 @@ func (c *Collector) collectNetwork(now time.Time, adapters map[string]netAdapter
 	if c.lastNetAt.IsZero() {
 		c.lastNetAt = now
 		for name, v := range counters {
-			c.prevNet[name] = v
+			c.prevNet[name] = netSample{netCounter: v, at: now}
 		}
 	}
-	elapsed := max(now.Sub(c.lastNetAt).Seconds(), minNetworkSampleInterval.Seconds())
 
 	var result []NetworkStatus
 	for name, cur := range counters {
@@ -642,9 +648,12 @@ func (c *Collector) collectNetwork(now time.Time, adapters map[string]netAdapter
 			continue
 		}
 		prev, ok := c.prevNet[name]
-		if !ok {
+		// The TTL bounds gaps for missing interfaces. Consecutive polls can
+		// be more than a minute apart with --watch --interval 1m or longer.
+		if !ok || (!prev.at.Equal(c.lastNetAt) && now.Sub(prev.at) > networkSampleTTL) {
 			continue
 		}
+		elapsed := max(now.Sub(prev.at), minNetworkSampleInterval).Seconds()
 		result = append(result, NetworkStatus{
 			Name:          name,
 			RxRateMBs:     float64(counterDelta(cur.rx, prev.rx)) / 1024 / 1024 / elapsed,
@@ -655,9 +664,16 @@ func (c *Collector) collectNetwork(now time.Time, adapters map[string]netAdapter
 		})
 	}
 
+	// A successful poll may omit one interface. Keep its counter and time
+	// together across short gaps, without retaining departed interfaces forever.
 	c.lastNetAt = now
+	for name, previous := range c.prevNet {
+		if now.Sub(previous.at) > networkSampleTTL {
+			delete(c.prevNet, name)
+		}
+	}
 	for name, v := range counters {
-		c.prevNet[name] = v
+		c.prevNet[name] = netSample{netCounter: v, at: now}
 	}
 
 	sort.Slice(result, func(i, j int) bool {
