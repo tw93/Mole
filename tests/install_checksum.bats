@@ -2409,3 +2409,38 @@ EOF
 		return 1
 	}
 }
+
+@test "install lock without a controlling terminal reports only the admin refusal and retry" {
+	run python3 - "$PROJECT_ROOT" <<'PY'
+import subprocess
+import sys
+
+script = r"""
+set -euo pipefail
+source "$1/install.sh"
+INSTALL_DIR=/usr/bin
+[[ "$EUID" != 0 && ! -w "$INSTALL_DIR" ]] || exit 88
+install_lock_has_unsafe_ancestor() { return 1; }
+install_lock_command() { return 1; }
+install_lock_prepare_dir() { exit 89; }
+sudo() { exit 90; }
+# Exercise the real terminal redirection with all privileged operations stubbed.
+MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 acquire_install_lock || {
+    [[ "$INSTALL_LOCK_FAILURE" == no_admin ]] || exit 91
+    report_install_lock_failure
+    exit 1
+}
+exit 92
+"""
+p = subprocess.run(
+    ["/bin/bash", "--noprofile", "--norc", "-c", script, "bash", sys.argv[1]],
+    start_new_session=True, input="", text=True, capture_output=True, timeout=5,
+)
+lines = p.stdout.splitlines()
+if (p.returncode != 1 or p.stderr or len(lines) != 2
+        or "Admin access to /usr/bin" not in lines[0]
+        or "sudo -v && mo update" not in lines[1]):
+    sys.exit(f"status={p.returncode} stdout={p.stdout!r} stderr={p.stderr!r}")
+PY
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
