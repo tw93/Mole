@@ -401,7 +401,11 @@ clean_uv_cache() {
     # Free space, not du: hardlinked files cost nothing to keep.
     local before after
     before=$(get_free_space_kb "$dir")
-    if UV_LOCK_TIMEOUT=10 mole_c timeout 300 uv cache prune > /dev/null 2>&1; then
+    # --foreground here and on clean's other long cleanup commands: plain
+    # `timeout` moves its command to a process group of its own, where the
+    # terminal's Ctrl-C does not reach, so the INT trap waited until the command
+    # had finished. The expiry then signals only the command, not any children.
+    if UV_LOCK_TIMEOUT=10 mole_c timeout --foreground 300 uv cache prune > /dev/null 2>&1; then
         after=$(get_free_space_kb "$dir")
         log_operation clean REMOVED "$dir" "uv cache prune"
         if ((after > before)); then
@@ -470,7 +474,7 @@ clean_go_modcache() {
         return 0
     fi
     local ok=true
-    (cd / && mole_c env GOTOOLCHAIN=local GOFLAGS=-modcacherw GOMODCACHE="$dir" timeout 300 go clean -modcache > /dev/null 2>&1) || ok=false
+    (cd / && mole_c env GOTOOLCHAIN=local GOFLAGS=-modcacherw GOMODCACHE="$dir" timeout --foreground 300 go clean -modcache > /dev/null 2>&1) || ok=false
     local left=0
     [[ -d "$dir" ]] && left=$(mole_path_kb "$dir")
     if ((kb > left)); then
@@ -734,7 +738,7 @@ clean_flatpak_unused() {
     fi
     local before after
     before=$(mole_path_kb "$dir")
-    if mole_c timeout 900 flatpak uninstall --user --unused --noninteractive > /dev/null 2>&1; then
+    if mole_c timeout --foreground 900 flatpak uninstall --user --unused --noninteractive > /dev/null 2>&1; then
         after=$(mole_path_kb "$dir")
         log_operation clean REMOVED "$dir" "flatpak uninstall --user --unused, $(bytes_to_human_kb "$before") before, $(bytes_to_human_kb "$after") after"
         if ((before > after)); then

@@ -781,6 +781,28 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     [ -z "$(grep -- "--system" "$TEST_ROOT/flatpak.log")" ]
 }
 
+@test "Ctrl-C stops clean while uv, go or flatpak is still cleaning" {
+    local started="$TEST_ROOT/started" hang='touch "'"$TEST_ROOT"'/started"; exec sleep 30'
+    mkdir -p "$HOME/.cache/uv" "$HOME/go/pkg/mod/example.com" "$HOME/.local/share/flatpak/repo"
+    head -c 65536 /dev/zero > "$HOME/go/pkg/mod/example.com/blob"
+    fake_command uv "[[ \"\$1 \$2\" == 'cache dir' ]] && { echo \"\$HOME/.cache/uv\"; exit; }; $hang"
+    fake_command go "[[ \"\$1\" == env ]] && { printf '%s\n' \"\$HOME/go/pkg/mod\" \"\$HOME/go\"; exit; }; $hang"
+    fake_command flatpak "$hang"
+
+    local call idle='rule_owner_state() { return 1; }; '
+    for call in \
+        'clean_rule "uv cache" "$HOME/.cache/uv" "uv,uvx" "tool:uv"' \
+        'mole_mount_within() { return 1; }; clean_go_modcache "Go module cache" "$HOME/go/pkg/mod" "go"' \
+        'clean_flatpak_unused'; do
+        rm -f -- "$started"
+        run python3 "$MOLE_TEST_REPO/tests/clean_interrupt_pty.py" "$idle$call" "$started"
+        [[ "$output" == *"status=130"* && "$output" != *NEXT-STEP* ]] || {
+            echo "$call: $output"
+            return 1
+        }
+    done
+}
+
 @test "the system Flatpak installation is only reported: nothing runs sudo flatpak, the prompt omits it" {
     mkdir -p "$TEST_ROOT/sysflatpak/repo" "$HOME/.local/share/flatpak/repo"
     fake_command flatpak 'echo "$*" >> "'"$TEST_ROOT"'/flatpak.log"; [[ "$1" == list ]] && echo org.gnome.Platform/x86_64/48; exit 0'
