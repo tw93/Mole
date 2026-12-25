@@ -792,10 +792,10 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 mkdir -p "$HOME/.t3/worktrees/project/checkout" "$HOME/.t3/userdata" "$HOME/.t3/scratch"
-discover_project_dirs | grep "/.t3" || true
+discover_project_dirs | grep -F "$HOME/.t3"
 EOF
 
-	[ "$status" -eq 0 ]
+	[ "$status" -eq 0 ] || return 1
 	[ "$output" = "$HOME/.t3/worktrees" ] || return 1
 }
 
@@ -2693,6 +2693,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
+purge_artifact_in_use() { return 1; }
 artifact="$HOME/www/old-project/node_modules"
 mkdir -p "$artifact"
 printf 'payload\n' > "$artifact/file"
@@ -2719,6 +2720,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
+purge_artifact_in_use() { return 1; }
 for project in first second; do
     artifact="$HOME/www/$project/node_modules"
     mkdir -p "$artifact"
@@ -2754,6 +2756,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 purge_node_modules_is_protected() { return 1; }
+purge_artifact_in_use() { return 1; }
 for project in first second; do
     artifact="$HOME/www/$project/node_modules"
     mkdir -p "$artifact"

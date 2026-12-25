@@ -2296,20 +2296,21 @@ SCRIPT
 }
 
 @test "purge anchors relative project arguments to the matching process cwd" {
-    local root="$BATS_TEST_TMPDIR/relative"
-    mkdir -p "$root/tools" "$root/active" "$root/other/active" "$root/idle"
-    touch "$root/active/server.py"
-    (cd "$root/tools" && exec /usr/bin/perl -e 'sleep 20' ../active/server.py) &
+    # pgrep sees the whole host, but the cwd snapshot covers only this holder.
+    local root="$BATS_TEST_TMPDIR/relative" suffix="$$"
+    mkdir -p "$root/tools" "$root/active-$suffix" "$root/other/active-$suffix" "$root/idle-$suffix"
+    touch "$root/active-$suffix/server.py"
+    (cd "$root/tools" && exec /usr/bin/perl -e 'sleep 20' "../active-$suffix/server.py") &
     local holder=$!
     sleep 0.2
-    run env ROOT="$root" HOLDER="$holder" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SCRIPT'
+    run env ROOT="$root" SUFFIX="$suffix" HOLDER="$holder" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SCRIPT'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/clean/project.sh"
 root=$(cd "$ROOT" && pwd -P)
 _PURGE_OPEN_SNAPSHOT=$(LC_ALL=C /usr/sbin/lsof -a -p "$HOLDER" -d cwd -Fpfn 2> /dev/null)
 for project in active other/active idle; do
     rc=0
-    purge_node_project_running "$root/$project" || rc=$?
+    purge_node_project_running "$root/$project-$SUFFIX" || rc=$?
     echo "$project=$rc"
 done
 SCRIPT
