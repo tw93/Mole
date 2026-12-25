@@ -778,8 +778,16 @@ func protectedAnalyzeHomeRoots() []string {
 func containsProtectedRoot(path, protectedRoot string) bool {
 	// An absent runtime must not make an otherwise empty container directory
 	// undeletable. Unknown visibility still keeps its structural ancestors.
-	if _, err := os.Lstat(protectedRoot); os.IsNotExist(err) {
-		return false
+	if _, err := os.Lstat(protectedRoot); err != nil {
+		if os.IsNotExist(err) {
+			return false
+		}
+		cleanPath := filepath.Clean(path)
+		cleanProtected := filepath.Clean(protectedRoot)
+		if cleanPath == cleanProtected ||
+			strings.HasPrefix(cleanProtected, cleanPath+string(filepath.Separator)) {
+			return true
+		}
 	}
 	if resolved, err := filepath.EvalSymlinks(protectedRoot); err == nil &&
 		isPathWithinExistingRoot(resolved, path) {
