@@ -2541,6 +2541,60 @@ SCRIPT
     [[ "$output" == *"RC=13"* ]]
 }
 
+@test "safe_sudo_remove preserves validation signals and timeouts and logs skipped refusals" {
+    local target_dir="$TEST_DIR/sudo-val-target"
+    local log_home="$TEST_DIR/sudo-val-home"
+    mkdir -p "$target_dir" "$log_home/Library/Logs/mole"
+
+    # Signal (130) must propagate, set MOLE_CLEAN_CANCEL_STATUS, and stop a later call.
+    run env HOME="$log_home" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+MOLE_CURRENT_COMMAND="clean"
+MOLE_CLEAN_CANCEL_STATUS=0
+calls=0
+validate_path_for_deletion() {
+    calls=$((calls + 1))
+    return 130
+}
+safe_sudo_remove "$TARGET_DIR" && rc1=0 || rc1=$?
+safe_sudo_remove "$TARGET_DIR" && rc2=0 || rc2=$?
+echo "RC1=$rc1 RC2=$rc2 CANCEL=${MOLE_CLEAN_CANCEL_STATUS:-} CALLS=$calls"
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC1=130 RC2=130 CANCEL=130 CALLS=1"* ]] || { echo "$output"; return 1; }
+
+    # Timeout (124) must propagate and record cancellation rather than collapsing to 1.
+    run env HOME="$log_home" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="$target_dir" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+MOLE_CURRENT_COMMAND="clean"
+MOLE_CLEAN_CANCEL_STATUS=0
+validate_path_for_deletion() {
+    return 124
+}
+safe_sudo_remove "$TARGET_DIR" && rc=0 || rc=$?
+echo "RC=$rc CANCEL=${MOLE_CLEAN_CANCEL_STATUS:-}"
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC=124 CANCEL=124"* ]] || { echo "$output"; return 1; }
+
+    # Ordinary validation refusal must log a SKIPPED row with the validation reason.
+    run env HOME="$log_home" PROJECT_ROOT="$PROJECT_ROOT" TARGET_DIR="/private/var/folders/9d/abc/C/com.crowdstrike.falcon.App/com.apple.metalfe" MO_NO_OPLOG=0 /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+MOLE_CURRENT_COMMAND="clean"
+safe_sudo_remove "$TARGET_DIR" && rc=0 || rc=$?
+echo "RC=$rc"
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"RC=13"* ]] || { echo "$output"; return 1; }
+    local oplog="$log_home/Library/Logs/mole/operations.log"
+    [ -f "$oplog" ] || { echo "missing operations.log"; return 1; }
+    grep -q '\[clean\] SKIPPED /private/var/folders/9d/abc/C/com.crowdstrike.falcon.App/com.apple.metalfe (protected)' "$oplog" || { cat "$oplog"; return 1; }
+    ! grep -q ' REMOVED ' "$oplog" || { cat "$oplog"; return 1; }
+}
+
 @test "safe_sudo_find_delete never opens an interactive sudo prompt" {
     local target_dir="$TEST_DIR/sudo-find-target"
     local script="$TEST_DIR/sudo-find-delete-test.sh"

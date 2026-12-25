@@ -162,6 +162,9 @@ echo "$(rm -rf "$target")"
 command r\m -rf "$target"
 # A comment ending in a backslash does not continue onto the next shell line. \
 rm -rf "$target"
+echo `rm -rf "$target"`
+echo <(rm -rf "$target")
+echo >(find "$target" -delete)
 EOF
 
     run python3 "$audit" "$safe_fixture"
@@ -182,6 +185,9 @@ EOF
     [[ "$output" == *"$unsafe_fixture:10:"* ]] || return 1
     [[ "$output" == *"$unsafe_fixture:11:"* ]] || return 1
     [[ "$output" == *"$unsafe_fixture:13:"* ]] || return 1
+    [[ "$output" == *"$unsafe_fixture:14:"* ]] || return 1
+    [[ "$output" == *"$unsafe_fixture:15:"* ]] || return 1
+    [[ "$output" == *"$unsafe_fixture:16:"* ]] || return 1
     [[ "$output" == *"# SAFE:"* ]] || return 1
 }
 

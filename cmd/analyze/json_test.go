@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -476,5 +478,22 @@ func TestWriteJSONResultsSinglePathFailureWritesNothing(t *testing.T) {
 	}
 	if buf.Len() != 0 {
 		t.Errorf("stdout = %q, want empty for a failed single target", buf.String())
+	}
+}
+
+type closedJSONSink struct{}
+
+func (closedJSONSink) Write([]byte) (int, error) {
+	return 0, io.ErrClosedPipe
+}
+
+func TestWriteJSONResultsPreservesOutputErrors(t *testing.T) {
+	root := t.TempDir()
+	// A failed scan in a multi-target stream produces an error record.
+	// Failure to write that record must not become a generic scan error.
+	for _, targets := range [][]string{{root}, {filepath.Join(root, "missing"), root}} {
+		if err := writeJSONResults(closedJSONSink{}, targets, false); !errors.Is(err, io.ErrClosedPipe) {
+			t.Errorf("targets %v: got %v, want a wrapped write error", targets, err)
+		}
 	}
 }

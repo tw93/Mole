@@ -2369,7 +2369,14 @@ safe_sudo_remove() {
         return "$pending_clean_cancel"
     fi
 
-    if ! validate_path_for_deletion "$path"; then
+    local validation_rc=0
+    validate_path_for_deletion "$path" || validation_rc=$?
+    if [[ $validation_rc -ne 0 ]]; then
+        if mole_rc_timeout_or_signal "$validation_rc"; then
+            _mole_record_clean_cancellation "$validation_rc"
+            return "$validation_rc"
+        fi
+        log_operation "${MOLE_CURRENT_COMMAND:-clean}" "SKIPPED" "$path" "${_MOLE_VALIDATION_REASON:-protected}"
         if declare -f should_protect_path > /dev/null 2>&1 && should_protect_path "$path"; then
             debug_log "Skipped sudo remove for protected path: $path"
             return "$MOLE_ERR_PROTECTED_PATH"

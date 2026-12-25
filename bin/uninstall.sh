@@ -2815,10 +2815,7 @@ main() {
     log_operation_session_start "uninstall"
 
     hide_cursor
-    if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
-        echo -e "${YELLOW}${ICON_DRY_RUN} DRY RUN MODE${NC}, No app files or settings will be modified"
-        printf '\n'
-    fi
+    uninstall_show_dry_run_notice
 
     # Direct uninstall by app name
     if [[ ${#app_name_args[@]} -gt 0 ]]; then
@@ -2848,10 +2845,9 @@ main() {
             return 1
         fi
 
+        # No clear here: the scan spinner erases its own line, so all a clear
+        # could wipe is the dry-run notice and the warnings for skipped names.
         show_cursor
-        # Clearing would wipe the skipped name's list of matching apps before
-        # the preview of what the other names selected.
-        [[ "$MOLE_UNINSTALL_NAME_AMBIGUOUS" == true ]] || clear_screen
         local selection_count=${#selected_apps[@]}
         _uninstall_print_selected_summary "Matched ${selection_count} app(s):"
 
@@ -2972,6 +2968,7 @@ main() {
         show_cursor
         clear_screen
         printf '\033[2J\033[H' >&2
+        uninstall_show_dry_run_notice
         local selection_count=${#selected_apps[@]}
         if [[ $selection_count -eq 0 ]]; then
             echo "No apps selected"
