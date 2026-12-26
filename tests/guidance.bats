@@ -11,6 +11,12 @@ REPO="$(cd "$(dirname "${BATS_TEST_FILENAME}")/.." && pwd)"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "every guidance budget check catches its own defect" {
+    command -v python3 > /dev/null 2>&1 || skip "python3 not available"
+    run python3 "$REPO/scripts/check_guidance_budget.py" --self-test
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "shell source keeps clear of the banned package-manager, BSD and environment forms" {
     command -v python3 > /dev/null 2>&1 || skip "python3 not available"
     run python3 "$REPO/scripts/check_source_bans.py"
