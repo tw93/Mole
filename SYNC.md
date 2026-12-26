@@ -230,6 +230,8 @@ Mole CLI (Linux) and Mole CLI (macOS) use each interface's previous counter and 
 
 On 2026-12-19, `TestNetworkRatesAcrossLongWatchIntervals` reproduced the same expiry of consecutive samples on Linux `c8692bbc` and macOS branch `e9aa6e20`. Both fixes keep a baseline across consecutive slow polls and expire it after an interface goes missing. The Linux CLI retained the interface on the first 61-second watch tick. Windows uses a separate counter implementation without this expiry.
 
+Mole CLI (macOS) [#2716](https://github.com/tw93/Mole/pull/2716) sets a 100 ms minimum for disk rate intervals. In Mole CLI (Linux), `cmd/status/metrics.go` timestamps each disk and network poll as it starts, preserving short disk intervals and the existing network minimum. `TestFullCollectionTimesIOAfterCPUSample` checks that both polls are timed after the CPU sample.
+
 ## 2026-12-12 Analyze overview snapshots
 
 Mole CLI (Linux) implements the cross-process cache contract from Mole CLI (macOS) [#2398](https://github.com/tw93/Mole/pull/2398) in `cmd/analyze/cache.go`. `TestOverviewSnapshotAcrossProcesses` verifies that a warm reader, a writer and an invalidation all preserve another process's refresh and removal. Mole CLI (Windows) has no shared overview JSON store.
