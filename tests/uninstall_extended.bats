@@ -3129,6 +3129,42 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "uninstall warns only for a loaded reviewed daemon pointing into the removed app (#2731)" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+
+app="$HOME/NetBird.app"
+plist=/Library/LaunchDaemons/netbird.plist
+review=$(printf '%s' "$plist" | base64)
+detail="NetBird|$app|io.netbird.client|0|||false|false|false|||$review|"
+# The GUI is gone, but its installer left an absolute symlink to the missing binary.
+ln -s "$app/Contents/MacOS/netbird" "$HOME/netbird"
+loaded_program="$HOME/netbird"
+loaded_plist="$plist"
+run_with_timeout() { shift; "$@"; }
+launchctl() {
+    [[ "$1" == print && "$2" == system/netbird ]] || return 113
+    printf 'system/netbird = {\n\tpath = %s\n\tprogram = %s\n}\n' "$loaded_plist" "$loaded_program"
+}
+check_job() { _uninstall_match_loaded_background_items "$detail" -- "$app"; }
+[[ "$(check_job)" == NetBird ]] || exit 1
+loaded_plist=/Library/LaunchDaemons/other.plist
+[[ -z "$(check_job)" ]] || exit 1
+loaded_plist="$plist"
+loaded_program="$HOME/NetBird.app.backup/netbird"
+[[ -z "$(check_job)" ]] || exit 1
+loaded_program="$HOME/netbird"
+launchctl() { return 113; }
+[[ -z "$(check_job)" ]] || exit 1
+unlink "$HOME/netbird"
+EOF
+
+    [ "$status" -eq 0 ]
+}
+
 @test "_uninstall_match_loaded_background_items stays quiet in test mode" {
     # Test mode must not probe launchctl at all; summaries stay silent so
     # end-to-end uninstall tests never see a background-item warning.

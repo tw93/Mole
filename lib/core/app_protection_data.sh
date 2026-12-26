@@ -653,9 +653,6 @@ readonly DATA_PROTECTED_BUNDLES=(
 )
 
 # Generic app-name words that collide with many unrelated LaunchAgents/Daemons.
-# When an app's display name is exactly one of these, name-based plist matching
-# is skipped (bundle-id matching still applies) so we never delete third-party or
-# system agents that merely share the word. Shared by find_app_files() (user
-# LaunchAgents) and find_app_system_files() (system LaunchAgents/Daemons) so the
-# two scans stay symmetric.
+# find_app_files uses these to prioritize user LaunchAgents. System job review
+# applies the case-insensitive guard in _mole_uninstall_is_common_app_name.
 readonly LAUNCH_AGENT_NAME_COMMON_WORDS="Music|Notes|Photos|Finder|Safari|Preview|Calendar|Contacts|Messages|Reminders|Clock|Weather|Stocks|Books|News|Podcasts|Voice|Files|Store|System|Helper|Agent|Daemon|Service|Update|Sync|Backup|Cloud|Manager|Monitor|Server|Client|Worker|Runner|Launcher|Driver|Plugin|Extension|Widget|Utility"

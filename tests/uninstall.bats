@@ -309,6 +309,38 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "find_app_system_files reviews case variants of the exact launchd name (#2731)" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+
+# Redirect the system roots, not the find predicates, to exercise real filename matching.
+_mole_uninstall_materialize_find0() {
+    local out="$1" base="$2"
+    shift 2
+    case "$base" in
+        /Library/LaunchAgents|/Library/LaunchDaemons) /usr/bin/find "$HOME$base" "$@" > "$out" ;;
+        *) : > "$out" ;;
+    esac
+}
+agents="$HOME/Library/LaunchAgents"
+daemons="$HOME/Library/LaunchDaemons"
+mkdir -p "$agents" "$daemons"
+touch "$daemons/netbird.plist" "$agents/NETBIRD.plist" "$daemons/com.vendor.NetBird.helper.plist" \
+    "$daemons/com.apple.NetBird.plist" "$daemons/netbirdbackup.plist" "$daemons/helper.plist"
+result=$(find_app_system_files io.netbird.client NetBird)
+[[ "$result" == *"$daemons/netbird.plist"* ]] || exit 1
+[[ "$result" == *"$agents/NETBIRD.plist"* ]] || exit 1
+[[ "$result" == *"$daemons/com.vendor.NetBird.helper.plist"* ]] || exit 1
+[[ "$result" != *"$daemons/com.apple.NetBird.plist"* ]] || exit 1
+[[ "$result" != *"$daemons/netbirdbackup.plist"* ]] || exit 1
+result=$(find_app_system_files com.example.tool hElPeR)
+[[ "$result" != *"$daemons/helper.plist"* ]] || exit 1
+EOF
+
+    [ "$status" -eq 0 ]
+}
+
 # The previous "${bundle_id}*.plist" glob over-matched: bundle "com.foo"
 # would harvest "com.foobar.plist" and "com.foobaz.plist" from unrelated
 # vendors. The dot-anchored alternation only matches at the dot boundary.
