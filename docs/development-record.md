@@ -2,6 +2,10 @@
 
 This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid Windows app or the macOS CLI. Read [AGENTS.md](../AGENTS.md) and the area rules in `.claude/rules/` for current policy and [development pitfalls](development-pitfalls.md) for reusable lessons. Git history retains individual edits; this file records completed batches and their delivery boundaries. Recheck live state before resuming work.
 
+## 2026-12-26 Status hardware capacity
+
+[CLI-SYNC-42](../SYNC.md) and [I-45](incidents.md#incidents) cover recovery from a partial refresh. With simulated readings on V1.48.0-windows and `8855fdeb`, the header still showed 512 GB after the 128 GB system drive returned. The collector regression, Go suite, race tests and Windows lint passed on macOS. Both Windows architectures cross-built. Native collection was not exercised locally.
+
 ## 2026-12-26 Analyze Recycle Bin confirmation
 
 [CLI-SYNC-40](../SYNC.md) and [I-44](incidents.md#incidents) cover the confirmation in both lists. At 80 columns the pinned Bubble Tea renderer cut the instructions to "Press En" after a 43-character name on V1.48.0-windows and `ad44dddb`. The renderer checks, Go suite and race tests passed on macOS with the fix. The commands and Analyze tests cross-compiled for Windows amd64 and arm64. Native console behavior and release delivery remain unverified.
