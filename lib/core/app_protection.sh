@@ -1453,7 +1453,7 @@ find_vendor_nested_app_paths() {
         while IFS= read -r -d '' candidate; do
             parent_dir="${candidate%/*}"
             parent_base="${parent_dir##*/}"
-            parent_lower=$(_mole_uninstall_lower "$parent_base")
+            mole_ascii_lowercase parent_lower "$parent_base"
             parent_compact="${parent_lower//[ -]/}"
             # The bundle id's last word names the product only under the word
             # before it. Under the domain's folder that word may be another
@@ -3349,7 +3349,7 @@ find_app_receipt_files() {
                 fi
 
                 # Normalize path (remove duplicate slashes)
-                clean_path=$(tr -s "/" <<< "$clean_path")
+                [[ "$clean_path" != *"//"* ]] || clean_path=$(tr -s "/" <<< "$clean_path")
 
                 if receipt_payload_path_is_allowlisted "$clean_path" "$bundle_id" && [[ -e "$clean_path" ]]; then
                     # Skip top-level directories
@@ -3379,8 +3379,7 @@ find_app_receipt_files() {
 receipt_payload_path_is_allowlisted() {
     local clean_path="$1"
     local bundle_id="$2"
-    local base
-    base=$(basename "$clean_path")
+    local base="${clean_path##*/}"
 
     [[ -n "$clean_path" && -n "$bundle_id" ]] || return 1
     mole_is_reverse_dns_bundle_id "$bundle_id" || return 1
