@@ -3864,7 +3864,8 @@ mole_agent_recorded_repositories() {
         rest="${candidate#"$base"}"
         first="${rest%%/*}"
         [[ -n "$first" && "$first" != .* ]] || return 1
-        case "$(printf '%s' "$first" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
+        mole_ascii_lowercase first "$first"
+        case "$first" in
             library | desktop | documents | downloads) return 1 ;;
         esac
         for mount in "${mounts[@]+"${mounts[@]}"}"; do
@@ -3883,7 +3884,8 @@ mole_agent_recorded_repositories() {
     while IFS= read -r raw; do
         [[ $considered -lt 4000 ]] || break
         [[ "$raw" == "$base"* && "/$raw/" != *"/./"* && "/$raw/" != *"/../"* ]] || continue
-        path=$(printf '%s' "$raw" | tr -s '/')
+        path="$raw"
+        [[ "$raw" != *"//"* ]] || path=$(printf '%s' "$raw" | tr -s '/')
         path="${path%/}"
         # Cut at a worktree container below HOME only: HOME's own path may
         # hold one, as a checkout's test HOME does.
