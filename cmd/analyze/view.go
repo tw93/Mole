@@ -446,7 +446,7 @@ func (m model) viewContent() string {
 		// even that can crowd out the prompt, so give it the whole screen.
 		if m.deleteConfirm && m.height > 0 && strings.Count(b.String(), "\n")+1+len(message) > m.height {
 			if len(message) > m.height {
-				return "Resize to confirm or Esc to cancel"
+				return "Esc cancel | Resize"
 			}
 			return strings.Join(message, "\n")
 		}
@@ -464,6 +464,7 @@ func (m model) deleteMessageLines() []string {
 	if m.inOverviewMode() {
 		return nil
 	}
+	var target string
 	var b strings.Builder
 	if m.deleteConfirm && m.deleteTarget != nil {
 		var deleteCount int
@@ -491,17 +492,20 @@ func (m model) deleteMessageLines() []string {
 			}
 		}
 
+		name, size, state := m.deleteTarget.Name, m.deleteTarget.Size, m.deleteTarget.State
 		if deleteCount > 1 {
-			fmt.Fprintf(&b, "%sMove to Trash:%s %d items, %s  %sPress Enter to confirm  |  ESC cancel%s\n",
-				colorRed, colorReset,
-				deleteCount, measuredSizeLabel(totalDeleteSize, deleteState),
-				colorGray, colorReset)
-		} else {
-			fmt.Fprintf(&b, "%sMove to Trash:%s %s, %s  %sPress Enter to confirm  |  ESC cancel%s\n",
-				colorRed, colorReset,
-				m.deleteTarget.Name, measuredSizeLabel(m.deleteTarget.Size, m.deleteTarget.State),
-				colorGray, colorReset)
+			name, size, state = fmt.Sprintf("%d items", deleteCount), totalDeleteSize, deleteState
 		}
+		target = fmt.Sprintf("%sMove to Trash:%s %s, %s", colorRed, colorReset, name, measuredSizeLabel(size, state))
+		keys := colorGray + "Press Enter to confirm  |  ESC cancel" + colorReset
+		if m.width > 0 && displayWidth(target)+2+displayWidth(keys) > m.width {
+			// Wrap the filename by cells. Word wrapping can put a hyphen
+			// just past the right edge when a space fills the line.
+			target = ansi.Hardwrap(target, m.width, true) + "\n"
+		} else {
+			target += "  "
+		}
+		fmt.Fprintln(&b, keys)
 		if deleteCount > 1 && hasAppBundle {
 			fmt.Fprintf(&b, "%sOnly the app bundle moves to Trash. Use mo uninstall <App> to also remove support files.%s\n",
 				colorYellow, colorReset)
@@ -518,7 +522,7 @@ func (m model) deleteMessageLines() []string {
 	if m.width > 0 {
 		text = ansi.Wrap(text, m.width, "/")
 	}
-	return strings.Split(text, "\n")
+	return strings.Split(target+text, "\n")
 }
 
 func (m model) listViewport(isLargeFiles bool) int {
