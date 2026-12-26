@@ -273,6 +273,53 @@ func TestCollectProxyLabelsRoutedTunnelAsTunnel(t *testing.T) {
 	}
 }
 
+func TestCollectorRefreshesHardwareCapacity(t *testing.T) {
+	t.Setenv("SystemDrive", "C:")
+	stubPlatform(t)
+	c := NewCollector(ProcessWatchOptions{})
+	reads := 0
+	readHardwareFunc = func() HardwareInfo {
+		reads++
+		return HardwareInfo{Model: "Test PC"}
+	}
+	// A failed system drive probe can leave a second, larger drive visible.
+	other := DiskStatus{Mount: "Y:\\", Total: 512 << 30}
+	system := DiskStatus{Mount: systemDriveMount(), Total: 128 << 30}
+	rows := []DiskStatus{other}
+	readDisksFunc = func(map[string]bool) ([]DiskStatus, error) { return rows, nil }
+	goodMemory := readMemoryFunc
+	readMemoryFunc = func() (MemoryStatus, error) { return MemoryStatus{}, errors.New("memory unavailable") }
+	if _, err := c.Collect(); err == nil {
+		t.Fatal("expected memory error")
+	}
+
+	// Successful samples must update the header and watch JSON without
+	// re-reading the machine identity during its ten-minute cache window.
+	readMemoryFunc = goodMemory
+	for _, collect := range []func() (MetricsSnapshot, error){c.CollectFast, c.CollectProcesses, c.Collect} {
+		rows = []DiskStatus{system, other}
+		snapshot, err := collect()
+		if err != nil {
+			t.Fatal(err)
+		}
+		hw := snapshot.Hardware
+		if hw.DiskSize != humanBytes(system.Total) || hw.TotalRAM != humanBytes(snapshot.Memory.Total) {
+			t.Fatalf("after recovery: %+v, want %s disk and %s RAM", hw, humanBytes(system.Total), humanBytes(snapshot.Memory.Total))
+		}
+		if hw.Model != "Test PC" || reads != 1 {
+			t.Fatalf("expected cached identity, got %+v after %d reads", hw, reads)
+		}
+	}
+
+	// A later partial refresh must not replace a known system drive with Y:.
+	rows = []DiskStatus{other}
+	c.lastHWAt = time.Now().Add(-hardwareTTL - time.Second)
+	snapshot, err := c.Collect()
+	if err != nil || snapshot.Hardware.DiskSize != humanBytes(system.Total) || reads != 2 {
+		t.Fatalf("partial refresh: %+v, hardware reads = %d, err = %v", snapshot.Hardware, reads, err)
+	}
+}
+
 func TestCollectorMarksCachedProcessesStaleOnFastSnapshot(t *testing.T) {
 	stubPlatform(t)
 	c := NewCollector(ProcessWatchOptions{})

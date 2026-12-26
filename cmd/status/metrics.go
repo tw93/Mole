@@ -236,9 +236,7 @@ var (
 )
 
 type Collector struct {
-	hardware    HardwareInfo
-	lastHWAt    time.Time
-	hasHardware bool
+	lastHWAt time.Time
 
 	prevNet      map[string]netSample
 	lastNetAt    time.Time
@@ -406,7 +404,7 @@ func (c *Collector) collect(includeProcesses, full bool) (MetricsSnapshot, error
 			},
 		)
 	}
-	hwDue := full && (!c.hasHardware || now.Sub(c.lastHWAt) > hardwareTTL)
+	hwDue := full && (!c.hasEnrichment || now.Sub(c.lastHWAt) > hardwareTTL)
 	var hwStatic HardwareInfo
 	if hwDue {
 		tasks = append(tasks, func() error { hwStatic = readHardwareFunc(); return nil })
@@ -415,18 +413,23 @@ func (c *Collector) collect(includeProcesses, full bool) (MetricsSnapshot, error
 	mergeErr := collectConcurrently(tasks...)
 
 	if hwDue {
-		c.hardware = finishHardware(hwStatic, collected.memStats.Total, collected.diskStats)
+		// Keep the last measured capacities if this refresh missed either one.
+		hwStatic.TotalRAM = next.hardware.TotalRAM
+		hwStatic.DiskSize = next.hardware.DiskSize
+		next.hardware = hwStatic
 		c.lastHWAt = now
-		c.hasHardware = true
 	}
 
-	uptime := readUptimeFunc()
-	snapshot := c.snapshotFromMetrics(now, uptime, collected)
 	if full {
-		next.hardware = snapshot.Hardware
 		c.enrichment = next
 		c.hasEnrichment = true
 	}
+	// Only the machine identity needs the ten-minute cache. Every sample
+	// already reads memory and disks, including the first fast snapshot.
+	c.enrichment.hardware = finishHardware(c.enrichment.hardware, collected.memStats.Total, collected.diskStats)
+
+	uptime := readUptimeFunc()
+	snapshot := c.snapshotFromMetrics(now, uptime, collected)
 	c.applyEnrichment(&snapshot, collected.hasProcesses)
 	if collected.hasProcesses {
 		c.cacheProcessEnrichment(snapshot)
@@ -438,7 +441,7 @@ func finishHardware(hw HardwareInfo, totalRAM uint64, disks []DiskStatus) Hardwa
 	if totalRAM > 0 {
 		hw.TotalRAM = humanBytes(totalRAM)
 	}
-	if disk, ok := rootDisk(disks); ok && disk.Total > 0 {
+	if disk, ok := systemDisk(disks); ok && disk.Total > 0 {
 		hw.DiskSize = humanBytes(disk.Total)
 	}
 	return hw
@@ -477,10 +480,6 @@ func (c *Collector) snapshotFromMetrics(now time.Time, uptime uint64, collected 
 	c.watchMu.Unlock()
 
 	host, _ := os.Hostname()
-	var hw HardwareInfo
-	if c.hasHardware {
-		hw = c.hardware
-	}
 
 	return MetricsSnapshot{
 		CollectedAt:    now,
@@ -489,7 +488,6 @@ func (c *Collector) snapshotFromMetrics(now time.Time, uptime uint64, collected 
 		Uptime:         formatUptime(uptime),
 		UptimeSeconds:  uptime,
 		Procs:          c.processTotal,
-		Hardware:       hw,
 		HealthScore:    score,
 		HealthScoreMsg: scoreMsg,
 		CPU:            collected.cpuStats,

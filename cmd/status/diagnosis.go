@@ -74,13 +74,21 @@ func leadingMemoryProcess(procs []ProcessInfo) (ProcessInfo, bool) {
 	return best, len(procs) > 0
 }
 
-// rootDisk is the Windows system drive, the counterpart of "/" on macOS.
-func rootDisk(disks []DiskStatus) (DiskStatus, bool) {
+// Only the system drive can supply the cached hardware capacity.
+func systemDisk(disks []DiskStatus) (DiskStatus, bool) {
 	system := systemDriveMount()
 	for _, disk := range disks {
 		if strings.EqualFold(disk.Mount, system) {
 			return disk, true
 		}
+	}
+	return DiskStatus{}, false
+}
+
+// The live display can still fall back to another readable drive.
+func rootDisk(disks []DiskStatus) (DiskStatus, bool) {
+	if disk, ok := systemDisk(disks); ok {
+		return disk, true
 	}
 	if len(disks) == 0 {
 		return DiskStatus{}, false
