@@ -341,7 +341,8 @@ func collectProxyFromTunInterfaces() ProxyStatus {
 	for _, s := range stats {
 		lower := strings.ToLower(s.Name)
 		if strings.HasPrefix(lower, "utun") || strings.HasPrefix(lower, "tun") {
-			if s.BytesRecv+s.BytesSent > 0 {
+			// macOS system utuns send a few packets and never receive one.
+			if s.BytesRecv > 0 {
 				activeTun = append(activeTun, s.Name)
 			}
 		}

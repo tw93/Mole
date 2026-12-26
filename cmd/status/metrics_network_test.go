@@ -298,6 +298,30 @@ func TestTunnelInterfaceIsNotReportedAsAProxy(t *testing.T) {
 	}
 }
 
+func TestSendOnlySystemTunnelsAreNotReported(t *testing.T) {
+	// macOS keeps utun interfaces for system services that send a few packets
+	// and never receive one. Alone they are no tunnel, and next to a VPN they
+	// must not supply its name.
+	original := ioCountersFunc
+	t.Cleanup(func() { ioCountersFunc = original })
+
+	counters := []gopsutilnet.IOCountersStat{
+		{Name: "utun0", BytesSent: 11020},
+		{Name: "utun1", BytesSent: 80},
+	}
+	ioCountersFunc = func(bool) ([]gopsutilnet.IOCountersStat, error) {
+		return counters, nil
+	}
+	if got := collectProxyFromTunInterfaces(); got.Enabled {
+		t.Fatalf("send-only system tunnels reported as active: %+v", got)
+	}
+
+	counters = append(counters, gopsutilnet.IOCountersStat{Name: "utun5", BytesRecv: 20, BytesSent: 30})
+	if got := collectProxyFromTunInterfaces(); got.Host != "utun5" {
+		t.Fatalf("expected only the tunnel carrying traffic, got %+v", got)
+	}
+}
+
 func TestTunnelHintDoesNotExpandProxyJSONContract(t *testing.T) {
 	encoded, err := json.Marshal(ProxyStatus{
 		Enabled:  true,
