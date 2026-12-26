@@ -41,9 +41,9 @@ EOF
 }
 
 @test "cleanup sizing counts all internal hardlinks once and follows no symlinks" {
-    mkdir "$SANDBOX/tree"
+    mkdir -p "$SANDBOX/tree/folder"
     dd if=/dev/urandom of="$SANDBOX/tree/data" bs=4096 count=8 2>/dev/null
-    ln "$SANDBOX/tree/data" "$SANDBOX/tree/link"
+    ln "$SANDBOX/tree/data" "$SANDBOX/tree/folder/link"
     ln -s "$SANDBOX/tree/data" "$SANDBOX/symlink"
     run env PROJECT_ROOT="$PROJECT_ROOT" SANDBOX="$SANDBOX" /bin/bash <<'EOF'
 set -euo pipefail
@@ -62,16 +62,40 @@ EOF
 @test "cleanup sizing does not report shared APFS clone blocks as freed" {
     dd if=/dev/urandom of="$SANDBOX/original" bs=4096 count=64 2>/dev/null
     /bin/cp -c "$SANDBOX/original" "$SANDBOX/clone" || skip "APFS clone unavailable"
+    /bin/cp -c "$SANDBOX/original" "$SANDBOX/edited"
+    dd if=/dev/urandom of="$SANDBOX/edited" bs=4096 count=1 conv=notrunc 2>/dev/null
+    touch "$SANDBOX/resource"
+    dd if=/dev/urandom of="$SANDBOX/resource/..namedfork/rsrc" bs=4096 count=64 2>/dev/null
+    /bin/cp -c "$SANDBOX/resource" "$SANDBOX/resource-clone"
+    /usr/bin/perl -e 'open my $f, ">", $ARGV[0] or die $!; truncate($f, 64*1024*1024) or die $!' "$SANDBOX/sparse"
+    dd if=/dev/urandom of="$SANDBOX/sparse/..namedfork/rsrc" bs=4096 count=64 2>/dev/null
     run env PROJECT_ROOT="$PROJECT_ROOT" SANDBOX="$SANDBOX" /bin/bash <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/clean.sh"
 clone=$(get_cleanup_path_size_kb "$SANDBOX/clone")
-printf "clone=%s\n" "$clone"
-[[ "$clone" -eq 0 ]] || exit 1
+edited=$(get_cleanup_path_size_kb "$SANDBOX/edited")
+resource=$(get_cleanup_path_size_kb "$SANDBOX/resource-clone")
+sparse=$(get_cleanup_path_size_kb "$SANDBOX/sparse")
+printf "clone=%s edited=%s resource=%s sparse=%s\n" "$clone" "$edited" "$resource" "$sparse"
+[[ "$clone" -eq 0 && "$edited" -gt 0 && "$edited" -lt 256 && "$resource" -eq 0 && "$sparse" -eq 0 ]] || exit 1
 echo CHECKED
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *CHECKED* ]]
+}
+
+@test "cleanup sizing does not report blocks held by an APFS snapshot as freed" {
+    # macOS runs from a snapshot of its system volume, which holds this file.
+    local held="/System/Library/Fonts/Apple Color Emoji.ttc"
+    [[ -s "$held" && "$(/sbin/mount)" == *" on / (apfs, sealed,"* && "$(/usr/bin/stat -f %Sf "$held")" != *compressed* ]] ||
+        skip "no uncompressed file in a system snapshot"
+    run env PROJECT_ROOT="$PROJECT_ROOT" HELD="$held" /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+printf "held=%s\n" "$(get_cleanup_path_size_kb "$HELD")"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == "held=0" ]] || { echo "$output"; return 1; }
 }
 
 prelude() {
