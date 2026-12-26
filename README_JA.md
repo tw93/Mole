@@ -189,6 +189,8 @@ MOLE_TIMEOUT_HINT_SCAN_SEC=60 MOLE_TIMEOUT_MEDIUM_PROBE_SEC=15 mo clean
 
 `mo clean` は安全なキャッシュ、ログ、一時ファイル、開発ツールキャッシュ、アンインストール済みアプリの残留物を探索して削除します。既定で `~/.Trash` を空にするので、残したい場合は `mo clean --whitelist` で Trash を選択してください。同じメニューで保持したいキャッシュも保護でき、`/Volumes/*/.Trashes` などのボリュームのゴミ箱は一緒には空になりません。選択内容は `~/.config/mole/whitelist` に保存されます。独自のパスを追加する前に、メニューを開いてEnterで選択内容を保存し、そのあと1行に1パスずつ追記してください。ファイルが存在するとオプションの標準ルールは置き換えられますが、組み込みの安全保護は引き続き有効です。
 
+`mo clean --dry-run` の `⊙ Mail data` は確認用に `~/Library/Mail` のサイズを表示するだけで、`Potential space` には含まれません。`Apple Mail cache` は `~/Library/Caches/com.apple.mail` を指します。`Mail Downloads` にある未編集のコピーのうち、削除条件を満たすもの（既定では 30 日を超えたもの）は `Would clean N mail attachments` として別に表示されます。
+
 ```text
 $ mo clean
 

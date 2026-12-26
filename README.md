@@ -189,6 +189,8 @@ The examples below are shortened. Available items, sizes, and skip reasons depen
 
 `mo clean` reviews known-safe caches, logs, temporary files, developer artifacts, and leftovers from apps that are no longer installed. It empties `~/.Trash` by default; to keep it, select Trash in `mo clean --whitelist`, the same menu that protects caches you want to keep. Volume Trashes such as `/Volumes/*/.Trashes` are not emptied with it. Selections persist in `~/.config/mole/whitelist`. Before adding custom paths, open the menu and press Enter to save the selections, then append one path per line. An existing file replaces the optional defaults; built-in safety protections still apply.
 
+In `mo clean --dry-run`, `⊙ Mail data` shows the size of `~/Library/Mail` for review only and adds nothing to `Potential space`. `Apple Mail cache` is `~/Library/Caches/com.apple.mail`. Eligible untouched copies in `Mail Downloads` (over 30 days old by default) appear separately as `Would clean N mail attachments`.
+
 ```text
 $ mo clean
 

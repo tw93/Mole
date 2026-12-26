@@ -189,6 +189,8 @@ Les exemples suivants sont abrégés. Les éléments détectés, les tailles et 
 
 `mo clean` analyse les caches sûrs, les journaux, les fichiers temporaires, les dossiers de développement et les résidus d'applications désinstallées. Il vide `~/.Trash` par défaut ; pour le conserver, sélectionnez Trash dans `mo clean --whitelist`, le même menu qui préserve les caches à garder. Les corbeilles de volume telles que `/Volumes/*/.Trashes` ne sont pas vidées par cette opération. La sélection est enregistrée dans `~/.config/mole/whitelist`. Avant d'ajouter des chemins personnalisés, ouvrez le menu et appuyez sur Entrée pour enregistrer la sélection, puis ajoutez un chemin par ligne. Un fichier existant remplace les règles par défaut optionnelles ; les protections de sécurité intégrées s'appliquent toujours.
 
+Dans `mo clean --dry-run`, `⊙ Mail data` indique la taille de `~/Library/Mail` à titre informatif, sans l'inclure dans `Potential space`. `Apple Mail cache` correspond à `~/Library/Caches/com.apple.mail`. Les copies non modifiées de `Mail Downloads` qui peuvent être supprimées (plus de 30 jours par défaut) figurent séparément sous la mention `Would clean N mail attachments`.
+
 ```text
 $ mo clean
 
