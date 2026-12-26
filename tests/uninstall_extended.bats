@@ -3142,21 +3142,21 @@ review=$(printf '%s' "$plist" | base64)
 detail="NetBird|$app|io.netbird.client|0|||false|false|false|||$review|"
 # The GUI is gone, but its installer left an absolute symlink to the missing binary.
 ln -s "$app/Contents/MacOS/netbird" "$HOME/netbird"
-program="$HOME/netbird"
+loaded_program="$HOME/netbird"
 loaded_plist="$plist"
 run_with_timeout() { shift; "$@"; }
 launchctl() {
     [[ "$1" == print && "$2" == system/netbird ]] || return 113
-    printf 'system/netbird = {\n\tpath = %s\n\tprogram = %s\n}\n' "$loaded_plist" "$program"
+    printf 'system/netbird = {\n\tpath = %s\n\tprogram = %s\n}\n' "$loaded_plist" "$loaded_program"
 }
 check_job() { _uninstall_match_loaded_background_items "$detail" -- "$app"; }
 [[ "$(check_job)" == NetBird ]] || exit 1
 loaded_plist=/Library/LaunchDaemons/other.plist
 [[ -z "$(check_job)" ]] || exit 1
 loaded_plist="$plist"
-program="$HOME/NetBird.app.backup/netbird"
+loaded_program="$HOME/NetBird.app.backup/netbird"
 [[ -z "$(check_job)" ]] || exit 1
-program="$HOME/netbird"
+loaded_program="$HOME/netbird"
 launchctl() { return 113; }
 [[ -z "$(check_job)" ]] || exit 1
 unlink "$HOME/netbird"
