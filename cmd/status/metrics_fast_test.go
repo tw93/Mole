@@ -52,6 +52,26 @@ func TestPowerRefreshPreservesReportedAndBatteryReadings(t *testing.T) {
 	}
 }
 
+func TestApplyFansKeepsProfilerSpeedWithoutSMCFans(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		count, rpm           int
+		wantCount, wantSpeed int
+	}{
+		{"SMC wins", 2, 2487, 2, 2487},
+		{"stopped fans", 2, 0, 2, 0},
+		{"no SMC fan data", 0, 0, 0, 1800},
+	} {
+		c := &Collector{readFans: func() (int, int) { return tc.count, tc.rpm }}
+		thermal := ThermalStatus{FanSpeed: 1800}
+		c.applyFans(&thermal)
+		if thermal.FanCount != tc.wantCount || thermal.FanSpeed != tc.wantSpeed {
+			t.Errorf("%s: got %d fans at %d RPM, want %d at %d",
+				tc.name, thermal.FanCount, thermal.FanSpeed, tc.wantCount, tc.wantSpeed)
+		}
+	}
+}
+
 func TestCollectFastAvoidsExternalCommands(t *testing.T) {
 	origRunCmd := runCmd
 	origCommandExists := commandExists
