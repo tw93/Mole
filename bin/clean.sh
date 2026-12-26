@@ -848,43 +848,74 @@ _cleanup_path_sizes_kb() {
     run_with_timeout "$MOLE_TIMEOUT_DISK_VERIFY_SEC" /usr/bin/perl -e '
         use strict;
         use warnings;
-        use File::Find;
         use Fcntl qw(:mode);
-        sub private_bytes {
-            my ($path, $allocated) = @_;
-            # Darwin getattrlist: common FLAGS followed by extended PRIVATESIZE.
+        sub extended_attribute {
+            my ($path, $attribute) = @_;
+            # Darwin getattrlist: common FLAGS followed by one extended attribute.
             # FSOPT_NOFOLLOW | FSOPT_ATTR_CMN_EXTENDED. Unsupported filesystems
-            # retain allocated bytes; compressed resource forks do too.
-            my $attrs = pack("SSLLLLL", 5, 0, 0x80040000, 0, 0, 0, 8);
+            # and compressed resource forks have no answer.
+            my $attrs = pack("SSLLLLL", 5, 0, 0x80040000, 0, 0, 0, $attribute);
             my $reply = "\0" x 36;
             my $name = "$path\0";
-            return $allocated if syscall(220, $name, $attrs, $reply, 36, 0x21) != 0;
-            my ($length, $common, $volume, $dir, $file, $extended, $flags, $private) = unpack("L7Q", $reply);
-            return $allocated if $length < 36 || !($common & 0x40000) || !($extended & 8) || ($flags & 0x20);
-            return $private < $allocated ? $private : $allocated;
+            return if syscall(220, $name, $attrs, $reply, 36, 0x21) != 0;
+            my ($length, $common, $volume, $dir, $file, $extended, $flags, $value) = unpack("L7Q", $reply);
+            return if $length < 36 || !($common & 0x40000) || !($extended & $attribute) || ($flags & 0x20);
+            return $value;
+        }
+        sub volume_has_snapshots {
+            # Darwin statfs64 for the mount point (byte 88), then getattrlistbulk
+            # with FSOPT_LIST_SNAPSHOT. An error counts as having snapshots.
+            my $name = "$_[0]\0";
+            my $volume = "\0" x 2168;
+            return 1 if syscall(345, $name, $volume) != 0;
+            open(my $mount, "<", unpack("x88 Z1024", $volume)) or return 1;
+            my $attrs = pack("SSLLLLL", 5, 0, 0x80000001, 0, 0, 0, 0);
+            my $reply = "\0" x 4096;
+            return syscall(461, fileno($mount), $attrs, $reply, 4096, 0x40) != 0;
+        }
+        sub private_bytes {
+            my ($path, $length, $allocated, $has_snapshots) = @_;
+            # EXT_FLAGS costs far less than PRIVATESIZE and settles most files:
+            # sharing every block (0x40) frees nothing, sharing none (0x1) and
+            # not being sparse (0x10) frees them all. It leaves out snapshots and
+            # the resource fork, which shows as more blocks than the data needs.
+            my $only_data = $allocated < $length + 4096;
+            my $ext_flags = $only_data && !$has_snapshots ? extended_attribute($path, 0x200) : undef;
+            if (defined $ext_flags) {
+                return 0 if $ext_flags & 0x40;
+                return $allocated if !($ext_flags & 0x11);
+            }
+            my $private = extended_attribute($path, 8);
+            return defined $private && $private < $allocated ? $private : $allocated;
         }
         for my $root (@ARGV) {
             my @root_stat = lstat($root);
             if (!@root_stat || S_ISLNK($root_stat[2])) { print "0\n" or die $!; next; }
+            my $has_snapshots = volume_has_snapshots($root);
             my %links;
             my $bytes = 0;
+            my @folders;
             my $visit = sub {
-                my $path = $_;
+                my ($path) = @_;
                 my @s = lstat($path);
-                return unless @s;
-                if ($s[0] != $root_stat[0]) { $File::Find::prune = 1; return; }
+                return unless @s && $s[0] == $root_stat[0];
+                if (S_ISDIR($s[2])) { push @folders, $path; return; }
                 return unless S_ISREG($s[2]);
                 my $allocated = $s[12] * 512;
-                my $size = private_bytes($path, $allocated);
+                my $size = private_bytes($path, $s[7], $allocated, $has_snapshots);
                 if ($s[3] > 1) {
                     my $key = "$s[0]:$s[1]";
                     $links{$key} ||= [0, $s[3], $size];
                     $links{$key}[0]++;
                 } else { $bytes += $size; }
             };
-            if (S_ISDIR($root_stat[2])) {
-                find({wanted => $visit, no_chdir => 1, follow => 0}, $root);
-            } else { local $_ = $root; $visit->(); }
+            $visit->($root);
+            while (defined(my $folder = pop @folders)) {
+                opendir(my $entries, $folder) or next;
+                while (defined(my $entry = readdir($entries))) {
+                    $visit->("$folder/$entry") if $entry ne "." && $entry ne "..";
+                }
+            }
             for my $link (values %links) {
                 $bytes += $link->[2] if $link->[0] == $link->[1];
             }
