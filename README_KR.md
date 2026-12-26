@@ -189,6 +189,8 @@ MOLE_TIMEOUT_HINT_SCAN_SEC=60 MOLE_TIMEOUT_MEDIUM_PROBE_SEC=15 mo clean
 
 `mo clean`은 안전한 캐시, 로그, 임시 파일, 개발 도구 캐시 및 이미 삭제된 앱의 잔여 파일을 검사하고 정리하며, 기본적으로 `~/.Trash`를 비웁니다. 휴지통을 유지하려면 `mo clean --whitelist`에서 Trash를 선택하세요. 같은 메뉴에서 보존할 캐시도 지정할 수 있고, `/Volumes/*/.Trashes` 같은 볼륨 휴지통은 함께 비워지지 않습니다. 선택한 항목은 `~/.config/mole/whitelist`에 저장됩니다. 직접 경로를 추가하려면 먼저 메뉴를 열고 Enter를 눌러 선택 항목을 저장한 뒤, 한 줄에 하나씩 경로를 추가하세요. 이 파일이 있으면 선택적 기본 규칙을 대체하며, 내장 안전 보호는 계속 적용됩니다.
 
+`mo clean --dry-run`에서 `⊙ Mail data`는 참고용으로 `~/Library/Mail`의 크기만 표시하며 `Potential space`에 포함되지 않습니다. `Apple Mail cache`는 `~/Library/Caches/com.apple.mail`을 가리킵니다. `Mail Downloads`의 수정되지 않은 사본 중 정리 조건을 충족하는 항목(기본값은 30일 초과)은 `Would clean N mail attachments`로 별도 표시됩니다.
+
 ```text
 $ mo clean
 

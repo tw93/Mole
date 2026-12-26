@@ -189,6 +189,8 @@ Os exemplos abaixo são resumidos. Os itens disponíveis, os tamanhos e os motiv
 
 `mo clean` revisa caches, logs, arquivos temporários, artefatos de desenvolvimento e resíduos de apps que não estão mais instalados, todos conhecidos como seguros. Por padrão, esvazia o `~/.Trash`; para mantê-lo, selecione Trash em `mo clean --whitelist`, o mesmo menu que protege os caches que você quer manter. O Lixo de volumes, como `/Volumes/*/.Trashes`, não é esvaziado junto. As seleções ficam salvas em `~/.config/mole/whitelist`. Antes de adicionar caminhos próprios, abra o menu e pressione Enter para salvar as seleções, depois acrescente um caminho por linha. Um arquivo existente substitui os padrões opcionais; as proteções de segurança embutidas continuam valendo.
 
+Em `mo clean --dry-run`, `⊙ Mail data` mostra o tamanho de `~/Library/Mail` apenas para consulta, sem somá-lo a `Potential space`. `Apple Mail cache` corresponde a `~/Library/Caches/com.apple.mail`. As cópias não modificadas em `Mail Downloads` que atendem aos critérios de limpeza (por padrão, com mais de 30 dias) aparecem separadamente como `Would clean N mail attachments`.
+
 ```text
 $ mo clean
 

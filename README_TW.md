@@ -189,6 +189,8 @@ MOLE_TIMEOUT_HINT_SCAN_SEC=60 MOLE_TIMEOUT_MEDIUM_PROBE_SEC=15 mo clean
 
 `mo clean` 掃描並清理已知可安全刪除的快取、日誌、暫存檔案、開發者工具快取以及已移除應用程式的殘留檔案，預設會清空 `~/.Trash`，想保留就在 `mo clean --whitelist` 裡勾選 Trash，同一個選單也用來保護想留下的快取，各卷的垃圾桶（如 `/Volumes/*/.Trashes`）不會隨之清空。選好的項目會寫進 `~/.config/mole/whitelist`，想加自訂路徑時先打開選單按 Enter 儲存一次，再往檔案裡每行追加一個路徑，檔案一旦存在就會取代可選的預設規則，內建安全保護仍然生效。
 
+在 `mo clean --dry-run` 的輸出中，`⊙ Mail data` 只顯示 `~/Library/Mail` 的大小供參考，不計入 `Potential space`。`Apple Mail cache` 指的是 `~/Library/Caches/com.apple.mail`。`Mail Downloads` 中符合清理條件且未被修改的附件副本（預設超過 30 天）會另外顯示為 `Would clean N mail attachments`。
+
 ```text
 $ mo clean
 
