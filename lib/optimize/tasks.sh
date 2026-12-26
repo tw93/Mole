@@ -186,24 +186,33 @@ opt_hypr_commands() {
 }
 
 # The program a shell command line starts, when that can be told without
-# running a shell: no expansions, pipes, lists or redirections. Leading env
-# assignments and the uwsm / app2unit launch wrappers are skipped. Prints
-# nothing when it cannot tell.
+# running a shell: no expansions, pipes, lists or redirections. Leading window
+# rules, env assignments and the uwsm / app2unit launch wrappers are skipped.
+# Prints nothing when it cannot tell, as for a desktop entry a wrapper opens.
 opt_command_program() {
-    local cmd="$1" w i=0
+    local cmd="$1" w i=0 wrapped=false options=false
+    # "[workspace 2 silent] kitty": Hyprland drops through the first "]".
+    [[ "$cmd" == \[*\]* ]] && cmd="${cmd#*]}"
     [[ "$cmd" == *[\$\`\;\|\&\(\)\<\>\'\"\\]* ]] && return 0
     local -a words=()
     read -ra words <<< "$cmd"
     while ((i < ${#words[@]})); do
         w="${words[i]}"
-        if [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= || "$w" == exec || "$w" == -- ]]; then
+        if [[ "$w" == -- ]]; then
+            options=false
+        elif [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= || "$w" == exec ]]; then
             :
         elif [[ "$w" == uwsm && "${words[i + 1]:-}" == app ]]; then
             i=$((i + 1))
+            wrapped=true options=true
         elif [[ "$w" == uwsm-app || "$w" == app2unit ]]; then
-            :
+            wrapped=true options=true
+        elif [[ "$options" == true && "$w" == -[staudpS] ]]; then
+            i=$((i + 1)) # "-s b": the value is not the program
         elif [[ "$w" == -* && $i -gt 0 ]]; then
             :
+        elif [[ "$wrapped" == true && ("$w" == *.desktop || "$w" == *.desktop:*) ]]; then
+            return 0
         else
             printf '%s' "$w"
             return 0
