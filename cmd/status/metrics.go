@@ -264,7 +264,6 @@ type SensorReading struct {
 
 type Collector struct {
 	// Static cache.
-	cachedHW      HardwareInfo
 	cachedRestart string
 	lastHWAt      time.Time
 	hasStatic     bool
@@ -560,8 +559,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 		},
 		func() error { return collectProcessesInto(&collected) },
 	}
-	// Hardware info is expensive and rarely changes, so refresh it every 10
-	// minutes. Its subprocesses join the burst instead of running after it.
+	// Refresh machine identity and the restart reason every ten minutes.
 	var hwStatic HardwareInfo
 	var restartStatic string
 	hwDone := false
@@ -575,14 +573,13 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 	}
 	mergeErr := collectConcurrently(tasks...)
 	if hwDone {
-		c.cachedHW = finishHardware(hwStatic, collected.memStats.Total, collected.diskStats)
+		next.refreshHardware(hwStatic)
 		c.cachedRestart = restartStatic
 		c.lastHWAt = now
 		c.hasStatic = true
 	}
 
 	snapshot := c.snapshotFromMetrics(now, hostInfo, collected)
-	next.hardware = snapshot.Hardware
 	next.restartReason = snapshot.RestartReason
 	c.enrichment = next
 	c.hasEnrichment = true
@@ -606,8 +603,6 @@ func collectProcessesInto(collected *collectedMetrics) error {
 }
 
 func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, collected collectedMetrics) MetricsSnapshot {
-	hwInfo := c.hardwareForSnapshot()
-
 	score, scoreMsg := calculateHealthScore(
 		collected.cpuStats,
 		collected.memStats,
@@ -657,7 +652,6 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 		Uptime:         formatUptime(hostInfo.Uptime),
 		UptimeSeconds:  hostInfo.Uptime,
 		Procs:          hostInfo.Procs,
-		Hardware:       hwInfo,
 		HealthScore:    score,
 		HealthScoreMsg: scoreMsg,
 		RestartReason:  c.cachedRestart,
@@ -688,13 +682,6 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 		ProcessWatch:          c.processWatch,
 		ProcessAlerts:         processAlerts,
 	}
-}
-
-func (c *Collector) hardwareForSnapshot() HardwareInfo {
-	if c.hasStatic {
-		return c.cachedHW
-	}
-	return HardwareInfo{}
 }
 
 func (c *Collector) cacheProcessEnrichment(snapshot MetricsSnapshot) {
@@ -745,8 +732,7 @@ func (c *Collector) applyEnrichment(snapshot *MetricsSnapshot, preserveLiveProce
 	}
 }
 
-func (e snapshotEnrichment) apply(snapshot *MetricsSnapshot) {
-	snapshot.Hardware = e.hardware
+func (e *snapshotEnrichment) apply(snapshot *MetricsSnapshot) {
 	snapshot.Memory.Cached = e.memoryCached
 	snapshot.Memory.Pressure = e.memoryPressure
 	snapshot.Memory.PSI = e.memoryPSI
@@ -758,6 +744,9 @@ func (e snapshotEnrichment) apply(snapshot *MetricsSnapshot) {
 	if e.hasDisks && len(e.disks) > 0 {
 		snapshot.Disks = slices.Clone(e.disks)
 	}
+	// The header follows live RAM and the disk list this frame displays.
+	e.hardware = finishHardware(e.hardware, snapshot.Memory.Total, snapshot.Disks)
+	snapshot.Hardware = e.hardware
 	snapshot.GPU = slices.Clone(e.gpu)
 	snapshot.TrashSize = e.trashSize
 	snapshot.TrashApprox = e.trashApprox

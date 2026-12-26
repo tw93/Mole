@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/shirou/gopsutil/v4/disk"
 )
@@ -99,20 +100,9 @@ func TestFinishHardwareUsesRootFilesystemSize(t *testing.T) {
 	if hw.DiskSize != humanBytes(512<<30) || hw.TotalRAM != humanBytes(8<<30) {
 		t.Fatalf("finishHardware() = %+v", hw)
 	}
-
-	orig := diskUsageFunc
-	t.Cleanup(func() { diskUsageFunc = orig })
-	diskUsageFunc = func(path string) (*disk.UsageStat, error) {
-		return &disk.UsageStat{Path: path, Total: 100 << 30}, nil
-	}
-	hw = finishHardware(HardwareInfo{}, 0, nil)
-	if hw.DiskSize != humanBytes(100<<30) || hw.TotalRAM != "" {
-		t.Fatalf("finishHardware() without disks = %+v, want statfs size and no RAM filler", hw)
-	}
 }
 
-// The full collection fills RAM and root-disk size from the same burst that
-// measured them, and reuses the card inside the 10 minute window.
+// Cache the machine identity, but keep the header in sync with the cards.
 func TestCollectFullFillsHardwareAndCachesIt(t *testing.T) {
 	origPartitions, origUsage := diskPartitionsFunc, diskUsageFunc
 	origCPU, origMemory, origProcesses := collectCPUFunc, collectMemoryFunc, collectProcessesFunc
@@ -122,14 +112,21 @@ func TestCollectFullFillsHardwareAndCachesIt(t *testing.T) {
 	})
 	t.Setenv("HOME", t.TempDir())
 
+	ram, root := uint64(8<<30), uint64(2<<30)
 	diskPartitionsFunc = func(bool) ([]disk.PartitionStat, error) {
-		return []disk.PartitionStat{{Device: "/dev/vda2", Mountpoint: "/", Fstype: "ext4"}}, nil
+		return []disk.PartitionStat{
+			{Device: "/dev/vda2", Mountpoint: "/", Fstype: "ext4"},
+			{Device: "/dev/vdb1", Mountpoint: "/data", Fstype: "ext4"},
+		}, nil
 	}
-	diskUsageFunc = func(string) (*disk.UsageStat, error) {
-		return &disk.UsageStat{Total: 2 << 30, Used: 1 << 30, Free: 1 << 30, UsedPercent: 50}, nil
+	diskUsageFunc = func(path string) (*disk.UsageStat, error) {
+		if path == "/data" {
+			return &disk.UsageStat{Total: 64 << 30}, nil
+		}
+		return &disk.UsageStat{Total: root}, nil
 	}
 	collectCPUFunc = func() (CPUStatus, error) { return CPUStatus{LogicalCPU: 2}, nil }
-	collectMemoryFunc = func() (MemoryStatus, error) { return MemoryStatus{Total: 8 << 30}, nil }
+	collectMemoryFunc = func() (MemoryStatus, error) { return MemoryStatus{Total: ram}, nil }
 	collectProcessesFunc = func() (processSample, error) { return processSample{}, nil }
 
 	collector := NewCollector(ProcessWatchOptions{})
@@ -139,9 +136,38 @@ func TestCollectFullFillsHardwareAndCachesIt(t *testing.T) {
 		t.Fatalf("hardware info = %+v", hw)
 	}
 
-	collector.cachedHW.OSVersion = "cached marker"
+	identityAt := collector.lastHWAt
+
+	// Fast frames publish live RAM but keep the last full disk list.
+	t.Setenv("HOST_PROC", writeTree(t, map[string]string{"meminfo": "MemTotal: 16777216 kB\n"}))
+	root = 4 << 30
+	fast, _ := collector.CollectFast()
+	if fast.Memory.Total != 16<<30 || fast.Hardware.TotalRAM != humanBytes(16<<30) || fast.Hardware.DiskSize != hw.DiskSize {
+		t.Errorf("fast hardware = %+v, memory = %d", fast.Hardware, fast.Memory.Total)
+	}
+
+	ram = 0
 	again, _ := collector.Collect()
-	if again.Hardware.OSVersion != "cached marker" {
+	if collector.lastHWAt != identityAt || again.Hardware.OSVersion != hw.OSVersion {
 		t.Fatalf("hardware was re-read inside the cache window: %+v", again.Hardware)
+	}
+	if again.Hardware.TotalRAM != humanBytes(16<<30) || again.Hardware.DiskSize != humanBytes(4<<30) {
+		t.Errorf("after disk resize and missed RAM sample: %+v", again.Hardware)
+	}
+
+	// Even when identity refreshes, /data must not replace the missing root.
+	collector.lastHWAt = time.Time{}
+	ram, root = 32<<30, 0
+	refreshed, _ := collector.Collect()
+	if refreshed.Hardware.TotalRAM != humanBytes(32<<30) || refreshed.Hardware.DiskSize != humanBytes(4<<30) {
+		t.Errorf("after RAM recovery and missed root sample: %+v", refreshed.Hardware)
+	}
+
+	// A filtered root can still be measured with statfs on the slow path.
+	diskPartitionsFunc = func(bool) ([]disk.PartitionStat, error) { return nil, nil }
+	ram, root = 0, 100<<30
+	fallback, _ := NewCollector(ProcessWatchOptions{}).Collect()
+	if fallback.Hardware.DiskSize != humanBytes(100<<30) || fallback.Hardware.TotalRAM != "" {
+		t.Fatalf("hardware without disks = %+v, want statfs size and no RAM filler", fallback.Hardware)
 	}
 }

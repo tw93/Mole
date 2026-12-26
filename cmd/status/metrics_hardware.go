@@ -24,16 +24,25 @@ func readHardwareInfo(root string) HardwareInfo {
 	}
 }
 
-// finishHardware fills the fields that depend on the memory and disk results
-// of the same collection burst. DiskSize is the size of the root filesystem.
+// Keep the last measured capacities across identity refreshes. Probe / only
+// on this slow path when the disk list omits the root filesystem.
+func (e *snapshotEnrichment) refreshHardware(hw HardwareInfo) {
+	hw.TotalRAM = e.hardware.TotalRAM
+	hw.DiskSize = e.hardware.DiskSize
+	if root, ok := rootMountDisk(e.disks); !ok || root.Total == 0 {
+		if usage, err := diskUsageFunc("/"); err == nil && usage.Total > 0 {
+			hw.DiskSize = humanBytes(usage.Total)
+		}
+	}
+	e.hardware = hw
+}
+
 func finishHardware(hw HardwareInfo, totalRAM uint64, disks []DiskStatus) HardwareInfo {
 	if totalRAM > 0 {
 		hw.TotalRAM = humanBytes(totalRAM)
 	}
 	if disk, ok := rootMountDisk(disks); ok && disk.Total > 0 {
 		hw.DiskSize = humanBytes(disk.Total)
-	} else if usage, err := diskUsageFunc("/"); err == nil && usage.Total > 0 {
-		hw.DiskSize = humanBytes(usage.Total)
 	}
 	return hw
 }

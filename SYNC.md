@@ -17,6 +17,10 @@ Each row names the source (branch, commit or entry), the Linux status (`Pending`
 
 Mole CLI (Linux) renders malformed UTF-8 bytes in legacy log fields as replacement characters, following Mole CLI (macOS) `history_json_escape`. `bin/history.sh` requires both parser stages to finish before printing either report. `tests/history.bats` covers strict UTF-8 decoding, unchanged stored bytes, and failures after each stage has produced output.
 
+## Status hardware capacity
+
+Mole CLI (Linux) implements the capacity recovery in Mole CLI (macOS) `9bc16619` and Mole CLI (Windows) `391e6f90` (CLI-SYNC-42). In `cmd/status`, the header follows live RAM and the displayed root filesystem while machine identity stays cached for ten minutes. `TestCollectFullFillsHardwareAndCachesIt` covers resizing, missing samples and the fallback for a filtered root.
+
 ## Status argument validation
 
 Mole CLI (Linux) implements Mole CLI (macOS) #2350 in `cmd/status/main.go`. `TestParseArgsRejectsBadInvocations` covers unexpected positional arguments and options that would otherwise be skipped. [Native Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48923381044)
