@@ -113,6 +113,32 @@ func TestDeleteConfirmationFitsShortTerminal(t *testing.T) {
 	}
 }
 
+func TestDeleteConfirmationKeepsFilename(t *testing.T) {
+	// At 50 columns the space after "project" fills the first line.
+	// Clipping the next hyphen would make these two prompts identical.
+	size := tea.WindowSizeMsg{Width: 50, Height: 3}
+	for _, name := range []string{
+		"A quite long archive for a project - 2026.zip",
+		"A quite long archive for a project 2026.zip",
+	} {
+		entry := dirEntry{Name: name, Path: filepath.Join("/tmp/work", name), Size: 4096}
+		m := model{path: "/tmp/work", width: 120, height: 18, entries: []dirEntry{entry}}
+		next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
+		next, _ = next.Update(size)
+		view := ansi.Strip(next.View().Content)
+		for line := range strings.SplitSeq(view, "\n") {
+			if ansi.StringWidth(line) > size.Width {
+				t.Errorf("confirmation for %q will be clipped: %q", name, line)
+			}
+		}
+		prompt := strings.Join(strings.Fields(view), " ")
+		if strings.Count(view, "\n") >= size.Height || !strings.Contains(prompt, "Move to Trash: "+name+",") ||
+			!strings.Contains(prompt, "Press Enter to confirm | ESC cancel") {
+			t.Errorf("incomplete confirmation for %q: %q", name, view)
+		}
+	}
+}
+
 func TestResizeDuringDeleteConfirmation(t *testing.T) {
 	name := strings.Repeat("item-", 40)
 	entry := dirEntry{Name: name, Path: filepath.Join("/tmp/work", name), Size: 1024}
@@ -128,15 +154,18 @@ func TestResizeDuringDeleteConfirmation(t *testing.T) {
 	}
 
 	// Do not dispatch a move until the prompt can be displayed again.
-	for _, size := range []tea.WindowSizeMsg{{Width: 54, Height: 3}, {Width: 54}, {Height: 21}, {}} {
+	for _, size := range []tea.WindowSizeMsg{{Width: 54, Height: 3}, {Width: 20, Height: 1}, {Width: 54}, {Height: 21}, {}} {
 		resized, _ := updated.Update(size)
 		after, cmd := resized.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = after.(model)
 		if cmd != nil || m.deleting || !m.deleteConfirm {
 			t.Errorf("Enter accepted a hidden prompt at %dx%d", size.Width, size.Height)
 		}
-		if size.Width > 0 && size.Height > 0 && !strings.Contains(m.View().Content, "Resize") {
-			t.Errorf("missing resize instruction at %dx%d", size.Width, size.Height)
+		if size.Width > 0 && size.Height > 0 {
+			hint := ansi.Truncate(m.View().Content, size.Width, "")
+			if !strings.Contains(hint, "Resize") || !strings.Contains(hint, "Esc") {
+				t.Errorf("clipped resize instruction at %dx%d: %q", size.Width, size.Height, hint)
+			}
 		}
 	}
 	updated, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 21})
