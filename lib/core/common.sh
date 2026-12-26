@@ -331,6 +331,30 @@ update_via_homebrew() {
 }
 
 # Remove applications from Dock
+_mole_dock_sync_cfprefsd() {
+    local plist="$1"
+    [[ -z "${BATS_TEST_TMPDIR:-}" && "${MOLE_TEST_MODE:-0}" != "1" && "${MOLE_TEST_NO_AUTH:-0}" != "1" ]] || return 0
+    [[ -x /usr/bin/defaults ]] || return 0
+    /usr/bin/defaults import com.apple.dock "$plist" 2> /dev/null || true
+}
+
+_mole_normalize_dock_path() {
+    local path="$1"
+    path="${path%/}"
+    if [[ "$path" == file://localhost/* ]]; then
+        path="/${path#file://localhost/}"
+        printf -v path '%b' "${path//\%/\\x}"
+    elif [[ "$path" == file://* ]]; then
+        path="${path#file://}"
+        printf -v path '%b' "${path//\%/\\x}"
+    fi
+    path="${path%/}"
+    if [[ "$path" == /System/Volumes/Data/* ]]; then
+        path="/${path#/System/Volumes/Data/}"
+    fi
+    printf '%s' "$path"
+}
+
 remove_apps_from_dock() {
     if [[ $# -eq 0 ]]; then
         return 0
@@ -383,15 +407,14 @@ remove_apps_from_dock() {
             esac
         fi
 
+        full_path=$(_mole_normalize_dock_path "$full_path")
         [[ -z "$full_path" ]] && continue
 
         local dock_array
         for dock_array in persistent-apps persistent-others recent-apps; do
             local i=0
             while true; do
-                local tile_type
-                tile_type=$(/usr/libexec/PlistBuddy -c "Print :$dock_array:$i:tile-type" "$plist" 2> /dev/null || echo "")
-                [[ -z "$tile_type" ]] && break
+                /usr/libexec/PlistBuddy -c "Print :$dock_array:$i" "$plist" > /dev/null 2>&1 || break
 
                 local url dock_bundle_id
                 url=$(/usr/libexec/PlistBuddy -c "Print :$dock_array:$i:tile-data:file-data:_CFURLString" "$plist" 2> /dev/null || echo "")
@@ -399,11 +422,8 @@ remove_apps_from_dock() {
 
                 # Compare whole paths: /Applications/Foo.app is also a substring
                 # of ~/Applications/Foo.app. Dock stores percent-encoded URLs.
-                local tile_path="${url%/}"
-                if [[ "$tile_path" == file://* ]]; then
-                    tile_path="${tile_path#file://}"
-                    printf -v tile_path '%b' "${tile_path//\%/\\x}"
-                fi
+                local tile_path
+                tile_path=$(_mole_normalize_dock_path "$url")
 
                 # A bundle ID match covers a tile left at an older location, but
                 # not one that still opens another installed copy of the app.
@@ -423,7 +443,9 @@ remove_apps_from_dock() {
     done
 
     if [[ "$changed" == "true" ]]; then
-        # Restart Dock to apply changes from the plist
+        # Push the updated plist into cfprefsd before restarting Dock so its
+        # in-memory cache does not resurrect deleted tiles.
+        _mole_dock_sync_cfprefsd "$plist"
         killall Dock 2> /dev/null || true
     fi
 }

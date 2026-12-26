@@ -1976,3 +1976,20 @@ SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"E2E_PROTECTED_OK"* ]] || { echo "$output"; return 1; }
 }
+
+@test "is_path_whitelisted protects parent folders of a literal bracketed directory entry across case" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/base.sh"
+source "$PROJECT_ROOT/lib/core/app_protection.sh"
+
+WHITELIST_PATTERNS=("/Users/alice/[Client] Work/keep")
+is_path_whitelisted "/Users/alice/[Client] Work" || exit 11
+is_path_whitelisted "/Users/alice/[client] work" || exit 12
+is_path_whitelisted "/Users/alice/[client] work/keep" || exit 13
+is_path_whitelisted "/Users/alice/[client] work/keep/sub" || exit 14
+is_path_whitelisted "/Users/alice" || exit 15
+! is_path_whitelisted "/Users/alice/[client] work/other" || exit 16
+SH
+    [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
+}

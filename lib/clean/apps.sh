@@ -912,6 +912,9 @@ readonly ORPHAN_NEVER_DELETE_PATTERNS=(
     "*keepass*" "*KeePass*"
     "*dashlane*" "*Dashlane*"
     "*enpass*" "*Enpass*"
+    "*buttercup*" "*Buttercup*"
+    "*strongbox*" "*Strongbox*"
+    "*protonpass*" "*ProtonPass*" "*proton.pass*"
     "*ssh*" "*gpg*" "*gnupg*"
     "com.apple.keychain*"
 )
