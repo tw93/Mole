@@ -3085,7 +3085,9 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 launchctl() { return "${LAUNCHCTL_RC}"; }
+background_items_warning_apps=()
 _uninstall_match_loaded_background_items "$DETAIL" -- "$SUCCESS_PATH"
+printf '%s\n' "${background_items_warning_apps[0]:-}"
 EOF
 }
 
@@ -3117,20 +3119,22 @@ source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 helpers=$(printf 'com.wiheads.paste.helper' | base64)
 detail="Paste|/Applications/Paste.app|unknown|0|||false|false|false||||$helpers|guard"
 
+background_items_warning_apps=()
 launchctl() { [[ "$2" == *"com.wiheads.paste.helper"* ]] && return 0 || return 113; }
-result=$(_uninstall_match_loaded_background_items "$detail" -- "/Applications/Paste.app")
-[[ "$result" == "Paste" ]] || exit 1
+_uninstall_match_loaded_background_items "$detail" -- "/Applications/Paste.app"
+[[ "${background_items_warning_apps[0]}" == "Paste" ]] || exit 1
 
+background_items_warning_apps=()
 launchctl() { return 113; }
-result=$(_uninstall_match_loaded_background_items "$detail" -- "/Applications/Paste.app")
-[[ -z "$result" ]] || exit 1
+_uninstall_match_loaded_background_items "$detail" -- "/Applications/Paste.app"
+[[ ${#background_items_warning_apps[@]} -eq 0 ]] || exit 1
 EOF
 
     [ "$status" -eq 0 ]
 }
 
 @test "uninstall warns only for a loaded reviewed daemon pointing into the removed app (#2731)" {
-    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
@@ -3149,20 +3153,86 @@ launchctl() {
     [[ "$1" == print && "$2" == system/netbird ]] || return 113
     printf 'system/netbird = {\n\tpath = %s\n\tprogram = %s\n}\n' "$loaded_plist" "$loaded_program"
 }
-check_job() { _uninstall_match_loaded_background_items "$detail" -- "$app"; }
-[[ "$(check_job)" == NetBird ]] || exit 1
+review_only_system_leftovers=("$plist")
+check_job() {
+    background_items_warning_apps=() daemon_guidance=()
+    _uninstall_match_loaded_background_items "$detail" -- "${2:-$app}"
+    [[ ${#background_items_warning_apps[@]} -eq 0 ]] || exit 1
+    if [[ "$1" == warn ]]; then
+        [[ "${daemon_guidance[*]}" == *"NetBird"*"sudo launchctl bootout system/netbird"* ]] || exit 1
+    else
+        [[ ${#daemon_guidance[@]} -eq 0 ]] || exit 1
+    fi
+}
+check_job warn
+check_job quiet "$HOME/Other.app"
 loaded_plist=/Library/LaunchDaemons/other.plist
-[[ -z "$(check_job)" ]] || exit 1
+check_job quiet
+# Conflicting launchctl fields are not evidence for a privileged command.
+loaded_plist+=$'\n\tpath = '"$plist"
+check_job quiet
 loaded_plist="$plist"
-loaded_program="$HOME/NetBird.app.backup/netbird"
-[[ -z "$(check_job)" ]] || exit 1
+loaded_program=$'/opt/example\n\tprogram = '"$app/Contents/helper"
+check_job quiet
+for loaded_program in "$HOME/NetBird.app.backup/netbird" "$app/../other" "$HOME/Cellar/netbird/bin/netbird"; do
+    check_job quiet
+done
 loaded_program="$HOME/netbird"
+MOLE_TEST_NO_AUTH=1 check_job quiet
+mkdir "$app"
+check_job quiet
+rmdir "$app"
 launchctl() { return 113; }
-[[ -z "$(check_job)" ]] || exit 1
+check_job quiet
 unlink "$HOME/netbird"
 EOF
 
     [ "$status" -eq 0 ]
+}
+
+@test "uninstall summary gives manual bootout guidance only for verified system jobs" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+
+app="$HOME/Example.app"
+plist=/Library/LaunchDaemons/example.plist
+second=/Library/LaunchDaemons/example.helper.plist
+review=$(printf '%s\n' "$plist" "$second" '/Library/LaunchDaemons/bad;label.plist' | base64 | tr -d '\n')
+detail="Example|$app|org.example.app|0|||false|false|false|||$review|"
+link="$HOME/example \\ctool"
+ln -s "$app/Contents/MacOS/example" "$link"
+run_with_timeout() { shift; "$@"; }
+sudo() { echo unexpected-sudo >> "$HOME/calls"; return 1; }
+launchctl() {
+    printf '%s\n' "$*" >> "$HOME/calls"
+    case "$*" in
+        'print gui/'*'/org.example.app') return 0 ;;
+        'print system/example') printf 'system/example = {\n\tpath = %s\n\tprogram = %s\n}\n' "$plist" "$link" ;;
+        'print system/example.helper') printf 'system/example.helper = {\n\tpath = %s\n\tprogram = %s\n}\n' "$second" "$app/Contents/helper" ;;
+        *) return 113 ;;
+    esac
+}
+# Only the first plist survived. The second job's program was a direct path.
+success_count=1 failed_count=0 total_size_freed=0
+failed_items=() success_items=("$app") review_only_system_leftovers=("$plist")
+system_extension_warning_apps=() running_at_uninstall_apps=()
+background_items_warning_apps=() daemon_guidance=()
+_uninstall_match_loaded_background_items "$detail" -- "$app"
+summary=$(_batch_render_summary)
+printf '%s\n' "$summary"
+[[ "$summary" == *"System Settings > Login Items & Extensions"* ]] || exit 1
+grep -Fxq '  sudo launchctl bootout system/example' <<< "$summary" || exit 1
+grep -Fxq '  sudo launchctl bootout system/example.helper' <<< "$summary" || exit 1
+[[ "$summary" == *"$plist"* && "$summary" != *"$second"* ]] || exit 1
+[[ "$summary" == *"$link"* && "$summary" != *"$app/Contents/helper"* ]] || exit 1
+[[ "$(grep -c '^print system/' "$HOME/calls")" == 2 ]] || exit 1
+[[ "$(wc -l < "$HOME/calls" | tr -d ' ')" == 3 && -L "$link" ]] || exit 1
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "_uninstall_match_loaded_background_items stays quiet in test mode" {
@@ -3175,8 +3245,9 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 launchctl() { return 0; }
 detail="Paste|/Applications/Paste.app|com.wiheads.paste|0|||false|false|false||||"
-result=$(_uninstall_match_loaded_background_items "$detail" -- "/Applications/Paste.app")
-[[ -z "$result" ]] || exit 1
+background_items_warning_apps=()
+_uninstall_match_loaded_background_items "$detail" -- "/Applications/Paste.app"
+[[ ${#background_items_warning_apps[@]} -eq 0 ]] || exit 1
 EOF
 
     [ "$status" -eq 0 ]
@@ -4981,7 +5052,7 @@ source "$PROJECT_ROOT/lib/uninstall/batch.sh"
 success_count=1 failed_count=0 total_size_freed=2048
 failed_items=() success_items=("Foo")
 system_extension_warning_apps=() review_only_system_leftovers=()
-background_items_warning_apps=() running_at_uninstall_apps=()
+background_items_warning_apps=() daemon_guidance=() running_at_uninstall_apps=()
 _batch_render_summary
 EOF
         [ "$status" -eq 0 ] || { echo "$mode: $output"; return 1; }
