@@ -3160,24 +3160,28 @@ find_app_system_files() {
         done
     fi
 
-    # System LaunchAgents/LaunchDaemons by name. These live under /Library and
-    # are removed with sudo, so mirror the (stricter) user-level guard above:
-    # require >=5 chars, skip generic collision words, and skip Apple's own
-    # plists. A short or generic app name must not match unrelated system agents.
-    if [[ ${#app_name} -ge 5 ]] && ! [[ "$app_name" =~ ^(${LAUNCH_AGENT_NAME_COMMON_WORDS})$ ]]; then
+    # System jobs are review-only. Keep helper substring matches literal and
+    # case-sensitive; only a whole label can differ in case (NetBird ships
+    # netbird.plist). A folded substring would also claim netbirdbackup.plist.
+    if [[ ${#app_name} -ge 5 ]] && ! _mole_uninstall_is_common_app_name "$app_name"; then
         for base in /Library/LaunchAgents /Library/LaunchDaemons; do
             [[ -d "$base" ]] || continue
             system_scan_rc=0
             _mole_uninstall_materialize_find0 "$system_scan_file" "$base" \
-                -maxdepth 1 -name "*$app_name*.plist" -print0 || system_scan_rc=$?
+                -maxdepth 1 -name '*.plist' -print0 || system_scan_rc=$?
             if [[ $system_scan_rc -ne 0 ]]; then
                 rm -f -- "$system_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$system_scan_rc"
             fi
             while IFS= read -r -d '' plist; do
-                local plist_name
-                plist_name=$(basename "$plist")
-                [[ "$plist_name" =~ ^com\.apple\. ]] && continue
+                local plist_name="${plist##*/}" stem
+                [[ "$plist_name" == com.apple.* ]] && continue
+                stem="${plist_name%.plist}"
+                if [[ "$stem" != *"$app_name"* ]]; then
+                    [[ ${#stem} -eq ${#app_name} ]] || continue
+                    mole_ascii_lowercase stem "$stem"
+                    [[ "$stem" == "$lowercase_name" ]] || continue
+                fi
                 system_files+=("$plist")
             done < "$system_scan_file"
         done

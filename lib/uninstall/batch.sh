@@ -197,6 +197,38 @@ _uninstall_background_job_loaded() {
     return 1
 }
 
+# A matching filename is only a review hint. Warn only when launchd reports
+# that exact plist and its live program points into the removed bundle. An
+# installer symlink can still identify the target after the bundle is gone.
+_uninstall_reviewed_daemon_loaded() {
+    local app_path="$1" encoded="$2"
+    [[ -n "$encoded" && "$app_path" == /*.app ]] || return 1
+    [[ "${MOLE_TEST_MODE:-0}" != 1 && "${MOLE_TEST_NO_AUTH:-0}" != 1 ]] || return 1
+
+    local plist label job line source_path program timeout
+    local deadline=$((SECONDS + MOLE_TIMEOUT_QUICK_DETECT_SEC))
+    while IFS= read -r plist; do
+        [[ "${plist%/*}" == /Library/LaunchDaemons && "$plist" == *.plist ]] || continue
+        label="${plist##*/}"
+        label="${label%.plist}"
+        [[ "$label" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && "$label" != com.apple.* ]] || continue
+        timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline") || return 1
+        job=$(run_with_timeout "$timeout" launchctl print "system/$label" 2> /dev/null) || continue
+        source_path=""
+        program=""
+        while IFS= read -r line; do
+            case "$line" in
+                $'\tpath = '*) source_path="${line#*= }" ;;
+                $'\tprogram = '*) program="${line#*= }" ;;
+            esac
+        done <<< "$job"
+        [[ "$source_path" == "$plist" && "$program" == /* ]] || continue
+        program=$(mole_resolve_link_chain "$program" 2> /dev/null) || continue
+        [[ "$program" == "$app_path"/* && ! "$program" =~ (^|/)\.\.(/|$) ]] && return 0
+    done <<< "$(decode_file_list "$encoded" "${app_path##*/}")"
+    return 1
+}
+
 # Emit the names of successfully-uninstalled apps that still have a background
 # job loaded in launchd, meaning the bootout was missed or failed and the user
 # must toggle it off manually. Deliberately does NOT consult sfltool dumpbtm:
@@ -246,7 +278,8 @@ _uninstall_match_loaded_background_items() {
         # so no explicit unknown-skip is needed here.
         local helper_ids
         helper_ids=$(decode_bundle_id_list "${enc_helpers:-}" "$app_name")
-        if _uninstall_background_job_loaded "$bundle_id" "$helper_ids"; then
+        if _uninstall_background_job_loaded "$bundle_id" "$helper_ids" ||
+            _uninstall_reviewed_daemon_loaded "$app_path" "${_encoded_review_system:-}"; then
             printf '%s\n' "$app_name"
         fi
     done
