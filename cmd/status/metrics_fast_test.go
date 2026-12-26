@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -213,6 +215,29 @@ func TestCachedProcessSummaryKeepsOwnTimestampAndIsMarkedStale(t *testing.T) {
 	}
 	if !strings.Contains(string(payload), `"process_stale":true`) {
 		t.Fatalf("cached process summary was not marked stale: %s", payload)
+	}
+}
+
+func TestFullCollectionTimesIOAfterCPUSample(t *testing.T) {
+	// An empty, readable diskstats is a successful poll even without a disk.
+	proc := t.TempDir()
+	t.Setenv("HOST_PROC", proc)
+	if err := os.WriteFile(filepath.Join(proc, "diskstats"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origCPU, origIO := collectCPUFunc, ioCountersFunc
+	t.Cleanup(func() { collectCPUFunc, ioCountersFunc = origCPU, origIO })
+	var cpuDone time.Time
+	collectCPUFunc = func() (CPUStatus, error) {
+		cpuDone = time.Now()
+		return CPUStatus{}, nil
+	}
+	ioCountersFunc = func(bool) ([]gopsutilnet.IOCountersStat, error) { return nil, nil }
+
+	c := NewCollector(ProcessWatchOptions{})
+	_, _ = c.Collect() // Other metrics may be unavailable in the proc fixture.
+	if cpuDone.IsZero() || c.lastDiskAt.Before(cpuDone) || c.lastNetAt.Before(cpuDone) {
+		t.Fatalf("disk %v and network %v must be sampled after CPU %v", c.lastDiskAt, c.lastNetAt, cpuDone)
 	}
 }
 

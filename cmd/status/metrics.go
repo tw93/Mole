@@ -459,8 +459,8 @@ func (c *Collector) collectFast(includeProcesses bool) (MetricsSnapshot, error) 
 		func() (err error) { collected.cpuStats, err = collectCPUFast(); return },
 		func() (err error) { collected.memStats, err = collectMemoryFast(); return },
 		func() (err error) { collected.diskStats, err = collectDisksFast(); return },
-		func() (err error) { collected.diskIO = c.collectDiskIO(now); return nil },
-		func() (err error) { collected.netStats = c.collectNetwork(now); return nil },
+		func() (err error) { collected.diskIO = c.collectDiskIO(time.Now()); return nil },
+		func() (err error) { collected.netStats = c.collectNetwork(time.Now()); return nil },
 	}
 	if includeProcesses {
 		tasks = append(tasks, func() error { return collectProcessesInto(&collected) })
@@ -525,8 +525,10 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			next.trashSize, next.trashApprox = collected.trashSize, collected.trashApprox
 			return nil
 		},
-		func() (err error) { collected.diskIO = c.collectDiskIO(now); return nil },
-		func() (err error) { collected.netStats = c.collectNetworkFull(now); return nil },
+		// Timestamp each counter read so the 100ms CPU sample counts
+		// toward the interval since the previous frame.
+		func() (err error) { collected.diskIO = c.collectDiskIO(time.Now()); return nil },
+		func() (err error) { collected.netStats = c.collectNetworkFull(time.Now()); return nil },
 		func() error {
 			collected.proxyStats = collectProxy()
 			next.proxy = collected.proxyStats
