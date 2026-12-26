@@ -1,4 +1,6 @@
 #!/bin/bash
+set -euo pipefail
+
 # User state and installed tools must never run with inherited root privileges.
 # Individual maintenance operations request administrator access themselves.
 if [[ "$EUID" -eq 0 ]]; then
@@ -9,7 +11,11 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-source "$ROOT_DIR/lib/core/common.sh"
+# Every new shell prints one of these scripts, and printing needs none of the core.
+case "${MO_DEBUG:-0}:$#:${1:-}" in
+    0:1:bash | 0:1:zsh | 0:1:fish) ;;
+    *) source "$ROOT_DIR/lib/core/common.sh" ;;
+esac
 source "$ROOT_DIR/lib/core/commands.sh"
 
 command_names=()
