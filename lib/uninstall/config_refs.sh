@@ -66,10 +66,74 @@ uninstall_configuration_references() {
     printf '\nConfiguration references kept (review manually):\n%s\n' "$mentions"
 }
 
+# The two bin directories are explicit inputs, never taken from PATH. Probe
+# only the bundle stem and its lowercase spelling, not every installed tool.
+# A name selects a candidate; only the exact missing target warrants a hint.
+_uninstall_scan_cli_launchers() {
+    run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/bin/perl - "$@" << 'PERL'
+use strict;
+use warnings;
+use Errno qw(ENOENT);
+use Fcntl qw(O_RDONLY O_NOFOLLOW O_NONBLOCK S_ISLNK S_ISREG);
+my @bins = grep { -d $_ && !-l $_ } splice @ARGV, 0, 2;
+
+# Accept only a complete, literal forwarding script, never a mention in a
+# comment, a shell expansion, or one command out of a larger script.
+sub wrapper_target {
+    my ($path, $before) = @_;
+    return unless S_ISREG($before->[2]) && $before->[7] <= 4096 && ($before->[2] & 0111);
+    sysopen(my $file, $path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or return;
+    my @opened = stat($file);
+    return unless @opened && S_ISREG($opened[2]) && $opened[0] == $before->[0] && $opened[1] == $before->[1];
+    my $bytes = read($file, my $script, 4097);
+    return unless defined($bytes) && $bytes == $before->[7];
+    my ($quote, $target) = $script =~ m{
+        \A\#!/bin/(?:ba|z)?sh\n
+        [ \t]*(?:exec[ \t]+)?(["']?)(/[A-Za-z0-9_./+ -]+)\1
+        [ \t]+"\$\@"[ \t]*\n?\z
+    }x;
+    return unless defined($target) && (length($quote) || $target !~ / /);
+    return $target;
+}
+
+for my $app (@ARGV) {
+    my ($stem) = $app =~ m{\A/(?:[A-Za-z0-9_.+ -]+/)*([A-Za-z0-9][A-Za-z0-9_.+ -]*)\.app\z}i;
+    next unless defined($stem) && $app !~ m{/\.\.?/};
+    next if lstat($app) || $! != ENOENT;
+    for my $bin (@bins) {
+        my %seen;
+        for my $name (lc($stem), $stem) {
+            my $path = "$bin/$name";
+            my @info = lstat($path);
+            # Both spellings often name one inode on macOS.
+            next unless @info && !$seen{"$info[0]:$info[1]"}++;
+            my $target = S_ISLNK($info[2]) ? readlink($path) : wrapper_target($path, \@info);
+            next unless defined($target) && $target =~ m{\A\Q$app\E/Contents/MacOS/[A-Za-z0-9_][A-Za-z0-9_.+ -]*\z};
+            my @after = lstat($path);
+            next unless @after && $after[0] == $info[0] && $after[1] == $info[1]
+                && $after[7] == $info[7] && $after[9] == $info[9];
+            next if lstat($app) || $! != ENOENT;
+            print "  $path -> $target\n";
+        }
+    }
+}
+PERL
+}
+
 # shellcheck disable=SC2154  # Results and plans belong to batch_uninstall_applications.
 _batch_report_configuration_references() {
     is_uninstall_dry_run && return 0
     [[ ${#success_items[@]} -gt 0 ]] || return 0
+    # Only removed apps qualify, never a same-named data directory. Keep
+    # launcher hints separate from both the deletion plan and config scan.
+    if [[ -x /usr/bin/perl ]]; then
+        local launchers="" rc=0
+        launchers=$(_uninstall_scan_cli_launchers /usr/local/bin /opt/homebrew/bin "${success_items[@]}") || rc=$?
+        mole_rc_signal "$rc" && return "$rc"
+        if [[ $rc -eq 0 && -n "$launchers" ]]; then
+            printf '\nCLI launchers kept (review manually):\n%s\n' "$launchers"
+        fi
+    fi
     local -a paths=("${success_items[@]}")
     local detail name app id total encoded remainder path
     for detail in "${app_details[@]}"; do

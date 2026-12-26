@@ -108,6 +108,106 @@ SH
     [[ "$output" != *"PARTIAL_SECRET"* ]] || return 1
 }
 
+@test "uninstall reports direct links and simple CLI wrappers into the removed bundle (#2738)" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+local_bin="$HOME/usr/local/bin"
+brew_bin="$HOME/opt/homebrew/bin"
+app="$HOME/Applications/Tailscale.app"
+target="$app/Contents/MacOS/Tailscale"
+mkdir -p "$local_bin" "$brew_bin" "${target%/*}"
+printf '#!/bin/sh\nexit 0\n' > "$target"
+printf '#!/bin/sh\n%s "$@"\n' "$target" > "$local_bin/tailscale"
+chmod +x "$local_bin/tailscale" "$target"
+ln -s "$target" "$brew_bin/tailscale"
+cp "$local_bin/tailscale" "$HOME/original"
+scan() { _uninstall_scan_cli_launchers "$local_bin" "$brew_bin" "$app"; }
+result=$(scan)
+[[ -z "$result" ]] || exit 1
+mv "$app" "$HOME/moved.app"
+result=$(scan)
+printf '%s\n' "$result"
+[[ "$result" == "  $local_bin/tailscale -> $target"$'\n'"  $brew_bin/tailscale -> $target" ]] || exit 1
+cmp "$local_bin/tailscale" "$HOME/original" || exit 1
+[[ -L "$brew_bin/tailscale" ]] || exit 1
+ln -s "$HOME/missing" "$app"
+result=$(scan)
+[[ -z "$result" ]] || exit 1
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "CLI launcher hints reject independent tools, indirect scripts and lookalike paths (#2738)" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+bin="$HOME/bin"
+mkdir -p "$bin"
+app="$HOME/Example.app"
+target="$app/Contents/MacOS/Example"
+cmd="$bin/example"
+scan() { _uninstall_scan_cli_launchers "$bin" "$HOME/other-bin" "$app"; }
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$target" > "$cmd"
+chmod +x "$cmd"
+result=$(scan)
+[[ "$result" == "  $cmd -> $target" ]] || exit 1
+for line in "$HOME/Cellar/example/bin/example" "$app.backup/Contents/MacOS/Example" \
+    "$app/Contents/MacOS/../other" "# $target" "echo $target" "$target; touch $HOME/ran"; do
+    printf '#!/bin/sh\n%s "$@"\n' "$line" > "$cmd"
+    result=$(scan)
+    [[ -z "$result" ]] || exit 1
+done
+printf '#!/bin/sh\n%s "$@"\ntouch "%s/ran"\n' "$target" "$HOME" > "$cmd"
+result=$(scan)
+[[ -z "$result" && ! -e "$HOME/ran" ]] || exit 1
+printf '#!/bin/sh\n%s "$@"%4096s\n' "$target" '' > "$cmd"
+result=$(scan)
+[[ -z "$result" ]] || exit 1
+printf '#!/bin/sh\n%s "$@"\n' "$target" > "$cmd"
+chmod -x "$cmd"
+result=$(scan)
+[[ -z "$result" ]] || exit 1
+# An independent link is not an app launcher, even if its target is a wrapper.
+mv "$cmd" "$HOME/independent"
+chmod +x "$HOME/independent"
+ln -s "$HOME/independent" "$cmd"
+result=$(scan)
+[[ -z "$result" ]] || exit 1
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "CLI launcher hints use successful app paths only and discard partial probes (#2738)" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+success_items=("$HOME/Gone.app")
+encoded=$(printf '%s' "$HOME/leftover.app" | base64)
+app_details=("Gone|$HOME/Gone.app|com.example.gone|0|$encoded|" "Failed|$HOME/Failed.app|com.example.failed|0||")
+uninstall_configuration_references() { printf 'config hints\n'; }
+_uninstall_scan_cli_launchers() {
+    printf '%s\n' "$@" >> "$HOME/probes"
+    printf 'launcher hint\n'
+    return "$probe_rc"
+}
+probe_rc=0
+result=$(MOLE_DRY_RUN=1 _batch_report_configuration_references)
+[[ -z "$result" && ! -e "$HOME/probes" ]] || exit 1
+result=$(_batch_report_configuration_references)
+[[ "$result" == *"CLI launchers kept (review manually):"*"launcher hint"* ]] || exit 1
+[[ "$(< "$HOME/probes")" == $'/usr/local/bin\n/opt/homebrew/bin\n'"$HOME/Gone.app" ]] || exit 1
+probe_rc=124
+result=$(_batch_report_configuration_references)
+[[ "$result" == 'config hints' ]] || exit 1
+probe_rc=130
+rc=0
+result=$(_batch_report_configuration_references) || rc=$?
+[[ $rc -eq 130 && "$result" != *"launcher hint"* ]] || exit 1
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "uninstall keeps unselected preferences at every post-removal side effect" {
     run env HOME="$HOME/keep-preferences" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
