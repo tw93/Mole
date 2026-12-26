@@ -1,7 +1,6 @@
 package main
 
 import (
-	"container/heap"
 	"context"
 	"fmt"
 	"runtime"
@@ -404,22 +403,22 @@ func topProcesses(processes []ProcessInfo, limit int) []ProcessInfo {
 		return nil
 	}
 
-	h := &processHeap{}
-	heap.Init(h)
-	for _, proc := range processes {
-		if h.Len() < limit {
-			heap.Push(h, proc)
+	// Status keeps at most five rows. Keep them in rank order so a rejected
+	// candidate costs one comparison and replacements reuse the result slice.
+	top := make([]ProcessInfo, 0, min(limit, len(processes)))
+	for i := range processes {
+		proc := &processes[i]
+		pos := len(top)
+		for pos > 0 && processRanksBefore(proc, &top[pos-1]) {
+			pos--
+		}
+		if pos == limit {
 			continue
 		}
-		if processRanksBefore(proc, (*h)[0]) {
-			heap.Pop(h)
-			heap.Push(h, proc)
+		if len(top) == limit {
+			top = top[:limit-1]
 		}
-	}
-
-	top := make([]ProcessInfo, h.Len())
-	for i := range slices.Backward(top) {
-		top[i] = heap.Pop(h).(ProcessInfo)
+		top = slices.Insert(top, pos, *proc)
 	}
 	return top
 }
@@ -431,7 +430,7 @@ func formatProcessLabel(proc ProcessInfo) string {
 	return fmt.Sprintf("pid %d", proc.PID)
 }
 
-func processRanksBefore(a, b ProcessInfo) bool {
+func processRanksBefore(a, b *ProcessInfo) bool {
 	if a.CPU != b.CPU {
 		return a.CPU > b.CPU
 	}
@@ -439,28 +438,4 @@ func processRanksBefore(a, b ProcessInfo) bool {
 		return a.Memory > b.Memory
 	}
 	return a.PID < b.PID
-}
-
-type processHeap []ProcessInfo
-
-func (h processHeap) Len() int { return len(h) }
-
-func (h processHeap) Less(i, j int) bool {
-	return processRanksBefore(h[j], h[i])
-}
-
-func (h processHeap) Swap(i, j int) {
-	h[i], h[j] = h[j], h[i]
-}
-
-func (h *processHeap) Push(x any) {
-	*h = append(*h, x.(ProcessInfo))
-}
-
-func (h *processHeap) Pop() any {
-	old := *h
-	n := len(old)
-	x := old[n-1]
-	*h = old[:n-1]
-	return x
 }
