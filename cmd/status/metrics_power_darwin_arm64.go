@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"sync"
 	"unsafe"
@@ -61,27 +62,44 @@ var loadSMCPowerAPI = sync.OnceValue(func() *smcPowerAPI {
 	return api
 })
 
-func readSMCDesktopPower() float64 {
+// withSMC runs fn over one short-lived connection, or not at all when the SMC
+// is unavailable.
+func withSMC(fn func(api *smcPowerAPI, conn uint32)) {
 	api := loadSMCPowerAPI()
 	if api == nil {
-		return 0
+		return
 	}
 	matching := api.matching("AppleSMC")
 	if matching == 0 {
-		return 0
+		return
 	}
 	service := api.service(0, matching)
 	if service == 0 {
-		return 0
+		return
 	}
 	defer api.release(service)
 	var conn uint32
 	if api.open(service, api.taskSelf(), 0, &conn) != 0 {
-		return 0
+		return
 	}
 	defer api.close(conn)
 
-	return desktopSMCWatts(func(key string) float64 { return api.readFloat(conn, key) })
+	fn(api, conn)
+}
+
+func readSMCDesktopPower() (watts float64) {
+	withSMC(func(api *smcPowerAPI, conn uint32) {
+		watts = desktopSMCWatts(func(key string) float64 {
+			value, _ := api.readFloat(conn, key)
+			return value
+		})
+	})
+	return watts
+}
+
+func readSMCFans() (count, rpm int) {
+	withSMC(func(api *smcPowerAPI, conn uint32) { count, rpm = api.readFans(conn) })
+	return count, rpm
 }
 
 func desktopSMCWatts(read func(string) float64) float64 {
@@ -96,11 +114,50 @@ func desktopSMCWatts(read func(string) float64) float64 {
 	return 0
 }
 
-func (api *smcPowerAPI) readFloat(conn uint32, key string) float64 {
+// readFans returns how many fans the Mac has and the speed of the fastest one.
+// Apple Silicon laptops stop their fans when cool, so 0 RPM is a real reading,
+// but only when every fan was read: otherwise there is no fan data to report.
+func (api *smcPowerAPI) readFans(conn uint32) (count, rpm int) {
+	const (
+		maxFans = 10 // F0Ac to F9Ac: SMC keys are four characters.
+		maxRPM  = 30000
+	)
+	data, ok := api.read(conn, "FNum", smcUint8, 1)
+	count = int(data[0])
+	if !ok || count > maxFans {
+		return 0, 0
+	}
+	allRead := true
+	for i := range count {
+		speed, ok := api.readFloat(conn, fmt.Sprintf("F%dAc", i))
+		if !ok || !(speed >= 0 && speed <= maxRPM) {
+			allRead = false
+			continue
+		}
+		rpm = max(rpm, int(math.Round(speed)))
+	}
+	if rpm == 0 && !allRead {
+		return 0, 0
+	}
+	return count, rpm
+}
+
+func (api *smcPowerAPI) readFloat(conn uint32, key string) (float64, bool) {
+	data, ok := api.read(conn, key, smcFloat, 4)
+	return float64(math.Float32frombits(binary.LittleEndian.Uint32(data[:4]))), ok
+}
+
+const (
+	smcFloat = 0x666c7420 // "flt "
+	smcUint8 = 0x75693820 // "ui8 "
+)
+
+// read returns a key's payload, or zeros and false when the key is missing or
+// does not have the expected type and size.
+func (api *smcPowerAPI) read(conn uint32, key string, dataType, dataSize uint32) ([32]byte, bool) {
 	const (
 		readKeyInfo = 9
 		readBytes   = 5
-		floatType   = 0x666c7420 // "flt "
 	)
 	in := smcKeyData{key: binary.BigEndian.Uint32([]byte(key)), command: readKeyInfo}
 	var out smcKeyData
@@ -110,12 +167,12 @@ func (api *smcPowerAPI) readFloat(conn uint32, key string) float64 {
 		return api.call(conn, 2, &in, unsafe.Sizeof(in), &out, &size) == 0 &&
 			size == unsafe.Sizeof(out) && out.result == 0
 	}
-	if !query() || out.dataType != floatType || out.dataSize != 4 {
-		return 0
+	if !query() || out.dataType != dataType || out.dataSize != dataSize {
+		return [32]byte{}, false
 	}
-	in.command, in.dataSize = readBytes, out.dataSize
+	in.command, in.dataSize = readBytes, dataSize
 	if !query() {
-		return 0
+		return [32]byte{}, false
 	}
-	return float64(math.Float32frombits(binary.LittleEndian.Uint32(out.data[:4])))
+	return out.data, true
 }
