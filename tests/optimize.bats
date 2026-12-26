@@ -383,6 +383,26 @@ systemd_up() { mkdir -p "$TEST_ROOT/run-systemd"; export OPT_SYSTEMD_RUN_DIR="$T
     [[ "$output" == *"outcome=attention"* ]]
 }
 
+@test "window rules and uwsm option values are not read as the program" {
+    mkdir -p "$HOME/.config/hypr"
+    printf '%s\n' \
+        'exec-once = [workspace 2 silent] sh' \
+        'exec-once = [float; size 800 600] sh' \
+        'exec-once = uwsm app -s b -- sh' \
+        'exec-once = uwsm app -t service sh' \
+        'exec-once = uwsm-app -a bar -- sh' \
+        'exec-once = app2unit -s b -- sh' \
+        'exec-once = uwsm app -- org.example.App.desktop' \
+        'exec-once = uwsm app -- org.example.App.desktop:new-window' \
+        'exec-once = [workspace 3] mole-no-such-ruled' \
+        'exec-once = uwsm app -s b -- mole-no-such-sliced' > "$HOME/.config/hypr/autostart.conf"
+    mole_run optimize 'task_autostart; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"2 Hyprland start commands run programs that are gone"* ]]
+    [[ "$output" == *"autostart.conf:9"*mole-no-such-ruled* ]]
+    [[ "$output" == *"autostart.conf:10"*mole-no-such-sliced* ]]
+}
+
 @test "unit program records preserve quoted paths and ignore unresolved commands" {
     local u="$HOME/.config/systemd/user"
     mkdir -p "$u" "$HOME/My Tools"
