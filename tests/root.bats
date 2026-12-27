@@ -93,7 +93,8 @@ old_target() {
     [ ! -e /root/.cache/pip/http ]
     # Someone else's folder inside root's cache stays.
     [ -f /root/.cache/pip/other/blob ]
-    [[ "$output" == *"left alone as root, apt-get autoclean"* ]]
+    # The package manager's own cache command, whichever this system has.
+    [[ "$output" =~ "left alone as root, "("apt-get autoclean"|"paccache -rk2") ]] || { echo "$output"; return 1; }
     [[ "$output" == *"Journal logs · "*"journalctl --vacuum-time=2weeks"* ]]
     [ "$(grep -cvE '^journalctl --disk-usage$' "$OUT/calls")" -eq 0 ]
 }
