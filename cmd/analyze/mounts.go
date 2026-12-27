@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+
+	"golang.org/x/sys/unix"
 )
 
 // mountTable answers the one mount question every walker asks: is this
@@ -186,8 +188,15 @@ func (t *mountTable) repeatedMountsUnder(root string) []string {
 	return repeated
 }
 
+// folderReadable reports whether this user can list a folder and enter it;
+// tests with made-up paths replace it.
+var folderReadable = func(path string) bool {
+	return unix.Access(path, unix.R_OK|unix.X_OK) == nil
+}
+
 // walksTo reports whether a scan of root enters path: no folder the walkers
-// skip by name and no foreign mount on the way.
+// skip by name, no foreign mount and no folder this user cannot list on the
+// way. A data disk only root can list is counted at the folder bound from it.
 func (t *mountTable) walksTo(root, path string) bool {
 	if !pathWithin(path, root) {
 		return false
@@ -198,9 +207,19 @@ func (t *mountTable) walksTo(root, path string) bool {
 			return false
 		}
 	}
-	return !slices.ContainsFunc(t.foreign, func(p string) bool {
+	if slices.ContainsFunc(t.foreign, func(p string) bool {
 		return p != root && pathWithin(p, root) && pathWithin(path, p)
-	})
+	}) {
+		return false
+	}
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if !folderReadable(dir) {
+			return false
+		}
+		if dir == root || dir == "/" {
+			return true
+		}
+	}
 }
 
 // holdsRepeatedMount reports whether a repeated mount lies inside path. The
@@ -208,6 +227,21 @@ func (t *mountTable) walksTo(root, path string) bool {
 func (t *mountTable) holdsRepeatedMount(path string) bool {
 	path = t.realMountPath(filepath.Clean(path))
 	return slices.ContainsFunc(t.repeated, func(p string) bool { return pathWithin(p, path) })
+}
+
+// repeatedInScan lists the bind mounts inside path that the scan in progress
+// counts elsewhere, named the way path is. du measures a folded folder alone
+// and cannot see that its folder is reached from another part of the scan.
+func (t *mountTable) repeatedInScan(path string) []string {
+	path = filepath.Clean(path)
+	real := t.realMountPath(path)
+	var inside []string
+	for _, p := range t.repeated {
+		if p != real && pathWithin(p, real) {
+			inside = append(inside, path+strings.TrimPrefix(p, real))
+		}
+	}
+	return inside
 }
 
 // foreignMountsUnder lists the foreign mountpoints strictly inside root, and

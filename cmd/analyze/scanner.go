@@ -266,7 +266,7 @@ func measureFoldedDirectory(ctx context.Context, path string, limiter *scanLimit
 	}
 	defer func() { <-limiter.duSem }()
 
-	size, sizeErr := getDirectorySizeFromDu(ctx, path)
+	size, sizeErr := getDirectorySizeFromDuWithExcludeAndIgnores(ctx, path, "", nil, duTimeout, currentMountTable().repeatedInScan(path)...)
 	fallback := size == 0 && sizeErr != nil && ctx.Err() == nil
 	walkTimeout := duTimeout
 	if fallback {
@@ -983,7 +983,7 @@ func duDiagnosticReason(stderr []byte) string {
 	return ""
 }
 
-func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path string, excludePath string, ignoreNames []string, timeout time.Duration) (int64, error) {
+func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path string, excludePath string, ignoreNames []string, timeout time.Duration, excludeMounts ...string) (int64, error) {
 	// Validate paths.
 	if err := validatePath(path); err != nil {
 		return 0, err
@@ -1007,7 +1007,7 @@ func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path strin
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 
-		excludes := append(currentMountTable().foreignMountsUnder(target), excludePaths...)
+		excludes := slices.Concat(currentMountTable().foreignMountsUnder(target), excludeMounts, excludePaths)
 		cmd := exec.CommandContext(ctx, duBinary, duSizeArgs(target, ignoreNames, excludes)...)
 		cmd.Env = append(os.Environ(), "LC_ALL=C")
 		var stdout, stderr bytes.Buffer

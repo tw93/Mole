@@ -666,19 +666,21 @@ task_browser_dbs() {
 }
 
 # The mountpoint holding the system disk: / on standard installs, or /var then
-# /sysroot when / is a composefs or overlay root (Fedora Atomic, Bazzite).
+# /sysroot when / is a composefs or overlay root (Fedora Atomic, Bazzite). A
+# ZFS or network root is the system disk itself, whatever /var sits on.
 opt_system_disk_mount() {
     local mp src
-    if command -v findmnt > /dev/null 2>&1; then
-        for mp in / /var /sysroot; do
-            src=$(findmnt -no SOURCE "$mp" 2> /dev/null) || src=""
-            src="${src%%\[*}"
-            if [[ "$src" == /dev/* ]]; then
-                printf '%s\n' "$mp"
-                return 0
-            fi
-        done
-    fi
+    case "$(findmnt -no FSTYPE / 2> /dev/null)" in
+        overlay | composefs)
+            for mp in /var /sysroot; do
+                src=$(findmnt -no SOURCE "$mp" 2> /dev/null) || src=""
+                if [[ "$src" == /dev/* ]]; then
+                    printf '%s\n' "$mp"
+                    return 0
+                fi
+            done
+            ;;
+    esac
     printf '/\n'
 }
 

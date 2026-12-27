@@ -170,7 +170,7 @@ systemd_up() { mkdir -p "$TEST_ROOT/run-systemd"; export OPT_SYSTEMD_RUN_DIR="$T
     fake_command findmnt '
         target="${*: -1}"
         case "$target" in
-            /) [[ "$*" == *SOURCE* ]] && echo "composefs"; [[ "$*" == *OPTIONS* ]] && echo "ro,relatime"; exit 0 ;;
+            /) [[ "$*" == *FSTYPE* ]] && echo overlay; [[ "$*" == *SOURCE* ]] && echo "composefs"; [[ "$*" == *OPTIONS* ]] && echo "ro,relatime"; exit 0 ;;
             /var) [[ "$*" == *SOURCE* ]] && echo "/dev/sdb3[/var]"; [[ "$*" == *OPTIONS* ]] && echo "rw,relatime,ssd,discard=async"; exit 0 ;;
             /sysroot) [[ "$*" == *SOURCE* ]] && echo "/dev/sdb3[/root]"; [[ "$*" == *OPTIONS* ]] && echo "ro,relatime"; exit 0 ;;
             *) exit 1 ;;
@@ -198,7 +198,7 @@ systemd_up() { mkdir -p "$TEST_ROOT/run-systemd"; export OPT_SYSTEMD_RUN_DIR="$T
     fake_command findmnt '
         target="${*: -1}"
         case "$target" in
-            /) [[ "$*" == *SOURCE* ]] && echo "composefs"; exit 0 ;;
+            /) [[ "$*" == *FSTYPE* ]] && echo overlay; [[ "$*" == *SOURCE* ]] && echo "composefs"; exit 0 ;;
             /sysroot) [[ "$*" == *SOURCE* ]] && echo "/dev/sdb3[/root]"; [[ "$*" == *OPTIONS* ]] && echo "ro,relatime"; exit 0 ;;
             *) exit 1 ;;
         esac'
@@ -208,10 +208,25 @@ systemd_up() { mkdir -p "$TEST_ROOT/run-systemd"; export OPT_SYSTEMD_RUN_DIR="$T
     [[ "$output" == *"Weekly TRIM is on"* ]]
 
     # When none of /, /var or /sysroot sits on a /dev block device, stay on /.
-    fake_command findmnt '[[ "$*" == *SOURCE* ]] && echo "overlay"; exit 0'
+    fake_command findmnt '[[ "$*" == *SOURCE* || "$*" == *FSTYPE* ]] && echo "overlay"; exit 0'
     mole_run optimize 'echo "mount=$(opt_system_disk_mount)"; task_trim; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
     [[ "$output" == *"mount=/"* ]]
     [[ "$output" == *"Root is not on a local disk, TRIM does not apply"* ]]
+}
+
+@test "a ZFS root stays the system disk when /var has a disk of its own" {
+    systemd_up
+    fake_command findmnt '
+        case "${*: -1}" in
+            /) [[ "$*" == *FSTYPE* ]] && echo zfs; [[ "$*" == *SOURCE* ]] && echo "rpool/ROOT/ubuntu"; [[ "$*" == *OPTIONS* ]] && echo rw; exit 0 ;;
+            /var) [[ "$*" == *FSTYPE* ]] && echo ext4; [[ "$*" == *SOURCE* ]] && echo "/dev/sdb1"; [[ "$*" == *OPTIONS* ]] && echo rw; exit 0 ;;
+            *) exit 1 ;;
+        esac'
+    fake_command lsblk '[[ "$*" == *ROTA* ]] && echo 0; [[ "$*" == *DISC-GRAN* ]] && echo 4K; [[ "$*" == *TYPE* ]] && echo part; exit 0'
+    mole_run optimize 'echo "mount=$(opt_system_disk_mount)."; task_trim; echo "outcome=${OPT_TASK_OUTCOMES[*]}"'
+    [[ "$output" == *"mount=/."* ]]
+    [[ "$output" == *"Root is not on a local disk, TRIM does not apply"* ]]
+    [[ "$output" == *"outcome=unchanged"* ]]
 }
 
 @test "orphan packages are listed, never removed" {

@@ -514,8 +514,17 @@ const bindMountInfo = `1 0 8:2 / / rw,relatime - ext4 /dev/sda2 rw
 14 2 8:81 / /data/u/deep/x rw,relatime - ext4 /dev/sdf1 rw
 `
 
+// useReadableFolders answers for the made-up paths of a mountinfo fixture.
+func useReadableFolders(t *testing.T, readable func(string) bool) {
+	t.Helper()
+	previous := folderReadable
+	folderReadable = readable
+	t.Cleanup(func() { folderReadable = previous })
+}
+
 func TestBindMountIsRepeatedOnlyWhereTheScanReachesItsFolder(t *testing.T) {
 	useOSTree(t, false)
+	useReadableFolders(t, func(string) bool { return true })
 	table := newMountTable(parseMountInfo(bindMountInfo))
 	// Kept from /: Music (another disk is mounted inside it), hidden and x
 	// (another disk covers their folder on the data disk, and deep, which also
@@ -538,6 +547,70 @@ func TestBindMountIsRepeatedOnlyWhereTheScanReachesItsFolder(t *testing.T) {
 		if got := newMountTable(parseMountInfo(text)).repeatedMountsUnder("/"); len(got) != 0 {
 			t.Errorf("%s: repeatedMountsUnder(/) = %q, want none", name, got)
 		}
+	}
+}
+
+// A data disk only root can list: its folder is counted where it is bound into
+// the home, not left out of both.
+func TestBindMountFromAnUnreadableFolderIsCounted(t *testing.T) {
+	useOSTree(t, false)
+	table := newMountTable(parseMountInfo(`1 0 8:2 / / rw - ext4 /dev/sda2 rw
+2 1 8:17 / /data rw - ext4 /dev/sdb1 rw
+3 1 8:17 /u/Projects /home/u/Projects rw - ext4 /dev/sdb1 rw
+`))
+	for _, closed := range []string{"/data", "/data/u", "/data/u/Projects"} {
+		useReadableFolders(t, func(path string) bool { return path != closed })
+		if got := table.repeatedMountsUnder("/"); len(got) != 0 {
+			t.Errorf("%s unreadable: repeatedMountsUnder(/) = %q, want none", closed, got)
+		}
+	}
+	useReadableFolders(t, func(string) bool { return true })
+	if got, want := table.repeatedMountsUnder("/"), []string{"/home/u/Projects"}; !slices.Equal(got, want) {
+		t.Errorf("readable: repeatedMountsUnder(/) = %q, want %q", got, want)
+	}
+}
+
+// du sizes a folded folder on its own; a mount inside it that shows a folder
+// from elsewhere in the scan is still counted once, also through a linked root.
+func TestFoldedFolderLeavesOutAMountCountedElsewhere(t *testing.T) {
+	if _, err := os.Stat(duBinary); err != nil {
+		t.Skip("du is not installed")
+	}
+	const size = subdirCacheMinSize
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, folded := filepath.Join(root, "lib"), filepath.Join(root, "app", "node_modules")
+	bind := filepath.Join(folded, "lib")
+	for _, dir := range []string{folder, bind} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFileOfSize(t, filepath.Join(dir, "big.bin"), size)
+	}
+	writeFileOfSize(t, filepath.Join(folded, "own.bin"), size)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	useMountTable(t, newMountTable(parseMountInfo("1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 8:1 "+folder+" "+bind+" rw - ext4 /dev/sda1 rw\n")))
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	for _, path := range []string{root, link} {
+		var files, dirs, bytes int64
+		result, err := scanPathConcurrentAllEntries(context.Background(), path, &files, &dirs, &bytes, &atomic.Value{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.TotalSize < 2*size || result.TotalSize >= 3*size {
+			t.Errorf("scan of %s = %d, want lib and own once each (%d)", path, result.TotalSize, 2*size)
+		}
+	}
+	// Opened by itself the folded folder holds both.
+	beginScanMounts(folded)
+	if got, err := getDirectorySizeFromDu(context.Background(), folded); err != nil || got < 2*size {
+		t.Errorf("du of the folded folder = %d, %v, want own and lib (%d)", got, err, 2*size)
 	}
 }
 
