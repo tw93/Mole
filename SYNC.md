@@ -2,6 +2,16 @@
 
 This is the synchronization entry point for **Mole CLI (Windows)**, branch `windows` of `tw93/Mole`. Workflow and the four canonical product names are in [AGENTS.md](AGENTS.md#product-synchronization). Source review baseline: `ab9e2b7e`, 2026-10-15, Asia/Singapore. The initial source/record review did not establish runtime acceptance or release delivery; dated receipts below keep those layers separate. Record reconciliation on 2026-10-25 froze `windows` at `9c408d72` and `main` at `2fb59782`, both matching their remote refs after that initial fetch. Release candidate source heads are `main` at `8eb31131` and `windows` at `b04cb5ac`; dated earlier receipts below keep their original scope.
 
+## 2026-12-27: Disk rate floor, overview total and the mise owner check
+
+Source: Mole CLI (macOS) `dc741048` (`#2716`), `d6707e12` (`#2694`) and `18dbd082` (`#2608`), read against this branch and landed on `windows` (`32663ef1`, `66d0b83d`, `601dcf88`, 2026-12-27).
+
+| Change | Destinations | Evidence and next check |
+| --- | --- | --- |
+| Disk rates divide by at least 100 ms, like the network rates (`I-46`) | Implemented (Mole CLI (Windows), `32663ef1`); Implemented (Mole CLI (macOS), `dc741048`, the source); Not applicable (Mole Mac, Mole for Windows: their samplers keep a longer cadence or read rate counters) | `TestCollectDiskIOBoundsAShortSampleGap` |
+| The `mo analyze` overview total counts a folder nested in another row once (`I-47`) | Implemented (Mole CLI (Windows), `66d0b83d`); Implemented (Mole CLI (macOS), `d6707e12`, the source); Not applicable (Mole Mac, Mole for Windows: no CLI overview) | `TestOverviewViewTotalCountsNestedRowsOnce` |
+| The mise cache stays while a `mise` process runs (`I-48`) | Implemented (Mole CLI (Windows), `601dcf88`); Implemented (Mole CLI (macOS), `18dbd082`, the source); Implemented (Mole Mac, in its own record); Not applicable (Mole for Windows: no mise rule) | `Clears the mise cache only while no mise process runs`. This branch has no Corepack rule. |
+
 ## 2026-12-16: SquirrelTemp week-old staging cleanup (`#2492`)
 
 Source: Mole CLI (Windows) PR `#2492` (`e7c4b60d`, maintainer approved 2026-12-16), landed on `windows` (2026-12-16 SGT).
@@ -36,7 +46,7 @@ Source: Mole CLI (Windows) PR `#2483` (`cb4f9e65`), landed on `windows` (2026-12
 
 | Change | Destinations | Evidence and next check |
 | --- | --- | --- |
-| Remove orphaned `%PROGRAMDATA%\NVIDIA Corporation\NVIDIA app\UpdateFramework\ota-artifacts` directories under admin-only `mo clean --system` (`Clear-NvidiaOtaArtifacts` in `lib/clean/system.ps1`), skipping while NVIDIA App or NVIDIA Container processes are running and preserving the newest active artifact plus files modified within 7 days (`#2483`) | Implemented (Mole CLI (Windows), `cb4f9e65`); Pending (Mole for Windows: `src/Mole.Core/Clean/AdminCleanCatalog.cs:38` covers `NVIDIA\DisplayDriver` but not `NVIDIA Corporation\NVIDIA app\UpdateFramework\ota-artifacts`; next check: evaluate adding an admin NVIDIA App OTA artifacts rule with running-process and age guards in `mole-windows`); Not applicable (Mole CLI (macOS), Mole Mac: Windows NVIDIA App only) | `tests/AppCacheSafety.Tests.ps1` (5/5 PR CI + post-merge `Check` `49557803635` and `Validation` `49557803603` green); verified `AdminCleanCatalog.cs`. |
+| Remove orphaned `%PROGRAMDATA%\NVIDIA Corporation\NVIDIA app\UpdateFramework\ota-artifacts` directories under admin-only `mo clean --system` (`Clear-NvidiaOtaArtifacts` in `lib/clean/system.ps1`), skipping while NVIDIA App or NVIDIA Container processes are running and preserving the newest active artifact plus files modified within 7 days (`#2483`) | Implemented (Mole CLI (Windows), `cb4f9e65`); Intentional difference (Mole for Windows: cleanup breadth is frozen there without a user report, 2026-12-27); Not applicable (Mole CLI (macOS), Mole Mac: Windows NVIDIA App only) | `tests/AppCacheSafety.Tests.ps1` (5/5 PR CI + post-merge `Check` `49557803635` and `Validation` `49557803603` green); verified `AdminCleanCatalog.cs`. |
 
 ## 2026-12-15: Dynamic Program Files protection and whitelist env expansion (`#2480`, `#2482`)
 
@@ -44,7 +54,7 @@ Source: Mole CLI (Windows) PR `#2480` (`06978b7f`) and PR `#2482` (`9c88c09b`), 
 
 | Change | Destinations | Evidence and next check |
 | --- | --- | --- |
-| Protect dynamic `$env:ProgramFiles`, `${env:ProgramFiles(x86)}`, and `$env:ProgramData` Windows Defender paths for non-`C:` Windows installs, and expand `%ENV%` variables in `Get-WhitelistState` (`whitelist.txt`) while retaining the raw spelling (`#2480`) | Implemented (Mole CLI (Windows), `06978b7f`); Pending (Mole for Windows: `PathGuard.cs:303,378` already uses dynamic `folders.ProgramFiles`/`ProgramFilesX86`/`ProgramData`, while `CliWhitelist.cs:189` parses `whitelist.txt` without `Environment.ExpandEnvironmentVariables`; next check: evaluate expanding `%ENV%` entries when `CliWhitelist` reads CLI `whitelist.txt`); Not applicable (Mole CLI (macOS), Mole Mac: POSIX `whitelist` expands leading `~` and has no `%ProgramFiles%` drive letters) | `tests/Protection.Tests.ps1` (5/5 PR CI + post-merge `Check` `49535773616` and `Validation` `49535773705` green); verified `PathGuard.cs` and `CliWhitelist.cs`. |
+| Protect dynamic `$env:ProgramFiles`, `${env:ProgramFiles(x86)}`, and `$env:ProgramData` Windows Defender paths for non-`C:` Windows installs, and expand `%ENV%` variables in `Get-WhitelistState` (`whitelist.txt`) while retaining the raw spelling (`#2480`) | Implemented (Mole CLI (Windows), `06978b7f`); Implemented (Mole for Windows, 2026-12-27; its own record holds the commit); Not applicable (Mole CLI (macOS), Mole Mac: POSIX `whitelist` expands leading `~` and has no `%ProgramFiles%` drive letters) | `tests/Protection.Tests.ps1` (5/5 PR CI + post-merge `Check` `49535773616` and `Validation` `49535773705` green); verified `PathGuard.cs` and `CliWhitelist.cs`. |
 | Reject reparse points (junctions, symlinks) and directory targets across existing ancestors, active files, and `.old` rotations when writing `operations.log` (`Assert-MoleSafeLogPath` in `lib/core/log.ps1` and `ensureSafeLogPath` in `cmd/analyze`) (`#2482`) | Implemented (Mole CLI (Windows), `9c88c09b`); Implemented (Mole CLI (macOS), `3adae42c`, PR `#2305`); Implemented (Mole for Windows, its own protected log store); Not applicable (Mole Mac: Swift `OperationsLog` in Application Support) | `tests/History.Tests.ps1` and `cmd/analyze` `TestWriteOperationRefusesReparsePointDirectory` (`5/5` PR CI + post-merge `Check` `49535773616` and `Validation` `49535773705` green). No next check. |
 
 ## 2026-11-22: App and macOS CLI rows checked against this branch
