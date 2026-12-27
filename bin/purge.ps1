@@ -12,6 +12,8 @@ param(
     
     [Alias('p')]
     [switch]$Paths,
+
+    [switch]$Unity,
     
     [Alias('h')]
     [switch]$ShowHelp
@@ -69,6 +71,8 @@ $script:ArtifactPatterns = @(
     @{ Name = "bin"; Type = "Directory"; Language = ".NET" }
     @{ Name = "obj"; Type = "Directory"; Language = ".NET" }
     @{ Name = ".gradle"; Type = "Directory"; Language = "Java/Gradle" }
+    @{ Name = "Library"; Type = "Directory"; Language = "Unity"; OptIn = "Unity"; Note = "Unity import/shader cache; next Unity open re-imports assets & shaders (takes minutes)" }
+    @{ Name = "Temp"; Type = "Directory"; Language = "Unity"; OptIn = "Unity"; Note = "Unity temp editor cache; rebuilt on next open" }
     @{ Name = "*.log"; Type = "File"; Language = "Logs" }
 )
 
@@ -76,6 +80,7 @@ $script:TotalSizeCleaned = 0
 $script:ItemsCleaned = 0
 $script:ItemsHeld = 0
 $script:ArtifactsHeldAtScan = 0
+$script:IncludeUnity = $false
 
 # ============================================================================
 # Help
@@ -91,6 +96,7 @@ function Show-PurgeHelp {
     Write-Host "$esc[33mOptions:$esc[0m"
     Write-Host "  --dry-run    Show what would be removed, change nothing"
     Write-Host "  --paths      Edit custom scan directories"
+    Write-Host "  --unity      Include Unity Library/Temp caches (off by default; next open re-imports assets & shaders, taking minutes)"
     Write-Host "  --debug      Enable debug logging"
     Write-Host "  --help       Show this help message"
     Write-Host ""
@@ -110,6 +116,7 @@ function Show-PurgeHelp {
     Write-Host ""
     Write-Host "$esc[33mArtifacts Cleaned:$esc[0m"
     Write-Host "  node_modules, vendor, venv, target, build, dist, __pycache__, etc."
+    Write-Host "  With --unity: Unity Library & Temp caches (Assets, Packages and ProjectSettings stay untouched)"
     Write-Host ""
 }
 
@@ -286,6 +293,35 @@ function Invoke-PurgeGit {
     finally { $process.Dispose() }
 }
 
+function Test-PurgeUnityEnabled {
+    $var = Get-Variable -Name 'IncludeUnity' -Scope Script -ErrorAction SilentlyContinue
+    return ($null -ne $var -and [bool]$var.Value)
+}
+
+function Test-PurgeUnityProject {
+    param([string]$ProjectPath)
+    try {
+        $assetsPath = Join-Path $ProjectPath 'Assets'
+        $settingsPath = Join-Path $ProjectPath 'ProjectSettings'
+        $versionPath = Join-Path $settingsPath 'ProjectVersion.txt'
+        if (-not (Test-Path -LiteralPath $assetsPath -PathType Container)) { return $false }
+        if (-not (Test-Path -LiteralPath $settingsPath -PathType Container)) { return $false }
+        if (-not (Test-Path -LiteralPath $versionPath -PathType Leaf)) { return $false }
+        $assetsItem = Get-Item -LiteralPath $assetsPath -Force -ErrorAction Stop
+        $settingsItem = Get-Item -LiteralPath $settingsPath -Force -ErrorAction Stop
+        $versionItem = Get-Item -LiteralPath $versionPath -Force -ErrorAction Stop
+        if (($assetsItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            ($settingsItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            ($versionItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            return $false
+        }
+        if ($versionItem.Length -le 0 -or $versionItem.Length -gt 65536) { return $false }
+        $head = @(Get-Content -LiteralPath $versionPath -TotalCount 5 -ErrorAction Stop)
+        return (($head -join "`n") -match '(?m)^\s*m_EditorVersion\s*:\s*\S+')
+    }
+    catch { return $false }
+}
+
 function Test-PurgeArtifactKind {
     param([string]$ProjectPath, [string]$Name)
     try {
@@ -294,7 +330,9 @@ function Test-PurgeArtifactKind {
         switch ($Name) {
             '.idea' { return $false }
             'bin' { return @($names -match '\.(cs|fs|vb)proj$').Count -gt 0 }
-            'obj' { return @($names -match '\.(cs|fs|vb)proj$').Count -gt 0 }
+            'obj' { return @($names -match '\.(cs|fs|vb)proj$').Count -gt 0 -or ((Test-PurgeUnityEnabled) -and (Test-PurgeUnityProject $ProjectPath)) }
+            'Library' { return (Test-PurgeUnityEnabled) -and (Test-PurgeUnityProject $ProjectPath) }
+            'Temp' { return (Test-PurgeUnityEnabled) -and (Test-PurgeUnityProject $ProjectPath) }
             'target' { return $names -contains 'Cargo.toml' -or $names -contains 'pom.xml' }
             'vendor' { return $names -contains 'go.mod' -or $names -contains 'composer.json' }
             { $_ -eq 'build' -or $_ -eq 'dist' } {
@@ -478,8 +516,19 @@ namespace Mole {
 
 # 'in use', 'unknown' or $null when the artifact is free to go.
 function Get-PurgeArtifactHold {
-    param([string]$Path, $Snapshot)
+    param([string]$Path, $Snapshot, [string]$ProjectPath = $null, [bool]$IsUnity = $false)
     if (-not $Snapshot.Known) { return 'unknown' }
+    if ($IsUnity -and $ProjectPath) {
+        if (Test-PurgeProcessNames $ProjectPath $Snapshot) { return 'in use' }
+        $lockFile = Join-Path $ProjectPath 'Temp\UnityLockfile'
+        if (Test-Path -LiteralPath $lockFile -PathType Leaf) {
+            try { if (Get-PurgeFirstHeldEntry $lockFile) { return 'in use' } }
+            catch {
+                Write-Debug "purge: could not check Unity lockfile $lockFile`: $($_.Exception.Message)"
+                return 'unknown'
+            }
+        }
+    }
     if (Test-PurgeProcessNames $Path $Snapshot) { return 'in use' }
     try { if (Get-PurgeFirstHeldEntry $Path) { return 'in use' } }
     catch {
@@ -496,10 +545,13 @@ function Get-PurgeProjectDirectories {
     $pending.Push(@{ Path = $Root; Depth = 0 })
     $excluded = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach ($pattern in $script:ArtifactPatterns) {
-        if ($pattern.Type -eq 'Directory') { [void]$excluded.Add($pattern.Name) }
+        if ($pattern.Type -eq 'Directory' -and -not ($pattern.ContainsKey('OptIn') -and $pattern['OptIn'])) {
+            [void]$excluded.Add($pattern.Name)
+        }
     }
     [void]$excluded.Add('.git')
     [void]$excluded.Add('.idea')
+    $unityInternal = @('Assets', 'Library', 'Temp', 'Packages', 'ProjectSettings', 'Logs', 'UserSettings')
 
     while ($pending.Count -gt 0) {
         if ($timer.Elapsed.TotalSeconds -ge 15) { return }
@@ -515,11 +567,13 @@ function Get-PurgeProjectDirectories {
         catch { continue }
         if (-not (Test-MolePathSnapshot $snapshot)) { continue }
 
+        $isUnityProject = Test-PurgeUnityProject $directory.Path
         $markerName = $null
         $canRecurse = ($directory.Depth -lt 4)
         foreach ($child in $entries) {
             if ($timer.Elapsed.TotalSeconds -ge 15) { return }
             if ($child -is [System.IO.DirectoryInfo]) {
+                if ($isUnityProject -and ($unityInternal -contains $child.Name)) { continue }
                 if ($canRecurse -and -not $excluded.Contains($child.Name) -and
                     ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
                     $pending.Push(@{ Path = $child.FullName; Depth = $directory.Depth + 1 })
@@ -529,6 +583,9 @@ function Get-PurgeProjectDirectories {
                 $child.Name -match '^(package\.json|composer\.json|Cargo\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|requirements\.txt|pyproject\.toml|.+\.(csproj|fsproj|vbproj|sln))$') {
                 $markerName = $child.Name
             }
+        }
+        if ($isUnityProject -and $null -eq $markerName -and (Test-PurgeUnityEnabled)) {
+            $markerName = 'ProjectSettings\ProjectVersion.txt'
         }
         if ($markerName) { [pscustomobject]@{ Path = $directory.Path; Marker = $markerName } }
     }
@@ -633,7 +690,9 @@ function Find-ProjectArtifacts {
 
             if (-not (Test-MolePathSnapshot $snapshot) -or
                 -not (Test-PurgeArtifactContent $ProjectPath $item.FullName)) { continue }
-            if (Get-PurgeArtifactHold $item.FullName $Processes) { $script:ArtifactsHeldAtScan++; continue }
+            $isUnityArtifact = ($pattern.Language -eq 'Unity')
+            if (Get-PurgeArtifactHold -Path $item.FullName -Snapshot $Processes -ProjectPath $ProjectPath -IsUnity $isUnityArtifact) { $script:ArtifactsHeldAtScan++; continue }
+            $note = if ($pattern.ContainsKey('Note')) { $pattern['Note'] } else { '' }
 
             [void]$artifacts.Add([PSCustomObject]@{
                 Snapshot = $snapshot
@@ -641,6 +700,7 @@ function Find-ProjectArtifacts {
                 Name = $item.Name
                 Type = $pattern.Type
                 Language = $pattern.Language
+                Note = $note
                 SizeKB = $sizeKB
                 SizeHuman = Format-ByteSize -Bytes ($sizeKB * 1024)
             })
@@ -687,6 +747,10 @@ function Show-ProjectSelectionMenu {
             Write-Host "$esc[1;35mSelect Projects to Clean$esc[0m"
             Write-Host ""
             Write-Host "$esc[90mUse: $($script:Icons.NavUp)$($script:Icons.NavDown) navigate | Space select | A select all | Enter confirm | Q quit$esc[0m"
+            $hasUnityMenu = @($Projects | ForEach-Object { $_.Artifacts } | Where-Object { $_ -and $_.PSObject.Properties['Language'] -and $_.Language -eq 'Unity' }).Count -gt 0
+            if ($hasUnityMenu) {
+                Write-Host "$esc[36mNote:$esc[0m --unity is opt-in. Deleting Library/ forces Unity to re-import assets and recompile shaders on next open (minutes on large projects); Assets/Packages/ProjectSettings stay untouched."
+            }
             Write-Host ""
 
             # Display projects
@@ -826,13 +890,14 @@ function Remove-ProjectArtifacts {
                     -not (Test-PurgeArtifactContent $project.Path $artifact.Path)) { continue }
                 $projectPath = $project.Path
                 $previewSnapshot = $artifact.Snapshot
+                $isUnityArtifact = ($artifact.PSObject.Properties['Language'] -and $artifact.Language -eq 'Unity')
                 $state = @{ Hold = $null }
                 $guard = {
                     param($candidate)
                     if (-not ((Test-MolePathSnapshot $previewSnapshot) -and
                             (Test-PurgeArtifactContent $projectPath $candidate))) { return $false }
                     # Fresh at the sink: the selection may have waited a long time.
-                    $state.Hold = Get-PurgeArtifactHold $candidate (Get-PurgeProcessSnapshot)
+                    $state.Hold = Get-PurgeArtifactHold -Path $candidate -Snapshot (Get-PurgeProcessSnapshot) -ProjectPath $projectPath -IsUnity $isUnityArtifact
                     return -not $state.Hold
                 }
                 # Remove-SafeItem prints the result row and adds the size to
@@ -899,6 +964,9 @@ function Main {
         Edit-SearchPaths
         return
     }
+
+    $unityParam = Get-Variable -Name 'Unity' -ErrorAction SilentlyContinue
+    $script:IncludeUnity = ($null -ne $unityParam -and [bool]$unityParam.Value)
 
     if ($DryRun) {
         $env:MOLE_DRY_RUN = "1"
@@ -978,11 +1046,17 @@ function Main {
 
     Write-Host "$esc[33mThe following will be cleaned ($selectedSizeHuman):$esc[0m"
     Write-Host ""
+    $hasUnitySelected = @($selected | ForEach-Object { $_.Artifacts } | Where-Object { $_ -and $_.PSObject.Properties['Language'] -and $_.Language -eq 'Unity' }).Count -gt 0
+    if ($hasUnitySelected) {
+        Write-Host "  $esc[36mNote:$esc[0m Deleting Unity Library/ is safe, but Unity will re-import assets and recompile shaders on next open (minutes on large projects). Assets, Packages and ProjectSettings stay untouched."
+        Write-Host ""
+    }
 
     foreach ($project in $selected) {
         Write-Host "  $($script:Icons.List) $($project.DisplayPath) ($($project.TotalSizeHuman))"
         foreach ($artifact in $project.Artifacts) {
-            Write-Host "      $esc[90m$($artifact.Name) - $($artifact.SizeHuman)$esc[0m"
+            $noteSuffix = if ($artifact.PSObject.Properties['Note'] -and $artifact.Note) { " ($($artifact.Note))" } else { '' }
+            Write-Host "      $esc[90m$($artifact.Name) - $($artifact.SizeHuman)$noteSuffix$esc[0m"
         }
     }
 

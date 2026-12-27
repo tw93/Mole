@@ -602,3 +602,109 @@ Describe 'Purge dry run without a console' {
         @($artifacts | ForEach-Object Name | Sort-Object) | Should -Be @('debug.log', 'node_modules')
     }
 }
+
+Describe 'Purge opt-in Unity support (--unity)' {
+    BeforeAll {
+        function New-UnityPurgeFixture {
+            param([string[]]$Artifacts = @('Library', 'Temp'), [switch]$WithCsproj)
+            $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType Directory -Path (Join-Path $root 'Assets'), (Join-Path $root 'ProjectSettings'), (Join-Path $root 'Packages') -Force
+            Set-Content -LiteralPath (Join-Path $root 'ProjectSettings\ProjectVersion.txt') -Value 'm_EditorVersion: 2022.3.62f3c1'
+            Set-Content -LiteralPath (Join-Path $root 'Packages\manifest.json') -Value '{"dependencies":{}}'
+            if ($WithCsproj) { Set-Content -LiteralPath (Join-Path $root 'Assembly-CSharp.csproj') -Value '<Project />' }
+            foreach ($name in $Artifacts) {
+                $dir = New-Item -ItemType Directory -Path (Join-Path $root $name) -Force
+                Set-Content -LiteralPath (Join-Path $dir.FullName 'cache.bin') -Value 'unity-cache'
+            }
+            return $root
+        }
+    }
+
+    BeforeEach {
+        Reset-CleanupStats
+        $script:ItemsCleaned = 0
+        $script:ItemsHeld = 0
+        $script:ArtifactsHeldAtScan = 0
+        $script:IncludeUnity = $false
+        Set-DryRunMode -Enabled $false
+    }
+
+    AfterEach {
+        $script:IncludeUnity = $false
+        Set-DryRunMode -Enabled $false
+    }
+
+    It 'skips Unity Library and Temp unless --unity is enabled' {
+        $root = New-UnityPurgeFixture -WithCsproj
+        $defaultNames = @(Find-ProjectArtifacts -ProjectPath $root -Processes @{ Known = $true; List = @() } | ForEach-Object Name)
+        $defaultNames | Should -Not -Contain 'Library'
+        $defaultNames | Should -Not -Contain 'Temp'
+
+        $script:IncludeUnity = $true
+        $unityArtifacts = @(Find-ProjectArtifacts -ProjectPath $root -Processes @{ Known = $true; List = @() })
+        @($unityArtifacts | ForEach-Object Name | Sort-Object) | Should -Be @('Library', 'Temp')
+        ($unityArtifacts | Where-Object Name -eq 'Library').Note | Should -Match 're-imports assets'
+    }
+
+    It 'does not match non-Unity folders named Library or Temp even with --unity' {
+        $script:IncludeUnity = $true
+        $root = New-PurgeFixture -Artifacts @('Library', 'Temp', 'node_modules')
+        $names = @(Find-ProjectArtifacts -ProjectPath $root -Processes @{ Known = $true; List = @() } | ForEach-Object Name)
+        $names | Should -Contain 'node_modules'
+        $names | Should -Not -Contain 'Library'
+        $names | Should -Not -Contain 'Temp'
+    }
+
+    It 'discovers Unity projects without .csproj only when --unity is enabled and never recurses into Library\PackageCache' {
+        $container = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $container
+        $unity = New-UnityPurgeFixture -Artifacts @('Library')
+        $moved = Join-Path $container 'MyUnityGame'
+        Move-Item -LiteralPath $unity -Destination $moved
+        $upm = New-Item -ItemType Directory -Path (Join-Path $moved 'Library\PackageCache\com.example@1.0.0') -Force
+        Set-Content -LiteralPath (Join-Path $upm.FullName 'package.json') -Value '{}'
+
+        @(Get-PurgeProjectDirectories $container).Count | Should -Be 0
+
+        $script:IncludeUnity = $true
+        $found = @(Get-PurgeProjectDirectories $container)
+        $found.Count | Should -Be 1
+        $found[0].Path | Should -Be $moved
+    }
+
+    It 'keeps Unity Library/Temp when Unity Editor references the project path or holds Temp\UnityLockfile' {
+        $script:IncludeUnity = $true
+        $root = New-UnityPurgeFixture -Artifacts @('Library', 'Temp')
+        $unityProc = @{ Known = $true; List = @([pscustomobject]@{ ProcessId = 99999; ExecutablePath = 'C:\Program Files\Unity\Editor\Unity.exe'; CommandLine = "Unity.exe -projectPath `"$root`"" }) }
+        @(Find-ProjectArtifacts -ProjectPath $root -Processes $unityProc).Count | Should -Be 0
+
+        $lockFile = Join-Path $root 'Temp\UnityLockfile'
+        Set-Content -LiteralPath $lockFile -Value ''
+        $handle = [IO.File]::Open($lockFile, 'Open', 'ReadWrite', 'None')
+        try {
+            @(Find-ProjectArtifacts -ProjectPath $root -Processes @{ Known = $true; List = @() }).Count | Should -Be 0
+        }
+        finally { $handle.Dispose() }
+    }
+
+    It 'preserves Assets, Packages and ProjectSettings when cleaning Unity Library in a real run' {
+        $script:IncludeUnity = $true
+        $root = New-UnityPurgeFixture -Artifacts @('Library', 'Temp')
+        Set-Content -LiteralPath (Join-Path $root 'Assets\Player.cs') -Value 'class Player {}'
+        $found = @(Find-ProjectArtifacts -ProjectPath $root -Processes @{ Known = $true; List = @() })
+        Remove-ProjectArtifacts -Projects @([pscustomobject]@{ Path = $root; Name = 'u'; Artifacts = $found }) *> $null
+        Test-Path -LiteralPath (Join-Path $root 'Library') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $root 'Temp') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $root 'Assets\Player.cs') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $root 'Packages\manifest.json') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $root 'ProjectSettings\ProjectVersion.txt') | Should -BeTrue
+    }
+
+    It 'documents --unity as opt-in with its Unity reopen cost in help' {
+        $help = & powershell -NoProfile -ExecutionPolicy Bypass -File "$script:RepoRoot\bin\purge.ps1" -ShowHelp 2>&1 | Out-String
+        $help | Should -Match '--unity'
+        $help | Should -Match 'off by default'
+        $help | Should -Match 're-imports assets'
+        $help | Should -Match 'Assets'
+    }
+}
