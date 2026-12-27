@@ -995,7 +995,7 @@ run_once() {
     load_apps
     stop_inline_spinner
 
-    if [[ ${#APP_ID[@]} -eq 0 ]]; then
+    if [[ ${#APP_ID[@]} -eq 0 && ("$LIST_ONLY" != true || -t 1) ]]; then
         echo "No removable apps found."
         return 3
     fi

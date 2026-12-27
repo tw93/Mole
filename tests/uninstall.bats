@@ -767,6 +767,13 @@ kept_orphan_run_once() {
     fi
 }
 
+@test "--list with no app installed is still JSON when piped" {
+    mole_run uninstall 'load_apps() { :; }; LIST_ONLY=true; run_once false || true'
+    [ "$output" = "[]" ]
+    mole_run uninstall 'load_apps() { :; }; LIST_ONLY=false; run_once false || true'
+    [ "$output" = "No removable apps found." ]
+}
+
 @test "last used comes from the app's own folders, and an untouched program's atime says nothing" {
     mkdir -p "$HOME/.config/tool"
     touch -d '3 days ago' "$HOME/.config/tool/x" "$HOME/.config/tool"
