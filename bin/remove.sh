@@ -6,7 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="${SCRIPT_DIR:-$(cd "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd)}"
 source "$SCRIPT_DIR/lib/core/common.sh"
-mole_refuse_root
+mole_check_user
 
 ASSUME_YES=false
 DRY_RUN=false
@@ -49,9 +49,24 @@ done
 [[ -f "$MOLE_DATA_HOME/appfiles/mole.json" && ! -L "$MOLE_DATA_HOME/appfiles/mole.json" ]] && targets+=("$MOLE_DATA_HOME/appfiles/mole.json")
 targets+=("$install_root")
 
+# As root, only what sits in folders nobody else can change (a ~/.cache linked
+# to another disk does not). Without the program itself, nothing goes.
+declare -a kept=() removable=()
+for path in "${targets[@]}"; do
+    if mole_root_chain_ok "$(readlink -f -- "${path%/*}")"; then removable+=("$path"); else kept+=("$path"); fi
+done
+targets=("${removable[@]+"${removable[@]}"}")
+if [[ " ${kept[*]+"${kept[*]}"} " == *" $install_root "* ]]; then
+    log_error "$install_root is not in a folder only root can change; nothing was removed."
+    exit 1
+fi
+
 echo -e "${PURPLE_BOLD}Remove Mole${NC}"
 for path in "${targets[@]}"; do
     echo -e "  ${GRAY}${ICON_LIST}${NC} $(mole_display_path "$path")"
+done
+for path in "${kept[@]+"${kept[@]}"}"; do
+    echo -e "  ${GRAY}${ICON_EMPTY} $(mole_display_path "$path") · kept, not in a folder only root can change${NC}"
 done
 if [[ "$DRY_RUN" == true ]]; then
     echo -e "\n${YELLOW}Dry run${NC}, nothing removed."
@@ -71,6 +86,10 @@ fi
 # Everything above is Mole's own: exact paths, checked to be links to this
 # install or plain folders, inside the user's home.
 for path in "${targets[@]}"; do
+    mole_root_chain_ok "$(readlink -f -- "${path%/*}")" || {
+        log_error "$path is no longer in a folder only root can change; nothing more was removed."
+        exit 1
+    }
     rm -rf --one-file-system -- "$path"
 done
 echo -e "${GREEN}${ICON_SUCCESS}${NC} Mole removed. Thanks for trying it."

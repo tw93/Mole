@@ -17,8 +17,21 @@ set +C
 
 REPO="tw93/Mole"
 
-if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
-    printf '%s\n' 'Run the installer without sudo; Mole installs into your home folder.' >&2
+# The same check as lib/core/root.sh, which is not on this machine yet.
+root_login() {
+    [[ "$EUID" -eq 0 && "${HOME:-}" == /root ]] || return 1
+    [[ "${SUDO_UID:-0}" == 0 && "${PKEXEC_UID:-0}" == 0 && "${DOAS_USER:-root}" == root ]] || return 1
+    [[ -d /root && ! -L /root && -O /root ]] || return 1
+    local mode
+    mode=$(stat -c %a /root 2> /dev/null) || return 1
+    [[ "$mode" =~ ^[0-7]+$ ]] && ((!(8#$mode & 8#22)))
+}
+if [[ "$EUID" -eq 0 ]]; then
+    unset XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_RUNTIME_DIR TMPDIR
+fi
+if [[ "$EUID" -eq 0 ]] && ! root_login; then
+    printf '%s\n' 'Run the installer without sudo; Mole installs into your home folder.' \
+        'On a server where you work as root, sign in as root and run it there.' >&2
     exit 1
 fi
 if [[ "$(uname -s)" != Linux ]]; then

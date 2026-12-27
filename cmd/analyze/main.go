@@ -14,6 +14,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"golang.org/x/sys/unix"
 )
 
 var (
@@ -224,7 +225,17 @@ func systemOverviewRoots() []dirEntry {
 			present = append(present, root)
 		}
 	}
+	// Coding agents and builds leave checkouts in /tmp. On a tmpfs it is
+	// memory, not disk space.
+	var fs unix.Statfs_t
+	if err := unix.Statfs("/tmp", &fs); err == nil && !isMemoryFilesystem(int64(fs.Type)) {
+		present = append(present, dirEntry{Name: "Temp (/tmp)", Path: "/tmp", IsDir: true, Size: -1})
+	}
 	return present
+}
+
+func isMemoryFilesystem(fsType int64) bool {
+	return fsType == unix.TMPFS_MAGIC || fsType == unix.RAMFS_MAGIC
 }
 
 func sumKnownEntrySizes(entries []dirEntry) int64 {

@@ -8,7 +8,7 @@ SCRIPT_DIR="${SCRIPT_DIR:-$(cd "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]
 source "$SCRIPT_DIR/lib/core/common.sh"
 source "$SCRIPT_DIR/lib/ui/menu_paginated.sh"
 source "$SCRIPT_DIR/lib/uninstall/inventory.sh"
-mole_refuse_root
+mole_refuse_root uninstall
 
 DRY_RUN=false
 LIST_ONLY=false

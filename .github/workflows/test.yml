@@ -1,7 +1,8 @@
 name: Test
 
 # Mole CLI (Linux) only: Linux runners, Arch inside an archlinux container.
-# Tests run as an unprivileged user because Mole refuses root.
+# Tests run as an unprivileged user, as Mole does on a desktop; tests/root.bats
+# then runs as root against this container's own /root.
 on:
   push:
     branches: [linux]
@@ -37,6 +38,8 @@ jobs:
         run: su mole -c "cd '$GITHUB_WORKSPACE' && go test ./cmd/... ./internal/..."
       - name: Bats
         run: su mole -c "cd '$GITHUB_WORKSPACE' && bats tests/"
+      - name: Bats as root in /root
+        run: MOLE_ROOT_TESTS=1 HOME=/root bats tests/root.bats
       - name: Release archive installs, runs and removes itself
         run: |
           su mole -c "cd '$GITHUB_WORKSPACE' && scripts/build-release.sh > /dev/null"

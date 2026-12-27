@@ -144,6 +144,11 @@ func validateTrashTarget(path string) error {
 	if err := validatePath(path); err != nil {
 		return err
 	}
+	if runsAsRoot() {
+		if err := validateRootTrashTarget(path, rootHome); err != nil {
+			return err
+		}
+	}
 	if isProtectedAnalyzeDeletePath(path) {
 		return fmt.Errorf("protected path cannot be deleted: %s", path)
 	}
@@ -151,6 +156,37 @@ func validateTrashTarget(path string) error {
 		return fmt.Errorf("protected path cannot be deleted: %s", path)
 	}
 	return nil
+}
+
+// rootHome is where root signed in as itself (lib/core/root.sh) works. Tests
+// replace both to stand in for root.
+var (
+	rootHome   = "/root"
+	runsAsRoot = func() bool { return os.Geteuid() == 0 }
+)
+
+// validateRootTrashTarget keeps Analyze run by root inside root's own home:
+// elsewhere root's rights would move other users' and services' files. Every
+// folder from the item up to home must belong to root and be closed to other
+// writers, so nobody else can swap one before the move.
+func validateRootTrashTarget(path, home string) error {
+	outside := fmt.Errorf("as root, Mole moves only items inside %s to Trash; remove this one yourself: %s", home, path)
+	cleanPath := filepath.Clean(path)
+	if os.Getenv("HOME") != home || !strings.HasPrefix(cleanPath, home+"/") {
+		return outside
+	}
+	for dir := filepath.Dir(cleanPath); ; dir = filepath.Dir(dir) {
+		var st unix.Stat_t
+		if err := unix.Lstat(dir, &st); err != nil {
+			return err
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Uid != uint32(os.Geteuid()) || st.Mode&0o022 != 0 {
+			return outside
+		}
+		if dir == home {
+			return nil
+		}
+	}
 }
 
 // protectedSystemTrees are never an Analyze cleanup surface: neither the
@@ -417,6 +453,11 @@ func isCriticalAnalyzeDeletePath(path string) bool {
 		return true
 	}
 	for _, root := range protectedSystemTrees {
+		// Root's own items in its home are its to pick; the folder itself is
+		// refused as a home root.
+		if root == rootHome && runsAsRoot() && strings.HasPrefix(path, rootHome+"/") {
+			continue
+		}
 		if path == root || strings.HasPrefix(path, root+string(filepath.Separator)) ||
 			isPathWithinExistingRoot(path, root) {
 			return true

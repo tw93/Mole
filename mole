@@ -3,18 +3,16 @@
 
 set -euo pipefail
 
-if [[ "$EUID" -eq 0 ]]; then
-    printf '%s\n' 'Run Mole without sudo; it asks for sudo itself when a step needs it.' >&2
-    exit 1
-fi
+SCRIPT_PATH="$(readlink -f -- "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(dirname -- "$SCRIPT_PATH")"
+export SCRIPT_DIR
+
+source "$SCRIPT_DIR/lib/core/root.sh"
+mole_check_user
 if ! /bin/pwd -P > /dev/null 2>&1; then
     printf '%s\n' 'Cannot access the current directory. Run cd ~, then retry Mole.' >&2
     exit 1
 fi
-
-SCRIPT_PATH="$(readlink -f -- "${BASH_SOURCE[0]}")"
-SCRIPT_DIR="$(dirname -- "$SCRIPT_PATH")"
-export SCRIPT_DIR
 
 source "$SCRIPT_DIR/lib/core/common.sh"
 source "$SCRIPT_DIR/lib/core/update_notice.sh"

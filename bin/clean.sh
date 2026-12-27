@@ -8,7 +8,8 @@ SCRIPT_DIR="${SCRIPT_DIR:-$(cd "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]
 source "$SCRIPT_DIR/lib/core/common.sh"
 source "$SCRIPT_DIR/lib/clean/rules.sh"
 source "$SCRIPT_DIR/lib/clean/whitelist.sh"
-mole_refuse_root
+source "$SCRIPT_DIR/lib/purge/scan.sh"
+mole_check_user
 
 DRY_RUN=false
 WHITELIST_MODE=false
@@ -46,7 +47,12 @@ TOTAL_KB=0
 TOTAL_ITEMS=0
 SYSTEM_READY=false
 
-trap 'stop_inline_spinner; show_cursor; mole_sudo_end; echo ""; exit 130' INT TERM
+CLEAN_SCRATCH=""
+drop_scratch() {
+    [[ -z "$CLEAN_SCRATCH" ]] || rm -rf --one-file-system -- "$CLEAN_SCRATCH" 2> /dev/null || true # SAFE: clean_pnpm_store's own mktemp folder.
+    CLEAN_SCRATCH=""
+}
+trap 'stop_inline_spinner; drop_scratch; show_cursor; mole_sudo_end; echo ""; exit 130' INT TERM
 
 report_line() {
     local label="$1" kb="$2" count="$3" note="${4:-}"
@@ -100,6 +106,51 @@ pip_python_running() {
             [[ "$arg" == -c ]] && rc=2
         done
     done <<< "$pids"
+    return "$rc"
+}
+
+# 0 when one of the user's processes is npm, npx, pnpm, Yarn or Corepack and
+# started within the last hour, 1 when none is, 2 when it cannot tell. These
+# caches are read only while packages install; a server's own node, or the npm
+# that started it and stays its parent for weeks, no longer needs them. A
+# server that always runs would otherwise keep them from ever being cleaned.
+# npm renames itself to "npm install <pkg>" in one argument, so argv[0] is
+# split into words too.
+readonly CLEAN_JS_PM_SECONDS=3600
+js_pm_running() {
+    local dir word name comm seconds state rc=1
+    local -a args=() words=()
+    [[ -d "$_MOLE_PROC_ROOT/self" ]] || return 2
+    for dir in "$_MOLE_PROC_ROOT"/[0-9]*; do
+        mole_pid_mine "$dir" || continue
+        # A bot that never reaps its children leaves dead ones behind; they
+        # keep the name and read nothing.
+        state=""
+        mole_proc_status_field "$dir" State state || true
+        [[ "$state" == Z || "$state" == X ]] && continue
+        args=()
+        mapfile -d '' -t args 2> /dev/null < "$dir/cmdline" || true
+        if ((${#args[@]} == 0)); then
+            comm=""
+            IFS= read -r comm 2> /dev/null < "$dir/comm" || continue
+            [[ "$comm" =~ ^(node|npm|npx|pnpm|pnpx|pnx|yarn|corepack)([^a-z]|$) ]] && rc=2
+            continue
+        fi
+        words=()
+        read -ra words <<< "${args[0]//$'\n'/ }" || true
+        for word in "${words[@]}" "${args[@]:1}"; do
+            name="${word##*/}"
+            [[ "$name" =~ ^(npm|npx|pn|pnpm|pnpx|pnx|yarn|yarnpkg|corepack)(-cli)?(-[0-9][^/]*)?([.][cm]?js)?$ ]] || continue
+            name="${BASH_REMATCH[1]}"
+            seconds=$(mole_c ps -o etimes= -p "${dir##*/}" 2> /dev/null) || seconds=""
+            seconds="${seconds//[[:space:]]/}"
+            # No age for a process that is still there counts as recent.
+            [[ -n "$seconds" || -d "$dir" ]] || break
+            [[ "$seconds" =~ ^[0-9]+$ ]] && ((seconds >= CLEAN_JS_PM_SECONDS)) && break
+            MOLE_MATCHED_PROCESS="$name"
+            return 0
+        done
+    done
     return "$rc"
 }
 
@@ -159,6 +210,11 @@ rule_owner_state() {
         if [[ "$token" == pip-python ]]; then
             probe=0
             pip_python_running || probe=$?
+            [[ $probe -eq 0 ]] && return 0
+            [[ $probe -eq 1 ]] || rc=2
+        elif [[ "$token" == js-pm ]]; then
+            probe=0
+            js_pm_running || probe=$?
             [[ $probe -eq 0 ]] && return 0
             [[ $probe -eq 1 ]] || rc=2
         elif [[ "$token" == cmd:* ]]; then
@@ -286,6 +342,10 @@ clean_rule_collect() {
         clean_uv_cache "$label" "$root" "$owners"
         return 0
     fi
+    if [[ "$selector" == tool:pnpm ]]; then
+        clean_pnpm_store "$label" "$root" "$owners"
+        return 0
+    fi
     if [[ "$selector" == tool:go ]]; then
         clean_go_modcache "$label" "$root" "$owners"
         return 0
@@ -375,11 +435,35 @@ clean_rule() {
 # uv hardlinks (or symlinks) its cache into every virtualenv, so deleting the
 # folder frees little and can break environments. Only uv's own prune runs,
 # and only when uv is installed (Mac: lib/clean/dev.sh clean_uv_cache).
+# The prune deletes everything in its folder that is not uv's, and uv takes
+# that folder from a uv.toml where it runs: a project's `cache-dir = "/data"`
+# emptied /data (reproduced 2026-12-27). So both commands run from /, the
+# folder must be a plain one in the home, and the prune is told which. The
+# user's own setting can still name a folder that holds more than uv's cache
+# (UV_CACHE_DIR=~/shared), so one with anything else in it is left alone.
+# The bucket names are uv 0.4 to 0.14's; one a later uv adds keeps the cache
+# until it is listed here.
+uv_cache_only() {
+    local entry name
+    local buckets='archive|binaries|builds|built-wheels|environments|files|flat-index|git|interpreter|osv|python|sdists|simple|wheels'
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [[ -e "$entry" || -L "$entry" ]] || continue
+        name="${entry##*/}"
+        [[ "$name" =~ ^(CACHEDIR[.]TAG|[.]gitignore|[.]git|[.]lock|[.]tmp.*|($buckets)-v[0-9]+)$ ]] || return 1
+    done
+    [[ -r "$1" && -x "$1" ]]
+}
+
 clean_uv_cache() {
     local label="$1" root="$2" owners="$3" dir
     command -v uv > /dev/null 2>&1 || return 0
-    dir=$(mole_c timeout 10 uv cache dir 2> /dev/null) || return 0
-    [[ "$dir" == /* && "$dir" != *$'\n'* && -d "$dir" ]] || return 0
+    dir=$(cd / && mole_c timeout 10 uv cache dir 2> /dev/null) || return 0
+    [[ "$dir" == "$HOME/"* && "$dir" != *$'\n'* && -d "$dir" && ! -L "$dir" ]] || return 0
+    mole_path_is_plain_home_item "$dir" || return 0
+    if ! uv_cache_only "$dir"; then
+        group_note "$label · left alone, $(mole_display_path "$dir") holds more than uv's cache"
+        return 0
+    fi
     # uv prunes the entire cache and cannot exclude individual entries.
     if mole_whitelisted "$label" "$dir" || mole_whitelisted "$label" "$root" || mole_whitelist_keeps_child "$dir"; then
         group_note "$(whitelist_note "$label")"
@@ -405,7 +489,7 @@ clean_uv_cache() {
     # `timeout` moves its command to a process group of its own, where the
     # terminal's Ctrl-C does not reach, so the INT trap waited until the command
     # had finished. The expiry then signals only the command, not any children.
-    if UV_LOCK_TIMEOUT=10 mole_c timeout --foreground 300 uv cache prune > /dev/null 2>&1; then
+    if (cd / && UV_LOCK_TIMEOUT=10 mole_c timeout --foreground 300 uv --cache-dir "$dir" cache prune > /dev/null 2>&1); then
         after=$(get_free_space_kb "$dir")
         log_operation clean REMOVED "$dir" "uv cache prune"
         if ((after > before)); then
@@ -414,6 +498,75 @@ clean_uv_cache() {
         fi
     else
         debug_log "uv cache prune failed"
+    fi
+    return 0
+}
+
+# pnpm links its store into every project's node_modules, so only its own
+# `pnpm store prune` runs: it removes the packages no project uses any more
+# (Mac: lib/clean/dev.sh clean_pnpm_stores). It would also drop the metadata
+# cache and expired pnpx packages, which have a rule and owners of their own
+# and which a server started with pnpx still runs from, so it is given an empty
+# cache folder instead. Both commands run in a scratch folder with a workspace
+# file, so no project's package.json or settings pick another pnpm, and the
+# folder is writable, which `store path` needs. Corepack may not download, and
+# is told where it keeps its pnpm, since it looks in the cache folder too.
+# On btrfs, XFS and bcachefs pnpm clones files instead of linking them; prune
+# then takes every package for unused and frees little, so it does not run.
+clean_pnpm_store() {
+    local rc=0
+    command -v pnpm > /dev/null 2>&1 || return 0
+    mkdir -p "$MOLE_CACHE_HOME/mole" 2> /dev/null || return 0
+    CLEAN_SCRATCH=$(mktemp -d "$MOLE_CACHE_HOME/mole/pnpm.XXXXXX" 2> /dev/null) || return 0
+    printf 'packages:\n  - .\n' > "$CLEAN_SCRATCH/pnpm-workspace.yaml"
+    printf '{}\n' > "$CLEAN_SCRATCH/package.json"
+    clean_pnpm_store_in "$CLEAN_SCRATCH" "$@" || rc=$?
+    drop_scratch
+    return "$rc"
+}
+
+clean_pnpm_store_in() {
+    local scratch="$1" label="$2" root="$3" owners="$4" dir fs
+    local -a offline=(env COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_ENABLE_PROJECT_SPEC=0
+        COREPACK_HOME="${COREPACK_HOME:-$MOLE_CACHE_HOME/node/corepack}" XDG_CACHE_HOME="$scratch/cache")
+    dir=$(cd "$scratch" && mole_c "${offline[@]}" timeout 20 pnpm store path 2> /dev/null) || {
+        debug_log "pnpm store path failed; the store is left alone"
+        return 0
+    }
+    [[ "$dir" == "$HOME/"* && "$dir" != *$'\n'* && -d "$dir" && ! -L "$dir" ]] || return 0
+    mole_path_is_plain_home_item "$dir" || return 0
+    fs=$(mole_c stat -f -c %T -- "$dir" 2> /dev/null) || return 0
+    case "$fs" in btrfs | xfs | bcachefs) return 0 ;; esac
+    # pnpm prunes the whole store and cannot leave out single packages.
+    if mole_whitelisted "$label" "$dir" || mole_whitelisted "$label" "$root" || mole_whitelist_keeps_child "$dir"; then
+        group_note "$(whitelist_note "$label")"
+        return 0
+    fi
+    local rc=0
+    rule_owner_state "$owners" || rc=$?
+    if [[ $rc -eq 0 ]]; then
+        group_note "$label · skipped while ${MOLE_MATCHED_PROCESS:-pnpx} is running"
+        return 0
+    elif [[ $rc -ne 1 ]]; then
+        group_note "$label · skipped (process state unknown)"
+        return 0
+    fi
+    if [[ "$DRY_RUN" == "true" ]]; then
+        group_note "$label · would run pnpm store prune"
+        return 0
+    fi
+    # Free space, not du: a package a project still links costs nothing to keep.
+    local before after
+    before=$(get_free_space_kb "$dir")
+    if (cd "$scratch" && mole_c "${offline[@]}" timeout --foreground 300 pnpm --config.cache-dir="$scratch/cache" store prune > /dev/null 2>&1); then
+        after=$(get_free_space_kb "$dir")
+        log_operation clean REMOVED "$dir" "pnpm store prune"
+        if ((after > before)); then
+            G_KB=$((G_KB + after - before))
+            G_COUNT=$((G_COUNT + 1))
+        fi
+    else
+        debug_log "pnpm store prune failed"
     fi
     return 0
 }
@@ -593,7 +746,7 @@ clean_trash() {
 
 # The largest ~/.cache folders no rule knows: listed with their size, never
 # selected. Folders that hold a rule's root (JetBrains, mozilla) are left out.
-report_unknown_caches() {
+unknown_cache_rows() {
     local c="$MOLE_CACHE_HOME"
     [[ -d "$c" && ! -L "$c" ]] || return 0
     cache_home_redirected && return 0
@@ -614,12 +767,88 @@ report_unknown_caches() {
         [[ "$known" == false && "$path" != "$c/mole" ]] || continue
         rows+="$kb"$'\t'"$path"$'\n'
     done < <(mole_c du -xk -d 1 -0 -- "$c" 2> /dev/null)
-    [[ -n "$rows" ]] || return 0
-    start_section "Not cleaned"
+    printf '%s' "$rows" | sort -t $'\t' -k1,1 -rn | sed -n 1,5p
+}
+
+# What coding agents leave outside ~/.cache, listed from 500MB up and never
+# removed: worktrees and temp checkouts can hold the only copy of someone's
+# work (tw93/Mole#1898, #1248), and OpenCode's database is its chat history.
+readonly CLEAN_LEFTOVER_MIN_KB=512000
+# Folders of agent worktrees, one per line: the apps' own, then
+# <repo>/.claude/worktrees and <repo>/.codex/worktrees below purge's roots.
+agent_worktree_folders() {
+    local root
+    {
+        printf '%s\n' "$HOME/.claude/worktrees" "$HOME/.codex/worktrees" "$HOME/.t3/worktrees"
+        if mole_purge_load_roots; then
+            for root in "${MOLE_PURGE_ROOTS[@]+"${MOLE_PURGE_ROOTS[@]}"}"; do
+                mole_c timeout 20 find "$root" -xdev -maxdepth 5 \
+                    \( -name $'*\n*' -o -name node_modules -o -name .git -o -name target -o -name .venv -o -name venv \) -prune -o \
+                    -type d \( -path '*/.claude/worktrees' -o -path '*/.codex/worktrees' \) -print -prune 2> /dev/null || true
+            done
+        fi
+    } | sort -u
+}
+
+# Size in KB, -1 when du did not finish in time. Files du may not read (a
+# container's) only make the number smaller.
+leftover_kb() {
+    local out rc=0
+    out=$(mole_c timeout 30 du -skx -- "$1" 2> /dev/null) || rc=$?
+    out="${out%%$'\t'*}"
+    if [[ $rc -ne 124 && "$out" =~ ^[0-9]+$ ]]; then printf '%s' "$out"; else printf '%s' -1; fi
+}
+
+# "<kb>\t<path>\t<command>" per row.
+agent_leftover_rows() {
+    local dir kb db
+    while IFS= read -r dir; do
+        [[ -d "$dir" && ! -L "$dir" ]] || continue
+        # A folder du cannot finish in time is likely the largest of all.
+        kb=$(leftover_kb "$dir")
+        ((kb == -1 || kb >= CLEAN_LEFTOVER_MIN_KB)) || continue
+        printf '%s\t%s\t%s\n' "$kb" "$dir" "git worktree remove <folder>"
+    done < <(agent_worktree_folders)
+    db="$MOLE_DATA_HOME/opencode/opencode.db"
+    if [[ -f "$db" && ! -L "$db" ]]; then
+        kb=$(leftover_kb "$db")
+        ((kb >= CLEAN_LEFTOVER_MIN_KB)) && printf '%s\t%s\t%s\n' "$kb" "$db" "OpenCode chat history"
+    fi
+    return 0
+}
+
+# The user's three largest folders and files directly in /tmp. A tmpfs is
+# memory, emptied at every boot, so it is not listed.
+CLEAN_TEMP_DIR=/tmp
+temp_folder_rows() {
+    local kb path fs rows rc=0
+    [[ -d "$CLEAN_TEMP_DIR" && ! -L "$CLEAN_TEMP_DIR" ]] || return 0
+    fs=$(mole_c stat -f -c %T -- "$CLEAN_TEMP_DIR" 2> /dev/null) || return 0
+    [[ "$fs" != tmpfs && "$fs" != ramfs ]] || return 0
+    rows=$(mole_c timeout 30 du -xak -d 1 -- "$CLEAN_TEMP_DIR" 2> /dev/null) || rc=$?
+    ((rc == 124)) && printf '%s\t%s\t\n' -1 "$CLEAN_TEMP_DIR"
     while IFS=$'\t' read -r kb path; do
+        [[ "$kb" =~ ^[0-9]+$ && "$path" == "$CLEAN_TEMP_DIR/"* && "$path" != *$'\n'* ]] || continue
+        ((kb >= CLEAN_LEFTOVER_MIN_KB)) && [[ ! -L "$path" && -O "$path" ]] || continue
+        printf '%s\t%s\t\n' "$kb" "$path"
+    done <<< "$rows" | sort -t $'\t' -k1,1 -rn | sed -n 1,3p
+}
+
+report_not_cleaned() {
+    local rows kb path hint size
+    local -a lines=()
+    start_section_spinner "Looking for large folders..."
+    rows=$(unknown_cache_rows; agent_leftover_rows; temp_folder_rows)
+    stop_section_spinner
+    while IFS=$'\t' read -r kb path hint; do
         [[ -n "$path" ]] || continue
-        review_line "$(mole_display_path "$path") · $(colorize_human_size "$(bytes_to_human_kb "$kb")")"
-    done < <(printf '%s' "$rows" | sort -t $'\t' -k1,1 -rn | head -5)
+        mole_whitelisted "" "$path" && continue
+        if [[ "$kb" == -1 ]]; then size="size not measured"; else size=$(colorize_human_size "$(bytes_to_human_kb "$kb")"); fi
+        lines+=("$(mole_display_path "$path") · $size${hint:+, ${GRAY}$hint${NC}}")
+    done < <(sort -t $'\t' -k1,1 -rn <<< "$rows")
+    [[ ${#lines[@]} -gt 0 ]] || return 0
+    start_section "Not cleaned"
+    for path in "${lines[@]}"; do review_line "$path"; done
     end_section
 }
 
@@ -680,7 +909,7 @@ sudo_items_phrase() {
 # or any other key asks for the password, Space skips the sudo items, ESC or q
 # cancels.
 prompt_for_system_clean() {
-    [[ "$DRY_RUN" != "true" ]] || return 0
+    [[ "$DRY_RUN" != "true" && "$EUID" -ne 0 ]] || return 0
     have_paccache || have_apt_cache || have_rpm_ostree_cache || have_journal || return 0
     if sudo -n true 2> /dev/null; then
         mole_sudo_ready && SYSTEM_READY=true
@@ -858,7 +1087,14 @@ clean_system() {
     [[ "$user_flatpak" == "true" ]] && clean_flatpak_unused
 
     if [[ "$have_paccache" == "true" || "$have_apt" == "true" || "$have_ostree" == "true" || "$have_journal" == "true" ]]; then
-        if [[ "$DRY_RUN" != "true" && "$SYSTEM_READY" != "true" ]]; then
+        if [[ "$EUID" -eq 0 ]]; then
+            # As root nobody is asked for a password, so nothing outside /root
+            # goes without a word: the user runs the command.
+            [[ "$have_paccache" == "true" ]] && skip_line "Package cache · left alone as root, paccache -rk2"
+            [[ "$have_apt" == "true" ]] && skip_line "Package cache · left alone as root, apt-get autoclean"
+            [[ "$have_ostree" == "true" ]] && skip_line "Package cache · left alone as root, rpm-ostree cleanup --base --repomd"
+            [[ "$have_journal" == "true" ]] && report_journal
+        elif [[ "$DRY_RUN" != "true" && "$SYSTEM_READY" != "true" ]]; then
             skip_line "$(sudo_items_label) · skipped without sudo"
         else
             clean_system_sudo_items "$have_paccache" "$have_journal" "$have_apt" "$have_ostree"
@@ -871,6 +1107,14 @@ clean_system() {
     report_coredumps
     report_container_storage
     end_section
+}
+
+report_journal() {
+    local kb
+    kb=$(journal_usage_kb) || return 0
+    ((kb >= 102400)) || return 0
+    mole_whitelisted "Journal logs" /var/log/journal && return 0
+    review_line "Journal logs · $(colorize_human_size "$(bytes_to_human_kb "$kb")"), ${GRAY}journalctl --vacuum-time=2weeks${NC}"
 }
 
 clean_system_sudo_items() {
@@ -1149,7 +1393,7 @@ main() {
 
     clean_user_rules
     clean_trash
-    report_unknown_caches
+    report_not_cleaned
     clean_system
 
     local heading size

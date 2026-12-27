@@ -281,6 +281,63 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" == *"noproc=busy"* ]]
 }
 
+@test "a project bound into a container is in use, the home under another name too, a namespace's own copies hold nothing" {
+    P="$TEST_ROOT/proc"
+    mkdir -p "$P/self/ns" "$P/50/ns" "$P/51/ns" "$P/52/ns"
+    ln -s 'mnt:[1]' "$P/self/ns/mnt"; ln -s 'mnt:[1]' "$P/50/ns/mnt"; ln -s 'mnt:[2]' "$P/51/ns/mnt"; ln -s 'mnt:[3]' "$P/52/ns/mnt"
+    # The home sits on its own partition here, so the table's paths start at /u.
+    printf '%s\n' "1 0 8:1 / / rw - ext4 a rw" "2 1 8:2 /u $HOME rw - ext4 b rw" > "$P/self/mountinfo"
+    printf '%s\n' '3 0 0:50 / / rw - overlay o rw' '4 3 8:2 /u/my\040bot /app rw - ext4 b rw' '5 3 8:2 /u/group /g rw - ext4 b rw' \
+        '6 3 8:1 /u/other /x rw - ext4 a rw' > "$P/51/mountinfo"
+    printf '%s\n' '7 0 8:1 / / ro - ext4 a rw' "8 7 8:2 /u $HOME ro - ext4 b rw" "9 7 8:1 / /host ro - ext4 a rw" \
+        "10 7 8:2 /u/other /var/lib/snapd/hostfs/u/other rw - ext4 b rw" > "$P/52/mountinfo"
+    purge_run '_MOLE_PROC_ROOT="'"$P"'"; mole_purge_proc_snapshot || true; printf "bind=%s\n" "${MOLE_PURGE_BIND_PATHS[@]}"
+        MOLE_PURGE_PROC_OK=true
+        for n in "my bot" group/a other "my bot2"; do mole_purge_project_busy "$HOME/$n" "$HOME" && echo "$n=busy" || echo "$n=free"; done'
+    [[ "$output" == *"bind=$HOME/my bot"* ]]
+    [[ "$output" != *"bind=$HOME"$'\n'* ]]
+    [[ "$output" == *"my bot=busy"*"group/a=busy"*"other=free"*"my bot2=free"* ]]
+    printf '%s\n' '3 0 0:50 / / rw - overlay o rw' '4 3 8:2 /u /workspace rw - ext4 b rw' > "$P/51/mountinfo"
+    purge_run '_MOLE_PROC_ROOT="'"$P"'"; mole_purge_bind_snapshot; MOLE_PURGE_PROC_OK=true
+        mole_purge_project_busy "$HOME/other" "$HOME" && echo "other=busy"'
+    [ "$output" = "other=busy" ]
+    # A linked home that a container mounts under its own name is a copy too.
+    ln -s "$HOME" "$TEST_ROOT/linked"
+    printf '%s\n' '3 0 0:50 / / rw - overlay o rw' "4 3 8:2 /u $TEST_ROOT/linked rw - ext4 b rw" > "$P/51/mountinfo"
+    purge_run '_MOLE_PROC_ROOT="'"$P"'"; HOME="'"$TEST_ROOT"'/linked"; mole_purge_bind_snapshot; echo "n=${#MOLE_PURGE_BIND_PATHS[@]}"'
+    [ "$output" = "n=0" ]
+}
+
+@test "a path argument through a linked home still makes its project busy" {
+    mkdir -p "$HOME/www/bot"
+    ln -s "$HOME" "$TEST_ROOT/linked"
+    bash -c 'sleep 30; :' bash "$TEST_ROOT/linked/www/bot/server.js" &
+    SVC=$!
+    sleep 0.2
+    purge_run 'HOME="'"$TEST_ROOT"'/linked"; mole_purge_proc_snapshot
+        mole_purge_project_busy "'"$HOME"'/www/bot" "'"$HOME"'/www" && echo busy || echo free'
+    pkill -P "$SVC" 2> /dev/null || true
+    kill "$SVC" 2> /dev/null || true
+    [ "$output" = busy ]
+}
+
+@test "a server in the repository does not hold its agent worktrees, one in the worktree does" {
+    repo="$HOME/www/bot"
+    for w in old live; do make_node_project "$repo/.claude/worktrees/$w"; done
+    echo '{"workspaces":["packages/*"]}' > "$repo/package.json"
+    (cd "$repo" && exec sleep 30) &
+    REPO_PID=$!
+    (cd "$repo/.claude/worktrees/live" && exec sleep 30) &
+    LIVE_PID=$!
+    sleep 0.2
+    purge_run 'mole_purge_proc_snapshot
+        for n in .claude/worktrees/old .claude/worktrees/live packages/ui; do
+            mole_purge_project_busy "$HOME/www/bot/$n" "$HOME/www" && echo "$n=busy" || echo "$n=free"
+        done'
+    kill "$REPO_PID" "$LIVE_PID" 2> /dev/null || true
+    [ "$output" = $'.claude/worktrees/old=free\n.claude/worktrees/live=busy\npackages/ui=busy' ]
+}
+
 @test "a dev server in one workspace package keeps the other packages' node_modules" {
     mkdir -p "$HOME/www/ws/apps/docs" "$HOME/www/ws/packages/ui"
     echo 'packages: [apps/*, packages/*]' > "$HOME/www/ws/pnpm-workspace.yaml"
@@ -326,6 +383,19 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" != *"root=$HOME/go"* ]]
     [[ "$output" != *"root=$HOME/Music"* ]]
     [[ "$output" != *".hidden"* ]]
+}
+
+@test "walk: worktrees inside a repository's .claude and .codex are scanned, the rest of those folders is not" {
+    mkdir -p "$HOME/www/app/.claude/worktrees/a/node_modules" "$HOME/www/app/.codex/worktrees/b/target" \
+        "$HOME/www/app/.claude/skills/x/node_modules" "$HOME/www/app/.claude/plugins/target" "$HOME/www/app/.other/worktrees/c/target"
+    purge_run 'mole_purge_walk "$HOME/www" | sort'
+    [ "$status" -eq 0 ]
+    [ "$output" = "$HOME/www/app/.claude/worktrees/a/node_modules"$'\n'"$HOME/www/app/.codex/worktrees/b/target" ]
+    mkdir -p "$HOME/.claude/worktrees/w/target" "$HOME/.openclaw/workspace/bot/node_modules" "$HOME/.openclaw/other/target"
+    purge_run 'mole_purge_load_roots; for r in "${MOLE_PURGE_ROOTS[@]}"; do mole_purge_walk "$r"; done'
+    [[ "$output" == *"$HOME/.claude/worktrees/w/target"* ]]
+    [[ "$output" == *"$HOME/.openclaw/workspace/bot/node_modules"* ]]
+    [[ "$output" != *".openclaw/other"* ]]
 }
 
 @test "purge path records never split a project across lines" {

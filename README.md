@@ -76,7 +76,7 @@ In the menus: arrow keys or `j`/`k` to move, `Space` to select, `Enter` to confi
 - Files you could want back go to the freedesktop Trash, with a `.trashinfo` so your file manager can restore them. Only caches from a fixed list are removed directly, since moving a cache to the Trash frees nothing.
 - A cache is skipped while the app that owns it is running, and when Mole cannot tell whether it runs.
 - Uninstall leftovers are matched by the app's exact ID, never by part of a name. Caches are selected by default; settings and data are not, and browser profiles are never preselected.
-- Mole refuses to run as root, never removes system folders, mount points or other users' files, and never runs `pacman -Scc`, `apt-get clean`, `dnf clean`, `--noconfirm`, `-y` or `autoremove`.
+- Mole refuses `sudo mo`. On a server where you sign in as root it works only inside `/root`, without uninstall and optimize. It never removes system folders, mount points or other users' files, and never runs `pacman -Scc`, `apt-get clean`, `dnf clean`, `--noconfirm`, `-y` or `autoremove`.
 - Purge removes build output directly, after checking each folder again right before it goes: still the same folder, below the project folder through real folders only, yours, and with nothing mounted at it or inside it.
 - Every change is written to `~/.local/state/mole/operations.log`, and `mo history` reads it back.
 
@@ -94,7 +94,7 @@ mo clean --dry-run
 
 Covers browser caches, Electron apps such as VS Code, Cursor, Obsidian, Discord and Slack, Thunderbird, Telegram, about 50 developer tools, old versions of AI coding agents, and Flatpak and Snap app caches. Caches whose app is running are skipped and named. GPU shader caches (Mesa, NVIDIA, Steam, Lutris) go only with `mo clean --gpu-shaders`, since every game compiles them again on its next launch.
 
-Large folders under `~/.cache` that Mole does not know, core dumps and container space are listed under Not cleaned, never removed. The space Snap keeps for rolling back is reported, not removed, and on a snapper btrfs root old packages free their space only as snapshots rotate.
+Large folders under `~/.cache` that Mole does not know, worktrees left by coding agents, OpenCode's database, your largest items in `/tmp`, core dumps and container space are listed under Not cleaned, never removed. For uv and pnpm, Mole runs their own prune, which keeps what your projects still use; pnpm's store is left alone on btrfs, XFS and bcachefs, where pnpm cannot tell what is in use. The space Snap keeps for rolling back is reported, not removed, and on a snapper btrfs root old packages free their space only as snapshots rotate.
 
 ### Uninstall
 
@@ -153,7 +153,7 @@ mo purge --paths
 
 <img src="./docs/img/purge-linux.png" alt="mo purge project list" width="1000" />
 
-Scans `~/www`, `~/dev`, `~/Projects`, `~/code` and similar folders, plus any home folder that holds a project, or only the folders listed in `~/.config/mole/purge_paths`. Folders changed in the last 7 days and projects a program works in start unselected; the rest start selected. Outside a terminal, `--yes` removes only what is older than 7 days.
+Scans `~/www`, `~/dev`, `~/Projects`, `~/code` and similar folders, the folders where Claude Code, Codex, T3 Code and OpenClaw keep their checkouts, plus any home folder that holds a project, or only the folders listed in `~/.config/mole/purge_paths`. Folders changed in the last 7 days and projects a program works in start unselected; the rest start selected. Outside a terminal, `--yes` removes only what is older than 7 days.
 
 ## Community
 

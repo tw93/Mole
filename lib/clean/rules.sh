@@ -18,6 +18,7 @@
 #             suffix:<.ext>    only regular files ending in <.ext>
 #             except:<name>    every child but the one named <name>
 #             tool:uv          ask uv itself (uv cache prune), never rm
+#             tool:pnpm        ask pnpm itself (pnpm store prune), never rm
 #             tool:go          ask go itself (go clean -modcache), never rm
 # Consecutive rules with the same label are reported as one line.
 # A directory not named here is never selected. Profiles, config, model stores
@@ -327,8 +328,9 @@ mole_developer_rules() {
     # from a script, as JetBrains Runtime java; the main class names them.
     local jetbrains='idea,pycharm,webstorm,goland,clion,rustrover,rider,phpstorm,rubymine,datagrip,dataspell,aqua,fleet,studio,cmd:com[.]intellij[.]idea[.]Main'
     cat << RULES
-Developer tools|npm cache|$HOME/.npm/_cacache|npm,node
+Developer tools|npm cache|$HOME/.npm/_cacache|js-pm
 Developer tools|Yarn cache|$c/yarn|yarn,node
+Developer tools|pnpm store|$MOLE_DATA_HOME/pnpm/store|js-pm,cmd:pnpx,cmd:pnx,cmd:[ ]dlx[ ],cmd:/pnpm/dlx/|tool:pnpm
 Developer tools|pnpm metadata cache|$c/pnpm|pnpm,node
 Developer tools|Corepack cache|$corepack|corepack,node,pnpm,yarn
 Developer tools|Bun install cache|$HOME/.bun/install/cache|bun,bunx,bun[.]exe

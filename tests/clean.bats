@@ -399,12 +399,19 @@ start_owner() {
     [ -f "$HOME/.cache/deno/dl/entry/blob" ]
 }
 
+# A cache with the names uv uses; clean leaves a folder holding others alone.
+make_uv_cache() {
+    mkdir -p "$1/archive-v0" "$1/simple-v28"
+    : > "$1/.lock"
+    echo data > "$1/archive-v0/blob"
+}
+
 @test "uv skips the whole prune for a whitelisted path inside its reported cache" {
-    make_cache "$HOME/custom/uv"
-    fake_command uv 'case "$1 $2" in "cache dir") echo "$HOME/custom/uv" ;; "cache prune") touch "$HOME/pruned" ;; esac'
+    make_uv_cache "$HOME/custom/uv"
+    fake_command uv 'case "$*" in "cache dir") echo "$HOME/custom/uv" ;; *"cache prune") touch "$HOME/pruned" ;; esac'
     fake_command pgrep 'exit 1'
     mkdir -p "$HOME/.config/mole"
-    echo "$HOME/custom/uv/entry/*" > "$HOME/.config/mole/whitelist"
+    echo "$HOME/custom/uv/archive-v0/*" > "$HOME/.config/mole/whitelist"
     for dry in true false; do
         mole_run clean 'mole_whitelist_load; DRY_RUN='"$dry"'; clean_rule "uv cache" "$HOME/.cache/uv" "uv,uvx" "tool:uv"'
         [ "$status" -eq 0 ]
@@ -414,20 +421,20 @@ start_owner() {
 }
 
 @test "uv: uv cache prune runs when uv exists, the folder is never rm'd, and without uv nothing happens" {
-    make_cache "$HOME/.cache/uv"
+    make_uv_cache "$HOME/.cache/uv"
     # The host's own uv would prune this fake cache.
     hide_host_command uv
     mole_run clean 'mole_clean_rules | grep "|uv cache|"'
     [ "$output" = "Developer tools|uv cache|$HOME/.cache/uv|uv,uvx|tool:uv" ]
     mole_run clean 'clean_rule "uv cache" "$HOME/.cache/uv" "uv,uvx" "tool:uv"'
     [ "$status" -eq 0 ]
-    [ -f "$HOME/.cache/uv/entry/blob" ]
+    [ -f "$HOME/.cache/uv/archive-v0/blob" ]
 
-    fake_command uv 'case "$1 $2" in "cache dir") echo "$HOME/.cache/uv" ;; "cache prune") echo prune >> "'"$TEST_ROOT"'/uv.log" ;; esac'
+    fake_command uv 'case "$*" in "cache dir") echo "$HOME/.cache/uv" ;; "--cache-dir $HOME/.cache/uv cache prune") echo prune >> "'"$TEST_ROOT"'/uv.log" ;; esac'
     mole_run clean 'clean_rule "uv cache" "$HOME/.cache/uv" "uv,uvx" "tool:uv"'
     [ "$status" -eq 0 ]
     grep -qx prune "$TEST_ROOT/uv.log"
-    [ -f "$HOME/.cache/uv/entry/blob" ]
+    [ -f "$HOME/.cache/uv/archive-v0/blob" ]
 
     mole_run clean 'DRY_RUN=true; clean_rule "uv cache" "$HOME/.cache/uv" "uv,uvx" "tool:uv"'
     [[ "$output" == *"would run uv cache prune"* ]]
@@ -781,9 +788,11 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     [ -z "$(grep -- "--system" "$TEST_ROOT/flatpak.log")" ]
 }
 
-@test "Ctrl-C stops clean while uv, go or flatpak is still cleaning" {
+@test "Ctrl-C stops clean while uv, pnpm, go or flatpak is still cleaning" {
     local started="$TEST_ROOT/started" hang='touch "'"$TEST_ROOT"'/started"; exec sleep 30'
-    mkdir -p "$HOME/.cache/uv" "$HOME/go/pkg/mod/example.com" "$HOME/.local/share/flatpak/repo"
+    mkdir -p "$HOME/.cache/uv" "$HOME/go/pkg/mod/example.com" "$HOME/.local/share/flatpak/repo" "$HOME/.local/share/pnpm/store"
+    fake_command pnpm "[[ \"\$*\" == 'store path' ]] && { echo \"\$HOME/.local/share/pnpm/store\"; exit; }; $hang"
+    fake_command stat '[[ "$*" == "-f -c %T "* ]] && { echo ext4; exit 0; }; exec /usr/bin/stat "$@"'
     head -c 65536 /dev/zero > "$HOME/go/pkg/mod/example.com/blob"
     fake_command uv "[[ \"\$1 \$2\" == 'cache dir' ]] && { echo \"\$HOME/.cache/uv\"; exit; }; $hang"
     fake_command go "[[ \"\$1\" == env ]] && { printf '%s\n' \"\$HOME/go/pkg/mod\" \"\$HOME/go\"; exit; }; $hang"
@@ -792,6 +801,7 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     local call idle='rule_owner_state() { return 1; }; '
     for call in \
         'clean_rule "uv cache" "$HOME/.cache/uv" "uv,uvx" "tool:uv"' \
+        'clean_rule "pnpm store" "$HOME/.local/share/pnpm/store" "js-pm" "tool:pnpm"' \
         'mole_mount_within() { return 1; }; clean_go_modcache "Go module cache" "$HOME/go/pkg/mod" "go"' \
         'clean_flatpak_unused'; do
         rm -f -- "$started"
@@ -801,6 +811,8 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
             return 1
         }
     done
+    # pnpm's scratch folder goes with it.
+    [ -z "$(ls "$HOME/.cache/mole" 2> /dev/null)" ]
 }
 
 @test "the system Flatpak installation is only reported: nothing runs sudo flatpak, the prompt omits it" {
@@ -945,16 +957,157 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     export PROC="$TEST_ROOT/proc"
     fake_command pgrep 'exit 1'
     fake_proc "$PROC" 101 "$UID" "PM2 daemon" /usr/bin/node "PM2 daemon"
-    make_cache "$HOME/.npm/_cacache"
+    make_cache "$HOME/.cache/vite"
     mole_run clean '
         _MOLE_PROC_ROOT=$PROC
-        row=$(mole_developer_rules | grep "|npm cache|") || exit 3
-        clean_rule "npm cache" "$HOME/.npm/_cacache" "${row##*|}"'
+        row=$(mole_developer_rules | grep "|Vite cache|") || exit 3
+        clean_rule "Vite cache" "$HOME/.cache/vite" "${row##*|}"'
     [ "$status" -eq 0 ]
     [[ "$output" == *"is running"* ]]
-    [ -f "$HOME/.npm/_cacache/entry/blob" ]
+    [ -f "$HOME/.cache/vite/entry/blob" ]
     mole_run clean '_MOLE_PROC_ROOT=$PROC; rule_owner_state yarn'
     [ "$status" -eq 1 ]
+}
+
+# Runs the npm rule's own owners against the fake /proc in $PROC.
+npm_rule='
+    _MOLE_PROC_ROOT=$PROC
+    owners=$(mole_developer_rules | awk -F"|" "\$2 == \"npm cache\" { print \$4 }")
+    [[ -n "$owners" ]] || exit 3
+    clean_rule "npm cache" "$HOME/.npm/_cacache" "$owners"'
+
+@test "a server's own node does not keep the npm cache, an installing npm does" {
+    export PROC="$TEST_ROOT/proc"
+    fake_command pgrep 'exit 1'
+    fake_command ps 'echo "  40"'
+    fake_proc "$PROC" 101 "$UID" "node" /usr/bin/node node /srv/bot/server.js
+    fake_proc "$PROC" 102 "$UID" "PM2 daemon" /usr/bin/node "PM2 v6: God Daemon"
+    fake_proc "$PROC" 103 "$((UID + 1))" "npm install x" /usr/bin/node "npm install x"
+    make_cache "$HOME/.npm/_cacache"
+    # npm renames itself in one argument; pnpm, Yarn and Corepack run as scripts.
+    local argv
+    for argv in "npm install left-pad" "node|/usr/lib/node_modules/npm/bin/npx-cli.js|tool" "node|/usr/bin/pnpm|add|x" \
+        "node|/home/u/.cache/node/corepack/v1/yarn/1.22.22/bin/yarn.js" "/opt/bin/pnpm|install" "node|/r/.yarn/releases/yarn-4.5.0.cjs"; do
+        rm -rf "$PROC/104"
+        IFS='|' read -ra words <<< "$argv"
+        fake_proc "$PROC" 104 "$UID" "x" /usr/bin/x "${words[@]}"
+        mole_run clean "$npm_rule"
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"npm cache · skipped while "*" is running"* ]] || { echo "not seen: $argv"; return 1; }
+    done
+    [ -f "$HOME/.npm/_cacache/entry/blob" ]
+    rm -rf "$PROC/104"
+    mole_run clean "$npm_rule"
+    [ "$status" -eq 0 ]
+    [ ! -e "$HOME/.npm/_cacache/entry" ]
+}
+
+@test "an npm that has run for over an hour is a server's parent, an unknown age or command line keeps the cache" {
+    export PROC="$TEST_ROOT/proc"
+    fake_command pgrep 'exit 1'
+    fake_proc "$PROC" 101 "$UID" "npm exec server" /usr/bin/node "npm exec server"
+    make_cache "$HOME/.npm/_cacache"
+    fake_command ps 'exit 1'
+    mole_run clean "$npm_rule"
+    [[ "$output" == *"skipped while npm is running"* ]]
+    fake_command ps 'echo 3599'
+    mole_run clean "$npm_rule"
+    [[ "$output" == *"skipped while npm is running"* ]]
+    fake_command ps 'echo 3600'
+    fake_proc "$PROC" 102 "$UID" node -
+    mole_run clean "$npm_rule"
+    [[ "$output" == *"process state unknown"* ]]
+    [ -f "$HOME/.npm/_cacache/entry/blob" ]
+    rm -rf "$PROC/102"
+    mole_run clean "$npm_rule"
+    [ ! -e "$HOME/.npm/_cacache/entry" ]
+}
+
+@test "a dead npm its parent never reaped does not keep the npm cache" {
+    export PROC="$TEST_ROOT/proc"
+    fake_command pgrep 'exit 1'
+    fake_proc "$PROC" 101 "$UID" npm -
+    make_cache "$HOME/.npm/_cacache"
+    mole_run clean "$npm_rule"
+    [[ "$output" == *"process state unknown"* ]]
+    printf 'State:\tZ (zombie)\n' >> "$PROC/101/status"
+    mole_run clean "$npm_rule"
+    [ "$status" -eq 0 ]
+    [ ! -e "$HOME/.npm/_cacache/entry" ]
+}
+
+@test "pnpm: only store prune runs, offline, with an empty cache folder, and never under a pnpx server or on btrfs" {
+    export PROC="$TEST_ROOT/proc" CALLS="$TEST_ROOT/calls" STORE="$HOME/.local/share/pnpm/store/v10"
+    mkdir -p "$PROC/self"
+    make_cache "$STORE"
+    fake_command pgrep 'case "${!#}" in "$BUSY") exit 0 ;; *) exit 1 ;; esac'
+    # Like pnpm, needs a folder it can write to.
+    fake_command pnpm ': > ./probe || exit 226; [ -f pnpm-workspace.yaml ] || exit 1
+        [ "$COREPACK_HOME" = "$HOME/.cache/node/corepack" ] || exit 1
+        echo "net=$COREPACK_ENABLE_NETWORK cache=${XDG_CACHE_HOME#"$PWD"} $*" | sed "s|$PWD|.|g" >> "$CALLS"
+        [ "$*" = "store path" ] && echo "$STORE"; exit 0'
+    fake_command stat '[[ "$*" == "-f -c %T "* ]] && { echo "${FS:-ext4}"; exit 0; }; exec /usr/bin/stat "$@"'
+    rule='_MOLE_PROC_ROOT=$PROC; IFS="|" read -r _ l r o s < <(mole_developer_rules | grep "|pnpm store|"); clean_rule "$l" "$r" "$o" "$s"'
+    mole_run clean "DRY_RUN=true; $rule"
+    [[ "$output" == *"pnpm store · would run pnpm store prune"* ]]
+    [ "$(cat "$CALLS")" = "net=0 cache=/cache store path" ]
+    for BUSY in pnpx pnx "[ ]dlx[ ]" /pnpm/dlx/; do
+        export BUSY
+        mole_run clean "$rule"
+        [[ "$output" == *"pnpm store · skipped while pnpx is running"* ]]
+    done
+    export BUSY=none
+    for fs in btrfs xfs bcachefs; do FS=$fs mole_run clean "$rule"; done
+    mkdir -p "$HOME/.config/mole"
+    echo "$STORE/entry" > "$HOME/.config/mole/whitelist"
+    mole_run clean "mole_whitelist_load; $rule"
+    [[ "$output" == *"pnpm store · skipped (whitelist)"* ]]
+    ln -s "$STORE" "$HOME/linked"
+    STORE="$HOME/linked" mole_run clean "$rule"
+    [ "$(grep -c prune "$CALLS")" -eq 0 ]
+    mole_run clean "$rule"
+    [ "$status" -eq 0 ]
+    [ "$(tail -1 "$CALLS")" = "net=0 cache=/cache --config.cache-dir=./cache store prune" ]
+    [ -f "$STORE/entry/blob" ]
+    [ -z "$(ls "$HOME/.cache/mole")" ]
+    grep -q "pnpm store prune" "$HOME/.local/state/mole/operations.log"
+    # A store outside the home is left alone.
+    export STORE=/usr
+    : > "$CALLS"
+    mole_run clean "$rule"
+    [ "$(grep -c . "$CALLS")" -eq 1 ]
+}
+
+@test "uv: a uv.toml where Mole runs cannot point the prune at another folder" {
+    export CALLS="$TEST_ROOT/calls"
+    mkdir -p "$TEST_ROOT/project" "$TEST_ROOT/victim" "$HOME/.cache/uv" "$HOME/Documents"
+    echo "$TEST_ROOT/victim" > "$TEST_ROOT/project/uv.toml"
+    fake_command pgrep 'exit 1'
+    # Like uv, reads the folder from a uv.toml in the current folder.
+    fake_command uv 'if [ -f uv.toml ]; then dir=$(cat uv.toml); else dir="${UV_CACHE_DIR:-$HOME/.cache/uv}"; fi
+        [ "$1" = --cache-dir ] && { dir="$2"; shift 2; }
+        if [ "$2" = dir ]; then echo "$dir"; else echo "prune $dir" >> "$CALLS"; fi'
+    rule='cd "$MOLE_TEST_ROOT/project"; clean_rule "uv cache" "$HOME/.cache/uv" "uv,uvx" tool:uv'
+    export MOLE_TEST_ROOT="$TEST_ROOT"
+    mole_run clean "$rule"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$CALLS")" = "prune $HOME/.cache/uv" ]
+    ln -s "$TEST_ROOT/victim" "$HOME/link"
+    for dir in "$TEST_ROOT/victim" "$HOME" "$HOME/link" "$HOME/.config"; do
+        UV_CACHE_DIR="$dir" mole_run clean "$rule"
+    done
+    [ "$(grep -c . "$CALLS")" -eq 1 ]
+    # The user's own setting names a folder that also holds other files.
+    make_uv_cache "$HOME/shared"
+    UV_CACHE_DIR="$HOME/shared" mole_run clean "$rule"
+    [ "$(tail -1 "$CALLS")" = "prune $HOME/shared" ]
+    for name in models models-v2 notes.txt .data archive-v0.bak; do
+        : > "$HOME/shared/$name"
+        UV_CACHE_DIR="$HOME/shared" mole_run clean "$rule"
+        [[ "$output" == *"uv cache · left alone, ~/shared holds more than uv's cache"* ]] || { echo "pruned with $name: $output"; return 1; }
+        rm "$HOME/shared/$name"
+    done
+    [ "$(grep -c . "$CALLS")" -eq 2 ]
 }
 
 @test "Node owner fallback checks the real uid, exact basename and visibility" {
@@ -1050,11 +1203,58 @@ clean_rule "Mole tool cache" "$HOME/.cache/moletool" "moletestowner"'
     mkdir -p "$HOME/.cache/bigtool" "$HOME/.cache/huggingface"
     head -c 110000000 /dev/zero > "$HOME/.cache/bigtool/blob"
     head -c 1000 /dev/zero > "$HOME/.cache/huggingface/small"
-    mole_run clean 'report_unknown_caches'
+    mole_run clean 'CLEAN_TEMP_DIR=/nonexistent; report_not_cleaned'
     [[ "$output" == *"Not cleaned"* ]]
     [[ "$output" == *"~/.cache/bigtool"*"MB"* ]]
     [[ "$output" != *"huggingface"* ]]
     [ -f "$HOME/.cache/bigtool/blob" ]
+}
+
+@test "agent worktrees, OpenCode's database and large temp folders are listed, never removed" {
+    wt="$HOME/www/app/.claude/worktrees"
+    db="$HOME/.local/share/opencode/opencode.db"
+    tmpdir="$TEST_ROOT/tmp"
+    mkdir -p "$wt/a" "$HOME/.codex/worktrees/b" "${db%/*}" "$tmpdir/run1" "$tmpdir/small"
+    echo '{}' > "$HOME/www/app/package.json"
+    for f in "$wt/a/blob" "$db" "$tmpdir/run1/blob"; do head -c 3000000 /dev/zero > "$f"; done
+    head -c 1000 /dev/zero > "$tmpdir/small/blob"
+    head -c 1000 /dev/zero > "$HOME/.codex/worktrees/b/blob"
+    # The real threshold is 500MB; the test shrinks it to 2MB.
+    code='CLEAN_TEMP_DIR="'"$tmpdir"'"; stat() { if [[ "$*" == *"%T"* ]]; then echo ext4; else command stat "$@"; fi; }
+        mole_c() { if [[ "$1" == stat ]]; then "$@"; else LC_ALL=C LANG=C command "$@"; fi; }; report_not_cleaned'
+    sed 's/^readonly CLEAN_LEFTOVER_MIN_KB=.*/CLEAN_LEFTOVER_MIN_KB=2048/' "$MOLE_TEST_REPO/bin/clean.sh" > "$TEST_ROOT/clean.sh"
+    run bash -c 'SCRIPT_DIR="$MOLE_TEST_REPO"; source "'"$TEST_ROOT"'/clean.sh"; '"$code"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"~/www/app/.claude/worktrees · "*"git worktree remove"* ]]
+    [[ "$output" == *"~/.local/share/opencode/opencode.db · "*"chat history"* ]]
+    [[ "$output" == *"$tmpdir/run1 · "* ]]
+    [[ "$output" != *"$tmpdir/small"* ]]
+    [[ "$output" != *".codex/worktrees"* ]]
+    [ -f "$wt/a/blob" ] && [ -f "$db" ] && [ -f "$tmpdir/run1/blob" ]
+    # What du cannot finish in time is named without a size.
+    run bash -c 'SCRIPT_DIR="$MOLE_TEST_REPO"; source "'"$TEST_ROOT"'/clean.sh"; leftover_kb() { echo -1; }; '"$code"
+    [[ "$output" == *"~/www/app/.claude/worktrees · size not measured"* ]]
+    # du that ran out of time on the temp folder says so too.
+    fake_command timeout 'case "$*" in *"du -xak"*) exit 124 ;; esac; exec /usr/bin/timeout "$@"'
+    run bash -c 'SCRIPT_DIR="$MOLE_TEST_REPO"; source "'"$TEST_ROOT"'/clean.sh"; '"$code"
+    rm "$TEST_ROOT/bin/timeout"
+    [[ "$output" == *"$tmpdir · size not measured"* ]] || { echo "$output"; return 1; }
+    # Files du may not read do not turn a small folder into an unmeasured one.
+    mkdir "$HOME/.codex/worktrees/b/locked"; chmod 000 "$HOME/.codex/worktrees/b/locked"
+    run bash -c 'SCRIPT_DIR="$MOLE_TEST_REPO"; source "'"$TEST_ROOT"'/clean.sh"; '"$code"
+    chmod 700 "$HOME/.codex/worktrees/b/locked"
+    [[ "$output" != *".codex/worktrees"* ]]
+    # A temp folder in memory takes no disk space.
+    run bash -c 'SCRIPT_DIR="$MOLE_TEST_REPO"; source "'"$TEST_ROOT"'/clean.sh"; '"${code/echo ext4/echo tmpfs}"
+    [[ "$output" != *"$tmpdir/run1"* ]]
+    # A whitelisted path is not listed.
+    mkdir -p "$HOME/.config/mole"
+    echo '~/.local/share/opencode/opencode.db' > "$HOME/.config/mole/whitelist"
+    run bash -c 'SCRIPT_DIR="$MOLE_TEST_REPO"; source "'"$TEST_ROOT"'/clean.sh"; mole_whitelist_load; '"$code"
+    [[ "$output" != *"opencode.db"* ]]
+    printf '%s\n' "$HOME" "$tmpdir" > "$HOME/.config/mole/whitelist"
+    run bash -c 'SCRIPT_DIR="$MOLE_TEST_REPO"; source "'"$TEST_ROOT"'/clean.sh"; mole_whitelist_load; '"$code"
+    [[ "$output" != *"Not cleaned"* ]]
 }
 
 @test "the system Flatpak line stays quiet when the system installation has no runtime" {
@@ -1955,6 +2155,7 @@ opam download cache
 paru build cache
 pip cache
 pnpm metadata cache
+pnpm store
 pre-commit cache
 pyenv cache
 rbenv download cache

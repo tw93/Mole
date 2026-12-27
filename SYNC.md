@@ -7,6 +7,14 @@ Mole CLI (Linux) re-implements Mole's product values and safety contracts for Li
 
 Each row names the source (branch, commit or entry), the Linux status (`Pending`, `Implemented`, `Intentional difference` or `Not applicable`) with a reason, and the verification. Only a published `V*-linux` release proves `Released`.
 
+## 2026-12-27: uv's cache folder from a project's settings
+
+| Contract | Source | Status | Verification |
+|---|---|---|---|
+| `uv cache prune` never runs on a folder a project's `uv.toml` names | Mole CLI (Linux), found in review | Implemented in `clean_uv_cache` (`bin/clean.sh`) | uv reads `cache-dir` from the folder it runs in, and prune deletes everything there that is not uv's: with uv 0.12.23 a project's photos went. Both commands now run from `/`, the prune names the folder, and a folder holding anything that is not uv's is left alone (uv 0.14 refuses only one without its `CACHEDIR.TAG`). Locked by the `uv.toml` case in `tests/clean.bats`. |
+| The same in Mole CLI (macOS) `clean_uv_cache` in `lib/clean/dev.sh` and Mole CLI (Windows) `Clear-UvCache` in `lib/clean/dev.ps1` | Mole CLI (Linux) | Pending there | Both run uv in the current folder. Both accept only an absolute path, so a relative `cache-dir` is refused; a `uv.toml` with an absolute one, in the folder `mo clean` runs from, is still followed. |
+| `pnpm store prune` | Mole CLI (macOS) `clean_pnpm_stores` | Implemented, with an intentional difference | It gets an empty cache folder, because pnpm 12 also drops metadata and expired `pnpx` packages that a server may run from, and it is skipped on filesystems where pnpm clones files. |
+
 ## 2026-12-11: CLI end-of-options handling
 
 | Contract | Source | Status | Verification |

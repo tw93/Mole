@@ -107,6 +107,9 @@ show_paths() {
     for root in "${roots[@]}"; do
         echo -e "  ${GREEN}${ICON_SUCCESS}${NC} $(mole_display_path "$root")"
     done
+    for root in "${MOLE_PURGE_ROOTS_REFUSED[@]+"${MOLE_PURGE_ROOTS_REFUSED[@]}"}"; do
+        echo -e "  ${GRAY}- $(mole_display_path "$root"), not scanned as root (only /root is)${NC}"
+    done
     # With a config the defaults are not scanned, so a default folder that
     # exists (an agent's worktrees folder a later version added) stays unknown
     # to the user: each one no listed folder equals or contains gets one quiet
@@ -284,7 +287,7 @@ recheck() {
 }
 
 main() {
-    mole_refuse_root
+    mole_check_user
     if [[ "$PATHS_MODE" == true ]]; then
         show_paths
         exit $?
@@ -310,11 +313,14 @@ main() {
         echo "Cannot read $(mole_display_path "$MOLE_PURGE_CONFIG_FILE"); fix or remove it, then run mo purge again." >&2
         exit 1
     fi
+    local root
+    for root in "${MOLE_PURGE_ROOTS_REFUSED[@]+"${MOLE_PURGE_ROOTS_REFUSED[@]}"}"; do
+        echo -e "  ${GRAY}${ICON_EMPTY} $(mole_display_path "$root") · not scanned as root (only /root is)${NC}"
+    done
     if [[ ${#SCAN_ROOTS[@]} -eq 0 ]]; then
         echo -e "  ${GRAY}${ICON_EMPTY} No project folders found. Add yours with mo purge --paths${NC}"
         exit 0
     fi
-    local root
     for root in "${SCAN_INCOMPLETE[@]+"${SCAN_INCOMPLETE[@]}"}"; do
         echo -e "  ${YELLOW}${ICON_WARNING}${NC} $(mole_display_path "$root") took too long to scan; only part of it was checked"
     done

@@ -14,7 +14,7 @@ SCRIPT_DIR="${SCRIPT_DIR:-$(cd "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]
 source "$SCRIPT_DIR/lib/core/common.sh"
 source "$SCRIPT_DIR/lib/uninstall/inventory.sh"
 source "$SCRIPT_DIR/lib/optimize/tasks.sh"
-mole_refuse_root
+mole_refuse_root optimize
 
 DRY_RUN=false
 for arg in "$@"; do

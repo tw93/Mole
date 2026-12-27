@@ -97,7 +97,8 @@ mole_purge_default_roots() {
     # Agent worktree containers sit under dot folders, which the walk prunes;
     # naming them keeps the checkouts inside in scope. The worktrees
     # themselves are never removed, only build output inside them.
-    printf '%s\n' "$HOME/.codex/worktrees" "$HOME/.claude/worktrees"
+    # ~/.openclaw/workspace is where OpenClaw's agents keep their projects.
+    printf '%s\n' "$HOME/.codex/worktrees" "$HOME/.claude/worktrees" "$HOME/.t3/worktrees" "$HOME/.openclaw/workspace"
 }
 
 # 0 when $1's name is a purge target; MOLE_PURGE_EVIDENCE gets its evidence.
@@ -205,12 +206,16 @@ mole_purge_shape_ok() {
 # when it lists any path, else the defaults that exist plus home folders that
 # hold a project within two levels. A root inside another root is dropped (the
 # outer walk covers it). Returns 2 when the config file cannot be read.
+# As root only folders below /root count; what else the config lists goes to
+# MOLE_PURGE_ROOTS_REFUSED.
 MOLE_PURGE_ROOTS=()
+MOLE_PURGE_ROOTS_REFUSED=()
 MOLE_PURGE_ROOTS_FROM_CONFIG=false
 mole_purge_load_roots() {
     local line path real home_real
-    local -a roots=() kept=()
+    local -a roots=() kept_roots=()
     MOLE_PURGE_ROOTS=()
+    MOLE_PURGE_ROOTS_REFUSED=()
     MOLE_PURGE_ROOTS_FROM_CONFIG=false
     local contents
     contents=$(mole_read_optional_config "$MOLE_PURGE_CONFIG_FILE") || return 2
@@ -259,15 +264,19 @@ mole_purge_load_roots() {
         # walk would reach editor extensions and tool caches that ship
         # package.json beside node_modules.
         [[ "$real" == / || "$real" == "$home_real" || "$home_real" == "$real/"* ]] && continue
+        if [[ "$EUID" -eq 0 && "$real" != "$home_real/"* ]]; then
+            MOLE_PURGE_ROOTS_REFUSED+=("$real")
+            continue
+        fi
         mole_purge_protected "$real" && continue
         [[ -n "${seen[$real]:-}" ]] && continue
         seen[$real]=1
-        kept+=("$real")
+        kept_roots+=("$real")
     done
     local r o inner
-    for r in "${kept[@]+"${kept[@]}"}"; do
+    for r in "${kept_roots[@]+"${kept_roots[@]}"}"; do
         inner=false
-        for o in "${kept[@]}"; do
+        for o in "${kept_roots[@]}"; do
             [[ "$r" != "$o" && "$r" == "$o/"* ]] && inner=true && break
         done
         [[ "$inner" == false ]] && MOLE_PURGE_ROOTS+=("$r")
@@ -277,7 +286,8 @@ mole_purge_load_roots() {
 
 # Candidate folders under one physical root, one per line. Matched names are
 # not descended into, dot folders that are not targets are pruned (editor and
-# tool homes), and the walk stays on the root's filesystem. Returns 124 when
+# tool homes) except a repository's own .claude/worktrees and
+# .codex/worktrees, and the walk stays on the root's filesystem. Returns 124 when
 # the walk ran out of time (what it found so far is still printed), and
 # preserves signal exits (>=128) or tool failures (125-127).
 mole_purge_walk() {
@@ -290,8 +300,9 @@ mole_purge_walk() {
     local rc=0
     mole_c timeout "$MOLE_PURGE_WALK_TIMEOUT" find "$root" -xdev -mindepth 1 -maxdepth "$MOLE_PURGE_MAX_DEPTH" \
         \( -name $'*\n*' -prune \) -o \
+        \( -regex '.*/[.]\(claude\|codex\)/[^/]*' ! -name worktrees -prune \) -o \
         \( -type d \( "${names[@]}" \) -print -prune \) -o \
-        \( -name '.*' -prune \) 2> /dev/null || rc=$?
+        \( -name '.*' ! -name .claude ! -name .codex -prune \) 2> /dev/null || rc=$?
     if [[ $rc -eq 0 || $rc -eq 1 ]]; then
         return 0
     fi
@@ -366,6 +377,7 @@ mole_purge_refusal() {
     local path="$1" rc=0
     [[ -d "$path" && ! -L "$path" ]] || { echo "not a folder"; return; }
     [[ -O "$path" ]] || { echo "not yours"; return; }
+    mole_root_chain_ok "${path%/*}" || { echo "in a folder others can change"; return; }
     mole_purge_has_evidence "$path" || { echo "no project file beside it"; return; }
     mole_purge_shape_ok "$path" || { echo "not build output"; return; }
     if mole_purge_weak_name "$path" && ! mole_purge_git_top "${path%/*}" > /dev/null; then
@@ -396,8 +408,9 @@ mole_purge_ppid() {
     mole_proc_status_field "$1" PPid value && printf '%s' "$value"
     return 0
 }
-# 0 when process folder $1 is the user's, 1 when it is someone else's or the
-# process has exited, 2 when its status cannot be read although it still runs.
+# 0 when process folder $1 is the user's (for root, anyone's), 1 when it is
+# someone else's or the process has exited, 2 when its status cannot be read
+# although it still runs.
 # mole_pid_mine answers 1 for both of the last two, which suits its callers;
 # purge needs to know it missed a process.
 mole_purge_pid_mine() {
@@ -408,7 +421,8 @@ mole_purge_pid_mine() {
     # read busy for that run.
     mole_proc_status_field "$1" Uid found || found=""
     if [[ -n "$found" ]]; then
-        [[ "$found" == "$_MOLE_UID" ]]
+        # A service root starts and hands to another user works in /root too.
+        [[ "$found" == "$_MOLE_UID" || "$_MOLE_UID" == 0 ]]
         return
     fi
     [[ -e "$1" ]] && return 2
@@ -531,13 +545,75 @@ mole_purge_relative_arg() {
     printf -v "$3" '%s' "${base:-/}"
 }
 
+# Folders bound into another mount namespace, a container's -v above all, into
+# MOLE_PURGE_BIND_PATHS. A process in there shows paths such as /app, never the
+# folder it works in, so its mount table is asked: each line names the
+# filesystem (major:minor) and the folder in it, and this namespace's own table
+# says where that folder is here. A mount at the same place as here is only the
+# copy every private namespace gets (systemd services, Flatpak), and so is the
+# whole system below snapd's hostfs or /run/host; processes there show real
+# paths. A folder holding the home (`-v /:/host`) does not count either. Only
+# namespaces this user may read are seen, which for root is all of them.
+MOLE_PURGE_BIND_PATHS=()
+mole_purge_bind_snapshot() {
+    local own ns pid_dir line dev inner point i home_real path
+    local -a fields=() lines=() devs=() inners=() points=() found=()
+    local -A seen=()
+    MOLE_PURGE_BIND_PATHS=()
+    home_real=$(readlink -e -- "$HOME" 2> /dev/null) || home_real="$HOME"
+    own=$(readlink -- "$_MOLE_PROC_ROOT/self/ns/mnt" 2> /dev/null) || return 0
+    mapfile -t lines 2> /dev/null < "$_MOLE_PROC_ROOT/self/mountinfo" || return 0
+    for line in "${lines[@]}"; do
+        read -ra fields <<< "${line//\\/\\0}"
+        ((${#fields[@]} > 4)) || continue
+        printf -v inner '%b' "${fields[3]}"
+        printf -v point '%b' "${fields[4]}"
+        devs+=("${fields[2]}")
+        inners+=("${inner%/}")
+        points+=("${point%/}")
+    done
+    seen[$own]=1
+    while IFS=' ' read -r ns pid_dir; do
+        [[ -n "$ns" && -z "${seen[$ns]:-}" ]] || continue
+        lines=()
+        mapfile -t lines 2> /dev/null < "${pid_dir%/ns}/mountinfo" || continue
+        ((${#lines[@]} > 0)) || continue
+        seen[$ns]=1
+        for line in "${lines[@]}"; do
+            read -ra fields <<< "${line//\\/\\0}"
+            ((${#fields[@]} > 4)) || continue
+            dev="${fields[2]}"
+            printf -v inner '%b' "${fields[3]}"
+            printf -v point '%b' "${fields[4]}"
+            inner="${inner%/}"
+            point="${point%/}"
+            # A home reached through a link is mounted under its own name.
+            [[ "$point" == "$HOME" || "$point" == "$HOME/"* ]] && point="$home_real${point#"$HOME"}"
+            [[ "$point" != /var/lib/snapd/hostfs/* && "$point" != /run/host/* ]] || continue
+            found=()
+            for i in "${!devs[@]}"; do
+                [[ "${devs[i]}" == "$dev" && ("$inner" == "${inners[i]}" || "$inner" == "${inners[i]}/"*) ]] || continue
+                path="${points[i]}${inner#"${inners[i]}"}"
+                [[ "$path" != "$point" ]] || continue 2
+                [[ -n "$path" && "$home_real" != "$path/"* && -z "${seen[$path]:-}" ]] && found+=("$path")
+            done
+            for path in "${found[@]+"${found[@]}"}"; do
+                seen[$path]=1
+                MOLE_PURGE_BIND_PATHS+=("$path")
+            done
+        done
+    done < <(find "$_MOLE_PROC_ROOT"/[0-9]*/ns/mnt -maxdepth 0 -printf '%l %h\n' 2> /dev/null)
+    return 0
+}
+
 mole_purge_proc_snapshot() {
-    local pid dir path arg cwd
+    local pid dir path arg cwd state
     local -a pid_dirs=()
     local -A seen=()
     MOLE_PURGE_PROC_PATHS=()
     MOLE_PURGE_PROC_OK=false
     [[ -d "$_MOLE_PROC_ROOT/self" ]] || return 2
+    mole_purge_bind_snapshot
     local pids_done=false pids_missed=false
     while IFS= read -r pid; do
         case "$pid" in
@@ -553,6 +629,13 @@ mole_purge_proc_snapshot() {
         dir="$_MOLE_PROC_ROOT/$pid"
         pid_dirs+=("$dir")
         cwd=$(readlink -- "$dir/cwd" 2> /dev/null) || cwd=""
+        # Root in a container without SYS_PTRACE may not read where another
+        # user's process works; a zombie works nowhere.
+        if [[ -z "$cwd" && "$EUID" -eq 0 && -d "$dir" ]]; then
+            state=""
+            mole_proc_status_field "$dir" State state || true
+            [[ "$state" == Z || "$state" == X ]] || pids_missed=true
+        fi
         for path in "$cwd" "$(readlink -- "$dir/exe" 2> /dev/null)"; do
             [[ "$path" == /* && -z "${seen[$path]:-}" ]] || continue
             seen[$path]=1
@@ -593,6 +676,16 @@ mole_purge_proc_snapshot() {
     done < <(mole_purge_proc_holders "${pid_dirs[@]+"${pid_dirs[@]}"}")
     # An unfinished answer could hide a holder, and that is a failed snapshot.
     [[ "$finished" == true ]] || return 2
+    # Projects are judged by their physical path. An argument, or a container
+    # that mounts a linked home under its own name, shows the other one.
+    local home_real i
+    home_real=$(readlink -e -- "$HOME" 2> /dev/null) || home_real="$HOME"
+    if [[ "$home_real" != "$HOME" ]]; then
+        for i in "${!MOLE_PURGE_PROC_PATHS[@]}"; do
+            path="${MOLE_PURGE_PROC_PATHS[i]}"
+            [[ "$path" != "$HOME" && "$path" != "$HOME/"* ]] || MOLE_PURGE_PROC_PATHS[i]="$home_real${path#"$HOME"}"
+        done
+    fi
     MOLE_PURGE_PROC_OK=true
     return 0
 }
@@ -613,12 +706,18 @@ mole_purge_is_project_dir() {
 # sits in a folder above it, up to the scan root $2, that is a project itself
 # (a dev server started at a monorepo's top), or when the snapshot could not
 # be taken. A folder that only holds projects (~/www) never makes them busy.
+# An agent's worktree is a checkout of its own: the walk up ends there, so a
+# server or agent running in the repository does not hold its old worktrees.
 mole_purge_project_busy() {
     local project="$1" root="$2" path d
     [[ "$MOLE_PURGE_PROC_OK" == true ]] || return 0
+    for path in "${MOLE_PURGE_BIND_PATHS[@]+"${MOLE_PURGE_BIND_PATHS[@]}"}"; do
+        [[ "$project" == "$path" || "$project" == "$path/"* || "$path" == "$project/"* ]] && return 0
+    done
     local -a above=() workspaces=()
     d="${project%/*}"
     while [[ "$d" == "$root" || "$d" == "$root/"* ]]; do
+        [[ "$d" == */.claude/worktrees || "$d" == */.codex/worktrees ]] && break
         mole_purge_is_project_dir "$d" && above+=("$d")
         # A JS workspace links its packages into each other's node_modules,
         # so a process anywhere in it may use any package's dependencies.

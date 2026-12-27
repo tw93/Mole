@@ -3366,8 +3366,8 @@ func TestCalculateDirSizeFastHighFanoutCompletes(t *testing.T) {
 
 func TestSystemOverviewRootsDefaultsToRealSystemPaths(t *testing.T) {
 	roots := systemOverviewRoots()
-	if len(roots) < 2 || len(roots) > 3 {
-		t.Fatalf("expected /usr, /var and optionally /opt, got %d roots", len(roots))
+	if len(roots) < 2 || len(roots) > 4 {
+		t.Fatalf("expected /usr, /var and optionally /opt and /tmp, got %d roots", len(roots))
 	}
 	if roots[0].Path != "/usr" || roots[1].Path != "/var" {
 		t.Fatalf("unexpected default system roots: %q, %q", roots[0].Path, roots[1].Path)

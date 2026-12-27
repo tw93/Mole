@@ -4,19 +4,12 @@
 set -euo pipefail
 
 _MOLE_COMMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$_MOLE_COMMON_DIR/root.sh"
 source "$_MOLE_COMMON_DIR/base.sh"
 source "$_MOLE_COMMON_DIR/ui.sh"
 source "$_MOLE_COMMON_DIR/log.sh"
 source "$_MOLE_COMMON_DIR/delete.sh"
 source "$_MOLE_COMMON_DIR/snapshots.sh"
-
-# Refuse root: user state must never be touched with inherited privileges.
-mole_refuse_root() {
-    if [[ "$EUID" -eq 0 ]]; then
-        printf '%s\n' 'Run Mole without sudo; it asks for sudo itself when a step needs it.' >&2
-        exit 1
-    fi
-}
 
 # Ask for sudo with Mole's own prompt line. sudo still reads the password (and
 # any PAM method such as a fingerprint); Mole never holds it. Returns 0 when

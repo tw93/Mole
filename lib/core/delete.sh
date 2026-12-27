@@ -7,7 +7,8 @@
 #   mole_remove_artifact  project build output purge picked: removed
 #                      directly after its identity and scan root are checked
 #                      again, since build output in the Trash frees nothing.
-# All refuse protected locations, and none ever runs as root.
+# All refuse protected locations. As root (lib/core/root.sh) they work only
+# inside /root, below folders that belong to root.
 
 set -euo pipefail
 
@@ -35,7 +36,8 @@ mole_is_protected_path() {
     esac
     # Fedora Atomic keeps homes in /var/home, so inside the user's own home
     # there the system roots do not apply; the home rules below still do.
-    if [[ "$home" != /var/home/?* || "$path" != "$home/"* ]]; then
+    # root signed in as itself works in /root the same way.
+    if [[ "$path" != "$home/"* || ("$home" != /var/home/?* && ("$home" != /root || "$EUID" -ne 0)) ]]; then
         case "$path" in
             /bin | /bin/* | /boot | /boot/* | /dev | /dev/* | /etc | /etc/* | /lib | /lib/* | /lib64 | /lib64/* | \
                 /proc | /proc/* | /root | /root/* | /run | /run/* | /sbin | /sbin/* | /sys | /sys/* | /usr | /usr/* | \
@@ -75,6 +77,27 @@ mole_is_protected_path() {
     return 1
 }
 
+# As root, 0 when folder $1 is /root or below it and every folder from there up
+# to /root is root's and closed to other writers, so nobody else can swap a
+# folder between a check and the removal. For any other user always 0: a folder
+# someone else controls fails on its own there.
+_MOLE_ROOT_CHAIN_OK=""
+mole_root_chain_ok() {
+    [[ "$EUID" -eq 0 ]] || return 0
+    local dir="$1" owner_mode
+    [[ "$dir" == /root || "$dir" == /root/* ]] || return 1
+    [[ "$dir" == "$_MOLE_ROOT_CHAIN_OK" ]] && return 0
+    local walk="$dir"
+    while :; do
+        owner_mode=$(stat -c '%u %a' -- "$walk" 2> /dev/null) || return 1
+        [[ "$owner_mode" =~ ^0\ ([0-7]+)$ ]] || return 1
+        ((!(8#${BASH_REMATCH[1]} & 8#22))) || return 1
+        [[ "$walk" == /root ]] && break
+        walk="${walk%/*}"
+    done
+    _MOLE_ROOT_CHAIN_OK="$dir"
+}
+
 # The path, its parents and the home must be plain: no symlinked component, so
 # the rule's path is the path that gets removed. Must also be inside $HOME and
 # owned by the user.
@@ -104,6 +127,7 @@ mole_path_is_plain_home_item() {
         home_real="${both#*$'\n'}"
     fi
     [[ "$resolved" == "$home_real${dir#"$HOME"}" ]] || return 1
+    mole_root_chain_ok "$resolved" || return 1
     if [[ -L "$path" ]]; then
         local owner_uid
         owner_uid=$(mole_c stat -c %u -- "$path" 2> /dev/null) || return 1
@@ -320,6 +344,7 @@ mole_artifact_path_ok() {
     parent="${path%/*}"
     real_parent=$(readlink -e -- "$parent" 2> /dev/null) || return 1
     [[ "$real_parent" == "$parent" ]] || return 1
+    mole_root_chain_ok "$parent" || return 1
     [[ "$(readlink -e -- "$root" 2> /dev/null)" == "$root" ]] || return 1
     now=$(stat -c '%d:%i' -- "$path" 2> /dev/null) || return 1
     [[ -n "$identity" && "$now" == "$identity" ]] || return 1

@@ -5,7 +5,7 @@ set -euo pipefail
 
 SCRIPT_DIR="${SCRIPT_DIR:-$(cd "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd)}"
 source "$SCRIPT_DIR/lib/core/common.sh"
-mole_refuse_root
+mole_check_user
 
 force=false
 nightly=false
