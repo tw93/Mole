@@ -300,11 +300,11 @@ fi
 printf '%s\n' "$guidance_output"
 echo -e "${GREEN}${ICON_SUCCESS} Agent guidance check passed${NC}\n"
 
-# The published agent skill names commands and flags for both CLIs; a stale one
+# The published agent skill names commands and flags for the three CLIs; a stale one
 # sends other people's agents into rejected commands. CI fetches the windows
-# branch and sets MOLE_SKILL_AUDIT_REQUIRE_WINDOWS so that side cannot be skipped.
+# and linux branches and sets MOLE_SKILL_AUDIT_REQUIRE_REFS so neither side is skipped.
 skill_audit_args=()
-[[ "${MOLE_SKILL_AUDIT_REQUIRE_WINDOWS:-0}" == "1" ]] && skill_audit_args+=(--require-windows)
+[[ "${MOLE_SKILL_AUDIT_REQUIRE_REFS:-0}" == "1" ]] && skill_audit_args+=(--require-refs)
 if ! skill_audit_output=$(python3 "$SCRIPT_DIR/audit_skill_commands.py" "${skill_audit_args[@]+"${skill_audit_args[@]}"}" 2>&1); then
     printf '%s\n' "$skill_audit_output"
     echo -e "${RED}${ICON_ERROR} The published agent skill failed its audit, see the lines above${NC}\n"
