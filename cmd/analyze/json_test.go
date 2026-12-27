@@ -403,3 +403,29 @@ func TestOverviewJSONTotalCountsNestedRowsOnce(t *testing.T) {
 		t.Fatalf("rows on an unmeasured drive still count, want 500, got %d", result.TotalSize)
 	}
 }
+
+// The interactive overview shows shares of the same total the JSON reports, as
+// each row is measured, not of a sum that counts the folders on a drive twice.
+func TestOverviewViewTotalCountsNestedRowsOnce(t *testing.T) {
+	home := filepath.Join(string(filepath.Separator), "fixture", "Users", "me")
+	t.Setenv("USERPROFILE", home)
+	drive := filepath.Join(string(filepath.Separator), "fixture")
+	appData := filepath.Join(home, "AppData")
+	m := model{
+		path:       overviewPath,
+		isOverview: true,
+		entries: []dirEntry{
+			{Name: "Home", Path: home, IsDir: true, Size: 300},
+			{Name: "User AppData", Path: appData, IsDir: true, Size: 200},
+			{Name: "Local Disk", Path: drive, IsDir: true, Size: -1},
+		},
+	}
+	updated, _ := m.Update(overviewSizeMsg{Path: drive, Size: 1000})
+	got := updated.(model)
+	if got.totalSize != 1000 {
+		t.Fatalf("total = %d, want the drive's 1000", got.totalSize)
+	}
+	if view := stripANSI(got.View()); !strings.Contains(view, "100.0%") || !strings.Contains(view, "30.0%") {
+		t.Fatalf("Home is 30%% of the drive, got:\n%s", view)
+	}
+}

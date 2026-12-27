@@ -272,7 +272,7 @@ func (m *model) hydrateOverviewEntries() {
 			m.entries[i].Size = size
 		}
 	}
-	m.totalSize = sumKnownEntrySizes(m.entries)
+	m.totalSize = overviewTotalSize(m.entries)
 	m.scanState = entryScanState(m.entries)
 	m.scanTransient = false
 }
@@ -583,16 +583,6 @@ func (m *model) invalidateCacheTree(path string) {
 			delete(m.overviewSizeCache, cached)
 		}
 	}
-}
-
-func sumKnownEntrySizes(entries []dirEntry) int64 {
-	var total int64
-	for _, entry := range entries {
-		if entry.Size > 0 {
-			total += entry.Size
-		}
-	}
-	return total
 }
 
 func nextPendingOverviewIndex(entries []dirEntry) int {
