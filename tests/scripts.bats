@@ -762,22 +762,43 @@ mo analyze --json ~/Library
 ```
 EOF
     printf 'Windows notes without commands.\n' > "$skill/references/windows.md"
+    printf 'Linux notes without commands.\n' > "$skill/references/linux.md"
 
-    run python3 "$audit" --skill-dir "$skill" --windows-ref refs/heads/mole-audit-missing-ref
+    run python3 "$audit" --skill-dir "$skill" --windows-ref refs/heads/mole-audit-missing-ref --linux-ref refs/heads/mole-audit-missing-ref
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"Windows side skipped"* ]] || return 1
     [[ "$output" == *"skill-commands-audit-ok (4 command checks)"* ]] || { echo "$output"; return 1; }
 
-    run python3 "$audit" --skill-dir "$skill" --windows-ref refs/heads/mole-audit-missing-ref --require-windows
+    run python3 "$audit" --skill-dir "$skill" --windows-ref refs/heads/mole-audit-missing-ref --linux-ref refs/heads/mole-audit-missing-ref --require-refs
     [ "$status" -eq 1 ] || { echo "$output"; return 1; }
 
     cat >> "$skill/references/macos.md" <<'EOF'
 Then `mo clean --yes` or `mo frobnicate`.
 EOF
-    run python3 "$audit" --skill-dir "$skill" --windows-ref refs/heads/mole-audit-missing-ref
+    run python3 "$audit" --skill-dir "$skill" --windows-ref refs/heads/mole-audit-missing-ref --linux-ref refs/heads/mole-audit-missing-ref
     [ "$status" -eq 1 ] || { echo "$output"; return 1; }
     [[ "$output" == *"macos.md:6: \`mo clean --yes\` is not in the macOS source"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"macos.md:6: \`mo frobnicate\` is not a macOS command"* ]] || { echo "$output"; return 1; }
+}
+
+@test "skill command audit reads the Linux router and its scripts" {
+    run python3 - "$PROJECT_ROOT/scripts" <<'PYTHON'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import audit_skill_commands as audit
+
+files = {
+    "mole": "    case \"$command\" in\n        clean | status | remove)\n",
+    "bin/clean.sh": "# --system is macOS only\n    --dry-run | -n) DRY_RUN=true ;;\n",
+}
+audit.read_ref_file = lambda ref, path: files.get(path)
+linux = audit.linux_platform("ref")
+print(linux.problems("clean", ["--dry-run"]), *linux.problems("clean", ["--system"]), *linux.problems("installer", []))
+PYTHON
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    # shellcheck disable=SC2016 # The backticks are the audit's own output.
+    [[ "$output" == '[] `mo clean --system` is not in the Linux source `mo installer` is not a Linux command' ]] || { echo "$output"; return 1; }
 }
 
 @test "skill command audit rejects a Codex plugin copy that drifted from the skill" {
@@ -795,13 +816,14 @@ Run `mo clean --dry-run`.
 EOF
     : > "$skill/references/macos.md"
     : > "$skill/references/windows.md"
+    : > "$skill/references/linux.md"
     cp -R "$skill" "$copy"
 
-    run python3 "$audit" --skill-dir "$skill" --plugin-copy "$copy" --windows-ref refs/heads/mole-audit-missing-ref
+    run python3 "$audit" --skill-dir "$skill" --plugin-copy "$copy" --windows-ref refs/heads/mole-audit-missing-ref --linux-ref refs/heads/mole-audit-missing-ref
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 
     printf 'stale\n' > "$copy/references/macos.md"
-    run python3 "$audit" --skill-dir "$skill" --plugin-copy "$copy" --windows-ref refs/heads/mole-audit-missing-ref
+    run python3 "$audit" --skill-dir "$skill" --plugin-copy "$copy" --windows-ref refs/heads/mole-audit-missing-ref --linux-ref refs/heads/mole-audit-missing-ref
     [ "$status" -eq 1 ] || { echo "$output"; return 1; }
     [[ "$output" == *"$copy/references/macos.md: differs from $skill"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"fix with: rm -rf $copy && cp -R $skill $copy"* ]] || { echo "$output"; return 1; }
@@ -813,6 +835,7 @@ EOF
     mkdir -p "$skill/references"
     : > "$skill/references/macos.md"
     : > "$skill/references/windows.md"
+    : > "$skill/references/linux.md"
     local long
     long=$(printf 'x%.0s' {1..300})
     local body="$BATS_TEST_TMPDIR/body.md"
@@ -821,12 +844,12 @@ Run `mo clean --dry-run`.
 EOF
     { printf -- '---\nname: mole\ndescription: "%s"\nwhen_to_use: "%s"\n---\n' "$long" "$long"; cat "$body"; } > "$skill/SKILL.md"
 
-    run python3 "$audit" --skill-dir "$skill" --plugin-copy "$skill" --windows-ref refs/heads/mole-audit-missing-ref
+    run python3 "$audit" --skill-dir "$skill" --plugin-copy "$skill" --windows-ref refs/heads/mole-audit-missing-ref --linux-ref refs/heads/mole-audit-missing-ref
     [ "$status" -eq 1 ] || { echo "$output"; return 1; }
     [[ "$output" == *"join to 611 characters, over 500"* ]] || { echo "$output"; return 1; }
 
     { printf -- '---\nname: mole\ndescription: "%s"\nwhen_to_use: "short"\n---\n' "$long"; cat "$body"; } > "$skill/SKILL.md"
-    run python3 "$audit" --skill-dir "$skill" --plugin-copy "$skill" --windows-ref refs/heads/mole-audit-missing-ref
+    run python3 "$audit" --skill-dir "$skill" --plugin-copy "$skill" --windows-ref refs/heads/mole-audit-missing-ref --linux-ref refs/heads/mole-audit-missing-ref
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 

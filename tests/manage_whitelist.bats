@@ -936,6 +936,82 @@ EOF
     }
 }
 
+@test "is_path_whitelisted reads /tmp, /var and /etc as their /private targets" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+kept() {
+    WHITELIST_PATTERNS=("$1")
+    is_path_whitelisted "$2" || { echo "not kept: rule $1 target $2"; exit 1; }
+}
+cleaned() {
+    WHITELIST_PATTERNS=("$1")
+    ! is_path_whitelisted "$2" || { echo "kept: rule $1 target $2"; exit 1; }
+}
+kept /var/log/keep /private/var/log/keep/a.log
+kept /var/log/keep /private/var/log
+kept '/var/log/*.log' /private/var/log/app.log
+kept '/var/folders/**/keep' /private/var/folders/zz/x/keep
+kept '/var/log/ke[e]p' /private/var/log/keep
+kept '/Var/log/ke[e]p' /private/var/log/keep
+kept /VAR/log/keep /private/var/log/keep
+kept /tmp /private/tmp/a
+kept /tmp/keep/ /private/tmp/keep
+kept /private/tmp/keep /tmp/keep/a
+kept /private/tmp/keep /private/tmp/keep/a
+kept /etc/keep /private/etc/keep
+kept /private /var/log/x
+kept '/private/*' /var/log/x
+kept '/private/**/keep' /var/log/keep
+kept '/private/v*/log/keep' /var/log/keep
+kept '/v*/log/keep' /private/var/log/keep
+kept '/[v]ar/log/keep' /private/var/log/keep
+kept /var/log/keep /Private/VAR/log/keep
+cleaned /tmp/keep /private/tmp/keep-other
+cleaned /tmpfoo /private/tmpfoo
+cleaned /variant/keep /private/variant/keep
+cleaned /private/other/keep /other/keep
+cleaned '/var/log/*.log' /private/var/log/app.txt
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "load_mole_whitelist keeps a /var/db entry that clean could otherwise remove" {
+    mkdir -p "$HOME/.config/mole"
+    printf '%s\n' '/var/db/powerlog/keep' '/etc/hosts' > "$HOME/.config/mole/whitelist"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+load_mole_whitelist "$HOME"
+is_path_whitelisted /private/var/db/powerlog/keep/a || { echo "not kept"; exit 1; }
+! is_path_whitelisted /private/var/db/powerlog/other || { echo "kept too much"; exit 1; }
+printf '%s\n' "${WHITELIST_WARNINGS[@]}"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = "Protected system path: /etc/hosts" ]
+}
+
+@test "safe_find_delete keeps a file whitelisted through a /private alias" {
+    # mktemp paths under /var/folders resolve to /private/var/folders.
+    local real
+    real="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/mole-alias.XXXXXX")" && pwd -P)"
+    [[ "$real" == /private/* ]] || skip "temporary folder is not behind /private"
+    touch -t 202001010000 "$real/keep.log" "$real/old.log"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" REAL="$real" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+WHITELIST_PATTERNS=("${REAL#/private}/keep.log")
+safe_find_delete "$REAL" "*.log" 1 f
+EOF
+    local kept=0 gone=0
+    [[ -f "$real/keep.log" ]] && kept=1
+    [[ ! -e "$real/old.log" ]] && gone=1
+    rm -rf "$real"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$kept" -eq 1 ] || return 1
+    [ "$gone" -eq 1 ]
+}
+
 @test "is_path_whitelisted collapses slashes in whitelist entries too (#724)" {
     local status
     if HOME="$HOME" /bin/bash --noprofile --norc -c "

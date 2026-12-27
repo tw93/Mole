@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "mole",
-  "description": "Agent skill for the Mole CLI on macOS and Windows.",
+  "description": "Agent skill for the Mole CLI on macOS, Windows and Linux.",
   "owner": {
     "name": "Tw93",
     "email": "hitw93@gmail.com"

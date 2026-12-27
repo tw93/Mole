@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Keep the published agent skill in step with both CLIs.
+"""Keep the published agent skill in step with the three CLIs.
 
 skills/mole tells other people's agents which `mo` commands and flags exist.
 A flag that was renamed or never shipped sends those agents into a rejected
 command at best and an improvised workaround at worst, so every `mo <command>
 --flag` the skill names must still appear in that command's source:
-SKILL.md against both CLIs, references/macos.md against this branch, and
-references/windows.md against the Windows CLI read from a Git ref (default
-origin/windows). Missing that ref skips the Windows side with a notice unless
---require-windows is passed, which CI does after fetching the branch.
+SKILL.md against all three CLIs, references/macos.md against this branch, and
+references/windows.md and references/linux.md against the CLIs read from Git
+refs (default origin/windows and origin/linux). A missing ref skips that side
+with a notice unless --require-refs is passed, which CI does after fetching
+both branches.
 
 Codex installs plugins by copying files and drops symbolic links, so
 plugins/mole/skills/mole is a real copy of skills/mole; it must match byte for
@@ -46,6 +47,10 @@ MACOS_SOURCES = {
 WINDOWS_SOURCES = {
     "analyze": ["bin/analyze.ps1", "cmd/analyze/cli.go"],
     "status": ["bin/status.ps1", "cmd/status/main.go"],
+}
+LINUX_SOURCES = {
+    "analyze": ["cmd/analyze/main.go", "cmd/analyze/json.go"],
+    "status": ["cmd/status/main.go"],
 }
 
 
@@ -105,7 +110,7 @@ class Platform:
         self.commands = {
             word
             for label in re.findall(router_pattern, router_text, re.MULTILINE)
-            for word in re.findall(r'"([a-z]+)"', label)
+            for word in re.findall(r"[a-z]+", label)
         }
         self.router_text = router_text
         self.script = script
@@ -158,6 +163,19 @@ def windows_platform(ref: str) -> Platform | None:
         r"\$validCommands = @\(([^)]*)\)",
         "bin/{}.ps1",
         WINDOWS_SOURCES,
+    )
+
+
+def linux_platform(ref: str) -> Platform | None:
+    if read_ref_file(ref, "mole") is None:
+        return None
+    return Platform(
+        "Linux",
+        lambda path: read_ref_file(ref, path),
+        "mole",
+        r"^\s*([a-z]+(?:\s*\|\s*[a-z]+)+)\)",
+        "bin/{}.sh",
+        LINUX_SOURCES,
     )
 
 
@@ -215,7 +233,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--skill-dir", type=Path, default=PROJECT_ROOT / "skills" / "mole")
     parser.add_argument("--windows-ref", default="origin/windows")
-    parser.add_argument("--require-windows", action="store_true")
+    parser.add_argument("--linux-ref", default="origin/linux")
+    parser.add_argument("--require-refs", action="store_true")
     parser.add_argument("--plugin-copy", type=Path)
     args = parser.parse_args()
     if args.plugin_copy is None and args.skill_dir == PROJECT_ROOT / "skills" / "mole":
@@ -223,16 +242,19 @@ def main() -> int:
 
     macos = macos_platform()
     windows = windows_platform(args.windows_ref)
-    if windows is None:
-        if args.require_windows:
-            print(f"Windows CLI ref {args.windows_ref} is not available", file=sys.stderr)
-            return 1
-        print(f"skill-commands-audit: {args.windows_ref} not available, Windows side skipped")
+    linux = linux_platform(args.linux_ref)
+    for name, ref, platform in (("Windows", args.windows_ref, windows), ("Linux", args.linux_ref, linux)):
+        if platform is None:
+            if args.require_refs:
+                print(f"{name} CLI ref {ref} is not available", file=sys.stderr)
+                return 1
+            print(f"skill-commands-audit: {ref} not available, {name} side skipped")
 
     targets = {
-        "SKILL.md": [macos, windows],
+        "SKILL.md": [macos, windows, linux],
         "references/macos.md": [macos],
         "references/windows.md": [windows],
+        "references/linux.md": [linux],
     }
     failures: list[str] = []
     checked = 0

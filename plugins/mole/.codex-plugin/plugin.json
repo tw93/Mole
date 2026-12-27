@@ -1,6 +1,6 @@
 {
   "name": "mole",
-  "description": "Drive the Mole CLI (mo) safely on macOS and Windows: find what uses disk space, preview cleanup with --dry-run, uninstall apps, and read system health and cleanup history.",
+  "description": "Drive the Mole CLI (mo) safely on macOS, Windows and Linux: find what uses disk space, preview cleanup with --dry-run, uninstall apps, and read system health and cleanup history.",
   "author": {
     "name": "Tw93",
     "email": "hitw93@gmail.com",
