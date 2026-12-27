@@ -797,6 +797,7 @@ linux = audit.linux_platform("ref")
 print(linux.problems("clean", ["--dry-run"]), *linux.problems("clean", ["--system"]), *linux.problems("installer", []))
 PYTHON
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    # shellcheck disable=SC2016 # The backticks are the audit's own output.
     [[ "$output" == '[] `mo clean --system` is not in the Linux source `mo installer` is not a Linux command' ]] || { echo "$output"; return 1; }
 }
 
