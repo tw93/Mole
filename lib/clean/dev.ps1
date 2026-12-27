@@ -145,6 +145,8 @@ function Invoke-MoleOwnerCacheCleanup {
     foreach ($file in $beforeFiles) { $beforeBytes += $file.Length }
     $commandDetail = (@($Name) + $Arguments) -join ' '
     $ownerOutcome = @{}
+    # The checks above walk the whole cache; the owner may have started meanwhile.
+    if (-not (Test-MoleRemovalCondition -CanRemove $CanRemove)) { return }
     $result = Invoke-MoleOwnerProcess -Name $Name -Arguments $Arguments -TimeoutSeconds 120 -Outcome $ownerOutcome -WorkingDirectory $WorkingDirectory
     if ($null -ne $result) {
         Write-MoleOperation -Action "OWNER" -Path $path -Detail $commandDetail
@@ -486,7 +488,7 @@ function Clear-GoCaches {
 }
 
 function Clear-MiseCache {
-    Invoke-MoleOwnerCacheCleanup -Name 'mise' -Query @('cache', 'path') -Arguments @('cache', 'clear') -Description 'mise cache'
+    Invoke-MoleOwnerCacheCleanup -Name 'mise' -Query @('cache', 'path') -Arguments @('cache', 'clear') -Description 'mise cache' -CanRemove { Test-MoleCacheOwnerIdle -Names @('mise') }
 }
 
 # ============================================================================

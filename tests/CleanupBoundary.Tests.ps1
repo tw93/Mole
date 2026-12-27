@@ -476,6 +476,23 @@ Describe 'Owner cache cleanup whitelist' {
         Should -Invoke Invoke-MoleOwnerProcess -Times 0
         Should -Invoke mise -Times 0 -ParameterFilter { $args -contains 'clear' }
     }
+    It 'Clears the mise cache only while no mise process runs' {
+        Set-Content -LiteralPath $script:Config.WhitelistFile -Value '# no exclusions'
+        Mock Test-MoleCacheOwnerIdle { $false }
+        Clear-MiseCache
+        Should -Invoke Test-MoleCacheOwnerIdle -ParameterFilter { $Names -contains 'mise' }
+        Should -Invoke Invoke-MoleOwnerProcess -Times 0
+        Mock Test-MoleCacheOwnerIdle { $true }
+        Clear-MiseCache
+        Should -Invoke Invoke-MoleOwnerProcess -Times 1 -Exactly -ParameterFilter { $Name -eq 'mise' -and $Arguments -contains 'clear' }
+    }
+    It 'Keeps the cache when its owner starts during the last walk' {
+        Set-Content -LiteralPath $script:Config.WhitelistFile -Value '# no exclusions'
+        $script:OwnerChecks = 0
+        Invoke-MoleOwnerCacheCleanup -Name 'npm' -Query @('config','get','cache') -Arguments @('cache','clean','--force') -Description 'fixture' -CanRemove { $script:OwnerChecks++; $script:OwnerChecks -le 3 }
+        $script:OwnerChecks | Should -Be 4
+        Should -Invoke Invoke-MoleOwnerProcess -Times 0 -ParameterFilter { $Arguments -contains 'clean' }
+    }
     It 'Runs an owner for a known unprotected ordinary cache' {
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value '# no exclusions'
         Invoke-MoleOwnerCacheCleanup -Name 'npm' -Query @('config','get','cache') -Arguments @('cache','clean','--force') -Description 'fixture'
