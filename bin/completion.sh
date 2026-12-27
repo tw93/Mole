@@ -365,10 +365,24 @@ fi
 
 case "$1" in
     bash)
+        cat << 'EOF'
+# Offer each path as one word: escape what the shell would split on or expand,
+# unless the word being completed already has an open quote.
+_mole_complete_paths()
+{
+    local path escape='s/[][[:space:]!"#$&'\''()*;<>?\^`{|}]/\\&/g'
+    [[ "$cur_word" == [\"\']* ]] && escape=''
+    COMPREPLY=()
+    while IFS= read -r path; do
+        COMPREPLY+=("$path")
+    done < <(compgen "$1" -- "$cur_word" | LC_ALL=C /usr/bin/sed "$escape")
+}
+
+EOF
         cat << EOF
 _mole_completions()
 {
-    local cur_word prev_word subcommand i path
+    local cur_word prev_word subcommand i
     cur_word="\${COMP_WORDS[\$COMP_CWORD]}"
     prev_word="\${COMP_WORDS[\$COMP_CWORD-1]}"
     subcommand="\${COMP_WORDS[1]}"
@@ -381,10 +395,7 @@ _mole_completions()
             COMPREPLY=()
             case "\$subcommand" in
                 analyze|analyse)
-                    while IFS= read -r path; do
-                        printf -v path '%q' "\$path"
-                        COMPREPLY+=("\$path")
-                    done < <(compgen -f -- "\$cur_word")
+                    _mole_complete_paths -f
                     ;;
                 completion)
                     if (( i == 2 && \$COMP_CWORD == 3 )); then
@@ -398,7 +409,7 @@ _mole_completions()
             clean)
                 case "\$prev_word" in
                     --external)
-                        COMPREPLY=( \$(compgen -d -- "\$cur_word") )
+                        _mole_complete_paths -d
                         ;;
                     *)
                         COMPREPLY=( \$(compgen -W "$clean_option_words" -- "\$cur_word") )
@@ -409,7 +420,7 @@ _mole_completions()
                 if [[ "\$cur_word" == -* ]]; then
                     COMPREPLY=( \$(compgen -W "$analyze_option_words" -- "\$cur_word") )
                 else
-                    COMPREPLY=( \$(compgen -f -- "\$cur_word") )
+                    _mole_complete_paths -f
                 fi
                 ;;
             history)

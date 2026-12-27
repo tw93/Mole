@@ -398,6 +398,41 @@ INNER
     [ "$status" -eq 0 ]
 }
 
+@test "bash completion offers a path with spaces or shell characters as one word" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+        /bin/bash --noprofile --norc << 'INNER'
+set -e
+mkdir -p "$HOME/paths/Samsung T7" "$HOME/paths/it's \$5 (old)" "$HOME/paths/下载"
+cd "$HOME/paths"
+eval "$("$PROJECT_ROOT/bin/completion.sh" bash)"
+
+# expect <candidate> <words...>: Tab on the last word offers only <candidate>.
+expect() {
+    local want="$1"
+    shift
+    COMP_WORDS=("$@")
+    COMP_CWORD=$(($# - 1))
+    COMPREPLY=()
+    _mole_completions
+    [[ ${#COMPREPLY[@]} -eq 1 && "${COMPREPLY[0]}" == "$want" ]] && return 0
+    printf '%s: want <%s>, got' "$*" "$want"
+    printf ' <%s>' "${COMPREPLY[@]}"
+    exit 1
+}
+
+expect 'Samsung\ T7' mo clean --external Sam
+expect 'Samsung\ T7' mo analyze Sam
+expect "it\\'s\\ \\\$5\\ \\(old\\)" mo analyze it
+
+# A home reference and a non-ASCII name stay as typed, and an open quote
+# already keeps the name in one word.
+expect '~/paths/Samsung\ T7' mo analyze '~/paths/Sam'
+expect '下载' mo analyze 下
+expect 'Samsung T7' mo clean --external '"Sam'
+INNER
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "zsh completion offers options and literal paths on the first Tab" {
     run python3 "$PROJECT_ROOT/tests/zsh_completion_pty.py"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
