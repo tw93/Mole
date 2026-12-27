@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -367,6 +368,62 @@ func TestTopProcessesSortsByCPU(t *testing.T) {
 	}
 	if top[0].PID != 2 || top[1].PID != 1 {
 		t.Fatalf("unexpected order: %+v", top)
+	}
+}
+
+func TestTopProcessesKeepsRankedCopy(t *testing.T) {
+	rows := []ProcessInfo{
+		{PID: 7, CPU: 10, Memory: 2, Name: "first"},
+		{PID: 3, CPU: 10, Memory: 2, Name: "tie"},
+		{PID: 2, CPU: 1, Memory: 30},
+		{PID: 6, CPU: 10, Memory: 4},
+		{PID: 9, CPU: 20},
+		{PID: 1, CPU: 10, Memory: 2, Name: "last"},
+	}
+	original := slices.Clone(rows)
+	want := []ProcessInfo{rows[4], rows[3], rows[5], rows[1], rows[0], rows[2]}
+	for _, limit := range []int{1, 3, topProcessLimit, len(rows), len(rows) + 1} {
+		got := topProcesses(rows, limit)
+		if !slices.Equal(got, want[:min(limit, len(want))]) {
+			t.Fatalf("limit %d: unexpected order: %+v", limit, got)
+		}
+		got[0].PID = -1
+		if !slices.Equal(rows, original) {
+			t.Fatal("ranking must leave the shared process sample untouched")
+		}
+	}
+	if topProcesses(rows, 0) != nil || topProcesses(rows, -1) != nil || topProcesses(nil, 1) != nil {
+		t.Fatal("empty rankings should be nil")
+	}
+}
+
+func TestTopProcessesAllocations(t *testing.T) {
+	rows := make([]ProcessInfo, 1000)
+	for i := range rows {
+		// Every row displaces a previous candidate.
+		rows[i] = ProcessInfo{PID: i + 1, CPU: float64(i)}
+	}
+	if allocs := testing.AllocsPerRun(20, func() { topProcesses(rows, topProcessLimit) }); allocs > 1 {
+		t.Fatalf("topProcesses allocated %.0f times, want only the result slice", allocs)
+	}
+}
+
+func BenchmarkTopProcesses(b *testing.B) {
+	for _, pattern := range []string{"mixed", "ascending"} {
+		b.Run(pattern, func(b *testing.B) {
+			rows := make([]ProcessInfo, 1000)
+			for i := range rows {
+				cpu := i
+				if pattern == "mixed" {
+					cpu = (i * 37) % 101
+				}
+				rows[i] = ProcessInfo{PID: i + 1, CPU: float64(cpu), Memory: float64(i % 7)}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				topProcesses(rows, topProcessLimit)
+			}
+		})
 	}
 }
 
