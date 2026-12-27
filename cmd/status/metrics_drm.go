@@ -58,6 +58,8 @@ func parseDRMFdinfo(raw string) (drmFdinfo, bool) {
 			info.driver = val
 		case key == "drm-pdev":
 			info.pdev = val
+		case strings.HasPrefix(key, "drm-total-cycles-"):
+			// a GPU clock counter (xe), not a memory region
 		case strings.HasPrefix(key, "drm-resident-"), strings.HasPrefix(key, "drm-memory-"), strings.HasPrefix(key, "drm-total-"):
 			prefix, name, _ := strings.Cut(key[len("drm-"):], "-")
 			n, ok := parseDRMSize(val)

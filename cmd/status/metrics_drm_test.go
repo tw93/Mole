@@ -10,6 +10,9 @@ import (
 const amdFdinfo = "pos:\t0\nflags:\t02000002\ndrm-driver:\tamdgpu\ndrm-pdev:\t0000:03:00.0\ndrm-client-id:\t7\ndrm-memory-vram:\t2048 KiB\ndrm-memory-gtt:\t1 MiB\ndrm-memory-cpu:\t0 KiB\n"
 const i915Fdinfo = "drm-driver:\ti915\ndrm-pdev:\t0000:00:02.0\ndrm-client-id:\t12\ndrm-total-system0:\t10 MiB\ndrm-resident-system0:\t4 MiB\ndrm-total-local0:\t8 MiB\n"
 
+// trimmed from the sample in the kernel's xe_drm_client.c
+const xeFdinfo = "drm-driver:\txe\ndrm-client-id:\t3\ndrm-pdev:\t0000:03:00.0\ndrm-total-gtt:\t192 KiB\ndrm-resident-gtt:\t192 KiB\ndrm-total-vram0:\t23992 KiB\ndrm-resident-vram0:\t23992 KiB\ndrm-cycles-rcs:\t28257900\ndrm-total-cycles-rcs:\t7655183225\n"
+
 func TestParseDRMFdinfo(t *testing.T) {
 	info, ok := parseDRMFdinfo(amdFdinfo)
 	if !ok || info.clientID != "7" || info.driver != "amdgpu" || info.bytes != 3<<20 {
@@ -19,6 +22,11 @@ func TestParseDRMFdinfo(t *testing.T) {
 	info, ok = parseDRMFdinfo(i915Fdinfo)
 	if !ok || info.bytes != (4+8)<<20 {
 		t.Fatalf("i915 = %#v, %v", info, ok)
+	}
+	// A clock counter shares the drm-total- prefix but is not memory.
+	info, ok = parseDRMFdinfo(xeFdinfo)
+	if !ok || info.bytes != (192+23992)<<10 {
+		t.Fatalf("xe = %#v, %v", info, ok)
 	}
 	for _, raw := range []string{"", "pos:\t0\nflags:\t02\n", "drm-memory-vram:\t5 KiB\n"} {
 		if _, ok := parseDRMFdinfo(raw); ok {
