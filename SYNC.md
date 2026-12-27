@@ -7,7 +7,7 @@ Mole CLI (Linux) re-implements Mole's product values and safety contracts for Li
 
 Each row names the source (branch, commit or entry), the Linux status (`Pending`, `Implemented`, `Intentional difference` or `Not applicable`) with a reason, and the verification. Only a published `V*-linux` release proves `Released`.
 
-## 2026-12-27: uv's cache folder from a project's settings
+## 2026-12-27: uv's cache folder from a project's settings (released in V0.12.0-linux on 2026-12-27)
 
 | Contract | Source | Status | Verification |
 |---|---|---|---|
@@ -29,7 +29,7 @@ Mole CLI (Linux) renders malformed UTF-8 bytes in legacy log fields as replaceme
 
 Mole CLI (Linux) implements Mole CLI (macOS) #2350 in `cmd/status/main.go`. `TestParseArgsRejectsBadInvocations` covers unexpected positional arguments and options that would otherwise be skipped. [Native Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48923381044)
 
-## Analyze Trash confirmation
+## Analyze Trash confirmation (released in V0.12.0-linux)
 
 Mole CLI (Linux) reserves space for the wrapped confirmation and filter in both lists, following Mole CLI (macOS) `6f3d862c` (#2708). `TestDeleteConfirmationFitsShortTerminal` checks the selected row, prompt and scroll position after cancellation. `TestResizeDuringDeleteConfirmation` checks that Enter waits when the prompt itself cannot fit.
 
@@ -238,7 +238,7 @@ Mole CLI (Linux) and Mole CLI (macOS) use each interface's previous counter and 
 
 On 2026-12-19, `TestNetworkRatesAcrossLongWatchIntervals` reproduced the same expiry of consecutive samples on Linux `c8692bbc` and macOS branch `e9aa6e20`. Both fixes keep a baseline across consecutive slow polls and expire it after an interface goes missing. The Linux CLI retained the interface on the first 61-second watch tick. Windows uses a separate counter implementation without this expiry.
 
-Mole CLI (macOS) [#2716](https://github.com/tw93/Mole/pull/2716) sets a 100 ms minimum for disk rate intervals. In Mole CLI (Linux), `cmd/status/metrics.go` timestamps each disk and network poll as it starts, preserving short disk intervals and the existing network minimum. `TestFullCollectionTimesIOAfterCPUSample` checks that both polls are timed after the CPU sample.
+Mole CLI (macOS) [#2716](https://github.com/tw93/Mole/pull/2716) sets a 100 ms minimum for disk rate intervals. In Mole CLI (Linux), `cmd/status/metrics.go` timestamps each disk and network poll as it starts, preserving short disk intervals and the existing network minimum. `TestFullCollectionTimesIOAfterCPUSample` checks that both polls are timed after the CPU sample. Released in V0.12.0-linux.
 
 ## 2026-12-12 Analyze overview snapshots
 
