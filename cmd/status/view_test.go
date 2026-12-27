@@ -608,6 +608,32 @@ func TestDesktopPowerCardShowsSystemWatts(t *testing.T) {
 	}
 }
 
+func TestRenderBatteryCardPrefersInternalBattery(t *testing.T) {
+	const ups = "-UPS-0 (id=1) 100%; charged; present: true"
+	const mac = "-InternalBattery-0 (id=2) 9%; discharging; 0:15 remaining present: true"
+
+	for _, tc := range []struct {
+		name, raw, health string
+		want              []string
+	}{
+		{"UPS first", ups + "\n" + mac, "Service Recommended", []string{"9.0%", "Discharging", "0:15", "Service Recommended"}},
+		{"no health data", ups + "\n" + mac, "", []string{"9.0%", "Discharging", "0:15"}},
+		{"Mac first", mac + "\n" + ups, "", []string{"9.0%", "Discharging", "0:15"}},
+		{"UPS only", ups, "", []string{"100.0%", "Charged"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			batts := parsePMSet(tc.raw, tc.health, 0, 0)
+			card := renderBatteryCard(batts, ThermalStatus{}, true)
+			got := stripANSI(strings.Join(card.lines, "\n"))
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Fatalf("missing %q in Power card:\n%s", want, got)
+				}
+			}
+		})
+	}
+}
+
 func TestRenderBatteryCardFoldsAdapterWattsIntoStatus(t *testing.T) {
 	card := renderBatteryCard([]BatteryStatus{{
 		Percent:    80,

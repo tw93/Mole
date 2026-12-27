@@ -136,6 +136,7 @@ func parsePMSet(raw string, health string, cycles int, capacity int) []BatterySt
 		// Health, cycle count, and max capacity come from the Mac's internal
 		// battery probes and must not be copied onto external UPS entries.
 		if strings.HasPrefix(strings.TrimLeft(line, " \t-"), "InternalBattery") {
+			batt.internal = true
 			batt.Health = health
 			batt.CycleCount = cycles
 			batt.Capacity = capacity

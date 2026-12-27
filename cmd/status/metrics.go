@@ -209,6 +209,8 @@ type BatteryStatus struct {
 	Health     string  `json:"health"`
 	CycleCount int     `json:"cycle_count"`
 	Capacity   int     `json:"capacity"` // Maximum capacity percentage (e.g., 85 means 85% of original)
+
+	internal bool
 }
 
 type ThermalStatus struct {
