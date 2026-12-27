@@ -257,8 +257,6 @@ type Collector struct {
 	defaultNetInterface string
 	lastGPUAt           time.Time
 	cachedGPU           []GPUStatus
-	lastGPUUsageAt      time.Time
-	cachedGPUUsage      float64
 	prevDiskIO          map[string]disk.IOCountersStat
 	lastDiskAt          time.Time
 
@@ -271,6 +269,7 @@ type Collector struct {
 	hasProcessData    bool
 	readDesktopPower  func() float64
 	readFans          func() (count, rpm int)
+	readGPUUsage      func() float64
 	skipTUIUnused     bool
 	diskTotals        diskTotalCache
 }
@@ -336,6 +335,7 @@ func NewCollector(options ProcessWatchOptions) *Collector {
 
 		readDesktopPower: readSMCDesktopPower,
 		readFans:         readSMCFans,
+		readGPUUsage:     readGPUUsage,
 	}
 	c.primeNetworkCounters(time.Now())
 	return c

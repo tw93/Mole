@@ -36,14 +36,27 @@ type smcPowerAPI struct {
 	call     func(uint32, uint32, *smcKeyData, uintptr, *smcKeyData, *uintptr) int32
 }
 
-// Bind the system framework once. The release build has CGO_ENABLED=0.
-var loadSMCPowerAPI = sync.OnceValue(func() *smcPowerAPI {
-	lib, err := purego.Dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", purego.RTLD_LAZY|purego.RTLD_LOCAL)
+// bindFramework points each function at its symbol in a system framework, and
+// reports whether all of them exist. The release build has CGO_ENABLED=0.
+func bindFramework(path string, funcs map[string]any) bool {
+	lib, err := purego.Dlopen(path, purego.RTLD_LAZY|purego.RTLD_LOCAL)
 	if err != nil {
-		return nil
+		return false
 	}
+	for name, fn := range funcs {
+		addr, err := purego.Dlsym(lib, name)
+		if err != nil {
+			_ = purego.Dlclose(lib)
+			return false
+		}
+		purego.RegisterFunc(fn, addr)
+	}
+	return true
+}
+
+var loadSMCPowerAPI = sync.OnceValue(func() *smcPowerAPI {
 	api := new(smcPowerAPI)
-	for name, fn := range map[string]any{
+	if !bindFramework("/System/Library/Frameworks/IOKit.framework/IOKit", map[string]any{
 		"IOServiceMatching":           &api.matching,
 		"IOServiceGetMatchingService": &api.service,
 		"IOObjectRelease":             &api.release,
@@ -51,13 +64,8 @@ var loadSMCPowerAPI = sync.OnceValue(func() *smcPowerAPI {
 		"IOServiceOpen":               &api.open,
 		"IOServiceClose":              &api.close,
 		"IOConnectCallStructMethod":   &api.call,
-	} {
-		addr, err := purego.Dlsym(lib, name)
-		if err != nil {
-			_ = purego.Dlclose(lib)
-			return nil
-		}
-		purego.RegisterFunc(fn, addr)
+	}) {
+		return nil
 	}
 	return api
 })
