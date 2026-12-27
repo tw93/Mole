@@ -29,6 +29,10 @@ Mole CLI (Linux) renders malformed UTF-8 bytes in legacy log fields as replaceme
 
 Mole CLI (Linux) implements the capacity recovery in Mole CLI (macOS) `9bc16619` and Mole CLI (Windows) `391e6f90` (CLI-SYNC-42). In `cmd/status`, the header follows live RAM and the displayed root filesystem while machine identity stays cached for ten minutes. `TestCollectFullFillsHardwareAndCachesIt` covers resizing, missing samples and the fallback for a filtered root.
 
+## Status watch lifetime
+
+As in Mole CLI (macOS) `7c9ec450`, Mole CLI (Linux) keeps the launcher's PID for `mo status --watch`. The Linux launcher still uses `bin/status.sh` to check for the binary. `tests/status.bats` checks that terminating that PID closes the stream with and without `--debug`.
+
 ## Status argument validation
 
 Mole CLI (Linux) implements Mole CLI (macOS) #2350 in `cmd/status/main.go`. `TestParseArgsRejectsBadInvocations` covers unexpected positional arguments and options that would otherwise be skipped. [Native Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48923381044)

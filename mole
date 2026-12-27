@@ -134,13 +134,17 @@ show_help() {
     echo
 }
 
+show_debug_log_path() {
+    if [[ -n "${MOLE_DEBUG_LOG:-}" && -s "$MOLE_DEBUG_LOG" ]]; then
+        echo -e "${GRAY}Debug log: $(mole_display_path "$MOLE_DEBUG_LOG")${NC}" >&2
+    fi
+}
+
 run_mole_command() {
     local script="$1" rc=0
     shift
     "$script" "$@" || rc=$?
-    if [[ -n "${MOLE_DEBUG_LOG:-}" && -s "$MOLE_DEBUG_LOG" ]]; then
-        echo -e "${GRAY}Debug log: $(mole_display_path "$MOLE_DEBUG_LOG")${NC}" >&2
-    fi
+    show_debug_log_path
     return "$rc"
 }
 
@@ -246,7 +250,13 @@ main() {
         fi
     done
     case "${args[0]:-}" in
-        clean | uninstall | optimize | analyze | status | purge | history | update | remove)
+        status)
+            # Keep the launcher's PID so stopping mo also stops --watch.
+            [[ "${MO_DEBUG:-}" == 1 ]] && mole_debug_session_start status
+            show_debug_log_path
+            exec "$SCRIPT_DIR/bin/status.sh" "${args[@]:1}"
+            ;;
+        clean | uninstall | optimize | analyze | purge | history | update | remove)
             [[ "${MO_DEBUG:-}" == 1 ]] && mole_debug_session_start "${args[0]}"
             run_mole_command "$SCRIPT_DIR/bin/${args[0]}.sh" "${args[@]:1}"
             ;;
