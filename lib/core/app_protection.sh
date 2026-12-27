@@ -1092,7 +1092,27 @@ _mole_fold_whitelist_patterns() {
 # Check if a path is protected by whitelist patterns
 # Args: $1 - path to check
 # Returns: 0 if whitelisted, 1 if not
+#
+# /tmp, /var and /etc are links into /private, and scans report either
+# spelling, so such a target is asked under both. The target is respelled
+# rather than the entry, whose glob may sit in the very segment that differs
+# (/private/*, /v*/log/keep).
 is_path_whitelisted() {
+    _mole_spelling_whitelisted "$1" && return 0
+    case "$1" in
+        /[Tt][Mm][Pp] | /[Tt][Mm][Pp]/* | /[Vv][Aa][Rr] | /[Vv][Aa][Rr]/* | /[Ee][Tt][Cc] | /[Ee][Tt][Cc]/*)
+            _mole_spelling_whitelisted "/private$1"
+            ;;
+        /[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/[Tt][Mm][Pp] | /[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/[Tt][Mm][Pp]/* | \
+            /[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/[Vv][Aa][Rr] | /[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/[Vv][Aa][Rr]/* | \
+            /[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/[Ee][Tt][Cc] | /[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/[Ee][Tt][Cc]/*)
+            _mole_spelling_whitelisted "${1:8}"
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+_mole_spelling_whitelisted() {
     local target_path="$1"
     [[ -z "$target_path" ]] && return 1
 

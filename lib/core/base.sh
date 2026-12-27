@@ -629,8 +629,10 @@ load_mole_whitelist() {
                 continue
             fi
 
+            # /var/db is not refused: clean removes diagnostics and power logs
+            # below it, so an entry there has something to keep.
             case "$line" in
-                / | /System | /System/* | /bin | /bin/* | /sbin | /sbin/* | /usr/bin | /usr/bin/* | /usr/sbin | /usr/sbin/* | /etc | /etc/* | /var/db | /var/db/*)
+                / | /System | /System/* | /bin | /bin/* | /sbin | /sbin/* | /usr/bin | /usr/bin/* | /usr/sbin | /usr/sbin/* | /etc | /etc/*)
                     WHITELIST_WARNINGS+=("Protected system path: $line")
                     continue
                     ;;
