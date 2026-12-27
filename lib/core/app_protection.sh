@@ -2045,6 +2045,20 @@ _mole_byhost_plist_matches_bundle_id() {
     [[ "$lower_owner" == "$lower_id" ]]
 }
 
+# The sibling scan and both leftover lists must agree on which bundle is
+# already selected. Input Methods is both an app root and a leftover root.
+_uninstall_live_candidate_is_selected() {
+    local candidate="$1"
+    local selected_path="$2"
+    [[ "$candidate" == "$selected_path" ]] && return 0
+    if [[ (-e "$candidate" || -L "$candidate") &&
+        (-e "$selected_path" || -L "$selected_path") &&
+        "$candidate" -ef "$selected_path" ]]; then
+        return 0
+    fi
+    return 1
+}
+
 find_app_files() {
     local bundle_id="$1"
     local app_name="$2"
@@ -2949,6 +2963,9 @@ find_app_files() {
         local seen_path=""
         local duplicate_path=false
         for candidate_path in "${files_to_clean[@]}"; do
+            if [[ "$candidate_path" == *.[aA][pP][pP] ]] && _uninstall_live_candidate_is_selected "$candidate_path" "$app_path"; then
+                continue
+            fi
             duplicate_path=false
             if [[ "$family_shared" == "true" ]] &&
                 _mole_path_is_family_leaf "$candidate_path" "${family_leaves[@]}"; then
@@ -3310,6 +3327,9 @@ find_app_system_files() {
     local combined_files="" system_file
     if [[ ${#system_files[@]} -gt 0 ]]; then
         for system_file in "${system_files[@]}"; do
+            if [[ "$system_file" == *.[aA][pP][pP] ]] && _uninstall_live_candidate_is_selected "$system_file" "$app_path"; then
+                continue
+            fi
             if [[ ${#family_leaves[@]} -gt 0 ]] &&
                 _mole_path_is_family_leaf "$system_file" "${family_leaves[@]}"; then
                 continue

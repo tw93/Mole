@@ -1299,18 +1299,6 @@ _uninstall_materialize_complete_find0() {
     return "$scan_rc"
 }
 
-_uninstall_live_candidate_is_selected() {
-    local candidate="$1"
-    local selected_path="$2"
-    [[ "$candidate" == "$selected_path" ]] && return 0
-    if [[ (-e "$candidate" || -L "$candidate") &&
-        (-e "$selected_path" || -L "$selected_path") &&
-        "$candidate" -ef "$selected_path" ]]; then
-        return 0
-    fi
-    return 1
-}
-
 _uninstall_live_candidate_is_nested_app() {
     local root="$1"
     local candidate="$2"

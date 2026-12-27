@@ -564,6 +564,47 @@ SH
     [[ "$plain" == *"Personal data kept"* && "$plain" == *"/.antigravity"* ]] || { echo "$output"; return 1; }
 }
 
+@test "input method preview counts the selected bundle once in every data mode" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+app="$HOME/Library/Input Methods/ExampleIME.app"
+cache="$HOME/Library/Caches/org.example.ime"
+mkdir -p "$app" "$cache"
+encoded=$(find_app_files org.example.ime ExampleIME "$app" | base64 | tr -d '\n')
+running_apps=() sudo_apps=() brew_cask_apps=() leftover_notes=()
+get_path_size_kb() { printf '10\n'; }
+drain_pending_input() { :; }
+for mode in own 0 1; do
+    app_details=("ExampleIME|$app|org.example.ime|12|$encoded||true|false|false|||||none||||")
+    total_estimated_size=12
+    MOLE_UNINSTALL_WITH_DATA="$mode" MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< '' > "$HOME/preview"
+    [[ $(grep -Fc 'Input Methods/ExampleIME.app' "$HOME/preview") -eq 1 ]] || { sed -n '1,20p' "$HOME/preview"; exit 1; }
+    IFS='|' read -r _ _ _ _ selected _ <<< "${app_details[0]}"
+    [[ $(decode_file_list "$selected" ExampleIME) == "$cache" && $total_estimated_size -eq 22 ]] || exit 1
+done
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "system review excludes the selected input method but keeps other paths" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+app="$HOME/Library/Input Methods/ExampleIME.app"
+other="$HOME/elsewhere/ExampleIME.app"
+mkdir -p "$app" "$other"
+# Inject system candidates without creating files in /Library.
+find_vendor_nested_app_paths() { printf '%s\n' "$app" "$other"; }
+find_app_receipt_files() { printf '%s\n' /private/var/db/receipts/org.example.ime.bom; }
+result=$(find_app_system_files org.example.ime ExampleIME "$HOME/Library/./Input Methods/ExampleIME.app")
+! grep -Fxq -- "$app" <<< "$result" || exit 1
+grep -Fxq -- "$other" <<< "$result" || exit 1
+grep -Fxq -- /private/var/db/receipts/org.example.ime.bom <<< "$result" || exit 1
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "a release-channel data folder is kept by a default uninstall and removed with --with-data (#2603)" {
     run env HOME="$HOME/channel-review" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
