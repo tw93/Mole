@@ -138,6 +138,73 @@ SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "CLI hints report direct OrbStack and VS Code aliases only after removal" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+bin="$HOME/local/bin"
+brew="$HOME/brew/bin"
+orb="$HOME/Applications/OrbStack.app"
+editor="$HOME/Applications/Visual Studio Code.app"
+mkdir -p "$bin" "$brew" "$orb/Contents/MacOS/bin" "$orb/Contents/MacOS/xbin" \
+    "$editor/Contents/Resources/app/bin" "$editor/Contents/MacOS"
+link() {
+    touch "$2"
+    ln -s "$2" "$1"
+    printf '  %s -> %s\n' "$1" "$2" >> "$HOME/expected"
+}
+link "$bin/orb" "$orb/Contents/MacOS/bin/orb"
+link "$bin/docker-compose" "$orb/Contents/MacOS/xbin/docker-compose"
+link "$bin/kubectl" "$orb/Contents/MacOS/xbin/kubectl"
+link "$brew/code" "$editor/Contents/Resources/app/bin/code"
+link "$brew/editor" "$editor/Contents/MacOS/Editor"
+scan() { _uninstall_scan_cli_launchers "$bin" "$brew" "$orb" "$editor" | sort; }
+result=$(scan)
+[[ -z "$result" ]] || exit 1
+mv "$orb" "$HOME/moved-orb.app"
+mv "$editor" "$HOME/moved-editor.app"
+result=$(scan)
+[[ "$result" == "$(sort "$HOME/expected")" ]] || { printf '%s\n' "$result"; exit 1; }
+[[ -L "$bin/kubectl" && -L "$brew/code" ]] || exit 1
+ln -s "$HOME/moved-orb.app" "$orb"
+result=$(scan)
+[[ "$result" != *OrbStack* && "$result" == *"$brew/code -> "* ]] || exit 1
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "CLI aliases do not widen wrapper reads or accept unrelated or unsafe links" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+bin="$HOME/bin"
+app="$HOME/Example.app"
+target="$app/Contents/MacOS/bin/tool"
+mkdir -p "$bin" "$HOME/linked"
+ln -s "$HOME/linked" "$HOME/other-bin"
+ln -s "$target" "$HOME/linked/hidden"
+ln -s "$target" "$bin/example"
+ln -s "$bin/example" "$bin/indirect"
+ln -s '../Example.app/Contents/MacOS/bin/tool' "$bin/relative"
+ln -s "$HOME/Cellar/tool/bin/tool" "$bin/independent"
+ln -s "$app.backup/Contents/MacOS/bin/tool" "$bin/lookalike"
+ln -s "$app/Contents/Resources/other/bin/tool" "$bin/other"
+ln -s "$app/Contents/MacOS/bin/../tool" "$bin/traversal"
+ln -s "$target" "$bin/"$'bad\nname'
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$app/Contents/MacOS/Example" > "$bin/wrapper"
+chmod +x "$bin/wrapper"
+result=$(_uninstall_scan_cli_launchers "$bin" "$HOME/other-bin" "$app")
+[[ "$result" == "  $bin/example -> $target" ]] || { printf '%s\n' "$result"; exit 1; }
+# Even a same-name script must keep the original Contents/MacOS/<file> rule.
+mv "$bin/example" "$bin/alias"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$target" > "$bin/example"
+chmod +x "$bin/example"
+result=$(_uninstall_scan_cli_launchers "$bin" "$HOME/other-bin" "$app")
+[[ "$result" == "  $bin/alias -> $target" ]] || { printf '%s\n' "$result"; exit 1; }
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "CLI launcher hints reject independent tools, indirect scripts and lookalike paths (#2738)" {
     run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
