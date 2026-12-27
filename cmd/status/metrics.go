@@ -211,11 +211,11 @@ type procKey struct {
 }
 
 const (
-	minNetworkSampleInterval = 100 * time.Millisecond
-	networkAdapterTTL        = 10 * time.Second
-	networkSampleTTL         = time.Minute
-	minProcessSampleWindow   = 250 * time.Millisecond
-	hardwareTTL              = 10 * time.Minute
+	minRateSampleInterval  = 100 * time.Millisecond
+	networkAdapterTTL      = 10 * time.Second
+	networkSampleTTL       = time.Minute
+	minProcessSampleWindow = 250 * time.Millisecond
+	hardwareTTL            = 10 * time.Minute
 )
 
 // Platform hooks, replaced in tests.
@@ -582,10 +582,7 @@ func (c *Collector) collectDiskIO(now time.Time) DiskIOStatus {
 			write += counterDelta(cur.write, old.write)
 		}
 	}
-	elapsed := now.Sub(last).Seconds()
-	if elapsed <= 0 {
-		elapsed = 1
-	}
+	elapsed := max(now.Sub(last), minRateSampleInterval).Seconds()
 	return DiskIOStatus{
 		ReadRate:  float64(read) / 1024 / 1024 / elapsed,
 		WriteRate: float64(write) / 1024 / 1024 / elapsed,
@@ -661,7 +658,7 @@ func (c *Collector) collectNetwork(now time.Time, adapters map[string]netAdapter
 		if !ok || (!prev.at.Equal(c.lastNetAt) && now.Sub(prev.at) > networkSampleTTL) {
 			continue
 		}
-		elapsed := max(now.Sub(prev.at), minNetworkSampleInterval).Seconds()
+		elapsed := max(now.Sub(prev.at), minRateSampleInterval).Seconds()
 		result = append(result, NetworkStatus{
 			Name:          name,
 			RxRateMBs:     float64(counterDelta(cur.rx, prev.rx)) / 1024 / 1024 / elapsed,

@@ -221,6 +221,22 @@ func TestCollectDiskIOTracksEachVolume(t *testing.T) {
 	check(map[string]diskCounter{"C:": counter(4000, 6000)}, nil, 0, 0)
 }
 
+func TestCollectDiskIOBoundsAShortSampleGap(t *testing.T) {
+	stubPlatform(t)
+	var c Collector
+	var read uint64
+	readDiskIOFunc = func() (map[string]diskCounter, error) {
+		return map[string]diskCounter{"C:": {read: read << 20}}, nil
+	}
+	now := time.Unix(100, 0)
+	c.collectDiskIO(now)
+	// A refresh a millisecond after the last one must not divide by that gap.
+	read = 1
+	if got := c.collectDiskIO(now.Add(time.Millisecond)); got.ReadRate != 10 {
+		t.Errorf("read rate = %g MiB/s, want 1 MiB over the 100 ms floor", got.ReadRate)
+	}
+}
+
 func TestCollectNetworkListsRoutedTunnelOnlyAndShowsDefaultIP(t *testing.T) {
 	stubPlatform(t)
 	c := NewCollector(ProcessWatchOptions{})
