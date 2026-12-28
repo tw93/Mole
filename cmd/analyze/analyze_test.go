@@ -5235,21 +5235,25 @@ func TestGoBackToOverviewSortsAndTotalsWhenTheLastSizeArrivedMeanwhile(t *testin
 }
 
 func TestGoBackToOverviewMeasuresAFolderRefreshedMeanwhile(t *testing.T) {
-	root := scanHome(t)
-	m := newModel("/", true)
-	m.isOverview, m.path = false, root
-	m.overviewSizeCache = map[string]int64{root: 4096}
-	m.history = []historyEntry{{Path: "/", IsOverview: true, Entries: []dirEntry{
-		{Name: "Refreshed", Path: root, Size: -1, IsDir: true},
-	}}}
+	for name, sizeWhenOpened := range map[string]int64{"pending": -1, "measured": 4096} {
+		t.Run(name, func(t *testing.T) {
+			root := scanHome(t)
+			m := newModel("/", true)
+			m.isOverview, m.path = false, root
+			m.overviewSizeCache = map[string]int64{root: 4096}
+			m.history = []historyEntry{{Path: "/", IsOverview: true, Entries: []dirEntry{
+				{Name: "Refreshed", Path: root, Size: sizeWhenOpened, IsDir: true},
+			}}}
 
-	updated, _ := m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
-	m = updated.(model)
-	updated, _ = m.goBack()
-	got := updated.(model)
-	t.Cleanup(func() { got.cancelOverviewScans(nil) })
-	if got.entries[0].Size != -1 || got.overviewScanningSet[root] == nil {
-		t.Fatalf("size %d shown from before the refresh, want the row measured again", got.entries[0].Size)
+			updated, _ := m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+			m = updated.(model)
+			updated, _ = m.goBack()
+			got := updated.(model)
+			t.Cleanup(func() { got.cancelOverviewScans(nil) })
+			if got.entries[0].Size != -1 || got.overviewScanningSet[root] == nil {
+				t.Fatalf("size %d shown from before the refresh, want the row measured again", got.entries[0].Size)
+			}
+		})
 	}
 }
 

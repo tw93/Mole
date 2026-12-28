@@ -1061,7 +1061,8 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			for j := range m.history[i].Entries {
 				entry := &m.history[i].Entries[j]
-				if isOldDownloadsOverviewPath(entry.Path) && pathTouchesRemoved(entry.Path, []string{m.path}) {
+				if pathIsWithin(entry.Path, m.path) ||
+					isOldDownloadsOverviewPath(entry.Path) && pathTouchesRemoved(entry.Path, []string{m.path}) {
 					entry.Size = -1
 					entry.State = scanComplete
 				}

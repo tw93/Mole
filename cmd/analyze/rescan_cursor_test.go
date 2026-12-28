@@ -115,19 +115,23 @@ func TestRescanKeepsTopFilesCursor(t *testing.T) {
 	m.showLargeFiles = true
 	m.largeFilesAll, m.largeFiles = files, slices.Clone(files)
 	m.largeSelected = 6
-	removed, next := files[6].Path, files[7].Path
-	if err := os.Remove(removed); err != nil {
-		t.Fatal(err)
+	removed, next := []string{files[1].Path, files[6].Path}, files[7].Path
+	for _, path := range removed {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
 	}
 	m.deleting = true
-	updated, _ := m.Update(deleteProgressMsg{done: true, count: 1, path: removed})
+	updated, _ := m.Update(deleteProgressMsg{done: true, count: 2, removedPaths: removed})
 	m = updated.(model)
 	start := m.scanFreshCmd(m.path)().(liveScanStartMsg)
 	defer cancelAndDrainLiveScan(start)
 	updated, _ = m.Update(start)
 	m = updated.(model)
 	result := drainLiveScanToResultMsg(t, start).result
-	result.LargeFiles = slices.DeleteFunc(slices.Clone(files), func(file fileEntry) bool { return file.Path == removed })
+	result.LargeFiles = slices.DeleteFunc(slices.Clone(files), func(file fileEntry) bool { return slices.Contains(removed, file.Path) })
+	// A larger file found by the rescan pushes every row down by one.
+	result.LargeFiles = slices.Insert(result.LargeFiles, 0, fileEntry{Name: "new", Path: filepath.Join(folder, "new"), Size: 16384})
 	updated, _ = m.Update(liveScanEventMsg{id: start.id, path: m.path, kind: liveScanComplete, result: result})
 	m = updated.(model)
 	if got := m.largeFiles[m.largeSelected].Path; got != next {
