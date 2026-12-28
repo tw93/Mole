@@ -99,15 +99,22 @@ setup() {
 	[[ "$output" == *"_mole()"* ]]
 }
 
-@test "completion zsh registers in a shell that never ran compinit" {
-	run env -u ZDOTDIR "$PROJECT_ROOT/bin/completion.sh" zsh
+@test "completion zsh registers with no compinit, or with one later in zshrc" {
+	run "$PROJECT_ROOT/bin/completion.sh" zsh
 	[ "$status" -eq 0 ]
-	printf '%s\n' "$output" >"$HOME/mole-completion.zsh"
+	local rc="$HOME/zsh-rc" compinit_line
+	mkdir -p "$rc/site"
+	printf '#compdef foo\n' >"$rc/site/_foo"
 
-	run env -u ZDOTDIR /bin/zsh -f -c 'eval "$(<"$HOME/mole-completion.zsh")"; print -r -- "mo=${_comps[mo]} mole=${_comps[mole]}"'
-	rm -f "$HOME/mole-completion.zsh" "$HOME/.zcompdump"
-	[ "$status" -eq 0 ]
-	[ "$output" = "mo=_mole mole=_mole" ]
+	for compinit_line in "" "autoload -Uz compinit; compinit" "fpath=($rc/site \$fpath); autoload -Uz compinit; compinit"; do
+		printf '%s\n%s\n' "$output" "$compinit_line" >"$rc/.zshrc"
+		# An interactive shell runs precmd before each prompt.
+		registered=$(printf 'print -r -- "mo=${_comps[mo]} foo=${_comps[foo]}"\n' | ZDOTDIR="$rc" /bin/zsh -d -i 2>&1)
+		[[ "$registered" != *"not found"* ]] || return 1
+		[[ "$registered" == *"mo=_mole"* ]] || return 1
+		[[ "$compinit_line" != fpath* || "$registered" == *"foo=_foo"* ]] || return 1
+	done
+	rm -rf "$rc"
 }
 
 @test "completion zsh offers command names only as the first argument" {
@@ -122,10 +129,11 @@ setup() {
 		eval "$(<"$HOME/mole-completion.zsh")"
 		words=(mo cl) CURRENT=2; _mole
 		words=(mo uninstall cl) CURRENT=3; _mole
+		words=(mo --debug cl) CURRENT=3; _mole
 	'
 	rm -f "$HOME/mole-completion.zsh"
 	[ "$status" -eq 0 ]
-	[ "$output" = "offered: mo cl" ]
+	[ "$output" = $'offered: mo cl\noffered: --debug cl' ]
 }
 
 @test "completion zsh includes command descriptions" {

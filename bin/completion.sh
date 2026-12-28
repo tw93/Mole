@@ -445,6 +445,10 @@ EOF
     zsh)
         printf '#compdef mole mo\n\n'
         printf '_mole() {\n'
+        # `mole` accepts --debug before the command.
+        printf '    if (( CURRENT > 2 )) && [[ "${words[2]}" == --debug ]]; then\n'
+        printf '        shift words; (( CURRENT-- ))\n'
+        printf '    fi\n'
         printf '    local -a subcommands\n'
         printf '    subcommands=(\n'
         emit_zsh_subcommands
@@ -493,10 +497,22 @@ EOF
         printf '}\n\n'
         printf "if [[ \"\$funcstack[1]\" == \"_mole\" ]]; then\n"
         printf '    _mole "$@"\n'
-        printf 'else\n'
-        # macOS ships no .zshrc, so nothing may have loaded the completion system.
-        printf '    (( $+functions[compdef] )) || { autoload -Uz compinit && compinit -i }\n'
+        printf 'elif whence compdef > /dev/null; then\n'
         printf '    compdef _mole mole mo\n'
+        printf 'else\n'
+        # Nothing has loaded zsh completion yet. A later line of .zshrc may, and
+        # its compinit would drop an earlier registration, so wait for the prompt.
+        printf '    _mole_register() {\n'
+        printf '        add-zsh-hook -d precmd _mole_register\n'
+        printf '        unfunction _mole_register\n'
+        printf '        if ! whence compdef > /dev/null; then\n'
+        printf '            autoload -Uz compinit\n'
+        printf '            compinit -i\n'
+        printf '        fi\n'
+        printf '        compdef _mole mole mo\n'
+        printf '    }\n'
+        printf '    autoload -Uz add-zsh-hook\n'
+        printf '    add-zsh-hook precmd _mole_register\n'
         printf 'fi\n'
         ;;
     fish)
