@@ -86,6 +86,7 @@ type MetricsSnapshot struct {
 	Sensors               []SensorReading    `json:"sensors"`
 	Bluetooth             []BluetoothDevice  `json:"bluetooth"`
 	TopProcesses          []ProcessInfo      `json:"top_processes"`
+	topMemoryProcess      ProcessInfo        // Named by the memory pressure diagnosis; not part of the JSON contract.
 	ProcessCollectedAt    *time.Time         `json:"process_collected_at,omitempty"`
 	ProcessStale          *bool              `json:"process_stale,omitempty"`
 	ZombieCount           *int               `json:"zombie_count,omitempty"`
@@ -322,6 +323,7 @@ type snapshotEnrichment struct {
 
 type processEnrichment struct {
 	topProcesses          []ProcessInfo
+	topMemoryProcess      ProcessInfo
 	collectedAt           time.Time
 	zombieCount           int
 	zombieParents         []ZombieParent
@@ -619,6 +621,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 func (c *Collector) processNameNeeds() processNameNeeds {
 	return processNameNeeds{
 		top:            topProcessLimit,
+		topMemory:      true,
 		watch:          c.processWatch.Enabled,
 		watchThreshold: c.processWatch.CPUThreshold,
 	}
@@ -648,6 +651,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 		hostInfo.Uptime,
 	)
 	var topProcs []ProcessInfo
+	var topMemoryProc ProcessInfo
 	var processCollectedAt *time.Time
 	var processStale *bool
 	var zombieCount *int
@@ -655,6 +659,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 	var zombieParentsComplete *bool
 	if collected.hasProcesses {
 		topProcs = topProcesses(collected.allProcs, topProcessLimit)
+		topMemoryProc = topMemoryProcess(collected.allProcs)
 		processTime := now
 		stale := false
 		processCollectedAt = &processTime
@@ -708,6 +713,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 		Sensors:               collected.sensorStats,
 		Bluetooth:             collected.btStats,
 		TopProcesses:          topProcs,
+		topMemoryProcess:      topMemoryProc,
 		ProcessCollectedAt:    processCollectedAt,
 		ProcessStale:          processStale,
 		ZombieCount:           zombieCount,
@@ -742,6 +748,7 @@ func (c *Collector) cacheProcessEnrichment(snapshot MetricsSnapshot) {
 	}
 	c.processEnrichment = processEnrichment{
 		topProcesses:          slices.Clone(snapshot.TopProcesses),
+		topMemoryProcess:      snapshot.topMemoryProcess,
 		collectedAt:           collectedAt,
 		zombieCount:           *snapshot.ZombieCount,
 		zombieParents:         slices.Clone(snapshot.ZombieParents),
@@ -818,6 +825,7 @@ func (e snapshotEnrichment) apply(snapshot *MetricsSnapshot) {
 
 func (e processEnrichment) apply(snapshot *MetricsSnapshot) {
 	snapshot.TopProcesses = slices.Clone(e.topProcesses)
+	snapshot.topMemoryProcess = e.topMemoryProcess
 	collectedAt := e.collectedAt
 	stale := true
 	snapshot.ProcessCollectedAt = &collectedAt

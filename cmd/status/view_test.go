@@ -1259,10 +1259,8 @@ func TestStatusDiagnosisLineUsesMemoryContributorWhenCPUIsCalm(t *testing.T) {
 			UsedPercent: 86,
 			Pressure:    "warn",
 		},
-		TopProcesses: []ProcessInfo{
-			{Name: "Chrome", Memory: 31},
-			{Name: "Finder", Memory: 2},
-		},
+		TopProcesses:     []ProcessInfo{{Name: "Finder", CPU: 9, Memory: 2}},
+		topMemoryProcess: ProcessInfo{Name: "Chrome", Memory: 31},
 	}
 
 	got := statusDiagnosisLine(m)
@@ -1278,7 +1276,7 @@ func TestStatusDiagnosisLineDoesNotNameUnknownMemoryProcess(t *testing.T) {
 			UsedPercent: 86,
 			Pressure:    "warn",
 		},
-		TopProcesses: []ProcessInfo{{Name: "Chrome", Memory: 31}},
+		topMemoryProcess: ProcessInfo{Name: "Chrome", Memory: 31},
 	}
 
 	if got := statusDiagnosisLine(m); got != "Memory pressure high" {
