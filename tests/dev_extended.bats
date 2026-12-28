@@ -2722,6 +2722,50 @@ EOF
     done
 }
 
+@test "simulator rows name unfinished Xcode setup or a missing Xcode instead of an unknown process" {
+    local tmp_bin="$HOME/skip-reason-bin"
+    local developer_dir="$HOME/skip-reason-apps/Xcode.app/Contents/Developer"
+    mkdir -p "$tmp_bin" "$developer_dir/usr/bin" "$HOME/skip-reason-system/dyld" \
+        "$HOME/Library/Developer/CoreSimulator/Caches/dyld" \
+        "$HOME/Library/Developer/XCTestDevices/11111111-2222-3333-4444-555555555555"
+    printf '#!/bin/bash\nexit "$FIRST_LAUNCH_STATUS"\n' > "$developer_dir/usr/bin/xcodebuild"
+    printf '#!/bin/bash\n[[ "$*" == "--find simctl" ]]\n' > "$tmp_bin/xcrun"
+    printf '#!/bin/bash\nprintf "%%s\\n" "$SELECTED_DEVELOPER_DIR"\n' > "$tmp_bin/xcode-select"
+    chmod +x "$developer_dir/usr/bin/xcodebuild" "$tmp_bin/xcrun" "$tmp_bin/xcode-select"
+
+    # 124 is how run_with_timeout reports a check that ran out of time.
+    local setup selected status_code reason row
+    for setup in "$developer_dir|69|Xcode setup unfinished, run xcodebuild -runFirstLaunch" \
+        "$developer_dir|124|process state unknown" \
+        "/Library/Developer/CommandLineTools|0|no Xcode app found"; do
+        IFS='|' read -r selected status_code reason <<< "$setup"
+        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$tmp_bin:$PATH" \
+            SELECTED_DEVELOPER_DIR="$selected" FIRST_LAUNCH_STATUS="$status_code" \
+            MOLE_XCODE_SYSTEM_CORESIMULATOR_CACHE_DIR="$HOME/skip-reason-system" \
+            /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+unset DEVELOPER_DIR
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+source "$PROJECT_ROOT/lib/clean/app_caches.sh"
+_MOLE_SIMCTL_XCODE_APP_ROOTS=("$HOME/no-apps")
+pgrep() { return 1; }
+note_activity() { :; }
+safe_clean() { echo "UNEXPECTED_CLEAN:$*"; }
+safe_sudo_remove() { echo "UNEXPECTED_CLEAN:$*"; }
+clean_xcode_tools
+clean_xcode_system_coresimulator_caches
+clean_xcode_xctest_devices
+EOF
+
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+        for row in "Simulator caches" "Xcode Simulator system cache" "Xcode XCTestDevices"; do
+            [[ "$output" == *"$row · skipped ($reason)"* ]] || { echo "$output"; return 1; }
+        done
+        [[ "$output" != *"UNEXPECTED_CLEAN"* ]] || { echo "$output"; return 1; }
+    done
+}
+
 @test "simctl resolution waits out a cold xcodebuild start" {
     # `xcrun --find` runs `xcodebuild -find` when its lookup cache misses, and
     # the first-launch check is xcodebuild itself. A cold start took 12.1s on an
