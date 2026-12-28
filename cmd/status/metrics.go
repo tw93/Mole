@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -101,6 +102,8 @@ type HardwareInfo struct {
 	DiskSize    string `json:"disk_size"`    // 512GB
 	OSVersion   string `json:"os_version"`   // macOS Sonoma 14.5
 	RefreshRate string `json:"refresh_rate"` // 120Hz / 60Hz
+
+	modelReadFailed bool // system_profiler failed, so an empty Model is not an answer.
 }
 
 type DiskIOStatus struct {
@@ -519,8 +522,14 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			return nil
 		},
 		func() error {
-			collected.batteryStats, _ = collectBatteriesWithProfiler(sb, fastProfiler)
-			next.batteries = slices.Clone(collected.batteryStats)
+			batteries, err := collectBatteriesWithProfiler(sb, fastProfiler)
+			if err != nil && !errors.Is(err, errNoBattery) {
+				// One slow pmset must not turn a laptop into "No battery".
+				collected.batteryStats = slices.Clone(next.batteries)
+				return nil
+			}
+			collected.batteryStats = batteries
+			next.batteries = slices.Clone(batteries)
 			return nil
 		},
 		func() error {
@@ -586,8 +595,11 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 		if !diskOK && c.hasStatic && c.cachedHW.DiskSize != "" && c.cachedHW.DiskSize != "Unknown" {
 			freshHW.DiskSize = c.cachedHW.DiskSize
 		}
+		if freshHW.modelReadFailed {
+			freshHW.Model, freshHW.CPUModel = c.cachedHW.Model, c.cachedHW.CPUModel
+		}
 		c.cachedHW = freshHW
-		if memOK && diskOK {
+		if memOK && diskOK && !freshHW.modelReadFailed {
 			c.lastHWAt = now
 		}
 		c.hasStatic = true

@@ -37,6 +37,7 @@ func collectHardwareStaticWithProfilers(dp, hwProfiler *displaysProfilerReader) 
 	// own timeout and the card waits only for the slowest one.
 	var (
 		model, cpuModel, osVersion, refreshRate string
+		modelReadFailed                         bool
 		wg                                      sync.WaitGroup
 	)
 
@@ -53,9 +54,11 @@ func collectHardwareStaticWithProfilers(dp, hwProfiler *displaysProfilerReader) 
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		out, err := runCmd(ctx, "system_profiler", "SPHardwareDataType")
-		if err == nil {
-			model, cpuModel = parseHardwareModel(out)
+		if err != nil {
+			modelReadFailed = true
+			return
 		}
+		model, cpuModel = parseHardwareModel(out)
 	})
 
 	wg.Go(func() {
@@ -92,10 +95,11 @@ func collectHardwareStaticWithProfilers(dp, hwProfiler *displaysProfilerReader) 
 	wg.Wait()
 
 	return HardwareInfo{
-		Model:       model,
-		CPUModel:    cpuModel,
-		OSVersion:   osVersion,
-		RefreshRate: refreshRate,
+		Model:           model,
+		CPUModel:        cpuModel,
+		OSVersion:       osVersion,
+		RefreshRate:     refreshRate,
+		modelReadFailed: modelReadFailed,
 	}
 }
 

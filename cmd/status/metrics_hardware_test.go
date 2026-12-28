@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -48,7 +49,10 @@ func TestCollectFullRunsHardwareInsideConcurrentBurst(t *testing.T) {
 		startOnce.Do(func() { close(hwStarted) })
 		return "15.0", nil
 	}
-	runCmd = func(_ context.Context, _ string, _ ...string) (string, error) {
+	runCmd = func(_ context.Context, name string, args ...string) (string, error) {
+		if name == "system_profiler" && slices.Contains(args, "SPHardwareDataType") {
+			return "      Model Name: MacBook Pro\n      Chip: Apple M5 Pro\n", nil
+		}
 		return "", errors.New("optional metric unavailable")
 	}
 	commandExists = func(string) bool { return false }
