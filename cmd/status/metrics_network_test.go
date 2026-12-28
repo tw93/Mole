@@ -478,6 +478,9 @@ func TestCollectNetworkCountsStackedInterfacesOnce(t *testing.T) {
 		{"bridge", map[string][]string{"br0": {"eth0", "vnet0"}}, map[string]uint64{"br0": 10, "eth0": 12, "vnet0": 2}, 12},
 		{"vlan", map[string][]string{"eth0.5": {"eth0"}}, map[string]uint64{"eth0.5": 3, "eth0": 10}, 10},
 		{"bridge over bond", map[string][]string{"br0": {"bond0"}, "bond0": {"eth0"}}, map[string]uint64{"br0": 10, "bond0": 10, "eth0": 10}, 10},
+		{"bridge over bond with a fourth row", map[string][]string{"br0": {"bond0", "eth1"}, "bond0": {"eth0"}}, map[string]uint64{"br0": 10, "bond0": 8, "eth0": 8, "eth1": 2}, 10},
+		{"vlan over bridge over hidden bond", map[string][]string{"br0.5": {"br0"}, "br0": {"bond0", "eth1"}, "bond0": {"eth0"}}, map[string]uint64{"br0.5": 9, "br0": 10, "bond0": 7, "eth0": 8, "eth1": 2}, 10},
+		{"lower links in a loop", map[string][]string{"br0": {"bond0", "eth1"}, "bond0": {"br0"}}, map[string]uint64{"br0": 10, "bond0": 8, "eth0": 5, "eth1": 2}, 15},
 		{"bridge with only hidden ports", map[string][]string{"br0": {"vnet0"}}, map[string]uint64{"br0": 5, "vnet0": 5, "eth0": 1}, 6},
 		{"separate interfaces", nil, map[string]uint64{"eth0": 10, "wlan0": 2}, 12},
 	} {

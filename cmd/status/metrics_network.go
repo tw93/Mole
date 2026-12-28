@@ -206,28 +206,43 @@ func isTunnelInterface(name string) bool {
 // markStackedInterfaces stops the totals counting traffic twice when a bond,
 // bridge or VLAN and the interface under it both have a row. sysfs names each
 // lower interface in a lower_<name> link. The lower rows count, unless the row
-// limit cut one of them: then the upper interface counts instead.
+// limit cut one of them: then the upper interface counts instead, and every
+// row anywhere below it is skipped.
 func markStackedInterfaces(shown, collected []NetworkStatus) {
+	isLower := func(upper, lower string) bool {
+		return pathExists(filepath.Join(sysRoot, "sys/class/net", upper, "lower_"+lower))
+	}
 	for i := range shown {
-		var lowers []int
-		cut := false
+		name := shown[i].Name
+		hasLower, cut := false, false
 		for _, n := range collected {
-			if !pathExists(filepath.Join(sysRoot, "sys/class/net", shown[i].Name, "lower_"+n.Name)) {
+			if !isLower(name, n.Name) {
 				continue
 			}
-			row := slices.IndexFunc(shown, func(s NetworkStatus) bool { return s.Name == n.Name })
-			if row < 0 {
+			hasLower = true
+			if !slices.ContainsFunc(shown, func(s NetworkStatus) bool { return s.Name == n.Name }) {
 				cut = true
-				continue
 			}
-			lowers = append(lowers, row)
 		}
 		if !cut {
-			shown[i].stacked = shown[i].stacked || len(lowers) > 0
+			shown[i].stacked = shown[i].stacked || hasLower
 			continue
 		}
-		for _, row := range lowers {
-			shown[row].stacked = true
+		// Walk down through hidden rows too. Each name is queued once, so a
+		// loop in the links still ends.
+		seen := map[string]bool{name: true}
+		for queue := []string{name}; len(queue) > 0; queue = queue[1:] {
+			for _, n := range collected {
+				if !seen[n.Name] && isLower(queue[0], n.Name) {
+					seen[n.Name] = true
+					queue = append(queue, n.Name)
+				}
+			}
+		}
+		for row := range shown {
+			if row != i && seen[shown[row].Name] {
+				shown[row].stacked = true
+			}
 		}
 	}
 }
