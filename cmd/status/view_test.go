@@ -634,6 +634,19 @@ func TestRenderBatteryCardPrefersInternalBattery(t *testing.T) {
 	}
 }
 
+func TestRenderBatteryCardNamesHeldAndFinishingCharge(t *testing.T) {
+	for _, tc := range []struct{ pmset, want string }{
+		{"80%; AC attached; not charging present: true", "AC attached 90W · Healthy"},
+		{"98%; finishing charge; 0:12 remaining present: true", "Finishing charge 90W · 0:12 · Healthy"},
+	} {
+		batts := parsePMSet(" -InternalBattery-0 (id=1)\t"+tc.pmset, "", 4, 100)
+		lines := renderBatteryCard(batts, ThermalStatus{AdapterPower: 90}, true).lines
+		if got := stripANSI(lines[len(lines)-1]); !strings.HasPrefix(got, tc.want) {
+			t.Errorf("summary for %q = %q, want prefix %q", tc.pmset, got, tc.want)
+		}
+	}
+}
+
 func TestRenderBatteryCardFoldsAdapterWattsIntoStatus(t *testing.T) {
 	card := renderBatteryCard([]BatteryStatus{{
 		Percent:    80,
