@@ -1734,6 +1734,34 @@ EOF
     [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
 }
 
+@test "clean_project_caches keeps a cache whitelisted in the other Unicode form" {
+    # An app that uses Foundation stores the name decomposed, while the entry
+    # the user types is composed. APFS opens the same folder under both.
+    local fixture_home disk=$'cafe\xcc\x81' typed=$'caf\xc3\xa9'
+    fixture_home="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/unicode-root"
+    mkdir -p "$fixture_home/dev/$disk/.dart_tool" "$fixture_home/dev/$disk/build/outputs" \
+        "$fixture_home/.config/mole"
+    if [[ ! -d "$fixture_home/dev/$typed" ]]; then
+        skip "volume keeps Unicode forms apart"
+    fi
+    touch "$fixture_home/dev/$disk/pubspec.yaml" "$fixture_home/dev/$disk/.dart_tool/package_config.json"
+    echo "keep me" > "$fixture_home/dev/$disk/build/outputs/app.apk"
+    printf '%s\n' "$fixture_home/dev/$typed/build" > "$fixture_home/.config/mole/whitelist"
+
+    run env HOME="$fixture_home" DISK="$disk" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=false
+MOLE_DRY_RUN=0
+MOLE_CURRENT_COMMAND=clean
+clean_project_caches
+# The scan reached the project: its .dart_tool went.
+[[ ! -e "$HOME/dev/$DISK/.dart_tool" ]] || { echo "SCAN_MISSED"; exit 1; }
+[[ -f "$HOME/dev/$DISK/build/outputs/app.apk" ]] || { echo "LOST_WHITELISTED_BUILD"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
+}
+
 @test "clean_project_caches prints one Flutter and one Next.js row per repository" {
     # A checkout with many packages printed two unnamed rows for each of them
     # (#2506). shop-admin sorts between shop and shop/packages, and HOME is a

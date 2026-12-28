@@ -1067,26 +1067,58 @@ _mole_glob_path_matches() {
 # array's contents: the entries joined with the unit separator, which the
 # whitelist loaders reject inside an entry. A list holding one anyway is
 # folded again on every call, since its key could match another list.
+#
+# The first ${#WHITELIST_PATTERNS[@]} items are the entries as written. With $1
+# non-empty, the composed spellings of the non-ASCII entries follow them; those
+# are built only then, so an ASCII target starts no process.
 _MOLE_WHITELIST_FOLD_KEY=""
+_MOLE_WHITELIST_FOLD_COMPOSED=""
 _MOLE_WHITELIST_FOLDED_PATTERNS=()
 _mole_fold_whitelist_patterns() {
+    local want_composed="${1:-}"
     local IFS=$'\x1f'
     local key="${#WHITELIST_PATTERNS[@]}"$'\x1f'"${WHITELIST_PATTERNS[*]}"
-    [[ -n "$_MOLE_WHITELIST_FOLD_KEY" && "$key" == "$_MOLE_WHITELIST_FOLD_KEY" ]] && return 0
+    [[ -n "$_MOLE_WHITELIST_FOLD_KEY" && "$key" == "$_MOLE_WHITELIST_FOLD_KEY" &&
+        (-z "$want_composed" || -n "$_MOLE_WHITELIST_FOLD_COMPOSED") ]] && return 0
     _MOLE_WHITELIST_FOLDED_PATTERNS=()
-    local entry folded cacheable=1
+    local entry folded composed cacheable=1
+    local -a composed_entries=()
     for entry in "${WHITELIST_PATTERNS[@]}"; do
         [[ "$entry" == *$'\x1f'* ]] && cacheable=0
-        if [[ "$entry" == *\[* ]]; then
-            folded="$entry"
-        else
-            mole_ascii_lowercase folded "$entry"
-        fi
+        _mole_fold_whitelist_entry folded "$entry"
         _MOLE_WHITELIST_FOLDED_PATTERNS+=("$folded")
+        if [[ -n "$want_composed" && "$entry" == *[![:ascii:]]* ]] &&
+            _mole_compose_unicode composed "$entry"; then
+            _mole_fold_whitelist_entry folded "$composed"
+            composed_entries+=("$folded")
+        fi
     done
+    if [[ ${#composed_entries[@]} -gt 0 ]]; then
+        _MOLE_WHITELIST_FOLDED_PATTERNS+=("${composed_entries[@]}")
+    fi
+    _MOLE_WHITELIST_FOLD_COMPOSED="$want_composed"
     _MOLE_WHITELIST_FOLD_KEY=""
     [[ $cacheable -eq 1 ]] && _MOLE_WHITELIST_FOLD_KEY="$key"
     return 0
+}
+
+# Set the variable named $1 to entry $2 as the matcher compares it.
+_mole_fold_whitelist_entry() {
+    if [[ "$2" == *\[* ]]; then
+        printf -v "$1" '%s' "$2"
+    else
+        mole_ascii_lowercase "$1" "$2"
+    fi
+}
+
+# Set the variable named $1 to the composed (NFC) spelling of $2. Fails for a
+# name that is not valid UTF-8. Not iconv: its UTF-8-MAC rejects a whole path
+# that holds an emoji. -C0 keeps an inherited PERL_UNICODE from decoding twice.
+_mole_compose_unicode() {
+    local _composed_value
+    _composed_value=$(printf '%s' "$2" | /usr/bin/perl -C0 -MUnicode::Normalize=NFC -0777 -ne \
+        'utf8::decode($_) or exit 1; $_ = NFC($_); utf8::encode($_); print' 2> /dev/null) || return 1
+    printf -v "$1" '%s' "$_composed_value"
 }
 
 # Check if a path is protected by whitelist patterns
@@ -1126,7 +1158,12 @@ _mole_spelling_whitelisted() {
     # does (I-158). In an entry with a bracket expression, each folder without
     # one ignores case and each folder with one matches exactly. Every path the
     # exact match keeps is still kept, so for a keep rule this only keeps more.
-    _mole_fold_whitelist_patterns
+    #
+    # APFS also ignores whether a name is composed or decomposed, so a non-ASCII
+    # target is compared again, composed, with the composed entries.
+    local non_ascii_target=""
+    [[ "$target_path" == *[![:ascii:]]* ]] && non_ascii_target=1
+    _mole_fold_whitelist_patterns "$non_ascii_target"
 
     # Normalize path (collapse consecutive slashes, remove trailing slash while
     # preserving "/"). Callers sometimes concat a glob expansion that already
@@ -1161,9 +1198,16 @@ _mole_spelling_whitelisted() {
     local target_is_abs=0
     [[ "$normalized_target" == /* ]] && target_is_abs=1
 
-    local check_pattern lit folded_lit folded_head
-    local _mole_glob_fold_plain=""
+    local check_pattern lit folded_lit folded_head composed_target
+    local _mole_glob_fold_plain="" index=0
     for pattern in "${_MOLE_WHITELIST_FOLDED_PATTERNS[@]}"; do
+        # The composed entries start here and only meet the composed target.
+        if ((index++ == ${#WHITELIST_PATTERNS[@]})); then
+            [[ -n "$non_ascii_target" ]] || break
+            _mole_compose_unicode composed_target "$exact_target" || break
+            exact_target="$composed_target"
+            mole_ascii_lowercase folded_target "$composed_target"
+        fi
         _mole_glob_fold_plain=""
         if [[ "$pattern" == *\[* ]]; then
             normalized_target="$exact_target"
