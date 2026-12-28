@@ -2340,6 +2340,525 @@ opt_login_items_audit() {
     fi
 }
 
+_agent_sqlite_probe_bin() {
+    local candidate="$1"
+    [[ -n "$candidate" && -x "$candidate" ]] || return 1
+    local raw=""
+    local rc=0
+    raw=$(
+        local _r=0
+        run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$candidate" -init /dev/null -batch -noheader :memory: "SELECT 1;" 2> /dev/null || _r=$?
+        printf '<<END>>'
+        exit "$_r"
+    ) || rc=$?
+    [[ $rc -eq 0 && "$raw" == *"<<END>>" ]] || return 1
+    local output="${raw%<<END>>}"
+    local single_line="${output%$'\n'}"
+    [[ "$single_line" != *$'\n'* && "$single_line" == "1" ]]
+}
+
+_agent_sqlite_bin() {
+    if [[ "${MOLE_TEST_MODE:-0}" == "1" ]]; then
+        if declare -F sqlite3 > /dev/null 2>&1; then
+            printf '%s\n' "sqlite3"
+            return 0
+        fi
+        command -v sqlite3
+        return $?
+    fi
+    if [[ -x /usr/bin/sqlite3 ]]; then
+        printf '%s\n' "/usr/bin/sqlite3"
+        return 0
+    fi
+    local candidate=""
+    candidate=$(type -P sqlite3 2> /dev/null) || return 1
+    _agent_sqlite_probe_bin "$candidate" || return 1
+    printf '%s\n' "$candidate"
+}
+
+_agent_sqlite_file_uri_ro() {
+    local path="$1"
+    local dry_run="${2:-0}"
+    local encoded="${path//%/%25}"
+    encoded="${encoded//\?/%3F}"
+    encoded="${encoded//#/%23}"
+    # Only use immutable=1 when all three sidecars (-wal, -shm, -journal) are
+    # absent (clean-closed WAL databases fail mode=ro without -shm, error 14).
+    if [[ ! -e "${path}-wal" && ! -e "${path}-shm" && ! -e "${path}-journal" ]]; then
+        printf 'file:%s?mode=ro&immutable=1\n' "$encoded"
+        return 0
+    fi
+    if [[ "$dry_run" == "1" ]]; then
+        return 2
+    fi
+    printf 'file:%s?mode=ro\n' "$encoded"
+}
+
+# Print exact byte size of a database or sidecar file; preserves stat failures.
+# When allow_missing_zero=1 and the path does not exist, prints 0 and returns 0.
+_agent_sqlite_size_bytes() {
+    local path="$1"
+    local allow_missing_zero="${2:-0}"
+    if [[ ! -e "$path" && ! -L "$path" ]]; then
+        if [[ "$allow_missing_zero" == "1" ]]; then
+            echo "0"
+            return 0
+        fi
+        return 1
+    fi
+    if [[ ! -f "$path" || -L "$path" ]]; then
+        return 1
+    fi
+    local size
+    size=$(command stat -f%z "$path" 2> /dev/null) || return 1
+    [[ "$size" =~ ^[0-9]+$ ]] || return 1
+    if [[ "$allow_missing_zero" != "1" && "$size" -le 0 ]]; then
+        return 1
+    fi
+    echo "$size"
+}
+
+_agent_sqlite_read_pages() {
+    local sqlite_bin="$1"
+    local db_file="$2"
+    local dry_run="${3:-0}"
+    local target
+    target=$(_agent_sqlite_file_uri_ro "$db_file" "$dry_run") || return $?
+    run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$sqlite_bin" -init /dev/null -batch -noheader "$target" "PRAGMA page_count; PRAGMA freelist_count;" 2> /dev/null
+}
+
+# Run wal_checkpoint(TRUNCATE) standalone so SQLite cannot continue into VACUUM
+# when busy=1 (which silently bloats -wal under lingering readers).
+# Preserves trailing blank lines via sentinel suffix.
+# Returns 0 when output is strictly 0|-1|-1 or 0|<N>|<N>, 1 when busy/incomplete,
+# 2 when execution or output parsing failed.
+_agent_sqlite_wal_checkpoint_truncate() {
+    local sqlite_bin="$1"
+    local db_file="$2"
+    local raw=""
+    local rc=0
+    raw=$(
+        local _r=0
+        run_with_timeout "$MOLE_TIMEOUT_AGENT_SQLITE_VACUUM_SEC" "$sqlite_bin" -init /dev/null -batch -noheader "$db_file" "PRAGMA wal_checkpoint(TRUNCATE);" 2> /dev/null || _r=$?
+        printf '<<END>>'
+        exit "$_r"
+    ) || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        return 2
+    fi
+    if [[ "$raw" != *"<<END>>" ]]; then
+        return 2
+    fi
+    local output="${raw%<<END>>}"
+    local single_line="${output%$'\n'}"
+    if [[ "$single_line" == *$'\n'* ]]; then
+        return 2
+    fi
+    if [[ "$single_line" == "0|-1|-1" ]]; then
+        return 0
+    fi
+    if [[ "$single_line" =~ ^([0-9]+)\|([0-9]+)\|([0-9]+)$ ]]; then
+        local busy="${BASH_REMATCH[1]}"
+        local log_frames="${BASH_REMATCH[2]}"
+        local checkpointed="${BASH_REMATCH[3]}"
+        if [[ "$busy" == "0" && "$log_frames" == "$checkpointed" ]]; then
+            return 0
+        fi
+        return 1
+    fi
+    return 2
+}
+
+_agent_sqlite_volume_id() {
+    command df -Pk "$1" 2> /dev/null | awk 'NR==2 {print $1}'
+}
+
+# Verify free space on both the database volume and SQLite temp volume.
+# Same filesystem requires >= 2x (main + wal); separate volumes require >= 1.2x each.
+# Returns 0 if enough space, 1 if insufficient, 2 if df probe failed.
+_agent_sqlite_check_free_space() {
+    local db_file="$1"
+    local total_bytes="$2"
+    local db_dir tmp_dir
+    db_dir=$(dirname "$db_file")
+    tmp_dir="${SQLITE_TMPDIR:-${TMPDIR:-/tmp}}"
+    [[ -d "$tmp_dir" ]] || tmp_dir="/tmp"
+
+    local db_avail_kb tmp_avail_kb db_fs tmp_fs
+    db_avail_kb=$(get_free_space_kb "$db_dir" 2> /dev/null) || return 2
+    tmp_avail_kb=$(get_free_space_kb "$tmp_dir" 2> /dev/null) || return 2
+    [[ "$db_avail_kb" =~ ^[0-9]+$ && "$tmp_avail_kb" =~ ^[0-9]+$ ]] || return 2
+
+    db_fs=$(_agent_sqlite_volume_id "$db_dir") || return 2
+    tmp_fs=$(_agent_sqlite_volume_id "$tmp_dir") || return 2
+    [[ -n "$db_fs" && -n "$tmp_fs" ]] || return 2
+
+    local total_kb=$(((total_bytes + 1023) / 1024))
+    if [[ "$db_fs" == "$tmp_fs" ]]; then
+        local required_same_kb=$((total_kb * 2))
+        if ((db_avail_kb < required_same_kb)); then
+            printf '%s|%s|same\n' "$required_same_kb" "$db_avail_kb"
+            return 1
+        fi
+    else
+        local required_split_kb=$(((total_kb * 12 + 9) / 10))
+        if ((db_avail_kb < required_split_kb)); then
+            printf '%s|%s|db\n' "$required_split_kb" "$db_avail_kb"
+            return 1
+        fi
+        if ((tmp_avail_kb < required_split_kb)); then
+            printf '%s|%s|tmp\n' "$required_split_kb" "$tmp_avail_kb"
+            return 1
+        fi
+    fi
+    return 0
+}
+
+# Opt-in VACUUM for Codex runtime SQLite databases under ~/.codex.
+# Reclaims free pages without directly unlinking -wal/-shm/-journal sidecars.
+opt_agent_databases_vacuum() {
+    export OPTIMIZE_AGENT_DATABASES_COUNT=0
+    export OPTIMIZE_AGENT_DATABASES_RECLAIMED_BYTES=0
+
+    if [[ "${MO_DEBUG:-}" == "1" ]]; then
+        debug_operation_start "Agent Database Optimization" "Opt-in VACUUM for Codex runtime SQLite databases"
+        debug_operation_detail "Method" "Standalone wal_checkpoint(TRUNCATE) followed by full VACUUM"
+        debug_operation_detail "Safety checks" "Process guard, open-handle probe, free-space check, integrity_check"
+        debug_risk_level "LOW" "Reclaims free pages only, does not remove conversations"
+    fi
+
+    local proc_state=0
+    codex_runtime_process_state || proc_state=$?
+    if [[ $proc_state -eq 0 ]]; then
+        echo -e "  ${YELLOW}${ICON_WARNING}${NC} Close Codex and ChatGPT before agent database optimization"
+        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+        return 0
+    elif [[ $proc_state -ne 1 ]]; then
+        echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect Codex processes before database optimization"
+        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_FAILED"
+        return 0
+    fi
+
+    local sqlite_bin=""
+    if ! sqlite_bin=$(_agent_sqlite_bin); then
+        echo -e "  ${GRAY}-${NC} Agent database optimization unavailable, sqlite3 unavailable"
+        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNAVAILABLE"
+        return 0
+    fi
+
+    local codex_dir="$HOME/.codex"
+    if [[ -L "$codex_dir" ]]; then
+        echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped Codex databases: ~/.codex is a symbolic link"
+        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
+        return 0
+    fi
+    if [[ ! -d "$codex_dir" ]]; then
+        opt_msg "No Codex database directory found"
+        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        return 0
+    fi
+
+    local had_nullglob=0
+    shopt -q nullglob && had_nullglob=1
+    shopt -s nullglob
+    local -a db_candidates=(
+        "$codex_dir"/thread_history_*.sqlite
+        "$codex_dir"/logs_*.sqlite
+        "$codex_dir"/state_*.sqlite
+        "$codex_dir"/memories_*.sqlite
+        "$codex_dir"/turn_metadata_*.sqlite
+    )
+    [[ $had_nullglob -eq 1 ]] || shopt -u nullglob
+
+    if [[ ${#db_candidates[@]} -eq 0 ]]; then
+        opt_msg "No Codex databases found to optimize"
+        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        return 0
+    fi
+
+    local wal_checkpoint_threshold_bytes=16777216 # 16 MiB
+
+    local applied=0
+    local skipped=0
+    local failed=0
+    local already_optimal=0
+    local reclaimed_total=0
+    local db_file ext sidecar
+
+    for db_file in "${db_candidates[@]}"; do
+        [[ -n "$db_file" ]] || continue
+        if [[ -L "$db_file" ]]; then
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): symbolic link"
+            skipped=$((skipped + 1))
+            continue
+        fi
+        [[ -f "$db_file" ]] || continue
+
+        local has_symlink_sidecar=0
+        local -a family_files=("$db_file")
+        for ext in -wal -shm -journal; do
+            sidecar="${db_file}${ext}"
+            if [[ -L "$sidecar" ]]; then
+                has_symlink_sidecar=1
+                break
+            fi
+            if [[ -e "$sidecar" ]]; then
+                family_files+=("$sidecar")
+            fi
+        done
+        if [[ $has_symlink_sidecar -eq 1 ]]; then
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): sidecar is a symbolic link"
+            skipped=$((skipped + 1))
+            continue
+        fi
+
+        case "$(file -b "$db_file" 2> /dev/null || true)" in
+            *SQLite*) ;;
+            *) continue ;;
+        esac
+
+        local handle_state=0
+        if declare -F _mole_paths_have_open_handle > /dev/null 2>&1; then
+            MO_DEBUG=0 _mole_paths_have_open_handle "${family_files[@]}" || handle_state=$?
+            if [[ $handle_state -eq 0 ]]; then
+                echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): file is open by another process"
+                skipped=$((skipped + 1))
+                continue
+            elif [[ $handle_state -ne 1 ]]; then
+                echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): unable to verify open handles"
+                skipped=$((skipped + 1))
+                continue
+            fi
+        fi
+
+        local main_before wal_before total_before
+        if ! main_before=$(_agent_sqlite_size_bytes "$db_file" 0); then
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): unable to read database size"
+            skipped=$((skipped + 1))
+            continue
+        fi
+        if ! wal_before=$(_agent_sqlite_size_bytes "${db_file}-wal" 1); then
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): unable to read WAL size"
+            skipped=$((skipped + 1))
+            continue
+        fi
+        total_before=$((main_before + wal_before))
+
+        if [[ -e "${db_file}-journal" ]]; then
+            if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+                echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): rollback journal present (dry-run)"
+            else
+                echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): rollback journal present"
+            fi
+            skipped=$((skipped + 1))
+            continue
+        fi
+
+        if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+            if [[ -e "${db_file}-wal" || -e "${db_file}-shm" ]]; then
+                if [[ -e "${db_file}-wal" && "$wal_before" -ge "$wal_checkpoint_threshold_bytes" ]]; then
+                    local dry_space_detail="" dry_space_rc=0
+                    dry_space_detail=$(_agent_sqlite_check_free_space "$db_file" "$total_before") || dry_space_rc=$?
+                    if [[ $dry_space_rc -eq 1 ]]; then
+                        local d_req_kb="${dry_space_detail%%|*}"
+                        local d_rest="${dry_space_detail#*|}"
+                        local d_avail_kb="${d_rest%%|*}"
+                        local d_scope="${d_rest#*|}"
+                        echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): insufficient free space on ${d_scope} volume (need $(bytes_to_human $((d_req_kb * 1024))), available $(bytes_to_human $((d_avail_kb * 1024))))"
+                        skipped=$((skipped + 1))
+                    elif [[ $dry_space_rc -ne 0 ]]; then
+                        echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): unable to verify free disk space"
+                        skipped=$((skipped + 1))
+                    else
+                        opt_msg "Would checkpoint WAL and inspect for vacuum: $(basename "$db_file") (size $(bytes_to_human "$total_before"), WAL $(bytes_to_human "$wal_before"))"
+                        applied=$((applied + 1))
+                    fi
+                elif [[ -e "${db_file}-wal" && "$wal_before" -gt 0 ]]; then
+                    echo -e "  ${YELLOW}${ICON_WARNING}${NC} Uncheckpointed WAL present for $(basename "$db_file") (WAL $(bytes_to_human "$wal_before")); run without --dry-run to inspect and compact"
+                    skipped=$((skipped + 1))
+                else
+                    echo -e "  ${YELLOW}${ICON_WARNING}${NC} WAL sidecar present for $(basename "$db_file"); run without --dry-run to inspect"
+                    skipped=$((skipped + 1))
+                fi
+                continue
+            fi
+        elif [[ -e "${db_file}-wal" && ! -e "${db_file}-shm" ]]; then
+            local orphan_space_detail="" orphan_space_rc=0
+            orphan_space_detail=$(_agent_sqlite_check_free_space "$db_file" "$total_before") || orphan_space_rc=$?
+            if [[ $orphan_space_rc -eq 1 ]]; then
+                local o_req_kb="${orphan_space_detail%%|*}"
+                local o_rest="${orphan_space_detail#*|}"
+                local o_avail_kb="${o_rest%%|*}"
+                local o_scope="${o_rest#*|}"
+                echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): insufficient free space on ${o_scope} volume (need $(bytes_to_human $((o_req_kb * 1024))), available $(bytes_to_human $((o_avail_kb * 1024))))"
+                skipped=$((skipped + 1))
+                continue
+            elif [[ $orphan_space_rc -ne 0 ]]; then
+                echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): unable to verify free disk space"
+                skipped=$((skipped + 1))
+                continue
+            fi
+        fi
+
+        local page_info="" page_status=0
+        page_info=$(_agent_sqlite_read_pages "$sqlite_bin" "$db_file" "${MOLE_DRY_RUN:-0}") || page_status=$?
+        if [[ "${MOLE_DRY_RUN:-0}" == "1" && $page_status -eq 2 ]]; then
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): sidecar appeared during dry-run"
+            skipped=$((skipped + 1))
+            continue
+        fi
+        if [[ $page_status -ne 0 ]]; then
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to inspect $(basename "$db_file")"
+            failed=$((failed + 1))
+            continue
+        fi
+
+        local page_count="${page_info%%$'\n'*}"
+        local freelist_count="0"
+        if [[ "$page_info" == *$'\n'* ]]; then
+            freelist_count="${page_info#*$'\n'}"
+            freelist_count="${freelist_count%%$'\n'*}"
+        fi
+        if [[ ! "$page_count" =~ ^[0-9]+$ || ! "$freelist_count" =~ ^[0-9]+$ ]]; then
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed to parse page statistics for $(basename "$db_file")"
+            failed=$((failed + 1))
+            continue
+        fi
+
+        local needs_vacuum=0
+        local needs_wal_checkpoint=0
+        if ((page_count > 0 && freelist_count * 100 >= page_count * 5)); then
+            needs_vacuum=1
+        fi
+        if ((wal_before >= wal_checkpoint_threshold_bytes)); then
+            needs_wal_checkpoint=1
+        fi
+
+        if [[ $needs_vacuum -eq 0 && $needs_wal_checkpoint -eq 0 ]]; then
+            already_optimal=$((already_optimal + 1))
+            continue
+        fi
+
+        local space_detail="" space_rc=0
+        space_detail=$(_agent_sqlite_check_free_space "$db_file" "$total_before") || space_rc=$?
+        if [[ $space_rc -eq 1 ]]; then
+            local req_kb="${space_detail%%|*}"
+            local rest="${space_detail#*|}"
+            local avail_kb="${rest%%|*}"
+            local scope="${rest#*|}"
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): insufficient free space on ${scope} volume (need $(bytes_to_human $((req_kb * 1024))), available $(bytes_to_human $((avail_kb * 1024))))"
+            skipped=$((skipped + 1))
+            continue
+        elif [[ $space_rc -ne 0 ]]; then
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): unable to verify free disk space"
+            skipped=$((skipped + 1))
+            continue
+        fi
+
+        if [[ "${MOLE_DRY_RUN:-0}" == "1" ]]; then
+            if [[ $needs_vacuum -eq 0 && $needs_wal_checkpoint -eq 1 ]]; then
+                opt_msg "Would checkpoint WAL for $(basename "$db_file") (WAL $(bytes_to_human "$wal_before"))"
+            else
+                opt_msg "Would vacuum $(basename "$db_file") (size $(bytes_to_human "$total_before"), free pages ${freelist_count}/${page_count})"
+            fi
+            applied=$((applied + 1))
+            continue
+        fi
+
+        local pre_ro_uri pre_ic="" pre_ic_rc=0
+        pre_ro_uri=$(_agent_sqlite_file_uri_ro "$db_file")
+        pre_ic=$(run_with_timeout "$MOLE_TIMEOUT_AGENT_SQLITE_INTEGRITY_SEC" "$sqlite_bin" -init /dev/null -batch -noheader "$pre_ro_uri" "PRAGMA integrity_check;" 2> /dev/null) || pre_ic_rc=$?
+        if [[ $pre_ic_rc -ne 0 || "$pre_ic" != "ok" ]]; then
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): pre-vacuum integrity_check failed"
+            failed=$((failed + 1))
+            continue
+        fi
+
+        local ckpt_rc=0
+        _agent_sqlite_wal_checkpoint_truncate "$sqlite_bin" "$db_file" || ckpt_rc=$?
+        if [[ $ckpt_rc -eq 1 ]]; then
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Skipped $(basename "$db_file"): database held open during WAL checkpoint"
+            skipped=$((skipped + 1))
+            continue
+        elif [[ $ckpt_rc -ne 0 ]]; then
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed WAL checkpoint for $(basename "$db_file")"
+            failed=$((failed + 1))
+            continue
+        fi
+
+        if [[ $needs_vacuum -eq 0 && $needs_wal_checkpoint -eq 1 ]]; then
+            local main_after_ckpt wal_after_ckpt
+            if ! main_after_ckpt=$(_agent_sqlite_size_bytes "$db_file" 0) || ! wal_after_ckpt=$(_agent_sqlite_size_bytes "${db_file}-wal" 1); then
+                opt_msg "Checkpointed WAL for $(basename "$db_file") (unable to read post-checkpoint size)"
+                applied=$((applied + 1))
+                continue
+            fi
+            local total_after_ckpt=$((main_after_ckpt + wal_after_ckpt))
+            local reclaimed_ckpt=0
+            ((total_before > total_after_ckpt)) && reclaimed_ckpt=$((total_before - total_after_ckpt))
+            reclaimed_total=$((reclaimed_total + reclaimed_ckpt))
+            opt_msg "Checkpointed WAL for $(basename "$db_file") (reclaimed $(bytes_to_human "$reclaimed_ckpt"))"
+            applied=$((applied + 1))
+            continue
+        fi
+
+        local vac_rc=0
+        run_with_timeout "$MOLE_TIMEOUT_AGENT_SQLITE_VACUUM_SEC" "$sqlite_bin" -init /dev/null -batch -noheader "$db_file" "VACUUM;" 2> /dev/null || vac_rc=$?
+        if [[ $vac_rc -ne 0 ]]; then
+            if mole_rc_timeout "$vac_rc"; then
+                echo -e "  ${YELLOW}${ICON_WARNING}${NC} Timed out vacuuming $(basename "$db_file")"
+            else
+                echo -e "  ${YELLOW}${ICON_WARNING}${NC} Failed vacuuming $(basename "$db_file")"
+            fi
+            failed=$((failed + 1))
+            continue
+        fi
+
+        local post_ro_uri post_ic="" post_ic_rc=0
+        post_ro_uri=$(_agent_sqlite_file_uri_ro "$db_file")
+        post_ic=$(run_with_timeout "$MOLE_TIMEOUT_AGENT_SQLITE_INTEGRITY_SEC" "$sqlite_bin" -init /dev/null -batch -noheader "$post_ro_uri" "PRAGMA integrity_check;" 2> /dev/null) || post_ic_rc=$?
+        if [[ $post_ic_rc -ne 0 || "$post_ic" != "ok" ]]; then
+            echo -e "  ${YELLOW}${ICON_WARNING}${NC} Post-vacuum integrity_check failed for $(basename "$db_file")"
+            failed=$((failed + 1))
+            continue
+        fi
+
+        local main_after wal_after
+        if ! main_after=$(_agent_sqlite_size_bytes "$db_file" 0) || ! wal_after=$(_agent_sqlite_size_bytes "${db_file}-wal" 1); then
+            opt_msg "Vacuumed $(basename "$db_file"): unable to read post-vacuum size"
+            applied=$((applied + 1))
+            continue
+        fi
+        local total_after=$((main_after + wal_after))
+        local reclaimed=0
+        ((total_before > total_after)) && reclaimed=$((total_before - total_after))
+        reclaimed_total=$((reclaimed_total + reclaimed))
+        opt_msg "Vacuumed $(basename "$db_file"): $(bytes_to_human "$total_before") -> $(bytes_to_human "$total_after") (reclaimed $(bytes_to_human "$reclaimed"))"
+        applied=$((applied + 1))
+    done
+
+    export OPTIMIZE_AGENT_DATABASES_COUNT="$applied"
+    export OPTIMIZE_AGENT_DATABASES_RECLAIMED_BYTES="$reclaimed_total"
+
+    if [[ $applied -eq 0 && $failed -eq 0 && $skipped -eq 0 ]]; then
+        if [[ $already_optimal -gt 0 ]]; then
+            opt_msg "All Codex databases already optimal ($already_optimal checked)"
+        else
+            opt_msg "No Codex databases found to optimize"
+        fi
+    elif [[ $already_optimal -gt 0 ]]; then
+        opt_msg "Already optimal for $already_optimal Codex database(s)"
+    fi
+
+    optimize_task_result_from_counts "$applied" "$failed" "$skipped"
+}
+
+execute_agent_databases_optimization() {
+    optimize_task_start
+    opt_agent_databases_vacuum
+    optimize_task_finish "agent_databases_vacuum"
+}
+
 # Dispatch optimization by action name.
 execute_optimization() {
     local action="$1"

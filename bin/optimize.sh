@@ -95,7 +95,11 @@ show_optimization_summary() {
 
         local cache_kb="${OPTIMIZE_CACHE_CLEANED_KB:-0}"
         local db_count="${OPTIMIZE_DATABASES_COUNT:-0}"
+        local agent_db_count="${OPTIMIZE_AGENT_DATABASES_COUNT:-0}"
         local config_count="${OPTIMIZE_CONFIGS_REPAIRED:-0}"
+        if [[ "$db_count" =~ ^[0-9]+$ && "$agent_db_count" =~ ^[0-9]+$ ]]; then
+            db_count=$((db_count + agent_db_count))
+        fi
 
         local key_stat=""
         if [[ "$cache_kb" =~ ^[0-9]+$ ]] && [[ "$cache_kb" -gt 0 ]]; then
@@ -208,6 +212,10 @@ handle_interrupt() {
 main() {
     # Set current command for operation logging
     export MOLE_CURRENT_COMMAND="optimize"
+    # Never inherit opt-in agent database vacuuming or stale counts.
+    export MOLE_OPTIMIZE_AGENT_DATABASES=0
+    export OPTIMIZE_AGENT_DATABASES_COUNT=0
+    export OPTIMIZE_AGENT_DATABASES_RECLAIMED_BYTES=0
 
     local health_json
     for arg in "$@"; do
@@ -221,6 +229,9 @@ main() {
                 ;;
             "--dry-run" | "-n")
                 export MOLE_DRY_RUN=1
+                ;;
+            "--agent-databases")
+                export MOLE_OPTIMIZE_AGENT_DATABASES=1
                 ;;
             "--whitelist")
                 manage_whitelist "optimize"
@@ -324,7 +335,14 @@ main() {
         execute_optimization "$action"
     done
 
-    if [[ "$(optimize_outcome_total)" -ne ${#MOLE_OPTIMIZE_ACTIONS[@]} ]]; then
+    local expected_outcomes=${#MOLE_OPTIMIZE_ACTIONS[@]}
+    if [[ "${MOLE_OPTIMIZE_AGENT_DATABASES:-0}" == "1" ]]; then
+        announce_action "Agent Database Optimization"
+        execute_agent_databases_optimization
+        expected_outcomes=$((expected_outcomes + 1))
+    fi
+
+    if [[ "$(optimize_outcome_total)" -ne "$expected_outcomes" ]]; then
         log_error "Optimize task outcomes are incomplete"
         return 1
     fi

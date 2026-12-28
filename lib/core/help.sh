@@ -29,11 +29,18 @@ show_optimize_help() {
     echo ""
     echo "Refresh system caches and services, repair safe maintenance issues."
     echo ""
+    echo "Examples:"
+    echo "  mo optimize                    Run default safe maintenance tasks"
+    echo "  mo optimize --agent-databases  Include opt-in Codex SQLite vacuum"
+    echo ""
     echo "Options:"
-    echo "  --dry-run, -n     Preview optimization without making changes"
-    echo "  --whitelist       Manage protected items"
-    echo "  --debug           Show detailed operation logs"
-    echo "  -h, --help        Show this help message"
+    echo "  --dry-run, -n       Preview optimization without making changes"
+    echo "  --agent-databases   Vacuum Codex runtime SQLite databases (opt-in, skips if running)"
+    echo "  --whitelist         Manage protected items"
+    echo "  --debug             Show detailed operation logs"
+    echo "  -h, --help          Show this help message"
+    echo ""
+    echo "By default, optimize skips ~/.codex databases; pass --agent-databases to opt in."
 }
 
 show_touchid_help() {
