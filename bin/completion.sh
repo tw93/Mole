@@ -489,14 +489,13 @@ EOF
         printf '        completion)\n'
         printf "            _arguments -S '1:shell:(bash zsh fish)'\n"
         printf '            ;;\n'
-        printf '        *)\n'
-        printf "            _describe 'subcommand' subcommands\n"
-        printf '            ;;\n'
         printf '    esac\n'
         printf '}\n\n'
         printf "if [[ \"\$funcstack[1]\" == \"_mole\" ]]; then\n"
         printf '    _mole "$@"\n'
         printf 'else\n'
+        # macOS ships no .zshrc, so nothing may have loaded the completion system.
+        printf '    (( $+functions[compdef] )) || { autoload -Uz compinit && compinit -i }\n'
         printf '    compdef _mole mole mo\n'
         printf 'fi\n'
         ;;

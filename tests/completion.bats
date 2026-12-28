@@ -99,6 +99,35 @@ setup() {
 	[[ "$output" == *"_mole()"* ]]
 }
 
+@test "completion zsh registers in a shell that never ran compinit" {
+	run env -u ZDOTDIR "$PROJECT_ROOT/bin/completion.sh" zsh
+	[ "$status" -eq 0 ]
+	printf '%s\n' "$output" >"$HOME/mole-completion.zsh"
+
+	run env -u ZDOTDIR /bin/zsh -f -c 'eval "$(<"$HOME/mole-completion.zsh")"; print -r -- "mo=${_comps[mo]} mole=${_comps[mole]}"'
+	rm -f "$HOME/mole-completion.zsh" "$HOME/.zcompdump"
+	[ "$status" -eq 0 ]
+	[ "$output" = "mo=_mole mole=_mole" ]
+}
+
+@test "completion zsh offers command names only as the first argument" {
+	run env -u ZDOTDIR "$PROJECT_ROOT/bin/completion.sh" zsh
+	[ "$status" -eq 0 ]
+	printf '%s\n' "$output" >"$HOME/mole-completion.zsh"
+
+	# _describe is where the command names are offered.
+	run env -u ZDOTDIR /bin/zsh -f -c '
+		compdef() { :; }
+		_describe() { print -r -- "offered: $words"; }
+		eval "$(<"$HOME/mole-completion.zsh")"
+		words=(mo cl) CURRENT=2; _mole
+		words=(mo uninstall cl) CURRENT=3; _mole
+	'
+	rm -f "$HOME/mole-completion.zsh"
+	[ "$status" -eq 0 ]
+	[ "$output" = "offered: mo cl" ]
+}
+
 @test "completion zsh includes command descriptions" {
 	run "$PROJECT_ROOT/bin/completion.sh" zsh
 	[ "$status" -eq 0 ]
