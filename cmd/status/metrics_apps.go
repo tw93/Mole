@@ -45,6 +45,11 @@ const (
 // app-flatpak-<appid>-<pid>.scope. The first matching component wins, so a
 // scope nested under an app service still belongs to the app.
 func parseAppCgroup(raw string) (id, launcher string) {
+	_, id, launcher = findAppUnit(raw)
+	return id, launcher
+}
+
+func findAppUnit(raw string) (unit, id, launcher string) {
 	for line := range strings.Lines(raw) {
 		// Cgroup v2 is "0::/path"; v1 lines are "N:controllers:/path". Only the
 		// unified or the systemd hierarchy carries unit names.
@@ -54,11 +59,11 @@ func parseAppCgroup(raw string) (id, launcher string) {
 		}
 		for _, comp := range strings.Split(parts[2], "/") {
 			if id, launcher, ok := parseAppUnit(comp); ok {
-				return id, launcher
+				return comp, id, launcher
 			}
 		}
 	}
-	return "", ""
+	return "", "", ""
 }
 
 func parseAppUnit(unit string) (id, launcher string, ok bool) {
@@ -116,15 +121,99 @@ func unescapeUnitName(s string) string {
 	return b.String()
 }
 
-// readAppID reads one process's app id; "" when it has none or the file is
-// unreadable (another user's process, a process that just exited).
-func readAppID(procDir string) string {
+// launchIDs are commands that only start another program, so a unit named after
+// one says nothing about the app inside. Omarchy's app menu runs every app as
+// "uwsm-app -- gtk-launch <id>.desktop" and its terminals as xdg-terminal-exec.
+var launchIDs = map[string]bool{"gtk-launch": true, "xdg-terminal-exec": true}
+
+// procApp is what one process says about its app. unit is set only when the
+// unit is named after a launch command; nameLaunchedApps then finds the id.
+type procApp struct {
+	id        string
+	unit      string
+	desktopID string // the .desktop file gtk-launch started this process from
+}
+
+// readProcApp reads one process's app; the id is "" when it has none or the
+// file is unreadable (another user's process, a process that just exited).
+func readProcApp(procDir string) procApp {
 	data, err := os.ReadFile(filepath.Join(procDir, "cgroup"))
+	if err != nil {
+		return procApp{}
+	}
+	unit, id, _ := findAppUnit(string(data))
+	if !launchIDs[id] {
+		return procApp{id: id}
+	}
+	app := procApp{id: id, unit: unit}
+	// Only gtk-launch sets the variable. A terminal can inherit the one of the
+	// app that opened it.
+	if id == "gtk-launch" {
+		app.desktopID = readLaunchedDesktopID(procDir)
+	}
+	return app
+}
+
+// readLaunchedDesktopID returns the id of the .desktop file GLib recorded in
+// the environment of the process it launched, or "".
+func readLaunchedDesktopID(procDir string) string {
+	env, err := os.ReadFile(filepath.Join(procDir, "environ"))
 	if err != nil {
 		return ""
 	}
-	id, _ := parseAppCgroup(string(data))
-	return id
+	for v := range strings.SplitSeq(string(env), "\x00") {
+		if path, ok := strings.CutPrefix(v, "GIO_LAUNCHED_DESKTOP_FILE="); ok {
+			if id, ok := strings.CutSuffix(filepath.Base(path), ".desktop"); ok {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+// nameLaunchedApps gives the processes of a unit named after a launch command
+// the id of the app inside. Electron overwrites the environment of most of its
+// processes, so one without a .desktop id takes the unit's, and a unit without
+// any is named after its oldest process.
+func nameLaunchedApps(procs []ProcessInfo, points map[int]procCPUPoint) {
+	older := func(a, b int) bool {
+		if x, y := points[a].startTime, points[b].startTime; x != y {
+			return x < y
+		}
+		return a < b
+	}
+	oldest := make(map[string]ProcessInfo)
+	oldestWithID := make(map[string]int)
+	for _, p := range procs {
+		app := points[p.PID].app
+		if app.unit == "" {
+			continue
+		}
+		if first, ok := oldest[app.unit]; !ok || older(p.PID, first.PID) {
+			oldest[app.unit] = p
+		}
+		if app.desktopID != "" {
+			if first, ok := oldestWithID[app.unit]; !ok || older(p.PID, first) {
+				oldestWithID[app.unit] = p.PID
+			}
+		}
+	}
+	for i := range procs {
+		app := points[procs[i].PID].app
+		if app.unit == "" {
+			continue
+		}
+		id := app.desktopID
+		if id == "" {
+			id = points[oldestWithID[app.unit]].app.desktopID
+		}
+		if id == "" {
+			id = oldest[app.unit].Name
+		}
+		if id != "" {
+			procs[i].AppID = id
+		}
+	}
 }
 
 // desktopNames caches Name= by application id for the life of the process:

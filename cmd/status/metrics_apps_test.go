@@ -97,6 +97,60 @@ func TestProcSamplerReadsAppIDOncePerPid(t *testing.T) {
 	}
 }
 
+func TestAppsStartedByALaunchCommandKeepTheirOwnID(t *testing.T) {
+	root := procFixture(t, "100.00", map[int]string{
+		10: statLine(10, "firefox", "S", 1, 100, 0, 1000, 100),
+		11: statLine(11, "Web Content", "S", 10, 100, 0, 1010, 100),
+		12: statLine(12, "evince", "S", 1, 100, 0, 1020, 100),
+		20: statLine(20, "unityhub-bin", "S", 1, 100, 0, 2000, 100),
+		21: statLine(21, "chrome_crashpad", "S", 1, 100, 0, 2010, 100),
+		31: statLine(31, "foot", "S", 1, 100, 0, 3000, 100),
+		30: statLine(30, "bash", "S", 31, 100, 0, 3010, 100),
+		40: statLine(40, "mpv", "S", 1, 100, 0, 4000, 100),
+	})
+	unit := func(name string) string {
+		return "0::/user.slice/user@1000.service/app.slice/app-graphical.slice/" + name + "\n"
+	}
+	desktop := func(id string) string {
+		return "HOME=/home/u\x00GIO_LAUNCHED_DESKTOP_FILE=/usr/share/applications/" + id + ".desktop\x00LANG=C\x00"
+	}
+	firefox := unit(`app-Hyprland-gtk\x2dlaunch-0b7cfda1.scope`)
+	unity := unit(`app-Hyprland-gtk\x2dlaunch-4f2dfbd0.scope`)
+	foot := unit(`app-Hyprland-xdg\x2dterminal\x2dexec-abc73169.scope`)
+	addTree(t, root, map[string]string{
+		"proc/10/cgroup": firefox, "proc/10/environ": desktop("firefox"),
+		"proc/11/cgroup": firefox, "proc/11/environ": desktop("firefox"),
+		// A PDF opened from the browser stays in its scope and names itself.
+		"proc/12/cgroup": firefox, "proc/12/environ": desktop("org.gnome.Evince"),
+		// Electron clears the environment of its main process.
+		"proc/20/cgroup": unity, "proc/20/environ": "\x00\x00",
+		"proc/21/cgroup": unity, "proc/21/environ": desktop("unityhub"),
+		// A terminal carries the variable of whatever opened it.
+		"proc/30/cgroup": foot, "proc/30/environ": desktop("firefox"),
+		"proc/31/cgroup": foot, "proc/31/environ": desktop("firefox"),
+		"proc/40/cgroup": unit(`app-Hyprland-gtk\x2dlaunch-4c868e9e.scope`),
+	})
+	want := map[int]string{
+		10: "firefox", 11: "firefox", 12: "org.gnome.Evince", 20: "unityhub", 21: "unityhub", 30: "foot", 31: "foot", 40: "mpv",
+	}
+
+	s := &procSampler{}
+	for i := range 2 { // the second sample names them from the cached units
+		sample, err := s.sample(root, time.Unix(1000+int64(i), 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(sample.processes) != len(want) {
+			t.Fatalf("sample %d has %d processes", i, len(sample.processes))
+		}
+		for _, p := range sample.processes {
+			if p.AppID != want[p.PID] {
+				t.Errorf("sample %d: %s (%d) has app id %q, want %q", i, p.Name, p.PID, p.AppID, want[p.PID])
+			}
+		}
+	}
+}
+
 func TestGroupProcessesSumsAppsAndKeepsUngroupedRows(t *testing.T) {
 	procs := []ProcessInfo{
 		{PID: 1, Name: "firefox", AppID: "org.mozilla.firefox", CPU: 10, Memory: 2, MemoryBytes: 200},
