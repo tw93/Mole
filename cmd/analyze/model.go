@@ -368,6 +368,26 @@ func (m *model) hydrateOverviewEntries() {
 	m.ensureVisibleOverviewSelection()
 }
 
+// fillMeasuredOverviewRows gives pending rows the sizes that arrived while a
+// folder was open. A delete drops the sizes it changed, so those rows stay
+// pending.
+func (m *model) fillMeasuredOverviewRows() {
+	for i := range m.entries {
+		entry := &m.entries[i]
+		if entry.Size >= 0 {
+			continue
+		}
+		sizes := m.overviewSizeCache
+		if isOldDownloadsOverviewPath(entry.Path) {
+			sizes = m.oldDownloadsSize
+		}
+		if size, ok := sizes[entry.Path]; ok {
+			entry.Size = size
+			entry.State = scanComplete
+		}
+	}
+}
+
 func (m *model) sortOverviewEntriesBySize() {
 	selectedPath := ""
 	if m.selected > 0 {

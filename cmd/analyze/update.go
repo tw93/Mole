@@ -1511,8 +1511,10 @@ func (m model) goBack() (tea.Model, tea.Cmd) {
 		m.scanning = false
 		m.scanTransient = false
 		m.viewNeedsRefresh = false
+		wasPending := hasPendingOverviewEntries(m.entries)
+		m.fillMeasuredOverviewRows()
 		m.ensureVisibleOverviewSelection()
-		if hasPendingOverviewEntries(m.entries) {
+		if wasPending {
 			m.totalSize = overviewTotalSize(m.entries)
 			m.scanState = entryScanState(m.entries)
 			cmd := m.scheduleOverviewScans()
