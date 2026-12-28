@@ -446,7 +446,7 @@ EOF
         printf '#compdef mole mo\n\n'
         printf '_mole() {\n'
         # `mole` accepts --debug before the command.
-        printf '    if (( CURRENT > 2 )) && [[ "${words[2]}" == --debug ]]; then\n'
+        printf "    if (( CURRENT > 2 )) && [[ \"\$words[2]\" == --debug ]]; then\n"
         printf '        shift words; (( CURRENT-- ))\n'
         printf '    fi\n'
         printf '    local -a subcommands\n'
