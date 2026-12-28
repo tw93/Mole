@@ -1337,6 +1337,7 @@ list_mode_info_calls() {
     [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
     [[ "$output" == *"rc=0"* ]] || return 1
     [[ "$(list_mode_info_calls)" -eq 1 ]] || { cat "$HOME/brew-calls"; return 1; }
+    grep -qx 'info --cask alpha beta gamma' "$HOME/brew-calls" || return 1
     [[ "$output" == *'"name": "Alpha", "bundle_id": "com.example.alpha", "source": "Homebrew", "uninstall_name": "alpha"'* ]] || return 1
     [[ "$output" == *'"name": "Gamma", "bundle_id": "com.example.gamma", "source": "Homebrew", "uninstall_name": "gamma"'* ]] || return 1
     # Beta's path appears only in Alpha's block, so the split must stay exact.
