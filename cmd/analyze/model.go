@@ -369,7 +369,14 @@ func (m *model) hydrateOverviewEntries() {
 }
 
 func (m *model) sortOverviewEntriesBySize() {
+	selectedPath := ""
+	if m.selected > 0 {
+		selectedPath = m.selectedEntryPath()
+	}
 	sortDirEntriesBySize(m.entries)
+	if selectedPath != "" {
+		m.selectEntryPath(selectedPath)
+	}
 	m.ensureVisibleOverviewSelection()
 }
 

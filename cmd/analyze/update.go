@@ -671,11 +671,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for _, path := range msg.scanningPaths {
 			m.liveScanningPaths[path] = true
 		}
-		m.autoSortLiveEntries = true
+		// A cursor below the first row was put there: a rescan after a delete or
+		// Back keeps it on its path, as a move during the scan does.
+		cursorMoved := m.selected > 0
+		m.autoSortLiveEntries = m.liveSortMode == liveSortContinuous || !cursorMoved
 		selectedPath := ""
-		if m.liveSortMode == liveSortContinuous {
+		if m.liveSortMode == liveSortContinuous || cursorMoved {
 			selectedPath = m.selectedEntryPath()
 		}
+		offset := m.offset
 		m.entriesAll = slices.Clone(msg.entries)
 		m.largeFilesAll = slices.Clone(msg.largeFiles)
 		m.totalSize = msg.totalSize
@@ -687,6 +691,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sortLiveEntriesForActiveMode()
 		m.applyLargeFilter()
 		if selectedPath != "" {
+			m.offset = offset
 			m.selectEntryPath(selectedPath)
 		}
 		m.clampEntrySelection()
