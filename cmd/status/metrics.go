@@ -340,6 +340,9 @@ func NewCollector(options ProcessWatchOptions) *Collector {
 		readGPUUsage:     readGPUUsage,
 	}
 	c.primeNetworkCounters(time.Now())
+	// A one-shot run collects once, so its disk rates need a baseline here. A
+	// probe that panics loses this sample only, as in a collection.
+	_ = collectConcurrently(func() error { c.collectDiskIO(); return nil })
 	return c
 }
 
@@ -418,7 +421,7 @@ func (c *Collector) collectFast(includeProcesses bool) (MetricsSnapshot, error) 
 		func() (err error) { collected.cpuStats, err = collectCPUFast(); return },
 		func() (err error) { collected.memStats, err = collectMemoryFast(); return },
 		func() (err error) { collected.diskStats, err = collectDisksFast(); return },
-		func() (err error) { collected.diskIO = c.collectDiskIO(now); return nil },
+		func() (err error) { collected.diskIO = c.collectDiskIO(); return nil },
 		func() (err error) { collected.netStats = c.collectNetwork(now); return nil },
 	}
 	if includeProcesses {
@@ -511,7 +514,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			return
 		},
 
-		func() (err error) { collected.diskIO = c.collectDiskIO(now); return nil },
+		func() (err error) { collected.diskIO = c.collectDiskIO(); return nil },
 		func() (err error) { collected.netStats = c.collectNetworkFull(now); return nil },
 		func() error {
 			collected.proxyStats = collectProxy()
