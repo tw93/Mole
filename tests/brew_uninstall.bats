@@ -1286,6 +1286,8 @@ brew() {
         "info --cask "*)
             case "$BREW_INFO_MODE" in
                 split) printf '%s\n\n%s\n\n%s\n' "$block_alpha" "$block_beta" "$block_gamma" ;;
+                # Homebrew titles a cask outside homebrew/cask as user/tap/token.
+                tapped) printf '%s\n\n%s\n\n%s\n' "$block_alpha" "${block_beta/==> /==> user/tap/}" "${block_gamma/==> /==> user/tap/}" ;;
                 unordered) printf '%s\n\n%s\n\n%s\n' "$block_beta" "$block_alpha" "$block_gamma" ;;
                 failed) printf '%s\n' "$block_alpha"; return 1 ;;
                 timeout) return 124 ;;
@@ -1328,6 +1330,17 @@ list_mode_info_calls() {
     # Beta's path appears only in Alpha's block, which is not Beta's evidence.
     [[ "$output" == *'"name": "Beta", "bundle_id": "com.example.beta", "source": "App"'* ]] || return 1
     [[ "$output" == *'"name": "Plain", "bundle_id": "com.example.plain", "source": "App"'* ]]
+}
+
+@test "uninstall --list keeps one brew info call when a cask comes from a third-party tap" {
+    run_list_mode_brew_case tapped
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"rc=0"* ]] || return 1
+    [[ "$(list_mode_info_calls)" -eq 1 ]] || { cat "$HOME/brew-calls"; return 1; }
+    [[ "$output" == *'"name": "Alpha", "bundle_id": "com.example.alpha", "source": "Homebrew", "uninstall_name": "alpha"'* ]] || return 1
+    [[ "$output" == *'"name": "Gamma", "bundle_id": "com.example.gamma", "source": "Homebrew", "uninstall_name": "gamma"'* ]] || return 1
+    # Beta's path appears only in Alpha's block, so the split must stay exact.
+    [[ "$output" == *'"name": "Beta", "bundle_id": "com.example.beta", "source": "App"'* ]]
 }
 
 @test "uninstall --list falls back to per-token brew info when the batch cannot be split" {
