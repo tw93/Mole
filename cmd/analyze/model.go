@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // scanState describes measurement coverage within Mole's scan filters, not an
@@ -570,12 +572,16 @@ func fileEntryName(f fileEntry) string { return f.Name }
 func fileEntryPath(f fileEntry) string { return f.Path }
 func dirEntryPath(e dirEntry) string   { return e.Path }
 
-// filterMatchesPrepared reports whether an item with the given name and path
-// matches a pre-lowercased substring query using a cached home prefix.
-// Single source of truth for both the Top-files and directory filters.
+// macOS can return a decomposed accent where the keyboard types one rune.
+// Compose before lowercasing (İ and I + combining dot) and keep the
+// original path for navigation and file operations.
+func filterText(s string) string {
+	return strings.ToLower(norm.NFC.String(s))
+}
+
 func filterMatchesPrepared(name, path, needle, home string) bool {
-	return strings.Contains(strings.ToLower(name), needle) ||
-		strings.Contains(strings.ToLower(displayPathWithHome(path, home)), needle)
+	return strings.Contains(filterText(name), needle) ||
+		strings.Contains(filterText(displayPathWithHome(path, home)), needle)
 }
 
 // filterByQuery returns the items matching query, or the original slice
@@ -584,7 +590,7 @@ func filterByQuery[T any](all []T, query string, nameOf, pathOf func(T) string) 
 	if query == "" {
 		return all
 	}
-	needle := strings.ToLower(query)
+	needle := filterText(query)
 	home := resolveDisplayHome()
 	out := make([]T, 0, min(len(all), 64))
 	for _, item := range all {
