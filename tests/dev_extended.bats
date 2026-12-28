@@ -2728,9 +2728,18 @@ EOF
     mkdir -p "$tmp_bin" "$developer_dir/usr/bin" "$HOME/skip-reason-system/dyld" \
         "$HOME/Library/Developer/CoreSimulator/Caches/dyld" \
         "$HOME/Library/Developer/XCTestDevices/11111111-2222-3333-4444-555555555555"
-    printf '#!/bin/bash\nexit "$FIRST_LAUNCH_STATUS"\n' > "$developer_dir/usr/bin/xcodebuild"
-    printf '#!/bin/bash\n[[ "$*" == "--find simctl" ]]\n' > "$tmp_bin/xcrun"
-    printf '#!/bin/bash\nprintf "%%s\\n" "$SELECTED_DEVELOPER_DIR"\n' > "$tmp_bin/xcode-select"
+    cat > "$developer_dir/usr/bin/xcodebuild" << 'XEOF'
+#!/bin/bash
+exit "$FIRST_LAUNCH_STATUS"
+XEOF
+    cat > "$tmp_bin/xcrun" << 'XEOF'
+#!/bin/bash
+[[ "$*" == "--find simctl" ]]
+XEOF
+    cat > "$tmp_bin/xcode-select" << 'XEOF'
+#!/bin/bash
+printf '%s\n' "$SELECTED_DEVELOPER_DIR"
+XEOF
     chmod +x "$developer_dir/usr/bin/xcodebuild" "$tmp_bin/xcrun" "$tmp_bin/xcode-select"
 
     # 124 is how run_with_timeout reports a check that ran out of time.
