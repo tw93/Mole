@@ -770,6 +770,30 @@ _naming_write_bundle_name() {
     [[ "$result" != *"login"* && "$result" != *"Logic"* ]]
 }
 
+@test "find_app_files takes Xcode's toolchain caches by bundle id, not by a name holding Xcode" {
+    local developer="$HOME/Library/Developer"
+    mkdir -p "$developer/Xcode/DerivedData" "$developer/CoreSimulator/Caches" "$HOME/.Xcode"
+
+    # A renamed copy keeps Xcode's bundle id.
+    local name expected
+    for name in "Xcode" "Xcode-beta" "Xcode-16.2"; do
+        result=$(find_app_files "com.apple.dt.Xcode" "$name")
+        for expected in "$developer/Xcode/DerivedData" "$developer/CoreSimulator/Caches" "$HOME/.Xcode"; do
+            grep -Fxq -- "$expected" <<< "$result" || return 1
+        done
+    done
+
+    # Other apps with Xcode in their name, and an app whose id could not be read.
+    local app
+    for app in "com.xcodesorg.xcodesapp|Xcodes" "com.github.CopilotForXcode|Copilot for Xcode" "unknown|Xcode"; do
+        result=$(find_app_files "${app%|*}" "${app#*|}")
+        [[ "$result" != *"$developer/"* && "$result" != *"$HOME/.Xcode"* ]] || {
+            echo "$app claimed: $result"
+            return 1
+        }
+    done
+}
+
 @test "find_app_system_files leaves the family's system folders to another installed build" {
     [[ -d "/Library/Application Support/Apple" ]] || skip "needs /Library/Application Support/Apple"
     # shellcheck disable=SC2031 # No export from another Bats test reaches this test.

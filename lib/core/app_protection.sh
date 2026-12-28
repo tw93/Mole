@@ -2652,10 +2652,10 @@ find_app_files() {
     #
     # MOLE_UNINSTALL_SIBLING_SURVIVES=1 skips the whole heuristic section
     # below (through Raycast). The batch uninstall sibling guard sets it when
-    # another install sharing this bundle id stays on disk (Xcode.app vs
-    # Xcode-beta.app): these blocks match by regex substring, so the demoted
-    # bundle id alone does not stop them, and every path they collect is a
-    # toolchain cache the surviving install still uses.
+    # another install sharing this bundle id stays on disk: several of these
+    # blocks match by a substring of the app name, so the demoted bundle id
+    # alone does not stop them, and every path they collect is a toolchain
+    # cache the surviving install still uses.
     local collect_toolchain_leftovers=true
     if [[ "${MOLE_UNINSTALL_SIBLING_SURVIVES:-0}" == "1" ]]; then
         collect_toolchain_leftovers=false
@@ -2702,8 +2702,9 @@ find_app_files() {
     fi
 
     # 3. Xcode (Apple)
-    if [[ "$collect_toolchain_leftovers" == "true" ]] &&
-        { [[ "$app_name" =~ Xcode|xcode ]] || [[ "$bundle_id" =~ apple.*xcode ]]; }; then
+    # By bundle id only: Xcodes or Copilot for Xcode carry the name, and these
+    # caches belong to Xcode.
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == "com.apple.dt.Xcode" ]]; then
         # Skipped: ~/Library/Developer root (Toolchains, Archives, UserData,
         # CoreSimulator/Devices, provisioning profiles). Only sweep
         # regenerable build/device caches.
