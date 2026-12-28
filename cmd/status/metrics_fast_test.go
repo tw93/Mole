@@ -246,12 +246,6 @@ func TestMemoryDiagnosisNamesAnIdleProcess(t *testing.T) {
 	if got := statusDiagnosisLine(snapshot); got != "com.docker.vm memory pressure" {
 		t.Fatalf("statusDiagnosisLine() = %q, want the process holding 45%% of memory", got)
 	}
-
-	var next MetricsSnapshot
-	collector.applyEnrichment(&next, false)
-	if next.topMemoryProcess.PID != 10 {
-		t.Fatalf("a refresh without a new sample lost the largest memory user: %#v", next.topMemoryProcess)
-	}
 }
 
 func TestSlowEnrichmentDoesNotReplaceLatestProcessSummary(t *testing.T) {

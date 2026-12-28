@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"runtime"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -49,13 +48,13 @@ func TestCollectFullRunsHardwareInsideConcurrentBurst(t *testing.T) {
 		startOnce.Do(func() { close(hwStarted) })
 		return "15.0", nil
 	}
-	runCmd = func(_ context.Context, name string, args ...string) (string, error) {
-		if name == "system_profiler" && slices.Contains(args, "SPHardwareDataType") {
-			return "      Model Name: MacBook Pro\n      Chip: Apple M5 Pro\n", nil
+	runCmd = func(_ context.Context, name string, _ ...string) (string, error) {
+		if name == "system_profiler" {
+			return "", nil
 		}
 		return "", errors.New("optional metric unavailable")
 	}
-	commandExists = func(string) bool { return false }
+	commandExists = func(name string) bool { return name == "system_profiler" }
 	diskPartitionsFunc = func(bool) ([]disk.PartitionStat, error) {
 		return []disk.PartitionStat{{Device: "/dev/disk3s1", Mountpoint: "/", Fstype: "apfs"}}, nil
 	}
@@ -298,8 +297,9 @@ func TestCollectFullDoesNotPinHardwareTTLOnTransientFailure(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("hardware disk caching check targets darwin")
 	}
-	origMem := collectMemoryFunc
-	t.Cleanup(func() { collectMemoryFunc = origMem })
+	origMem, origRun := collectMemoryFunc, runCmd
+	t.Cleanup(func() { collectMemoryFunc, runCmd = origMem, origRun })
+	runCmd = func(context.Context, string, ...string) (string, error) { return "", nil }
 
 	memFail := true
 	collectMemoryFunc = func() (MemoryStatus, error) {

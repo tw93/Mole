@@ -104,7 +104,7 @@ type HardwareInfo struct {
 	OSVersion   string `json:"os_version"`   // macOS Sonoma 14.5
 	RefreshRate string `json:"refresh_rate"` // 120Hz / 60Hz
 
-	modelReadFailed bool // system_profiler failed, so an empty Model is not an answer.
+	readFailed bool // A command failed and its field kept the previous value.
 }
 
 type DiskIOStatus struct {
@@ -323,7 +323,6 @@ type snapshotEnrichment struct {
 
 type processEnrichment struct {
 	topProcesses          []ProcessInfo
-	topMemoryProcess      ProcessInfo
 	collectedAt           time.Time
 	zombieCount           int
 	zombieParents         []ZombieParent
@@ -527,6 +526,9 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			batteries, err := collectBatteriesWithProfiler(sb, fastProfiler)
 			if err != nil && !errors.Is(err, errNoBattery) {
 				// One slow pmset must not turn a laptop into "No battery".
+				if len(next.batteries) == 0 {
+					return err
+				}
 				collected.batteryStats = slices.Clone(next.batteries)
 				return nil
 			}
@@ -578,7 +580,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 	hwDone := false
 	if needHW {
 		tasks = append(tasks, func() error {
-			hwStatic = collectHardwareStaticWithProfilers(dp, fastProfiler)
+			hwStatic = collectHardwareStaticWithProfilers(dp, fastProfiler, c.cachedHW)
 			hwDone = true
 			return nil
 		})
@@ -597,11 +599,8 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 		if !diskOK && c.hasStatic && c.cachedHW.DiskSize != "" && c.cachedHW.DiskSize != "Unknown" {
 			freshHW.DiskSize = c.cachedHW.DiskSize
 		}
-		if freshHW.modelReadFailed {
-			freshHW.Model, freshHW.CPUModel = c.cachedHW.Model, c.cachedHW.CPUModel
-		}
 		c.cachedHW = freshHW
-		if memOK && diskOK && !freshHW.modelReadFailed {
+		if memOK && diskOK && !freshHW.readFailed {
 			c.lastHWAt = now
 		}
 		c.hasStatic = true
@@ -748,7 +747,6 @@ func (c *Collector) cacheProcessEnrichment(snapshot MetricsSnapshot) {
 	}
 	c.processEnrichment = processEnrichment{
 		topProcesses:          slices.Clone(snapshot.TopProcesses),
-		topMemoryProcess:      snapshot.topMemoryProcess,
 		collectedAt:           collectedAt,
 		zombieCount:           *snapshot.ZombieCount,
 		zombieParents:         slices.Clone(snapshot.ZombieParents),
@@ -825,7 +823,6 @@ func (e snapshotEnrichment) apply(snapshot *MetricsSnapshot) {
 
 func (e processEnrichment) apply(snapshot *MetricsSnapshot) {
 	snapshot.TopProcesses = slices.Clone(e.topProcesses)
-	snapshot.topMemoryProcess = e.topMemoryProcess
 	collectedAt := e.collectedAt
 	stale := true
 	snapshot.ProcessCollectedAt = &collectedAt

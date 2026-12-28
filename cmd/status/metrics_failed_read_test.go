@@ -14,8 +14,9 @@ import (
 // MacBook Pro. A command named in failing returns an error.
 func stubStatusCommands(t *testing.T, pmset *string, failing map[string]bool) *Collector {
 	t.Helper()
-	origRun, origExists := runCmd, commandExists
-	t.Cleanup(func() { runCmd, commandExists = origRun, origExists })
+	origRun, origExists, origVersion := runCmd, commandExists, readOSProductVersionFunc
+	t.Cleanup(func() { runCmd, commandExists, readOSProductVersionFunc = origRun, origExists, origVersion })
+	readOSProductVersionFunc = nil
 	commandExists = func(string) bool { return true }
 	runCmd = func(_ context.Context, name string, args ...string) (string, error) {
 		switch {
@@ -25,6 +26,10 @@ func stubStatusCommands(t *testing.T, pmset *string, failing map[string]bool) *C
 			return *pmset, nil
 		case name == "system_profiler" && strings.Contains(strings.Join(args, " "), "SPHardwareDataType"):
 			return `{"SPHardwareDataType":[{"machine_name":"MacBook Pro","chip_type":"Apple M3 Pro"}]}`, nil
+		case name == "system_profiler":
+			return "Displays:\n  Color LCD:\n    UI Looks like: 1728 x 1117 @ 120.00Hz\n", nil
+		case name == "sw_vers":
+			return "26.1\n", nil
 		}
 		return "", errors.New("not stubbed")
 	}
@@ -58,22 +63,32 @@ func TestCollectFullKeepsBatteryWhenPMSetFails(t *testing.T) {
 	}
 }
 
-func TestCollectFullKeepsModelWhenSystemProfilerFails(t *testing.T) {
+func TestCollectFullReportsFirstPMSetFailure(t *testing.T) {
+	pmset := ""
+	c := stubStatusCommands(t, &pmset, map[string]bool{"pmset": true})
+	if _, err := c.Collect(); err == nil || !strings.Contains(err.Error(), "pmset") {
+		t.Fatalf("Collect() error = %v, want the pmset failure: there is no earlier reading to show", err)
+	}
+}
+
+func TestCollectFullKeepsHardwareWhenItsCommandsFail(t *testing.T) {
 	pmset := ""
 	failing := map[string]bool{}
 	c := stubStatusCommands(t, &pmset, failing)
 
 	first, _ := c.Collect()
-	if first.Hardware.Model != "MacBook Pro" {
-		t.Fatalf("first read = %#v, want a MacBook Pro", first.Hardware)
+	if hw := first.Hardware; hw.Model != "MacBook Pro" || hw.OSVersion != "macOS 26.1" || hw.RefreshRate != "120Hz" {
+		t.Fatalf("first read = %#v, want every field", hw)
 	}
 
-	failing["system_profiler"] = true
+	failing["system_profiler"], failing["sw_vers"] = true, true
 	expired := time.Now().Add(-11 * time.Minute)
 	c.lastHWAt = expired
 	second, _ := c.Collect()
-	if second.Hardware.Model != "MacBook Pro" || second.Hardware.CPUModel != "Apple M3 Pro" {
-		t.Fatalf("hardware after a failed refresh = %#v, want the last model and chip", second.Hardware)
+	want := first.Hardware
+	want.readFailed = true
+	if second.Hardware != want {
+		t.Fatalf("hardware after a failed refresh = %#v, want %#v", second.Hardware, want)
 	}
 	if !c.lastHWAt.Equal(expired) {
 		t.Fatal("a failed hardware read waits ten minutes to try again")
