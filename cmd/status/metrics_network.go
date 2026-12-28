@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -124,6 +126,7 @@ func (c *Collector) collectNetwork(now time.Time) []NetworkStatus {
 		c.prevNet[s.Name] = networkSample{IOCountersStat: s, at: now}
 	}
 
+	collected := slices.Clone(result)
 	sort.Slice(result, func(i, j int) bool {
 		// Keep the routed tunnel visible even when its physical carrier is busier.
 		if result[i].defaultTunnel != result[j].defaultTunnel {
@@ -142,6 +145,7 @@ func (c *Collector) collectNetwork(now time.Time) []NetworkStatus {
 		}
 		result = result[:3]
 	}
+	markStackedInterfaces(result, collected)
 
 	totalRx, totalTx := networkTotals(result)
 
@@ -199,12 +203,45 @@ func isTunnelInterface(name string) bool {
 	return false
 }
 
+// markStackedInterfaces stops the totals counting traffic twice when a bond,
+// bridge or VLAN and the interface under it both have a row. sysfs names each
+// lower interface in a lower_<name> link. The lower rows count, unless the row
+// limit cut one of them: then the upper interface counts instead.
+func markStackedInterfaces(shown, collected []NetworkStatus) {
+	for i := range shown {
+		var lowers []int
+		cut := false
+		for _, n := range collected {
+			if !pathExists(filepath.Join(sysRoot, "sys/class/net", shown[i].Name, "lower_"+n.Name)) {
+				continue
+			}
+			row := slices.IndexFunc(shown, func(s NetworkStatus) bool { return s.Name == n.Name })
+			if row < 0 {
+				cut = true
+				continue
+			}
+			lowers = append(lowers, row)
+		}
+		if !cut {
+			shown[i].stacked = shown[i].stacked || len(lowers) > 0
+			continue
+		}
+		for _, row := range lowers {
+			shown[row].stacked = true
+		}
+	}
+}
+
 // Tunnel and carrier counters describe overlapping traffic. Keep both as
 // interface rows, but use the routed tunnel for the card and history totals.
+// Rows marked stacked stay out of the sum.
 func networkTotals(stats []NetworkStatus) (rx, tx float64) {
 	for _, n := range stats {
 		if n.defaultTunnel {
 			return n.RxRateMBs, n.TxRateMBs
+		}
+		if n.stacked {
+			continue
 		}
 		rx += n.RxRateMBs
 		tx += n.TxRateMBs

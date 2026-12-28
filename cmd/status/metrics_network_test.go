@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -458,5 +460,55 @@ func TestParseDefaultRouteInterfacePicksLowestMetricUpRoute(t *testing.T) {
 	}
 	if got := parseDefaultRouteInterface("Iface\tDestination\n"); got != "" {
 		t.Fatalf("parseDefaultRouteInterface(no routes) = %q, want empty", got)
+	}
+}
+
+func TestCollectNetworkCountsStackedInterfacesOnce(t *testing.T) {
+	originalIO, originalRoot := ioCountersFunc, sysRoot
+	t.Cleanup(func() { ioCountersFunc, sysRoot = originalIO, originalRoot })
+	const mb = 1024 * 1024
+	for _, tc := range []struct {
+		name   string
+		lowers map[string][]string
+		rates  map[string]uint64
+		want   float64
+	}{
+		{"bond", map[string][]string{"bond0": {"eth0", "eth1"}}, map[string]uint64{"bond0": 10, "eth0": 6, "eth1": 4}, 10},
+		{"bond with more ports than rows", map[string][]string{"bond0": {"eth0", "eth1", "eth2", "eth3"}}, map[string]uint64{"bond0": 10, "eth0": 4, "eth1": 3, "eth2": 2, "eth3": 1}, 10},
+		{"bridge", map[string][]string{"br0": {"eth0", "vnet0"}}, map[string]uint64{"br0": 10, "eth0": 12, "vnet0": 2}, 12},
+		{"vlan", map[string][]string{"eth0.5": {"eth0"}}, map[string]uint64{"eth0.5": 3, "eth0": 10}, 10},
+		{"bridge over bond", map[string][]string{"br0": {"bond0"}, "bond0": {"eth0"}}, map[string]uint64{"br0": 10, "bond0": 10, "eth0": 10}, 10},
+		{"bridge with only hidden ports", map[string][]string{"br0": {"vnet0"}}, map[string]uint64{"br0": 5, "vnet0": 5, "eth0": 1}, 6},
+		{"separate interfaces", nil, map[string]uint64{"eth0": 10, "wlan0": 2}, 12},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sysRoot = t.TempDir()
+			for upper, lowers := range tc.lowers {
+				for _, lower := range lowers {
+					if err := os.MkdirAll(filepath.Join(sysRoot, "sys/class/net", upper, "lower_"+lower), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			var step uint64
+			ioCountersFunc = func(bool) ([]gopsutilnet.IOCountersStat, error) {
+				var stats []gopsutilnet.IOCountersStat
+				for name, rate := range tc.rates {
+					stats = append(stats, gopsutilnet.IOCountersStat{Name: name, BytesRecv: step * rate * mb, BytesSent: step * rate * mb})
+				}
+				return stats, nil
+			}
+			now := time.Now()
+			c := &Collector{prevNet: make(map[string]networkSample), cachedNetIPs: map[string]string{}, lastNetIPAt: now}
+			c.primeNetworkCounters(now)
+			step = 1
+			got := c.collectNetwork(now.Add(time.Second))
+			if rx, tx := networkTotals(got); rx != tc.want || tx != tc.want {
+				t.Fatalf("totals = %v down, %v up, want %v; rows %+v", rx, tx, tc.want, got)
+			}
+			if rx := c.rxHistoryBuf.Slice(); rx[len(rx)-1] != tc.want {
+				t.Fatalf("history = %v, want %v", rx, tc.want)
+			}
+		})
 	}
 }
