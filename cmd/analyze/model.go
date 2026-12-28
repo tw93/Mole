@@ -341,16 +341,11 @@ func (m *model) hydrateOverviewEntries() {
 	}
 	for i := range m.entries {
 		path := m.entries[i].Path
-		// Browsing Downloads puts the whole folder's size in overviewSizeCache,
-		// so the age-filtered size has a map of its own.
-		if isOldDownloadsOverviewPath(path) {
-			if size, ok := m.oldDownloadsSize[path]; ok {
-				m.entries[i].Size = size
-			}
+		if size, ok := m.measuredOverviewSize(path); ok {
+			m.entries[i].Size = size
 			continue
 		}
-		if size, ok := m.overviewSizeCache[path]; ok {
-			m.entries[i].Size = size
+		if isOldDownloadsOverviewPath(path) {
 			continue
 		}
 		if size, state, err := loadOverviewCachedMeasurement(path); err == nil {
@@ -368,6 +363,17 @@ func (m *model) hydrateOverviewEntries() {
 	m.ensureVisibleOverviewSelection()
 }
 
+func (m *model) measuredOverviewSize(path string) (int64, bool) {
+	// Browsing Downloads puts the whole folder's size in overviewSizeCache,
+	// so the age-filtered size has a map of its own.
+	sizes := m.overviewSizeCache
+	if isOldDownloadsOverviewPath(path) {
+		sizes = m.oldDownloadsSize
+	}
+	size, ok := sizes[path]
+	return size, ok
+}
+
 // fillMeasuredOverviewRows gives pending rows the sizes that arrived while a
 // folder was open. A delete drops the sizes it changed, so those rows stay
 // pending.
@@ -377,11 +383,7 @@ func (m *model) fillMeasuredOverviewRows() {
 		if entry.Size >= 0 {
 			continue
 		}
-		sizes := m.overviewSizeCache
-		if isOldDownloadsOverviewPath(entry.Path) {
-			sizes = m.oldDownloadsSize
-		}
-		if size, ok := sizes[entry.Path]; ok {
+		if size, ok := m.measuredOverviewSize(entry.Path); ok {
 			entry.Size = size
 			entry.State = scanComplete
 		}
@@ -538,6 +540,14 @@ func (m *model) removePathFromView(path string) {
 			}
 			break
 		}
+	}
+
+	// A row removed above the cursor moves the rows below it up by one.
+	if i := slices.IndexFunc(m.entries, func(entry dirEntry) bool { return entry.Path == path }); i >= 0 && i < m.selected {
+		m.selected--
+	}
+	if i := slices.IndexFunc(m.largeFiles, func(file fileEntry) bool { return file.Path == path }); i >= 0 && i < m.largeSelected {
+		m.largeSelected--
 	}
 
 	// Trim the backing lists once, then rebuild each view from them. Removing
