@@ -2059,6 +2059,15 @@ _uninstall_live_candidate_is_selected() {
     return 1
 }
 
+# Folder names Raycast itself writes. A "*raycast*" sweep also took separate
+# products such as Raycast Agents (com.raycast.agents).
+_MOLE_RAYCAST_FOLDER_NAMES=(
+    -iname "Raycast" -o -iname "Raycast Accessibility"
+    -o -iname "com.raycast.macos" -o -iname "com.raycast.macos.*"
+    -o -iname "*.com.raycast.macos" -o -iname "*.com.raycast.macos.*"
+    -o -iname "com.raycast.shared"
+)
+
 find_app_files() {
     local bundle_id="$1"
     local app_name="$2"
@@ -2838,14 +2847,12 @@ find_app_files() {
             "$HOME/Library/Application Scripts"
             "$HOME/Library/Containers"
         )
-        # Raycast v2 ships as a separate app (bundle id com.raycast-x.macos);
-        # exclude its directories from every v1 "*raycast*" sweep (#1202).
         for dir in "${raycast_dirs[@]}"; do
             [[ -d "$dir" ]] || continue
             discovery_scan_rc=0
             _mole_uninstall_materialize_find0 "$discovery_scan_file" \
-                "$dir" -maxdepth 1 -type d -iname "*raycast*" \
-                ! -iname "*raycast-x*" -print0 || discovery_scan_rc=$?
+                "$dir" -maxdepth 1 -type d \
+                \( "${_MOLE_RAYCAST_FOLDER_NAMES[@]}" \) -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
@@ -2863,8 +2870,8 @@ find_app_files() {
         if [[ -d "$HOME/Library/Caches" ]]; then
             discovery_scan_rc=0
             _mole_uninstall_materialize_find0 "$discovery_scan_file" \
-                "$HOME/Library/Caches" -maxdepth 2 -type d -iname "*raycast*" \
-                ! -iname "*raycast-x*" -print0 || discovery_scan_rc=$?
+                "$HOME/Library/Caches" -maxdepth 2 -type d \
+                \( "${_MOLE_RAYCAST_FOLDER_NAMES[@]}" \) -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
@@ -2874,7 +2881,8 @@ find_app_files() {
             done < "$discovery_scan_file"
         fi
 
-        # VSCode extension storage
+        # VSCode extension storage, named by extension id rather than by app.
+        # Raycast v2 (com.raycast-x.macos) is a separate app (#1202).
         local vscode_global="$HOME/Library/Application Support/Code/User/globalStorage"
         if [[ -d "$vscode_global" ]]; then
             discovery_scan_rc=0
@@ -3292,13 +3300,13 @@ find_app_system_files() {
         done < "$system_scan_file"
     fi
 
-    # Raycast system-level files (v2 dirs excluded, see find_app_files)
+    # Raycast system-level files (own names only, see find_app_files)
     if [[ "$bundle_id" == "com.raycast.macos" ]]; then
         if [[ -d "/Library/Application Support" ]]; then
             system_scan_rc=0
             _mole_uninstall_materialize_find0 "$system_scan_file" \
                 "/Library/Application Support" -maxdepth 1 -type d \
-                -iname "*raycast*" ! -iname "*raycast-x*" -print0 || system_scan_rc=$?
+                \( "${_MOLE_RAYCAST_FOLDER_NAMES[@]}" \) -print0 || system_scan_rc=$?
             if [[ $system_scan_rc -ne 0 ]]; then
                 rm -f -- "$system_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$system_scan_rc"
