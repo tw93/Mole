@@ -138,6 +138,73 @@ SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "CLI hints report direct OrbStack and VS Code aliases only after removal" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+bin="$HOME/local/bin"
+brew="$HOME/brew/bin"
+orb="$HOME/Applications/OrbStack.app"
+editor="$HOME/Applications/Visual Studio Code.app"
+mkdir -p "$bin" "$brew" "$orb/Contents/MacOS/bin" "$orb/Contents/MacOS/xbin" \
+    "$editor/Contents/Resources/app/bin" "$editor/Contents/MacOS"
+link() {
+    touch "$2"
+    ln -s "$2" "$1"
+    printf '  %s -> %s\n' "$1" "$2" >> "$HOME/expected"
+}
+link "$bin/orb" "$orb/Contents/MacOS/bin/orb"
+link "$bin/docker-compose" "$orb/Contents/MacOS/xbin/docker-compose"
+link "$bin/kubectl" "$orb/Contents/MacOS/xbin/kubectl"
+link "$brew/code" "$editor/Contents/Resources/app/bin/code"
+link "$brew/editor" "$editor/Contents/MacOS/Editor"
+scan() { _uninstall_scan_cli_launchers "$bin" "$brew" "$orb" "$editor" | sort; }
+result=$(scan)
+[[ -z "$result" ]] || exit 1
+mv "$orb" "$HOME/moved-orb.app"
+mv "$editor" "$HOME/moved-editor.app"
+result=$(scan)
+[[ "$result" == "$(sort "$HOME/expected")" ]] || { printf '%s\n' "$result"; exit 1; }
+[[ -L "$bin/kubectl" && -L "$brew/code" ]] || exit 1
+ln -s "$HOME/moved-orb.app" "$orb"
+result=$(scan)
+[[ "$result" != *OrbStack* && "$result" == *"$brew/code -> "* ]] || exit 1
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "CLI aliases do not widen wrapper reads or accept unrelated or unsafe links" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+bin="$HOME/bin"
+app="$HOME/Example.app"
+target="$app/Contents/MacOS/bin/tool"
+mkdir -p "$bin" "$HOME/linked"
+ln -s "$HOME/linked" "$HOME/other-bin"
+ln -s "$target" "$HOME/linked/hidden"
+ln -s "$target" "$bin/example"
+ln -s "$bin/example" "$bin/indirect"
+ln -s '../Example.app/Contents/MacOS/bin/tool' "$bin/relative"
+ln -s "$HOME/Cellar/tool/bin/tool" "$bin/independent"
+ln -s "$app.backup/Contents/MacOS/bin/tool" "$bin/lookalike"
+ln -s "$app/Contents/Resources/other/bin/tool" "$bin/other"
+ln -s "$app/Contents/MacOS/bin/../tool" "$bin/traversal"
+ln -s "$target" "$bin/"$'bad\nname'
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$app/Contents/MacOS/Example" > "$bin/wrapper"
+chmod +x "$bin/wrapper"
+result=$(_uninstall_scan_cli_launchers "$bin" "$HOME/other-bin" "$app")
+[[ "$result" == "  $bin/example -> $target" ]] || { printf '%s\n' "$result"; exit 1; }
+# Even a same-name script must keep the original Contents/MacOS/<file> rule.
+mv "$bin/example" "$bin/alias"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$target" > "$bin/example"
+chmod +x "$bin/example"
+result=$(_uninstall_scan_cli_launchers "$bin" "$HOME/other-bin" "$app")
+[[ "$result" == "  $bin/alias -> $target" ]] || { printf '%s\n' "$result"; exit 1; }
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "CLI launcher hints reject independent tools, indirect scripts and lookalike paths (#2738)" {
     run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
@@ -562,6 +629,47 @@ SH
     local plain
     plain=$(printf '%s' "$output" | sed $'s/\033\\[[0-9;]*m//g')
     [[ "$plain" == *"Personal data kept"* && "$plain" == *"/.antigravity"* ]] || { echo "$output"; return 1; }
+}
+
+@test "input method preview counts the selected bundle once in every data mode" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+app="$HOME/Library/Input Methods/ExampleIME.app"
+cache="$HOME/Library/Caches/org.example.ime"
+mkdir -p "$app" "$cache"
+encoded=$(find_app_files org.example.ime ExampleIME "$app" | base64 | tr -d '\n')
+running_apps=() sudo_apps=() brew_cask_apps=() leftover_notes=()
+get_path_size_kb() { printf '10\n'; }
+drain_pending_input() { :; }
+for mode in own 0 1; do
+    app_details=("ExampleIME|$app|org.example.ime|12|$encoded||true|false|false|||||none||||")
+    total_estimated_size=12
+    MOLE_UNINSTALL_WITH_DATA="$mode" MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< '' > "$HOME/preview"
+    [[ $(grep -Fc 'Input Methods/ExampleIME.app' "$HOME/preview") -eq 1 ]] || { sed -n '1,20p' "$HOME/preview"; exit 1; }
+    IFS='|' read -r _ _ _ _ selected _ <<< "${app_details[0]}"
+    [[ $(decode_file_list "$selected" ExampleIME) == "$cache" && $total_estimated_size -eq 22 ]] || exit 1
+done
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "system review excludes the selected input method but keeps other paths" {
+    run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+app="$HOME/Library/Input Methods/ExampleIME.app"
+other="$HOME/elsewhere/ExampleIME.app"
+mkdir -p "$app" "$other"
+# Inject system candidates without creating files in /Library.
+find_vendor_nested_app_paths() { printf '%s\n' "$app" "$other"; }
+find_app_receipt_files() { printf '%s\n' /private/var/db/receipts/org.example.ime.bom; }
+result=$(find_app_system_files org.example.ime ExampleIME "$HOME/Library/./Input Methods/ExampleIME.app")
+! grep -Fxq -- "$app" <<< "$result" || exit 1
+grep -Fxq -- "$other" <<< "$result" || exit 1
+grep -Fxq -- /private/var/db/receipts/org.example.ime.bom <<< "$result" || exit 1
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "a release-channel data folder is kept by a default uninstall and removed with --with-data (#2603)" {
