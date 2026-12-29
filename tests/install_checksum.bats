@@ -1452,7 +1452,10 @@ printf '%s\n' "$*" >> "$GH_TRACE"
 case "$1 $2" in
 	"auth status") exit "${STUB_AUTH_RC:-0}" ;;
 	"attestation --help") exit "${STUB_HELP_RC:-0}" ;;
-	"attestation verify") exit "${STUB_VERIFY_RC:-0}" ;;
+	"attestation verify")
+		printf '\n%s\n' "${STUB_VERIFY_ERROR:-}" >&2
+		exit "${STUB_VERIFY_RC:-0}"
+		;;
 esac
 exit 0
 STUB
@@ -1480,6 +1483,29 @@ export GH_TRACE
 # gh without the attestation command -> cannot verify (2)
 ( PATH="$stubdir:$PATH"; export STUB_HELP_RC=1 STUB_VERIFY_RC=1; verify_release_attestation "$target" ) && rc=0 || rc=$?
 [ "$rc" -eq 2 ] || { echo "WRONG: old-gh rc=$rc want 2"; exit 1; }
+
+# A mismatch stays a failure (1); a check gh could not finish is 3. Both carry
+# gh's last line, without the signature in a bundle link's query.
+attestation_verdict() {
+	(
+		PATH="$stubdir:$PATH"
+		export STUB_VERIFY_RC=1 STUB_VERIFY_ERROR="$1"
+		rc=0
+		verify_release_attestation "$target" || rc=$?
+		printf '%s|%s' "$rc" "$RELEASE_ATTESTATION_DETAIL"
+	)
+}
+while IFS='>' read -r message want; do
+	got="$(attestation_verdict "$message" < /dev/null)"
+	[ "$got" = "$want" ] || { echo "WRONG: [$message] gave [$got] want [$want]"; exit 1; }
+done <<'CASES'
+Error: no attestations found>1|no attestations found
+Error: verifying with issuer "sigstore.dev">1|verifying with issuer "sigstore.dev"
+Error: HTTP 404: Not Found (https://api.github.com/x?per_page=30)>1|HTTP 404: Not Found (https://api.github.com/x)
+Error: HTTP 502: Bad Gateway>3|HTTP 502: Bad Gateway
+error creating Sigstore verifier: no valid Sigstore verifiers could be initialized>3|error creating Sigstore verifier: no valid Sigstore verifiers could be initialized
+Error: Get "https://store.example/a.sn?sig=SECRET": dial tcp: connection refused>3|Get "https://store.example/a.sn": dial tcp: connection refused
+CASES
 
 grep -Fq "attestation verify $target --repo tw93/Mole --deny-self-hosted-runners" "$GH_TRACE" || {
     echo "WRONG: attestation verification was not repository-scoped"
@@ -1519,6 +1545,14 @@ verify_release_attestation() { return 1; }
 out="$(verify_release_asset_checksum V1.0.0 "$asset" "$file")" && rc=0 || rc=$?
 [ "$rc" -eq 1 ] || { echo "WRONG: status1 rc=$rc want 1"; exit 1; }
 [[ "$out" == *"ERROR:Release attestation verification failed"* ]] || { echo "WRONG: status1 error missing: $out"; exit 1; }
+
+# gh could not finish the check (status 3) -> fatal too, under its own name
+verify_release_attestation() { RELEASE_ATTESTATION_DETAIL="HTTP 502: Bad Gateway"; return 3; }
+out="$(verify_release_asset_checksum V1.0.4 "$asset" "$file")" && rc=0 || rc=$?
+[ "$rc" -eq 1 ] || { echo "WRONG: status3 rc=$rc want 1"; exit 1; }
+[[ "$out" == *"ERROR:Could not check the release attestation for $asset: HTTP 502: Bad Gateway"* ]] || { echo "WRONG: status3 error missing: $out"; exit 1; }
+[[ "$out" != *"verification failed"* ]] || { echo "WRONG: status3 reported as a failed verification: $out"; exit 1; }
+RELEASE_ATTESTATION_DETAIL=""
 
 # cannot verify (status 2) + MOLE_REQUIRE_ATTESTATION=1 -> fatal
 verify_release_attestation() { return 2; }

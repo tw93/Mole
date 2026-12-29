@@ -1012,6 +1012,8 @@ download_release_checksums() {
     curl_download_with_retry "$url" "$output_file"
 }
 
+RELEASE_ATTESTATION_DETAIL=""
+
 # Run gh with a deadline of $1 seconds, since it can hang on a dead proxy.
 # Without any timeout helper (status 125) it runs unbounded.
 run_release_gh() {
@@ -1025,17 +1027,21 @@ run_release_gh() {
 # Verify the Sigstore/GitHub Actions build-provenance attestation for a release
 # asset. Returns:
 #   0 - attestation verified
-#   1 - verification failed (no matching attestation, invalid signature, or gh
-#       could not finish the check)
+#   1 - verification failed (asset has no matching attestation, or signature invalid)
 #   2 - cannot verify (gh CLI missing, unauthenticated, or too old to have the
 #       attestation command); caller decides policy
+#   3 - gh could not finish the check (network, Sigstore trust root, timeout)
+# RELEASE_ATTESTATION_DETAIL carries gh's last error line for 1 and 3. gh exits
+# 1 for a mismatch and for a dead network alike, so only its message tells 1
+# from 3; an unknown message counts as a failure, and both abort the install.
 #
 # The release workflow generates attestations via actions/attest-build-provenance
 # covering SHA256SUMS, the per-arch binaries, and the homebrew tarballs.
 # Verifying the SHA256SUMS file is sufficient: the binary's sha256 is then
 # anchored to that attested file by verify_release_asset_checksum().
 verify_release_attestation() {
-    local file="$1" gh_rc=0
+    local file="$1" gh_rc=0 gh_error=""
+    RELEASE_ATTESTATION_DETAIL=""
 
     if ! command -v gh > /dev/null 2>&1; then
         return 2
@@ -1052,12 +1058,33 @@ verify_release_attestation() {
     # attestation from any repository owned by tw93. --deny-self-hosted-runners
     # also blocks attestations produced by self-hosted runners, which a repo
     # compromise could otherwise introduce as a sidechannel.
-    if run_release_gh 60 attestation verify "$file" \
+    gh_rc=0
+    gh_error=$(run_release_gh 60 attestation verify "$file" \
         --repo tw93/Mole \
         --deny-self-hosted-runners \
-        > /dev/null 2>&1; then
-        return 0
+        2>&1 > /dev/null) || gh_rc=$?
+    [[ $gh_rc -ne 0 ]] || return 0
+    if [[ $gh_rc -eq 124 ]]; then
+        RELEASE_ATTESTATION_DETAIL="gh did not finish within 60 seconds"
+        return 3
+    elif [[ $gh_rc -ge 126 ]]; then
+        RELEASE_ATTESTATION_DETAIL="gh was stopped before it finished"
+        return 3
     fi
+    # Drop the "Error:" label, URL queries (bundle links carry a signature
+    # there) and control characters; log_error prints with echo -e, so double
+    # the backslashes.
+    gh_error=$(printf '%s\n' "$gh_error" | LC_ALL=C awk 'NF { line = $0 } END { print line }' |
+        LC_ALL=C sed -E 's/^Error: //; s/\?[^"[:space:])]*//g' | LC_ALL=C tr -d '\000-\037\177' || true)
+    RELEASE_ATTESTATION_DETAIL="${gh_error//\\/\\\\}"
+    case "$gh_error" in
+        *"HTTP 401"* | *"HTTP 403"* | *"HTTP 429"* | *"HTTP 5"[0-9][0-9]* | *"status code 5"* | \
+            *"dial tcp"* | *"no such host"* | *"connection re"* | *"TLS handshake"* | \
+            *"imeout"* | *"deadline exceeded"* | *"EOF"* | *"failed to fetch bundle"* | \
+            *"igstore verifier"* | *"verifier is not available"* | *"trusted root"* | *"TUF"*)
+            return 3
+            ;;
+    esac
     return 1
 }
 
@@ -1133,13 +1160,21 @@ verify_release_asset_checksum() {
 
         if [[ "$attestation_status" -eq 1 ]]; then
             stop_line_spinner
-            log_error "Release attestation verification failed for ${asset_name}"
+            log_error "Release attestation verification failed for ${asset_name}${RELEASE_ATTESTATION_DETAIL:+: $RELEASE_ATTESTATION_DETAIL}"
+            return 1
+        fi
+
+        # Not proof of tampering, but not a pass either: still abort.
+        if [[ "$attestation_status" -ne 0 && "$attestation_status" -ne 2 ]]; then
+            stop_line_spinner
+            log_error "Could not check the release attestation for ${asset_name}${RELEASE_ATTESTATION_DETAIL:+: $RELEASE_ATTESTATION_DETAIL}"
+            log_error "Check that github.com and sigstore.dev are reachable and gh is up to date, then retry"
             return 1
         fi
 
         if [[ "$attestation_status" -eq 2 && "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
             stop_line_spinner
-            log_error "MOLE_REQUIRE_ATTESTATION=1 set but gh CLI unavailable or unauthenticated"
+            log_error "MOLE_REQUIRE_ATTESTATION=1 set but gh CLI unavailable, unauthenticated or without the attestation command"
             return 1
         fi
 
