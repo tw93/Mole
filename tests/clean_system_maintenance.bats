@@ -660,6 +660,66 @@ EOF
     grep -qFx "destinationinfo" "$calls"
 }
 
+# Run the real cleaner over fixture volumes: its /Volumes root is swapped for a
+# test folder and tmutil is a stub, so no real backup is ever in reach.
+run_time_machine_fixture() {
+    local volumes="$BATS_TEST_TMPDIR/Volumes" name
+    rm -rf "$volumes"
+    mkdir -p "$volumes/Backup/Mac.sparsebundle" "$volumes/Mounted"
+    for name in Backup/Backups.backupdb/Mac/keep.inProgress Backup/Backups.backupdb/Mac/old.inProgress \
+        Backup/Backups.backupdb/Mac/stuck.inProgress Mounted/keep.inProgress Mounted/apfs.inProgress; do
+        mkdir -p "$volumes/$name"
+        echo data > "$volumes/$name/file"
+        touch -t 202001010000 "$volumes/$name"
+    done
+    : > "$BATS_TEST_TMPDIR/tmutil.calls"
+    mole_test_fake_command tmutil "case \"\$1\" in
+    destinationinfo) echo 'Name : Test' ;;
+    status) echo 'Running = 0;' ;;
+    delete)
+        echo \"\${2##*/}\" >> '$BATS_TEST_TMPDIR/tmutil.calls'
+        case \"\$2\" in *stuck*) exit 5 ;; esac ;;
+esac"
+    # Real hdiutil never prints a mount path as the first field; this one does,
+    # so the sparsebundle branch below runs at all.
+    mole_test_fake_command hdiutil "printf 'image-path : Mac.sparsebundle\n%s\n' '$volumes/Mounted'"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" VOLUMES="$volumes" DRY_RUN="$1" \
+        MOLE_TEST_NO_AUTH=1 MO_NO_OPLOG=0 MOLE_CURRENT_COMMAND=clean /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/system.sh"
+WHITELIST_PATTERNS=("$VOLUMES/Backup/Backups.backupdb/Mac/keep.inProgress" "$VOLUMES/Mounted/keep.inProgress")
+defaults() { echo 1; }
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+time_machine_volume_fs_type() { echo apfs; }
+log_operation() { echo "ROW:$1:$2:${3##*/}:$4"; }
+eval "$(declare -f clean_time_machine_failed_backups | sed "s#/Volumes#$VOLUMES#g")"
+clean_time_machine_failed_backups
+EOF
+}
+
+@test "Time Machine cleanup keeps whitelisted backups and logs every delete" {
+    run_time_machine_fixture false
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$(sort "$BATS_TEST_TMPDIR/tmutil.calls" | tr '\n' ' ')" = "apfs.inProgress old.inProgress stuck.inProgress " ] ||
+        { cat "$BATS_TEST_TMPDIR/tmutil.calls"; return 1; }
+    [[ "$output" == *"ROW:clean:REMOVED:old.inProgress:4KB"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"ROW:clean:REMOVED:apfs.inProgress:4KB"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"ROW:clean:FAILED:stuck.inProgress:tmutil delete failed"* ]] || { echo "$output"; return 1; }
+    [ "$(grep -c '^ROW:clean:SKIPPED:keep.inProgress:whitelist$' <<< "$output")" -eq 2 ] || { echo "$output"; return 1; }
+}
+
+@test "Time Machine preview lists the same backups the real run deletes" {
+    run_time_machine_fixture true
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ ! -s "$BATS_TEST_TMPDIR/tmutil.calls" ] || return 1
+    [[ "$output" == *"Incomplete backup: old.inProgress"* && "$output" == *"apfs.inProgress"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"backup: keep.inProgress"* && "$output" != *"sparsebundle: keep.inProgress"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"ROW:clean:REMOVED"* && "$output" != *"ROW:clean:FAILED"* ]] || { echo "$output"; return 1; }
+}
+
 @test "clean_local_snapshots reports snapshot count" {
     run /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail

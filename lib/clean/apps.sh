@@ -2491,6 +2491,7 @@ clean_orphaned_system_services() {
         debug_log "Found $orphaned_count orphaned system services"
 
         local removed_count=0
+        local previewed_count=0
         local skipped_protected_count=0
         local failed_count=0
         local removed_kb=0
@@ -2569,6 +2570,7 @@ clean_orphaned_system_services() {
                     # Standalone module tests do not prepare the clean ledger.
                     echo "$orphan_file  # $(bytes_to_human "$((orphan_size_kb * 1024))")" >> "$EXPORT_LIST_FILE"
                 fi
+                previewed_count=$((previewed_count + 1))
             else
                 local file_size_kb=0
                 local file_size_rc=0
@@ -2641,8 +2643,10 @@ clean_orphaned_system_services() {
         stop_section_spinner
 
         if [[ "${DRY_RUN:-false}" == "true" ]]; then
-            echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Orphaned services · ${YELLOW}${orphaned_count} found dry${NC}"
-            note_activity
+            if [[ $previewed_count -gt 0 ]]; then
+                echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Orphaned services · ${YELLOW}${previewed_count} found dry${NC}"
+                note_activity
+            fi
         elif [[ $removed_count -gt 0 ]]; then
             local orphaned_kb_display
             orphaned_kb_display=$(bytes_to_human "$((removed_kb * 1024))")
@@ -2856,6 +2860,9 @@ clean_orphaned_container_stubs() {
                         return "$stub_size_rc"
                     }
                     [[ "$stub_size_kb" =~ ^[0-9]+$ ]] || stub_size_kb=0
+                    # The checks above decide a stub, as in the real run, whose
+                    # carve-out from the Containers protection the recorder lacks.
+                    local _MOLE_DRY_RUN_TARGET_PREVALIDATED=true
                     local stub_record_rc=0
                     record_dry_run_cleanup_target \
                         "$container_dir" "$stub_size_kb" 1 true || stub_record_rc=$?
@@ -2882,8 +2889,8 @@ clean_orphaned_container_stubs() {
             echo -e "  ${YELLOW}${ICON_DRY_RUN}${NC} Orphaned app container stubs, ${YELLOW}${removed_count} stubs dry${NC}"
         else
             echo -e "  ${GREEN}${ICON_SUCCESS}${NC} Orphaned app container stubs, ${GREEN}${removed_count} removed${NC}"
-            note_activity
         fi
+        note_activity
         mole_add_cleaned_row "$removed_count" 0
     fi
     if [[ $failed_count -gt 0 ]]; then

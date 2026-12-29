@@ -72,7 +72,7 @@ owner_stub() {
                 protected) printf '%s\n' "$HOME/.prometheus/data" ;;
                 *) printf '%s\n' "$HOME/protected-owner" ;;
             esac ;;
-        'cache prune' | 'cache clean --force' | 'cache purge' | 'cache clear')
+        *' cache prune' | 'cache clean --force' | 'cache purge' | 'cache clear')
             echo owner >> "$HOME/owner-root.trace" ;;
         *) return 1 ;;
     esac
@@ -1895,6 +1895,128 @@ EOF
     [[ "$output" == *"CASE=custom-bun-cache:1then0 RM=0 "* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"CASE=custom-bun-cache:2 RM=0 ORPHAN=0"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"CASE=custom-bun-cache:1 RM=1 ORPHAN=1"* ]] || { echo "$output"; return 1; }
+}
+
+# bun and mise empty their whole configured folder, user files included. The
+# stubs do the same, and the entry names come from real bun 1.5.0 and mise
+# 2026.12.21 caches.
+run_shared_owner_root() {
+    local tool="$1" root="$2" dry="${3:-false}"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TOOL="$tool" ROOT="$root" DRY="$dry" PATH="$OWNER_PATH" \
+        MOLE_TEST_NO_AUTH=1 BUN_INSTALL_CACHE_DIR="$root" MISE_CACHE_DIR="$root" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+DRY_RUN="$DRY"
+WHITELIST_PATTERNS=()
+note_activity() { :; }
+pgrep() { return 1; }
+log_operation() { echo "ROW:$2:$4"; }
+safe_clean() { echo "DIRECT:$*"; }
+if [[ "$TOOL" == bun ]]; then clean_bun_cache; else clean_dev_mise; fi
+EOF
+}
+
+make_shared_owner_stubs() {
+    OWNER_PATH="$BATS_TEST_TMPDIR/owner-bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    mkdir -p "$BATS_TEST_TMPDIR/owner-bin"
+    cat > "$BATS_TEST_TMPDIR/owner-bin/bun" << 'SCRIPT'
+#!/bin/bash
+root="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
+case "$*" in
+    --version) echo 1.5.0 ;;
+    'pm cache' | 'cache path') printf '%s\n' "$root" ;;
+    'pm cache rm' | 'cache clear') find "$root" -mindepth 1 -delete ;;
+    *) exit 1 ;;
+esac
+SCRIPT
+    # shellcheck disable=SC2016  # The text of the fake script, not an expansion.
+    sed 's#BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache#MISE_CACHE_DIR:-$HOME/Library/Caches/mise#' \
+        "$BATS_TEST_TMPDIR/owner-bin/bun" > "$BATS_TEST_TMPDIR/owner-bin/mise"
+    chmod +x "$BATS_TEST_TMPDIR/owner-bin/bun" "$BATS_TEST_TMPDIR/owner-bin/mise"
+}
+
+fill_owner_root() {
+    local tool="$1" root="$2" entry
+    rm -rf "$root"
+    if [[ "$tool" == bun ]]; then
+        for entry in react@18.2.0@@@1 typescript@5.9.0-50d49428a66e9f35@@@1 pkg@1.0.0@@npm.example.com__0123456789abcdef@@@1 \
+            @types/node@20.0.0@@@1 @GH@owner-repo-a80ee0d@@@1 @T@sha512-5c8e4c3f354d0298@@@1 @G@0123abcd \
+            0123456789abcdef.git .bunx-501 links/@types+node@20.0.0-e89b95e2e5aba14f; do
+            mkdir -p "$root/$entry"
+            echo '{}' > "$root/$entry/package.json"
+        done
+        mkdir -p "$root/react" "$root/@types/node"
+        ln -s "../react@18.2.0@@@1" "$root/react/18.2.0@@@1"
+        ln -s "../node@20.0.0@@@1" "$root/@types/node/20.0.0@@@1"
+        touch "$root/2b3241978071d702.npm" "$root/2b3241978071d702-0123456789abcdef.npm" "$root/.DS_Store"
+    else
+        mkdir -p "$root/node/published_at" "$root/jq/1.7.1" "$root/npm/aube/store" "$root/lockfiles" "$root/npm-cowsay/1.6.0"
+        touch "$root/node/remote_versions-45f7.msgpack.z" "$root/node/published_at/9afd-673a." "$root/jq/1.7.1/incomplete" \
+            "$root/jq/1.7.1/bin_paths-8602.msgpack.z" "$root/npm/aube/store/blob" "$root/lockfiles/147014606ecb5751" \
+            "$root/latest-version.releases-v1" "$root/.auto_prune" "$root/.DS_Store"
+    fi
+}
+
+@test "bun and mise cleanup leave a configured cache folder that holds other files" {
+    make_shared_owner_stubs
+    local tool root="$HOME/shared-owner" entry
+    for tool in bun mise; do
+        for entry in notes.txt .hidden photos/a.jpg node/index.js python/script.py links/bookmarks.html me@work/plan.md cafe.git/HEAD lockfiles/mine.txt; do
+            fill_owner_root "$tool" "$root"
+            mkdir -p "$(dirname "$root/$entry")"
+            echo keep > "$root/$entry"
+            run_shared_owner_root "$tool" "$root"
+            [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+            [ -f "$root/$entry" ] || { echo "DELETED:$tool:$entry"; return 1; }
+            [[ "$output" == *"ROW:SKIPPED:cache folder holds other files"* ]] || { echo "$tool:$entry:$output"; return 1; }
+            run_shared_owner_root "$tool" "$root" true
+            [[ "$status" -eq 0 && "$output" != *"would clean"* ]] || { echo "PREVIEW:$tool:$entry:$output"; return 1; }
+        done
+    done
+
+    # A default folder that is a link to another folder is asked too.
+    for tool in bun mise; do
+        entry="$HOME/.bun/install/cache"
+        [[ "$tool" == bun ]] || entry="$HOME/Library/Caches/mise"
+        fill_owner_root "$tool" "$root"
+        echo keep > "$root/notes.txt"
+        rm -rf "$entry"
+        mkdir -p "$(dirname "$entry")"
+        ln -s "$root" "$entry"
+        run_shared_owner_root "$tool" "$root"
+        rm "$entry"
+        [[ "$status" -eq 0 && -f "$root/notes.txt" ]] || { echo "LINKED:$tool:$output"; return 1; }
+    done
+
+    # Off PATH, mise's folder is emptied by Mole itself, under the same rule.
+    fill_owner_root mise "$root"
+    echo keep > "$root/notes.txt"
+    OWNER_PATH=/usr/bin:/bin:/usr/sbin:/sbin
+    run_shared_owner_root mise "$root"
+    [[ "$status" -eq 0 && "$output" != *"DIRECT:"* ]] || { echo "$output"; return 1; }
+}
+
+@test "bun and mise cleanup still empty a configured folder of their own" {
+    make_shared_owner_stubs
+    local tool root="$HOME/own-owner"
+    for tool in bun mise; do
+        fill_owner_root "$tool" "$root"
+        run_shared_owner_root "$tool" "$root"
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+        [ -z "$(ls -A "$root")" ] || { echo "$tool:$output"; ls -A "$root"; return 1; }
+    done
+
+    # The default root is the tool's own whatever it holds.
+    for root in "$HOME/.bun/install/cache" "$HOME/Library/Caches/mise"; do
+        rm -rf "$root"
+        mkdir -p "$root"
+        touch "$root/unknown-entry"
+    done
+    run_shared_owner_root bun "$HOME/.bun/install/cache"
+    [ ! -e "$HOME/.bun/install/cache/unknown-entry" ] || { echo "$output"; return 1; }
+    run_shared_owner_root mise "$HOME/Library/Caches/mise"
+    [ ! -e "$HOME/Library/Caches/mise/unknown-entry" ] || { echo "$output"; return 1; }
 }
 
 @test "bun owner cleanup runs bun pm inside a package.json folder of its own, wherever mo clean starts" {
@@ -6160,8 +6282,8 @@ EOF
     local code test_home
     for code in 0 1 124; do
         test_home="$HOME/mise-owner-$code"
-        mkdir -p "$test_home/bin" "$test_home/cache"
-        printf keep > "$test_home/cache/blob"
+        mkdir -p "$test_home/bin" "$test_home/cache/node"
+        printf keep > "$test_home/cache/node/remote_versions-1.msgpack.z"
         cat > "$test_home/bin/mise" <<'SCRIPT'
 #!/bin/bash
 case "$*" in
@@ -6406,6 +6528,77 @@ EOF
     assert_owner_cleanup_requires_confirmed_root uv clean_uv_cache
 }
 
+# uv prunes by deleting everything in its folder that is not uv's.
+make_uv_prune_stub() {
+    mkdir -p "$HOME/uv-owner-bin"
+    cat > "$HOME/uv-owner-bin/uv" <<'SCRIPT'
+#!/bin/bash
+root="${UV_CACHE_DIR:-$HOME/.cache/uv}"
+if [[ -f uv.toml ]]; then root=$(sed -n 's/^cache-dir = "\(.*\)"$/\1/p' uv.toml); fi
+if [[ "$1" == --cache-dir ]]; then
+    root="$2"
+    shift 2
+fi
+case "$*" in
+    --version) exit 0 ;;
+    'cache dir') printf '%s\n' "$root" ;;
+    'cache prune')
+        printf 'PRUNE:%s\n' "$root" >> "$TRACE"
+        find "$root" -mindepth 1 -maxdepth 1 ! -name '*-v[0-9]' -exec rm -rf {} +
+        ;;
+    *) exit 97 ;;
+esac
+SCRIPT
+    chmod +x "$HOME/uv-owner-bin/uv"
+    cat > "$HOME/uv-owner-run.sh" <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+DRY_RUN=false
+WHITELIST_PATTERNS=()
+run_with_timeout() { shift; "$@"; }
+clean_uv_cache
+EOF
+}
+
+@test "uv cleanup never prunes the folder a project's uv.toml names" {
+    make_uv_prune_stub
+    mkdir -p "$HOME/uv-project" "$HOME/uv-project-data/photos" "$HOME/.cache/uv/wheels-v5"
+    echo keep > "$HOME/uv-project-data/photos/a.jpg"
+    printf 'cache-dir = "%s"\n' "$HOME/uv-project-data" > "$HOME/uv-project/uv.toml"
+    : > "$HOME/uv-project.trace"
+    cd "$HOME/uv-project"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$HOME/uv-owner-bin:$PATH" \
+        TRACE="$HOME/uv-project.trace" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc "$HOME/uv-owner-run.sh"
+    cd "$PROJECT_ROOT"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -f "$HOME/uv-project-data/photos/a.jpg" ] || return 1
+    [ "$(cat "$HOME/uv-project.trace")" = "PRUNE:$HOME/.cache/uv" ] || { cat "$HOME/uv-project.trace"; return 1; }
+}
+
+@test "uv cleanup leaves a configured cache folder that holds other files" {
+    make_uv_prune_stub
+    local shared="$HOME/uv-shared" entry
+    for entry in notes.txt .hidden-notes photos wheels-v5.bak; do
+        rm -rf "$shared"
+        mkdir -p "$shared/wheels-v5" "$shared/$entry"
+        : > "$HOME/uv-shared.trace"
+        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$HOME/uv-owner-bin:$PATH" UV_CACHE_DIR="$shared" \
+            TRACE="$HOME/uv-shared.trace" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc "$HOME/uv-owner-run.sh"
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+        [ -e "$shared/$entry" ] || { echo "REMOVED:$entry"; return 1; }
+        [ ! -s "$HOME/uv-shared.trace" ] || { echo "PRUNED:$entry"; return 1; }
+    done
+
+    rm -rf "$shared"
+    mkdir -p "$shared/wheels-v5" "$shared/archive-v0" "$shared/.tmpAbc123"
+    touch "$shared/CACHEDIR.TAG" "$shared/.gitignore" "$shared/.git" "$shared/.lock" "$shared/.DS_Store"
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$HOME/uv-owner-bin:$PATH" UV_CACHE_DIR="$shared" \
+        TRACE="$HOME/uv-shared.trace" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc "$HOME/uv-owner-run.sh"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$(cat "$HOME/uv-shared.trace")" = "PRUNE:$shared" ] || return 1
+}
+
 @test "uv cache prune gives up on a held cache lock before the owner timeout" {
     mkdir -p "$HOME/uv-lock-cache" "$HOME/uv-lock-bin"
     cat > "$HOME/uv-lock-bin/uv" <<'SCRIPT'
@@ -6413,7 +6606,7 @@ EOF
 case "$*" in
     --version) exit 0 ;;
     'cache dir') printf '%s\n' "$HOME/uv-lock-cache" ;;
-    'cache prune')
+    *' cache prune')
         printf 'LOCK_TIMEOUT:%s\n' "${UV_LOCK_TIMEOUT:-unset}" >> "$TRACE"
         exit 2
         ;;
@@ -6480,7 +6673,7 @@ EOF
 case "$*" in
     --version) exit 0 ;;
     'cache dir') printf '%s\n' "$HOME/resolution-cache" ;;
-    'cache prune') printf 'OWNER\n' >> "$TRACE" ;;
+    *' cache prune') printf 'OWNER\n' >> "$TRACE" ;;
     *) exit 97 ;;
 esac
 SCRIPT

@@ -1046,6 +1046,24 @@ time_machine_volume_fs_type() {
     printf '%s\n' "${fs_type:-unknown}"
 }
 
+# tmutil deletes a backup outside mole_delete, so the whitelist check and the
+# operations.log row every other removal gets happen here.
+time_machine_candidate_whitelisted() {
+    is_path_whitelisted "$1" || return 1
+    log_operation "${MOLE_CURRENT_COMMAND:-clean}" "SKIPPED" "$1" "whitelist"
+}
+
+log_time_machine_delete() {
+    local path="$1" delete_rc="$2" size_human="$3"
+    if [[ $delete_rc -eq 0 ]]; then
+        log_operation "${MOLE_CURRENT_COMMAND:-clean}" "REMOVED" "$path" "$size_human"
+    elif mole_rc_timeout "$delete_rc"; then
+        log_operation "${MOLE_CURRENT_COMMAND:-clean}" "FAILED" "$path" "removal timed out"
+    else
+        log_operation "${MOLE_CURRENT_COMMAND:-clean}" "FAILED" "$path" "tmutil delete failed"
+    fi
+}
+
 # Incomplete Time Machine backups.
 clean_time_machine_failed_backups() {
     local tm_cleaned=0
@@ -1212,6 +1230,7 @@ clean_time_machine_failed_backups() {
                 if [[ $hours_old -lt $MOLE_TM_BACKUP_SAFE_HOURS ]]; then
                     continue
                 fi
+                time_machine_candidate_whitelisted "$inprogress_file" && continue
                 local size_kb
                 local size_timeout=""
                 size_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
@@ -1272,6 +1291,7 @@ clean_time_machine_failed_backups() {
                     "$tm_scan_deadline") || tm_delete_rc=$?
                 if [[ $tm_delete_rc -eq 0 ]]; then
                     run_with_timeout "$tm_delete_timeout" tmutil delete "$inprogress_file" 2> /dev/null || tm_delete_rc=$?
+                    log_time_machine_delete "$inprogress_file" "$tm_delete_rc" "$size_human"
                 fi
                 if [[ $tm_delete_rc -eq 0 ]]; then
                     local line_color
@@ -1366,6 +1386,7 @@ clean_time_machine_failed_backups() {
                     if [[ $hours_old -lt $MOLE_TM_BACKUP_SAFE_HOURS ]]; then
                         continue
                     fi
+                    time_machine_candidate_whitelisted "$inprogress_file" && continue
                     local size_kb
                     local size_timeout=""
                     size_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
@@ -1424,6 +1445,7 @@ clean_time_machine_failed_backups() {
                         "$tm_scan_deadline") || tm_delete_rc=$?
                     if [[ $tm_delete_rc -eq 0 ]]; then
                         run_with_timeout "$tm_delete_timeout" tmutil delete "$inprogress_file" 2> /dev/null || tm_delete_rc=$?
+                        log_time_machine_delete "$inprogress_file" "$tm_delete_rc" "$size_human"
                     fi
                     if [[ $tm_delete_rc -eq 0 ]]; then
                         local line_color
