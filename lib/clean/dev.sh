@@ -2523,6 +2523,18 @@ _coresimulator_activity_state() {
     _probe_simulator_activity _coresimulator_cache_process_running
 }
 
+# Why the probe above answered unknown. Without a usable simctl it cannot ask
+# for booted devices, so the skip repeats on every run until Xcode changes:
+# name that cause, and "process state unknown" only for a probe that failed.
+# -runFirstLaunch is what the xcodebuild man page gives for a pending setup.
+_simulator_unknown_reason() {
+    case "$_MOLE_SIMCTL_RESOLUTION_STATUS" in
+        first-launch-pending) printf 'Xcode setup unfinished, run xcodebuild -runFirstLaunch\n' ;;
+        clt-only) printf 'no Xcode app found\n' ;;
+        *) printf 'process state unknown\n' ;;
+    esac
+}
+
 _xcode_xctest_devices_process_running() {
     local match_mode match_pattern match_label probe_status=0
 
@@ -2683,7 +2695,7 @@ clean_xcode_xctest_devices() {
     _xctest_devices_activity_state || process_state=$?
     if [[ $process_state -ne 1 ]]; then
         if [[ $process_state -eq 2 ]]; then
-            echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode XCTestDevices · skipped (process state unknown)"
+            echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode XCTestDevices · skipped ($(_simulator_unknown_reason))"
             note_activity
         else
             mole_defer_cleanup_family "Xcode"
@@ -2737,7 +2749,7 @@ clean_xcode_system_coresimulator_caches() {
     _coresimulator_activity_state || process_state=$?
     if [[ $process_state -ne 1 ]]; then
         if [[ $process_state -eq 2 ]]; then
-            echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode Simulator system cache · skipped (process state unknown)"
+            echo -e "  ${GRAY}${ICON_WARNING}${NC} Xcode Simulator system cache · skipped ($(_simulator_unknown_reason))"
             note_activity
         else
             mole_defer_cleanup_family "Simulator"
@@ -3258,6 +3270,7 @@ _simctl_accept_developer_dir() {
     if [[ $first_launch_rc -ne 0 ]]; then
         _MOLE_SIMCTL_RESOLUTION_STATUS="first-launch-pending"
         mole_rc_signal "$first_launch_rc" && return "$first_launch_rc"
+        mole_rc_timeout "$first_launch_rc" && _MOLE_SIMCTL_RESOLUTION_STATUS="first-launch-unknown"
         debug_log "Xcode first-launch setup is unfinished; leaving simctl alone: $developer_dir"
         return 1
     fi
@@ -3560,7 +3573,7 @@ clean_dev_mobile() {
             note_activity
         elif [[ "$_MOLE_SIMCTL_RESOLUTION_STATUS" == "clt-only" ]]; then
             debug_log "Skipping unavailable simulator cleanup without a full Xcode installation"
-        elif [[ "$_MOLE_SIMCTL_RESOLUTION_STATUS" == "first-launch-pending" ]]; then
+        elif [[ "$_MOLE_SIMCTL_RESOLUTION_STATUS" == first-launch-* ]]; then
             debug_log "Skipping simulator cleanup until Xcode finishes its first-launch setup"
         elif [[ "$_MOLE_SIMCTL_RESOLUTION_STATUS" == "ready" ]]; then
             debug_log "Checking for unavailable Xcode simulators"
