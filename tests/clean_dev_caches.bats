@@ -594,6 +594,125 @@ EOF
     done
 }
 
+@test "clean_dev_npm only removes old nvm downloads for installed Node versions" {
+    run env HOME="$HOME/nvm downloads" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+        NVM_DIR="" NVM_OFFLINE=0 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+pgrep() { return "${fixture_probe_rc:-1}"; }
+ps() { return 1; }
+source "$PROJECT_ROOT/bin/clean.sh"
+npm() { return 1; }
+clean_pnpm_stores() { :; }
+clean_corepack_cache() { :; }
+clean_bun_cache() { :; }
+record_dry_run_cleanup_target() { printf '%s\n' "$1" >> "$HOME/preview"; }
+
+root="$HOME/.nvm"
+cache="$root/.cache"
+runtime="$root/versions/node/v22.14.0/bin/node"
+binary="$cache/bin/node-v22.14.0-darwin-arm64/node-v22.14.0-darwin-arm64.tar.xz"
+source_tar="$cache/src/node-v22.14.0/node-v22.14.0.tar.gz"
+offline="$cache/src/node-v20.1.0/node-v20.1.0.tar.xz"
+recent="$cache/src/node-v22.14.0/node-v22.14.0.tar.xz"
+intel="$cache/bin/node-v22.14.0-darwin-x64/node-v22.14.0-darwin-x64.tar.gz"
+partial="$binary.unverified.123456/${binary##*/}"
+build="${source_tar%/*}/files/out/Release/node"
+other="${binary%/*}/node-v21.0.0-darwin-arm64.tar.xz"
+for path in "$runtime" "$binary" "$source_tar" "$offline" "$recent" "$intel" "$partial" "$build" "$other" "$root/alias/default"; do
+    mkdir -p "${path%/*}"
+    printf 'fixture\n' > "$path"
+    touch -t 202001010000 "$path"
+done
+# A minimal arm64 Mach-O executable header. Never run the fixture.
+printf '\xcf\xfa\xed\xfe\x0c\x00\x00\x01\x00\x00\x00\x00\x02\x00\x00\x00' > "$runtime"
+chmod +x "$runtime"
+touch "$recent"
+
+DRY_RUN=true
+clean_dev_npm
+[[ -f "$binary" && -f "$source_tar" ]] || exit 10
+[[ -f "$HOME/preview" && "$(wc -l < "$HOME/preview")" -eq 2 ]] || exit 11
+grep -Fxq "$binary" "$HOME/preview" || exit 12
+grep -Fxq "$source_tar" "$HOME/preview" || exit 13
+
+DRY_RUN=false
+clean_dev_npm
+[[ ! -e "$binary" && ! -e "$source_tar" ]] || exit 14
+for path in "$runtime" "$offline" "$recent" "$intel" "$partial" "$build" "$other" "$root/alias/default"; do
+    [[ -f "$path" ]] || exit 15
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$status $output"; return 1; }
+}
+
+@test "nvm downloads respect offline use, links, the whitelist and install locks at the sink" {
+    run env HOME="$HOME/nvm-guards" PROJECT_ROOT="$PROJECT_ROOT" NVM_DIR="" NVM_OFFLINE=0 \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+pgrep() { return "${fixture_probe_rc:-1}"; }
+ps() { return 1; }
+source "$PROJECT_ROOT/bin/clean.sh"
+root="$HOME/.nvm"
+runtime="$root/versions/node/v22.14.0/bin/node"
+archive="$root/.cache/src/node-v22.14.0/node-v22.14.0.tar.xz"
+lock="$root/.cache/locks/v22.14.0"
+mkdir -p "${runtime%/*}" "${archive%/*}"
+touch "$runtime"
+chmod +x "$runtime"
+touch -t 202001010000 "$archive"
+run_with_timeout() {
+    shift
+    "$@" || return $?
+    return "${fixture_scan_rc:-0}"
+}
+
+# Keep recovery downloads for partial installs, even with the executable bit.
+clean_nvm_downloads
+[[ -f "$archive" ]] || exit 8
+# A minimal arm64 Mach-O executable header. Never run the fixture.
+printf '\xcf\xfa\xed\xfe\x0c\x00\x00\x01\x00\x00\x00\x00\x02\x00\x00\x00' > "$runtime"
+ln -s "$HOME/missing" "${runtime%/*}/npm"
+clean_nvm_downloads
+[[ -f "$archive" ]] || exit 9
+unlink "${runtime%/*}/npm"
+
+fixture_scan_rc=124 clean_nvm_downloads
+rc=0
+fixture_scan_rc=130 clean_nvm_downloads || rc=$?
+[[ $rc -eq 130 && -f "$archive" ]] || exit 16
+NVM_OFFLINE=1 clean_nvm_downloads
+NVM_DIR="$HOME/custom" clean_nvm_downloads
+fixture_probe_rc=0 clean_nvm_downloads
+fixture_probe_rc=2 clean_nvm_downloads
+WHITELIST_PATTERNS=("$root/.cache/*")
+clean_nvm_downloads
+WHITELIST_PATTERNS=()
+[[ -f "$archive" ]] || exit 10
+
+mv "$root/.cache/src" "$HOME/linked"
+ln -s "$HOME/linked" "$root/.cache/src"
+clean_nvm_downloads
+[[ -f "$archive" ]] || exit 11
+unlink "$root/.cache/src"
+mv "$HOME/linked" "$root/.cache/src"
+ln "$archive" "$HOME/other"
+clean_nvm_downloads
+[[ -f "$archive" ]] || exit 12
+unlink "$HOME/other"
+
+# Simulate nvm acquiring the version lock after sizing, just before removal.
+take_install_lock() { mkdir -p "$lock"; }
+_MOLE_SAFE_REMOVE_FINAL_GUARD=take_install_lock clean_nvm_downloads
+[[ -d "$lock" && -f "$archive" ]] || exit 13
+rmdir "$lock"
+clean_nvm_downloads
+[[ ! -e "$archive" && -x "$runtime" ]] || exit 14
+EOF
+    [ "$status" -eq 0 ] || { echo "$status $output"; return 1; }
+}
+
 @test "clean_dev_npm prunes pnpm store without deleting orphaned global store" {
     # Real file on PATH so type -P prefers the stub over any host pnpm.
     mkdir -p "$HOME/bin"
