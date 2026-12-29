@@ -410,6 +410,20 @@ SH
     grep -Fxq "source $fish_dir/mole.fish" "$fish_dir/mo.fish" || { cat "$fish_dir/mo.fish"; return 1; }
 }
 
+@test "completion fish quotes the sourced path as one literal fish word" {
+    # shellcheck disable=SC2016 # Literal folder name, not an expansion.
+    local odd_home="$HOME"'/odd $(touch pwned) it'"'"'s \\ home'
+    mkdir -p "$odd_home"
+    run env HOME="$odd_home" SHELL=/bin/fish "$PROJECT_ROOT/bin/completion.sh" <<< ""
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+    # Inside fish single quotes only a backslash and a single quote are escaped.
+    # shellcheck disable=SC1003,SC2016 # Same literal.
+    local expected="source '$HOME"'/odd $(touch pwned) it\'"'"'s \\\\ home/.config/fish/completions/mole.fish'"'"
+    grep -Fxq -- "$expected" "$odd_home/.config/fish/completions/mo.fish" ||
+        { echo "want $expected"; cat "$odd_home/.config/fish/completions/mo.fish"; return 1; }
+}
+
 @test "bash analyze completion suggests literal paths after the terminator" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
         /bin/bash --noprofile --norc << 'INNER'
