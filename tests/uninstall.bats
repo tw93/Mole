@@ -2609,23 +2609,24 @@ printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
 [[ -f "$HOME/Library/Preferences/SharedName.plist" ]] || { echo "WRONG: shared-name prefs removed (case 2)"; exit 1; }
 [[ ! -f "$HOME/login.log" ]] || { echo "WRONG: login item removed on colliding name (case 2)"; exit 1; }
 
-# Case 3: the Xcode toolchain heuristic matches by regex substring, so even
-# a non-colliding basename ("XcodeClone-beta") would sweep DerivedData that
-# the surviving install still uses. The sibling guard must disable it.
-mkdir -p "$HOME/Applications/XcodeClone.app" "$HOME/Applications/XcodeClone-beta.app"
-mkdir -p "$HOME/Library/Developer/Xcode/DerivedData"
+# Case 3: some toolchain blocks in find_app_files match a substring of the app
+# name, so even a non-colliding basename ("DockerClone-beta") would take the
+# buildx data that the surviving install still uses. The sibling guard must
+# disable them.
+mkdir -p "$HOME/Applications/DockerClone.app" "$HOME/Applications/DockerClone-beta.app"
+mkdir -p "$HOME/.docker/buildx"
 
 apps_data=(
-	"0|$HOME/Applications/XcodeClone.app|XcodeClone|com.example.xcodeclone|0|Never|0"
-	"0|$HOME/Applications/XcodeClone-beta.app|XcodeClone|com.example.xcodeclone|0|Never|0"
+	"0|$HOME/Applications/DockerClone.app|DockerClone|com.example.dockerclone|0|Never|0"
+	"0|$HOME/Applications/DockerClone-beta.app|DockerClone|com.example.dockerclone|0|Never|0"
 )
-selected_apps=("0|$HOME/Applications/XcodeClone-beta.app|XcodeClone|com.example.xcodeclone|0|Never")
+selected_apps=("0|$HOME/Applications/DockerClone-beta.app|DockerClone|com.example.dockerclone|0|Never")
 
-printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
+printf '\n' | MOLE_TEST_MODE=1 MOLE_UNINSTALL_WITH_DATA=1 batch_uninstall_applications > /dev/null 2>&1
 
-[[ ! -d "$HOME/Applications/XcodeClone-beta.app" ]] || { echo "WRONG: beta bundle preserved (case 3)"; exit 1; }
-[[ -d "$HOME/Applications/XcodeClone.app" ]] || { echo "WRONG: survivor removed (case 3)"; exit 1; }
-[[ -d "$HOME/Library/Developer/Xcode/DerivedData" ]] || { echo "WRONG: DerivedData swept despite surviving sibling (case 3)"; exit 1; }
+[[ ! -d "$HOME/Applications/DockerClone-beta.app" ]] || { echo "WRONG: beta bundle preserved (case 3)"; exit 1; }
+[[ -d "$HOME/Applications/DockerClone.app" ]] || { echo "WRONG: survivor removed (case 3)"; exit 1; }
+[[ -d "$HOME/.docker/buildx" ]] || { echo "WRONG: buildx data taken despite surviving sibling (case 3)"; exit 1; }
 
 # Case 4: inverse direction: uninstalling the base-named install while the
 # hyphen-suffixed sibling survives. The discovery name ("RevBase") is

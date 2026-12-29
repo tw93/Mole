@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // scanState describes measurement coverage within Mole's scan filters, not an
@@ -607,12 +610,11 @@ func fileEntryName(f fileEntry) string { return f.Name }
 func fileEntryPath(f fileEntry) string { return f.Path }
 func dirEntryPath(e dirEntry) string   { return e.Path }
 
-// filterMatchesPrepared reports whether an item with the given name and path
-// matches a pre-lowercased substring query using a cached home prefix.
-// Single source of truth for both the Top-files and directory filters.
-func filterMatchesPrepared(name, path, needle, home string) bool {
-	return strings.Contains(strings.ToLower(name), needle) ||
-		strings.Contains(strings.ToLower(displayPathWithHome(path, home)), needle)
+// macOS can return a decomposed accent where the keyboard types one rune.
+// Compose before lowercasing (İ and I + combining dot) and keep the
+// original path for navigation and file operations.
+func filterText(s string) string {
+	return strings.ToLower(norm.NFC.String(s))
 }
 
 // filterByQuery returns the items matching query, or the original slice
@@ -621,11 +623,33 @@ func filterByQuery[T any](all []T, query string, nameOf, pathOf func(T) string) 
 	if query == "" {
 		return all
 	}
-	needle := strings.ToLower(query)
+	needle := filterText(query)
 	home := resolveDisplayHome()
+	singleComponent := !strings.Contains(needle, "/")
+	var lastPath string
+	var pathMatches bool
 	out := make([]T, 0, min(len(all), 64))
 	for _, item := range all {
-		if filterMatchesPrepared(nameOf(item), pathOf(item), needle, home) {
+		name := nameOf(item)
+		if strings.Contains(filterText(name), needle) {
+			out = append(out, item)
+			continue
+		}
+
+		// A query without a slash can't span components. When we've
+		// already checked the basename, normalize the parent once for
+		// adjacent siblings. Keep the full path for aliases and ~ itself.
+		path := pathOf(item)
+		if singleComponent && path != home {
+			if dir, base := filepath.Split(path); base == name {
+				path = dir
+			}
+		}
+		if path != lastPath {
+			lastPath = path
+			pathMatches = strings.Contains(filterText(displayPathWithHome(path, home)), needle)
+		}
+		if pathMatches {
 			out = append(out, item)
 		}
 	}

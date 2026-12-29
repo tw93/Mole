@@ -3362,14 +3362,20 @@ set -euo pipefail
 
 protected="$HOME/www/protected/node_modules"
 unprotected="$HOME/www/unprotected/node_modules"
-mkdir -p "$protected" "$unprotected" "$HOME/.config/mole" "$HOME/.cache/mole"
+# Stored decomposed, as Foundation writes it, and typed composed in the list.
+decomposed="$HOME/www/"$'cafe\xcc\x81'"/node_modules"
+composed="$HOME/www/"$'caf\xc3\xa9'"/node_modules"
+mkdir -p "$protected" "$unprotected" "$decomposed" "$HOME/.config/mole" "$HOME/.cache/mole"
+printf 'keep\n' > "$decomposed/keep.js"
+touch "${decomposed%/*}/package.json"
+touch -t 202001010101 "$decomposed/keep.js" "$decomposed" "${decomposed%/*}/package.json" "${decomposed%/*}"
 printf 'keep\n' > "$protected/keep.js"
 printf 'remove\n' > "$unprotected/remove.js"
 touch "$HOME/www/protected/package.json" "$HOME/www/unprotected/package.json"
 touch -t 202001010101 \
     "$protected/keep.js" "$protected" "$HOME/www/protected/package.json" "$HOME/www/protected" \
     "$unprotected/remove.js" "$unprotected" "$HOME/www/unprotected/package.json" "$HOME/www/unprotected"
-printf '%s\n' "$protected" > "$HOME/.config/mole/whitelist"
+printf '%s\n' "$protected" "$composed" > "$HOME/.config/mole/whitelist"
 
 export MOLE_SKIP_MAIN=1
 export MOLE_TEST_NO_AUTH=1
@@ -3377,7 +3383,7 @@ source "$PROJECT_ROOT/bin/purge.sh"
 purge_node_modules_is_protected() { return 1; }
 PURGE_SEARCH_PATHS=("$HOME/www")
 scan_purge_targets() {
-    printf '%s\n' "$protected" "$unprotected" > "$2"
+    printf '%s\n' "$protected" "$unprotected" "$decomposed" > "$2"
 }
 get_dir_size_kb() {
     [[ "$1" == "$protected" ]] && touch "$HOME/unexpected-protected-size"
@@ -3400,6 +3406,7 @@ done
 [[ "$protected_loaded" == "true" ]] || exit 1
 [[ ! -e "$HOME/unexpected-protected-size" ]] || exit 1
 [[ -d "$protected" ]] || exit 1
+[[ -d "$decomposed" ]] || { echo "LOST_DECOMPOSED"; exit 1; }
 [[ ! -e "$unprotected" ]] || exit 1
 EOF
 

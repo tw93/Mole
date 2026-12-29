@@ -537,7 +537,7 @@ for mode in cwd args idle error partial signal; do
                 *) printf 'p123\nfcwd\nn/unrelated\n' ;;
             esac
         else
-            [[ "$1" == pgrep && "$3" == *'name\[1\]'* ]] || return 2
+            [[ "$1" == pgrep && "${!#}" == *'name\[1\]'* ]] || return 2
             [[ "$mode" == args ]]
         fi
     }
@@ -2320,6 +2320,38 @@ SCRIPT
     [ "$output" = $'active=0\nother/active=1\nidle=1' ] || { echo "$output"; return 1; }
 }
 
+@test "purge relative argument check reads only the current user's processes" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+# pgrep over two users' processes. lsof lists only the current user's, so
+# another user's process never has a cwd in the evidence.
+run_with_timeout() {
+    shift
+    [[ "$1" == pgrep ]] || return 2
+    local found=false
+    if [[ " $* " != *" -u $(id -u) "* ]]; then
+        echo "201 /usr/sbin/distnoted agent"
+        found=true
+    fi
+    if [[ -n "$own_command" ]]; then
+        echo "$own_command"
+        found=true
+    fi
+    [[ "$found" == true ]]
+}
+_purge_outside_process_among() { [[ "$1" == 456 ]]; }
+evidence=$'p456\nfcwd\nn/work/tools'
+for own_command in "" "123 node agent/server.js" "456 perl ../agent/server.py"; do
+    rc=0
+    _purge_relative_project_args "/work/agent" "$evidence" "" || rc=$?
+    echo "[$own_command] $rc"
+done
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = $'[] 1\n[123 node agent/server.js] 2\n[456 perl ../agent/server.py] 0' ] || { echo "$output"; return 1; }
+}
+
 @test "missing process cwd and ambiguous spaced arguments cannot establish idle" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SCRIPT'
 set -euo pipefail
@@ -2345,4 +2377,67 @@ _purge_relative_project_args "/" "$evidence" "" || rc=$?
 [[ $rc -eq 2 ]] || exit 1
 SCRIPT
     [ "$status" -eq 0 ]
+}
+
+@test "mo purge explains kept Bun node_modules with no install record on empty and non-empty scans (#2766)" {
+    local root="$HOME/bun-purge-notice"
+    mkdir -p "$root/bun-hoisted/node_modules/is-odd" "$root/bun-isolated/node_modules/.bun"
+    printf '{"name":"bun-hoisted"}\n' > "$root/bun-hoisted/package.json"
+    printf '{}\n' > "$root/bun-hoisted/bun.lock"
+    printf 'module.exports = 1;\n' > "$root/bun-hoisted/node_modules/is-odd/index.js"
+    printf '{"name":"bun-isolated"}\n' > "$root/bun-isolated/package.json"
+    printf 'lockb' > "$root/bun-isolated/bun.lockb"
+    mkdir -p "$HOME/.config/mole"
+    printf '%s\n' "$root" > "$HOME/.config/mole/purge_paths"
+
+    run env HOME="$HOME" MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" purge --dry-run < /dev/null
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Kept node_modules in projects with a Bun lockfile but no matching install record."* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"No old project artifacts to clean"* ]] || { echo "$output"; return 1; }
+    [ -d "$root/bun-hoisted/node_modules" ]
+    [ -d "$root/bun-isolated/node_modules" ]
+
+    # With a recent npm project beside the Bun one, --dry-run hits "No items selected"
+    # and still explains why the Bun node_modules folders were kept.
+    mkdir -p "$root/npm-recent/node_modules/pkg"
+    printf '{"name":"npm-recent"}\n' > "$root/npm-recent/package.json"
+    printf '{}\n' > "$root/npm-recent/package-lock.json"
+    printf '{}\n' > "$root/npm-recent/node_modules/.package-lock.json"
+    touch -t 202001010000 "$root/npm-recent/node_modules/pkg"
+
+    run env HOME="$HOME" MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" purge --dry-run < /dev/null
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Kept node_modules in projects with a Bun lockfile but no matching install record."* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"No items selected"* ]] || { echo "$output"; return 1; }
+
+    rm -rf "$root"
+}
+
+@test "mo purge skips Bun notice for mixed npm-installed projects and authored or whitelisted folders (#2766)" {
+    local root="$HOME/bun-purge-no-notice"
+    mkdir -p "$root/mixed/node_modules/pkg" "$root/authored/node_modules/.git" "$root/whitelisted/node_modules/pkg"
+    printf '{"name":"mixed"}\n' > "$root/mixed/package.json"
+    printf '{}\n' > "$root/mixed/bun.lock"
+    printf '{}\n' > "$root/mixed/package-lock.json"
+    printf 'old\n' > "$root/mixed/node_modules/pkg/index.js"
+    touch -t 202001010000 "$root/mixed/node_modules/pkg/index.js"
+    printf '{}\n' > "$root/mixed/node_modules/.package-lock.json"
+    touch -t 202001010100 "$root/mixed/node_modules/.package-lock.json" "$root/mixed/node_modules"
+
+    printf '{"name":"authored"}\n' > "$root/authored/package.json"
+    printf '{}\n' > "$root/authored/bun.lock"
+
+    printf '{"name":"whitelisted"}\n' > "$root/whitelisted/package.json"
+    printf '{}\n' > "$root/whitelisted/bun.lock"
+
+    mkdir -p "$HOME/.config/mole"
+    printf '%s\n' "$root" > "$HOME/.config/mole/purge_paths"
+    printf '%s\n' "$root/whitelisted/node_modules" > "$HOME/.config/mole/whitelist"
+
+    run env HOME="$HOME" MOLE_TEST_NO_AUTH=1 "$PROJECT_ROOT/mole" purge --dry-run < /dev/null
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" != *"Kept node_modules in projects with a Bun lockfile"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"mixed/node_modules"* ]] || { echo "$output"; return 1; }
+
+    rm -rf "$root" "$HOME/.config/mole/whitelist"
 }
