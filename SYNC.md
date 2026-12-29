@@ -2,6 +2,14 @@
 
 This is the synchronization entry point for **Mole CLI (Windows)**, branch `windows` of `tw93/Mole`. Workflow and the four canonical product names are in [AGENTS.md](AGENTS.md#product-synchronization). Source review baseline: `ab9e2b7e`, 2026-10-15, Asia/Singapore. The initial source/record review did not establish runtime acceptance or release delivery; dated receipts below keep those layers separate. Record reconciliation on 2026-10-25 froze `windows` at `9c408d72` and `main` at `2fb59782`, both matching their remote refs after that initial fetch. Release candidate source heads are `main` at `8eb31131` and `windows` at `b04cb5ac`; dated earlier receipts below keep their original scope.
 
+## 2026-12-29: Purge nested `.git` walk and Unity discovery pruning (`#2754`)
+
+Source: Mole CLI (Windows) issue `#2754`, zero-flag performance improvements landed on `windows` (2026-12-29).
+
+| Change | Destinations | Evidence and next check |
+| --- | --- | --- |
+| Replace `Get-TreeItemsNoFollow` inside `Test-PurgeArtifactContent` with directory-only breadth-first `Test-PurgeNestedGit` in `bin/purge.ps1` (checking `.git` directories, worktree/submodule files and links without traversing reparse points or allocating per-file snapshots, failing closed on timeout, unreadable directories or reparse-point swaps) and prune Unity `Assets`, `Library`, `Temp` and `Packages` directories during `Get-PurgeProjectDirectories` discovery when both `Assets/` and `ProjectSettings\ProjectVersion.txt` are present, without adding `--unity` or targeting Unity `Library/`/`Temp/` (`#2754`) | Implemented (Mole CLI (Windows), `bin/purge.ps1`, this commit); Not applicable (Mole CLI (macOS): `lib/clean/project.sh` already uses `find ... -name .git -print -quit` and prunes `Library` in `PURGE_WALK_PRUNE_DIRS`, no PowerShell snapshot walk; Mole for Windows, Mole Mac: native GUI apps without `mo purge` PowerShell discovery) | ThinkPad Win11 PowerShell 5.1: 5 new/updated tests red on old `bin/purge.ps1` (`43 passed, 5 failed`), then `PurgeBoundary.Tests.ps1`, `DryRun.Tests.ps1` and `CleanupBoundary.Tests.ps1` `101 passed, 0 failed`; `bin/purge.ps1 -DryRun` exit 0 on Unity + Node fixture; 2,000-file benchmark `1569ms -> 93ms`. GitHub Actions `Check` and `Validation` (PS 5.1 + pwsh 7) run on push. |
+
 ## 2026-12-27: Disk rate floor, overview total and the mise owner check
 
 Source: Mole CLI (macOS) `dc741048` (`#2716`), `d6707e12` (`#2694`) and `18dbd082` (`#2608`), read against this branch and landed on `windows` (`32663ef1`, `66d0b83d`, `601dcf88`, 2026-12-27).

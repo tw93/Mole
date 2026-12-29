@@ -128,8 +128,105 @@ Describe 'Purge project boundaries' {
 
     It 'keeps candidates when the content walk is incomplete' {
         $root = New-PurgeFixture
-        Mock Get-TreeItemsNoFollow { throw 'fixture walk timeout' }
+        Mock Test-PurgeNestedGit { throw 'fixture walk timeout' }
         @(Find-ProjectArtifacts $root).Count | Should -Be 0
+    }
+
+    It 'keeps nested git worktree or submodule pointer files and ignores .gitignore' {
+        $root = New-PurgeFixture
+        $artifact = Join-Path $root 'node_modules'
+        Set-Content -LiteralPath (Join-Path $artifact '.gitignore') -Value '*.tmp'
+        Test-PurgeNestedGit -Path $artifact | Should -BeFalse
+        @(Find-ProjectArtifacts $root).Count | Should -Be 1
+
+        $nested = Join-Path $artifact 'subpkg'
+        $null = New-Item -ItemType Directory -Path $nested
+        Set-Content -LiteralPath (Join-Path $nested '.git') -Value 'gitdir: ../../.git/modules/subpkg'
+        Test-PurgeNestedGit -Path $artifact | Should -BeTrue
+        @(Find-ProjectArtifacts $root).Count | Should -Be 0
+    }
+
+    It 'checks nested git without following junctions and still catches a .git link' {
+        $root = New-PurgeFixture
+        $artifact = Join-Path $root 'node_modules'
+        $outside = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path (Join-Path $outside '.git')
+        $null = New-Item -ItemType Junction -Path (Join-Path $artifact 'linked-pkg') -Target $outside
+        Test-PurgeNestedGit -Path $artifact | Should -BeFalse
+        @(Find-ProjectArtifacts $root).Count | Should -Be 1
+
+        $emptyTarget = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $emptyTarget
+        $sub = Join-Path $artifact 'nested'
+        $null = New-Item -ItemType Directory -Path $sub
+        $null = New-Item -ItemType Junction -Path (Join-Path $sub '.git') -Target $emptyTarget
+        Test-PurgeNestedGit -Path $artifact | Should -BeTrue
+        @(Find-ProjectArtifacts $root).Count | Should -Be 0
+
+        $linkedRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Junction -Path $linkedRoot -Target $emptyTarget
+        { Test-PurgeNestedGit -Path $linkedRoot } | Should -Throw '*reparse point*'
+    }
+
+    It 'skips Unity heavy folders during project discovery while keeping top-level and sibling projects' {
+        $workspace = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $game = Join-Path $workspace 'MyUnityGame'
+        foreach ($rel in @(
+            'Assets\Plugins\pkg',
+            'Library\PackageCache\com.example',
+            'Temp\staging',
+            'Packages\local-pkg',
+            'ProjectSettings',
+            'obj',
+            'tools\node_modules'
+        )) {
+            $null = New-Item -ItemType Directory -Path (Join-Path $game $rel) -Force
+        }
+        Set-Content -LiteralPath (Join-Path $game 'ProjectSettings\ProjectVersion.txt') -Value 'm_EditorVersion: 2022.3.62f3c1'
+        Set-Content -LiteralPath (Join-Path $game 'Assembly-CSharp.csproj') -Value '<Project />'
+        Set-Content -LiteralPath (Join-Path $game 'obj\build.tmp') -Value 'fixture'
+        Set-Content -LiteralPath (Join-Path $game 'Library\artifact.db') -Value 'fixture'
+        Set-Content -LiteralPath (Join-Path $game 'Temp\scratch.tmp') -Value 'fixture'
+        foreach ($nestedMarker in @(
+            'Assets\Plugins\pkg\package.json',
+            'Library\PackageCache\com.example\package.json',
+            'Temp\staging\package.json',
+            'Packages\local-pkg\package.json'
+        )) {
+            Set-Content -LiteralPath (Join-Path $game $nestedMarker) -Value '{}'
+        }
+        Set-Content -LiteralPath (Join-Path $game 'tools\package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $game 'tools\node_modules\payload.txt') -Value 'fixture'
+
+        Test-PurgeUnityProject -ProjectPath $game | Should -BeTrue
+        $discovered = @(Get-PurgeProjectDirectories $workspace | ForEach-Object Path)
+        $discovered | Should -Contain $game
+        $discovered | Should -Contain (Join-Path $game 'tools')
+        $discovered.Count | Should -Be 2
+
+        $artifactNames = @(Find-ProjectArtifacts $game | ForEach-Object Name)
+        $artifactNames | Should -Contain 'obj'
+        $artifactNames | Should -Not -Contain 'Library'
+        $artifactNames | Should -Not -Contain 'Temp'
+    }
+
+    It 'still recurses into Assets and Packages when a folder is not a Unity project' {
+        $workspace = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $web = Join-Path $workspace 'web-monorepo'
+        foreach ($rel in @('Assets\ui', 'Packages\core', 'ProjectSettings')) {
+            $null = New-Item -ItemType Directory -Path (Join-Path $web $rel) -Force
+        }
+        Set-Content -LiteralPath (Join-Path $web 'Assets\ui\package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $web 'Packages\core\package.json') -Value '{}'
+
+        Test-PurgeUnityProject -ProjectPath $web | Should -BeFalse
+        $discovered = @(Get-PurgeProjectDirectories $workspace | ForEach-Object Path)
+        $discovered | Should -Contain (Join-Path $web 'Assets\ui')
+        $discovered | Should -Contain (Join-Path $web 'Packages\core')
+
+        # A ProjectVersion.txt directory is not a Unity version file.
+        $null = New-Item -ItemType Directory -Path (Join-Path $web 'ProjectSettings\ProjectVersion.txt') -Force
+        Test-PurgeUnityProject -ProjectPath $web | Should -BeFalse
     }
 
     It 'does not discover dependency packages as independent projects' {

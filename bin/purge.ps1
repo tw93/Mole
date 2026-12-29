@@ -317,6 +317,50 @@ function Test-PurgeArtifactKind {
     catch { return $false }
 }
 
+# Fast directory-only breadth-first check for any nested .git entry (directory,
+# worktree/submodule file, or link) without per-file snapshot allocations or
+# traversing reparse points. Throws on timeout, unreadable directories, or a
+# directory swapped to a reparse point so callers fail closed.
+function Test-PurgeNestedGit {
+    param([string]$Path)
+
+    $walkTimer = [Diagnostics.Stopwatch]::StartNew()
+    $fullPath = [System.IO.Path]::GetFullPath($Path)
+    $rootAttrs = [System.IO.File]::GetAttributes($fullPath)
+    if (($rootAttrs -band [System.IO.FileAttributes]::Directory) -eq 0) { return $false }
+    if (($rootAttrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Refusing to walk reparse point: $fullPath"
+    }
+
+    $pending = New-Object 'System.Collections.Generic.Queue[System.IO.DirectoryInfo]'
+    $pending.Enqueue([System.IO.DirectoryInfo]::new($fullPath))
+
+    while ($pending.Count -gt 0) {
+        if ($walkTimer.Elapsed.TotalSeconds -ge 15) { throw 'Cleanup walk timed out' }
+        $current = $pending.Dequeue()
+        $attrs = [System.IO.File]::GetAttributes($current.FullName)
+        if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Directory changed to reparse point: $($current.FullName)"
+        }
+        foreach ($gitEntry in $current.EnumerateFileSystemInfos('.git')) {
+            if ([string]::Equals($gitEntry.Name, '.git', [StringComparison]::OrdinalIgnoreCase)) {
+                return $true
+            }
+        }
+        foreach ($subDir in $current.EnumerateDirectories()) {
+            if ($walkTimer.Elapsed.TotalSeconds -ge 15) { throw 'Cleanup walk timed out' }
+            if ([string]::Equals($subDir.Name, '.git', [StringComparison]::OrdinalIgnoreCase)) {
+                return $true
+            }
+            if (($subDir.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                $pending.Enqueue($subDir)
+            }
+        }
+    }
+
+    return $false
+}
+
 # Eligibility is checked at discovery and again after the delete helper sizes
 # the candidate. Neither a familiar directory name nor Git ignore state proves
 # that its contents are disposable.
@@ -328,9 +372,7 @@ function Test-PurgeArtifactContent {
         $project = [IO.Path]::GetFullPath($ProjectPath).TrimEnd('\')
         if (-not [string]::Equals([IO.Path]::GetDirectoryName($snapshot.Path), $project, [StringComparison]::OrdinalIgnoreCase)) { return $false }
         if (Test-Path -LiteralPath $Path -PathType Container) {
-            foreach ($child in Get-TreeItemsNoFollow -Path $Path) {
-                if ($child.Name -eq '.git') { return $false }
-            }
+            if (Test-PurgeNestedGit -Path $Path) { return $false }
         }
         # Determine repository membership without turning a failed Git command
         # into evidence that this is an unversioned directory.
@@ -489,6 +531,32 @@ function Get-PurgeArtifactHold {
     return $null
 }
 
+# Identify a Unity project by both its Assets directory and ProjectSettings\ProjectVersion.txt.
+# Plain mo purge never targets Unity Library/ or Temp/, and pruning these heavy folders
+# during project discovery keeps the 15s scan budget from stalling inside Unity trees.
+function Test-PurgeUnityProject {
+    param([string]$ProjectPath)
+
+    try {
+        $assetsAttr = [System.IO.File]::GetAttributes((Join-Path $ProjectPath 'Assets'))
+        if (($assetsAttr -band [System.IO.FileAttributes]::Directory) -eq 0 -or
+            ($assetsAttr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            return $false
+        }
+        $settingsPath = Join-Path $ProjectPath 'ProjectSettings'
+        $settingsAttr = [System.IO.File]::GetAttributes($settingsPath)
+        if (($settingsAttr -band [System.IO.FileAttributes]::Directory) -eq 0 -or
+            ($settingsAttr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            return $false
+        }
+        $versionAttr = [System.IO.File]::GetAttributes((Join-Path $settingsPath 'ProjectVersion.txt'))
+        return (($versionAttr -band [System.IO.FileAttributes]::Directory) -eq 0)
+    }
+    catch {
+        return $false
+    }
+}
+
 function Get-PurgeProjectDirectories {
     param([string]$Root)
     $pending = New-Object System.Collections.Generic.Stack[object]
@@ -500,6 +568,10 @@ function Get-PurgeProjectDirectories {
     }
     [void]$excluded.Add('.git')
     [void]$excluded.Add('.idea')
+    $unitySkipped = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in @('Assets', 'Library', 'Temp', 'Packages')) {
+        [void]$unitySkipped.Add($name)
+    }
 
     while ($pending.Count -gt 0) {
         if ($timer.Elapsed.TotalSeconds -ge 15) { return }
@@ -517,18 +589,32 @@ function Get-PurgeProjectDirectories {
 
         $markerName = $null
         $canRecurse = ($directory.Depth -lt 4)
+        $hasAssetsDir = $false
+        $hasProjectSettingsDir = $false
+        $subDirs = New-Object 'System.Collections.Generic.List[System.IO.DirectoryInfo]'
         foreach ($child in $entries) {
             if ($timer.Elapsed.TotalSeconds -ge 15) { return }
             if ($child -is [System.IO.DirectoryInfo]) {
                 if ($canRecurse -and -not $excluded.Contains($child.Name) -and
                     ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
-                    $pending.Push(@{ Path = $child.FullName; Depth = $directory.Depth + 1 })
+                    if ([string]::Equals($child.Name, 'Assets', [StringComparison]::OrdinalIgnoreCase)) {
+                        $hasAssetsDir = $true
+                    }
+                    elseif ([string]::Equals($child.Name, 'ProjectSettings', [StringComparison]::OrdinalIgnoreCase)) {
+                        $hasProjectSettingsDir = $true
+                    }
+                    [void]$subDirs.Add($child)
                 }
             }
             elseif ($null -eq $markerName -and
                 $child.Name -match '^(package\.json|composer\.json|Cargo\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|requirements\.txt|pyproject\.toml|.+\.(csproj|fsproj|vbproj|sln))$') {
                 $markerName = $child.Name
             }
+        }
+        $isUnityProject = $hasAssetsDir -and $hasProjectSettingsDir -and (Test-PurgeUnityProject -ProjectPath $directory.Path)
+        foreach ($subDir in $subDirs) {
+            if ($isUnityProject -and $unitySkipped.Contains($subDir.Name)) { continue }
+            $pending.Push(@{ Path = $subDir.FullName; Depth = $directory.Depth + 1 })
         }
         if ($markerName) { [pscustomobject]@{ Path = $directory.Path; Marker = $markerName } }
     }
