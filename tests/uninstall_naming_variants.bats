@@ -430,6 +430,74 @@ find_app_files 'invalid_bundle' ''"
     [[ "$result" != *"raycast-x.raycast"* ]] || return 1
 }
 
+@test "find_app_files takes Raycast's folders and leaves Raycast Agents' when uninstalling Raycast" {
+    # Both lists come from the Homebrew casks, plus the RaycastAppIntents container.
+    local -a own=(
+        "Application Scripts/com.raycast.macos.BrowserExtension"
+        "Application Scripts/SY64MV22J9.com.raycast.macos.shared"
+        "Application Support/.com.raycast.macos.backups"
+        "Application Support/com.raycast.macos"
+        "Application Support/com.raycast.shared"
+        "Caches/com.raycast.macos"
+        "Caches/com.raycast.macos.accessibility"
+        "Caches/com.raycast.macos.pasteboard"
+        "Caches/SentryCrash/Raycast Accessibility"
+        "Caches/SentryCrash/Raycast"
+        "Containers/com.raycast.macos.BrowserExtension"
+        "Containers/com.raycast.macos.RaycastAppIntents"
+        "Group Containers/SY64MV22J9.com.raycast.macos.shared"
+        "HTTPStorages/com.raycast.macos"
+        "Logs/com.raycast.macos"
+        "WebKit/com.raycast.macos"
+    )
+    local -a other=(
+        "Application Support/com.raycast.agents"
+        "Caches/com.raycast.agents"
+        "Caches/com.raycast.agents.updater"
+        "Caches/Raycast Agents Updater"
+        "Caches/SentryCrash/Raycast Agents Updater"
+        "Caches/SentryCrash/Raycast Agents"
+        "Logs/com.raycast.agents"
+        "WebKit/com.raycast.agents"
+    )
+    local path
+    for path in "${own[@]}" "${other[@]}"; do
+        mkdir -p "$HOME/Library/$path"
+    done
+
+    result=$(find_app_files "com.raycast.macos" "Raycast")
+
+    for path in "${own[@]}"; do
+        grep -Fxq -- "$HOME/Library/$path" <<< "$result" || return 1
+    done
+    for path in "${other[@]}"; do
+        if grep -Fxq -- "$HOME/Library/$path" <<< "$result"; then
+            return 1
+        fi
+    done
+}
+
+@test "find_app_system_files leaves Raycast Agents' system folder when uninstalling Raycast" {
+    local fake_support="$HOME/system-support"
+    mkdir -p "$fake_support/com.raycast.macos" "$fake_support/com.raycast.agents" \
+        "$fake_support/Raycast Agents"
+    # Redirect the system root, not the find predicates, to match real names.
+    _mole_uninstall_materialize_find0() {
+        local out="$1" base="$2"
+        shift 2
+        case "$base" in
+            "/Library/Application Support") /usr/bin/find "$fake_support" "$@" > "$out" ;;
+            *) : > "$out" ;;
+        esac
+    }
+
+    result=$(find_app_system_files "com.raycast.macos" "Raycast")
+
+    [[ "$result" == *"/com.raycast.macos"* ]] || return 1
+    [[ "$result" != *"com.raycast.agents"* ]] || return 1
+    [[ "$result" != *"Raycast Agents"* ]] || return 1
+}
+
 @test "find_app_files derives a camel-split data dir from the bundle leaf (AyuGram Desktop)" {
     # tdesktop forks: display name "AyuGram", bundle one.ayugram.AyuGramDesktop,
     # data at "Application Support/AyuGram Desktop". No display-name variant
@@ -768,6 +836,30 @@ _naming_write_bundle_name() {
     [[ "$result" != *"Thunderbird"* ]] || return 1
     result=$(find_app_files "com.logi.optionsplus" "Logi Options+")
     [[ "$result" != *"login"* && "$result" != *"Logic"* ]]
+}
+
+@test "find_app_files takes Xcode's toolchain caches by bundle id, not by a name holding Xcode" {
+    local developer="$HOME/Library/Developer"
+    mkdir -p "$developer/Xcode/DerivedData" "$developer/CoreSimulator/Caches" "$HOME/.Xcode"
+
+    # A renamed copy keeps Xcode's bundle id.
+    local name expected
+    for name in "Xcode" "Xcode-beta" "Xcode-16.2"; do
+        result=$(find_app_files "com.apple.dt.Xcode" "$name")
+        for expected in "$developer/Xcode/DerivedData" "$developer/CoreSimulator/Caches" "$HOME/.Xcode"; do
+            grep -Fxq -- "$expected" <<< "$result" || return 1
+        done
+    done
+
+    # Other apps with Xcode in their name, and an app whose id could not be read.
+    local app
+    for app in "com.xcodesorg.xcodesapp|Xcodes" "com.github.CopilotForXcode|Copilot for Xcode" "unknown|Xcode"; do
+        result=$(find_app_files "${app%|*}" "${app#*|}")
+        [[ "$result" != *"$developer/"* && "$result" != *"$HOME/.Xcode"* ]] || {
+            echo "$app claimed: $result"
+            return 1
+        }
+    done
 }
 
 @test "find_app_system_files leaves the family's system folders to another installed build" {

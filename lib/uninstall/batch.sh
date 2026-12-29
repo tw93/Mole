@@ -2544,10 +2544,9 @@ _batch_scan_app_details_impl() {
         # dirs like "/Library/Application Support/"). Skip discovery entirely
         # and remove just the app bundle.
         if [[ -n "$discovery_app_name" ]]; then
-            # Under the sibling guard, also disable the regex-keyed toolchain
-            # heuristics in find_app_files (DerivedData, DeviceSupport, ...):
-            # they match "Xcode-beta" by substring and would still queue
-            # caches the surviving install uses.
+            # Under the sibling guard, also disable the toolchain heuristics
+            # in find_app_files: several match the app name by substring and
+            # would still queue caches the surviving install uses.
             local sibling_survives=0
             [[ "$sibling_guard" != "none" ]] && sibling_survives=1
             _batch_scan_stage="leftover scan"
