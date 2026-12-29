@@ -498,9 +498,10 @@ opt_quarantine_cleanup() {
         return 0
     fi
 
+    # Protection keeps every row, so "already clean" would be a guess.
     if should_protect_path "$quarantine_db"; then
-        opt_msg "Quarantine database already clean"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        opt_msg "Quarantine cleanup skipped, database is protected"
+        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
         return 0
     fi
 
