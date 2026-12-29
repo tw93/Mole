@@ -782,7 +782,7 @@ _MOLE_SAFE_REMOVE_FINAL_GUARD=outer_guard
 outer_guard() {
     [[ "$scenario" != outer ]] || { touch "$HOME/outer-guard"; return 1; }
 }
-_mole_paths_have_open_handle() {
+_installer_restore_image_open() {
     [[ "$1" == "${INSTALLER_PATHS[0]}" ]] || return 2
     probes=$((probes + 1))
     if [[ "$scenario" == outer ]]; then return 1; fi
@@ -815,6 +815,31 @@ rc=0
 execute_installer_delete_plan || rc=$?
 [[ $rc == "$INSTALLER_EXIT_INCOMPLETE" && -f "$2" && $total_deleted == 0 ]] || exit 1
 [[ "${INSTALLER_DELETE_FAILURES[0]}" == *"check the download"* ]] || exit 1
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "installer deletes an idle restore image without a password and keeps an open one" {
+    require_zip_support || return 0
+    local image="$HOME/Downloads/iPhone17,1_18.0_22A000_Restore.ipsw"
+    make_restore_image "$image"
+    run env MOLE_DRY_RUN=0 MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash -euo pipefail -s -- "$PROJECT_ROOT/bin/installer.sh" "$image" <<'EOF'
+source "$1"
+INSTALLER_PATHS=("$2")
+INSTALLER_SIZES=("$(installer_file_size_bytes "$2")")
+attempt() {
+    rc=0
+    reset_installer_delete_results
+    build_installer_delete_plan 0
+    execute_installer_delete_plan || rc=$?
+}
+exec 9< "$2"
+attempt
+exec 9<&-
+[[ $rc == "$INSTALLER_EXIT_INCOMPLETE" && -f "$2" ]] || { echo "open: $rc"; exit 1; }
+[[ "${INSTALLER_DELETE_FAILURES[0]}" == *"image in use"* ]] || { echo "${INSTALLER_DELETE_FAILURES[0]}"; exit 1; }
+attempt
+[[ $rc == 0 && ! -e "$2" && $total_deleted == 1 ]] || { echo "idle: $rc ${INSTALLER_DELETE_FAILURES[*]-}"; exit 1; }
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }

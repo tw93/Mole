@@ -858,6 +858,20 @@ build_installer_delete_plan() {
     [[ ${#INSTALLER_DELETE_PATHS[@]} -gt 0 ]]
 }
 
+# Is the image open? 0 = in use, 1 = idle, 2 = could not tell. A plain lsof
+# sees only the user's own processes, which is where restores and virtual
+# machines run. mo installer never asks for a password, so requiring root's
+# processes too would refuse every image.
+_installer_restore_image_open() {
+    local records="" rc=0
+    records=$(MO_DEBUG=0 run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" \
+        /usr/sbin/lsof -F n -- "$1" 2>&1 < /dev/null) || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 || $'\n'"$records" == *$'\nn'* ]] && return 0
+    [[ $rc -eq 1 && -z "$records" ]] && return 1
+    return 2
+}
+
 _installer_restore_image_idle() {
     if [[ -n "$_MOLE_INSTALLER_OUTER_GUARD" ]]; then
         [[ "$_MOLE_INSTALLER_OUTER_GUARD" != _installer_restore_image_idle ]] || return 1
@@ -866,13 +880,13 @@ _installer_restore_image_idle() {
     fi
     [[ ! -L "$HOME/Downloads" && ! -L "$1" && -f "$1" && -O "$1" ]] || return 1
     local rc=0
-    _mole_paths_have_open_handle "$1" || rc=$?
+    _installer_restore_image_open "$1" || rc=$?
     [[ $rc -eq 1 ]] && return 0
     mole_rc_signal "$rc" && return "$rc"
     if [[ $rc -eq 0 ]]; then
         _MOLE_INSTALLER_FAILURE_REASON="image in use, finish the restore and retry mo installer"
     else
-        _MOLE_INSTALLER_FAILURE_REASON="could not check image use, close device tools and retry mo installer"
+        _MOLE_INSTALLER_FAILURE_REASON="could not check image use, retry mo installer"
     fi
     return 1
 }
