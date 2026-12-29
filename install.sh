@@ -1499,7 +1499,9 @@ download_binary() {
         return 0
     fi
 
-    if [[ "${MOLE_EDGE_INSTALL:-}" == "true" ]]; then
+    # mo update --nightly passes MOLE_VERSION=main without the positional
+    # argument that sets MOLE_EDGE_INSTALL. Use the same channel as the receipt.
+    if [[ "$(resolve_install_channel)" != "stable" ]]; then
         if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
             rm -f "$staged_path"
             log_error "MOLE_REQUIRE_ATTESTATION=1 set; refusing unverified local source build for ${binary_name}"
