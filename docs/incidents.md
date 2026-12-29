@@ -77,3 +77,4 @@ record which rows it finds.
 | I-46 | 2026-12-27 | `mo status` could spike a disk rate when two samples landed a few milliseconds apart, because the elapsed time had no floor. | unknown | 32663ef1 | unit | `TestCollectDiskIOBoundsAShortSampleGap` |
 | I-47 | 2026-12-27 | The `mo analyze` overview total added folders already inside another row, so it read too high and every percentage too low. | unknown | 66d0b83d | unit | `TestOverviewViewTotalCountsNestedRowsOnce` |
 | I-48 | 2026-12-27 | `mo clean` cleared the mise cache while a `mise` install was still using it. | unknown | 601dcf88 | unit | `Clears the mise cache only while no mise process runs` |
+| I-49 | 2026-12-30 | `mo status --json` always showed zero disk I/O because a single snapshot only read the counters once. | 6e6f6aab | 35349be8 | unit | `TestCollectMeasuresDiskIOOnFirstFullSnapshot` |
