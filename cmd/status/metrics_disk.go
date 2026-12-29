@@ -49,6 +49,7 @@ var skipDiskFSTypes = map[string]bool{
 var (
 	diskPartitionsFunc = disk.Partitions
 	diskUsageFunc      = disk.Usage
+	diskIOCountersFunc = disk.IOCounters
 )
 
 const (
@@ -685,12 +686,14 @@ func uint64AbsDiff(a, b uint64) uint64 {
 	return b - a
 }
 
-func (c *Collector) collectDiskIO(now time.Time) DiskIOStatus {
-	counters, err := disk.IOCounters()
+func (c *Collector) collectDiskIO() DiskIOStatus {
+	counters, err := diskIOCountersFunc()
 	if err != nil {
 		return DiskIOStatus{}
 	}
-	return c.diskIORates(now, counters)
+	// Time the read itself: a full collection gets here after the CPU sample,
+	// and a start-of-collection stamp would shrink the first window.
+	return c.diskIORates(time.Now(), counters)
 }
 
 func (c *Collector) diskIORates(now time.Time, counters map[string]disk.IOCountersStat) DiskIOStatus {

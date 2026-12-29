@@ -1538,3 +1538,63 @@ func TestDiskIORatesFloorsSubsecondInterval(t *testing.T) {
 		t.Fatalf("non-positive elapsed rates = (read=%.2f, write=%.2f), want (2.00, 0.00) MiB/s", fallback.ReadRate, fallback.WriteRate)
 	}
 }
+
+// A one-shot run collects once: the baseline comes from startup, and the window
+// ends when the counters are read, after the CPU sample, not before it.
+func TestCollectReportsDiskIOSinceStartup(t *testing.T) {
+	origRunCmd, origCommandExists := runCmd, commandExists
+	origPartitions, origUsage := diskPartitionsFunc, diskUsageFunc
+	origIOCounters := diskIOCountersFunc
+	origCPU, origMemory, origProcesses := collectCPUFunc, collectMemoryFunc, collectProcessesFunc
+	t.Cleanup(func() {
+		runCmd, commandExists = origRunCmd, origCommandExists
+		diskPartitionsFunc, diskUsageFunc = origPartitions, origUsage
+		diskIOCountersFunc = origIOCounters
+		collectCPUFunc, collectMemoryFunc, collectProcessesFunc = origCPU, origMemory, origProcesses
+	})
+	t.Setenv("HOME", t.TempDir())
+	runCmd = func(context.Context, string, ...string) (string, error) {
+		return "", errors.New("optional metric unavailable")
+	}
+	commandExists = func(string) bool { return false }
+	diskPartitionsFunc = func(bool) ([]disk.PartitionStat, error) { return nil, nil }
+	diskUsageFunc = func(string) (*disk.UsageStat, error) { return nil, errors.New("no disk") }
+	const cpuSample = 500 * time.Millisecond
+	collectCPUFunc = func() (CPUStatus, error) {
+		time.Sleep(cpuSample)
+		return CPUStatus{LogicalCPU: 2}, nil
+	}
+	collectMemoryFunc = func() (MemoryStatus, error) { return MemoryStatus{Total: 8 << 30}, nil }
+	collectProcessesFunc = func(processNameNeeds) (processSample, error) { return processSample{}, nil }
+	var reads uint64
+	diskIOCountersFunc = func(...string) (map[string]disk.IOCountersStat, error) {
+		stat := disk.IOCountersStat{ReadBytes: reads * (5 << 20), WriteBytes: reads * (10 << 20)}
+		reads++
+		return map[string]disk.IOCountersStat{"disk0": stat}, nil
+	}
+
+	got, err := NewCollector(ProcessWatchOptions{}).Collect()
+	if err != nil {
+		t.Fatalf("Collect() error = %v", err)
+	}
+	// 5 MiB read and 10 MiB written over at least the CPU sample.
+	maxRead, maxWrite := 5/cpuSample.Seconds(), 10/cpuSample.Seconds()
+	if got.DiskIO.ReadRate <= 0 || got.DiskIO.ReadRate > maxRead ||
+		got.DiskIO.WriteRate <= 0 || got.DiskIO.WriteRate > maxWrite {
+		t.Fatalf("one-shot disk IO = %+v, want read in (0, %g] and write in (0, %g] MiB/s", got.DiskIO, maxRead, maxWrite)
+	}
+}
+
+func TestNewCollectorSurvivesDiskCounterPanic(t *testing.T) {
+	origIOCounters := diskIOCountersFunc
+	t.Cleanup(func() { diskIOCountersFunc = origIOCounters })
+	diskIOCountersFunc = func(...string) (map[string]disk.IOCountersStat, error) { panic("probe failed") }
+
+	c := NewCollector(ProcessWatchOptions{})
+	diskIOCountersFunc = func(...string) (map[string]disk.IOCountersStat, error) {
+		return map[string]disk.IOCountersStat{"disk0": {ReadBytes: 1 << 30}}, nil
+	}
+	if got := c.collectDiskIO(); got.ReadRate != 0 || got.WriteRate != 0 {
+		t.Fatalf("first good sample = %+v, want zero rates", got)
+	}
+}
