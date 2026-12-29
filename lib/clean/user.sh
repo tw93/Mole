@@ -4574,6 +4574,49 @@ _check_large_file_candidates_body() {
     _report_large_or_stop "Mail data" "$HOME/Library/Mail" || return $?
     _report_large_or_stop "Mail downloads" "$HOME/Library/Mail Downloads" || return $?
 
+    # Rendered footage can outlive its source. Report occupied space only.
+    # Prune unrelated Movies folders before descent. Transcoded Media has a
+    # separate High Quality Media folder that holds optimized footage.
+    local movies="$HOME/Movies"
+    if [[ -n "$_lp_dir" && ! -L "$movies" && -d "$movies" ]]; then
+        local media_deadline=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))
+        local media_rc=0 media_library media_event media_editor media_marker media_render render_timeout
+        run_with_timeout "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$FIND_BSD" -x "$movies" -mindepth 1 -maxdepth 2 \
+            -type d ! -name '*.fcpbundle' ! -name '*.imovielibrary' -prune \
+            \( -path '*.fcpbundle/*' -o -path '*.imovielibrary/*' \) -print0 \
+            > "$_lp_dir/media-events" 2> /dev/null < /dev/null || media_rc=$?
+        if [[ $media_rc -ge 128 ]]; then
+            _mole_record_clean_cancellation "$media_rc"
+            stop_section_spinner
+            return "$media_rc"
+        elif [[ $media_rc -eq 0 ]]; then
+            while IFS= read -r -d '' media_event; do
+                [[ $SECONDS -lt $media_deadline ]] || break
+                media_library="${media_event%/*}"
+                [[ "${media_library%/*}" == "$movies" && ! -L "$media_library" && ! -L "$media_event" ]] || continue
+                [[ ! -L "$media_library/CurrentVersion.flexolibrary" && -f "$media_library/CurrentVersion.flexolibrary" ]] || continue
+                case "$media_library" in
+                    *.fcpbundle)
+                        media_editor="Final Cut Pro"
+                        media_marker="$media_event/CurrentVersion.fcpevent"
+                        ;;
+                    *.imovielibrary)
+                        media_editor="iMovie"
+                        media_marker="$media_event/CurrentVersion.imovieevent"
+                        ;;
+                    *) continue ;;
+                esac
+                [[ ! -L "$media_marker" && -f "$media_marker" ]] || continue
+                media_render="$media_event/Render Files/High Quality Media"
+                [[ ! -L "$media_event/Render Files" && ! -L "$media_render" && -d "$media_render" ]] || continue
+                render_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$media_deadline") || break
+                _report_large_or_stop "$media_editor render files" "$media_render" "$render_timeout" "" exact || return $?
+            done < "$_lp_dir/media-events"
+        else
+            debug_log "Media event listing incomplete (status $media_rc); review skipped"
+        fi
+    fi
+
     # Conductor workspaces and archived chats are authored state, not caches.
     # Report occupied space only; age or a missing worktree registration does
     # not establish that local changes, commits, or context are disposable.
