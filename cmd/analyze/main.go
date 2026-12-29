@@ -238,16 +238,6 @@ func isMemoryFilesystem(fsType int64) bool {
 	return fsType == unix.TMPFS_MAGIC || fsType == unix.RAMFS_MAGIC
 }
 
-func sumKnownEntrySizes(entries []dirEntry) int64 {
-	var total int64
-	for _, entry := range entries {
-		if entry.Size > 0 {
-			total += entry.Size
-		}
-	}
-	return total
-}
-
 func nextPendingOverviewIndex(entries []dirEntry) int {
 	for i, entry := range entries {
 		if entry.Size < 0 {
