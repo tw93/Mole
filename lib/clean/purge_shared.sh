@@ -52,6 +52,36 @@ readonly MOLE_PURGE_TARGETS=(
     ".build"            # Swift Package Manager
 )
 
+# A first run can save a real directory which becomes a link on a later
+# run. In particular, Superset may migrate ~/.superset to ~/.paradev.
+mole_purge_agent_root_redirected() {
+    local path="${1%/}" relative
+    [[ "$path" == "$HOME"/.*/* ]] || return 1
+    relative=${path#"$HOME/"}
+    if declare -F mole_ascii_lowercase > /dev/null; then
+        mole_ascii_lowercase relative "$relative"
+    fi
+    case "$relative" in
+        .cursor/worktrees | .paradev/worktrees | .superset/worktrees)
+            [[ -L "${path%/*}" || -L "$path" ]]
+            ;;
+        .local/share/opencode/worktree)
+            [[ -L "$HOME/.local" || -L "$HOME/.local/share" || -L "${path%/*}" || -L "$path" ]]
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# Use the same fixed directories for purge, project caches and Large files.
+MOLE_AGENT_WORKTREE_ROOTS=("$HOME/.codex/worktrees" "$HOME/.t3/worktrees")
+for _mole_root in "$HOME/.cursor/worktrees" "$HOME/.paradev/worktrees" "$HOME/.superset/worktrees" "$HOME/.local/share/opencode/worktree"; do
+    if ! mole_purge_agent_root_redirected "$_mole_root" && [[ -d "$_mole_root" ]]; then
+        MOLE_AGENT_WORKTREE_ROOTS+=("$_mole_root")
+    fi
+done
+unset _mole_root
+readonly MOLE_AGENT_WORKTREE_ROOTS
+
 readonly MOLE_PURGE_DEFAULT_SEARCH_PATHS=(
     "$HOME/www"
     "$HOME/dev"
@@ -74,9 +104,8 @@ readonly MOLE_PURGE_DEFAULT_SEARCH_PATHS=(
     # the exact containers keeps the checkouts inside them in scope for
     # rebuildable-artifact cleanup without widening discovery to dot
     # directories in general. The worktrees themselves are never removed.
-    "$HOME/.codex/worktrees"
     "$HOME/.claude/worktrees"
-    "$HOME/.t3/worktrees"
+    "${MOLE_AGENT_WORKTREE_ROOTS[@]}"
 )
 
 readonly MOLE_PURGE_MONOREPO_INDICATORS=(
@@ -429,7 +458,9 @@ mole_purge_read_paths_config() {
         [[ -z "$line" || "$line" =~ ^# ]] && continue
         line="${line/#\~/$HOME}"
         # The read-only hint checks the dataless flag before entering a root.
-        if [[ "$path_mode" != literal ]]; then
+        # Preserve an excluded entry literally. Dropping the only configured
+        # root would activate every default instead. Each reader skips it.
+        if [[ "$path_mode" != literal ]] && ! mole_purge_agent_root_redirected "$line"; then
             line=$(mole_purge_resolve_path_case "$line")
         fi
         printf '%s\n' "$line"

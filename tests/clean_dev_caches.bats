@@ -5323,6 +5323,24 @@ EOF
     [ -f "$test_home/.t3/worktrees/project/topic/file" ]
 }
 
+@test "agent checkout roots show the owning app once and leave each checkout alone" {
+    local h="$HOME/wt-checkouts" root owner
+    for root in .cursor/worktrees .local/share/opencode/worktree .superset/worktrees .paradev/worktrees; do
+        mkdir -p "$h/$root/project/topic"
+        touch "$h/$root/project/topic/local.txt"
+    done
+
+    _worktree_hint_run "$h"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    for owner in Cursor OpenCode Superset Paradev; do
+        [[ "$output" == *"$owner"* ]] || { echo "$output"; return 1; }
+    done
+    [ "$(grep -c 'AI agent worktrees' <<< "$output")" -eq 4 ] || return 1
+    for root in .cursor/worktrees .local/share/opencode/worktree .superset/worktrees .paradev/worktrees; do
+        [ -f "$h/$root/project/topic/local.txt" ] || return 1
+    done
+}
+
 @test "agent_worktree_containers adds the repositories Claude Code and Codex record" {
     local h="$HOME/wt-records-home"
     # Recorded repositories outside every project root, each with its own containers.

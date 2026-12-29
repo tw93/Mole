@@ -327,12 +327,14 @@ discover_project_cache_roots() {
         while IFS= read -r root; do
             [[ -n "$root" ]] || continue
             configured=true
+            mole_purge_agent_root_redirected "$root" && continue
             [[ -d "$root" ]] && roots+=("$root")
         done <<< "$config_paths"
     fi
 
     if [[ "$configured" == "false" ]]; then
         for root in "${MOLE_PURGE_DEFAULT_SEARCH_PATHS[@]}"; do
+            mole_purge_agent_root_redirected "$root" && continue
             [[ -d "$root" ]] && roots+=("$(mole_resolve_path_case_only "$root")")
         done
 

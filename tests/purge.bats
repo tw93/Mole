@@ -800,6 +800,75 @@ EOF
 	[ "$output" = "$HOME/.t3/worktrees" ] || return 1
 }
 
+@test "agent checkout roots reach purge and project caches without exposing neighbouring app data" {
+    run env HOME="$HOME/checkouts-$BATS_TEST_NUMBER" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+roots=(".cursor/worktrees" ".local/share/opencode/worktree" ".paradev/worktrees" ".superset/worktrees")
+for root in "${roots[@]}"; do
+    mkdir -p "$HOME/$root/project/topic/target" "$HOME/${root%/*}/sessions/project/build"
+    touch "$HOME/$root/project/topic/Cargo.toml" "$HOME/${root%/*}/sessions/project/package.json"
+done
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+source "$PROJECT_ROOT/lib/clean/project.sh"
+discover_project_dirs > "$HOME/discovered"
+discover_project_cache_roots > "$HOME/caches"
+for list in discovered caches; do
+    for root in "${roots[@]}"; do
+        grep -Fxq "$HOME/$root" "$HOME/$list" || { echo "$list missed $root"; exit 1; }
+    done
+    [[ $(wc -l < "$HOME/$list") -eq 4 ]] || { cat "$HOME/$list"; exit 1; }
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "agent checkout roots skip linked containers, linked parents and a migrated Superset alias" {
+    run env HOME="$HOME/checkouts-$BATS_TEST_NUMBER" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME/.paradev/worktrees/example" "$HOME/.cursor" "$HOME/.state/share/opencode/worktree"
+ln -s "$HOME/.paradev" "$HOME/.superset"
+ln -s "$HOME/.state" "$HOME/.local"
+ln -s "$HOME/.state/share" "$HOME/.cursor/worktrees"
+source "$PROJECT_ROOT/lib/clean/project.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+for root in "${DEFAULT_PURGE_SEARCH_PATHS[@]}"; do
+    case "$root" in
+        "$HOME"/.cursor/* | "$HOME"/.local/* | "$HOME"/.superset/*) echo "$root"; exit 1 ;;
+    esac
+done
+[[ "$(discover_project_dirs)" == "$HOME/.paradev/worktrees" ]] || exit 1
+[[ "$(discover_project_cache_roots)" == "$HOME/.paradev/worktrees" ]] || exit 1
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "saved agent checkout roots cannot redirect a later scan or activate other defaults" {
+    run env HOME="$HOME/migrated" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME/.cursor/worktrees/app/topic/target"
+source "$PROJECT_ROOT/lib/clean/project.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+source "$PROJECT_ROOT/lib/clean/hints.sh"
+grep -Fxq '~/.cursor/worktrees' "$PURGE_CONFIG_FILE" || exit 1
+
+# Between runs the original path becomes a link. It was the only saved
+# root, so dropping the configuration would start scanning Projects too.
+mkdir -p "$HOME/Library/CloudStorage" "$HOME/Projects/other/target"
+mv "$HOME/.cursor" "$HOME/Library/CloudStorage/moved"
+ln -s "$HOME/Library/CloudStorage/moved" "$HOME/.cursor"
+load_purge_config
+[[ "${PURGE_SEARCH_PATHS[*]}" == "$HOME/.cursor/worktrees" ]] || exit 2
+[[ -z "$(discover_project_cache_roots)" ]] || exit 3
+hint_is_local_dir() { touch "$HOME/hint-probed"; return 1; }
+probe_project_artifact_hints
+[[ ! -e "$HOME/hint-probed" ]] || exit 4
+scan_purge_targets() { touch "$HOME/scanned"; }
+MOLE_DRY_RUN=1 clean_project_artifacts < /dev/null
+[[ ! -e "$HOME/scanned" ]] || exit 5
+EOF
+    [ "$status" -eq 0 ] || { echo "$status $output"; return 1; }
+}
+
 @test "discover_project_dirs still ignores unlisted dot directories" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" bash --noprofile --norc << 'EOF'
 set -euo pipefail
