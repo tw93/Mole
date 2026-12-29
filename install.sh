@@ -241,6 +241,9 @@ run_install_probe_with_timeout() {
 
     local candidate timeout_bin=""
     for candidate in gtimeout timeout; do
+        # A timeout binary moves the command into its own process group, so
+        # Ctrl-C would wait out the budget; the Perl supervisor stops at once.
+        [[ "${INSTALL_PROBE_INTERRUPTIBLE:-false}" != "true" ]] || break
         if command -v "$candidate" > /dev/null 2>&1; then
             timeout_bin=$(command -v "$candidate")
             break
@@ -268,17 +271,26 @@ run_install_probe_with_timeout() {
     "$perl_bin" -MPOSIX=:sys_wait_h,setpgid -MTime::HiRes=time,sleep -e '
         my ($duration, @command) = @ARGV;
         exit 125 unless @command;
+        # The command sits in its own process group, so a Ctrl-C ends this
+        # supervisor alone and would leave the command running unbounded.
+        my $stopped = 0;
+        $SIG{INT} = sub { $stopped ||= 130; };
+        $SIG{TERM} = sub { $stopped ||= 143; };
+        $SIG{HUP} = sub { $stopped ||= 129; };
         my $pid = fork();
         exit 125 unless defined $pid;
         if ($pid == 0) {
-            my $setpgid_status = POSIX::setpgid(0, 0);
-            exit 126 unless defined $setpgid_status && $setpgid_status == 0;
+            $SIG{INT} = $SIG{TERM} = $SIG{HUP} = "DEFAULT";
+            # The parent makes the same call, and when both run at once the
+            # kernel refuses this one (EPERM) although the group exists.
+            POSIX::setpgid(0, 0);
+            exit 126 unless getpgrp() == $$;
             exec { $command[0] } @command;
             exit 127;
         }
         POSIX::setpgid($pid, $pid);
         my $deadline = time() + $duration;
-        while (time() < $deadline) {
+        while (!$stopped && time() < $deadline) {
             my $result = waitpid($pid, WNOHANG);
             if ($result == $pid) {
                 exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
@@ -289,12 +301,12 @@ run_install_probe_with_timeout() {
         my $grace = time() + 1;
         while (time() < $grace) {
             my $result = waitpid($pid, WNOHANG);
-            exit 124 if $result == $pid;
+            exit($stopped || 124) if $result == $pid;
             sleep(0.02);
         }
         kill "KILL", -$pid;
         waitpid($pid, 0);
-        exit 124;
+        exit($stopped || 124);
     ' "$duration" "$@"
 }
 
@@ -660,6 +672,48 @@ release_install_lock() {
     INSTALL_LOCK_USE_SUDO=false
 }
 
+# The launcher copy that has not been renamed into place yet.
+INSTALL_STAGED_LAUNCHER=""
+
+remove_staged_launcher() {
+    [[ -n "$INSTALL_STAGED_LAUNCHER" ]] || return 0
+    maybe_sudo /bin/rm -f "$INSTALL_STAGED_LAUNCHER" > /dev/null 2>&1 || true # SAFE: exact mktemp-created staged launcher
+    INSTALL_STAGED_LAUNCHER=""
+}
+
+# Put $1 in place as $INSTALL_DIR/$2. The copy is staged under a mktemp name,
+# because INSTALL_DIR may be group-writable and a fixed name could be planted
+# there first, and is complete before the rename: with $3 (an escaped sed
+# replacement) its SCRIPT_DIR line is pinned while still staged, so the
+# launcher is never on disk unpinned. Returns 2 when the pin failed.
+install_launcher() {
+    local source_file="$1" name="$2" script_dir_replacement="${3:-}"
+    local staged
+    if ! staged=$(maybe_sudo /usr/bin/mktemp "$INSTALL_DIR/.$name.XXXXXX"); then
+        [[ -z "$staged" ]] || printf '%s\n' "$staged"
+        return 1
+    fi
+    INSTALL_STAGED_LAUNCHER="$staged"
+    if ! maybe_sudo cp "$source_file" "$staged"; then
+        remove_staged_launcher
+        return 1
+    fi
+    # Absolute /usr/bin/sed (always BSD on macOS), so a GNU sed earlier in PATH
+    # does not break the -i '' syntax.
+    if [[ -n "$script_dir_replacement" ]] &&
+        ! maybe_sudo /usr/bin/sed -i '' "s|^SCRIPT_DIR=.*|SCRIPT_DIR=$script_dir_replacement|" "$staged"; then
+        remove_staged_launcher
+        return 2
+    fi
+    # mktemp files are private to their owner.
+    if ! maybe_sudo chmod 755 "$staged" ||
+        ! maybe_sudo mv -f "$staged" "$INSTALL_DIR/$name"; then
+        remove_staged_launcher
+        return 1
+    fi
+    INSTALL_STAGED_LAUNCHER=""
+}
+
 cleanup_installer() {
     stop_line_spinner 2> /dev/null || true
     release_install_lock
@@ -667,6 +721,7 @@ cleanup_installer() {
         rm -f "$INSTALL_CHECKSUMS_FILE" || true # SAFE: exact mktemp-created checksums file
         INSTALL_CHECKSUMS_FILE=""
     fi
+    remove_staged_launcher
     if [[ -n "$INSTALL_SOURCE_TMP" ]]; then
         # Teardown never decides the exit status. This runs from the EXIT trap
         # under `set -e`, so a refusal here used to turn a finished, verified
@@ -957,31 +1012,47 @@ download_release_checksums() {
     curl_download_with_retry "$url" "$output_file"
 }
 
+# Run gh with a deadline of $1 seconds, since it can hang on a dead proxy.
+# Without any timeout helper (status 125) it runs unbounded.
+run_release_gh() {
+    local duration="$1" gh_rc=0
+    shift
+    INSTALL_PROBE_INTERRUPTIBLE=true run_install_probe_with_timeout "$duration" gh "$@" || gh_rc=$?
+    [[ $gh_rc -eq 125 ]] || return "$gh_rc"
+    gh "$@"
+}
+
 # Verify the Sigstore/GitHub Actions build-provenance attestation for a release
 # asset. Returns:
 #   0 - attestation verified
-#   1 - verification failed (asset has no matching attestation, or signature invalid)
-#   2 - cannot verify (gh CLI missing or unauthenticated); caller decides policy
+#   1 - verification failed (no matching attestation, invalid signature, or gh
+#       could not finish the check)
+#   2 - cannot verify (gh CLI missing, unauthenticated, or too old to have the
+#       attestation command); caller decides policy
 #
 # The release workflow generates attestations via actions/attest-build-provenance
 # covering SHA256SUMS, the per-arch binaries, and the homebrew tarballs.
 # Verifying the SHA256SUMS file is sufficient: the binary's sha256 is then
 # anchored to that attested file by verify_release_asset_checksum().
 verify_release_attestation() {
-    local file="$1"
+    local file="$1" gh_rc=0
 
     if ! command -v gh > /dev/null 2>&1; then
         return 2
     fi
-    if ! gh auth status > /dev/null 2>&1; then
+    if ! run_release_gh 10 auth status > /dev/null 2>&1; then
         return 2
     fi
+    # gh older than 2.48 answers 1 here. A probe that did not finish proves
+    # nothing, so the verification below still runs and decides.
+    run_release_gh 10 attestation --help > /dev/null 2>&1 || gh_rc=$?
+    [[ $gh_rc -ne 1 && $gh_rc -lt 128 ]] || return 2
 
     # Bind provenance to this exact repository rather than accepting an
     # attestation from any repository owned by tw93. --deny-self-hosted-runners
     # also blocks attestations produced by self-hosted runners, which a repo
     # compromise could otherwise introduce as a sidechannel.
-    if gh attestation verify "$file" \
+    if run_release_gh 60 attestation verify "$file" \
         --repo tw93/Mole \
         --deny-self-hosted-runners \
         > /dev/null 2>&1; then
@@ -1047,8 +1118,8 @@ verify_release_asset_checksum() {
             # an attestation mismatch is fatal; without gh, fall through to
             # checksum-only verification (matches prior behavior). The verdict
             # belongs to the file, so it is reused for the run's other assets.
-            verify_release_attestation "$checksums_file"
-            INSTALL_CHECKSUMS_ATTESTATION=$?
+            INSTALL_CHECKSUMS_ATTESTATION=0
+            verify_release_attestation "$checksums_file" || INSTALL_CHECKSUMS_ATTESTATION=$?
             INSTALL_CHECKSUMS_TAG="$tag"
             INSTALL_CHECKSUMS_FILE="$checksums_file"
             checksums_ready=true
@@ -1671,10 +1742,26 @@ install_files() {
     fi
 
     if [[ "$source_dir_abs" != "$install_dir_abs" ]]; then
-        # Atomic update: copy to temporary name first, then move
-        if ! maybe_sudo cp "$SOURCE_DIR/mole" "$INSTALL_DIR/mole.new" ||
-            ! maybe_sudo chmod +x "$INSTALL_DIR/mole.new" ||
-            ! maybe_sudo mv -f "$INSTALL_DIR/mole.new" "$INSTALL_DIR/mole"; then
+        # Serialize a literal Bash word first, then escape the sed replacement.
+        # Config paths may contain shell syntax or sed delimiters as data.
+        # The C locale makes bash 3.2 %q escape every non-ASCII byte as octal;
+        # in a UTF-8 locale it leaves lead bytes raw and escapes only some
+        # continuation bytes, so the pinned line is not valid UTF-8.
+        local config_word config_replacement
+        # shellcheck disable=SC2030,SC2031 # each command substitution sets its own C locale
+        config_word=$(
+            export LC_ALL=C
+            printf '%q' "$config_dir_abs"
+        )
+        config_replacement=${config_word//\\/\\\\}
+        config_replacement=${config_replacement//&/\\&}
+        config_replacement=${config_replacement//|/\\|}
+        local launcher_rc=0
+        install_launcher "$SOURCE_DIR/mole" mole "$config_replacement" || launcher_rc=$?
+        if [[ $launcher_rc -eq 2 ]]; then
+            log_error "Failed to point $INSTALL_DIR/mole at $CONFIG_DIR"
+            return 1
+        elif [[ $launcher_rc -ne 0 ]]; then
             log_error "Failed to install mole to $INSTALL_DIR (admin access missing or denied)"
             log_error "Cache credentials first, then retry: sudo -v && mo update"
             return 1
@@ -1682,9 +1769,7 @@ install_files() {
     fi
 
     if [[ -f "$SOURCE_DIR/mo" && "$source_dir_abs" != "$install_dir_abs" ]]; then
-        if ! maybe_sudo cp "$SOURCE_DIR/mo" "$INSTALL_DIR/mo.new" ||
-            ! maybe_sudo chmod +x "$INSTALL_DIR/mo.new" ||
-            ! maybe_sudo mv -f "$INSTALL_DIR/mo.new" "$INSTALL_DIR/mo"; then
+        if ! install_launcher "$SOURCE_DIR/mo" mo; then
             log_error "Failed to install mo alias to $INSTALL_DIR (admin access missing or denied)"
             return 1
         fi
@@ -1711,29 +1796,6 @@ install_files() {
 
     if [[ -f "$SOURCE_DIR/install.sh" && -f "$CONFIG_DIR/install.sh" && ! -L "$CONFIG_DIR/install.sh" ]]; then
         chmod +x "$CONFIG_DIR/install.sh" || return 1
-    fi
-
-    if [[ "$source_dir_abs" != "$install_dir_abs" ]]; then
-        # Use absolute /usr/bin/sed (always BSD on macOS) so PATH-shadowed
-        # GNU sed from Homebrew gnu-sed does not break the -i '' syntax.
-        # Serialize a literal Bash word first, then escape the sed replacement.
-        # Config paths may contain shell syntax or sed delimiters as data.
-        # The C locale makes bash 3.2 %q escape every non-ASCII byte as octal;
-        # in a UTF-8 locale it leaves lead bytes raw and escapes only some
-        # continuation bytes, so the pinned line is not valid UTF-8.
-        local config_word config_replacement
-        # shellcheck disable=SC2030,SC2031 # each command substitution sets its own C locale
-        config_word=$(
-            export LC_ALL=C
-            printf '%q' "$config_dir_abs"
-        )
-        config_replacement=${config_word//\\/\\\\}
-        config_replacement=${config_replacement//&/\\&}
-        config_replacement=${config_replacement//|/\\|}
-        if ! maybe_sudo /usr/bin/sed -i '' "s|^SCRIPT_DIR=.*|SCRIPT_DIR=$config_replacement|" "$INSTALL_DIR/mole"; then
-            log_error "Failed to point $INSTALL_DIR/mole at $CONFIG_DIR"
-            return 1
-        fi
     fi
 
     # One line for the whole file install. Reporting the entry script, the mo

@@ -2878,6 +2878,101 @@ EOF
 	[ ! -e "$HOME/heal" ]
 }
 
+# A gh that answers the way real releases do: GH_AUTH_RC and GH_HELP_RC set the
+# exit codes, GH_VERIFY_ERROR is printed by a failing verification.
+write_gh_stub() {
+	mkdir -p "$HOME/gh-bin"
+	cat > "$HOME/gh-bin/gh" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "$HOME/gh.trace"
+case "$1 ${2:-}" in
+	"auth status") exit "${GH_AUTH_RC:-0}" ;;
+	"attestation --help") exit "${GH_HELP_RC:-0}" ;;
+	"attestation verify")
+		[[ -n "${GH_VERIFY_ERROR:-}" ]] || exit 0
+		printf '\n%s\n' "$GH_VERIFY_ERROR" >&2
+		exit 1
+		;;
+esac
+exit 1
+STUB
+	chmod +x "$HOME/gh-bin/gh"
+}
+
+@test "attestation check falls back on an old gh, fails closed otherwise, and passes an interrupt on" {
+	write_gh_stub
+	run env PROJECT_ROOT="$PROJECT_ROOT" PATH="$HOME/gh-bin:/usr/bin:/bin" /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/update.sh"
+printf 'sums\n' > "$HOME/sums"
+expect() {
+    local want="$1" rc=0
+    _update_verify_release_attestation "$HOME/sums" || rc=$?
+    [[ "$rc" == "$want" ]] || { echo "line ${BASH_LINENO[0]}: want $want, got $rc"; exit 1; }
+}
+expect 0
+grep -Fxq "attestation verify $HOME/sums --repo tw93/Mole --deny-self-hosted-runners" "$HOME/gh.trace" || exit 1
+(PATH=/usr/bin:/bin expect 2)
+export GH_AUTH_RC=1
+expect 2
+export GH_AUTH_RC=0 GH_HELP_RC=1
+: > "$HOME/gh.trace"
+expect 2
+! grep -q 'attestation verify' "$HOME/gh.trace" || exit 1
+export GH_HELP_RC=0 GH_VERIFY_ERROR='Error: no attestations found'
+expect 1
+GH_VERIFY_ERROR=""
+run_with_interruptible_timeout() {
+    shift
+    [[ "$2 $3" != "attestation verify" ]] || return "$FORCED_RC"
+    "$@"
+}
+FORCED_RC=124
+expect 1
+FORCED_RC=137
+expect 1
+FORCED_RC=130
+expect 130
+unset -f run_with_interruptible_timeout
+source "$PROJECT_ROOT/lib/core/timeout.sh"
+# A gh killed at launch cannot answer; that is no Ctrl-C.
+GH_AUTH_RC=137
+expect 2
+GH_AUTH_RC=0 GH_HELP_RC=137
+expect 2
+
+# An old gh leaves the checksum in charge.
+GH_HELP_RC=1
+printf 'installer\n' > "$HOME/installer"
+_update_download_file() { printf '%s  install.sh\n' "$(shasum -a 256 "$HOME/installer" | awk '{print $1}')" > "$2"; }
+_update_verify_release_installer V2.0.0 "$HOME/installer" || { echo "an old gh blocked a good installer"; exit 1; }
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "mo update exits 130 without installing when the attestation check is interrupted" {
+	touch "$HOME/mole"
+	run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_ENTRY_SCRIPT="$HOME/mole" /bin/bash <<'EOF'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/update.sh"
+VERSION=1.0.0
+SCRIPT_DIR="$HOME"
+resolve_latest_stable_version() { echo 2.0.0; }
+get_install_channel() { echo stable; }
+_update_verify_release_attestation() { return 130; }
+curl_download_with_retry() { printf '#!/bin/bash\ntouch "$HOME/ran"\n' > "$2"; }
+update_install_requires_sudo() { touch "$HOME/sudo-checked"; return 0; }
+_update_self_heal_reinstall() { touch "$HOME/heal"; return 1; }
+update_mole
+EOF
+	[ "$status" -eq 130 ] || { echo "$status $output"; return 1; }
+	[[ "$output" != *"verification failed"* ]] || return 1
+	[ ! -e "$HOME/ran" ]
+	[ ! -e "$HOME/sudo-checked" ]
+	[ ! -e "$HOME/heal" ]
+}
+
 @test "mo update fails closed under MOLE_REQUIRE_ATTESTATION=1 for nightly, unattested stable, and self-heal" {
 	touch "$HOME/mole"
 	run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_ENTRY_SCRIPT="$HOME/mole" MOLE_REQUIRE_ATTESTATION=1 /bin/bash <<'EOF'

@@ -19,6 +19,9 @@
 #   PKG_LIST          Package manager listing (brew list, simctl list). ~10s.
 #   PKG_CLEANUP       Cache cleanup commands that walk disks. ~20s.
 #   DISK_VERIFY       Filesystem-level verify/repair operations. ~30s.
+#   RELEASE_VERIFY    gh checking a release attestation against GitHub and
+#                     Sigstore. About 4s with a cold trust root; gh retries on
+#                     its own and otherwise hangs on a dead proxy. ~60s.
 #   HINT_SCAN         Non-destructive scan that walks an unbounded user
 #                     directory tree (project-artifact discovery, preference
 #                     plist lint). Per-listing finds are already capped; this is
@@ -65,6 +68,7 @@ readonly MOLE_TIMEOUT_PKG_LIST_SEC="${MOLE_TIMEOUT_PKG_LIST_SEC:-10}"
 readonly MOLE_TIMEOUT_BREW_INFO_SPLIT_SEC=3
 readonly MOLE_TIMEOUT_PKG_CLEANUP_SEC="${MOLE_TIMEOUT_PKG_CLEANUP_SEC:-20}"
 readonly MOLE_TIMEOUT_DISK_VERIFY_SEC="${MOLE_TIMEOUT_DISK_VERIFY_SEC:-30}"
+readonly MOLE_TIMEOUT_RELEASE_VERIFY_SEC=60
 readonly MOLE_TIMEOUT_HINT_SCAN_SEC="${MOLE_TIMEOUT_HINT_SCAN_SEC:-15}"
 readonly MOLE_CLOUD_OFFICE_SECTION_BUDGET_SEC="${MOLE_CLOUD_OFFICE_SECTION_BUDGET_SEC:-300}"
 # Sandbox and Group Container cache sweeps each get their own wall-clock budget.

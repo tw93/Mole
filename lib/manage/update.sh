@@ -459,33 +459,47 @@ _update_print_verified_success() {
     fi
 }
 
-# Last-resort self-heal for a failed staged install. The staged path runs
-# through local bootstrap code (temp file, registry, exec) that is frozen on
-# the user's machine, which is exactly what a broken installed version cannot
-# fix by itself (#1297). Streaming install.sh from main straight into bash
-# skips all of it, so a server-side install.sh fix reaches every stuck install
-# on its next `mo update`. install.sh only dispatches on its final line, and
-# pipefail surfaces a truncated download, so a partial script runs nothing.
 _update_release_checksums_url() {
     local tag="$1"
     printf 'https://github.com/tw93/mole/releases/download/%s/SHA256SUMS\n' "$tag"
 }
 
+# A stop asked for from outside: HUP, INT or TERM. A gh that crashed or was
+# killed at launch (137, 134) is a gh that cannot answer, not a Ctrl-C.
+_update_rc_interrupt() {
+    case "$1" in 129 | 130 | 143) return 0 ;; *) return 1 ;; esac
+}
+
+# Verify the build-provenance attestation of release file $1. Returns 0 when it
+# verified, 1 when it did not, 2 when this gh cannot tell (missing, not signed
+# in, or too old to have the attestation command) and the caller falls back to
+# checksums alone, and 129, 130 or 143 when interrupted. gh runs with a deadline,
+# because it can hang behind a dead proxy, and interruptible, because with a
+# timeout binary installed Ctrl-C would otherwise wait out the whole budget.
 _update_verify_release_attestation() {
-    local file="$1"
-    if ! command -v gh > /dev/null 2>&1; then
-        return 2
-    fi
-    if ! gh auth status > /dev/null 2>&1; then
-        return 2
-    fi
-    if gh attestation verify "$file" \
+    local file="$1" gh_rc=0
+    command -v gh > /dev/null 2>&1 || return 2
+
+    run_with_interruptible_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" \
+        gh auth status > /dev/null 2>&1 || gh_rc=$?
+    _update_rc_interrupt "$gh_rc" && return "$gh_rc"
+    [[ $gh_rc -eq 0 ]] || return 2
+
+    # gh older than 2.48 answers 1 here. A probe that did not finish proves
+    # nothing, so the verification below still runs and decides.
+    run_with_interruptible_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" \
+        gh attestation --help > /dev/null 2>&1 || gh_rc=$?
+    _update_rc_interrupt "$gh_rc" && return "$gh_rc"
+    [[ $gh_rc -ne 1 && $gh_rc -lt 128 ]] || return 2
+
+    gh_rc=0
+    run_with_interruptible_timeout "$MOLE_TIMEOUT_RELEASE_VERIFY_SEC" \
+        gh attestation verify "$file" \
         --repo tw93/Mole \
         --deny-self-hosted-runners \
-        > /dev/null 2>&1; then
-        return 0
-    fi
-    return 1
+        > /dev/null 2>&1 || gh_rc=$?
+    _update_rc_interrupt "$gh_rc" && return "$gh_rc"
+    [[ $gh_rc -eq 0 ]] || return 1
 }
 
 _update_calculate_sha256() {
@@ -520,7 +534,7 @@ _update_download_file() {
 _update_verify_release_installer() {
     local tag="$1"
     local installer_file="$2"
-    local checksums_url checksums_file expected actual attestation_status=2
+    local checksums_url checksums_file expected actual attestation_status=0
     checksums_url=$(_update_release_checksums_url "$tag")
     checksums_file="$(mktemp_file)" || {
         log_error "Update verification failed: unable to create temporary checksums file"
@@ -533,8 +547,11 @@ _update_verify_release_installer() {
         return 1
     fi
 
-    _update_verify_release_attestation "$checksums_file"
-    attestation_status=$?
+    _update_verify_release_attestation "$checksums_file" || attestation_status=$?
+    if _update_rc_interrupt "$attestation_status"; then
+        rm -f "$checksums_file" # SAFE: exact mktemp-created checksums file.
+        return "$attestation_status"
+    fi
     if [[ "$attestation_status" -eq 1 ]]; then
         rm -f "$checksums_file" # SAFE: exact mktemp-created checksums file.
         log_error "Release attestation verification failed for install.sh (${tag})"
@@ -567,6 +584,13 @@ _update_verify_release_installer() {
     return 0
 }
 
+# Last-resort self-heal for a failed staged install. The staged path runs
+# through local bootstrap code (temp file, registry, exec) that is frozen on
+# the user's machine, which is exactly what a broken installed version cannot
+# fix by itself (#1297). Streaming install.sh from main straight into bash
+# skips all of it, so a server-side install.sh fix reaches every stuck install
+# on its next `mo update`. install.sh only dispatches on its final line, and
+# pipefail surfaces a truncated download, so a partial script runs nothing.
 _update_self_heal_reinstall() {
     local assume_sudo="$1"
     local update_ref="$2"
@@ -1566,8 +1590,16 @@ update_mole() (
     if [[ -t 1 ]]; then stop_inline_spinner; fi
 
     if [[ "$nightly_update" != "true" ]]; then
-        if ! _update_verify_release_installer "$installer_ref" "$tmp_installer"; then
+        local verify_rc=0
+        _update_verify_release_installer "$installer_ref" "$tmp_installer" || verify_rc=$?
+        if [[ $verify_rc -ne 0 ]]; then
             rm -f "$tmp_installer"
+            # Ctrl-C during the gh check reaches gh alone when it holds the
+            # terminal, so its status is the only sign of the interrupt.
+            if _update_rc_interrupt "$verify_rc"; then
+                echo ""
+                exit 130
+            fi
             exit 1
         fi
     fi
