@@ -1125,6 +1125,104 @@ SCRIPT
     [ "$output" = 'rc=143 token=' ]
 }
 
+# Homebrew moves the app to its target and links the staged path to it. The
+# fixture targets stand in for wherever that was; /Applications stays untouched.
+@test "a cask whose staged links lead elsewhere does not claim a same-name app" {
+    # LC_ALL=C fixes the order the links are read in.
+    run env LC_ALL=C HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" FIXTURE="$BATS_TEST_TMPDIR" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/brew.sh"
+
+caskroom="$FIXTURE/Caskroom"
+export apps="$FIXTURE/apps" # brew runs in a child bash
+stage() { # token, path under the version folder, installed app
+    mkdir -p "$(dirname "$caskroom/$1/1.0/$2")" "$3"
+    ln -s "$3" "$caskroom/$1/1.0/$2"
+}
+stage telegram-desktop Telegram.app "$apps/Telegram Desktop.app"
+stage moved Moved.app "$apps/Moved.app"
+stage home Home.app "$FIXTURE/Users/alice/Applications/Home.app"
+stage nested nested-mac/Nested.app "$apps/Nested.app"
+stage tool "Super Tool.app" "$apps/Super Tool.app"
+stage owned Owned.app "$apps/Owned.app"
+# The link with the app's name leads elsewhere, the renamed one leads to it and
+# is read after it.
+stage suite Suite.app "$apps/Suite Legacy.app"
+stage suite ZZ-Release.app "$apps/Suite.app"
+stage listed Listed-Release.app "$apps/Listed.app"
+# A link inside the other install is not a staged one, although it can be
+# reached through the staged link.
+stage through Through.app "$apps/Through Legacy.app"
+mkdir -p "$apps/Through.app"
+ln -s "$apps/Through.app" "$apps/Through Legacy.app/Through.app"
+mkdir -p "$caskroom/copied/1.0/Copied.app" "$apps/Copied.app"
+
+brew() {
+    case "$*" in
+        "list --cask") printf '%s\n' copied home listed moved nested owned suite telegram-desktop through tool ;;
+        "info --cask telegram-desktop") printf '==> Apps\nTelegram.app -> Telegram Desktop.app\n' ;;
+        "info --cask moved") printf '==> Apps\nMoved.app\n' ;;
+        "info --cask home") printf '==> Apps\nHome.app -> /Users/alice/Applications/Home.app\n' ;;
+        "info --cask nested") printf '==> Apps\nNested.app\n' ;;
+        "info --cask tool") printf '==> Apps\nSuper Tool.app\n' ;;
+        "info --cask owned") printf '==> Apps\nOwned.app -> %s\n' "$apps/Owned.app" ;;
+        "info --cask suite") printf '==> Apps\nZZ-Release.app -> %s\n' "$apps/Suite.app" ;;
+        "info --cask through") printf '==> Apps\nThrough.app -> %s\n' "$apps/Through.app" ;;
+        "info --cask listed") printf '==> Apps\nListed-Release.app -> %s\n' "$apps/Listed.app" ;;
+        "info --cask copied") printf '==> Apps\nCopied.app -> %s\n' "$apps/Copied.app" ;;
+        *) return 99 ;;
+    esac
+}
+export -f brew
+_mole_brew_caskroom_roots() { printf '%s\n' "$caskroom"; }
+_extract_cask_token_from_path() {
+    [[ "$1" == "$caskroom/"* ]] || return 1
+    local rel="${1#"$caskroom/"}"
+    printf '%s\n' "${rel%%/*}"
+}
+no_owner() { # detector and its arguments
+    local out="" rc=0
+    out=$("$@") || rc=$?
+    [[ $rc -eq 1 && -z "$out" ]] || { echo "want no owner, rc=$rc out=$out: $*"; exit 1; }
+}
+claims() { # token, app
+    local out="" rc=0
+    out=$(get_brew_cask_name "$2") || rc=$?
+    [[ $rc -eq 0 && "$out" == "$1" ]] || { echo "want $1, rc=$rc out=$out: $2"; exit 1; }
+}
+
+for app in Telegram Moved Home; do
+    no_owner _detect_cask_via_caskroom_search "$app.app" "/Applications/$app.app"
+done
+for app in Moved Home Nested Tool; do
+    no_owner _detect_cask_via_brew_list "/Applications/$app.app" "$app.app"
+done
+
+no_owner _detect_cask_via_brew_list "$apps/Through.app" Through.app
+
+claims owned "$apps/Owned.app"
+claims suite "$apps/Suite.app"
+claims listed "$apps/Listed.app"
+claims copied "$apps/Copied.app" # no staged link at all
+
+# Inherited glob settings must not hide the links.
+for setting in 'set -f' 'shopt -s failglob' 'GLOBIGNORE=*'; do
+    (
+        eval "$setting"
+        no_owner _detect_cask_via_brew_list /Applications/Moved.app Moved.app
+        claims owned "$apps/Owned.app"
+    ) || { echo "with $setting"; exit 1; }
+done
+EOF
+
+    [ "$status" -eq 0 ] || {
+        echo "$output"
+        return 1
+    }
+}
+
 
 @test "batch brew inspection shares inventories but final installed probe is fresh" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
