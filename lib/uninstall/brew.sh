@@ -140,7 +140,8 @@ _mole_brew_store_info_chunk() {
     while IFS= read -r line || [[ -n "$line" ]]; do
         if [[ $((k + 1)) -lt $n ]]; then
             next="${chunk[$((k + 1))]}"
-            if [[ "$line" == "==> $next: "* || "$line" == "==> $next ("* ]]; then
+            # Homebrew titles a cask outside homebrew/cask as user/tap/token.
+            if [[ "$line" =~ ^"==> "([^/[:space:]]+/[^/[:space:]]+/)?"$next"(": "|" (") ]]; then
                 k=$((k + 1))
                 slices[k]=""
             fi

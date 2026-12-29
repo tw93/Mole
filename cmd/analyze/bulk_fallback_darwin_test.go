@@ -29,7 +29,7 @@ func TestReadScanDirBulkFallback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			entries, err := readScanDirWithBulk(root, func(fd int, list attrList, buf []byte, opts uintptr) (uintptr, unix.Errno) {
+			entries, err := readScanDirWithBulk(root, true, func(fd int, list attrList, buf []byte, opts uintptr) (uintptr, unix.Errno) {
 				calls++
 				if calls == 1 {
 					if opts != unix.FSOPT_ATTR_CMN_EXTENDED || list.forkAttr != attrCmnextCloneID|attrCmnextExtFlags {
@@ -67,7 +67,7 @@ func TestReadScanDirBulkFailureAfterProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	progressed := false
-	entries, err := readScanDirWithBulk(root, func(fd int, list attrList, buf []byte, opts uintptr) (uintptr, unix.Errno) {
+	entries, err := readScanDirWithBulk(root, true, func(fd int, list attrList, buf []byte, opts uintptr) (uintptr, unix.Errno) {
 		if progressed {
 			return 0, unix.ENOTSUP
 		}

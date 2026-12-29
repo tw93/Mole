@@ -466,6 +466,107 @@ _update_print_verified_success() {
 # skips all of it, so a server-side install.sh fix reaches every stuck install
 # on its next `mo update`. install.sh only dispatches on its final line, and
 # pipefail surfaces a truncated download, so a partial script runs nothing.
+_update_release_checksums_url() {
+    local tag="$1"
+    printf 'https://github.com/tw93/mole/releases/download/%s/SHA256SUMS\n' "$tag"
+}
+
+_update_verify_release_attestation() {
+    local file="$1"
+    if ! command -v gh > /dev/null 2>&1; then
+        return 2
+    fi
+    if ! gh auth status > /dev/null 2>&1; then
+        return 2
+    fi
+    if gh attestation verify "$file" \
+        --repo tw93/Mole \
+        --deny-self-hosted-runners \
+        > /dev/null 2>&1; then
+        return 0
+    fi
+    return 1
+}
+
+_update_calculate_sha256() {
+    local file="$1"
+    if command -v shasum > /dev/null 2>&1; then
+        shasum -a 256 "$file" | awk '{print $1; exit}'
+        return
+    fi
+    if command -v sha256sum > /dev/null 2>&1; then
+        sha256sum "$file" | awk '{print $1; exit}'
+        return
+    fi
+    return 1
+}
+
+_update_download_file() {
+    local url="$1"
+    local output_file="$2"
+    if command -v curl > /dev/null 2>&1; then
+        curl_download_with_retry "$url" "$output_file"
+        return
+    fi
+    if command -v wget > /dev/null 2>&1; then
+        wget --timeout=10 --tries=3 -qO "$output_file" "$url"
+        return
+    fi
+    return 1
+}
+
+# Verify a downloaded release install.sh against the release's SHA256SUMS and
+# GitHub Actions build-provenance attestation before chmod/sudo/execution.
+_update_verify_release_installer() {
+    local tag="$1"
+    local installer_file="$2"
+    local checksums_url checksums_file expected actual attestation_status=2
+    checksums_url=$(_update_release_checksums_url "$tag")
+    checksums_file="$(mktemp_file)" || {
+        log_error "Update verification failed: unable to create temporary checksums file"
+        return 1
+    }
+
+    if ! _update_download_file "$checksums_url" "$checksums_file" > /dev/null 2>&1; then
+        rm -f "$checksums_file" # SAFE: exact mktemp-created checksums file.
+        log_error "Could not download release SHA256SUMS for ${tag}; aborting unverified update"
+        return 1
+    fi
+
+    _update_verify_release_attestation "$checksums_file"
+    attestation_status=$?
+    if [[ "$attestation_status" -eq 1 ]]; then
+        rm -f "$checksums_file" # SAFE: exact mktemp-created checksums file.
+        log_error "Release attestation verification failed for install.sh (${tag})"
+        return 1
+    fi
+    if [[ "$attestation_status" -eq 2 && "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+        rm -f "$checksums_file" # SAFE: exact mktemp-created checksums file.
+        log_error "MOLE_REQUIRE_ATTESTATION=1 set but gh CLI unavailable or unauthenticated"
+        return 1
+    fi
+
+    expected=$(awk '$2 == "install.sh" { print $1; found = 1; exit } END { exit found ? 0 : 1 }' "$checksums_file" 2> /dev/null || true)
+    rm -f "$checksums_file" # SAFE: exact mktemp-created checksums file.
+
+    if [[ -z "$expected" ]]; then
+        if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+            log_error "Release SHA256SUMS for ${tag} does not include install.sh; aborting because MOLE_REQUIRE_ATTESTATION=1"
+            return 1
+        fi
+        # Releases published before install.sh joined SHA256SUMS still passed
+        # SHA256SUMS download and attestation checks above.
+        return 0
+    fi
+
+    actual=$(_update_calculate_sha256 "$installer_file" 2> /dev/null || true)
+    if [[ -z "$actual" || "$expected" != "$actual" ]]; then
+        log_error "Checksum verification failed for install.sh (${tag}); aborting update"
+        return 1
+    fi
+    return 0
+}
+
 _update_self_heal_reinstall() {
     local assume_sudo="$1"
     local update_ref="$2"
@@ -476,20 +577,31 @@ _update_self_heal_reinstall() {
     local expected_commit="${7:-}"
     local install_commit=""
     local install_receipt=""
+
+    if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+        log_error "MOLE_REQUIRE_ATTESTATION=1 set; refusing unverified self-heal reinstall"
+        return 1
+    fi
+
     install_receipt=$(_update_new_install_receipt heal)
 
+    local heal_ref="main"
     if [[ "$expected_commit" =~ ^[0-9a-f]{40}$ ]]; then
         install_commit="$expected_commit"
+        if [[ "$update_ref" == "main" ]]; then
+            heal_ref="$expected_commit"
+        fi
     fi
 
     echo "Retrying with a direct reinstall from GitHub..."
 
+    local heal_url="https://raw.githubusercontent.com/tw93/mole/${heal_ref}/install.sh"
     local heal_output=""
     if command -v curl > /dev/null 2>&1; then
         heal_output=$(
             set -o pipefail
             curl -fsSL --connect-timeout 10 --max-time 60 \
-                "https://raw.githubusercontent.com/tw93/mole/main/install.sh" |
+                "$heal_url" |
                 MOLE_ASSUME_SUDO_AUTH="$assume_sudo" MOLE_VERSION="$update_ref" \
                     MOLE_INSTALL_COMMIT="$install_commit" MOLE_INSTALL_RECEIPT="$install_receipt" \
                     bash -s -- --prefix "$install_dir" --config "$config_dir" 2>&1
@@ -501,7 +613,7 @@ _update_self_heal_reinstall() {
         heal_output=$(
             set -o pipefail
             wget --timeout=10 --tries=3 -qO- \
-                "https://raw.githubusercontent.com/tw93/mole/main/install.sh" |
+                "$heal_url" |
                 MOLE_ASSUME_SUDO_AUTH="$assume_sudo" MOLE_VERSION="$update_ref" \
                     MOLE_INSTALL_COMMIT="$install_commit" MOLE_INSTALL_RECEIPT="$install_receipt" \
                     bash -s -- --prefix "$install_dir" --config "$config_dir" 2>&1
@@ -1310,6 +1422,10 @@ update_mole() (
     local repair_reason=""
 
     if [[ "$nightly_update" == "true" ]]; then
+        if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+            log_error "MOLE_REQUIRE_ATTESTATION=1 requires a signed stable release; refusing nightly update"
+            exit 1
+        fi
         latest="main"
         download_label="Downloading nightly installer..."
         install_label="Installing nightly update..."
@@ -1401,6 +1517,8 @@ update_mole() (
     local installer_ref="main"
     if [[ "$nightly_update" != "true" ]]; then
         installer_ref="V${latest#V}"
+    elif [[ "$latest_commit" =~ ^[0-9a-f]{40}$ ]]; then
+        installer_ref="$latest_commit"
     fi
     local installer_url="https://raw.githubusercontent.com/tw93/mole/${installer_ref}/install.sh"
     local tmp_installer
@@ -1446,6 +1564,14 @@ update_mole() (
     fi
 
     if [[ -t 1 ]]; then stop_inline_spinner; fi
+
+    if [[ "$nightly_update" != "true" ]]; then
+        if ! _update_verify_release_installer "$installer_ref" "$tmp_installer"; then
+            rm -f "$tmp_installer"
+            exit 1
+        fi
+    fi
+
     chmod +x "$tmp_installer"
 
     local requires_sudo="false"

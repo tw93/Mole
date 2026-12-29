@@ -222,6 +222,32 @@ func TestCollectProcessesKeepsLiveProcessesWithCachedEnrichment(t *testing.T) {
 	}
 }
 
+// The five busiest processes are small here; an idle one holds the memory.
+func TestMemoryDiagnosisNamesAnIdleProcess(t *testing.T) {
+	origCollectProcesses := collectProcessesFunc
+	t.Cleanup(func() { collectProcessesFunc = origCollectProcesses })
+	procs := []ProcessInfo{{PID: 10, Name: "com.docker.vm", Memory: 45}}
+	for i := range topProcessLimit {
+		procs = append(procs, ProcessInfo{PID: 20 + i, Name: "WindowServer", CPU: 20, Memory: 0.6})
+	}
+	collectProcessesFunc = func(needs processNameNeeds) (processSample, error) {
+		if !needs.topMemory {
+			t.Error("the sample was not asked to name the largest memory user")
+		}
+		return processSample{processes: procs, parentsAvailable: true}, nil
+	}
+
+	collector := &Collector{enrichment: snapshotEnrichment{memoryPressure: "warn"}, hasEnrichment: true}
+	snapshot, err := collector.CollectProcesses()
+	if err != nil {
+		t.Fatalf("CollectProcesses() error = %v", err)
+	}
+	snapshot.CPU.Usage = 10 // The test machine may be busy.
+	if got := statusDiagnosisLine(snapshot); got != "com.docker.vm memory pressure" {
+		t.Fatalf("statusDiagnosisLine() = %q, want the process holding 45%% of memory", got)
+	}
+}
+
 func TestSlowEnrichmentDoesNotReplaceLatestProcessSummary(t *testing.T) {
 	collector := NewCollector(ProcessWatchOptions{})
 	measured := 3

@@ -726,7 +726,7 @@ func shouldSkipFileForLargeTracking(path string) bool {
 }
 
 // calculateDirSizeFastResultWithLimiter performs concurrent dir sizing using
-// readScanDir (getattrlistbulk on Darwin) while sharing limiter.seen for
+// readFoldedDir (getattrlistbulk on Darwin) while sharing limiter.seen for
 // hardlink and APFS clone deduplication.
 func calculateDirSizeFastResultWithLimiter(ctx context.Context, root string, limiter *scanLimiter, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value) (foldedDirResult, error) {
 	var total atomic.Int64
@@ -761,7 +761,7 @@ func calculateDirSizeFastResultWithLimiter(ctx context.Context, root string, lim
 			currentPath.Store(dirPath)
 		}
 
-		entries, err := readScanDir(dirPath)
+		entries, err := readFoldedDir(dirPath)
 		if err != nil {
 			failures.record(err)
 			return
@@ -794,7 +794,12 @@ func calculateDirSizeFastResultWithLimiter(ctx context.Context, root string, lim
 					walk(subDir)
 				}
 			} else {
-				size, attribution, _, err := entry.countableSize(filepath.Join(dirPath, entry.Name()), seen)
+				// Folded files have no rows. Only the metadata fallback needs a path.
+				var path string
+				if !entry.bulkOK {
+					path = filepath.Join(dirPath, entry.Name())
+				}
+				size, attribution, _, err := entry.countableSize(path, seen)
 				failures.record(err)
 				if err == nil {
 					if attribution != fileSizeIndependent {
