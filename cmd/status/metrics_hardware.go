@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,10 +21,12 @@ func collectHardwareStatic() HardwareInfo {
 }
 
 func collectHardwareStaticWith(dp *displaysProfilerReader) HardwareInfo {
-	return collectHardwareStaticWithProfilers(dp, dp)
+	return collectHardwareStaticWithProfilers(dp, dp, HardwareInfo{})
 }
 
-func collectHardwareStaticWithProfilers(dp, hwProfiler *displaysProfilerReader) HardwareInfo {
+// collectHardwareStaticWithProfilers keeps a field of previous when the command
+// that reads it fails. An empty answer from a command that worked replaces it.
+func collectHardwareStaticWithProfilers(dp, hwProfiler *displaysProfilerReader, previous HardwareInfo) HardwareInfo {
 	if runtime.GOOS != "darwin" {
 		return HardwareInfo{
 			Model:       "Unknown",
@@ -36,16 +39,18 @@ func collectHardwareStaticWithProfilers(dp, hwProfiler *displaysProfilerReader) 
 	// The three probes are independent, so they run at once; each keeps its
 	// own timeout and the card waits only for the slowest one.
 	var (
-		model, cpuModel, osVersion, refreshRate string
-		wg                                      sync.WaitGroup
+		model, cpuModel        = previous.Model, previous.CPUModel
+		osVersion, refreshRate = previous.OSVersion, previous.RefreshRate
+		readFailed             atomic.Bool
+		wg                     sync.WaitGroup
 	)
 
 	// Model and CPU from system_profiler (reuse batched JSON when available).
 	wg.Go(func() {
 		if hwProfiler != nil {
 			if raw, ok := hwProfiler.sectionRaw("SPHardwareDataType"); ok {
-				model, cpuModel = parseHardwareModelJSON(raw)
-				if model != "" || cpuModel != "" {
+				if name, chip := parseHardwareModelJSON(raw); name != "" || chip != "" {
+					model, cpuModel = name, chip
 					return
 				}
 			}
@@ -53,9 +58,11 @@ func collectHardwareStaticWithProfilers(dp, hwProfiler *displaysProfilerReader) 
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		out, err := runCmd(ctx, "system_profiler", "SPHardwareDataType")
-		if err == nil {
-			model, cpuModel = parseHardwareModel(out)
+		if err != nil {
+			readFailed.Store(true)
+			return
 		}
+		model, cpuModel = parseHardwareModel(out)
 	})
 
 	wg.Go(func() {
@@ -68,9 +75,11 @@ func collectHardwareStaticWithProfilers(dp, hwProfiler *displaysProfilerReader) 
 		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 		defer cancel()
 		out, err := runCmd(ctx, "sw_vers", "-productVersion")
-		if err == nil {
-			osVersion = "macOS " + strings.TrimSpace(out)
+		if err != nil {
+			readFailed.Store(true)
+			return
 		}
+		osVersion = "macOS " + strings.TrimSpace(out)
 	})
 
 	// Get refresh rate from display info (reuses the shared SPDisplaysDataType read when provided).
@@ -84,9 +93,11 @@ func collectHardwareStaticWithProfilers(dp, hwProfiler *displaysProfilerReader) 
 			defer cancel()
 			out, err = runCmd(ctx, "system_profiler", "-detailLevel", "mini", "SPDisplaysDataType")
 		}
-		if err == nil {
-			refreshRate = parseRefreshRate(out)
+		if err != nil {
+			readFailed.Store(true)
+			return
 		}
+		refreshRate = parseRefreshRate(out)
 	})
 
 	wg.Wait()
@@ -96,6 +107,7 @@ func collectHardwareStaticWithProfilers(dp, hwProfiler *displaysProfilerReader) 
 		CPUModel:    cpuModel,
 		OSVersion:   osVersion,
 		RefreshRate: refreshRate,
+		readFailed:  readFailed.Load(),
 	}
 }
 

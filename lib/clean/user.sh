@@ -4179,6 +4179,29 @@ _large_prefetch_queue_rows() {
     fi
 }
 
+# One du over a pnpm store waits on the disk for each of its hundreds of
+# thousands of small files, so its content folders (v*/files/*) are split
+# between four du processes, 64 folders at a time: a store version has 256.
+# Everything above them is passed to du as well. A store with v*/links may
+# hard-link to its own files, which only a single du counts once.
+_large_prefetch_measure() {
+    local timeout_seconds="$1" path="$2" folder split=false
+    for folder in "$path"/v[0-9]*/{files,links}; do
+        [[ -d "$folder" ]] || continue
+        split=true
+        [[ "$folder" != */links ]] || { split=false && break; }
+    done
+    if [[ "$split" == false ]]; then
+        run_with_timeout "$timeout_seconds" du -skP "$path"
+        return
+    fi
+    # GNU xargs reports a du that skipped an unreadable folder as 123, not 1.
+    # shellcheck disable=SC2016  # Expanded by the child shell.
+    run_with_timeout "$timeout_seconds" /bin/bash -c 'set -o pipefail
+        cd "$1" && find . -maxdepth 3 \( ! -type d -o -path "./*/*/*" \) -print0 |
+            /usr/bin/xargs -0 -n 64 -P 4 du -skP | awk "{ kb += \$1 } END { print kb + 0 }"' _ "$path"
+}
+
 # Measure the queued rows before the report runs, at most four at a time,
 # all in this shell so the pool's bookkeeping never sits in a subshell. Each
 # worker writes "status\noutput" to its row's result file. Once the shared
@@ -4222,7 +4245,7 @@ _large_prefetch_run() {
             local path="${_lp_paths[next]}" result="$_lp_dir/$next"
             (
                 rc=0
-                run_with_timeout "$timeout_seconds" du -skP "$path" > "$result.out" 2> /dev/null || rc=$?
+                _large_prefetch_measure "$timeout_seconds" "$path" > "$result.out" 2> /dev/null || rc=$?
                 { printf '%s\n' "$rc" && head -n 1 "$result.out"; } > "$result.tmp" && mv "$result.tmp" "$result"
             ) < /dev/null > /dev/null 2>&1 &
             pids+=("$!")
