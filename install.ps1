@@ -784,6 +784,7 @@ function Get-MoleInstallNestedFiles {
         "cmd\analyze\platform_windows.go"
         "cmd\analyze\protect_windows.go"
         "cmd\analyze\recycle_guard_windows.go"
+        "cmd\analyze\rescan_cursor_test.go"
         "cmd\analyze\scan_entries_other.go"
         "cmd\analyze\scan_entries_windows.go"
         "cmd\analyze\scanner.go"
