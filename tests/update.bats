@@ -857,7 +857,7 @@ INNER
 	[ "$(cat "$installer_version_log")" = "main" ]
 	[ "$(cat "$installer_commit_log")" = "$latest_commit" ] || return 1
 	grep -q "raw.githubusercontent.com/tw93/mole/${latest_commit}/install.sh" "$curl_url_log"
-	! grep -q "raw.githubusercontent.com/tw93/mole/main/install.sh" "$curl_url_log"
+	run ! grep -q "raw.githubusercontent.com/tw93/mole/main/install.sh" "$curl_url_log"
 }
 
 @test "mo update tells installer to reuse sudo after parent authentication" {
@@ -2920,6 +2920,7 @@ EOF
 }
 
 @test "release workflow packages and attests deterministic source tarball and install.sh" {
+	# shellcheck disable=SC2016 # Match literal ${TAG} in release.yml.
 	grep -q 'bin/mole-source-\${TAG}.tar.gz' "$PROJECT_ROOT/.github/workflows/release.yml"
 	grep -q 'cp src/install.sh bin/install.sh' "$PROJECT_ROOT/.github/workflows/release.yml"
 	grep -q 'bin/mole-source-\*\.tar\.gz' "$PROJECT_ROOT/.github/workflows/release.yml"

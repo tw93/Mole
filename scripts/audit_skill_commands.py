@@ -173,7 +173,7 @@ def linux_platform(ref: str) -> Platform | None:
         "Linux",
         lambda path: read_ref_file(ref, path),
         "mole",
-        r"^\s*([a-z]+(?:\s*\|\s*[a-z]+)+)\)",
+        r"^\s*([a-z]+(?:\s*\|\s*[a-z]+)*)\)",
         "bin/{}.sh",
         LINUX_SOURCES,
     )
