@@ -39,8 +39,8 @@ const procClockTicks = 100.0
 
 type procCPUPoint struct {
 	ticks     uint64
-	startTime uint64 // field 22 of stat; changes when the pid is reused
-	appID     string // from /proc/<pid>/cgroup; read once per pid, since a process does not change app
+	startTime uint64  // field 22 of stat; changes when the pid is reused
+	app       procApp // from /proc/<pid>/cgroup; read once per pid, since a process does not change app
 }
 
 type procSampler struct {
@@ -242,13 +242,13 @@ func (s *procSampler) sample(root string, now time.Time) (processSample, error) 
 			continue
 		}
 		prev, seen := s.prev[st.pid]
-		appID := ""
+		var app procApp
 		if seen && prev.startTime == st.startTime {
-			appID = prev.appID
+			app = prev.app
 		} else {
-			appID = readAppID(dir)
+			app = readProcApp(dir)
 		}
-		next[st.pid] = procCPUPoint{ticks: st.ticks, startTime: st.startTime, appID: appID}
+		next[st.pid] = procCPUPoint{ticks: st.ticks, startTime: st.startTime, app: app}
 
 		cpuPct := 0.0
 		if usePrev && seen && prev.startTime == st.startTime && st.ticks >= prev.ticks {
@@ -271,12 +271,13 @@ func (s *procSampler) sample(root string, now time.Time) (processSample, error) 
 			CPU:         cpuPct,
 			Memory:      memPct,
 			MemoryBytes: rssBytes,
-			AppID:       appID,
+			AppID:       app.id,
 		})
 	}
 	if len(procs) == 0 {
 		return processSample{}, errors.New("no processes readable under /proc")
 	}
+	nameLaunchedApps(procs, next)
 	s.prev, s.prevAt = next, now
 	return processSample{processes: procs, parentsAvailable: true, root: root}, nil
 }
