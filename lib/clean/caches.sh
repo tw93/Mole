@@ -327,7 +327,6 @@ discover_project_cache_roots() {
         while IFS= read -r root; do
             [[ -n "$root" ]] || continue
             configured=true
-            mole_purge_agent_root_redirected "$root" && continue
             [[ -d "$root" ]] && roots+=("$root")
         done <<< "$config_paths"
     fi

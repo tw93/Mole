@@ -52,8 +52,9 @@ readonly MOLE_PURGE_TARGETS=(
     ".build"            # Swift Package Manager
 )
 
-# A first run can save a real directory which becomes a link on a later
-# run. In particular, Superset may migrate ~/.superset to ~/.paradev.
+# A default agent folder reached through a link is skipped: Superset may
+# migrate ~/.superset to ~/.paradev, which has its own entry. A folder the
+# user listed in purge_paths is followed like any other listed folder.
 mole_purge_agent_root_redirected() {
     local path="${1%/}" relative
     [[ "$path" == "$HOME"/.*/* ]] || return 1
@@ -458,9 +459,7 @@ mole_purge_read_paths_config() {
         [[ -z "$line" || "$line" =~ ^# ]] && continue
         line="${line/#\~/$HOME}"
         # The read-only hint checks the dataless flag before entering a root.
-        # Preserve an excluded entry literally. Dropping the only configured
-        # root would activate every default instead. Each reader skips it.
-        if [[ "$path_mode" != literal ]] && ! mole_purge_agent_root_redirected "$line"; then
+        if [[ "$path_mode" != literal ]]; then
             line=$(mole_purge_resolve_path_case "$line")
         fi
         printf '%s\n' "$line"

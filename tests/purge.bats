@@ -842,29 +842,25 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
-@test "saved agent checkout roots cannot redirect a later scan or activate other defaults" {
-    run env HOME="$HOME/migrated" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+@test "a linked agent folder listed in purge_paths is still searched" {
+    run env HOME="$HOME/linked" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
-mkdir -p "$HOME/.cursor/worktrees/app/topic/target"
+mkdir -p "$HOME/dot/cursor/worktrees/app/topic/target" "$HOME/Projects/other/target" "$HOME/.config/mole"
+HOME=$(cd "$HOME" && pwd -P)
+ln -s "$HOME/dot/cursor" "$HOME/.cursor"
+printf '%s\n' '~/.cursor/worktrees' > "$HOME/.config/mole/purge_paths"
 source "$PROJECT_ROOT/lib/clean/project.sh"
 source "$PROJECT_ROOT/lib/clean/caches.sh"
 source "$PROJECT_ROOT/lib/clean/hints.sh"
-grep -Fxq '~/.cursor/worktrees' "$PURGE_CONFIG_FILE" || exit 1
-
-# Between runs the original path becomes a link. It was the only saved
-# root, so dropping the configuration would start scanning Projects too.
-mkdir -p "$HOME/Library/CloudStorage" "$HOME/Projects/other/target"
-mv "$HOME/.cursor" "$HOME/Library/CloudStorage/moved"
-ln -s "$HOME/Library/CloudStorage/moved" "$HOME/.cursor"
-load_purge_config
-[[ "${PURGE_SEARCH_PATHS[*]}" == "$HOME/.cursor/worktrees" ]] || exit 2
-[[ -z "$(discover_project_cache_roots)" ]] || exit 3
-hint_is_local_dir() { touch "$HOME/hint-probed"; return 1; }
+real="$HOME/dot/cursor/worktrees"
+[[ "${PURGE_SEARCH_PATHS[*]}" == "$real" ]] || { echo "purge: ${PURGE_SEARCH_PATHS[*]}"; exit 2; }
+[[ "$(discover_project_cache_roots)" == "$real" ]] || { discover_project_cache_roots; exit 3; }
+hint_is_local_dir() { printf '%s\n' "$1" >> "$HOME/hint-probed"; return 1; }
 probe_project_artifact_hints
-[[ ! -e "$HOME/hint-probed" ]] || exit 4
-scan_purge_targets() { touch "$HOME/scanned"; }
+[[ "$(cat "$HOME/hint-probed")" == "$HOME/.cursor/worktrees" ]] || exit 4
+scan_purge_targets() { printf '%s\n' "$1" >> "$HOME/scanned"; }
 MOLE_DRY_RUN=1 clean_project_artifacts < /dev/null
-[[ ! -e "$HOME/scanned" ]] || exit 5
+[[ "$(sort -u "$HOME/scanned")" == "$real" ]] || exit 5
 EOF
     [ "$status" -eq 0 ] || { echo "$status $output"; return 1; }
 }

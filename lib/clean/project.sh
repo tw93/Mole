@@ -3288,7 +3288,6 @@ clean_project_artifacts() {
     for path in "${PURGE_SEARCH_PATHS[@]}"; do
         _reap_purge_scans false || scan_interrupt_status=$?
         [[ $scan_interrupt_status -ge 128 ]] && break
-        mole_purge_agent_root_redirected "$path" && continue
         if [[ -d "$path" ]]; then
             if ! _mole_snapshot_path_identity "$path"; then
                 failed_scan_count=$((failed_scan_count + 1))
