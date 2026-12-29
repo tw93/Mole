@@ -538,6 +538,57 @@ func TestFoldedDirectoryDeduplicatesHardlinksAndAPFSClones(t *testing.T) {
 	}
 }
 
+func TestFoldedDirectoryAvoidsPerFilePathAllocations(t *testing.T) {
+	root := t.TempDir()
+	const files = 128
+	for i := range files {
+		writeFileWithSize(t, filepath.Join(root, fmt.Sprintf("file%d.js", i)), 64)
+	}
+	entries, err := readScanDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if !entry.bulkOK {
+			t.Skip("filesystem needs per-file metadata lookups")
+		}
+	}
+
+	// Discount the cost of reading the names themselves. A flat walk needs
+	// some fixed bookkeeping but should not build an extra path per file.
+	read := testing.AllocsPerRun(5, func() {
+		if _, err := readScanDir(root); err != nil {
+			t.Fatal(err)
+		}
+	})
+	walk := testing.AllocsPerRun(5, func() {
+		got, err := calculateDirSizeFastResultWithLimiter(t.Context(), root, nil, nil, nil, nil, nil)
+		if err != nil || got.files != files || got.size != files*64 {
+			t.Fatalf("got %+v, %v, want %d files and %d bytes", got, err, files, files*64)
+		}
+	})
+	if walk-read >= files {
+		t.Fatalf("folded scan added %.0f allocations for %d files", walk-read, files)
+	}
+}
+
+func TestFoldedDirectoryKeepsPathForMetadataFallback(t *testing.T) {
+	root := t.TempDir()
+	link := filepath.Join(root, "link")
+	if err := os.Symlink("missing", link); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The bulk reader leaves symlink sizes to Lstat, even for broken links.
+	got, err := calculateDirSizeFastResultWithLimiter(t.Context(), root, newScanLimiter(1), nil, nil, nil, nil)
+	if err != nil || got.files != 0 || got.size != getActualFileSize(link, info) {
+		t.Fatalf("folded scan of broken link: %+v, %v", got, err)
+	}
+}
+
 func BenchmarkFoldedDirNativeWalker(b *testing.B) {
 	root := b.TempDir()
 	for i := range 12 {

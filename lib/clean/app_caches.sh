@@ -461,7 +461,11 @@ clean_xcode_tools() {
             }
         else
             if [[ $simulator_state -eq 2 ]]; then
-                echo -e "  ${GRAY}${ICON_WARNING}${NC} Simulator caches · skipped (process state unknown)"
+                local simulator_reason="process state unknown"
+                if declare -f _simulator_unknown_reason > /dev/null 2>&1; then
+                    simulator_reason=$(_simulator_unknown_reason)
+                fi
+                echo -e "  ${GRAY}${ICON_WARNING}${NC} Simulator caches · skipped (${simulator_reason})"
                 note_activity
             else
                 mole_defer_cleanup_family "Simulator"

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -85,6 +86,7 @@ type MetricsSnapshot struct {
 	Sensors               []SensorReading    `json:"sensors"`
 	Bluetooth             []BluetoothDevice  `json:"bluetooth"`
 	TopProcesses          []ProcessInfo      `json:"top_processes"`
+	topMemoryProcess      ProcessInfo        // Named by the memory pressure diagnosis; not part of the JSON contract.
 	ProcessCollectedAt    *time.Time         `json:"process_collected_at,omitempty"`
 	ProcessStale          *bool              `json:"process_stale,omitempty"`
 	ZombieCount           *int               `json:"zombie_count,omitempty"`
@@ -101,6 +103,8 @@ type HardwareInfo struct {
 	DiskSize    string `json:"disk_size"`    // 512GB
 	OSVersion   string `json:"os_version"`   // macOS Sonoma 14.5
 	RefreshRate string `json:"refresh_rate"` // 120Hz / 60Hz
+
+	readFailed bool // A command failed and its field kept the previous value.
 }
 
 type DiskIOStatus struct {
@@ -519,8 +523,17 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			return nil
 		},
 		func() error {
-			collected.batteryStats, _ = collectBatteriesWithProfiler(sb, fastProfiler)
-			next.batteries = slices.Clone(collected.batteryStats)
+			batteries, err := collectBatteriesWithProfiler(sb, fastProfiler)
+			if err != nil && !errors.Is(err, errNoBattery) {
+				// One slow pmset must not turn a laptop into "No battery".
+				if len(next.batteries) == 0 {
+					return err
+				}
+				collected.batteryStats = slices.Clone(next.batteries)
+				return nil
+			}
+			collected.batteryStats = batteries
+			next.batteries = slices.Clone(batteries)
 			return nil
 		},
 		func() error {
@@ -567,7 +580,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 	hwDone := false
 	if needHW {
 		tasks = append(tasks, func() error {
-			hwStatic = collectHardwareStaticWithProfilers(dp, fastProfiler)
+			hwStatic = collectHardwareStaticWithProfilers(dp, fastProfiler, c.cachedHW)
 			hwDone = true
 			return nil
 		})
@@ -587,7 +600,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			freshHW.DiskSize = c.cachedHW.DiskSize
 		}
 		c.cachedHW = freshHW
-		if memOK && diskOK {
+		if memOK && diskOK && !freshHW.readFailed {
 			c.lastHWAt = now
 		}
 		c.hasStatic = true
@@ -607,6 +620,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 func (c *Collector) processNameNeeds() processNameNeeds {
 	return processNameNeeds{
 		top:            topProcessLimit,
+		topMemory:      true,
 		watch:          c.processWatch.Enabled,
 		watchThreshold: c.processWatch.CPUThreshold,
 	}
@@ -636,6 +650,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 		hostInfo.Uptime,
 	)
 	var topProcs []ProcessInfo
+	var topMemoryProc ProcessInfo
 	var processCollectedAt *time.Time
 	var processStale *bool
 	var zombieCount *int
@@ -643,6 +658,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 	var zombieParentsComplete *bool
 	if collected.hasProcesses {
 		topProcs = topProcesses(collected.allProcs, topProcessLimit)
+		topMemoryProc = topMemoryProcess(collected.allProcs)
 		processTime := now
 		stale := false
 		processCollectedAt = &processTime
@@ -696,6 +712,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 		Sensors:               collected.sensorStats,
 		Bluetooth:             collected.btStats,
 		TopProcesses:          topProcs,
+		topMemoryProcess:      topMemoryProc,
 		ProcessCollectedAt:    processCollectedAt,
 		ProcessStale:          processStale,
 		ZombieCount:           zombieCount,

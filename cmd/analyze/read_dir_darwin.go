@@ -237,7 +237,12 @@ func openScanDir(root string) (int, error) {
 // via getattrlistbulk(2), falling back to os.ReadDir when the filesystem does
 // not support bulk attribute reads.
 func readScanDir(root string) ([]scanDirEntry, error) {
-	return readScanDirWithBulk(root, getScanDirBulk)
+	return readScanDirWithBulk(root, true, getScanDirBulk)
+}
+
+// Folded directories have no child listing to sort.
+func readFoldedDir(root string) ([]scanDirEntry, error) {
+	return readScanDirWithBulk(root, false, getScanDirBulk)
 }
 
 func getScanDirBulk(fd int, list attrList, buf []byte, options uintptr) (uintptr, unix.Errno) {
@@ -251,7 +256,7 @@ func getScanDirBulk(fd int, list attrList, buf []byte, options uintptr) (uintptr
 	return count, errno
 }
 
-func readScanDirWithBulk(root string, readBulk func(int, attrList, []byte, uintptr) (uintptr, unix.Errno)) ([]scanDirEntry, error) {
+func readScanDirWithBulk(root string, sortByName bool, readBulk func(int, attrList, []byte, uintptr) (uintptr, unix.Errno)) ([]scanDirEntry, error) {
 	fd, err := openScanDir(root)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: root, Err: err}
@@ -317,9 +322,11 @@ func readScanDirWithBulk(root string, readBulk func(int, attrList, []byte, uintp
 		}
 	}
 
-	slices.SortFunc(entries, func(a, b scanDirEntry) int {
-		return strings.Compare(a.name, b.name)
-	})
+	if sortByName {
+		slices.SortFunc(entries, func(a, b scanDirEntry) int {
+			return strings.Compare(a.name, b.name)
+		})
+	}
 	return entries, nil
 }
 

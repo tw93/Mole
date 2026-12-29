@@ -6321,6 +6321,42 @@ EOF
     rm -rf "$sock_home"
 }
 
+@test "_large_prefetch_measure splits a pnpm store and counts what one du counts" {
+    local store="$HOME/split pnpm/store"
+    mkdir -p "$store/v3/files/00" "$store/v3/files/ff/nested" "$store/v3/tmp" "$store/v10/files/0a" "$store/v10/index/0b"
+    # More folders than one du gets, so the total adds up several of them.
+    local folder file kb=4
+    for folder in {100..179}; do
+        mkdir "$store/v3/files/$folder"
+        printf 'data' > "$store/v3/files/$folder/file"
+    done
+    for file in v3/files/00/a v3/files/ff/nested/b v3/files/loose v3/tmp/c "v10/files/0a/d e" v10/index/0b/f v10/index.db top; do
+        dd if=/dev/zero of="$store/$file" bs=1024 count=$kb 2> /dev/null
+        kb=$((kb * 2))
+    done
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" STORE="$store" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+run_with_timeout() {
+    printf 'ran=%s\n' "$2" >&2
+    shift
+    "$@"
+}
+total_kb() { du -skP "$STORE" | awk '{print $1}'; }
+split=$(_large_prefetch_measure 15 "$STORE")
+[[ "$split" == "$(total_kb)" ]] || { echo "split=$split"; exit 1; }
+# pnpm's global virtual store can hard-link its own files.
+mkdir -p "$STORE/v10/links/pkg"
+ln "$STORE/v10/files/0a/d e" "$STORE/v10/links/pkg/d e"
+linked=$(_large_prefetch_measure 15 "$STORE")
+[[ "${linked%%[[:space:]]*}" == "$(total_kb)" ]] || { echo "linked=$linked"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == "ran=/bin/bash"$'\n'"ran=du" ]] || { echo "$output"; return 1; }
+}
+
 @test "_large_prefetch_queue_rows schedules pnpm stores first and queues stale JetBrains dirs" {
     local order_home="$HOME/large-prefetch-order"
     rm -rf "$order_home"
