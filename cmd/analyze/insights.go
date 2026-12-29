@@ -125,6 +125,7 @@ func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, e
 	cutoff := time.Now().AddDate(0, 0, -daysOld)
 	var total int64
 	var seen sync.Map
+	var hasLooseHardlink bool
 	var oldDirs []string
 
 	entries, err := os.ReadDir(dir)
@@ -162,28 +163,41 @@ func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, e
 				// Count each visible aged loose hardlink and APFS clone once.
 				size, _ := countableFileSize(fullPath, info, &seen)
 				total += size
+				if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+					hasLooseHardlink = true
+				}
 			}
 		}
 	}
 
-	if len(oldDirs) > 0 && ctx.Err() == nil {
-		// Batch aged directories into one du -c invocation to avoid spawning a
-		// subprocess per folder and to deduplicate hardlinks across folders.
-		size, err := getDirectoriesSizeFromDu(ctx, dir, oldDirs, overviewDuTimeout)
-		if err != nil && errors.Is(err, syscall.E2BIG) && ctx.Err() == nil {
-			for _, oldDir := range oldDirs {
-				if ctx.Err() != nil {
-					failures.record(ctx.Err())
-					break
-				}
-				dirSize, dirErr := getDirectoryLogicalSizeWithExclude(ctx, oldDir, "", nil)
-				failures.record(dirErr)
-				total += dirSize
-			}
-		} else {
+	if len(oldDirs) == 0 || ctx.Err() != nil {
+		failures.record(ctx.Err())
+		return total, failures.err()
+	}
+	if err := validateDuTargets(dir, oldDirs); err != nil {
+		failures.record(err)
+		return total, failures.err()
+	}
+
+	// One du -c shares inode identities across folders, but cannot see the
+	// ones already counted directly in Downloads.
+	if !hasLooseHardlink {
+		size, err := runDuTargets(ctx, dir, oldDirs, nil, overviewDuTimeout)
+		if !errors.Is(err, syscall.E2BIG) {
 			failures.record(err)
-			total += size
+			return total + size, failures.err()
 		}
+	}
+
+	// Share the same set across every folder, including the E2BIG fallback.
+	for _, oldDir := range oldDirs {
+		if ctx.Err() != nil {
+			failures.record(ctx.Err())
+			break
+		}
+		size, err := walkDirectorySize(ctx, oldDir, "", nil, &seen)
+		failures.record(err)
+		total += size
 	}
 
 	return total, failures.err()
