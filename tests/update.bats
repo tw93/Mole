@@ -100,6 +100,45 @@ done
 [[ -n "\$url" ]] && printf '%s\n' "\$url" >> "\$CURL_URL_LOG"
 
 if [[ -n "\$out" ]]; then
+	if [[ "\$url" == *"SHA256SUMS" ]]; then
+		installer_tmp="\$(mktemp)"
+		cat > "\$installer_tmp" <<'INSTALLER'
+#!/usr/bin/env bash
+printf '%s\n' "\$*" > "\$INSTALLER_ARGS_LOG"
+printf '%s\n' "\${MOLE_VERSION:-}" > "\$INSTALLER_VERSION_LOG"
+if [[ -n "\${INSTALLER_SUDO_AUTH_LOG:-}" ]]; then
+	printf '%s\n' "\${MOLE_ASSUME_SUDO_AUTH:-}" > "\$INSTALLER_SUDO_AUTH_LOG"
+fi
+prefix=""
+config=""
+while [[ \$# -gt 0 ]]; do
+	case "\$1" in
+		--prefix) prefix="\$2"; shift 2 ;;
+		--config) config="\$2"; shift 2 ;;
+		*) shift ;;
+	esac
+done
+# A handed-over sudo session means root would write regardless of the
+# directory's mode bits; emulate that by unlocking the prefix the test
+# made read-only to trigger the sudo path in the first place.
+if [[ "\${MOLE_ASSUME_SUDO_AUTH:-0}" == "1" ]]; then
+	chmod u+w "\$prefix" 2>/dev/null || true
+fi
+mkdir -p "\$prefix" "\$config/bin"
+printf '#!/bin/bash\necho "Mole version %s"\n' "\${MOLE_VERSION#V}" > "\$prefix/mole.next"
+printf '#!/bin/bash\nexit 0\n' > "\$config/bin/analyze-go"
+cp "\$config/bin/analyze-go" "\$config/bin/status-go"
+chmod +x "\$prefix/mole.next" "\$config/bin/analyze-go" "\$config/bin/status-go"
+mv "\$prefix/mole.next" "\$prefix/mole"
+printf 'CHANNEL=stable\nINSTALL_RECEIPT=%s\n' "\${MOLE_INSTALL_RECEIPT:-}" > "\$config/install_channel"
+rm -f "\$config/.helper_install_incomplete"
+echo "Updated to latest version, \${MOLE_VERSION#V}"
+INSTALLER
+		hash="\$(shasum -a 256 "\$installer_tmp" | awk '{print \$1}')"
+		rm -f "\$installer_tmp"
+		printf '%s  install.sh\n' "\$hash" > "\$out"
+		exit 0
+	fi
 	if [[ -n "\${CURL_TRANSIENT_FAILURES:-}" && -n "\${CURL_ATTEMPT_LOG:-}" ]]; then
 		attempt=0
 		[[ -f "\$CURL_ATTEMPT_LOG" ]] && attempt=\$(cat "\$CURL_ATTEMPT_LOG")
@@ -783,7 +822,8 @@ INNER
 	[ "$status" -eq 0 ] || return 1
 	[ -f "$installer_args_log" ] || return 1
 	[ "$(cat "$installer_commit_log")" = "$latest_commit" ] || return 1
-	grep -q 'raw.githubusercontent.com/tw93/mole/main/install.sh' "$curl_url_log" || return 1
+	grep -q "raw.githubusercontent.com/tw93/mole/${latest_commit}/install.sh" "$curl_url_log" || return 1
+	! grep -q 'raw.githubusercontent.com/tw93/mole/main/install.sh' "$curl_url_log" || return 1
 }
 
 @test "mo update --nightly --force reinstalls even when the installed commit is current" {
@@ -816,7 +856,8 @@ INNER
 	grep -q -- "--prefix" "$installer_args_log"
 	[ "$(cat "$installer_version_log")" = "main" ]
 	[ "$(cat "$installer_commit_log")" = "$latest_commit" ] || return 1
-	grep -q "raw.githubusercontent.com/tw93/mole/main/install.sh" "$curl_url_log"
+	grep -q "raw.githubusercontent.com/tw93/mole/${latest_commit}/install.sh" "$curl_url_log"
+	run ! grep -q "raw.githubusercontent.com/tw93/mole/main/install.sh" "$curl_url_log"
 }
 
 @test "mo update tells installer to reuse sudo after parent authentication" {
@@ -1331,6 +1372,18 @@ done
 [[ -n "\$url" ]] && printf '%s\n' "\$url" >> "\$CURL_URL_LOG"
 
 if [[ -n "\$out" ]]; then
+	if [[ "\$url" == *"SHA256SUMS" ]]; then
+		installer_tmp="\$(mktemp)"
+		cat > "\$installer_tmp" <<'INSTALLER'
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "\$INSTALLER_ARGS_LOG"
+exit 1
+INSTALLER
+		hash="\$(shasum -a 256 "\$installer_tmp" | awk '{print \$1}')"
+		rm -f "\$installer_tmp"
+		printf '%s  install.sh\n' "\$hash" > "\$out"
+		exit 0
+	fi
 	cat > "\$out" <<'INSTALLER'
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "\$INSTALLER_ARGS_LOG"
@@ -1573,7 +1626,7 @@ if [[ "\$url" == *"api.github.com/repos/tw93/mole/commits/main"* ]]; then
 	exit 0
 fi
 
-if [[ "\$url" == *"/main/install.sh"* ]]; then
+if [[ "\$url" == *"/${latest_commit}/install.sh"* ]]; then
 cat <<'HEAL'
 #!/usr/bin/env bash
 prefix=""
@@ -2785,4 +2838,91 @@ EOF
 	[ ! -e "$HOME/ran" ]
 	[ ! -e "$HOME/auth-check" ]
 	[ ! -e "$HOME/heal" ]
+}
+
+@test "mo update verifies install.sh against SHA256SUMS before acquiring sudo and aborts on tamper" {
+	touch "$HOME/mole"
+	run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_ENTRY_SCRIPT="$HOME/mole" /bin/bash <<'EOF'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/update.sh"
+VERSION=1.0.0
+SCRIPT_DIR="$HOME"
+resolve_latest_stable_version() { echo 2.0.0; }
+get_install_channel() { echo stable; }
+_update_verify_release_attestation() { return 2; }
+curl() {
+    local out="" url=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -o) out="$2"; shift 2 ;;
+            http*://*) url="$1"; shift ;;
+            *) shift ;;
+        esac
+    done
+    case "$url" in
+        */V2.0.0/install.sh) printf '#!/bin/bash\ntouch "$HOME/ran"\n' > "$out" ;;
+        */V2.0.0/SHA256SUMS) printf '%064d  install.sh\n' 0 > "$out" ;;
+        *) return 22 ;;
+    esac
+}
+update_install_requires_sudo() { touch "$HOME/sudo-checked"; return 0; }
+request_sudo_access() { touch "$HOME/sudo-prompted"; return 0; }
+_update_self_heal_reinstall() { touch "$HOME/heal"; return 1; }
+update_mole
+EOF
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"Checksum verification failed for install.sh"* ]] || return 1
+	[ ! -e "$HOME/sudo-checked" ]
+	[ ! -e "$HOME/sudo-prompted" ]
+	[ ! -e "$HOME/ran" ]
+	[ ! -e "$HOME/heal" ]
+}
+
+@test "mo update fails closed under MOLE_REQUIRE_ATTESTATION=1 for nightly, unattested stable, and self-heal" {
+	touch "$HOME/mole"
+	run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_ENTRY_SCRIPT="$HOME/mole" MOLE_REQUIRE_ATTESTATION=1 /bin/bash <<'EOF'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/update.sh"
+VERSION=1.0.0
+SCRIPT_DIR="$HOME"
+# Nightly update must refuse immediately.
+if ( update_mole false true ); then echo "NIGHTLY_ALLOWED"; exit 1; fi
+# Self-heal must refuse immediately.
+if _update_self_heal_reinstall 0 main "$HOME" "$HOME" "$HOME/mole" "nightly" ""; then
+    echo "SELF_HEAL_ALLOWED"; exit 1
+fi
+# Stable update must refuse when SHA256SUMS lacks an install.sh entry.
+resolve_latest_stable_version() { echo 2.0.0; }
+get_install_channel() { echo stable; }
+_update_verify_release_attestation() { return 0; }
+curl() {
+    local out="" url=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -o) out="$2"; shift 2 ;;
+            http*://*) url="$1"; shift ;;
+            *) shift ;;
+        esac
+    done
+    case "$url" in
+        */V2.0.0/install.sh) printf '#!/bin/bash\ntouch "$HOME/ran"\n' > "$out" ;;
+        */V2.0.0/SHA256SUMS) printf '%064d  analyze-darwin-arm64\n' 0 > "$out" ;;
+        *) return 22 ;;
+    esac
+}
+if ( update_mole false false ); then echo "MISSING_HASH_ALLOWED"; exit 1; fi
+[ ! -e "$HOME/ran" ]
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"refusing nightly update"* ]] || return 1
+	[[ "$output" == *"refusing unverified self-heal"* ]] || return 1
+	[[ "$output" == *"does not include install.sh"* ]] || return 1
+}
+
+@test "release workflow packages and attests deterministic source tarball and install.sh" {
+	# shellcheck disable=SC2016 # Match literal ${TAG} in release.yml.
+	grep -q 'bin/mole-source-\${TAG}.tar.gz' "$PROJECT_ROOT/.github/workflows/release.yml"
+	grep -q 'cp src/install.sh bin/install.sh' "$PROJECT_ROOT/.github/workflows/release.yml"
+	grep -q 'bin/mole-source-\*\.tar\.gz' "$PROJECT_ROOT/.github/workflows/release.yml"
+	grep -q 'bin/install.sh' "$PROJECT_ROOT/.github/workflows/release.yml"
 }

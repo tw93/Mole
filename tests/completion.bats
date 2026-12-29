@@ -109,6 +109,7 @@ setup() {
 	for compinit_line in "" "autoload -Uz compinit; compinit" "fpath=($rc/site \$fpath); autoload -Uz compinit; compinit"; do
 		printf '%s\n%s\n' "$output" "$compinit_line" >"$rc/.zshrc"
 		# An interactive shell runs precmd before each prompt.
+		# shellcheck disable=SC2016 # zsh expands ${_comps[...]} inside the interactive shell.
 		registered=$(printf 'print -r -- "mo=${_comps[mo]} foo=${_comps[foo]}"\n' | ZDOTDIR="$rc" /bin/zsh -d -i 2>&1)
 		[[ "$registered" != *"not found"* ]] || return 1
 		[[ "$registered" == *"mo=_mole"* ]] || return 1
@@ -123,6 +124,7 @@ setup() {
 	printf '%s\n' "$output" >"$HOME/mole-completion.zsh"
 
 	# _describe is where the command names are offered.
+	# shellcheck disable=SC2016 # zsh expands $HOME and $words inside the subshell.
 	run env -u ZDOTDIR /bin/zsh -f -c '
 		compdef() { :; }
 		_describe() { print -r -- "offered: $words"; }

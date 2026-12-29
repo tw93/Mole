@@ -741,6 +741,10 @@ resolve_source_dir() {
         branch="$(get_latest_release_tag_from_git || true)"
     fi
     if [[ -z "$branch" ]]; then
+        if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+            log_error "Could not resolve the latest release tag; refusing fallback to unverified main because MOLE_REQUIRE_ATTESTATION=1"
+            exit 1
+        fi
         # Both release-tag lookups failed (typically GitHub API rate limits
         # while codeload still works). Keep the install usable, but say
         # loudly that this is now a nightly source install, not a release.
@@ -749,6 +753,9 @@ resolve_source_dir() {
     fi
     if [[ "$branch" != "main" && "$branch" != "dev" ]]; then
         branch="$(normalize_release_tag "$branch")"
+    elif [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+        log_error "MOLE_REQUIRE_ATTESTATION=1 requires a released version tag, not ${branch}"
+        exit 1
     fi
     local source_commit=""
     if [[ "$branch" == "main" ]]; then
@@ -764,6 +771,41 @@ resolve_source_dir() {
             SOURCE_COMMIT_HASH="$source_commit"
         fi
     fi
+
+    # For tagged releases, prefer the signed release source archive anchored to
+    # SHA256SUMS + build-provenance attestation before falling back to GitHub's
+    # mutable tag archive (for releases published before mole-source-*.tar.gz).
+    if [[ "$branch" != "main" && "$branch" != "dev" ]] && command -v curl > /dev/null 2>&1; then
+        local release_source_asset="mole-source-${branch}.tar.gz"
+        local release_source_url="https://github.com/tw93/mole/releases/download/${branch}/${release_source_asset}"
+        start_line_spinner "Fetching Mole source, ${branch}..."
+        if curl_download_with_retry "$release_source_url" "$tmp/mole.tar.gz" 2> /dev/null; then
+            stop_line_spinner
+            if ! verify_release_asset_checksum "$branch" "$release_source_asset" "$tmp/mole.tar.gz"; then
+                rm -f "$tmp/mole.tar.gz" # SAFE: exact temp download archive
+                log_error "Verification failed for ${release_source_asset}; aborting instead of falling back to an unverified archive"
+                exit 1
+            fi
+            if tar -xzf "$tmp/mole.tar.gz" -C "$tmp" 2> /dev/null; then
+                local extracted_dir
+                extracted_dir=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+                if [[ -n "$extracted_dir" && -f "$extracted_dir/mole" ]]; then
+                    SOURCE_DIR="$extracted_dir"
+                    return 0
+                fi
+            fi
+            rm -f "$tmp/mole.tar.gz" # SAFE: exact temp download archive
+            log_error "Could not extract verified source archive ${release_source_asset}"
+            exit 1
+        fi
+        stop_line_spinner
+        rm -f "$tmp/mole.tar.gz" # SAFE: exact temp download archive
+        if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+            log_error "Verified source archive ${release_source_asset} unavailable; aborting because MOLE_REQUIRE_ATTESTATION=1"
+            exit 1
+        fi
+    fi
+
     local url
     url=$(source_archive_url "$branch" "$source_commit")
 
@@ -1387,6 +1429,11 @@ download_binary() {
     fi
 
     if [[ "${MOLE_EDGE_INSTALL:-}" == "true" ]]; then
+        if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+            rm -f "$staged_path"
+            log_error "MOLE_REQUIRE_ATTESTATION=1 set; refusing unverified local source build for ${binary_name}"
+            return 1
+        fi
         if build_binary_from_source "$binary_name" "$staged_path" &&
             install_staged_binary "$staged_path" "$target_path"; then
             return 0
@@ -1397,6 +1444,11 @@ download_binary() {
     local version
     version=$(get_source_version)
     if [[ -z "$version" ]]; then
+        if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+            rm -f "$staged_path"
+            log_error "MOLE_REQUIRE_ATTESTATION=1 set; refusing unverified local source build for ${binary_name}"
+            return 1
+        fi
         log_warning "Could not determine version for ${binary_name}, trying local build"
         if build_binary_from_source "$binary_name" "$staged_path" &&
             install_staged_binary "$staged_path" "$target_path"; then
@@ -1466,6 +1518,12 @@ download_binary() {
         fi
         rm -f "$staged_path"
         if [[ -t 1 ]]; then stop_line_spinner; fi
+    fi
+
+    if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+        rm -f "$staged_path"
+        log_error "MOLE_REQUIRE_ATTESTATION=1 set; refusing unverified local source build for ${binary_name} after download failure"
+        return 1
     fi
 
     log_warning "Could not download ${binary_name} binary, v${version}, trying local build"
