@@ -2444,3 +2444,138 @@ if (p.returncode != 1 or p.stderr or len(lines) != 2
 PY
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "resolve_source_dir verifies release mole-source tarball and aborts on checksum mismatch" {
+	mkdir -p "$HOME/standalone"
+	cp "$PROJECT_ROOT/install.sh" "$HOME/standalone/install.sh"
+	run env HOME="$HOME" STANDALONE_INSTALLER="$HOME/standalone/install.sh" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$STANDALONE_INSTALLER"
+VERBOSE=1
+GREEN='' BLUE='' YELLOW='' RED='' NC=''
+ICON_SUCCESS='ok' ICON_ERROR='err'
+start_line_spinner() { :; }
+stop_line_spinner() { :; }
+log_success() { echo "SUCCESS:$*"; }
+log_warning() { echo "WARNING:$*"; }
+log_error() { echo "ERROR:$*"; }
+verify_release_attestation() { return 2; }
+installer_git_runs_quietly() { echo "GIT_FALLBACK_CALLED"; return 1; }
+
+# Build a real release source tarball fixture.
+fixture_stage="$HOME/tar-stage"
+mkdir -p "$fixture_stage/Mole-V1.2.3"
+printf 'VERSION="1.2.3"\n' > "$fixture_stage/Mole-V1.2.3/mole"
+tar -czf "$HOME/good.tar.gz" -C "$fixture_stage" Mole-V1.2.3
+good_hash=$(shasum -a 256 "$HOME/good.tar.gz" | awk '{print $1}')
+
+# Case 1: valid checksum extracts verified release archive without touching mutable archive URL.
+SOURCE_DIR=""
+MOLE_VERSION="V1.2.3"
+curl() {
+    local out="" url=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -o) out="$2"; shift 2 ;;
+            http*) url="$1"; shift ;;
+            *) shift ;;
+        esac
+    done
+    case "$url" in
+        */releases/download/V1.2.3/mole-source-V1.2.3.tar.gz) cp "$HOME/good.tar.gz" "$out" ;;
+        */releases/download/V1.2.3/SHA256SUMS) printf '%s  mole-source-V1.2.3.tar.gz\n' "$good_hash" > "$out" ;;
+        */archive/refs/tags/*) echo "MUTABLE_ARCHIVE_CALLED"; return 1 ;;
+        *) return 22 ;;
+    esac
+}
+resolve_source_dir
+[[ -f "$SOURCE_DIR/mole" ]] || exit 1
+echo "CASE1_OK"
+
+# Case 2: checksum mismatch aborts without falling back to mutable archive or git clone.
+if (
+    SOURCE_DIR=""
+    INSTALL_CHECKSUMS_TAG=""
+    INSTALL_CHECKSUMS_FILE=""
+    MOLE_VERSION="V1.2.4"
+    curl() {
+        local out="" url=""
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                -o) out="$2"; shift 2 ;;
+                http*) url="$1"; shift ;;
+                *) shift ;;
+            esac
+        done
+        case "$url" in
+            */releases/download/V1.2.4/mole-source-V1.2.4.tar.gz) cp "$HOME/good.tar.gz" "$out" ;;
+            */releases/download/V1.2.4/SHA256SUMS) printf '%064d  mole-source-V1.2.4.tar.gz\n' 0 > "$out" ;;
+            */archive/refs/tags/*) echo "MUTABLE_ARCHIVE_CALLED"; return 1 ;;
+            *) return 22 ;;
+        esac
+    }
+    resolve_source_dir
+); then
+    echo "CASE2_UNEXPECTED_PASS"
+    exit 1
+fi
+echo "CASE2_BLOCKED"
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"CASE1_OK"* ]] || return 1
+	[[ "$output" == *"CASE2_BLOCKED"* ]] || return 1
+	[[ "$output" != *"MUTABLE_ARCHIVE_CALLED"* ]] || return 1
+	[[ "$output" != *"GIT_FALLBACK_CALLED"* ]] || return 1
+}
+
+@test "download_binary refuses build_binary_from_source on download failure when MOLE_REQUIRE_ATTESTATION=1" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_REQUIRE_ATTESTATION=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mole_source_installer
+INSTALL_DIR="$HOME/install"
+CONFIG_DIR="$HOME/config"
+SOURCE_DIR="$HOME/source"
+VERBOSE=1
+start_line_spinner() { :; }
+stop_line_spinner() { :; }
+log_success() { echo "SUCCESS:$*"; }
+log_warning() { echo "WARNING:$*"; }
+log_error() { echo "ERROR:$*"; }
+get_latest_release_tag() { echo "V1.2.3"; }
+curl_download_with_retry() { return 22; }
+build_binary_from_source() { echo "SOURCE_BUILD_INVOKED"; return 0; }
+
+if download_binary "analyze"; then
+    echo "UNEXPECTED_SUCCESS"
+    exit 1
+fi
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" != *"SOURCE_BUILD_INVOKED"* ]] || return 1
+	[[ "$output" == *"MOLE_REQUIRE_ATTESTATION=1 set; refusing unverified local source build"* ]] || return 1
+}
+
+@test "resolve_source_dir fails closed under MOLE_REQUIRE_ATTESTATION=1 when tag lookup fails or branch is main" {
+	mkdir -p "$HOME/standalone"
+	cp "$PROJECT_ROOT/install.sh" "$HOME/standalone/install.sh"
+	run env HOME="$HOME" STANDALONE_INSTALLER="$HOME/standalone/install.sh" MOLE_REQUIRE_ATTESTATION=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$STANDALONE_INSTALLER"
+log_error() { echo "ERROR:$*"; }
+log_warning() { echo "WARNING:$*"; }
+get_latest_release_tag() { return 1; }
+get_latest_release_tag_from_git() { return 1; }
+
+if ( SOURCE_DIR="" MOLE_VERSION="" resolve_source_dir ); then
+    echo "TAG_FALLBACK_ALLOWED"
+    exit 1
+fi
+if ( SOURCE_DIR="" MOLE_VERSION="main" resolve_source_dir ); then
+    echo "MAIN_ALLOWED"
+    exit 1
+fi
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"refusing fallback to unverified main because MOLE_REQUIRE_ATTESTATION=1"* ]] || return 1
+	[[ "$output" == *"MOLE_REQUIRE_ATTESTATION=1 requires a released version tag, not main"* ]] || return 1
+}
