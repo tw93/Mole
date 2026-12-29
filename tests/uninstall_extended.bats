@@ -4763,6 +4763,112 @@ EOF
     grep -Fq '# Mole shell completion' "$HOME/.zshrc" || return 1
 }
 
+@test "remove_mole keeps settings when a launcher cannot be removed" {
+    local shape iso stuck
+    for shape in mole unreadable-mole sudo-refused no-admin mo mo-link mo-to-mole mo-hard-link replaced-mole; do
+        iso="$BATS_TEST_TMPDIR/$shape"
+        mkdir -p "$iso/.local/bin" "$iso/.config/mole" "$iso/.cache/mole"
+        cp "$PROJECT_ROOT/mole" "$PROJECT_ROOT/mo" "$iso/.local/bin/"
+        [[ "$shape" != mo-link ]] || ln -sf mole "$iso/.local/bin/mo"
+        # mo can also be the mole of an install in another folder.
+        if [[ "$shape" == mo-to-mole || "$shape" == mo-hard-link ]]; then
+            mkdir -p "$iso/custom/bin"
+            mv "$iso/.local/bin/mole" "$iso/custom/bin/mole"
+            [[ "$shape" != mo-to-mole ]] || ln -sf "$iso/custom/bin/mole" "$iso/.local/bin/mo"
+            [[ "$shape" != mo-hard-link ]] || ln -f "$iso/custom/bin/mole" "$iso/.local/bin/mo"
+        fi
+        echo entry > "$iso/.config/mole/whitelist"
+        printf '# Mole shell completion\n' > "$iso/.zshrc"
+        [[ "$shape" != sudo-refused && "$shape" != no-admin ]] || chmod 555 "$iso/.local/bin"
+
+        run env -u MOLE_CONFIG_DIR -u SCRIPT_DIR HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" SHAPE="$shape" \
+            MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/remove.sh"
+# Called around the confirmation, after the launchers were found.
+drain_pending_input() {
+    [[ "$SHAPE" != replaced-mole ]] || printf '#!/bin/sh\n' > "$HOME/.local/bin/mole"
+    # Discovery is over, so only the sudo stub below is reached from here.
+    [[ "$SHAPE" != sudo-refused ]] || MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0
+}
+sudo() {
+    printf '%s\n' "$*" >> "$HOME/sudo-calls"
+    return 1
+}
+rm() {
+    case "$SHAPE:${*: -1}" in
+        mole:"$HOME/.local/bin/mole" | mo:"$HOME/.local/bin/mo" | mo-*:"$HOME/.local/bin/mo") return 1 ;;
+        unreadable-mole:"$HOME/.local/bin/mole")
+            chmod 000 "${*: -1}"
+            return 1
+            ;;
+    esac
+    command rm "$@"
+}
+remove_mole false < <(printf '\n')
+EOF
+
+        chmod 755 "$iso/.local/bin"
+        stuck=mole
+        [[ "$shape" != mo-to-mole && "$shape" != mo-hard-link ]] || stuck=mo
+        case "$shape" in
+            mole | unreadable-mole | sudo-refused | no-admin | mo-to-mole | mo-hard-link)
+                [ "$status" -eq 1 ] || { echo "$shape: $output"; return 1; }
+                [ -f "$iso/.config/mole/whitelist" ] || { echo "$shape: $output"; return 1; }
+                [ -d "$iso/.cache/mole" ] || return 1
+                grep -Fq '# Mole shell completion' "$iso/.zshrc" || return 1
+                [[ "$output" == *"Could not remove $iso/.local/bin/$stuck"*"Mole was not fully removed"* ]] || return 1
+                if [[ "$shape" == sudo-refused ]]; then
+                    grep -qxF "rm -f $iso/.local/bin/mole" "$iso/sudo-calls" || return 1
+                elif [[ "$shape" == no-admin ]]; then
+                    [ ! -e "$iso/sudo-calls" ] || return 1
+                fi
+                ;;
+            mo | mo-link)
+                # Nothing is left to run, so the cleanup goes on.
+                [ "$status" -eq 1 ] || { echo "$shape: $output"; return 1; }
+                [ ! -e "$iso/.local/bin/mole" ] || return 1
+                [ -f "$iso/.Trash/mole-config/whitelist" ] || { echo "$shape: $output"; return 1; }
+                [ ! -e "$iso/.cache/mole" ] || return 1
+                ! grep -Fq '# Mole shell completion' "$iso/.zshrc" || return 1
+                [[ "$output" == *"Could not remove $iso/.local/bin/mo"*"uninstalled with some errors"* ]] || return 1
+                ;;
+            replaced-mole)
+                # Another program's file is not Mole, so it does not count.
+                [ "$status" -eq 0 ] || { echo "$shape: $output"; return 1; }
+                [ -f "$iso/.Trash/mole-config/whitelist" ] || { echo "$shape: $output"; return 1; }
+                [ -f "$iso/.local/bin/mole" ] || return 1
+                ;;
+        esac
+    done
+}
+
+@test "remove_mole keeps settings when Homebrew cannot uninstall Mole" {
+    local iso="$BATS_TEST_TMPDIR/brew-stuck"
+    mkdir -p "$iso/.config/mole"
+    echo entry > "$iso/.config/mole/whitelist"
+
+    run env -u MOLE_CONFIG_DIR -u SCRIPT_DIR HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
+        MOLE_TEST_MODE=0 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/remove.sh"
+drain_pending_input() { :; }
+# Real installs on this machine stay out of reach.
+_remove_is_mole_launcher() { return 1; }
+is_homebrew_install() { return 1; }
+brew() { return 1; }
+# Test mode skips Homebrew discovery, so it starts only once that has run.
+brew_mole_formula_installed() { MOLE_TEST_MODE=1; }
+remove_mole false < <(printf '\n')
+EOF
+
+    [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+    [ -f "$iso/.config/mole/whitelist" ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Mole was not fully removed"* ]]
+}
+
 @test "batch preview display names are terminal-safe" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
