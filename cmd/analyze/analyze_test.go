@@ -4700,6 +4700,9 @@ func TestTransientPartialIsNotCachedAndDenialOnlyPartialIs(t *testing.T) {
 			}
 			t.Setenv("PATH", stubDir)
 			useDuStub(t, filepath.Join(stubDir, "du"))
+			originalSpotlight := spotlightQueryRunner
+			spotlightQueryRunner = func(context.Context, string, string) ([]byte, error) { return nil, errors.New("no Spotlight here") }
+			t.Cleanup(func() { spotlightQueryRunner = originalSpotlight })
 
 			previous := foldedDirSizeFn
 			foldedDirSizeFn = func(context.Context, string, *scanLimiter, *int64, *int64, *int64, *atomic.Value) (foldedDirResult, error) {
