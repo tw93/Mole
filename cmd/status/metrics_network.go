@@ -51,9 +51,11 @@ func (c *Collector) primeNetworkCounters(now time.Time) {
 }
 
 // Only full collection may spawn commands; fast frames reuse the latest route.
-func (c *Collector) collectNetworkFull(now time.Time) []NetworkStatus {
+func (c *Collector) collectNetworkFull() []NetworkStatus {
 	c.defaultNetInterface = defaultRouteInterface()
-	return c.collectNetwork(now)
+	// The CPU sample and route lookup both precede this counter read.
+	// Using the frame start would charge their delay to the next poll.
+	return c.collectNetwork(time.Now())
 }
 
 func (c *Collector) collectNetwork(now time.Time) []NetworkStatus {

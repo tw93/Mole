@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	gopsutilnet "github.com/shirou/gopsutil/v4/net"
@@ -339,9 +340,14 @@ func TestTunnelHintDoesNotExpandProxyJSONContract(t *testing.T) {
 }
 
 func TestCollectNetworkDefaultTunnel(t *testing.T) {
+	synctest.Test(t, testCollectNetworkDefaultTunnel)
+}
+
+func testCollectNetworkDefaultTunnel(t *testing.T) {
 	originalIO, originalRun := ioCountersFunc, runCmd
 	t.Cleanup(func() { ioCountersFunc, runCmd = originalIO, originalRun })
 	const mb = 1024 * 1024
+	const routeDelay = 250 * time.Millisecond
 	now := time.Now()
 	route := "utun4"
 	routeErr := false
@@ -352,6 +358,7 @@ func TestCollectNetworkDefaultTunnel(t *testing.T) {
 		if _, ok := ctx.Deadline(); !ok {
 			t.Fatal("route probe has no deadline")
 		}
+		time.Sleep(routeDelay)
 		if routeErr {
 			return "", errors.New("no default route")
 		}
@@ -383,8 +390,9 @@ func TestCollectNetworkDefaultTunnel(t *testing.T) {
 			counters[i].BytesRecv += rate * mb
 			counters[i].BytesSent += mb
 		}
-		now = now.Add(time.Second)
-		got := c.collectNetworkFull(now)
+		// One second between counter reads, including the route probe.
+		time.Sleep(time.Second - routeDelay)
+		got := c.collectNetworkFull()
 		wantTunnel := route != "en0" && !routeErr
 		found := false
 		for _, n := range got {
