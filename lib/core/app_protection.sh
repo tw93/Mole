@@ -1545,9 +1545,17 @@ find_vendor_nested_app_paths() {
             fi
 
             child_base="${candidate##*/}"
+            # The result is one path per line: a newline in a name splits it,
+            # and a name that is only a newline leaves the vendor folder itself.
+            [[ "$child_base" != *$'\n'* ]] || continue
             child_lower=$(_mole_uninstall_lower "$child_base")
-            if _mole_uninstall_name_variant_matches "$child_lower" \
-                "$app_lower" "$nospace_lower" "$hyphen_lower" "$underscore_lower" "$product_variant"; then
+            # A name that failed to lowercase would equal an empty variant.
+            [[ -n "$child_lower" ]] || continue
+            # Whole names only: a longer name can belong to a sibling product
+            # ("MAMP PRO" beside "MAMP"), even after that product was removed.
+            if [[ "$child_lower" == "$app_lower" || "$child_lower" == "$nospace_lower" ||
+                "$child_lower" == "$hyphen_lower" || "$child_lower" == "$underscore_lower" ||
+                "$child_lower" == "$product_variant" ]]; then
                 matched_paths+=("$candidate")
             fi
         done < "$scan_file"
