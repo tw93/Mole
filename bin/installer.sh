@@ -340,6 +340,18 @@ installer_display_text() {
     printf '%s' "$text"
 }
 
+# Set $1 to the terminal's column count. stty first: inside $(...) with stderr
+# discarded, macOS tput answers 80 whatever the window is. Without a terminal on
+# both ends the files are listed, not drawn, and tput's answer stays.
+installer_terminal_width_into() {
+    local cols=""
+    if [[ -t 0 && -t 1 ]]; then
+        cols=$(stty size < /dev/tty 2> /dev/null | awk '{print $2}') || cols=""
+    fi
+    [[ "$cols" =~ ^[0-9]+$ && $cols -gt 0 ]] || cols=$(tput cols 2> /dev/null || echo 80)
+    printf -v "$1" '%s' "$cols"
+}
+
 # Format installer display with alignment - similar to purge command
 format_installer_display() {
     local filename="$1"
@@ -350,16 +362,25 @@ format_installer_display() {
     filename=$(installer_display_text "$filename")
     source=$(installer_display_text "$source")
 
-    local fixed_width=24 # Reserve for size and source
+    # Marker and space 5, separator 3, source 10, and the size: 8 or longer.
+    local size_width=${#size_str}
+    [[ $size_width -lt 8 ]] && size_width=8
+    local fixed_width=$((18 + size_width))
     local available_width=$((terminal_width - fixed_width))
 
-    # Bounds check: 20-40 chars for filename
-    [[ $available_width -lt 20 ]] && available_width=20
+    # At most 40 for the filename. The floor keeps rows inside 36 columns.
+    local min_width=$((36 - fixed_width))
+    [[ $available_width -lt $min_width ]] && available_width=$min_width
     [[ $available_width -gt 40 ]] && available_width=40
 
-    # Truncate filename if needed
+    # Truncate filename if needed. Under 20 columns an end cut can drop all
+    # that tells two builds apart, so cut the middle there.
     local truncated_name
-    truncated_name=$(truncate_by_display_width "$filename" "$available_width")
+    if [[ $available_width -lt 20 ]]; then
+        truncated_name=$(truncate_middle_by_display_width "$filename" "$available_width")
+    else
+        truncated_name=$(truncate_by_display_width "$filename" "$available_width")
+    fi
     local current_width
     current_width=$(get_display_width "$truncated_name")
 
@@ -443,7 +464,7 @@ collect_installers() {
 
     # Use one terminal width for every row in this scan.
     local terminal_width
-    terminal_width=$(tput cols 2> /dev/null || echo 80)
+    installer_terminal_width_into terminal_width
 
     # Process each installer
     for file in "${all_files[@]}"; do
@@ -619,14 +640,33 @@ select_installers() {
         selected_human=$(bytes_to_human "$selected_size")
 
         # Show position indicator if scrolling is needed
-        local scroll_indicator=""
+        local position="" scroll_indicator=""
         if [[ $total_items -gt $items_per_page ]]; then
             local current_pos=$((top_index + cursor_pos + 1))
-            scroll_indicator=" ${GRAY}[${current_pos}/${total_items}]${NC}"
+            position=" [${current_pos}/${total_items}]"
+            scroll_indicator=" ${GRAY}${position# }${NC}"
         fi
 
-        printf "${PURPLE_BOLD}Select Installers to Remove${NC}%s ${GRAY}· ${selected_human}, ${selected_count} selected${NC}\n" "$scroll_indicator"
-        printf "%s\n" "$clear_line"
+        local title="Select Installers to Remove"
+        local totals="${selected_human}, ${selected_count} selected"
+        local terminal_width
+        installer_terminal_width_into terminal_width
+        # A wrapped header pushes the frame off the screen. When it is too
+        # wide, the totals take the blank row, so the list keeps its place,
+        # and the position goes with them if the title leaves it no room.
+        if ((${#title} + ${#position} + 3 + ${#totals} > terminal_width)); then
+            if ((${#title} + ${#position} > terminal_width)); then
+                totals="${position# } ${totals}"
+                scroll_indicator=""
+            fi
+            # Only huge totals are still too wide: "selected" becomes "sel".
+            ((${#totals} > terminal_width)) && totals="${totals%ected}"
+            printf "%s${PURPLE_BOLD}${title}${NC}%s\n" "$clear_line" "$scroll_indicator"
+            printf "%s${GRAY}${totals}${NC}\n" "$clear_line"
+        else
+            printf "%s${PURPLE_BOLD}${title}${NC}%s ${GRAY}· ${totals}${NC}\n" "$clear_line" "$scroll_indicator"
+            printf "%s\n" "$clear_line"
+        fi
 
         # Calculate visible range
         local end_index=$((top_index + visible_count))
