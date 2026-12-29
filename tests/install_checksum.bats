@@ -75,10 +75,12 @@ EOF
 	[[ "$output" == *"Updated to latest version, 1.59.2"* ]] || return 1
 }
 
-@test "download_binary installs release asset only after checksum verification" {
+@test "download_binary prefers the verified release for stable and source for mo update --nightly" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 mole_source_installer
+set -e
+unset MOLE_EDGE_INSTALL
 
 INSTALL_DIR="$HOME/install"
 CONFIG_DIR="$HOME/config"
@@ -118,12 +120,24 @@ curl() {
 	esac
 }
 
-download_binary "analyze"
-grep -q "verified-binary" "$CONFIG_DIR/bin/analyze-go"
+mkdir -p "$SOURCE_DIR/cmd/analyze"
+go() {
+	while [[ $# -gt 0 && "$1" != -o ]]; do shift; done
+	[[ $# -ge 2 ]] || return 1
+	printf 'built-from-source' > "$2"
+}
+
+MOLE_VERSION=V1.2.3 download_binary analyze
+grep -qx "$content" "$CONFIG_DIR/bin/analyze-go"
+test -x "$CONFIG_DIR/bin/analyze-go"
+
+# mo update passes main in the environment, without a positional version.
+MOLE_VERSION=main download_binary analyze
+grep -qx 'built-from-source' "$CONFIG_DIR/bin/analyze-go"
 test -x "$CONFIG_DIR/bin/analyze-go"
 EOF
 
-	[ "$status" -eq 0 ]
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 	[[ "$output" == *"SUCCESS:Installed analyze"* ]]
 }
 
