@@ -3924,8 +3924,8 @@ mole_agent_recorded_repositories() {
     unset -f _mole_agent_record_allowed
 }
 
-# List every agent worktree container once, NUL-separated: the fixed Codex and
-# T3 Code containers first, then each `.claude/worktrees` under the project roots,
+# List every agent worktree container once, NUL-separated: the fixed app
+# containers first, then each `.claude/worktrees` under the project roots,
 # then the `.claude/worktrees` and `.codex/worktrees` of every repository Claude
 # Code and Codex record as a project. Containers are told apart by identity.
 agent_worktree_containers() {
@@ -3945,9 +3945,9 @@ agent_worktree_containers() {
         printed_ids+=("$id")
         printf '%s\0' "$1"
     }
-    # The Codex and T3 Code apps keep every worktree under one fixed container
-    # outside any project root, so the find below never reaches them.
-    for container in "$HOME/.codex/worktrees" "$HOME/.t3/worktrees"; do
+    # The find below never reaches app-owned containers outside project roots.
+    for container in "${MOLE_AGENT_WORKTREE_ROOTS[@]}"; do
+        mole_purge_agent_root_redirected "$container" && continue
         if [[ -d "$container" && ! -L "$container" ]]; then
             _mole_print_container_once "$container"
         fi
@@ -4001,9 +4001,7 @@ agent_worktree_containers() {
     unset -f _mole_print_container_once
 }
 
-# AI coding agents create full checkouts that accumulate silently: Claude Code
-# under <project>/.claude/worktrees/, the Codex app under ~/.codex/worktrees/,
-# T3 Code under ~/.t3/worktrees/.
+# AI coding agents create full checkouts under projects and in app data.
 # Report only, same 1GB bar as other large candidates; removal stays a manual
 # `git worktree remove` decision because a worktree may hold agent work.
 # $1 may name a container listing that Large files started ahead of time.
@@ -4032,8 +4030,14 @@ report_agent_worktree_candidates() {
         local owner="${container%/*}"
         owner="${owner%/*}"
         owner="${owner##*/}"
-        [[ "$container" == */.codex/worktrees ]] && owner="Codex"
-        [[ "$container" == */.t3/worktrees ]] && owner="T3 Code"
+        case "$container" in
+            */.codex/worktrees) owner="Codex" ;;
+            */.t3/worktrees) owner="T3 Code" ;;
+            */.cursor/worktrees) owner="Cursor" ;;
+            */.paradev/worktrees) owner="Paradev" ;;
+            */.superset/worktrees) owner="Superset" ;;
+            */.local/share/opencode/worktree) owner="OpenCode" ;;
+        esac
         mole_review_row "AI agent worktrees" "$container" "$(bytes_to_human "$((size_kb * 1024))")" "$owner" path
         _MOLE_WORKTREE_ROW_SHOWN=true
         note_activity
