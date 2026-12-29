@@ -15,6 +15,7 @@ Source: a review of all three CLIs. Landed on `windows` (2026-12-30).
 | A folder chosen in `mo purge` gets 300 seconds for the identity walk (`I-51`) | Implemented (Mole CLI (Windows)); Not applicable (the other products: no per-file identity walk) | `gives the removal walk minutes, so a folder it offered is not refused` |
 | Installing or removing Mole keeps `%VAR%` entries and the value type of the user PATH (`I-52`) | Implemented (Mole CLI (Windows)); Not applicable (Mole CLI (macOS), Mole CLI (Linux), Mole Mac, Mole for Windows: none writes the user PATH) | `tests/Install.Tests.ps1` |
 | The selection menus and the main menu redraw in place instead of clearing the screen on every key (#2796, `I-53`) | Implemented (Mole CLI (Windows): selection menus `c0f68fcb`, #2799; main menu here); Not applicable (the other products: they already draw in place) | `redraws in place without clearing the screen on navigation keys` |
+| The `mo analyze` cursor stays on its path across the rescan after a delete or Back and across the last overview size, and Back to the overview keeps sizes measured meanwhile (`I-56`) | Implemented (Mole CLI (macOS), `68f4a571`, #2773, the source); Implemented (Mole CLI (Windows), `0215e46b`); Implemented (Mole CLI (Linux), `4f2760d5`); Not applicable (Mole Mac, Mole for Windows: no terminal cursor) | `cmd/analyze/rescan_cursor_test.go` |
 
 ## 2026-12-29: Purge nested `.git` walk and Unity discovery pruning (`#2754`)
 
