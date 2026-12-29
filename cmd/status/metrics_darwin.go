@@ -184,13 +184,23 @@ const (
 	darwinIfiIerrorsOff   = 64
 	darwinIfiOpacketsOff  = 72
 	darwinIfiOerrorsOff   = 80
-	darwinIfiIbytesOff    = 96
-	darwinIfiObytesOff    = 104
 	darwinIfiIqdropsOff   = 128
 	darwinSockaddrDLMin   = 8
 	darwinSockaddrFamOff  = 1
 	darwinSockaddrNlenOff = 5
 	darwinSockaddrDataOff = 8
+	darwinIfmIndexOff     = 12
+)
+
+// XNU <net/if_mib.h> struct ifmibdata layout and MIB names.
+const (
+	darwinNetLinkGeneric = 0
+	darwinIFMIBIfData    = 2
+	darwinIFDataGeneral  = 1
+	darwinIfmibdataSize  = 180
+	darwinIfmdNameSize   = 16
+	darwinIfmdIbytesOff  = 116
+	darwinIfmdObytesOff  = 124
 )
 
 func readDarwinNetIOCounters(pernic bool) ([]net.IOCountersStat, error) {
@@ -259,16 +269,20 @@ func readDarwinNetIOCounters(pernic bool) ([]net.IOCountersStat, error) {
 					nlen := int(buf[sa+darwinSockaddrNlenOff])
 					if nlen > 0 && sa+darwinSockaddrDataOff+nlen <= off+msglen {
 						name := string(buf[sa+darwinSockaddrDataOff : sa+darwinSockaddrDataOff+nlen])
-						stats = append(stats, net.IOCountersStat{
+						stat := net.IOCountersStat{
 							Name:        name,
-							BytesSent:   binary.LittleEndian.Uint64(buf[off+darwinIfiObytesOff : off+darwinIfiObytesOff+8]),
-							BytesRecv:   binary.LittleEndian.Uint64(buf[off+darwinIfiIbytesOff : off+darwinIfiIbytesOff+8]),
 							PacketsSent: binary.LittleEndian.Uint64(buf[off+darwinIfiOpacketsOff : off+darwinIfiOpacketsOff+8]),
 							PacketsRecv: binary.LittleEndian.Uint64(buf[off+darwinIfiIpacketsOff : off+darwinIfiIpacketsOff+8]),
 							Errin:       binary.LittleEndian.Uint64(buf[off+darwinIfiIerrorsOff : off+darwinIfiIerrorsOff+8]),
 							Errout:      binary.LittleEndian.Uint64(buf[off+darwinIfiOerrorsOff : off+darwinIfiOerrorsOff+8]),
 							Dropin:      binary.LittleEndian.Uint64(buf[off+darwinIfiIqdropsOff : off+darwinIfiIqdropsOff+8]),
-						})
+						}
+						index := binary.LittleEndian.Uint16(buf[off+darwinIfmIndexOff : off+darwinIfmIndexOff+2])
+						// A cut value after a full one reads as 0, and the next full
+						// one as a spike, so an entry without full counters is left out.
+						if fullByteCountersFunc(&stat, index) {
+							stats = append(stats, stat)
+						}
 					}
 				}
 			}
@@ -293,6 +307,47 @@ func readDarwinNetIOCounters(pernic bool) ([]net.IOCountersStat, error) {
 		return []net.IOCountersStat{total}, nil
 	}
 	return stats, nil
+}
+
+var fullByteCountersFunc = readDarwinFullByteCounters
+
+// For programs not shipped with macOS, NET_RT_IFLIST2 cuts the byte counters
+// to 32 bits and rounds them down to 1 KiB, so a busy interface looks reset
+// every 4 GiB. The interface MIB row is not cut. A failed read leaves s alone
+// and returns false.
+func readDarwinFullByteCounters(s *net.IOCountersStat, index uint16) bool {
+	mib := [6]int32{
+		unix.CTL_NET,
+		unix.AF_LINK,
+		darwinNetLinkGeneric,
+		darwinIFMIBIfData,
+		int32(index),
+		darwinIFDataGeneral,
+	}
+	var row [darwinIfmibdataSize]byte
+	size := uintptr(len(row))
+	_, _, errno := unix.Syscall6(
+		unix.SYS___SYSCTL,
+		uintptr(unsafe.Pointer(&mib[0])), //nolint:gosec // __sysctl MIB array stays live on stack across syscall
+		uintptr(len(mib)),
+		uintptr(unsafe.Pointer(&row[0])), //nolint:gosec // fixed destination array stays live across syscall
+		uintptr(unsafe.Pointer(&size)),   //nolint:gosec // __sysctl output length stays live on stack across syscall
+		0,
+		0,
+	)
+	return errno == 0 && parseDarwinIfmibRow(s, row[:], size)
+}
+
+// parseDarwinIfmibRow copies the byte counters into s from row, a struct
+// ifmibdata of which the kernel filled size bytes.
+func parseDarwinIfmibRow(s *net.IOCountersStat, row []byte, size uintptr) bool {
+	// The name check covers an index reused since the interface list was read.
+	if size < darwinIfmdObytesOff+8 || cBytesToString(row[:darwinIfmdNameSize]) != s.Name {
+		return false
+	}
+	s.BytesRecv = binary.LittleEndian.Uint64(row[darwinIfmdIbytesOff : darwinIfmdIbytesOff+8])
+	s.BytesSent = binary.LittleEndian.Uint64(row[darwinIfmdObytesOff : darwinIfmdObytesOff+8])
+	return true
 }
 
 func cBytesToString(b []byte) string {
