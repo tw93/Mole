@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -579,11 +580,6 @@ func filterText(s string) string {
 	return strings.ToLower(norm.NFC.String(s))
 }
 
-func filterMatchesPrepared(name, path, needle, home string) bool {
-	return strings.Contains(filterText(name), needle) ||
-		strings.Contains(filterText(displayPathWithHome(path, home)), needle)
-}
-
 // filterByQuery returns the items matching query, or the original slice
 // unchanged when the query is empty. nameOf/pathOf project the fields matched.
 func filterByQuery[T any](all []T, query string, nameOf, pathOf func(T) string) []T {
@@ -592,9 +588,31 @@ func filterByQuery[T any](all []T, query string, nameOf, pathOf func(T) string) 
 	}
 	needle := filterText(query)
 	home := resolveDisplayHome()
+	singleComponent := !strings.Contains(needle, "/")
+	var lastPath string
+	var pathMatches bool
 	out := make([]T, 0, min(len(all), 64))
 	for _, item := range all {
-		if filterMatchesPrepared(nameOf(item), pathOf(item), needle, home) {
+		name := nameOf(item)
+		if strings.Contains(filterText(name), needle) {
+			out = append(out, item)
+			continue
+		}
+
+		// A query without a slash can't span components. When we've
+		// already checked the basename, normalize the parent once for
+		// adjacent siblings. Keep the full path for aliases and ~ itself.
+		path := pathOf(item)
+		if singleComponent && path != home {
+			if dir, base := filepath.Split(path); base == name {
+				path = dir
+			}
+		}
+		if path != lastPath {
+			lastPath = path
+			pathMatches = strings.Contains(filterText(displayPathWithHome(path, home)), needle)
+		}
+		if pathMatches {
 			out = append(out, item)
 		}
 	}

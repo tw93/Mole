@@ -578,3 +578,43 @@ func TestTrashConfirmationRequiresAnEnterPress(t *testing.T) {
 		t.Fatal("plain Enter did not dispatch the confirmed move")
 	}
 }
+
+func BenchmarkFilterSiblings(b *testing.B) {
+	b.Setenv("HOME", "/Users/sam")
+	for _, dir := range []string{"Photos", "Cafe\u0301"} {
+		b.Run(dir, func(b *testing.B) {
+			files := make([]fileEntry, 4096)
+			for i := range files {
+				name := fmt.Sprintf("image-%04d.jpg", i)
+				files[i] = fileEntry{Name: name, Path: "/Users/sam/" + dir + "/" + name}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				filterByQuery(files, "missing", fileEntryName, fileEntryPath)
+			}
+		})
+	}
+}
+
+func TestFilterSiblingsMatchesDisplayedPaths(t *testing.T) {
+	t.Setenv("HOME", "/Users/sam")
+	files := []fileEntry{
+		{Name: "home", Path: "/Users/sam"},
+		{Name: "a.jpg", Path: "/Users/sam/Cafe\u0301/a.jpg"},
+		{Name: "b.jpg", Path: "/Users/sam/Cafe\u0301/b.jpg"},
+		{Name: "phone", Path: "/Users/sam/Devices/A1B2"},
+		{Name: "c.jpg", Path: "/Users/samuel/Other/c.jpg"},
+		{Name: "d.jpg", Path: "/Users/sam/Cafe\u0301/d.jpg"},
+	}
+	for _, query := range []string{"café", "é/a", "sam", "phone", "a1b2", "~", "jpg", "missing"} {
+		var want []fileEntry
+		for _, f := range files {
+			if strings.Contains(filterText(f.Name), query) || strings.Contains(filterText(displayPath(f.Path)), query) {
+				want = append(want, f)
+			}
+		}
+		if got := filterByQuery(files, query, fileEntryName, fileEntryPath); !slices.Equal(got, want) {
+			t.Errorf("query %q: got %v, want %v", query, got, want)
+		}
+	}
+}
