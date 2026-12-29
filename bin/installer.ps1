@@ -318,35 +318,50 @@ function Show-InstallerSelectionMenu {
     $pageStart = 0
 
     try { [Console]::CursorVisible = $false } catch { }
+    $needsFullClear = $true
+    $lastSize = $null
     try {
         while ($true) {
-            Clear-MoleScreen
-            Write-Host ""
-            Write-Host "$esc[1;35mSelect Installers to Remove$esc[0m"
-            Write-Host ""
-            Write-Host "$esc[90mUse: $($script:Icons.NavUp)$($script:Icons.NavDown) navigate | Space select | A select all | Enter confirm | Q quit$esc[0m"
-            Write-Host ""
+            $termSize = Get-TerminalSize
+            if ($needsFullClear -or $null -eq $lastSize -or
+                $lastSize.Width -ne $termSize.Width -or $lastSize.Height -ne $termSize.Height) {
+                Clear-MoleScreen
+                $needsFullClear = $false
+                $lastSize = $termSize
+            }
+
+            $lines = New-Object System.Collections.Generic.List[string]
+            [void]$lines.Add("")
+            [void]$lines.Add("$esc[1;35mSelect Installers to Remove$esc[0m")
+            [void]$lines.Add("")
+            [void]$lines.Add("$esc[90mUse: $($script:Icons.NavUp)$($script:Icons.NavDown) navigate | Space select | A select all | Enter confirm | Q quit$esc[0m")
+            [void]$lines.Add("")
 
             $pageEnd = [Math]::Min($pageStart + $pageSize, $count)
             for ($i = $pageStart; $i -lt $pageEnd; $i++) {
                 $item = $Items[$i]
                 $checkbox = if ($selectedIndices.ContainsKey($i)) { "$esc[32m[$($script:Icons.Success)]$esc[0m" } else { "[ ]" }
-                if ($i -eq $currentIndex) { Write-Host "$esc[7m" -NoNewline }
                 $entry = Format-SizeListEntry -Name $item.Name -Size $item.SizeHuman -NameWidth 60
-                Write-Host "  $checkbox $entry" -NoNewline
-                if ($i -eq $currentIndex) { Write-Host "$esc[0m" } else { Write-Host "" }
+                if ($i -eq $currentIndex) {
+                    [void]$lines.Add("$esc[7m  $checkbox $entry$esc[0m")
+                }
+                else {
+                    [void]$lines.Add("  $checkbox $entry")
+                }
             }
 
-            Write-Host ""
+            [void]$lines.Add("")
             if ($selectedIndices.Count -gt 0) {
                 $bytes = 0
                 foreach ($idx in $selectedIndices.Keys) { $bytes += $Items[$idx].Size }
                 $noun = if ($selectedIndices.Count -eq 1) { 'file' } else { 'files' }
-                Write-Host "$esc[33mSelected:$esc[0m $($selectedIndices.Count) $noun ($(Format-ByteSize -Bytes $bytes))"
+                [void]$lines.Add("$esc[33mSelected:$esc[0m $($selectedIndices.Count) $noun ($(Format-ByteSize -Bytes $bytes))")
             }
             $totalPages = [Math]::Ceiling($count / $pageSize)
             $currentPage = [Math]::Floor($pageStart / $pageSize) + 1
-            Write-Host "$esc[90mPage $currentPage of $totalPages | Total: $count $(if ($count -eq 1) { 'file' } else { 'files' })$esc[0m"
+            [void]$lines.Add("$esc[90mPage $currentPage of $totalPages | Total: $count $(if ($count -eq 1) { 'file' } else { 'files' })$esc[0m")
+
+            Write-MoleMenuFrame -Lines $lines.ToArray()
 
             $key = [Console]::ReadKey($true)
             switch ($key.Key) {

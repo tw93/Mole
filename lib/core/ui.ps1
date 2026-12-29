@@ -43,6 +43,27 @@ function Clear-MoleScreen {
     catch { }
 }
 
+# Redraw an interactive menu in place without wiping the whole screen between
+# frames. Moving the cursor home and clearing each line's trailing cells
+# removes the blank-screen flash caused by Clear-Host on every keypress.
+function Write-MoleMenuFrame {
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string[]]$Lines
+    )
+
+    $esc = [char]27
+    $builder = New-Object System.Text.StringBuilder
+    [void]$builder.Append("$esc[H")
+    foreach ($line in $Lines) {
+        [void]$builder.Append($line)
+        [void]$builder.Append("$esc[K`r`n")
+    }
+    [void]$builder.Append("$esc[J")
+    Write-Host $builder.ToString() -NoNewline
+}
+
 # Measure terminal cells, not UTF-16 length. ConsoleHost's own width helper
 # counts CJK as one cell on Windows, so it cannot align mixed-language rows.
 function Get-TerminalTextWidth {

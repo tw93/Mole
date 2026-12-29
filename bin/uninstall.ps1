@@ -1145,21 +1145,32 @@ function Show-AppSelectionMenu {
     # Hide cursor (may fail in non-interactive terminals)
     try { [Console]::CursorVisible = $false } catch { }
 
+    $needsFullClear = $true
+    $lastSize = $null
+
     try {
         while ($true) {
-            Clear-MoleScreen
+            $termSize = Get-TerminalSize
+            if ($needsFullClear -or $null -eq $lastSize -or
+                $lastSize.Width -ne $termSize.Width -or $lastSize.Height -ne $termSize.Height) {
+                Clear-MoleScreen
+                $needsFullClear = $false
+                $lastSize = $termSize
+            }
+
+            $lines = New-Object System.Collections.Generic.List[string]
 
             # Header
-            Write-Host ""
-            Write-Host "$esc[1;35mSelect Applications to Uninstall$esc[0m"
-            Write-Host ""
-            Write-Host "$esc[90mUse: $($script:Icons.NavUp)$($script:Icons.NavDown) navigate | Space select | Enter confirm | Q quit | / search$esc[0m"
-            Write-Host ""
+            [void]$lines.Add("")
+            [void]$lines.Add("$esc[1;35mSelect Applications to Uninstall$esc[0m")
+            [void]$lines.Add("")
+            [void]$lines.Add("$esc[90mUse: $($script:Icons.NavUp)$($script:Icons.NavDown) navigate | Space select | Enter confirm | Q quit | / search$esc[0m")
+            [void]$lines.Add("")
 
             # Search indicator
             if ($searchTerm) {
-                Write-Host "$esc[33mSearch:$esc[0m $searchTerm ($($filteredApps.Count) matches)"
-                Write-Host ""
+                [void]$lines.Add("$esc[33mSearch:$esc[0m $searchTerm ($($filteredApps.Count) matches)")
+                [void]$lines.Add("")
             }
 
             # Display apps
@@ -1173,25 +1184,18 @@ function Show-AppSelectionMenu {
                 # Selection indicator
                 $checkbox = if ($isSelected) { "$esc[32m[$($script:Icons.Success)]$esc[0m" } else { "[ ]" }
 
-                # Highlight current
-                if ($isCurrent) {
-                    Write-Host "$esc[7m" -NoNewline  # Reverse video
-                }
-
                 # App info uses terminal cells for both truncation and padding.
                 $entry = Format-SizeListEntry -Name $app.Name -Size (Get-AppDisplaySize $app)
-                Write-Host "  $checkbox $entry" -NoNewline
-
                 if ($isCurrent) {
-                    Write-Host "$esc[0m"  # Reset
+                    [void]$lines.Add("$esc[7m  $checkbox $entry$esc[0m")
                 }
                 else {
-                    Write-Host ""
+                    [void]$lines.Add("  $checkbox $entry")
                 }
             }
 
             # Footer
-            Write-Host ""
+            [void]$lines.Add("")
             $selectedCount = $selectedIndices.Count
             if ($selectedCount -gt 0) {
                 $totalSize = 0
@@ -1202,13 +1206,15 @@ function Show-AppSelectionMenu {
                 }
                 $totalSizeHuman = Format-ByteSize -Bytes ($totalSize * 1024)
                 $noun = if ($selectedCount -eq 1) { 'app' } else { 'apps' }
-                Write-Host "$esc[33mSelected:$esc[0m $selectedCount $noun ($totalSizeHuman)"
+                [void]$lines.Add("$esc[33mSelected:$esc[0m $selectedCount $noun ($totalSizeHuman)")
             }
 
             # Page indicator
             $totalPages = [Math]::Max(1, [Math]::Ceiling($filteredApps.Count / $pageSize))
             $currentPage = [Math]::Floor($pageStart / $pageSize) + 1
-            Write-Host "$esc[90mPage $currentPage of $totalPages$esc[0m"
+            [void]$lines.Add("$esc[90mPage $currentPage of $totalPages$esc[0m")
+
+            Write-MoleMenuFrame -Lines $lines.ToArray()
 
             # Handle input
             $key = Read-MenuKey
@@ -1281,6 +1287,7 @@ function Show-AppSelectionMenu {
                     }
                     $currentIndex = 0
                     $pageStart = 0
+                    $needsFullClear = $true
                 }
                 'Backspace' {
                     if ($searchTerm) {
