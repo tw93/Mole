@@ -586,13 +586,56 @@ Describe "User PATH removal preview" {
     BeforeAll {
         $installScript = Join-Path $script:WindowsDir "install.ps1"
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($installScript, [ref]$null, [ref]$null)
-        $definition = $ast.Find({
-                param($node)
-                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq "Remove-FromUserPath"
-            }, $true)
-        $text = $definition.Extent.Text -replace '^function Remove-FromUserPath', 'function Remove-PathUnderTest'
-        . ([scriptblock]::Create($text))
-        Set-Item -Path "function:script:Remove-PathUnderTest" -Value (Get-Item "function:Remove-PathUnderTest").ScriptBlock
+        $renamed = @{ 'Remove-FromUserPath' = 'Remove-PathUnderTest'; 'Add-ToUserPath' = 'Add-PathUnderTest' }
+        foreach ($name in 'Get-UserPathValue', 'Set-UserPathValue', 'Test-UserPathEntry', 'Remove-FromUserPath', 'Add-ToUserPath') {
+            $definition = $ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+                }, $true)
+            $as = if ($renamed.ContainsKey($name)) { $renamed[$name] } else { $name }
+            . ([scriptblock]::Create(($definition.Extent.Text -replace "^function $name", "function $as")))
+            Set-Item -Path "function:script:$as" -Value (Get-Item "function:$as").ScriptBlock
+        }
+        $script:UserEnvironmentKey = 'Environment'
+    }
+
+    It "Keeps %VAR% entries as written when adding and removing its folder" {
+        Mock Write-Success {}
+        Mock Write-MoleError {}
+        Mock Write-Info {}
+        $script:UserEnvironmentKey = "Software\MoleTest-" + [guid]::NewGuid().ToString('N')
+        $savedProcessPath = $env:PATH
+        $stored = '%USERPROFILE%\bin;C:\Tools'
+        try {
+            $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($script:UserEnvironmentKey)
+            $key.SetValue('PATH', $stored, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+
+            Add-PathUnderTest -Directory 'C:\Mole' | Should -BeTrue
+            $key.GetValue('PATH', '', 'DoNotExpandEnvironmentNames') | Should -BeExactly "$stored;C:\Mole"
+            $key.GetValueKind('PATH') | Should -Be 'ExpandString'
+            Remove-PathUnderTest -Directory 'C:\Mole' | Should -BeTrue
+            $key.GetValue('PATH', '', 'DoNotExpandEnvironmentNames') | Should -BeExactly $stored
+
+            # An entry stored through a variable is still recognized as Mole's own.
+            $key.SetValue('PATH', '%SystemRoot%\MoleX;C:\Tools', [Microsoft.Win32.RegistryValueKind]::ExpandString)
+            Add-PathUnderTest -Directory "$env:SystemRoot\MoleX" | Should -BeTrue
+            $key.GetValue('PATH', '', 'DoNotExpandEnvironmentNames') | Should -BeExactly '%SystemRoot%\MoleX;C:\Tools'
+            Remove-PathUnderTest -Directory "$env:SystemRoot\MoleX" | Should -BeTrue
+            $key.GetValue('PATH', '', 'DoNotExpandEnvironmentNames') | Should -BeExactly 'C:\Tools'
+
+            # Removing the only entry leaves no empty value, and the refresh
+            # leaves no variable of its own.
+            Remove-PathUnderTest -Directory 'C:\Tools' | Should -BeTrue
+            $key.GetValueNames() | Should -Not -Contain 'PATH'
+            (Get-Item -LiteralPath 'HKCU:\Environment').GetValueNames() | Should -Not -Contain 'MOLE_PATH_REFRESH'
+        }
+        finally {
+            $env:PATH = $savedProcessPath
+            if ($key) { $key.Dispose() }
+            [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($script:UserEnvironmentKey, $false)
+            $script:UserEnvironmentKey = 'Environment'
+        }
+        Should -Invoke Write-MoleError -Times 0 -Exactly
     }
 
     It "Names the entry it would remove and leaves the user PATH unchanged" {

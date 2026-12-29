@@ -239,11 +239,19 @@ function Show-MainMenu {
     $esc = [char]27
     $controls = "${gray}$([char]0x2191)$([char]0x2193)  |  Enter  |  M More  |  V Version  |  Q Quit${nc}"
     $selected = 0
+    $lastSize = ''
 
     Write-Host -NoNewline "$esc[?25l"
     try {
         while ($true) {
-            Clear-MoleScreen
+            # Every frame has the same rows at the same width, so a key press
+            # draws over the last one; clearing first made the menu flash (#2796).
+            # A window the menu does not fit scrolls, so that one is cleared.
+            $window = Get-TerminalSize
+            $size = "$($window.Width)x$($window.Height)"
+            $fits = $window.Width -ge 60 -and $window.Height -ge 20
+            if ($fits -and $size -eq $lastSize) { Write-Host -NoNewline "$esc[H" } else { Clear-MoleScreen }
+            $lastSize = $size
             Write-Host ""
             Show-Banner
             for ($i = 0; $i -lt $items.Count; $i++) {
