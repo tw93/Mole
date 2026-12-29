@@ -1067,26 +1067,58 @@ _mole_glob_path_matches() {
 # array's contents: the entries joined with the unit separator, which the
 # whitelist loaders reject inside an entry. A list holding one anyway is
 # folded again on every call, since its key could match another list.
+#
+# The first ${#WHITELIST_PATTERNS[@]} items are the entries as written. With $1
+# non-empty, the composed spellings of the non-ASCII entries follow them; those
+# are built only then, so an ASCII target starts no process.
 _MOLE_WHITELIST_FOLD_KEY=""
+_MOLE_WHITELIST_FOLD_COMPOSED=""
 _MOLE_WHITELIST_FOLDED_PATTERNS=()
 _mole_fold_whitelist_patterns() {
+    local want_composed="${1:-}"
     local IFS=$'\x1f'
     local key="${#WHITELIST_PATTERNS[@]}"$'\x1f'"${WHITELIST_PATTERNS[*]}"
-    [[ -n "$_MOLE_WHITELIST_FOLD_KEY" && "$key" == "$_MOLE_WHITELIST_FOLD_KEY" ]] && return 0
+    [[ -n "$_MOLE_WHITELIST_FOLD_KEY" && "$key" == "$_MOLE_WHITELIST_FOLD_KEY" &&
+        (-z "$want_composed" || -n "$_MOLE_WHITELIST_FOLD_COMPOSED") ]] && return 0
     _MOLE_WHITELIST_FOLDED_PATTERNS=()
-    local entry folded cacheable=1
+    local entry folded composed cacheable=1
+    local -a composed_entries=()
     for entry in "${WHITELIST_PATTERNS[@]}"; do
         [[ "$entry" == *$'\x1f'* ]] && cacheable=0
-        if [[ "$entry" == *\[* ]]; then
-            folded="$entry"
-        else
-            mole_ascii_lowercase folded "$entry"
-        fi
+        _mole_fold_whitelist_entry folded "$entry"
         _MOLE_WHITELIST_FOLDED_PATTERNS+=("$folded")
+        if [[ -n "$want_composed" && "$entry" == *[![:ascii:]]* ]] &&
+            _mole_compose_unicode composed "$entry"; then
+            _mole_fold_whitelist_entry folded "$composed"
+            composed_entries+=("$folded")
+        fi
     done
+    if [[ ${#composed_entries[@]} -gt 0 ]]; then
+        _MOLE_WHITELIST_FOLDED_PATTERNS+=("${composed_entries[@]}")
+    fi
+    _MOLE_WHITELIST_FOLD_COMPOSED="$want_composed"
     _MOLE_WHITELIST_FOLD_KEY=""
     [[ $cacheable -eq 1 ]] && _MOLE_WHITELIST_FOLD_KEY="$key"
     return 0
+}
+
+# Set the variable named $1 to entry $2 as the matcher compares it.
+_mole_fold_whitelist_entry() {
+    if [[ "$2" == *\[* ]]; then
+        printf -v "$1" '%s' "$2"
+    else
+        mole_ascii_lowercase "$1" "$2"
+    fi
+}
+
+# Set the variable named $1 to the composed (NFC) spelling of $2. Fails for a
+# name that is not valid UTF-8. Not iconv: its UTF-8-MAC rejects a whole path
+# that holds an emoji. -C0 keeps an inherited PERL_UNICODE from decoding twice.
+_mole_compose_unicode() {
+    local _composed_value
+    _composed_value=$(printf '%s' "$2" | /usr/bin/perl -C0 -MUnicode::Normalize=NFC -0777 -ne \
+        'utf8::decode($_) or exit 1; $_ = NFC($_); utf8::encode($_); print' 2> /dev/null) || return 1
+    printf -v "$1" '%s' "$_composed_value"
 }
 
 # Check if a path is protected by whitelist patterns
@@ -1126,7 +1158,12 @@ _mole_spelling_whitelisted() {
     # does (I-158). In an entry with a bracket expression, each folder without
     # one ignores case and each folder with one matches exactly. Every path the
     # exact match keeps is still kept, so for a keep rule this only keeps more.
-    _mole_fold_whitelist_patterns
+    #
+    # APFS also ignores whether a name is composed or decomposed, so a non-ASCII
+    # target is compared again, composed, with the composed entries.
+    local non_ascii_target=""
+    [[ "$target_path" == *[![:ascii:]]* ]] && non_ascii_target=1
+    _mole_fold_whitelist_patterns "$non_ascii_target"
 
     # Normalize path (collapse consecutive slashes, remove trailing slash while
     # preserving "/"). Callers sometimes concat a glob expansion that already
@@ -1161,9 +1198,16 @@ _mole_spelling_whitelisted() {
     local target_is_abs=0
     [[ "$normalized_target" == /* ]] && target_is_abs=1
 
-    local check_pattern lit folded_lit folded_head
-    local _mole_glob_fold_plain=""
+    local check_pattern lit folded_lit folded_head composed_target
+    local _mole_glob_fold_plain="" index=0
     for pattern in "${_MOLE_WHITELIST_FOLDED_PATTERNS[@]}"; do
+        # The composed entries start here and only meet the composed target.
+        if ((index++ == ${#WHITELIST_PATTERNS[@]})); then
+            [[ -n "$non_ascii_target" ]] || break
+            _mole_compose_unicode composed_target "$exact_target" || break
+            exact_target="$composed_target"
+            mole_ascii_lowercase folded_target "$composed_target"
+        fi
         _mole_glob_fold_plain=""
         if [[ "$pattern" == *\[* ]]; then
             normalized_target="$exact_target"
@@ -2059,6 +2103,15 @@ _uninstall_live_candidate_is_selected() {
     return 1
 }
 
+# Folder names Raycast itself writes. A "*raycast*" sweep also took separate
+# products such as Raycast Agents (com.raycast.agents).
+_MOLE_RAYCAST_FOLDER_NAMES=(
+    -iname "Raycast" -o -iname "Raycast Accessibility"
+    -o -iname "com.raycast.macos" -o -iname "com.raycast.macos.*"
+    -o -iname "*.com.raycast.macos" -o -iname "*.com.raycast.macos.*"
+    -o -iname "com.raycast.shared"
+)
+
 find_app_files() {
     local bundle_id="$1"
     local app_name="$2"
@@ -2652,10 +2705,10 @@ find_app_files() {
     #
     # MOLE_UNINSTALL_SIBLING_SURVIVES=1 skips the whole heuristic section
     # below (through Raycast). The batch uninstall sibling guard sets it when
-    # another install sharing this bundle id stays on disk (Xcode.app vs
-    # Xcode-beta.app): these blocks match by regex substring, so the demoted
-    # bundle id alone does not stop them, and every path they collect is a
-    # toolchain cache the surviving install still uses.
+    # another install sharing this bundle id stays on disk: several of these
+    # blocks match by a substring of the app name, so the demoted bundle id
+    # alone does not stop them, and every path they collect is a toolchain
+    # cache the surviving install still uses.
     local collect_toolchain_leftovers=true
     if [[ "${MOLE_UNINSTALL_SIBLING_SURVIVES:-0}" == "1" ]]; then
         collect_toolchain_leftovers=false
@@ -2702,8 +2755,9 @@ find_app_files() {
     fi
 
     # 3. Xcode (Apple)
-    if [[ "$collect_toolchain_leftovers" == "true" ]] &&
-        { [[ "$app_name" =~ Xcode|xcode ]] || [[ "$bundle_id" =~ apple.*xcode ]]; }; then
+    # By bundle id only: Xcodes or Copilot for Xcode carry the name, and these
+    # caches belong to Xcode.
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == "com.apple.dt.Xcode" ]]; then
         # Skipped: ~/Library/Developer root (Toolchains, Archives, UserData,
         # CoreSimulator/Devices, provisioning profiles). Only sweep
         # regenerable build/device caches.
@@ -2838,14 +2892,12 @@ find_app_files() {
             "$HOME/Library/Application Scripts"
             "$HOME/Library/Containers"
         )
-        # Raycast v2 ships as a separate app (bundle id com.raycast-x.macos);
-        # exclude its directories from every v1 "*raycast*" sweep (#1202).
         for dir in "${raycast_dirs[@]}"; do
             [[ -d "$dir" ]] || continue
             discovery_scan_rc=0
             _mole_uninstall_materialize_find0 "$discovery_scan_file" \
-                "$dir" -maxdepth 1 -type d -iname "*raycast*" \
-                ! -iname "*raycast-x*" -print0 || discovery_scan_rc=$?
+                "$dir" -maxdepth 1 -type d \
+                \( "${_MOLE_RAYCAST_FOLDER_NAMES[@]}" \) -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
@@ -2863,8 +2915,8 @@ find_app_files() {
         if [[ -d "$HOME/Library/Caches" ]]; then
             discovery_scan_rc=0
             _mole_uninstall_materialize_find0 "$discovery_scan_file" \
-                "$HOME/Library/Caches" -maxdepth 2 -type d -iname "*raycast*" \
-                ! -iname "*raycast-x*" -print0 || discovery_scan_rc=$?
+                "$HOME/Library/Caches" -maxdepth 2 -type d \
+                \( "${_MOLE_RAYCAST_FOLDER_NAMES[@]}" \) -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
@@ -2874,7 +2926,8 @@ find_app_files() {
             done < "$discovery_scan_file"
         fi
 
-        # VSCode extension storage
+        # VSCode extension storage, named by extension id rather than by app.
+        # Raycast v2 (com.raycast-x.macos) is a separate app (#1202).
         local vscode_global="$HOME/Library/Application Support/Code/User/globalStorage"
         if [[ -d "$vscode_global" ]]; then
             discovery_scan_rc=0
@@ -3292,13 +3345,13 @@ find_app_system_files() {
         done < "$system_scan_file"
     fi
 
-    # Raycast system-level files (v2 dirs excluded, see find_app_files)
+    # Raycast system-level files (own names only, see find_app_files)
     if [[ "$bundle_id" == "com.raycast.macos" ]]; then
         if [[ -d "/Library/Application Support" ]]; then
             system_scan_rc=0
             _mole_uninstall_materialize_find0 "$system_scan_file" \
                 "/Library/Application Support" -maxdepth 1 -type d \
-                -iname "*raycast*" ! -iname "*raycast-x*" -print0 || system_scan_rc=$?
+                \( "${_MOLE_RAYCAST_FOLDER_NAMES[@]}" \) -print0 || system_scan_rc=$?
             if [[ $system_scan_rc -ne 0 ]]; then
                 rm -f -- "$system_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$system_scan_rc"
