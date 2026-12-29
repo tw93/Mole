@@ -5629,6 +5629,42 @@ SH
     [[ -L "$apps/Broken.app" && -L "$apps/Loop.app" ]]
 }
 
+@test "scan_installed_apps skips a link to a file when stat resolves its trailing slash" {
+    local fixture="$BATS_TEST_TMPDIR/home" apps="$BATS_TEST_TMPDIR/home/Applications"
+    mkdir -p "$fixture/bin" "$apps/Real.app/Contents"
+    /usr/bin/plutil -create xml1 "$apps/Real.app/Contents/Info.plist"
+    /usr/bin/plutil -insert CFBundleIdentifier -string com.example.real "$apps/Real.app/Contents/Info.plist"
+    ln -s "$apps/Real.app/Contents/Info.plist" "$apps/File.app"
+    cat > "$fixture/bin/find" <<'SH'
+#!/bin/sh
+[ "$1" = "$HOME/Applications" ] || exit 0
+exec /usr/bin/find "$@"
+SH
+    # macOS 26 runners answer this way at times instead of "Not a directory".
+    cat > "$fixture/bin/stat" <<'SH'
+#!/bin/sh
+for last; do :; done
+case "$last" in
+    */File.app/) echo asked >> "$HOME/stat-asked"; echo "Regular File"; exit 0 ;;
+esac
+exec /usr/bin/stat "$@"
+SH
+    printf '#!/bin/sh\nexit 0\n' > "$fixture/bin/lsappinfo"
+    chmod +x "$fixture/bin/find" "$fixture/bin/stat" "$fixture/bin/lsappinfo"
+    run env HOME="$fixture" PROJECT_ROOT="$PROJECT_ROOT" PATH="$fixture/bin:$PATH" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+STAT_BSD="$HOME/bin/stat"
+scan_installed_apps "$HOME/installed"
+/bin/cat "$HOME/installed"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.example.real"* ]] || return 1
+    [ -s "$fixture/stat-asked" ]
+}
+
 @test "a linked app protects its helper until removed (#2459)" {
     run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -5688,7 +5724,7 @@ for phase in fresh legacy denied removed; do
     fi
 done
 EOF
-    [ "$status" -eq 0 ] || return 1
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"fresh:ready:1"* ]] || return 1
     [[ "$output" == *"legacy:ready:1"* ]] || return 1
     [[ "$output" == *"denied:unavailable:1"* ]] || return 1
