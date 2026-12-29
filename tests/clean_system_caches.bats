@@ -1217,6 +1217,128 @@ EOF
     rm -rf "$HOME/Projects"
 }
 
+@test "an incomplete Turbopack listing keeps the production cache candidates" {
+    run env HOME="$BATS_TEST_TMPDIR/next-partial" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+next="$HOME/.next"
+mkdir -p "$next/cache/webpack" "$next/dev/cache/turbopack/v16.5.3-975316f4"
+_MOLE_FIND_KNOWS_DATALESS=yes
+run_with_timeout() {
+    shift
+    local arg
+    for arg in "$@"; do
+        if [[ "$arg" == "$next/dev" ]]; then
+            printf '%s\0' "$next/dev/cache/turbopack/v16.5.3-975316f4"
+            touch "$HOME/probed"
+            return 124
+        fi
+    done
+    "$@"
+}
+_project_cache_list_next_children "$next" "$HOME/candidates"
+[[ -f "$HOME/probed" ]] || exit 11
+printf '%s\0' "$next/cache/webpack" > "$HOME/expected"
+cmp "$HOME/expected" "$HOME/candidates"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "Next.js cleans idle Turbopack versions with the production cache and keeps other dev state" {
+    local mode
+    for mode in dry real; do
+        run env HOME="$BATS_TEST_TMPDIR/next-dev-$mode" PROJECT_ROOT="$PROJECT_ROOT" MODE="$mode" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/bin/clean.sh"
+app="$HOME/Projects/shop"
+dev="$app/.next/dev"
+store="$dev/cache/turbopack"
+version="$store/v16.5.3-975316f4"
+mkdir -p "$version" "$app/.next/cache/webpack" "$store/custom" "$dev/server"
+touch "$app/package.json" "$dev/server/pages.js" "$dev/cache/.rscinfo" "$store/custom/data"
+touch "$app/.next/cache/webpack/old.pack"
+printf '{}\n' > "$version/CURRENT"
+printf 'cached' > "$version/00000013.sst"
+touch -t 202001010000 "$version"/*
+git init -q "$app"
+DRY_RUN=false
+[[ "$MODE" != dry ]] || DRY_RUN=true
+record_dry_run_cleanup_target() { printf '%s\n' "$1" >> "$HOME/preview"; }
+clean_project_caches
+for target in "$version" "$app/.next/cache/webpack"; do
+    if [[ "$MODE" == dry ]]; then
+        [[ -d "$target" ]] || exit 11
+        grep -Fxq "$target" "$HOME/preview" || exit 12
+    else
+        [[ ! -e "$target" ]] || exit 13
+    fi
+done
+[[ -f "$store/custom/data" && -f "$dev/server/pages.js" && -f "$dev/cache/.rscinfo" ]] || exit 14
+EOF
+        [ "$status" -eq 0 ] || { echo "$mode: $status $output"; return 1; }
+    done
+}
+
+@test "Turbopack cleanup keeps locked, recent, tracked, linked and unfamiliar caches" {
+    run env HOME="$BATS_TEST_TMPDIR/next-keep" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+repo="$HOME/Projects/repo"
+git init -q "$repo"
+for name in idle locked fresh tracked linked notes marker; do
+    dev="$repo/$name/.next/dev"
+    path="$dev/cache/turbopack/v16.5.3-975316f4"
+    mkdir -p "$path"
+    touch "$repo/$name/package.json"
+    printf '{}\n' > "$path/CURRENT"
+    printf 'cached' > "$path/00000013.sst"
+    touch -t 202001010000 "$path"/*
+    case "$name" in
+        locked) touch "$dev/lock" ;;
+        fresh) touch "$path/00000013.sst" ;;
+        tracked) git -C "$repo" add -f "$path/00000013.sst" ;;
+        linked) mv "$dev" "$HOME/other"; ln -s "$HOME/other" "$dev" ;;
+        notes) touch -t 202001010000 "$path/notes.txt" ;;
+        marker) mv "$path/CURRENT" "$HOME/marker"; ln -s "$HOME/marker" "$path/CURRENT" ;;
+    esac
+done
+DRY_RUN=false
+clean_project_caches
+[[ ! -e "$repo/idle/.next/dev/cache/turbopack/v16.5.3-975316f4" ]] || exit 11
+for name in locked fresh tracked linked notes marker; do
+    [[ -f "$repo/$name/.next/dev/cache/turbopack/v16.5.3-975316f4/00000013.sst" ]] || { echo "$name"; exit 12; }
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$status $output"; return 1; }
+}
+
+@test "Turbopack cleanup honours a whitelisted table and a server starting at the final guard" {
+    run env HOME="$BATS_TEST_TMPDIR/next-late" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME"
+source "$PROJECT_ROOT/bin/clean.sh"
+dev="$HOME/Projects/site/.next/dev"
+version="$dev/cache/turbopack/v16.5.3-975316f4"
+mkdir -p "$version"
+touch -t 202001010000 "$version/CURRENT" "$version/00000022.sst"
+DRY_RUN=false
+WHITELIST_PATTERNS=("$version/00000022.sst")
+clean_project_cache_target "$version" "Next.js build cache"
+[[ -f "$version/00000022.sst" ]] || exit 11
+WHITELIST_PATTERNS=()
+start_server() { touch "$dev/lock"; }
+_MOLE_SAFE_REMOVE_FINAL_GUARD=start_server
+clean_project_cache_target "$version" "Next.js build cache"
+[[ -f "$dev/lock" && -f "$version/00000022.sst" ]] || exit 12
+EOF
+    [ "$status" -eq 0 ] || { echo "$status $output"; return 1; }
+}
+
 @test "clean_project_caches keeps tracked Next.js cache files and Flutter build beside a kept .dart_tool" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
