@@ -968,6 +968,93 @@ EOF
     [[ "$output" != *"SAFE_CLEAN:Gradle workers"* ]]
 }
 
+make_gradle_api_jar() {
+    local root="$1/.gradle/caches/$2"
+    mkdir -p "$root/fileHashes" "$root/generated-gradle-jars"
+    printf cache > "$root/generated-gradle-jars/gradle-api-$2.jar"
+    touch -t 202001010000 "$root/fileHashes/fileHashes.lock" "$root/generated-gradle-jars/generated-gradle-jars.lock" \
+        "$root/generated-gradle-jars/gradle-api-$2.jar"
+}
+
+@test "clean_dev_jvm removes only old generated Gradle API jars from idle versions" {
+    local fixture_home version
+    fixture_home=$(mktemp -d "$HOME/jvm-jar.XXXXXX")
+    for version in 8.10 9.1.0 9.2.1 9.3.0 9.4.0 9.5.0 9.5.1 9.5.2 9.6.1 9.7-rc-1; do
+        make_gradle_api_jar "$fixture_home" "$version"
+    done
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+pgrep() { return 1; }
+DRY_RUN=false
+MOLE_DRY_RUN=0
+WHITELIST_PATTERNS=()
+root="$HOME/.gradle/caches"
+jar=generated-gradle-jars
+touch "$root/9.1.0/fileHashes/fileHashes.lock" "$root/9.2.1/$jar/$jar.lock" "$root/9.3.0/$jar/gradle-api-9.3.0.jar"
+ln "$root/9.4.0/$jar/gradle-api-9.4.0.jar" "$HOME/also-used"
+mv "$root/9.5.0/$jar" "$HOME/linked"
+ln -s "$HOME/linked" "$root/9.5.0/$jar"
+mv "$root/9.5.1/$jar/gradle-api-9.5.1.jar" "$HOME/linked.jar"
+ln -s "$HOME/linked.jar" "$root/9.5.1/$jar/gradle-api-9.5.1.jar"
+mv "$root/9.5.2/fileHashes/fileHashes.lock" "$HOME/missing.lock"
+mkdir -p "$root/modules-2" "$root/8.10/kotlin-dsl" "$HOME/.gradle/wrapper"
+touch -t 202001010000 "$root/modules-2/dependency.jar" "$root/8.10/$jar/gradle-api-8.9.jar" \
+    "$root/8.10/kotlin-dsl/script" "$HOME/.gradle/wrapper/gradle.zip"
+clean_dev_jvm
+[[ ! -e "$root/8.10/$jar/gradle-api-8.10.jar" && ! -e "$root/9.6.1/$jar/gradle-api-9.6.1.jar" && "$files_cleaned" == 2 ]] || exit 1
+for version in 9.1.0 9.2.1 9.3.0 9.4.0 9.5.0 9.5.1 9.5.2 9.7-rc-1; do
+    [[ -f "$root/$version/$jar/gradle-api-$version.jar" ]] || { echo "Lost $version"; exit 1; }
+done
+for file in "$root/8.10/$jar/$jar.lock" "$root/8.10/fileHashes/fileHashes.lock" "$root/modules-2/dependency.jar" \
+    "$root/8.10/$jar/gradle-api-8.9.jar" "$root/8.10/kotlin-dsl/script" "$HOME/.gradle/wrapper/gradle.zip"; do
+    [[ -f "$file" ]] || { echo "Lost $file"; exit 1; }
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "clean_dev_jvm respects Gradle API jar protection and checks version use again at removal" {
+    local fixture_home
+    fixture_home=$(mktemp -d "$HOME/jvm-guard.XXXXXX")
+    make_gradle_api_jar "$fixture_home" 9.6.1
+    run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+root="$HOME/.gradle/caches/9.6.1"
+jar="$root/generated-gradle-jars/gradle-api-9.6.1.jar"
+DRY_RUN=false
+MOLE_DRY_RUN=0
+pgrep() { return "$gradle_rc"; }
+gradle_rc=1
+WHITELIST_PATTERNS=("${DEFAULT_WHITELIST_PATTERNS[@]}")
+clean_dev_jvm
+[[ -f "$jar" ]] || exit 1
+WHITELIST_PATTERNS=("$jar")
+clean_dev_jvm
+[[ -f "$jar" ]] || exit 1
+WHITELIST_PATTERNS=()
+for gradle_rc in 0 2; do
+    clean_dev_jvm
+    [[ -f "$jar" ]] || exit 1
+done
+pgrep() { printf '%s\n' "$gradle_cmd" | grep -Eq "$2"; }
+for gradle_cmd in 'java org.gradle.launcher.GradleMain help' 'java -jar /lib/gradle-gradle-cli-main-9.6.1.jar help' \
+    'java org.gradle.wrapper.GradleWrapperMain' 'java -jar /gradle/wrapper/gradle-wrapper.jar'; do
+    gradle_daemon_running || { echo "Missed $gradle_cmd"; exit 1; }
+done
+pgrep() { return 1; }
+DRY_RUN=true MOLE_DRY_RUN=1 clean_dev_jvm
+[[ -f "$jar" ]] || exit 1
+_MOLE_SAFE_REMOVE_FINAL_GUARD=gradle_test_refresh
+gradle_test_refresh() { touch "$root/fileHashes/fileHashes.lock" "$HOME/rechecked"; }
+clean_dev_jvm
+[[ -f "$HOME/rechecked" && -f "$jar" ]] || exit 1
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Gradle build cache"*"dry"* ]]
+}
+
 @test "clean_dev_jvm discards an incomplete candidate listing (#1674)" {
     local fixture_home
     fixture_home=$(mktemp -d "$HOME/jvm-incomplete.XXXXXX")
