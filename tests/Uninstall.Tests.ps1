@@ -1301,7 +1301,12 @@ Describe 'Uninstall rendered regression' {
         Mock Get-TerminalSize { @{Width=80;Height=24} }
         Mock Read-MenuKey { [pscustomobject]@{Key='Q'; KeyChar='q'} }
         $script:RenderedRows = @()
-        Mock Write-Host { if ("$Object" -match '^  \[ \] ') { $script:RenderedRows += "$Object" } }
+        Mock Write-Host {
+            foreach ($line in ("$Object" -split "`r?`n")) {
+                $plain = $line -replace '\x1b\[[0-9;?]*[A-Za-z]', ''
+                if ($plain -match '^  \[ \] ') { $script:RenderedRows += $plain }
+            }
+        }
         $null = Show-AppSelectionMenu -Apps @(
             [pscustomobject]@{Name='Clash Party';SizeHuman='683.5MB'},
             [pscustomobject]@{Name='微信输入法';SizeHuman='443.4MB'},
@@ -1311,6 +1316,49 @@ Describe 'Uninstall rendered regression' {
             # Independent oracle: these fixtures contain ASCII and BMP CJK only.
             ($row.Length + [regex]::Matches($row,'[\u4e00-\u9fff]').Count) | Should -Be 59
         }
+    }
+
+    It 'redraws in place without clearing the screen on navigation keys' {
+        Mock Clear-MoleScreen {}
+        Mock Get-TerminalSize { @{Width=80;Height=24} }
+        $script:Frames = New-Object System.Collections.Generic.List[string]
+        Mock Write-Host { if ($null -ne $Object) { $script:Frames.Add([string]$Object) } }
+        $script:MenuKeys = [System.Collections.Queue]::new()
+        foreach ($key in 'DownArrow', 'Spacebar', 'UpArrow', 'Q') {
+            $script:MenuKeys.Enqueue([pscustomobject]@{Key=$key; KeyChar=' '})
+        }
+        Mock Read-MenuKey { $script:MenuKeys.Dequeue() }
+
+        $selected = @(Show-AppSelectionMenu -Apps @(
+            [pscustomobject]@{Name='Alpha';SizeHuman='10MB';SizeKB=10240},
+            [pscustomobject]@{Name='Beta';SizeHuman='20MB';SizeKB=20480}))
+
+        $selected.Count | Should -Be 0
+        Should -Invoke Clear-MoleScreen -Times 1 -Exactly
+        $script:Frames.Count | Should -Be 4
+        $esc = [char]27
+        foreach ($frame in $script:Frames) {
+            $frame.StartsWith("$esc[H") | Should -BeTrue
+            $frame.EndsWith("$esc[J") | Should -BeTrue
+        }
+    }
+
+    It 'clears once when returning from search mode and resumes in-place redraws' {
+        Mock Clear-MoleScreen {}
+        Mock Write-Host {}
+        Mock Get-TerminalSize { @{Width=80;Height=24} }
+        Mock Read-Host { 'Alpha' }
+        $script:MenuKeys = [System.Collections.Queue]::new()
+        foreach ($key in 'Oem2', 'DownArrow', 'Q') {
+            $script:MenuKeys.Enqueue([pscustomobject]@{Key=$key; KeyChar=' '})
+        }
+        Mock Read-MenuKey { $script:MenuKeys.Dequeue() }
+
+        $null = Show-AppSelectionMenu -Apps @(
+            [pscustomobject]@{Name='Alpha One';SizeHuman='10MB';SizeKB=10240},
+            [pscustomobject]@{Name='Alpha Two';SizeHuman='20MB';SizeKB=20480})
+
+        Should -Invoke Clear-MoleScreen -Times 2 -Exactly
     }
 
     It 'selects the only app a search matches' {

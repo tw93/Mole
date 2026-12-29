@@ -764,16 +764,27 @@ function Show-ProjectSelectionMenu {
 
     try { [Console]::CursorVisible = $false } catch { }
 
+    $needsFullClear = $true
+    $lastSize = $null
+
     try {
         while ($true) {
-            Clear-MoleScreen
+            $termSize = Get-TerminalSize
+            if ($needsFullClear -or $null -eq $lastSize -or
+                $lastSize.Width -ne $termSize.Width -or $lastSize.Height -ne $termSize.Height) {
+                Clear-MoleScreen
+                $needsFullClear = $false
+                $lastSize = $termSize
+            }
+
+            $lines = New-Object System.Collections.Generic.List[string]
 
             # Header
-            Write-Host ""
-            Write-Host "$esc[1;35mSelect Projects to Clean$esc[0m"
-            Write-Host ""
-            Write-Host "$esc[90mUse: $($script:Icons.NavUp)$($script:Icons.NavDown) navigate | Space select | A select all | Enter confirm | Q quit$esc[0m"
-            Write-Host ""
+            [void]$lines.Add("")
+            [void]$lines.Add("$esc[1;35mSelect Projects to Clean$esc[0m")
+            [void]$lines.Add("")
+            [void]$lines.Add("$esc[90mUse: $($script:Icons.NavUp)$($script:Icons.NavDown) navigate | Space select | A select all | Enter confirm | Q quit$esc[0m")
+            [void]$lines.Add("")
 
             # Display projects
             $pageEnd = [Math]::Min($pageStart + $pageSize, $projectCount)
@@ -785,24 +796,18 @@ function Show-ProjectSelectionMenu {
 
                 $checkbox = if ($isSelected) { "$esc[32m[$($script:Icons.Success)]$esc[0m" } else { "[ ]" }
 
-                if ($isCurrent) {
-                    Write-Host "$esc[7m" -NoNewline
-                }
-
                 $artifactCount = if ($null -eq $project.Artifacts) { 0 } else { @($project.Artifacts).Count }
                 $entry = Format-SizeListEntry -Name $project.DisplayPath -Size $project.TotalSizeHuman -Suffix " ($artifactCount $(if ($artifactCount -eq 1) { 'item' } else { 'items' }))" -NameWidth 60 -KeepEnd
-                Write-Host "  $checkbox $entry" -NoNewline
-
                 if ($isCurrent) {
-                    Write-Host "$esc[0m"
+                    [void]$lines.Add("$esc[7m  $checkbox $entry$esc[0m")
                 }
                 else {
-                    Write-Host ""
+                    [void]$lines.Add("  $checkbox $entry")
                 }
             }
 
             # Footer
-            Write-Host ""
+            [void]$lines.Add("")
             $selectedCount = $selectedIndices.Count
             if ($selectedCount -gt 0) {
                 $totalSize = 0
@@ -811,13 +816,15 @@ function Show-ProjectSelectionMenu {
                 }
                 $totalSizeHuman = Format-ByteSize -Bytes ($totalSize * 1024)
                 $noun = if ($selectedCount -eq 1) { 'project' } else { 'projects' }
-                Write-Host "$esc[33mSelected:$esc[0m $selectedCount $noun ($totalSizeHuman)"
+                [void]$lines.Add("$esc[33mSelected:$esc[0m $selectedCount $noun ($totalSizeHuman)")
             }
 
             # Page indicator
             $totalPages = [Math]::Ceiling($projectCount / $pageSize)
             $currentPage = [Math]::Floor($pageStart / $pageSize) + 1
-            Write-Host "$esc[90mPage $currentPage of $totalPages | Total: $projectCount $(if ($projectCount -eq 1) { 'project' } else { 'projects' })$esc[0m"
+            [void]$lines.Add("$esc[90mPage $currentPage of $totalPages | Total: $projectCount $(if ($projectCount -eq 1) { 'project' } else { 'projects' })$esc[0m")
+
+            Write-MoleMenuFrame -Lines $lines.ToArray()
 
             # Handle input
             $key = [Console]::ReadKey($true)

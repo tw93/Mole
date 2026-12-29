@@ -185,4 +185,13 @@ Describe 'Display-cell list columns' {
         Show-SummaryBlock -Heading 'Done'
         Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Milliseconds -eq 180 }
     }
+
+    It 'writes a buffered menu frame in one host call with cursor-home and line clears' {
+        $script:Captured = New-Object System.Collections.Generic.List[string]
+        Mock Write-Host { $script:Captured.Add([string]$Object) }
+        Write-MoleMenuFrame -Lines @('', 'Title', 'Row 1')
+        $script:Captured.Count | Should -Be 1
+        $esc = [char]27
+        $script:Captured[0] | Should -BeExactly "$esc[H$esc[K`r`nTitle$esc[K`r`nRow 1$esc[K`r`n$esc[J"
+    }
 }
