@@ -4,7 +4,7 @@ This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid
 
 ## 2026-12-30 Status disk I/O in a single snapshot
 
-[CLI-SYNC-41](../SYNC.md) and [I-57](incidents.md#incidents) cover `35349be8`. With simulated drive counters on macOS, V1.48.0-windows and `f93edbd6` reported zero rates for 1 MiB read and 2 MiB written during a 150 ms CPU sample. Both `--json` and piped output now report about 6.6 and 13.2 MiB/s. The Go suite, race tests, vet, Windows lint and amd64 and arm64 cross-builds passed. Native disk collection and release delivery remain unverified.
+[CLI-SYNC-41](../SYNC.md) and [I-57](incidents.md#incidents) cover `e35936d4`. With simulated drive counters on macOS, V1.48.0-windows and `f93edbd6` reported zero rates for 1 MiB read and 2 MiB written during a 150 ms CPU sample. Both `--json` and piped output now report about 6.6 and 13.2 MiB/s. The Go suite, race tests, vet, Windows lint and amd64 and arm64 cross-builds passed. Native disk collection and release delivery remain unverified.
 
 ## 2026-12-26 Status hardware capacity
 
