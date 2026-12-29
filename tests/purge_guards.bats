@@ -537,7 +537,7 @@ for mode in cwd args idle error partial signal; do
                 *) printf 'p123\nfcwd\nn/unrelated\n' ;;
             esac
         else
-            [[ "$1" == pgrep && "$3" == *'name\[1\]'* ]] || return 2
+            [[ "$1" == pgrep && "${!#}" == *'name\[1\]'* ]] || return 2
             [[ "$mode" == args ]]
         fi
     }
@@ -2318,6 +2318,38 @@ SCRIPT
     wait "$holder" 2> /dev/null || true
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [ "$output" = $'active=0\nother/active=1\nidle=1' ] || { echo "$output"; return 1; }
+}
+
+@test "purge relative argument check reads only the current user's processes" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+# pgrep over two users' processes. lsof lists only the current user's, so
+# another user's process never has a cwd in the evidence.
+run_with_timeout() {
+    shift
+    [[ "$1" == pgrep ]] || return 2
+    local found=false
+    if [[ " $* " != *" -u $(id -u) "* ]]; then
+        echo "201 /usr/sbin/distnoted agent"
+        found=true
+    fi
+    if [[ -n "$own_command" ]]; then
+        echo "$own_command"
+        found=true
+    fi
+    [[ "$found" == true ]]
+}
+_purge_outside_process_among() { [[ "$1" == 456 ]]; }
+evidence=$'p456\nfcwd\nn/work/tools'
+for own_command in "" "123 node agent/server.js" "456 perl ../agent/server.py"; do
+    rc=0
+    _purge_relative_project_args "/work/agent" "$evidence" "" || rc=$?
+    echo "[$own_command] $rc"
+done
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = $'[] 1\n[123 node agent/server.js] 2\n[456 perl ../agent/server.py] 0' ] || { echo "$output"; return 1; }
 }
 
 @test "missing process cwd and ambiguous spaced arguments cannot establish idle" {

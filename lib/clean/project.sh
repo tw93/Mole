@@ -800,7 +800,9 @@ _purge_relative_project_args() {
     done
     [[ "$project" != "/" && -n "${project##*/}" ]] || return 2
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
-    commands=$(run_with_timeout "$probe_timeout" pgrep -ifl "(^|[[:space:]/=])$(_purge_path_regex "${project##*/}")" 2> /dev/null) || rc=$?
+    # -u matches the effective user, as lsof -u does: another user's process has
+    # no cwd in the listing, so its arguments could only ever answer unknown.
+    commands=$(run_with_timeout "$probe_timeout" pgrep -u "$(id -u)" -ifl "(^|[[:space:]/=])$(_purge_path_regex "${project##*/}")" 2> /dev/null) || rc=$?
     [[ $rc -le 128 ]] || return "$rc"
     [[ $rc -ne 1 ]] || return 1
     [[ $rc -eq 0 && -n "$commands" ]] || return 2
