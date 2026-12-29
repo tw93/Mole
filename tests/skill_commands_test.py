@@ -24,5 +24,14 @@ class CommandChains(unittest.TestCase):
         self.assertEqual(audit.mo_commands(text), [(1, "analyze", []), (1, "status", ["--json"])])
 
 
+
+    def test_linux_single_command_case_label_is_recognized(self):
+        router = "case \"${args[0]:-}\" in\n    status)\n        exec status.sh\n        ;;\n    clean | purge)\n        ;;\nesac\n"
+        platform = audit.Platform("Linux", lambda p: router if p == "mole" else "", "mole", r"^\s*([a-z]+(?:\s*\|\s*[a-z]+)*)\)", "bin/{}.sh", {})
+        self.assertIn("status", platform.commands)
+        self.assertIn("clean", platform.commands)
+        self.assertIn("purge", platform.commands)
+
+
 if __name__ == "__main__":
     unittest.main()
