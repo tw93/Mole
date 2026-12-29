@@ -100,7 +100,11 @@ Describe 'Bounded vendor uninstaller wait' {
     }
     It 'Returns the real exit code after normal completion' {
         $script:IdentityFile = $null
-        $result = Invoke-MoleUninstallProcess -FilePath $script:Shell -ArgumentList '-NoProfile -NonInteractive -Command "exit 7"' -TimeoutMilliseconds 10000
+        # Not a console program: Windows Terminal keeps the tab of a failed one open
+        # until somebody closes it, and starts none while the display is off.
+        $script = Join-Path $TestDrive 'quit.js'
+        Set-Content -LiteralPath $script -Value 'WScript.Quit(7);' -Encoding ASCII
+        $result = Invoke-MoleUninstallProcess -FilePath (Join-Path $env:SystemRoot 'System32\wscript.exe') -ArgumentList "//B //Nologo `"$script`"" -TimeoutMilliseconds 10000
         $result.ExitCode | Should -Be 7
     }
 }

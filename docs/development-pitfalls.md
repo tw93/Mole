@@ -56,6 +56,8 @@ A script without `[CmdletBinding()]` ignores a switch it does not declare. An ol
 
 A test of code that can write machine state (the user PATH, a shortcut) reads the real value first and puts it back in `finally` when it changed, then fails; a broken gate must not cost the test machine a PATH entry.
 
+A console program started from a hidden test run opens in Windows Terminal on Windows 11, and `Start-Process -Wait` also waits for that tab. With the display off the tab never starts, so even `exit 0` waits for good; with it on, `exit 0` returned in 1.3 s and `exit 7` waited until the tab was closed, because Windows Terminal keeps a failed program's tab open (ThinkPad, 2026-12-30). A test that only needs an exit code runs a program without a console (`wscript.exe`), and a run on a test machine closes the Windows Terminal windows it opened.
+
 ## Asynchronous Analyze actions
 
 Two scans can target the same path and still represent different requests. Establish request identity before dispatch, then validate both identity and path when accepting results. Separately test that busy deletion rejects action keys and still permits quit. [lifecycle_test.go](../cmd/analyze/lifecycle_test.go) covers these boundaries; path equality alone or a busy rendering state does not enforce them.
