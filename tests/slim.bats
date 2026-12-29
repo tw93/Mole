@@ -975,6 +975,81 @@ SCRIPT
 	done
 }
 
+@test "slim sees a running app whose name is not ASCII" {
+	# Real processes and the real ps: the C locale escapes every byte outside
+	# ASCII, a UTF-8 one still escapes U+200E, and LaunchServices reports the
+	# decomposed form of a name the disk keeps composed.
+	[[ "$SLIM_HAVE_FAT_TOOLCHAIN" == "1" ]] || skip "needs clang and a developer directory"
+	local name nfc nfd root waiter="$BATS_TEST_TMPDIR/waiter"
+	root=$(cd "$APPS_ROOT" && pwd -P)
+	printf '#include <unistd.h>\nint main(void) { return (int)sleep(30); }\n' > "$waiter.c"
+	clang -o "$waiter" "$waiter.c"
+	nfc=$(printf 'R\303\251sum\303\251')
+	nfd=$(printf 'Re\314\201sume\314\201')
+	local -a holders=()
+	for name in Plain 富途牛牛 "$(printf '\342\200\216')WhatsApp" "$nfc" Idle 空闲; do
+		mkdir -p "$root/$name.app/Contents/MacOS"
+		cp "$waiter" "$root/$name.app/Contents/MacOS/run"
+		case "$name" in
+			Idle | 空闲) continue ;;
+			"$nfc") "$root/$nfd.app/Contents/MacOS/run" 3>&- & ;;
+			*) "$root/$name.app/Contents/MacOS/run" 3>&- & ;;
+		esac
+		holders+=("$!")
+	done
+	# A freshly built binary can take a while to start the first time.
+	local pid tries
+	for pid in "${holders[@]}"; do
+		for ((tries = 0; tries < 500; tries++)); do
+			[[ "$(ps -o comm= -p "$pid")" == */run ]] && break
+			sleep 0.02
+		done
+	done
+
+	run slim_env ROOT="$root" /bin/bash -c '
+		source "$1"
+		for app in "$ROOT"/*.app; do
+			rc=0
+			slim_app_is_running "$app" || rc=$?
+			echo "${app##*/}=$rc"
+		done
+		SLIM_APP_PATHS=("$ROOT/富途牛牛.app" "$ROOT/空闲.app")
+		SLIM_APP_NAMES=(富途牛牛 空闲)
+		SLIM_APP_BYTES=(4096 4096)
+		confirm_slim_selection 0 1 < /dev/null || true
+	' bash "$PROJECT_ROOT/bin/slim.sh"
+
+	kill "${holders[@]}" 2> /dev/null || true
+	wait "${holders[@]}" 2> /dev/null || true
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	for name in Plain 富途牛牛 "$(printf '\342\200\216')WhatsApp" "$nfc"; do
+		[[ "$output" == *"$name.app=0"* ]] || { echo "$output"; return 1; }
+	done
+	[[ "$output" == *"Idle.app=1"* && "$output" == *"空闲.app=1"* ]] || { echo "$output"; return 1; }
+	[ "$(grep -c '\[Running\]' <<< "$output")" -eq 1 ] || { echo "$output"; return 1; }
+	grep '\[Running\]' <<< "$output" | grep -q 富途牛牛 || { echo "$output"; return 1; }
+}
+
+@test "slim treats a process listing that failed or came back empty as running" {
+	run slim_env /bin/bash -c '
+		source "$1"
+		for ps_mode in failed empty idle; do
+			ps() {
+				case "$ps_mode" in
+					failed) echo /sbin/launchd; return 1 ;;
+					empty) return 0 ;;
+					idle) echo /sbin/launchd ;;
+				esac
+			}
+			rc=0
+			slim_app_is_running /Applications/Fixture.app || rc=$?
+			echo "$ps_mode=$rc"
+		done
+	' bash "$PROJECT_ROOT/bin/slim.sh"
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[ "$output" = $'failed=0\nempty=0\nidle=1' ] || { echo "$output"; return 1; }
+}
+
 @test "slim lists a running app but refuses it when slimming starts" {
 	[[ "$SLIM_HAVE_FAT_TOOLCHAIN" == "1" ]] || skip "needs clang and a developer directory"
 	local app

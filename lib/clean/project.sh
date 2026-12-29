@@ -806,10 +806,22 @@ _purge_relative_project_args() {
     [[ $rc -le 128 ]] || return "$rc"
     [[ $rc -ne 1 ]] || return 1
     [[ $rc -eq 0 && -n "$commands" ]] || return 2
-    hits=$(PROJECT="$project" LC_ALL=C /usr/bin/awk '
-        BEGIN { target = tolower(ENVIRON["PROJECT"]) "/"; n = split(target, dirs, "/"); name = dirs[n-1] }
+    # The cwd arrives in lsof's spelling and the argument raw, so each cwd folder
+    # on the project's own path is turned back into its raw name before the join.
+    hits=$(PROJECT="$project" LISTED="$(_purge_lsof_path_form "$project")" LC_ALL=C /usr/bin/awk '
+        BEGIN {
+            target = tolower(ENVIRON["PROJECT"]) "/"; n = split(target, dirs, "/"); name = dirs[n-1]
+            split(tolower(ENVIRON["LISTED"]) "/", listed, "/")
+            for (i = 1; i < n; i++) raw[listed[i]] = dirs[i]
+        }
         /^p[0-9]+$/ { pid = substr($0, 2); next }
-        /^n\// { cwd[pid] = substr($0, 2); next }
+        /^n\// {
+            n = split(substr($0, 2), parts, "/")
+            path = ""
+            for (j = 2; j <= n; j++) path = path "/" ((tolower(parts[j]) in raw) ? raw[tolower(parts[j])] : parts[j])
+            cwd[pid] = path
+            next
+        }
         /^[[:space:]]*[0-9]+[[:space:]]/ {
             # A flattened argument with spaces has no reliable word boundaries.
             if (target ~ /[[:space:]]/) { unknown = 1; next }
