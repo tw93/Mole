@@ -346,6 +346,11 @@ func (c *Collector) CollectProcesses() (MetricsSnapshot, error) {
 }
 
 func (c *Collector) Collect() (MetricsSnapshot, error) {
+	// A one-shot snapshot needs a baseline before the CPU sample. Watch and
+	// the dashboard already have one from their first fast frame.
+	if c.lastDiskAt.IsZero() {
+		_ = collectConcurrently(func() error { c.collectDiskIO(time.Now()); return nil })
+	}
 	return c.collect(true, true)
 }
 
@@ -380,7 +385,7 @@ func (c *Collector) collect(includeProcesses, full bool) (MetricsSnapshot, error
 		func() error { return cpuErr },
 		func() error { return memErr },
 		func() (err error) { collected.diskStats, err = readDisksFunc(next.external); return },
-		func() error { collected.diskIO = c.collectDiskIO(now); return nil },
+		func() error { collected.diskIO = c.collectDiskIO(time.Now()); return nil },
 		func() error { collected.netStats = c.collectNetwork(now, adapters); return nil },
 	}
 	if includeProcesses {

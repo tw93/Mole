@@ -221,6 +221,41 @@ func TestCollectDiskIOTracksEachVolume(t *testing.T) {
 	check(map[string]diskCounter{"C:": counter(4000, 6000)}, nil, 0, 0)
 }
 
+func TestCollectMeasuresDiskIOOnFirstFullSnapshot(t *testing.T) {
+	for _, mode := range []string{"one-shot", "after fast frame"} {
+		t.Run(mode, func(t *testing.T) {
+			stubPlatform(t)
+			var delta uint64
+			readDiskIOFunc = func() (map[string]diskCounter, error) {
+				return map[string]diskCounter{"C:": {read: (100 + delta) << 20, write: (100 + 2*delta) << 20}}, nil
+			}
+			c := NewCollector(ProcessWatchOptions{})
+			if mode == "after fast frame" {
+				if _, err := c.CollectFast(); err != nil {
+					t.Fatal(err)
+				}
+				delta = 1 // The I/O happened before the full refresh started.
+			}
+			var cpuDone time.Time
+			readCPUFunc = func() (CPUStatus, error) {
+				delta = 1 // For a one-shot run the I/O happens during the CPU sample.
+				cpuDone = time.Now()
+				return CPUStatus{LogicalCPU: 2}, nil
+			}
+			got, err := c.Collect()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.DiskIO.ReadRate <= 0 || got.DiskIO.WriteRate != 2*got.DiskIO.ReadRate {
+				t.Fatalf("disk I/O = %+v, want positive rates in a 1:2 ratio", got.DiskIO)
+			}
+			if c.lastDiskAt.Before(cpuDone) {
+				t.Fatal("disk interval ended before the CPU sample")
+			}
+		})
+	}
+}
+
 func TestCollectDiskIOBoundsAShortSampleGap(t *testing.T) {
 	stubPlatform(t)
 	var c Collector
