@@ -700,6 +700,23 @@ clean_time_machine_failed_backups
 EOF
 }
 
+@test "a running macOS installer is seen whatever characters its name holds" {
+    run bash --noprofile --norc << EOF
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/system.sh"
+run_with_timeout() { shift; "\$@"; }
+running="/Applications/Install macOS 27 (1).app"
+pgrep() { printf '%s\n' "\$running/Contents/MacOS/InstallAssistant" | grep -Eq -- "\${!#}"; }
+deadline=\$((SECONDS + 30))
+macos_installer_process_is_idle "\$running" "\$deadline" && echo IDLE
+macos_installer_process_is_idle "/Applications/Install macOS 26.app" "\$deadline" && echo OTHER_IDLE
+true
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = "OTHER_IDLE" ] || { echo "$output"; return 1; }
+}
+
 @test "Time Machine cleanup keeps whitelisted backups and logs every delete" {
     run_time_machine_fixture false
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }

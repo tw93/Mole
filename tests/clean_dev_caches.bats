@@ -1903,7 +1903,7 @@ EOF
 run_shared_owner_root() {
     local tool="$1" root="$2" dry="${3:-false}"
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" TOOL="$tool" ROOT="$root" DRY="$dry" PATH="$OWNER_PATH" \
-        MOLE_TEST_NO_AUTH=1 BUN_INSTALL_CACHE_DIR="$root" MISE_CACHE_DIR="$root" /bin/bash --noprofile --norc << 'EOF'
+        MOLE_TEST_NO_AUTH=1 GOMODCACHE="$root" BUN_INSTALL_CACHE_DIR="$root" MISE_CACHE_DIR="$root" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
@@ -1913,7 +1913,11 @@ note_activity() { :; }
 pgrep() { return 1; }
 log_operation() { echo "ROW:$2:$4"; }
 safe_clean() { echo "DIRECT:$*"; }
-if [[ "$TOOL" == bun ]]; then clean_bun_cache; else clean_dev_mise; fi
+case "$TOOL" in
+    bun) clean_bun_cache ;;
+    go) clean_go_cache_root "$ROOT" GOMODCACHE -modcache "Go module cache" ;;
+    *) clean_dev_mise ;;
+esac
 EOF
 }
 
@@ -1926,20 +1930,30 @@ root="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
 case "$*" in
     --version) echo 1.5.0 ;;
     'pm cache' | 'cache path') printf '%s\n' "$root" ;;
-    'pm cache rm' | 'cache clear') find "$root" -mindepth 1 -delete ;;
+    'pm cache rm' | 'cache clear' | 'clean -modcache') find "$root" -mindepth 1 -delete ;;
     *) exit 1 ;;
 esac
 SCRIPT
     # shellcheck disable=SC2016  # The text of the fake script, not an expansion.
     sed 's#BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache#MISE_CACHE_DIR:-$HOME/Library/Caches/mise#' \
         "$BATS_TEST_TMPDIR/owner-bin/bun" > "$BATS_TEST_TMPDIR/owner-bin/mise"
-    chmod +x "$BATS_TEST_TMPDIR/owner-bin/bun" "$BATS_TEST_TMPDIR/owner-bin/mise"
+    # shellcheck disable=SC2016  # The text of the fake script, not an expansion.
+    sed 's#BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache#GOMODCACHE:-$HOME/go/pkg/mod#' \
+        "$BATS_TEST_TMPDIR/owner-bin/bun" > "$BATS_TEST_TMPDIR/owner-bin/go"
+    chmod +x "$BATS_TEST_TMPDIR/owner-bin/"*
 }
 
 fill_owner_root() {
     local tool="$1" root="$2" entry
     rm -rf "$root"
-    if [[ "$tool" == bun ]]; then
+    if [[ "$tool" == go ]]; then
+        for entry in github.com/!burnt!sushi/toml@v1.6.0 golang.org/toolchain@v0.0.1-go1.25.0.darwin-arm64 \
+            mvdan.cc/sh/v3@v3.12.0/cmd cache/download/sumdb cache/vcs/0f1e; do
+            mkdir -p "$root/$entry"
+            touch "$root/$entry/file.go"
+        done
+        touch "$root/cache/lock" "$root/.DS_Store"
+    elif [[ "$tool" == bun ]]; then
         for entry in react@18.2.0@@@1 typescript@5.9.0-50d49428a66e9f35@@@1 pkg@1.0.0@@npm.example.com__0123456789abcdef@@@1 \
             @types/node@20.0.0@@@1 @GH@owner-repo-a80ee0d@@@1 @T@sha512-5c8e4c3f354d0298@@@1 @G@0123abcd \
             0123456789abcdef.git .bunx-501 links/@types+node@20.0.0-e89b95e2e5aba14f; do
@@ -1958,11 +1972,11 @@ fill_owner_root() {
     fi
 }
 
-@test "bun and mise cleanup leave a configured cache folder that holds other files" {
+@test "bun, mise and Go cleanup leave a configured cache folder that holds other files" {
     make_shared_owner_stubs
     local tool root="$HOME/shared-owner" entry
-    for tool in bun mise; do
-        for entry in notes.txt .hidden photos/a.jpg node/index.js python/script.py links/bookmarks.html me@work/plan.md cafe.git/HEAD lockfiles/mine.txt; do
+    for tool in bun mise go; do
+        for entry in notes.txt photos@2024.10.05/b.jpg cache/notes.txt .hidden photos/a.jpg node/index.js python/script.py links/bookmarks.html me@work/plan.md cafe.git/HEAD lockfiles/mine.txt; do
             fill_owner_root "$tool" "$root"
             mkdir -p "$(dirname "$root/$entry")"
             echo keep > "$root/$entry"
@@ -1997,10 +2011,10 @@ fill_owner_root() {
     [[ "$status" -eq 0 && "$output" != *"DIRECT:"* ]] || { echo "$output"; return 1; }
 }
 
-@test "bun and mise cleanup still empty a configured folder of their own" {
+@test "bun, mise and Go cleanup still empty a configured folder of their own" {
     make_shared_owner_stubs
     local tool root="$HOME/own-owner"
-    for tool in bun mise; do
+    for tool in bun mise go; do
         fill_owner_root "$tool" "$root"
         run_shared_owner_root "$tool" "$root"
         [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -4680,6 +4694,7 @@ run_with_timeout() {
         fi
         return 0
     fi
+    [[ "$1" != "$FIND_BSD" ]] || return 0
     printf 'CLEAN:%s\n' "$*" >> "$GO_TRACE"
     return 0
 }

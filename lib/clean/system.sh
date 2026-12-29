@@ -167,7 +167,7 @@ macos_installer_process_is_idle() {
     process_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
         "$deadline_seconds") || return $?
     local process_rc=0
-    run_with_timeout "$process_timeout" pgrep -f "$path" \
+    run_with_timeout "$process_timeout" pgrep -f -- "$(_mole_regex_escape "$path")" \
         < /dev/null > /dev/null 2>&1 || process_rc=$?
     [[ $process_rc -eq 1 ]] && return 0
     [[ $process_rc -ge 128 ]] && return "$process_rc"

@@ -859,8 +859,8 @@ _bun_pm_cache_rm() {
     (cd "$project_dir" && "$@")
 }
 
-# `bun pm cache rm` and `mise cache clear` delete everything in the configured
-# folder, so one the user picked (BUN_INSTALL_CACHE_DIR=~/shared) is handed over
+# `bun pm cache rm`, `mise cache clear` and `go clean -modcache` delete everything
+# in the configured folder, so one the user picked (GOMODCACHE=~/shared) is handed over
 # only when a walk meets nothing but entries the tool writes. The arguments are
 # the find test for those entries; the tool's default root, unless it is a link
 # to a folder elsewhere, and a whitelisted one, which its row reports, are not
@@ -888,7 +888,7 @@ _owner_root_holds_only() {
 _bun_cache_root_is_bun_only() {
     local scope='(@[^/@]+/)?'
     _owner_root_holds_only "$1" "$HOME/.bun/install/cache" \
-        -type d -regex "\\./(${scope}[^/@]+@[0-9]+\\.[0-9]+\\.[0-9]+[^/]*|@(G|GH|T)@[^/]+|@t@|[0-9a-f]{16}\\.git|\\.bunx-[0-9]+|links/[^/]+@[^/]+-[0-9a-f]+)" -prune \
+        -type d -regex "\\./(${scope}[^/@]+@[0-9]+\\.[0-9]+\\.[0-9]+[^/]*@@@[0-9]+[^/]*|@(G|GH|T)@[^/]+|@t@|[0-9a-f]{16}\\.git|\\.bunx-[0-9]+|links/[^/]+@[^/]+-[0-9a-f]+)" -prune \
         -o -type f -regex '\./[0-9a-f]+(-[0-9a-f]+)?\.npm' \
         -o -type l -regex "\\./${scope}[^/@]+/[^/]+@@@[0-9]+"
 }
@@ -1285,6 +1285,13 @@ go_cache_process_state() {
     mole_pgrep_any -x go -x gopls
 }
 
+# Modules sit in <path>@v<version> folders, everything else below cache/.
+_go_modcache_root_is_go_only() {
+    _owner_root_holds_only "$1" "$HOME/go/pkg/mod" \
+        -type d -regex '\./(cache/(download|vcs)|([^/]+/)*[^/]+@v[0-9][^/]*)' -prune \
+        -o -type f -regex '\./cache/lock'
+}
+
 # Resolve an owner-reported Go cache root to a stable physical directory. A
 # custom Go root is allowed, but broad home/cache parents, protected paths, and
 # directories not owned by the invoking user fail closed. A leaf symlink is
@@ -1413,6 +1420,16 @@ clean_go_cache_root() {
     if [[ -n "$whitelist_path" ]]; then
         clean_tool_cache "$display_name" "$whitelist_path" : || return $?
         return 0
+    fi
+
+    if [[ "$cache_kind" == "GOMODCACHE" ]]; then
+        local own_rc=0
+        _go_modcache_root_is_go_only "$cache_root" || own_rc=$?
+        if mole_rc_signal "$own_rc"; then
+            _mole_record_clean_cancellation "$own_rc" "$display_name"
+            return "$own_rc"
+        fi
+        [[ $own_rc -eq 0 ]] || return 0
     fi
 
     local process_state=0
