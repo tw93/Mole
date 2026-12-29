@@ -4,6 +4,21 @@ This is the synchronization entry point for **Mole CLI (macOS)**, branch `main` 
 
 Dated sections whose rows are all closed for every destination move verbatim to [docs/sync-archive.md](docs/sync-archive.md), which stays searchable; a standing decision from an archived section keeps a pointer row in Current disposition.
 
+## 2026-12-30: Shared cache folders, listed volumes and the review of all three CLIs
+
+Source: a review of all three CLIs; `f5c4eb91` to `ad32dac9` on `main`.
+
+| Topic | Status | Source and verification |
+|---|---|---|
+| `uv cache prune` never runs on the folder a project's `uv.toml` names, or on one that holds other files (`I-293`) | Implemented (Mole CLI (macOS), `f5c4eb91`); Implemented (Mole CLI (Linux), the source, released in V0.12.0-linux); Implemented (Mole CLI (Windows), its `I-49`); Not applicable (Mole Mac, Mole for Windows: neither runs a tool's own cache command) | `uv cleanup never prunes the folder a project's uv.toml names`, `uv cleanup leaves a configured cache folder that holds other files` |
+| A folder set as the bun, mise or Go module cache is cleared only when it holds nothing but that tool's entries (`I-294`, `I-307`) | Implemented (Mole CLI (macOS), `f5c4eb91`, `ad32dac9`); Implemented (Mole CLI (Windows), its `I-54`; it never runs `go clean -modcache`); Not applicable (Mole CLI (Linux): it runs neither bun nor mise, and clears Go modules only at `GOPATH/pkg/mod`) | `bun, mise and Go cleanup leave a configured cache folder that holds other files` |
+| Whitelist and log row for unfinished Time Machine backups, CleanMyMac container stubs in the preview, the orphaned services count (`I-295` to `I-297`) | Implemented (Mole CLI (macOS), `f5c4eb91`); Not applicable (Mole CLI (Linux), Mole CLI (Windows): macOS features) | `tests/clean_system_maintenance.bats`, `tests/clean_apps.bats` |
+| Running apps and open projects with non-ASCII names (`I-298`) | Implemented (Mole CLI (macOS), `ed455d19`); Not applicable (Mole CLI (Linux), Mole CLI (Windows): no `mo slim`, and neither reads escaped BSD `ps` or `lsof` paths) | `slim sees a running app whose name is not ASCII`, `purge anchors relative project arguments below a non-ASCII parent` |
+| Toolchain folders follow the product's bundle id, and Godot game saves are never preselected (`I-299`, `I-300`) | Implemented (Mole CLI (macOS), `a8669bfa`); Not applicable (Mole CLI (Linux), Mole CLI (Windows): no bundle ids; each matches leftovers by its own package record) | `tests/uninstall_naming_variants.bats`, `tests/uninstall_review.bats` |
+| A `gh` without attestation support falls back to the checksum (`I-301`, `I-302`) | Implemented (Mole CLI (macOS), `d6202566`); Not applicable (Mole CLI (Linux), Mole CLI (Windows): checked against `SHA256SUMS` only) | `tests/install_checksum.bats`, `tests/update.bats` |
+| Live GPU and fan readings between full refreshes (`I-303`) | Implemented (Mole CLI (macOS), `26db4831`); Pending (Mole CLI (Linux): thermal, fan and GPU values refresh every 30 seconds. Measure first what a read each second costs and whether it wakes a suspended GPU); Not applicable (Mole CLI (Windows): it reads no GPU or fan values) | `TestCollectorReadsGPUAndFansLiveBetweenFullRefreshes` |
+| A mounted volume is refused before the Trash route (`I-304`) | Implemented (Mole CLI (macOS), `26db4831`); Implemented (Mole CLI (Linux), its own `isMountPointPath`); Not applicable (Mole CLI (Windows): a volume mounted in a folder is a reparse point, and removing a link removes only the link) | `TestMountPointsAreNotTrashTargets` |
+
 ## 2026-12-27: Whitelist entries under /tmp, /var and /etc
 
 | Destination | Status | Source and verification |
