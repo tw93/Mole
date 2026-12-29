@@ -2934,8 +2934,7 @@ FORCED_RC=137
 expect 1
 FORCED_RC=130
 expect 130
-unset -f run_with_interruptible_timeout
-source "$PROJECT_ROOT/lib/core/timeout.sh"
+run_with_interruptible_timeout() { shift; "$@"; }
 # A gh killed at launch cannot answer; that is no Ctrl-C.
 GH_AUTH_RC=137
 expect 2
