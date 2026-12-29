@@ -330,6 +330,49 @@ Describe "Adversarial path protection property matrix" {
         $strAst.Value | Should -Be $sample
     }
 
+    It 'Protects a non-ASCII path however the whitelist was saved' {
+        $cjk = 'D:\' + [char]0x7F13 + [char]0x5B58 + '\' + [char]0x6A21 + [char]0x578B
+        if ($PSVersionTable.PSEdition -eq 'Core') { [Text.Encoding]::RegisterProvider([Text.CodePagesEncodingProvider]::Instance) }
+        $ansi = [Text.Encoding]::GetEncoding(0)
+        $cases = @(
+            @{ Path = $cjk; Encoding = (New-Object Text.UTF8Encoding $false) },
+            @{ Path = $cjk; Encoding = (New-Object Text.UTF8Encoding $true) },
+            @{ Path = $cjk; Encoding = [Text.Encoding]::Unicode },
+            @{ Path = $cjk; Encoding = [Text.Encoding]::BigEndianUnicode }
+        )
+        # An older ANSI file, wherever this machine's code page can write the name.
+        # The last two are ANSI names whose bytes are also valid UTF-8 (GBK, 1252).
+        $chance = ('D:\' + [char]0x56FE + [char]0x7247), ('D:\' + [char]0xC3 + [char]0xA9)
+        foreach ($name in @(('D:\caf' + [char]0xE9), $cjk) + $chance) {
+            if ($ansi.CodePage -ne 65001 -and $ansi.GetString($ansi.GetBytes($name)) -ceq $name) { $cases += @{ Path = $name; Encoding = $ansi } }
+        }
+        $savedWhitelist = $script:Config.WhitelistFile
+        try {
+            $script:Config.WhitelistFile = Join-Path $TestDrive 'encoded-whitelist.txt'
+            foreach ($case in $cases) {
+                [IO.File]::WriteAllText($script:Config.WhitelistFile, "# kept`r`n$($case.Path)`r`n", $case.Encoding)
+                $state = Get-WhitelistState
+                $state.RetainAll | Should -BeFalse
+                Test-Whitelisted -Path "$($case.Path)\weights.bin" -State $state | Should -BeTrue -Because $case.Encoding.WebName
+                Test-Whitelisted -Path 'D:\other' -State $state | Should -BeFalse
+            }
+        }
+        finally { $script:Config.WhitelistFile = $savedWhitelist }
+    }
+
+    It 'Reads a UTF-8 whitelist with brackets without breaking the match' {
+        $name = 'D:\[' + [char]0x56FE + ']'
+        $savedWhitelist = $script:Config.WhitelistFile
+        try {
+            $script:Config.WhitelistFile = Join-Path $TestDrive 'bracket-whitelist.txt'
+            [IO.File]::WriteAllText($script:Config.WhitelistFile, "$name`r`n", (New-Object Text.UTF8Encoding $false))
+            $state = Get-WhitelistState
+            Test-Whitelisted -Path "$name\a.bin" -State $state | Should -BeTrue
+            Test-Whitelisted -Path 'D:\other' -State $state | Should -BeFalse
+        }
+        finally { $script:Config.WhitelistFile = $savedWhitelist }
+    }
+
     It "Expands environment variables in user whitelist.txt entries" {
         $savedWhitelist = $script:Config.WhitelistFile
         $wlFile = Join-Path $script:TestRoot 'whitelist-env.txt'

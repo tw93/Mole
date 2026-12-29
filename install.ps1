@@ -281,12 +281,46 @@ function Test-IsAdmin {
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# The user PATH as stored. [Environment] returns it with every %VAR% expanded and
+# writes a plain string, which froze entries such as %JAVA_HOME%\bin at today's
+# value the first time Mole added or removed its own folder.
+$script:UserEnvironmentKey = 'Environment'
+
+function Get-UserPathValue {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($script:UserEnvironmentKey)
+    if ($null -eq $key) { return '' }
+    try { return [string]$key.GetValue('PATH', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+    finally { $key.Dispose() }
+}
+
+function Set-UserPathValue {
+    param([string]$Value)
+
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($script:UserEnvironmentKey)
+    try {
+        $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+        if ($key.GetValueNames() -contains 'PATH') { $kind = $key.GetValueKind('PATH') }
+        if ($Value) { $key.SetValue('PATH', $Value, $kind) }
+        else { $key.DeleteValue('PATH', $false) }
+    }
+    finally { $key.Dispose() }
+    # Clearing a variable that does not exist changes nothing but still tells
+    # running programs that the environment changed, as setting PATH itself did.
+    # A plain $null arrives as '', which PowerShell 7.5 would store.
+    [Environment]::SetEnvironmentVariable('MOLE_PATH_REFRESH', [NullString]::Value, 'User')
+}
+
+function Test-UserPathEntry {
+    param([string]$Entry, [string]$Directory)
+    return $Entry -eq $Directory -or [Environment]::ExpandEnvironmentVariables($Entry) -eq $Directory
+}
+
 function Add-ToUserPath {
     param([string]$Directory)
 
-    $currentPath = [Environment]::GetEnvironmentVariable("PATH", "User")
+    $currentPath = Get-UserPathValue
 
-    if ($currentPath -split ";" | Where-Object { $_ -eq $Directory }) {
+    if ($currentPath -split ";" | Where-Object { Test-UserPathEntry $_ $Directory }) {
         Write-Info "Already in PATH: $Directory"
         return $true
     }
@@ -294,7 +328,7 @@ function Add-ToUserPath {
     $newPath = if ($currentPath) { "$currentPath;$Directory" } else { $Directory }
 
     try {
-        [Environment]::SetEnvironmentVariable("PATH", $newPath, "User")
+        Set-UserPathValue $newPath
         Write-Success "Added to PATH: $Directory"
 
         # Update current session
@@ -310,19 +344,19 @@ function Add-ToUserPath {
 function Remove-FromUserPath {
     param([string]$Directory, [switch]$DryRun)
 
-    $currentPath = [Environment]::GetEnvironmentVariable("PATH", "User")
+    $currentPath = Get-UserPathValue
 
     if (-not $currentPath) {
         return $true
     }
 
     # A PATH that does not hold the folder is left exactly as it is: writing it
-    # back would drop empty segments and store expanded values for nothing.
-    if (@($currentPath -split ";") -notcontains $Directory) {
+    # back would drop empty segments for nothing.
+    if (-not ($currentPath -split ";" | Where-Object { Test-UserPathEntry $_ $Directory })) {
         return $true
     }
 
-    $paths = $currentPath -split ";" | Where-Object { $_ -ne $Directory -and $_ -ne "" }
+    $paths = $currentPath -split ";" | Where-Object { $_ -ne "" -and -not (Test-UserPathEntry $_ $Directory) }
     $newPath = $paths -join ";"
 
     if ($DryRun) {
@@ -331,7 +365,7 @@ function Remove-FromUserPath {
     }
 
     try {
-        [Environment]::SetEnvironmentVariable("PATH", $newPath, "User")
+        Set-UserPathValue $newPath
         Write-Success "Removed from PATH: $Directory"
         return $true
     }

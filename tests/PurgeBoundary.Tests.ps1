@@ -254,6 +254,28 @@ Describe 'Purge project boundaries' {
     }
 }
 
+Describe 'Purge of a large artifact' {
+    It 'gives the removal walk minutes, so a folder it offered is not refused' {
+        $root = New-PurgeFixture
+        Mock Write-Host {}
+        Mock Get-PurgeArtifactHold { $null }
+        Mock Remove-SafeItem { $true }
+        $script:ItemsCleaned = 0
+        Remove-ProjectArtifacts -Projects @([pscustomobject]@{ Path = $root; Artifacts = @(Find-ProjectArtifacts $root) })
+        Should -Invoke Remove-SafeItem -Times 1 -Exactly -ParameterFilter { $WalkSeconds -ge 120 }
+    }
+
+    It 'keeps the folder when the walk runs out of the time it was given' {
+        $root = New-PurgeFixture
+        $target = Join-Path $root 'node_modules'
+        Mock Write-Host {}
+        Remove-SafeItem -Path $target -Recurse -WalkSeconds 0 | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $target 'payload.txt') | Should -BeTrue
+        Remove-SafeItem -Path $target -Recurse -WalkSeconds 120 | Should -BeTrue
+        Test-Path -LiteralPath $target | Should -BeFalse
+    }
+}
+
 Describe 'Purge search paths' {
     BeforeEach {
         $script:DefaultSearchPaths = @($TestDrive)
@@ -270,6 +292,14 @@ Describe 'Purge search paths' {
         $script:ConfigFile = Join-Path $TestDrive 'missing-config'
 
         @(Get-SearchPaths) | Should -Be @($TestDrive)
+    }
+
+    It 'reads a listed folder written as ~ or in UTF-8 without a byte order mark' {
+        $script:ConfigFile = Join-Path $TestDrive 'user-config'
+        $cjk = Join-Path $TestDrive ([string][char]0x7F13 + [char]0x5B58)
+        $null = New-Item -ItemType Directory -Force -Path $cjk
+        [IO.File]::WriteAllText($script:ConfigFile, "~`r`n~\.`r`n$cjk`r`n", (New-Object Text.UTF8Encoding $false))
+        @(Get-SearchPaths) | Should -Be @($env:USERPROFILE, "$env:USERPROFILE\.", $cjk)
     }
 
     It 'names an existing default that no configured folder covers' {

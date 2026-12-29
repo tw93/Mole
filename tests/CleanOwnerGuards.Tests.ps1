@@ -301,15 +301,18 @@ Describe 'uv cache owner command' {
         New-Item -ItemType Directory -Force -Path $script:UvBin | Out-Null
         $script:UvCache = Join-Path $TestDrive 'uv-cache'
         New-Item -ItemType Directory -Force -Path $script:UvCache | Out-Null
-        Set-Content -LiteralPath (Join-Path $script:UvCache 'dangling.bin') -Value 'cache'
+        Set-Content -LiteralPath (Join-Path $script:UvCache '.tmpDangle') -Value 'cache'
         $script:UvTrace = Join-Path $TestDrive 'uv.trace'
         Remove-Item -LiteralPath $script:UvTrace -Force -ErrorAction SilentlyContinue
         $script:UvCommand = Join-Path $script:UvBin 'uv.cmd'
         Set-Content -LiteralPath $script:UvCommand -Encoding ASCII -Value @(
             '@echo off',
+            'if exist uv.toml set /p FAKE_UV_CACHE=<uv.toml',
+            'if "%1"=="--cache-dir" set "FAKE_UV_CACHE=%~2"& set "FAKE_UV_ARG=%~2"& shift& shift',
             'if "%1"=="cache" if "%2"=="dir" (echo %FAKE_UV_CACHE%& exit /b 0)',
             'if "%1"=="cache" if "%2"=="prune" (',
             '  >"%FAKE_UV_TRACE%" echo %UV_LOCK_TIMEOUT%',
+            '  >>"%FAKE_UV_TRACE%" echo %FAKE_UV_ARG%',
             '  del /q "%FAKE_UV_CACHE%\*" >nul 2>&1',
             '  exit /b 0',
             ')',
@@ -340,33 +343,64 @@ Describe 'uv cache owner command' {
     It 'Runs uv cache prune with a bounded lock wait and restores the caller value' {
         $env:UV_LOCK_TIMEOUT = '99'
         Clear-UvCache
-        Test-Path -LiteralPath (Join-Path $script:UvCache 'dangling.bin') | Should -BeFalse
-        (Get-Content -LiteralPath $script:UvTrace -Raw).Trim() | Should -Be '5'
+        Test-Path -LiteralPath (Join-Path $script:UvCache '.tmpDangle') | Should -BeFalse
+        $trace = @(Get-Content -LiteralPath $script:UvTrace)
+        $trace[0].Trim() | Should -Be '5'
+        # The folder that was checked is the one uv is told to prune.
+        $trace[1].Trim() | Should -Be $script:UvCache
         $env:UV_LOCK_TIMEOUT | Should -Be '99'
+    }
+
+    It 'Never prunes the folder a uv.toml in the starting folder names' {
+        $project = Join-Path $TestDrive 'uv-project'
+        $data = Join-Path $TestDrive 'uv-project-data'
+        New-Item -ItemType Directory -Force -Path $project, $data | Out-Null
+        Set-Content -LiteralPath (Join-Path $data '.tmpphotos') -Value 'keep'
+        Set-Content -LiteralPath (Join-Path $project 'uv.toml') -Encoding ASCII -Value $data
+        $savedDirectory = [Environment]::CurrentDirectory
+        try {
+            [Environment]::CurrentDirectory = $project
+            Clear-UvCache
+        }
+        finally { [Environment]::CurrentDirectory = $savedDirectory }
+        Test-Path -LiteralPath (Join-Path $data '.tmpphotos') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:UvCache '.tmpDangle') | Should -BeFalse
+    }
+
+    It 'Leaves a configured cache folder that holds other files' {
+        foreach ($name in 'notes.txt', '.hidden', 'wheels-v5.bak', '.tmp-notes') {
+            $other = Join-Path $script:UvCache $name
+            Set-Content -LiteralPath $other -Value 'keep'
+            Clear-UvCache
+            Test-Path -LiteralPath $other | Should -BeTrue
+            Test-Path -LiteralPath $script:UvTrace | Should -BeFalse
+            Remove-Item -LiteralPath $other -Force
+        }
+        foreach ($name in 'CACHEDIR.TAG', '.gitignore', '.git', '.lock', 'archive-v0', 'wheels-v5') { Test-MoleUvCacheEntry $name | Should -BeTrue }
     }
 
     It 'Leaves the cache untouched in dry-run' {
         Set-DryRunMode -Enabled $true
         Clear-UvCache
-        Test-Path -LiteralPath (Join-Path $script:UvCache 'dangling.bin') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:UvCache '.tmpDangle') | Should -BeTrue
         Test-Path -LiteralPath $script:UvTrace | Should -BeFalse
     }
 
     It 'Keeps the cache while uv runs' {
         Mock Test-MoleCacheOwnerIdle { $false }
         Clear-UvCache
-        Test-Path -LiteralPath (Join-Path $script:UvCache 'dangling.bin') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:UvCache '.tmpDangle') | Should -BeTrue
         Test-Path -LiteralPath $script:UvTrace | Should -BeFalse
     }
 
     It 'Keeps the cache when a direct child is a link' {
         $target = Join-Path $env:TEMP ('uv-link-target-' + [guid]::NewGuid().ToString('N'))
-        $link = Join-Path $script:UvCache 'linked'
+        $link = Join-Path $script:UvCache 'wheels-v9'
         New-Item -ItemType Directory -Path $target | Out-Null
         New-Item -ItemType Junction -Path $link -Target $target | Out-Null
         try {
             Clear-UvCache
-            Test-Path -LiteralPath (Join-Path $script:UvCache 'dangling.bin') | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path $script:UvCache '.tmpDangle') | Should -BeTrue
             Test-Path -LiteralPath $script:UvTrace | Should -BeFalse
         }
         finally {
@@ -395,7 +429,7 @@ Describe 'uv cache owner command' {
         $script:Config.WhitelistFile = $wl
         try {
             Clear-UvCache
-            Test-Path -LiteralPath (Join-Path $script:UvCache 'dangling.bin') | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path $script:UvCache '.tmpDangle') | Should -BeTrue
             Test-Path -LiteralPath $script:UvTrace | Should -BeFalse
         }
         finally {

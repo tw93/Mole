@@ -277,10 +277,33 @@ func (m *model) hydrateOverviewEntries() {
 	m.scanTransient = false
 }
 
+// fillMeasuredOverviewRows gives pending rows the sizes that arrived while a
+// folder was open. A delete drops the sizes it changed, so those rows stay
+// pending.
+func (m *model) fillMeasuredOverviewRows() {
+	for i := range m.entries {
+		entry := &m.entries[i]
+		if entry.Size >= 0 {
+			continue
+		}
+		if size, ok := m.overviewSizeCache[entry.Path]; ok {
+			entry.Size = size
+			entry.State = scanComplete
+		}
+	}
+}
+
 func (m *model) sortOverviewEntriesBySize() {
+	selectedPath := ""
+	if m.selected > 0 {
+		selectedPath = m.selectedEntryPath()
+	}
 	sort.SliceStable(m.entries, func(i, j int) bool {
 		return m.entries[i].Size > m.entries[j].Size
 	})
+	if selectedPath != "" {
+		m.selectEntryPath(selectedPath)
+	}
 }
 
 func (m *model) getScanProgress() (files, dirs, bytes int64) {
@@ -381,6 +404,14 @@ func (m *model) removePathFromView(path string) {
 			}
 			break
 		}
+	}
+
+	// A row removed above the cursor moves the rows below it up by one.
+	if i := slices.IndexFunc(m.entries, func(entry dirEntry) bool { return entry.Path == path }); i >= 0 && i < m.selected {
+		m.selected--
+	}
+	if i := slices.IndexFunc(m.largeFiles, func(file fileEntry) bool { return file.Path == path }); i >= 0 && i < m.largeSelected {
+		m.largeSelected--
 	}
 
 	// Trim the backing lists once, then rebuild each view from them. Removing
