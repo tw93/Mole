@@ -120,8 +120,9 @@ mkdir -p "$shim_dir"
 touch "$tmp" "${tmp}-wal"
 printf '#!/bin/sh\nexit 1\n' > "$shim_dir/stat"
 chmod +x "$shim_dir/stat"
+STAT_BSD="$shim_dir/stat"
 rc=0
-PATH="$shim_dir:$PATH" _agent_sqlite_size_bytes "${tmp}-wal" 1 > /dev/null || rc=$?
+_agent_sqlite_size_bytes "${tmp}-wal" 1 > /dev/null || rc=$?
 [[ "$rc" -ne 0 ]]
 EOF
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -223,12 +224,12 @@ c.commit()
 os._exit(0)
 PY
 [[ -f "${db}-wal" && -f "${db}-shm" ]] || exit 1
-meta_before=$(stat -f '%m:%z' "$db" "${db}-wal" "${db}-shm")
+meta_before=$("$STAT_BSD" -f '%m:%z' "$db" "${db}-wal" "${db}-shm")
 hash_before=$(shasum -a 256 "$db" "${db}-wal" "${db}-shm")
 codex_runtime_process_state() { return 1; }
 _mole_paths_have_open_handle() { return 1; }
 MOLE_DRY_RUN=1 execute_agent_databases_optimization
-meta_after=$(stat -f '%m:%z' "$db" "${db}-wal" "${db}-shm")
+meta_after=$("$STAT_BSD" -f '%m:%z' "$db" "${db}-wal" "${db}-shm")
 hash_after=$(shasum -a 256 "$db" "${db}-wal" "${db}-shm")
 [[ "$meta_before" == "$meta_after" ]] || exit 1
 [[ "$hash_before" == "$hash_after" ]] || exit 1
@@ -257,12 +258,12 @@ c.execute("DELETE FROM items WHERE id < 250;")
 c.commit()
 c.close()
 PY
-before=$(stat -f%z "$db")
+before=$("$STAT_BSD" -f%z "$db")
 codex_runtime_process_state() { return 1; }
 _mole_paths_have_open_handle() { return 1; }
 execute_agent_databases_optimization
 [[ "$(optimize_outcome_count applied)" == "1" ]] || exit 1
-after=$(stat -f%z "$db")
+after=$("$STAT_BSD" -f%z "$db")
 [[ "$after" -lt "$before" ]] || exit 1
 [[ "$(/usr/bin/sqlite3 -init /dev/null -batch -noheader "$db" "PRAGMA integrity_check;")" == "ok" ]]
 EOF

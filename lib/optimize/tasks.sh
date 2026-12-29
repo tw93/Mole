@@ -2410,7 +2410,7 @@ _agent_sqlite_size_bytes() {
         return 1
     fi
     local size
-    size=$(command stat -f%z "$path" 2> /dev/null) || return 1
+    size=$("$STAT_BSD" -f%z "$path" 2> /dev/null) || return 1
     [[ "$size" =~ ^[0-9]+$ ]] || return 1
     if [[ "$allow_missing_zero" != "1" && "$size" -le 0 ]]; then
         return 1
