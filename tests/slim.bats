@@ -274,6 +274,82 @@ slim_env() {
 	[ "$output" = "$APPS_ROOT/Notarized.app"$'\n'"$APPS_ROOT/Offline.app" ]
 }
 
+@test "slim scans apps at the same time and lists them largest first" {
+	# More apps than the scan checks at once, so it also has to refill a slot.
+	mkdir -p "$APPS_ROOT/Zebra.app" "$APPS_ROOT/Alpha.app" "$APPS_ROOT"/More{1..18}.app
+	mole_test_fake_command spctl 'exit 0'
+
+	# Alpha and Zebra each wait for the other one to start, so a scan that takes
+	# the apps in turn finds no Intel code in Alpha.
+	run slim_env MEET="$BATS_TEST_TMPDIR" /bin/bash -c '
+		source "$1"
+		slim_skip_reason() { :; }
+		slim_signing_team() { echo ABCDE12345; }
+		mole_deletion_identity() { echo id; }
+		slim_plan_app() {
+			[[ "$1" != *More* ]] || { echo 1; return; }
+			local other=Zebra tries=0
+			[[ "$1" == *Zebra.app ]] && other=Alpha
+			: > "$MEET/$(basename "$1" .app).started"
+			until [[ -e "$MEET/$other.started" ]]; do
+				tries=$((tries + 1))
+				[[ $tries -lt 200 ]] || { echo 0; return; }
+				sleep 0.05
+			done
+			[[ "$other" == Alpha ]] && echo 9 || echo 5
+		}
+		collect_slim_candidates || exit 8
+		for i in 0 1; do echo "${SLIM_APP_NAMES[i]} ${SLIM_APP_BYTES[i]}"; done
+		echo "apps ${#SLIM_APP_PATHS[@]}"
+	' bash "$PROJECT_ROOT/bin/slim.sh"
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[ "$output" = "Zebra 9"$'\n'"Alpha 5"$'\n'"apps 20" ]
+}
+
+@test "INT and TERM during the scan stop every app check and leave no scratch file" {
+	mkdir -p "$APPS_ROOT/One.app" "$APPS_ROOT/Two.app"
+	# A scan that waits for the plan in progress still leaves the longer check.
+	mole_test_fake_command spctl 'echo "$$" >> "$CHECK_PIDS"; [[ "$1" == plan ]] && exec sleep 3; exec sleep 30'
+
+	local signal expected pid
+	for signal in INT TERM; do
+		[[ "$signal" == INT ]] && expected=130 || expected=143
+		local scratch="$BATS_TEST_TMPDIR/scratch-$signal" pids="$BATS_TEST_TMPDIR/checks-$signal"
+		mkdir -p "$scratch"
+		run slim_env TMPDIR="$scratch" CHECK_PIDS="$pids" SIGNAL="$signal" /bin/bash -c '
+			source "$1"
+			# A check left running would hold stderr open, and Bats would wait for it.
+			exec 2> /dev/null
+			slim_skip_reason() { :; }
+			slim_signing_team() { echo ABCDE12345; }
+			slim_plan_app() {
+				create_temp_file > /dev/null
+				# Two is stopped inside its plan, several processes below its check.
+				[[ "$1" != *Two.app ]] || nested=$(spctl plan)
+				echo 1
+			}
+			mole_deletion_identity() { echo id; }
+			(
+				for _ in {1..200}; do
+					[[ $(grep -c . "$CHECK_PIDS" 2> /dev/null) == 2 ]] && break
+					sleep 0.05
+				done
+				kill -s "$SIGNAL" $$
+			) &
+			collect_slim_candidates
+			echo "not interrupted"
+		' bash "$PROJECT_ROOT/bin/slim.sh"
+
+		[ "$status" -eq "$expected" ] || { echo "$signal: $status $output"; return 1; }
+		[[ "$output" != *"not interrupted"* ]] || return 1
+		while read -r pid; do
+			! kill -0 "$pid" 2> /dev/null || { echo "$signal left check $pid running"; return 1; }
+		done < "$pids"
+		[ -z "$(ls -A "$scratch")" ] || { ls -A "$scratch"; return 1; }
+	done
+}
+
 @test "slim never thins an executable an enclosing seal lists as a plain file" {
 	[[ "$SLIM_HAVE_FAT_TOOLCHAIN" == "1" ]] || skip "needs clang and a developer directory"
 	local app="$APPS_ROOT/Outer.app"

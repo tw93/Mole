@@ -58,6 +58,23 @@ slim_end_operation_session() {
     slim_install_signal_traps
 }
 
+# End the scan's processes and everything under them before the temp files go.
+# Each level is frozen before its children are listed, so it cannot start more.
+slim_end_app_checks() {
+    local level="$1" checks="" pid
+    while [[ -n "$level" ]]; do
+        for pid in $level; do
+            kill -STOP "$pid" 2> /dev/null || true
+        done
+        checks+="$level"$'\n'
+        level=$(pgrep -P "${level//$'\n'/,}" || true)
+    done
+    for pid in $checks; do
+        kill -KILL "$pid" 2> /dev/null || true
+    done
+    { wait; } 2> /dev/null || true
+}
+
 cleanup() {
     trap '' INT TERM
     if [[ "$SLIM_CLEANUP_DONE" == "true" ]]; then
@@ -65,6 +82,7 @@ cleanup() {
     fi
     SLIM_CLEANUP_DONE=true
     show_cursor
+    slim_end_app_checks "$(jobs -pr)"
     cleanup_temp_files
     # Close any open slim session opened by this invocation before an early
     # exit or signal trap. Normal runs already closed it via
@@ -524,7 +542,7 @@ slim_plan_app() {
     local app="${1%/}" plan_file="$2"
     local -a roots=() root_keys=()
     local total=0 file
-    # mktemp created the scratch files here, so >| keeps an inherited
+    # The scratch files may exist already, so >| keeps an inherited
     # noclobber (exported SHELLOPTS or BASH_ENV) from refusing every write.
     : >| "$plan_file"
 
@@ -559,6 +577,41 @@ slim_plan_app() {
     printf '%s\n' "$total"
 }
 
+# Write one app's plan and print its row for the selector, or nothing when the
+# app is out of scope. The scan runs several of these at once.
+slim_scan_app() {
+    local app="$1" plan_file="$2"
+    local reason
+    reason=$(slim_skip_reason "$app" false)
+    if [[ -n "$reason" ]]; then
+        debug_log "slim: skipping $app ($reason)"
+        return 0
+    fi
+    local team
+    if ! team=$(slim_signing_team "$app"); then
+        debug_log "slim: skipping $app (not signed with a Developer ID)"
+        return 0
+    fi
+    local bytes
+    bytes=$(slim_plan_app "$app" "$plan_file") || bytes=0
+    if [[ ! "$bytes" =~ ^[0-9]+$ || "$bytes" -eq 0 ]]; then
+        debug_log "slim: skipping $app (no Intel code)"
+        return 0
+    fi
+    local identity
+    identity=$(mole_deletion_identity "$app") || return 0
+    # An original Gatekeeper already rejects (an unnotarized build) can never
+    # yield a copy that passes, so it is left out rather than offered and
+    # failed after a full copy. Only an explicit rejection (3) removes one.
+    local gk=0
+    run_with_timeout "$SLIM_SCAN_GATEKEEPER_TIMEOUT_SEC" spctl --assess --type execute "$app" > /dev/null 2>&1 || gk=$?
+    if [[ $gk -eq 3 ]]; then
+        debug_log "slim: skipping $app (Gatekeeper rejects the original)"
+        return 0
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$bytes" "$app" "$identity" "$team" "$plan_file"
+}
+
 collect_slim_candidates() {
     SLIM_APP_PATHS=()
     SLIM_APP_NAMES=()
@@ -588,74 +641,28 @@ collect_slim_candidates() {
         done
     done < <(slim_app_roots)
 
-    local -a unsorted=() gk_statuses=() active_gk_pids=() active_gk_indices=()
-    local max_gk_jobs=6 done_gk_pid done_slot gk_rc
-    for app in "${apps[@]+"${apps[@]}"}"; do
-        local reason
-        reason=$(slim_skip_reason "$app" false)
-        if [[ -n "$reason" ]]; then
-            debug_log "slim: skipping $app ($reason)"
-            continue
-        fi
-        local team
-        if ! team=$(slim_signing_team "$app"); then
-            debug_log "slim: skipping $app (not signed with a Developer ID)"
-            continue
-        fi
-        local plan_file bytes
-        plan_file=$(create_temp_file) || return 1
-        bytes=$(slim_plan_app "$app" "$plan_file") || bytes=0
-        if [[ ! "$bytes" =~ ^[0-9]+$ || "$bytes" -eq 0 ]]; then
-            debug_log "slim: skipping $app (no Intel code)"
-            continue
-        fi
-        local identity
-        identity=$(mole_deletion_identity "$app") || continue
-        unsorted+=("$bytes"$'\t'"$app"$'\t'"$identity"$'\t'"$team"$'\t'"$plan_file")
-        run_with_timeout "$SLIM_SCAN_GATEKEEPER_TIMEOUT_SEC" spctl --assess --type execute "$app" > /dev/null 2>&1 < /dev/null &
-        active_gk_pids+=("$!")
-        active_gk_indices+=("$((${#unsorted[@]} - 1))")
-        if [[ ${#active_gk_pids[@]} -ge $max_gk_jobs ]]; then
-            done_gk_pid=""
-            mole_wait_for_any_worker done_gk_pid "${active_gk_pids[@]}" || true
-            for done_slot in "${!active_gk_pids[@]}"; do
-                if [[ "${active_gk_pids[done_slot]}" == "$done_gk_pid" ]]; then
-                    gk_rc=0
-                    wait "$done_gk_pid" || gk_rc=$?
-                    gk_statuses[active_gk_indices[done_slot]]="$gk_rc"
-                    unset 'active_gk_pids[done_slot]' 'active_gk_indices[done_slot]'
-                    break
-                fi
-            done
-        fi
+    [[ ${#apps[@]} -gt 0 ]] || return 1
+
+    local scan_dir
+    scan_dir=$(create_temp_dir) || return 1
+    local -a pids=()
+    local max_jobs=12 i slot done_pid
+    for ((i = 0; i < ${#apps[@]}; i++)); do
+        slim_scan_app "${apps[i]}" "$scan_dir/$i.plan" > "$scan_dir/$i.row" < /dev/null &
+        pids+=("$!")
+        [[ ${#pids[@]} -ge $max_jobs ]] || continue
+        done_pid=""
+        mole_wait_for_any_worker done_pid "${pids[@]}" || true
+        for slot in "${!pids[@]}"; do
+            if [[ "${pids[slot]}" == "$done_pid" ]]; then
+                unset 'pids[slot]'
+                break
+            fi
+        done
     done
+    wait "${pids[@]}" || true
 
-    for done_slot in "${!active_gk_pids[@]}"; do
-        gk_rc=0
-        wait "${active_gk_pids[done_slot]}" || gk_rc=$?
-        gk_statuses[active_gk_indices[done_slot]]="$gk_rc"
-    done
-
-    [[ ${#unsorted[@]} -gt 0 ]] || return 1
-
-    # An original Gatekeeper already rejects (an unnotarized build) can never
-    # yield a copy that passes, so it is left out rather than offered and
-    # failed after a full copy. Each candidate is assessed in the background
-    # as soon as its plan is ready, so the checks overlap the rest of the
-    # scan; only an explicit rejection (3) removes one.
-    local -a accepted=()
-    local i gk
-    for ((i = 0; i < ${#unsorted[@]}; i++)); do
-        gk="${gk_statuses[i]:-0}"
-        if [[ $gk -eq 3 ]]; then
-            app="${unsorted[i]#*$'\t'}"
-            debug_log "slim: skipping ${app%%$'\t'*} (Gatekeeper rejects the original)"
-            continue
-        fi
-        accepted+=("${unsorted[i]}")
-    done
-    [[ ${#accepted[@]} -gt 0 ]] || return 1
-
+    local bytes identity team plan_file
     while IFS=$'\t' read -r bytes app identity team plan_file; do
         SLIM_APP_BYTES+=("$bytes")
         SLIM_APP_PATHS+=("$app")
@@ -664,8 +671,8 @@ collect_slim_candidates() {
         SLIM_APP_PLANS+=("$plan_file")
         local name="${app##*/}"
         SLIM_APP_NAMES+=("${name%.app}")
-    done < <(printf '%s\n' "${accepted[@]}" | sort -t$'\t' -k1,1nr)
-    return 0
+    done < <(sort -t$'\t' -k1,1nr "$scan_dir"/*.row)
+    [[ ${#SLIM_APP_PATHS[@]} -gt 0 ]]
 }
 
 slim_name_column_width() {
