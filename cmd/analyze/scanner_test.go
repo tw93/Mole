@@ -56,6 +56,45 @@ func TestMergeSpotlightMatchesKeepsBothSourcesWithinLimit(t *testing.T) {
 	}
 }
 
+// Exercise the real mdfind arguments. With line separators both paths
+// below can turn into another existing file.
+func TestSpotlightPreservesFilenameBytes(t *testing.T) {
+	root := t.TempDir()
+	if isInFoldedDir(root) {
+		t.Skipf("Spotlight ignores folded directory %s", root)
+	}
+	prefix := filepath.Join(root, "video")
+	multiline := prefix + "\ntake.mov"
+	padded := prefix + " "
+	writeFileWithSize(t, prefix, 16384)
+	writeFileWithSize(t, multiline, 8192)
+	writeFileWithSize(t, padded, 4096)
+
+	bin := t.TempDir()
+	stub := `#!/bin/sh
+for arg do
+    if [ "$arg" = "-0" ]; then
+        printf '%s\000' "$MULTILINE" "$PADDED"
+        exit 0
+    fi
+done
+printf '%s\n' "$MULTILINE" "$PADDED"
+`
+	if err := os.WriteFile(filepath.Join(bin, "mdfind"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("MULTILINE", multiline)
+	t.Setenv("PADDED", padded)
+	got, err := findLargeFilesWithSpotlight(t.Context(), root, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Path != multiline || got[1].Path != padded {
+		t.Fatalf("got %+v, want %q and %q", got, multiline, padded)
+	}
+}
+
 func TestSpotlightSkipsHardlinksAlreadyCountedByWalk(t *testing.T) {
 	root := t.TempDir()
 	if isInFoldedDir(root) {
@@ -77,7 +116,7 @@ func TestSpotlightSkipsHardlinksAlreadyCountedByWalk(t *testing.T) {
 	original := spotlightQueryRunner
 	t.Cleanup(func() { spotlightQueryRunner = original })
 	spotlightQueryRunner = func(context.Context, string, string) ([]byte, error) {
-		return []byte(link + "\n" + other + "\n"), nil
+		return []byte(link + "\x00" + other + "\x00"), nil
 	}
 	got, err := findLargeFilesWithSpotlight(context.Background(), root, 1, &seen)
 	if err != nil {
