@@ -877,6 +877,33 @@ SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "--with-data holds back Godot's folder with the saves of every Godot game" {
+    run env HOME="$HOME/godot-holdback" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+godot="$HOME/Library/Application Support/Godot"
+mkdir -p "$godot/app_userdata/Example Game" "$HOME/Library/Application Support/ExampleChat"
+# A row find_app_files really emits for the app.
+grep -Fx "$godot" <<< "$(find_app_files org.godotengine.godot Godot)" || exit 1
+for path in "$godot" "$godot/app_userdata/Example Game"; do
+    _uninstall_data_preselect_holdback "$path" || { echo "selected: $path"; exit 1; }
+done
+if _uninstall_data_preselect_holdback "$godot-backup"; then exit 1; fi
+files=$(printf '%s\n' "$godot" "$HOME/Library/Application Support/ExampleChat")
+encoded=$(printf '%s' "$files" | base64 | tr -d '\n')
+_review_original_details=("Godot|$HOME/Applications/Godot.app|org.godotengine.godot|1|$encoded|")
+_review_personal_paths=() _review_selected_paths=() _review_auto_files=() _review_personal_files=() _review_app_sizes=()
+calculate_total_size() { printf '1\n'; }
+MOLE_UNINSTALL_WITH_DATA=1 _uninstall_prepare_data_review
+# Still listed, so D can select it.
+[[ "${_review_personal_paths[*]}" == *"Application Support/Godot"* ]] || exit 1
+[[ "${_review_selected_paths[*]}" != *"Application Support/Godot"* ]] || exit 1
+[[ "${_review_selected_paths[*]}" == *ExampleChat* ]] || exit 1
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "--with-data holds back UTM and VirtualBuddy virtual machine libraries" {
     run env HOME="$HOME/vm-holdbacks" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail

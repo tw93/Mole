@@ -2545,8 +2545,8 @@ _batch_scan_app_details_impl() {
         # and remove just the app bundle.
         if [[ -n "$discovery_app_name" ]]; then
             # Under the sibling guard, also disable the toolchain heuristics
-            # in find_app_files: several match the app name by substring and
-            # would still queue caches the surviving install uses.
+            # in find_app_files: what they collect is what the surviving
+            # install still uses, whichever name or id reaches them.
             local sibling_survives=0
             [[ "$sibling_guard" != "none" ]] && sibling_survives=1
             _batch_scan_stage="leftover scan"

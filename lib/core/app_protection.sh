@@ -2705,18 +2705,19 @@ find_app_files() {
     #
     # MOLE_UNINSTALL_SIBLING_SURVIVES=1 skips the whole heuristic section
     # below (through Raycast). The batch uninstall sibling guard sets it when
-    # another install sharing this bundle id stays on disk: several of these
-    # blocks match by a substring of the app name, so the demoted bundle id
-    # alone does not stop them, and every path they collect is a toolchain
-    # cache the surviving install still uses.
+    # another install sharing this bundle id stays on disk, because every path
+    # these blocks collect is a toolchain cache the surviving install still uses.
+    #
+    # Each block keys on the product's own bundle id, never on a word in the app
+    # name: DockerBar, Godots or a PyCharm helper carry the word, and the folders
+    # here belong to Docker, Godot and PyCharm.
     local collect_toolchain_leftovers=true
     if [[ "${MOLE_UNINSTALL_SIBLING_SURVIVES:-0}" == "1" ]]; then
         collect_toolchain_leftovers=false
     fi
 
     # 1. DevEco-Studio (Huawei)
-    if [[ "$collect_toolchain_leftovers" == "true" ]] &&
-        { [[ "$app_name" =~ DevEco|deveco ]] || [[ "$bundle_id" =~ huawei.*deveco ]]; }; then
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == com.huawei.devecostudio.* ]]; then
         # Skipped: ~/DevEcoStudioProjects, ~/HarmonyOS, ~/Huawei (project
         # source); ~/DevEco-Studio (IDE config + license state); ~/Library/
         # Application Support/Huawei, ~/Library/Huawei, ~/.huawei, ~/.ohos
@@ -2729,8 +2730,9 @@ find_app_files() {
     fi
 
     # 2. Android Studio (Google)
+    # Preview builds share the id; some of their files carry an -EAP suffix.
     if [[ "$collect_toolchain_leftovers" == "true" ]] &&
-        { [[ "$app_name" =~ Android.*Studio|android.*studio ]] || [[ "$bundle_id" =~ google.*android.*studio|jetbrains.*android ]]; }; then
+        [[ "$bundle_id" == "com.google.android.studio" || "$bundle_id" == "com.google.android.studio-EAP" ]]; then
         # Skipped: ~/AndroidStudioProjects (project source), ~/Library/Android
         # (SDK installs, multi-GB), ~/.android root (debug.keystore signing
         # key, adbkey device pairing, avd/ images). Only sweep regenerable
@@ -2776,8 +2778,9 @@ find_app_files() {
     fi
 
     # 4. JetBrains (IDE settings)
-    if [[ "$collect_toolchain_leftovers" == "true" ]] &&
-        { [[ "$bundle_id" =~ jetbrains ]] || [[ "$app_name" =~ IntelliJ|PyCharm|WebStorm|GoLand|RubyMine|PhpStorm|CLion|DataGrip|Rider ]]; }; then
+    local selector_bundle_id
+    mole_ascii_lowercase selector_bundle_id "$bundle_id"
+    if [[ "$collect_toolchain_leftovers" == "true" && "$selector_bundle_id" == com.jetbrains.* ]]; then
         for base in ~/Library/Application\ Support/JetBrains ~/Library/Caches/JetBrains ~/Library/Logs/JetBrains; do
             [[ -d "$base" ]] || continue
             discovery_scan_rc=0
@@ -2794,8 +2797,6 @@ find_app_files() {
         done
     fi
 
-    local selector_bundle_id
-    mole_ascii_lowercase selector_bundle_id "$bundle_id"
     if [[ "$collect_toolchain_leftovers" == true && "$selector_bundle_id" == com.jetbrains.* && -n "$app_path" ]]; then
         local selector="" selector_rc=0
         if [[ "$app_path" == "${_MOLE_UNINSTALL_SELECTOR_APP:-}" ]]; then
@@ -2821,8 +2822,11 @@ find_app_files() {
     # Unity and Epic roots hold shared engines, assets and licence state.
     # An app uninstall cannot claim them; exact per-app caches above remain.
     # 5. Godot
-    if [[ "$collect_toolchain_leftovers" == "true" ]]; then
-        [[ "$app_name" =~ Godot|godot ]] && [[ -d ~/Library/Application\ Support/Godot ]] && files_to_clean+=("$HOME/Library/Application Support/Godot")
+    # The .NET build (Godot_mono.app) shares the id and this folder. It also
+    # holds app_userdata/<Game>, the saves of every game made with Godot, so
+    # _uninstall_data_preselect_holdback never starts with it selected.
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == "org.godotengine.godot" ]]; then
+        [[ -d "$HOME/Library/Application Support/Godot" ]] && files_to_clean+=("$HOME/Library/Application Support/Godot")
     fi
 
     # 6. Tools
@@ -2830,23 +2834,18 @@ find_app_files() {
     # ("Visual Studio Code") or bundle id ("com.microsoft.VSCode"). The folder is
     # named "Code" (stable) or "Code - Insiders". Cover both channels explicitly
     # so uninstall removes them. Issue #850.
-    if [[ "$bundle_id" =~ microsoft.*[vV][sS][cC]ode ]]; then
-        [[ -d "$HOME/Library/Caches/com.microsoft.VSCode.ShipIt" ]] && files_to_clean+=("$HOME/Library/Caches/com.microsoft.VSCode.ShipIt")
-        [[ -d "$HOME/Library/Caches/com.microsoft.VSCodeInsiders.ShipIt" ]] && files_to_clean+=("$HOME/Library/Caches/com.microsoft.VSCodeInsiders.ShipIt")
-        if [[ "$bundle_id" =~ [iI]nsiders ]]; then
-            [[ -d "$HOME/.vscode-insiders" ]] && files_to_clean+=("$HOME/.vscode-insiders")
-            [[ -d "$HOME/Library/Application Support/Code - Insiders" ]] && files_to_clean+=("$HOME/Library/Application Support/Code - Insiders")
-            [[ -d "$HOME/Library/Caches/com.microsoft.VSCodeInsiders" ]] && files_to_clean+=("$HOME/Library/Caches/com.microsoft.VSCodeInsiders")
-        else
-            [[ -d "$HOME/.vscode" ]] && files_to_clean+=("$HOME/.vscode")
-            [[ -d "$HOME/Library/Application Support/Code" ]] && files_to_clean+=("$HOME/Library/Application Support/Code")
-            [[ -d "$HOME/Library/Caches/com.microsoft.VSCode" ]] && files_to_clean+=("$HOME/Library/Caches/com.microsoft.VSCode")
-        fi
+    # The per-id cache and ShipIt folders come from the bundle-id patterns above.
+    if [[ "$bundle_id" == "com.microsoft.VSCodeInsiders" ]]; then
+        [[ -d "$HOME/.vscode-insiders" ]] && files_to_clean+=("$HOME/.vscode-insiders")
+        [[ -d "$HOME/Library/Application Support/Code - Insiders" ]] && files_to_clean+=("$HOME/Library/Application Support/Code - Insiders")
+    elif [[ "$bundle_id" == "com.microsoft.VSCode" ]]; then
+        [[ -d "$HOME/.vscode" ]] && files_to_clean+=("$HOME/.vscode")
+        [[ -d "$HOME/Library/Application Support/Code" ]] && files_to_clean+=("$HOME/Library/Application Support/Code")
     fi
     # Docker: ~/.docker holds config.json (Docker Hub auth tokens), contexts/
     # (kubeconfig-style endpoints, possibly with credentials), and cli-plugins.
     # Only sweep regenerable cache subtrees, never the whole tree.
-    if [[ "$collect_toolchain_leftovers" == "true" ]] && [[ "$app_name" =~ Docker ]]; then
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == "com.docker.docker" ]]; then
         for d in ~/.docker/buildx ~/.docker/scan; do
             [[ -d "$d" ]] && files_to_clean+=("$d")
         done
@@ -2854,14 +2853,14 @@ find_app_files() {
 
     # 6.1 Maestro Studio
     if [[ "$collect_toolchain_leftovers" == "true" ]] &&
-        { [[ "$bundle_id" == "com.maestro.studio" ]] || [[ "$lowercase_name" =~ maestro[[:space:]]*studio ]]; }; then
+        [[ "$bundle_id" == "com.maestro.studio" || "$lowercase_nospace" == "maestrostudio" ]]; then
         [[ -d ~/.mobiledev ]] && files_to_clean+=("$HOME/.mobiledev")
     fi
 
     # Anki's profile directory (Anki2) contains decks, media, and backups.
-    # Only collect the launcher-managed support files here.
-    if [[ "$collect_toolchain_leftovers" == "true" ]] &&
-        { [[ "$bundle_id" == "net.ankiweb.anki" ]] || [[ "$app_name" == "Anki" ]]; }; then
+    # Only collect the launcher-managed support files here. The launcher that
+    # writes them is net.ankiweb.launcher; the app is net.ankiweb.anki.
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == net.ankiweb.* ]]; then
         [[ -d "$HOME/Library/Application Support/AnkiProgramFiles" ]] && files_to_clean+=("$HOME/Library/Application Support/AnkiProgramFiles")
     fi
 
@@ -2926,14 +2925,17 @@ find_app_files() {
             done < "$discovery_scan_file"
         fi
 
-        # VSCode extension storage, named by extension id rather than by app.
-        # Raycast v2 (com.raycast-x.macos) is a separate app (#1202).
+        # VSCode extension storage, named <publisher>.<extension>: Raycast's own
+        # publisher and the Raycast extension its developers use. A name that
+        # only contains the word is another publisher's, and Raycast v2
+        # (com.raycast-x.macos) is a separate app (#1202).
         local vscode_global="$HOME/Library/Application Support/Code/User/globalStorage"
         if [[ -d "$vscode_global" ]]; then
             discovery_scan_rc=0
             _mole_uninstall_materialize_find0 "$discovery_scan_file" \
-                "$vscode_global" -maxdepth 1 -type d -iname "*raycast*" \
-                ! -iname "*raycast-x*" -print0 || discovery_scan_rc=$?
+                "$vscode_global" -maxdepth 1 -type d \
+                \( -iname "raycast.*" -o -iname "tonka3000.raycast" \) \
+                -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
