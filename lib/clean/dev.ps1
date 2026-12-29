@@ -105,8 +105,62 @@ function Get-MoleOwnerCachePath {
     return $path
 }
 
+# `bun pm cache rm` and `mise cache clear` delete everything in the configured
+# folder, so one the user picked (BUN_INSTALL_CACHE_DIR=D:\shared) is handed over
+# only when every file in it is one the tool writes. The names match Mole CLI
+# (macOS): bun 1.1 to 1.5 and mise 2026.12.
+$script:MoleBunCacheFiles = '^(((@[^/@]+/)?[^/@]+@[0-9]+\.[0-9]+\.[0-9]+[^/]*@@@[0-9]+[^/]*|@(G|GH|T)@[^/]+|@t@|[0-9a-f]{16}\.git|' +
+    '\.bunx-[0-9]+|links/[^/]+@[^/]+-[0-9a-f]+)/.*|[0-9a-f]+(-[0-9a-f]+)?\.npm)$'
+# bun keeps one junction per package version, <package>\<version>@@@1, to the
+# package's folder in the same cache.
+$script:MoleBunCacheLinks = '^(@[^/@]+/)?[^/@]+/[^/]+@@@[0-9]+[^/]*$'
+$script:MoleMiseCacheFiles = '^((aqua-registry|config-includes|downloads-cas|go-meta|install-tree|invocation-downloads|' +
+    'lock-provenance|mise-registry|nix-evaluations|nix-inputs|npm-meta|npm/aube|packslip-generated|python/pyenv|' +
+    'remote-(git|http|oci|zip)-tasks-cache|ruby/ruby-(build|install)|task-artifacts|tool-stubs|uv-install-identity|' +
+    'versions-index|wrapper-plans|[^/]+/published_at)/.*|.*\.msgpack\.z|[^/]+/[^/]+/(incomplete|postinstall-token)|' +
+    '\.auto_prune|auto-update(-last-check)?|latest-version(-[0-9a-f]+)?(\.releases-v[0-9]+)?|patrons\.json|' +
+    'rust/rustup-init(\.exe)?|lockfiles/[0-9a-f]{16})$'
+
+# The walk names every item below the root as .NET spells it.
+function Get-MoleCacheItemName {
+    param([string]$Root, $Item)
+
+    return $Item.FullName.Substring(([IO.DirectoryInfo]$Root).FullName.TrimEnd('\').Length + 1).Replace('\', '/')
+}
+
+function Get-MoleForeignCacheFile {
+    param([string]$Root, $Items, [string]$OwnFiles)
+
+    foreach ($item in $Items) {
+        if ($item.PSIsContainer) { continue }
+        if ((Get-MoleCacheItemName -Root $Root -Item $item) -cnotmatch $OwnFiles) { return $item.FullName }
+    }
+    return $null
+}
+
+# True when the item is a link the owner command must not meet: any link at all,
+# except one the tool itself keeps ($OwnLinks) that stays inside the root.
+function Test-MoleForeignCacheLink {
+    param([string]$Root, $Item, [string]$OwnLinks)
+
+    if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) { return $false }
+    if (-not $OwnLinks -or (Get-MoleCacheItemName -Root $Root -Item $Item) -cnotmatch $OwnLinks) { return $true }
+    try {
+        $target = [string]@((Get-Item -LiteralPath $Item.FullName -Force -ErrorAction Stop).Target)[0]
+        if ($target -notmatch '^[A-Za-z]:\\') { return $true }
+        $inside = ([IO.DirectoryInfo]$Root).FullName.TrimEnd('\') + '\'
+        return -not [IO.Path]::GetFullPath($target).StartsWith($inside, [StringComparison]::OrdinalIgnoreCase)
+    }
+    catch { return $true }
+}
+
 function Invoke-MoleOwnerCacheCleanup {
-    param([string]$Name, [string[]]$Query, [string[]]$Arguments, [string]$Description, [scriptblock]$CanRemove = $null, [string]$WorkingDirectory = '')
+    param([string]$Name, [string[]]$Query, [string[]]$Arguments, [string]$Description, [scriptblock]$CanRemove = $null, [string]$WorkingDirectory = '',
+        # What the tool's own files look like below a folder the user picked,
+        # and the tool's default folder, which is not asked.
+        [string]$OwnFiles = '', [string]$DefaultPath = '',
+        # Links the tool keeps in its cache; any other link keeps the folder.
+        [string]$OwnLinks = '')
 
     if (-not (Test-MoleRemovalCondition -CanRemove $CanRemove)) { return }
     $path = Get-MoleOwnerCachePath -Name $Name -Arguments $Query -WorkingDirectory $WorkingDirectory
@@ -117,7 +171,15 @@ function Invoke-MoleOwnerCacheCleanup {
     $tree = Get-SafeDirectoryTreeItems -Path $path
     if (-not $tree.Success -or -not (Test-MolePathSnapshot $snapshot)) { return }
     foreach ($item in $tree.Items) {
-        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return }
+        if (Test-MoleForeignCacheLink -Root $path -Item $item -OwnLinks $OwnLinks) { return }
+    }
+    if ($OwnFiles -and $path.TrimEnd('\') -ne $DefaultPath) {
+        $foreign = Get-MoleForeignCacheFile -Root $path -Items $tree.Items -OwnFiles $OwnFiles
+        if ($foreign) {
+            Write-Debug "$Description kept: $foreign is not one of the tool's own files"
+            if (-not (Test-DryRunMode)) { Write-MoleOperation -Action 'SKIPPED' -Path $path -Detail 'cache folder holds other files' }
+            return
+        }
     }
     if (-not (Test-MoleRemovalCondition -CanRemove $CanRemove)) { return }
     if (Test-DryRunMode) {
@@ -136,7 +198,7 @@ function Invoke-MoleOwnerCacheCleanup {
     if ($current -ne $path -or -not (Test-SafePath $path -WhitelistState $whitelistState) -or
         -not (Test-MolePathSnapshot $snapshot)) { return }
     foreach ($item in $tree.Items) {
-        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return }
+        if (Test-MoleForeignCacheLink -Root $path -Item $item -OwnLinks $OwnLinks) { return }
         if (-not (Test-SafePath $item.FullName -WhitelistState $whitelistState) -or
             -not (Test-MolePathSnapshot $item.MolePathSnapshot)) { return }
     }
@@ -213,7 +275,7 @@ function Clear-NpmCache {
             }
             try {
                 if ($bunDirReady) {
-                    Invoke-MoleOwnerCacheCleanup -Name 'bun' -Query @('pm', 'cache') -Arguments @('pm', 'cache', 'rm') -Description 'Bun cache' -CanRemove { Test-MoleCacheOwnerIdle -Names @('bun', 'bunx') } -WorkingDirectory $bunDir
+                    Invoke-MoleOwnerCacheCleanup -Name 'bun' -Query @('pm', 'cache') -Arguments @('pm', 'cache', 'rm') -Description 'Bun cache' -CanRemove { Test-MoleCacheOwnerIdle -Names @('bun', 'bunx') } -WorkingDirectory $bunDir -OwnFiles $script:MoleBunCacheFiles -OwnLinks $script:MoleBunCacheLinks -DefaultPath "$env:USERPROFILE\.bun\install\cache"
                 }
             }
             finally {
@@ -284,6 +346,16 @@ function Test-WhitelistHasDescendant {
     return $false
 }
 
+# `uv cache prune` deletes everything in its folder that is not uv's, so a
+# configured root holding anything else (UV_CACHE_DIR=D:\shared) is left alone.
+# The bucket names are uv 0.4 to 0.14's; one a later uv adds keeps the cache
+# until it is listed here.
+function Test-MoleUvCacheEntry {
+    param([string]$Name)
+    return $Name -cmatch ('^(CACHEDIR\.TAG|\.gitignore|\.git|\.lock|\.tmp[A-Za-z0-9]{6}|(archive|archive-metadata|binaries|builds|built-wheels|' +
+        'environments|files|flat-index|git|interpreter|osv|python|sdists|simple|wheels)-v[0-9]+)$')
+}
+
 function Clear-UvCache {
     <#
     .SYNOPSIS
@@ -298,7 +370,11 @@ function Clear-UvCache {
         return
     }
 
-    $path = Get-MoleOwnerCachePath -Name 'uv' -Arguments @('cache', 'dir')
+    # uv also reads its cache folder from a uv.toml or pyproject.toml at or above
+    # the folder it runs in, so every uv command here runs from the drive root and
+    # a project's setting never names the folder to prune.
+    $uvRoot = "$env:SystemDrive\"
+    $path = Get-MoleOwnerCachePath -Name 'uv' -Arguments @('cache', 'dir') -WorkingDirectory $uvRoot
     $whitelistState = Get-WhitelistState
     if (-not $path -or -not (Test-SafePath $path -WhitelistState $whitelistState)) { return }
     if (Test-WhitelistHasDescendant -Path $path -WhitelistState $whitelistState) { return }
@@ -307,12 +383,17 @@ function Clear-UvCache {
     if (-not $snapshot) { return }
 
     # uv can keep more files here than a full snapshot walk can visit in its
-    # budget. The owner command only prunes its own cache, so check the resolved
-    # root, descendant whitelist rules, and direct children for links and
-    # exclusions, then let uv remove its own entries.
+    # budget, so check the resolved root, descendant whitelist rules, and direct
+    # children for links, exclusions and anything that is not uv's, then let uv
+    # remove its own entries.
     try { $children = @(Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop) }
     catch { return }
     foreach ($child in $children) {
+        if (-not (Test-MoleUvCacheEntry $child.Name)) {
+            Write-Debug "uv cache kept: $path holds more than uv's own entries"
+            if (-not (Test-DryRunMode)) { Write-MoleOperation -Action 'SKIPPED' -Path $path -Detail 'cache folder holds other files' }
+            return
+        }
         if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return }
         if (-not (Test-SafePath $child.FullName -WhitelistState $whitelistState)) { return }
     }
@@ -326,7 +407,7 @@ function Clear-UvCache {
         return
     }
 
-    $current = Get-MoleOwnerCachePath -Name 'uv' -Arguments @('cache', 'dir')
+    $current = Get-MoleOwnerCachePath -Name 'uv' -Arguments @('cache', 'dir') -WorkingDirectory $uvRoot
     $whitelistState = Get-WhitelistState
     if ($current -ne $path -or -not (Test-SafePath $path -WhitelistState $whitelistState) -or
         (Test-WhitelistHasDescendant -Path $path -WhitelistState $whitelistState) -or
@@ -339,7 +420,7 @@ function Clear-UvCache {
         # A long-running uvx can hold the cache lock; a bounded wait lets the
         # owner command fail instead of blocking the whole clean run.
         $env:UV_LOCK_TIMEOUT = '5'
-        $result = Invoke-MoleOwnerProcess -Name 'uv' -Arguments @('cache', 'prune') -TimeoutSeconds 120 -Outcome $ownerOutcome
+        $result = Invoke-MoleOwnerProcess -Name 'uv' -Arguments @('--cache-dir', $path, 'cache', 'prune') -TimeoutSeconds 120 -Outcome $ownerOutcome -WorkingDirectory $uvRoot
     }
     finally {
         if ($null -eq $savedLockTimeout) {
@@ -488,7 +569,9 @@ function Clear-GoCaches {
 }
 
 function Clear-MiseCache {
-    Invoke-MoleOwnerCacheCleanup -Name 'mise' -Query @('cache', 'path') -Arguments @('cache', 'clear') -Description 'mise cache' -CanRemove { Test-MoleCacheOwnerIdle -Names @('mise') }
+    # Only MISE_CACHE_DIR names a folder that is not mise's alone.
+    $ownFiles = if ($env:MISE_CACHE_DIR) { $script:MoleMiseCacheFiles } else { '' }
+    Invoke-MoleOwnerCacheCleanup -Name 'mise' -Query @('cache', 'path') -Arguments @('cache', 'clear') -Description 'mise cache' -CanRemove { Test-MoleCacheOwnerIdle -Names @('mise') } -OwnFiles $ownFiles
 }
 
 # ============================================================================

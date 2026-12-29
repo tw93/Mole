@@ -130,8 +130,8 @@ Describe 'Cleanup physical boundaries' {
         $cache = Join-Path $script:Root 'retained.txt'
         Set-Content -LiteralPath $cache -Value 'keep'
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value $cache
-        Mock Get-Content { Write-Error 'Access denied' } -ParameterFilter {
-            $LiteralPath -eq $script:Config.WhitelistFile -or $Path -eq $script:Config.WhitelistFile
+        Mock Read-MoleUserTextLines { throw 'Access denied' } -ParameterFilter {
+            $Path -eq $script:Config.WhitelistFile
         }
         Remove-SafeItem -Path $cache | Should -BeFalse
         Test-Path -LiteralPath $cache | Should -BeTrue
@@ -161,8 +161,8 @@ Describe 'Cleanup physical boundaries' {
         1..12 | ForEach-Object { Set-Content -LiteralPath (Join-Path $tree "f$_.txt") -Value 'x' }
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value '# no exclusions'
         $script:WhitelistReads = 0
-        Mock Get-Content { $script:WhitelistReads++; @('# no exclusions') } -ParameterFilter {
-            $LiteralPath -eq $script:Config.WhitelistFile
+        Mock Read-MoleUserTextLines { $script:WhitelistReads++; @('# no exclusions') } -ParameterFilter {
+            $Path -eq $script:Config.WhitelistFile
         }
         (Get-SafeDirectoryTreeItems -Path $tree).Success | Should -BeTrue
         $script:WhitelistReads | Should -Be 1
@@ -172,8 +172,8 @@ Describe 'Cleanup physical boundaries' {
         New-Item -ItemType Directory -Path $tree | Out-Null
         Set-Content -LiteralPath (Join-Path $tree 'a.txt') -Value 'x'
         Set-Content -LiteralPath $script:Config.WhitelistFile -Value '# present but unreadable'
-        Mock Get-Content { Write-Error 'Access denied' } -ParameterFilter {
-            $LiteralPath -eq $script:Config.WhitelistFile
+        Mock Read-MoleUserTextLines { throw 'Access denied' } -ParameterFilter {
+            $Path -eq $script:Config.WhitelistFile
         }
         (Get-SafeDirectoryTreeItems -Path $tree).Success | Should -BeFalse
     }
@@ -554,6 +554,62 @@ Describe 'Owner cache cleanup whitelist' {
         Clear-NpmCache
         Should -Invoke Add-DryRunListEntries -Times 1 -ParameterFilter { $Description -eq 'Bun cache' -and $Paths -contains $script:OwnerCache }
         Should -Invoke Invoke-MoleOwnerProcess -Times 0 -ParameterFilter { $Name -eq 'bun' -and $Arguments -contains 'rm' }
+    }
+
+    It 'Hands a configured <Tool> folder to its owner only when it holds nothing else' -ForEach @(
+        @{ Tool = 'bun'; Clear = { Clear-NpmCache }; Verb = 'rm'
+            Own = 'react@18.2.0@@@1\package.json', '@types\node@20.0.0@@@1\a.js', '0123456789abcdef.git\HEAD', 'links\@types+node@20.0.0-e89b95e2e5aba14f\b.js', '2b3241978071d702.npm'; Foreign = 'photos@2024.10.05\a.jpg' }
+        @{ Tool = 'mise'; Clear = { Clear-MiseCache }; Verb = 'clear'
+            Own = 'node\remote_versions-45f7.msgpack.z', 'node\published_at\9afd-673a.', 'jq\1.7.1\incomplete', 'npm\aube\store\blob', 'lockfiles\147014606ecb5751', '.auto_prune'; Foreign = 'Task-Artifacts\a.jpg' }
+    ) {
+        Set-Content -LiteralPath $script:Config.WhitelistFile -Value '# no exclusions'
+        Mock Get-Process { @() }
+        Mock Write-MoleOperation {}
+        Mock Invoke-MoleOwnerProcess { [pscustomobject]@{Output='1.3.0'} } -ParameterFilter { $Arguments -contains '--version' }
+        # A trailing dot survives only a \\?\ path; the name is still mise's.
+        foreach ($name in $Own) {
+            $file = Join-Path $script:OwnerCache $name.TrimEnd('.')
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path $file)
+            Set-Content -LiteralPath $file -Value 'own'
+        }
+        foreach ($name in 'notes.txt', 'photos\a.jpg', 'node\index.js', 'cafe.git\HEAD', $Foreign) {
+            $file = Join-Path $script:OwnerCache $name
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path $file)
+            Set-Content -LiteralPath $file -Value 'keep'
+            & $Clear
+            Remove-Item -LiteralPath $file -Force
+        }
+        Should -Invoke Invoke-MoleOwnerProcess -Times 0 -ParameterFilter { $Name -eq $Tool -and $Arguments -contains $Verb }
+        Should -Invoke Write-MoleOperation -Times 5 -Exactly -ParameterFilter { $Action -eq 'SKIPPED' -and $Path -eq $script:OwnerCache }
+        & $Clear
+        Should -Invoke Invoke-MoleOwnerProcess -Times 1 -Exactly -ParameterFilter { $Name -eq $Tool -and $Arguments -contains $Verb }
+    }
+
+    It 'Clears a Bun cache that holds its own version junctions, and none that lead elsewhere' {
+        Set-Content -LiteralPath $script:Config.WhitelistFile -Value '# no exclusions'
+        Mock Get-Process { @() }
+        Mock Write-MoleOperation {}
+        Mock Invoke-MoleOwnerProcess { [pscustomobject]@{Output='1.3.0'} } -ParameterFilter { $Arguments -contains '--version' }
+        $package = Join-Path $script:OwnerCache 'react@18.2.0@@@1'
+        $outside = Join-Path $TestDrive 'bun-outside'
+        $null = New-Item -ItemType Directory -Force -Path $package, $outside, (Join-Path $script:OwnerCache 'react')
+        $link = Join-Path $script:OwnerCache 'react\18.2.0@@@1'
+        $other = Join-Path $script:OwnerCache 'react\notes'
+        try {
+            $null = New-Item -ItemType Junction -Path $link -Target $outside
+            Clear-NpmCache
+            [IO.Directory]::Delete($link, $false)
+            $null = New-Item -ItemType Junction -Path $link -Target $package
+            $null = New-Item -ItemType Junction -Path $other -Target $package
+            Clear-NpmCache
+            [IO.Directory]::Delete($other, $false)
+            Should -Invoke Invoke-MoleOwnerProcess -Times 0 -ParameterFilter { $Name -eq 'bun' -and $Arguments -contains 'rm' }
+            Clear-NpmCache
+            Should -Invoke Invoke-MoleOwnerProcess -Times 1 -Exactly -ParameterFilter { $Name -eq 'bun' -and $Arguments -contains 'rm' }
+        }
+        finally {
+            foreach ($item in $link, $other) { if (Test-Path -LiteralPath $item) { [IO.Directory]::Delete($item, $false) } }
+        }
     }
 
     It 'Rechecks Bun activity before its owner command' {
