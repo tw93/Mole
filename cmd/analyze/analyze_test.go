@@ -3906,6 +3906,28 @@ func TestOverviewPartialMeasurementKeepsBytesAndUnknownRows(t *testing.T) {
 	}
 }
 
+func TestOverviewPercentagesCountCoveredRowsOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cache := filepath.Join(home, homeCacheDirName)
+	pip := filepath.Join(cache, "pip")
+	m := model{path: "/", isOverview: true, width: 100, height: 24, entries: []dirEntry{
+		{Name: "Home", Path: home, IsDir: true, Size: 300},
+		{Name: "User Cache", Path: cache, IsDir: true, Size: 200},
+		{Name: "pip Cache", Path: pip, IsDir: true, Size: -1},
+	}}
+
+	// Home excludes User Cache, which already includes pip. All three rows
+	// should show their share of 500 bytes when the last measurement arrives.
+	updated, _ := m.Update(overviewSizeMsg{Path: pip, Size: 50})
+	view := ansi.Strip(updated.(model).View().Content)
+	for _, want := range []string{"60.0%  |  Home", "40.0%  |  User Cache", "10.0%  |  pip Cache"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("missing %q in overview:\n%s", want, view)
+		}
+	}
+}
+
 func TestOverviewMeasurementFailureStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

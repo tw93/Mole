@@ -37,6 +37,10 @@ As in Mole CLI (macOS) `7c9ec450`, Mole CLI (Linux) keeps the launcher's PID for
 
 Mole CLI (Linux) implements Mole CLI (macOS) #2350 in `cmd/status/main.go`. `TestParseArgsRejectsBadInvocations` covers unexpected positional arguments and options that would otherwise be skipped. [Native Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48923381044)
 
+## Analyze overview percentages
+
+Implemented in Mole CLI (Linux) following Mole CLI (macOS) `d6707e12` (#2694). The `mo analyze` percentages use the JSON total so that a row inside User Cache stays visible without adding its bytes twice. `TestOverviewPercentagesCountCoveredRowsOnce` passed on Debian 12 arm64 with Home at 60.0% of the total, up from 54.5%.
+
 ## Analyze Trash confirmation (released in V0.12.0-linux)
 
 Mole CLI (Linux) reserves space for the wrapped confirmation and filter in both lists, following Mole CLI (macOS) `6f3d862c` (#2708). `TestDeleteConfirmationFitsShortTerminal` checks the selected row, prompt and scroll position after cancellation. `TestResizeDuringDeleteConfirmation` checks that Enter waits when the prompt itself cannot fit.
