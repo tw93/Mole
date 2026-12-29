@@ -307,6 +307,10 @@ func (m *model) finishLiveScan(result scanResult) {
 	filteredEntries := filterNonEmptyEntries(result.Entries)
 	result.Entries = filteredEntries
 	selectedPath := m.selectedEntryPath()
+	selectedLargeFile := ""
+	if m.largeSelected > 0 && m.largeSelected < len(m.largeFiles) {
+		selectedLargeFile = m.largeFiles[m.largeSelected].Path
+	}
 	m.entriesAll = filteredEntries
 	m.largeFilesAll = result.LargeFiles
 	m.totalSize = result.TotalSize
@@ -321,6 +325,14 @@ func (m *model) finishLiveScan(result scanResult) {
 		m.offset = 0
 	} else if selectedPath != "" {
 		m.selectEntryPath(selectedPath)
+		if m.selectedEntryPath() != selectedPath {
+			m.selected = 0
+			m.offset = 0
+		}
+	}
+	if i := slices.IndexFunc(m.largeFiles, func(file fileEntry) bool { return file.Path == selectedLargeFile }); i >= 0 {
+		m.largeSelected = i
+		m.clampLargeSelection()
 	}
 	cached := historyEntryFromScanResult(m.path, result, m.cache[m.path], false)
 	m.putCache(m.path, cached)
@@ -671,13 +683,23 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for _, path := range msg.scanningPaths {
 			m.liveScanningPaths[path] = true
 		}
-		m.autoSortLiveEntries = true
+		// A cursor below the first row was put there: a rescan after a delete or
+		// Back keeps it on its path, as a move during the scan does.
+		cursorMoved := m.selected > 0 && slices.ContainsFunc(msg.entries, func(entry dirEntry) bool {
+			return entry.Path == m.selectedEntryPath()
+		})
+		m.autoSortLiveEntries = m.liveSortMode == liveSortContinuous || !cursorMoved
 		selectedPath := ""
-		if m.liveSortMode == liveSortContinuous {
+		if m.liveSortMode == liveSortContinuous || cursorMoved {
 			selectedPath = m.selectedEntryPath()
 		}
+		offset := m.offset
 		m.entriesAll = slices.Clone(msg.entries)
-		m.largeFilesAll = slices.Clone(msg.largeFiles)
+		if !m.showLargeFiles {
+			// The scan starts with only the files directly in the folder; an open
+			// Top files list keeps its rows until the whole result arrives.
+			m.largeFilesAll = slices.Clone(msg.largeFiles)
+		}
 		m.totalSize = msg.totalSize
 		m.scanState = msg.state
 		m.totalFiles = msg.totalFiles
@@ -687,6 +709,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sortLiveEntriesForActiveMode()
 		m.applyLargeFilter()
 		if selectedPath != "" {
+			m.offset = offset
 			m.selectEntryPath(selectedPath)
 		}
 		m.clampEntrySelection()
@@ -1025,9 +1048,11 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cancelBackgroundCacheWrites([]string{m.path})
 		invalidateCacheTree(m.path)
 		delete(m.cache, m.path)
-		for path := range m.oldDownloadsSize {
-			if pathTouchesRemoved(path, []string{m.path}) {
-				delete(m.oldDownloadsSize, path)
+		for _, sizes := range []map[string]int64{m.overviewSizeCache, m.oldDownloadsSize} {
+			for path := range sizes {
+				if pathTouchesRemoved(path, []string{m.path}) {
+					delete(sizes, path)
+				}
 			}
 		}
 		for i := range m.history {
@@ -1036,7 +1061,8 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			for j := range m.history[i].Entries {
 				entry := &m.history[i].Entries[j]
-				if isOldDownloadsOverviewPath(entry.Path) && pathTouchesRemoved(entry.Path, []string{m.path}) {
+				if pathIsWithin(entry.Path, m.path) ||
+					isOldDownloadsOverviewPath(entry.Path) && pathTouchesRemoved(entry.Path, []string{m.path}) {
 					entry.Size = -1
 					entry.State = scanComplete
 				}
@@ -1506,8 +1532,10 @@ func (m model) goBack() (tea.Model, tea.Cmd) {
 		m.scanning = false
 		m.scanTransient = false
 		m.viewNeedsRefresh = false
+		wasPending := hasPendingOverviewEntries(m.entries)
+		m.fillMeasuredOverviewRows()
 		m.ensureVisibleOverviewSelection()
-		if hasPendingOverviewEntries(m.entries) {
+		if wasPending {
 			m.totalSize = overviewTotalSize(m.entries)
 			m.scanState = entryScanState(m.entries)
 			cmd := m.scheduleOverviewScans()

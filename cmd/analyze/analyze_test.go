@@ -5190,6 +5190,73 @@ func TestGoBackToOverviewRestartsFullBudgetTick(t *testing.T) {
 	}
 }
 
+func TestGoBackToOverviewKeepsSizesMeasuredMeanwhile(t *testing.T) {
+	m := newModel("/", true)
+	m.entries = []dirEntry{
+		{Name: "Opened", Path: "/fixture/opened", Size: -1, IsDir: true},
+		{Name: "Measured", Path: "/fixture/measured", Size: -1, IsDir: true},
+		{Name: "Pending", Path: "/fixture/pending", Size: -1, IsDir: true},
+	}
+	m.scheduleOverviewScans()
+	t.Cleanup(func() { m.cancelOverviewScans(nil) })
+	publication := m.overviewScanningSet["/fixture/measured"]
+	m.history = []historyEntry{{Path: "/", IsOverview: true, Entries: slices.Clone(m.entries)}}
+	m.isOverview, m.path = false, "/fixture/opened"
+
+	updated, _ := m.Update(overviewSizeMsg{Path: "/fixture/measured", Size: 4096, publication: publication})
+	m = updated.(model)
+	updated, _ = m.goBack()
+	got := updated.(model)
+	if got.entries[1].Size != 4096 || got.overviewScanningSet["/fixture/measured"] != nil {
+		t.Fatalf("Back dropped a size measured meanwhile: size %d, measured again %t",
+			got.entries[1].Size, got.overviewScanningSet["/fixture/measured"] != nil)
+	}
+	if got.entries[2].Size != -1 {
+		t.Fatalf("a row without a measurement reads %d, want pending", got.entries[2].Size)
+	}
+}
+
+func TestGoBackToOverviewSortsAndTotalsWhenTheLastSizeArrivedMeanwhile(t *testing.T) {
+	m := newModel("/", true)
+	m.isOverview, m.path = false, "/fixture/small"
+	m.overviewScanning = true
+	m.overviewSizeCache = map[string]int64{"/fixture/large": 8192}
+	m.history = []historyEntry{{Path: "/", IsOverview: true, TotalSize: 4096, Entries: []dirEntry{
+		{Name: "Small", Path: "/fixture/small", Size: 4096, IsDir: true},
+		{Name: "Large", Path: "/fixture/large", Size: -1, IsDir: true},
+	}}}
+
+	updated, _ := m.goBack()
+	got := updated.(model)
+	if got.entries[0].Path != "/fixture/large" || got.totalSize != 12288 || got.overviewScanning {
+		t.Fatalf("first row %s, total %d, scanning %t; want the large folder first, 12288 and no scan",
+			got.entries[0].Path, got.totalSize, got.overviewScanning)
+	}
+}
+
+func TestGoBackToOverviewMeasuresAFolderRefreshedMeanwhile(t *testing.T) {
+	for name, sizeWhenOpened := range map[string]int64{"pending": -1, "measured": 4096} {
+		t.Run(name, func(t *testing.T) {
+			root := scanHome(t)
+			m := newModel("/", true)
+			m.isOverview, m.path = false, root
+			m.overviewSizeCache = map[string]int64{root: 4096}
+			m.history = []historyEntry{{Path: "/", IsOverview: true, Entries: []dirEntry{
+				{Name: "Refreshed", Path: root, Size: sizeWhenOpened, IsDir: true},
+			}}}
+
+			updated, _ := m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+			m = updated.(model)
+			updated, _ = m.goBack()
+			got := updated.(model)
+			t.Cleanup(func() { got.cancelOverviewScans(nil) })
+			if got.entries[0].Size != -1 || got.overviewScanningSet[root] == nil {
+				t.Fatalf("size %d shown from before the refresh, want the row measured again", got.entries[0].Size)
+			}
+		})
+	}
+}
+
 func TestDeleteRejectsAlreadyMeasuredOverviewMessage(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
