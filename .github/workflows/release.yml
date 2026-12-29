@@ -105,6 +105,20 @@ jobs:
           pattern: binaries-*
           merge-multiple: true
 
+      - name: Checkout tagged source for release archive
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: src
+          persist-credentials: false
+
+      - name: Package deterministic source archive and installer
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git -C src archive --format=tar --prefix="Mole-${TAG}/" HEAD | gzip -n > "bin/mole-source-${TAG}.tar.gz"
+          cp src/install.sh bin/install.sh
+
       - name: Display structure of downloaded files
         run: ls -R bin/
 
@@ -126,6 +140,8 @@ jobs:
             bin/analyze-darwin-*
             bin/status-darwin-*
             bin/binaries-darwin-*.tar.gz
+            bin/mole-source-*.tar.gz
+            bin/install.sh
             bin/SHA256SUMS
 
       - name: Create Release
