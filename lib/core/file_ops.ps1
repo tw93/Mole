@@ -199,7 +199,9 @@ function Get-TreeItemsNoFollow {
         [Parameter(Mandatory)]
         [string]$Path,
 
-        [switch]$SkipUnreadable
+        [switch]$SkipUnreadable,
+
+        [int]$WalkSeconds = 15
     )
 
     $walkTimer = [Diagnostics.Stopwatch]::StartNew()
@@ -209,7 +211,7 @@ function Get-TreeItemsNoFollow {
     $pending.Push($Path)
     $snapshots = @{ $Path = $rootSnapshot }
     while ($pending.Count -gt 0) {
-        if ($walkTimer.Elapsed.TotalSeconds -ge 15) { throw 'Cleanup walk timed out' }
+        if ($walkTimer.Elapsed.TotalSeconds -ge $WalkSeconds) { throw 'Cleanup walk timed out' }
         $directory = $pending.Pop()
         if (-not (Test-MolePathSnapshot $snapshots[$directory])) { throw "Directory changed: $directory" }
         try {
@@ -220,7 +222,7 @@ function Get-TreeItemsNoFollow {
             continue
         }
         foreach ($item in $children) {
-            if ($walkTimer.Elapsed.TotalSeconds -ge 15) { throw 'Cleanup walk timed out' }
+            if ($walkTimer.Elapsed.TotalSeconds -ge $WalkSeconds) { throw 'Cleanup walk timed out' }
             $snapshot = Get-MoleChildSnapshot -ParentSnapshot $snapshots[$directory] -Path $item.FullName
             if (-not $snapshot) { $snapshot = Get-MolePathSnapshot -Path $item.FullName -AllowLeafLink }
             if (-not $snapshot) { throw "Unverified child: $($item.FullName)" }
@@ -367,7 +369,9 @@ function Get-SafeDirectoryTreeItems {
         [string]$Path,
 
         # A caller that already read the whitelist for this removal passes it.
-        $WhitelistState = $null
+        $WhitelistState = $null,
+
+        [int]$WalkSeconds = 15
     )
 
     $rootSnapshot = Get-MolePathSnapshot -Path $Path -AllowLeafLink
@@ -382,7 +386,7 @@ function Get-SafeDirectoryTreeItems {
     }
 
     try {
-        $items = @(Get-TreeItemsNoFollow -Path $Path)
+        $items = @(Get-TreeItemsNoFollow -Path $Path -WalkSeconds $WalkSeconds)
     }
     catch {
         Write-Debug "Could not enumerate directory before removal: $Path - $_"
@@ -668,7 +672,11 @@ function Remove-SafeItem {
 
         [switch]$Recycle,
 
-        [scriptblock]$Guard = $null
+        [scriptblock]$Guard = $null,
+
+        # How long the identity walk may take before the folder is kept. A folder
+        # the user picked by name can afford more than an automatic cleanup row.
+        [int]$WalkSeconds = 15
     )
     
     # Validate path safety. One whitelist read serves this item's whole tree.
@@ -689,7 +697,7 @@ function Remove-SafeItem {
     $isDirectory = Test-Path -LiteralPath $Path -PathType Container
     $validatedTree = $null
     if ($isDirectory) {
-        $validatedTree = Get-SafeDirectoryTreeItems -Path $Path -WhitelistState $whitelistState
+        $validatedTree = Get-SafeDirectoryTreeItems -Path $Path -WhitelistState $whitelistState -WalkSeconds $WalkSeconds
         if (-not $validatedTree.Success) {
             if (-not $script:MoleDryRunMode) {
                 Write-MoleOperation -Action "SKIPPED" -Path $Path -Detail "refused: $($validatedTree['Reason'])"

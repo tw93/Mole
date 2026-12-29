@@ -709,6 +709,53 @@ function Test-WhitelistPattern {
     return $Path -like $Pattern
 }
 
+# The lines of a file the user edits by hand. Notepad saves UTF-8 without a byte
+# order mark, which Windows PowerShell 5.1's Get-Content reads in the ANSI code
+# page: a protected path such as D:\<Chinese name> then matched nothing. A byte
+# order mark wins, then strict UTF-8, then the ANSI code page an older editor or
+# Set-Content used. Some ANSI names are valid UTF-8 by chance, so a protection
+# list passes -AnsiToo and gets the lines of both readings.
+function Read-MoleUserTextLines {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [switch]$AnsiToo
+    )
+
+    $memory = New-Object IO.MemoryStream
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try { $stream.CopyTo($memory) } finally { $stream.Dispose() }
+    $bytes = $memory.ToArray()
+    if ($bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or ($bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF))) {
+        $encoding = if ($bytes[0] -eq 0xFF) { [Text.Encoding]::Unicode } else { [Text.Encoding]::BigEndianUnicode }
+        $text = $encoding.GetString($bytes, 2, $bytes.Length - 2)
+    }
+    else {
+        $utf8 = $null
+        try { $utf8 = (New-Object Text.UTF8Encoding($false, $true)).GetString($bytes) }
+        catch { Write-Debug "Not UTF-8, reading as ANSI: $Path" }
+        $marked = $null -ne $utf8 -and $utf8.StartsWith([string][char]0xFEFF, [StringComparison]::Ordinal)
+        $ansi = $null
+        # Pure ASCII decodes to as many characters as it has bytes.
+        if ($null -eq $utf8 -or ($AnsiToo -and -not $marked -and $utf8.Length -ne $bytes.Length)) {
+            if ($PSVersionTable.PSEdition -eq 'Core') {
+                [Text.Encoding]::RegisterProvider([Text.CodePagesEncodingProvider]::Instance)
+            }
+            $ansi = [Text.Encoding]::GetEncoding(0).GetString($bytes)
+        }
+        $text = ([string]$(if ($null -ne $utf8) { $utf8 } else { $ansi })).TrimStart([char]0xFEFF)
+        if ($null -ne $utf8 -and $null -ne $ansi) {
+            # The wrong reading can swallow a bracket, and -like throws on one
+            # left open.
+            $text -split "`r`n|`n|`r"
+            foreach ($line in ($ansi -split "`r`n|`n|`r")) {
+                try { $null = 'x' -like $line; $line } catch { continue }
+            }
+            return
+        }
+    }
+    return $text -split "`r`n|`n|`r"
+}
+
 # The patterns that protect a path, read once. A caller checking many paths in a
 # row (one tree walk) passes this to Test-Whitelisted instead of rereading the
 # file for every child. Absence is empty; unreadable protection is unknown and
@@ -723,7 +770,7 @@ function Get-WhitelistState {
     try {
         $null = Get-Item -LiteralPath $script:Config.WhitelistFile -ErrorAction Stop
         try {
-            $userPatterns = @(Get-Content -LiteralPath $script:Config.WhitelistFile -ErrorAction Stop)
+            $userPatterns = @(Read-MoleUserTextLines -Path $script:Config.WhitelistFile -AnsiToo)
             foreach ($pattern in $userPatterns) {
                 $pattern = $pattern.Trim()
                 if ($pattern -and -not $pattern.StartsWith('#')) {

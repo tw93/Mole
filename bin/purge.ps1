@@ -129,7 +129,7 @@ function Get-SearchPaths {
     if (Test-Path $script:ConfigFile) {
         # A config that exists but cannot be read must not silently widen the scan to the defaults.
         try {
-            $configLines = @(Get-Content -LiteralPath $script:ConfigFile -ErrorAction Stop)
+            $configLines = @(Read-MoleUserTextLines -Path $script:ConfigFile)
         }
         catch {
             throw "Cannot read your purge paths: $($script:ConfigFile). Check its permissions, then run mo purge again"
@@ -139,6 +139,8 @@ function Get-SearchPaths {
                        ForEach-Object { $_.Trim() }
 
         foreach ($path in $customPaths) {
+            # The removal checks read paths through .NET, which takes ~ literally.
+            if ($path -match '^~(?=$|[\\/])') { $path = $env:USERPROFILE + $path.Substring(1) }
             if (Test-Path $path) {
                 $paths += $path
             }
@@ -930,7 +932,10 @@ function Remove-ProjectArtifacts {
                 }
                 # Remove-SafeItem prints the result row and adds the size to
                 # $script:TotalSizeCleaned; counting it here as well doubled it.
-                $success = Remove-SafeItem -Path $artifact.Path -Description $artifact.Name -Recurse -Guard $guard
+                # The scan checks a folder far faster than the identity walk here
+                # (2,000 files: 93 ms against 1.6 s), so with that walk's usual
+                # 15 seconds a large node_modules was offered and then refused.
+                $success = Remove-SafeItem -Path $artifact.Path -Description $artifact.Name -Recurse -Guard $guard -WalkSeconds 300
 
                 if ($success) {
                     $script:ItemsCleaned++
