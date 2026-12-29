@@ -2,6 +2,44 @@
 
 One entry per run of `.claude/skills/weekly-audit`, newest first, covering Mole CLI (macOS) on `main`, Mole CLI (Windows) on `windows` and, since 2026-11-10, Mole CLI (Linux) on `linux`. The next run reads the newest entry for its commit window (`Next window from`), for the items it must not report again (`Decided, do not re-report`), and rechecks `Open` first. Facts here are a run record; lasting invariants live in `AGENTS.md` on each branch.
 
+## 2026-12-30 Review of all three CLIs and the work merged on the Mac mini
+
+- Frozen sources: main `b5a82d16` since V1.78.0 `4dd5c5a7`, windows `f93edbd6` since `3b0716bc`, linux `7b2d7f55` since `15d50960`. Commits that landed during the run (main through `b4be6be1`, windows `c0f68fcb` and `d8aee262`) were read before integration.
+- Landed: main `f5c4eb91` (clean), `ed455d19` (slim, purge), `a8669bfa` (uninstall), `d6202566` (install, update), `26db4831` (analyze, status), `ec08a45c` (completion, launchers), `ad32dac9` (Go caches), `843f04e8` and `2da85ff8` (tests), `231b04ad` (incidents, SYNC) and this entry; windows `e080a095` (clean), `b15e6476` (whitelist, purge), `432e94c9` (install, menu), `0215e46b` (Analyze cursor), `e6a116db` (test), `41c21109` (install list) and their records `106baa0f`, `2d9514a3`, `ddcadaa5`; linux `4f2760d5` and `94f6e12c`.
+- Verification, main: each fix has a case that fails on the previous code. `check.sh --no-format` and `go test ./...` exit 0. The full Bats suite ran 3,678 cases; nine failed because the run was started in the background, where a child ignores SIGINT, and their files passed 494 of 494 in the foreground. All five required workflows passed on `231b04ad`. Two reviewers saw only the diff; one of their findings, a cancelled update that read as a failed verification, had been introduced by this run.
+- Verification, windows: native Pester on a Windows 11 laptop, in two halves under both engines. First half 377 of 377 in each. Second half 756 passed and 3 failed under 5.1, 758 and 1 under 7.6: two need the right to create symbolic links, and the one both failed, the uninstaller's exit code, was rewritten in `e6a116db` and then passed 4 of 4 in each. The new Analyze cases pass there and six of them fail on the previous code.
+- Next window from: main this entry's commit, windows `41c21109`, linux `94f6e12c`.
+
+| Item | Disposition | Evidence |
+| --- | --- | --- |
+| uv, bun, mise and Go owner commands emptied a configured folder that held other files (main; uv, bun and mise on windows) | Fixed | I-293, I-294, I-307; windows I-49, I-54 |
+| A running macOS installer with a regex character in its name read as idle | Fixed | I-306 |
+| The zsh completion case waited forever when the suite ran in a terminal | Fixed | `+Z` in `tests/completion.bats` |
+| Time Machine whitelist and log rows, container stub preview, orphaned services count | Fixed | I-295 to I-297 |
+| Running apps and open projects with a non-ASCII name read as idle | Fixed | I-298 |
+| Toolchain folders claimed by a word in an app name; Godot saves preselected | Fixed | I-299, I-300 |
+| Old `gh` read as a failed attestation; probe failing at random with 126 | Fixed | I-301, I-302 |
+| Repeated GPU and fan readings; mounted volumes offered to the Trash route; unquoted paths in generated scripts | Fixed | I-303 to I-305 |
+| Windows whitelist without a byte order mark, large purge folders, user PATH, menu flicker | Fixed | windows I-50 to I-53 |
+| Windows Analyze cursor jumped after a rescan and lost measured sizes | Fixed | windows I-56, ported from main |
+
+### Decided, do not re-report
+
+- The 2026-12-12 and 2026-12-22 lists still hold.
+- `python/pyenv` and `ruby/ruby-build` below a folder set as the mise cache count as mise's own without being opened: both the folder and those paths are mise's by configuration.
+- A default bun, mise or Go module folder is cleared whatever it holds, unless it is a link to another folder.
+- Windows: a project's own `UV_PROJECT` settings are not read, and a dry run may take the same 300 seconds as a real purge.
+
+### Open
+
+- Every refusal of `mo update` and `install.sh` naming what to run next is written and tested, and waits for the maintainer because it changes what users read (decide list).
+- `mo update` shows no progress while the attestation is checked.
+- Windows: an uninstaller that is a console program and exits with an error leaves its Windows Terminal tab open, and Mole waits until that tab is closed.
+- #2800 (one-shot disk I/O on windows) was read and is fine to merge; its `I-49` is taken and needs a new number.
+- The bundle ids of Maestro Studio and DevEco Studio were taken from public sources, not from an installed copy.
+- Linux status refreshes thermal, fan and GPU values every 30 seconds; the cost of a live read is not measured.
+- #2175 has two duplicate maintainer replies; deleting one waits for the maintainer.
+
 ## 2026-12-22 Pre-release review of main since V1.77.0
 
 - Frozen sources: main `9d1a298f`, then `5d7f6d2a` (PR #2642), which merged during the run and was read and compared on its own. The windows and linux branches were read only for the SYNC rows, not audited. Read-only passes: cleanup, purge and core; uninstall, optimize and install; the Go TUIs; guidance and ledgers. A separate agent reviewed the fix diff without the first passes' conclusions and found nothing to change.
