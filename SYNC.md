@@ -7,6 +7,17 @@ Mole CLI (Linux) re-implements Mole's product values and safety contracts for Li
 
 Each row names the source (branch, commit or entry), the Linux status (`Pending`, `Implemented`, `Intentional difference` or `Not applicable`) with a reason, and the verification. Only a published `V*-linux` release proves `Released`.
 
+## 2026-12-30: Analyze cursor and filters, Status memory and disk readings
+
+| Contract | Source | Status | Verification |
+|---|---|---|---|
+| The Analyze cursor stays on its path across the rescan after a delete or Back and across the overview's last size, and Back to the overview keeps the sizes measured meanwhile | Mole CLI (macOS) `68f4a571` (#2773) | Implemented in `cmd/analyze/{model,update}.go`, with one addition | `cmd/analyze/rescan_cursor_test.go` and the three `TestGoBackToOverview*Meanwhile` cases. The Linux overview has no `ensureVisibleOverviewSelection`, so its final sort moves a cursor off a row measured as empty, which the view hides (`TestOverviewFinalSortLeavesARowMeasuredEmpty`). |
+| Analyze filters match composed and decomposed accents | Mole CLI (macOS) `1d3c4803` (#2775) | Implemented in `filterText`, without the sibling path cache | Linux keeps the bytes of a name copied from a Mac. A saved listing holds 30 rows and Top Files 20, so each path is folded directly. `TestFiltersMatchComposedAndDecomposedAccents`. |
+| The memory pressure diagnosis names the largest memory user among all processes | Mole CLI (macOS) `1634b745` (#2772) | Implemented in `topMemoryProcess` | It looked only at the five busiest by CPU. `TestMemoryDiagnosisNamesAnIdleProcess`. The other parts of #2772 handle `pmset` and `system_profiler`: Not applicable. |
+| One-shot `mo status --json` reports disk I/O | Mole CLI (macOS) `73106872` (#2788) | Implemented in `NewCollector`, with the 100 ms minimum interval of #2716, since the first dashboard frame can follow the baseline by a few milliseconds | `TestCollectReportsDiskIOSinceStartup`, `TestDiskIORatesUseMinimumInterval`, `TestNewCollectorSurvivesDiskCounterPanic`. During a direct write on Debian 12 x86_64 the old build printed 0 and the new one 2.2 to 2.5 GB/s. |
+
+All new cases ran on Debian 12 x86_64 as a normal user; each fails when the condition it covers is removed.
+
 ## 2026-12-27: uv's cache folder from a project's settings (released in V0.12.0-linux on 2026-12-27)
 
 | Contract | Source | Status | Verification |
@@ -250,7 +261,7 @@ Mole CLI (Linux) and Mole CLI (macOS) use each interface's previous counter and 
 
 On 2026-12-19, `TestNetworkRatesAcrossLongWatchIntervals` reproduced the same expiry of consecutive samples on Linux `c8692bbc` and macOS branch `e9aa6e20`. Both fixes keep a baseline across consecutive slow polls and expire it after an interface goes missing. The Linux CLI retained the interface on the first 61-second watch tick. Windows uses a separate counter implementation without this expiry.
 
-Mole CLI (macOS) [#2716](https://github.com/tw93/Mole/pull/2716) sets a 100 ms minimum for disk rate intervals. In Mole CLI (Linux), `cmd/status/metrics.go` timestamps each disk and network poll as it starts, preserving short disk intervals and the existing network minimum. `TestFullCollectionTimesIOAfterCPUSample` checks that both polls are timed after the CPU sample. Released in V0.12.0-linux.
+Mole CLI (macOS) [#2716](https://github.com/tw93/Mole/pull/2716) sets a 100 ms minimum for disk rate intervals. In Mole CLI (Linux), `cmd/status/metrics.go` timestamps each disk and network poll as it starts, preserving the existing network minimum; disk rates gained the same minimum on 2026-12-30. `TestFullCollectionTimesIOAfterCPUSample` checks that both polls are timed after the CPU sample. Released in V0.12.0-linux.
 
 ## 2026-12-12 Analyze overview snapshots
 

@@ -213,6 +213,33 @@ func TestEntryFilterNarrowsApplyAndClear(t *testing.T) {
 	}
 }
 
+func TestFiltersMatchComposedAndDecomposedAccents(t *testing.T) {
+	t.Setenv("HOME", "/home/sam")
+	for _, tc := range []struct{ name, query string }{
+		{"Cafe\u0301", "CAFÉ"},
+		{"Café", "CAFE\u0301"},
+		{"I\u0307stanbul", "İstanbul"},
+	} {
+		dir := dirEntry{Name: tc.name, Path: "/home/sam/" + tc.name, IsDir: true}
+		m := model{
+			entriesAll:  []dirEntry{dir, {Name: "Cafe", Path: "/home/sam/Cafe", IsDir: true}},
+			entryFilter: tc.query,
+		}
+		m.applyEntryFilter()
+		if len(m.entries) != 1 || m.entries[0] != dir {
+			t.Errorf("name %q, query %q: got %v, want original folder", tc.name, tc.query, m.entries)
+		}
+
+		file := fileEntry{Name: "photo.jpg", Path: "/home/sam/" + tc.name + "/photo.jpg"}
+		m.largeFilesAll = []fileEntry{file, {Name: "photo.jpg", Path: "/home/sam/Cafe/photo.jpg"}}
+		m.largeFilter = "~/" + tc.query + "/"
+		m.applyLargeFilter()
+		if len(m.largeFiles) != 1 || m.largeFiles[0] != file {
+			t.Errorf("query %q: got %v, want original path %q", m.largeFilter, m.largeFiles, file.Path)
+		}
+	}
+}
+
 func TestEntryFilterSwallowsNavigationKeys(t *testing.T) {
 	m := treeFixture()
 	m, _ = filterRune(t, m, '/')

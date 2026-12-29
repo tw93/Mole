@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // scanState describes measurement coverage within Mole's scan filters, not an
@@ -340,15 +342,11 @@ func (m *model) hydrateOverviewEntries() {
 	}
 	for i := range m.entries {
 		path := m.entries[i].Path
-		// The age-filtered Downloads size has a map of its own.
-		if isOldDownloadsOverviewPath(path) {
-			if size, ok := m.oldDownloadsSize[path]; ok {
-				m.entries[i].Size = size
-			}
+		if size, ok := m.measuredOverviewSize(path); ok {
+			m.entries[i].Size = size
 			continue
 		}
-		if size, ok := m.overviewSizeCache[path]; ok {
-			m.entries[i].Size = size
+		if isOldDownloadsOverviewPath(path) {
 			continue
 		}
 		if size, state, err := loadOverviewCachedMeasurement(path); err == nil {
@@ -365,8 +363,45 @@ func (m *model) hydrateOverviewEntries() {
 	m.scanTransient = false
 }
 
+func (m *model) measuredOverviewSize(path string) (int64, bool) {
+	// The age-filtered Downloads size has a map of its own.
+	sizes := m.overviewSizeCache
+	if isOldDownloadsOverviewPath(path) {
+		sizes = m.oldDownloadsSize
+	}
+	size, ok := sizes[path]
+	return size, ok
+}
+
+// fillMeasuredOverviewRows gives pending rows the sizes that arrived while a
+// folder was open. A delete drops the sizes it changed, so those rows stay
+// pending.
+func (m *model) fillMeasuredOverviewRows() {
+	for i := range m.entries {
+		entry := &m.entries[i]
+		if entry.Size >= 0 {
+			continue
+		}
+		if size, ok := m.measuredOverviewSize(entry.Path); ok {
+			entry.Size = size
+			entry.State = scanComplete
+		}
+	}
+}
+
 func (m *model) sortOverviewEntriesBySize() {
+	selectedPath := ""
+	if m.selected > 0 {
+		selectedPath = m.selectedEntryPath()
+	}
 	sortDirEntriesBySize(m.entries)
+	if selectedPath != "" {
+		m.selectEntryPath(selectedPath)
+		// The overview hides a row measured as empty.
+		if row := m.entries[m.selected]; row.Size == 0 && row.State == scanComplete {
+			m.selected = 0
+		}
+	}
 }
 
 func (m *model) getScanProgress() (files, dirs, bytes int64) {
@@ -499,6 +534,14 @@ func (m *model) removePathFromView(path string) {
 		}
 	}
 
+	// A row removed above the cursor moves the rows below it up by one.
+	if i := slices.IndexFunc(m.entries, func(entry dirEntry) bool { return entry.Path == path }); i >= 0 && i < m.selected {
+		m.selected--
+	}
+	if i := slices.IndexFunc(m.largeFiles, func(file fileEntry) bool { return file.Path == path }); i >= 0 && i < m.largeSelected {
+		m.largeSelected--
+	}
+
 	// Trim the backing lists once, then rebuild each view from them. Removing
 	// directly from both a backing list and its (possibly aliased) view would
 	// shift the shared array twice and corrupt it; rebuilding via the filters
@@ -557,13 +600,20 @@ func fileEntryPath(f fileEntry) string { return f.Path }
 func dirEntryName(e dirEntry) string   { return e.Name }
 func dirEntryPath(e dirEntry) string   { return e.Path }
 
+// filterText folds case and composes accents: a name copied from a Mac can hold
+// a decomposed accent where the keyboard types one rune. Compose before
+// lowercasing (İ and I + combining dot).
+func filterText(s string) string {
+	return strings.ToLower(norm.NFC.String(s))
+}
+
 // filterMatches reports whether an item with the given name and path matches a
 // case-insensitive substring query. Single source of truth for both the
 // Top-files and directory filters so their match semantics cannot drift.
 func filterMatches(name, path, query string) bool {
-	needle := strings.ToLower(query)
-	return strings.Contains(strings.ToLower(name), needle) ||
-		strings.Contains(strings.ToLower(displayPath(path)), needle)
+	needle := filterText(query)
+	return strings.Contains(filterText(name), needle) ||
+		strings.Contains(filterText(displayPath(path)), needle)
 }
 
 // filterByQuery returns the items matching query, or the original slice

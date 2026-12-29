@@ -88,6 +88,7 @@ type MetricsSnapshot struct {
 	Thermal               ThermalStatus       `json:"thermal"`
 	Sensors               []SensorReading     `json:"sensors"`
 	TopProcesses          []ProcessInfo       `json:"top_processes"`
+	topMemoryProcess      ProcessInfo         // Named by the memory pressure diagnosis; not part of the JSON contract.
 	TopApps               []AppInfo           `json:"top_apps"`
 	ProcessCollectedAt    *time.Time          `json:"process_collected_at,omitempty"`
 	ProcessStale          *bool               `json:"process_stale,omitempty"`
@@ -352,6 +353,9 @@ func NewCollector(options ProcessWatchOptions) *Collector {
 		processWatcher: NewProcessWatcher(options),
 	}
 	c.primeNetworkCounters(time.Now())
+	// A one-shot run collects once, so its disk rates need a baseline here. A
+	// probe that panics loses this sample only, as in a collection.
+	_ = collectConcurrently(func() error { c.collectDiskIO(time.Now()); return nil })
 	return c
 }
 
@@ -614,6 +618,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 		c.cachedRestart,
 	)
 	var topProcs []ProcessInfo
+	var topMemoryProc ProcessInfo
 	var processCollectedAt *time.Time
 	var processStale *bool
 	var zombieCount *int
@@ -621,6 +626,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 	var zombieParentsComplete *bool
 	if collected.hasProcesses {
 		topProcs = topProcesses(collected.allProcs, 5)
+		topMemoryProc = topMemoryProcess(collected.allProcs)
 		processTime := now
 		stale := false
 		processCollectedAt = &processTime
@@ -674,6 +680,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 		Thermal:               collected.thermalStats,
 		Sensors:               collected.sensorStats,
 		TopProcesses:          topProcs,
+		topMemoryProcess:      topMemoryProc,
 		TopApps:               collected.topApps,
 		ProcessCollectedAt:    processCollectedAt,
 		ProcessStale:          processStale,

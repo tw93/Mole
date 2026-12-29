@@ -265,15 +265,22 @@ type trashSizeFlight struct {
 	approx bool
 }
 
-func (c *Collector) collectDiskIO(now time.Time) DiskIOStatus {
+var diskIOCountersFunc = physicalDiskIOCounters
+
+func physicalDiskIOCounters() (map[string]disk.IOCountersStat, error) {
 	counters, err := disk.IOCounters()
-	if err != nil {
-		return DiskIOStatus{}
-	}
 	for name := range counters {
 		if !isPhysicalDiskName(name, "/") {
 			delete(counters, name)
 		}
+	}
+	return counters, err
+}
+
+func (c *Collector) collectDiskIO(now time.Time) DiskIOStatus {
+	counters, err := diskIOCountersFunc()
+	if err != nil {
+		return DiskIOStatus{}
 	}
 	return c.diskIORates(now, counters)
 }
@@ -298,6 +305,9 @@ func (c *Collector) diskIORates(now time.Time, counters map[string]disk.IOCounte
 	elapsed := now.Sub(last).Seconds()
 	if elapsed <= 0 {
 		elapsed = 1
+	} else {
+		// The first frame can follow the startup baseline by a few milliseconds.
+		elapsed = max(elapsed, minNetworkSampleInterval.Seconds())
 	}
 	return DiskIOStatus{
 		ReadRate:  float64(readBytes) / 1024 / 1024 / elapsed,

@@ -296,6 +296,56 @@ func TestDiskIORatesTrackEachDevice(t *testing.T) {
 	check(map[string]disk.IOCountersStat{"sdb": counter(10000, 9000)}, 0, 0)
 }
 
+func TestDiskIORatesUseMinimumInterval(t *testing.T) {
+	start := time.Unix(100, 0)
+	c := &Collector{}
+	c.diskIORates(start, map[string]disk.IOCountersStat{"sda": {}})
+	got := c.diskIORates(start.Add(2*time.Millisecond), map[string]disk.IOCountersStat{"sda": {ReadBytes: 1 << 20, WriteBytes: 2 << 20}})
+	if got.ReadRate != 10 || got.WriteRate != 20 {
+		t.Fatalf("disk IO over 2ms = %+v, want read 10 and write 20 MiB/s", got)
+	}
+}
+
+// A one-shot run collects once: the baseline comes from startup, and the window
+// ends after the CPU sample.
+func TestCollectReportsDiskIOSinceStartup(t *testing.T) {
+	origCPU, origIOCounters := collectCPUFunc, diskIOCountersFunc
+	t.Cleanup(func() { collectCPUFunc, diskIOCountersFunc = origCPU, origIOCounters })
+	const cpuSample = 500 * time.Millisecond
+	collectCPUFunc = func() (CPUStatus, error) {
+		time.Sleep(cpuSample)
+		return CPUStatus{LogicalCPU: 2}, nil
+	}
+	var reads uint64
+	diskIOCountersFunc = func() (map[string]disk.IOCountersStat, error) {
+		stat := disk.IOCountersStat{ReadBytes: reads * (5 << 20), WriteBytes: reads * (10 << 20)}
+		reads++
+		return map[string]disk.IOCountersStat{"sda": stat}, nil
+	}
+
+	got, _ := NewCollector(ProcessWatchOptions{}).Collect() // Other metrics may be unavailable in a container.
+	// 5 MiB read and 10 MiB written over at least the CPU sample.
+	maxRead, maxWrite := 5/cpuSample.Seconds(), 10/cpuSample.Seconds()
+	if got.DiskIO.ReadRate <= 0 || got.DiskIO.ReadRate > maxRead ||
+		got.DiskIO.WriteRate <= 0 || got.DiskIO.WriteRate > maxWrite {
+		t.Fatalf("one-shot disk IO = %+v, want read in (0, %g] and write in (0, %g] MiB/s", got.DiskIO, maxRead, maxWrite)
+	}
+}
+
+func TestNewCollectorSurvivesDiskCounterPanic(t *testing.T) {
+	origIOCounters := diskIOCountersFunc
+	t.Cleanup(func() { diskIOCountersFunc = origIOCounters })
+	diskIOCountersFunc = func() (map[string]disk.IOCountersStat, error) { panic("probe failed") }
+
+	c := NewCollector(ProcessWatchOptions{})
+	diskIOCountersFunc = func() (map[string]disk.IOCountersStat, error) {
+		return map[string]disk.IOCountersStat{"sda": {ReadBytes: 1 << 30}}, nil
+	}
+	if got := c.collectDiskIO(time.Now()); got.ReadRate != 0 || got.WriteRate != 0 {
+		t.Fatalf("first good sample = %+v, want zero rates", got)
+	}
+}
+
 func TestCounterDeltaClampsCounterReset(t *testing.T) {
 	if got := counterDelta(150, 100); got != 50 {
 		t.Fatalf("counterDelta increasing = %d, want 50", got)

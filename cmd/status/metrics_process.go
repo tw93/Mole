@@ -370,6 +370,18 @@ func topProcesses(processes []ProcessInfo, limit int) []ProcessInfo {
 	return top
 }
 
+// topMemoryProcess returns the process holding the most memory, which is often
+// idle and so missing from the CPU-ranked top list.
+func topMemoryProcess(processes []ProcessInfo) ProcessInfo {
+	var top ProcessInfo
+	for _, proc := range processes {
+		if proc.Memory > top.Memory {
+			top = proc
+		}
+	}
+	return top
+}
+
 func formatProcessLabel(proc ProcessInfo) string {
 	if proc.Name != "" {
 		return fmt.Sprintf("%s (%d)", proc.Name, proc.PID)
