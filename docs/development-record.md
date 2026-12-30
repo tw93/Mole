@@ -4,7 +4,7 @@ This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid
 
 ## 2026-12-30 Status memory pressure
 
-[CLI-SYNC-44](../SYNC.md) and [I-59](incidents.md#incidents) cover `8cf7b040`. With simulated processes on macOS, the dashboards from V1.48.0-windows and `9aaa2d19` named a 100 MiB worker while an idle editor used 10 GiB. The dashboard now names the editor on fresh samples and omits the name on stale ones. The same sample produced identical JSON before and after. Go tests, race detection, vet, Windows lint and both Windows cross-builds passed. Native process readings and release delivery remain unverified.
+[CLI-SYNC-44](../SYNC.md) and [I-59](incidents.md#incidents) cover `07cdd2c3`. With simulated processes on macOS, the dashboards from V1.48.0-windows and `9aaa2d19` named a 100 MiB worker while an idle editor used 10 GiB. The dashboard now names the editor on fresh samples and omits the name on stale ones. The same sample produced identical JSON before and after. Go tests, race detection, vet, Windows lint and both Windows cross-builds passed. Native process readings and release delivery remain unverified.
 
 ## 2026-12-30 Status network rates
 
