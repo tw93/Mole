@@ -719,6 +719,31 @@ EOF
 	[[ "$output" == *"2 entries"* ]]
 }
 
+@test "opt_quarantine_cleanup reports the protected database as skipped, not clean" {
+	local dry
+	for dry in 1 0; do
+		run env HOME="$BATS_TEST_TMPDIR/quarantine-$dry" PROJECT_ROOT="$PROJECT_ROOT" MOLE_DRY_RUN="$dry" \
+			MOLE_UNINSTALL_MODE=0 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/optimize/tasks.sh"
+mkdir -p "$HOME/Library/Preferences"
+db="$HOME/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2"
+sqlite3 "$db" "CREATE TABLE LSQuarantineEvent (id TEXT); INSERT INTO LSQuarantineEvent VALUES ('kept');"
+optimize_outcomes_reset
+execute_optimization quarantine_cleanup
+echo "SKIPPED=$(optimize_outcome_count skipped)"
+echo "ROWS=$(sqlite3 "$db" 'SELECT COUNT(*) FROM LSQuarantineEvent;')"
+EOF
+
+		[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+		[[ "$output" == *"Quarantine cleanup skipped, database is protected"* ]] || { echo "$output"; return 1; }
+		[[ "$output" != *"already clean"* ]] || return 1
+		[[ "$output" == *"SKIPPED=1"* ]] || { echo "$output"; return 1; }
+		[[ "$output" == *"ROWS=1"* ]] || { echo "$output"; return 1; }
+	done
+}
+
 @test "opt_quarantine_cleanup skips when sqlite3 unavailable" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail

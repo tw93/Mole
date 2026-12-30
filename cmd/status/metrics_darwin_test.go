@@ -4,9 +4,12 @@ package main
 
 import (
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
+	stdnet "net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -48,21 +51,32 @@ func TestDarwinHostInfoParity(t *testing.T) {
 }
 
 func TestNetworkIOCountersDarwinParity(t *testing.T) {
-	// gopsutil Darwin IOCounters parses netstat and sums per-AF rows; absolute
-	// byte totals are not comparable to a single NET_RT_IFLIST2 sample. Keep
-	// name coverage against gopsutil and lock byte monotonicity on our path.
+	// gopsutil parses netstat, which reads the full byte counters. They only
+	// grow, so a reading taken between two netstat runs must lie between them.
+	before, err := gopsutilnet.IOCounters(true)
+	if err != nil {
+		t.Fatalf("gopsutil IOCounters(true) error = %v", err)
+	}
+	// Without PATH the netstat fallback cannot stand in for the native read.
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", "")
 	got, err := readDarwinNetIOCounters(true)
 	if err != nil {
 		t.Fatalf("readDarwinNetIOCounters(true) error = %v", err)
 	}
+	t.Setenv("PATH", path)
 	ref, err := gopsutilnet.IOCounters(true)
 	if err != nil {
-		t.Fatalf("gopsutil IOCounters(true) error = %v", err)
+		t.Fatalf("second gopsutil IOCounters(true) error = %v", err)
 	}
 
 	gotMap := make(map[string]gopsutilnet.IOCountersStat, len(got))
 	for _, s := range got {
 		gotMap[s.Name] = s
+	}
+	beforeMap := make(map[string]gopsutilnet.IOCountersStat, len(before))
+	for _, s := range before {
+		beforeMap[s.Name] = s
 	}
 	checked := 0
 	for _, want := range ref {
@@ -72,6 +86,14 @@ func TestNetworkIOCountersDarwinParity(t *testing.T) {
 		}
 		if g.PacketsRecv == 0 && want.PacketsRecv > 0 && want.Name == "lo0" {
 			t.Fatalf("expected non-zero loopback packets on %q", want.Name)
+		}
+		if first, ok := beforeMap[want.Name]; ok {
+			if g.BytesRecv < first.BytesRecv || g.BytesRecv > want.BytesRecv {
+				t.Errorf("%s BytesRecv = %d, netstat read %d then %d", want.Name, g.BytesRecv, first.BytesRecv, want.BytesRecv)
+			}
+			if g.BytesSent < first.BytesSent || g.BytesSent > want.BytesSent {
+				t.Errorf("%s BytesSent = %d, netstat read %d then %d", want.Name, g.BytesSent, first.BytesSent, want.BytesSent)
+			}
 		}
 		checked++
 	}
@@ -103,6 +125,125 @@ func TestNetworkIOCountersDarwinParity(t *testing.T) {
 	allStats, err := readDarwinNetIOCounters(false)
 	if err != nil || len(allStats) != 1 || allStats[0].Name != "all" {
 		t.Fatalf("readDarwinNetIOCounters(false) = %+v, err=%v", allStats, err)
+	}
+}
+
+func TestReadDarwinFullByteCountersKeepsValuesWhenReadFails(t *testing.T) {
+	lo, err := stdnet.InterfaceByName("lo0")
+	if err != nil {
+		t.Fatalf("InterfaceByName(lo0) error = %v", err)
+	}
+	for name, tc := range map[string]struct {
+		iface string
+		index int
+	}{
+		"no such row":            {iface: "lo0", index: 0},
+		"row of other interface": {iface: "en0", index: lo.Index},
+	} {
+		s := gopsutilnet.IOCountersStat{Name: tc.iface, BytesRecv: 7, BytesSent: 9}
+		ok := readDarwinFullByteCounters(&s, uint16(tc.index))
+		if ok || s.BytesRecv != 7 || s.BytesSent != 9 {
+			t.Errorf("%s: ok = %v, counters = %d/%d, want false and 7/9 kept", name, ok, s.BytesRecv, s.BytesSent)
+		}
+	}
+}
+
+func TestParseDarwinIfmibRow(t *testing.T) {
+	// struct ifmibdata holds the name at 0, ifi_ibytes at 116 and ifi_obytes
+	// at 124.
+	const above, below = uint64(0x0000_0005_0000_0007), uint64(0x0000_0000_ffff_fff0)
+	for name, tc := range map[string]struct {
+		iface      string
+		size       uintptr
+		recv, sent uint64
+		ok         bool
+	}{
+		"received above 4 GiB": {iface: "en0", size: 180, recv: above, sent: below, ok: true},
+		"sent above 4 GiB":     {iface: "en0", size: 180, recv: below, sent: above, ok: true},
+		"132 bytes":            {iface: "en0", size: 132, recv: above, sent: above + 1, ok: true},
+		"131 bytes":            {iface: "en0", size: 131, recv: above, sent: above},
+		"other name":           {iface: "en1", size: 180, recv: above, sent: above},
+	} {
+		row := make([]byte, 180)
+		copy(row, "en0")
+		binary.LittleEndian.PutUint64(row[116:], tc.recv)
+		binary.LittleEndian.PutUint64(row[124:], tc.sent)
+
+		s := gopsutilnet.IOCountersStat{Name: tc.iface, BytesRecv: 7, BytesSent: 9}
+		recv, sent := uint64(7), uint64(9)
+		if tc.ok {
+			recv, sent = tc.recv, tc.sent
+		}
+		ok := parseDarwinIfmibRow(&s, row, tc.size)
+		if ok != tc.ok || s.BytesRecv != recv || s.BytesSent != sent {
+			t.Errorf("%s: ok = %v, counters = %d/%d, want %v and %d/%d", name, ok, s.BytesRecv, s.BytesSent, tc.ok, recv, sent)
+		}
+	}
+}
+
+func TestNetworkRatesAcrossFailedFullCounterReads(t *testing.T) {
+	const mib = 1 << 20
+	// Above 4 GiB, so a cut counter can never pass for one of these.
+	rx, tx := uint64(8192*mib), uint64(12288*mib)
+	var loFails, allFail bool
+	old := fullByteCountersFunc
+	t.Cleanup(func() { fullByteCountersFunc = old })
+	fullByteCountersFunc = func(s *gopsutilnet.IOCountersStat, _ uint16) bool {
+		if allFail || (loFails && s.Name == "lo0") {
+			return false
+		}
+		s.BytesRecv, s.BytesSent = rx, tx
+		return true
+	}
+
+	// A netstat stand-in that prints the same counters for lo0.
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho \"lo0 16384 <Link#1> 1 0 $LO_RX 1 0 $LO_TX 0 0\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "netstat"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	// lo0 exists on every Mac; as the default route it passes the noise filter.
+	base := time.Now()
+	c := Collector{cachedNetIPs: map[string]string{}, lastNetIPAt: base, defaultNetInterface: "lo0"}
+	for tick, step := range []struct {
+		loFails, allFail bool
+		rows             int
+		down, up         float64
+	}{
+		{rows: 1},
+		{rows: 1, down: 1, up: 2},
+		{loFails: true},
+		{rows: 1, down: 1, up: 2},
+		{allFail: true, rows: 1, down: 1, up: 2},
+		{rows: 1, down: 1, up: 2},
+	} {
+		loFails, allFail = step.loFails, step.allFail
+		t.Setenv("LO_RX", strconv.FormatUint(rx, 10))
+		t.Setenv("LO_TX", strconv.FormatUint(tx, 10))
+		now := base.Add(time.Duration(tick) * time.Second)
+		var lo []NetworkStatus
+		for _, row := range c.collectNetwork(now) {
+			if row.Name == "lo0" {
+				lo = append(lo, row)
+			}
+		}
+		if len(lo) != step.rows || (step.rows == 1 && (lo[0].RxRateMBs != step.down || lo[0].TxRateMBs != step.up)) {
+			t.Errorf("tick %d: lo0 rows = %+v, want %d at %g down and %g up (MiB/s)", tick, lo, step.rows, step.down, step.up)
+		}
+		// One interface that cannot be read must not cost the others a sample.
+		others := 0
+		for name, sample := range c.prevNet {
+			if name != "lo0" && sample.at.Equal(now) {
+				others++
+			}
+		}
+		if step.loFails && others == 0 {
+			t.Errorf("tick %d: no other interface was sampled while lo0 failed", tick)
+		}
+		rx += mib
+		tx += 2 * mib
 	}
 }
 

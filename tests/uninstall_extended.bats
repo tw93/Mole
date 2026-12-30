@@ -1538,6 +1538,7 @@ apps_data=("1700000000|$HOME/Applications/TraceApp.app|TraceApp|com.example.Trac
 selected_apps=()
 
 _mole_get_display_width_into() { printf -v "$1" '%s' "${#2}"; }
+mole_menu_columns() { echo 80; }
 _mole_format_app_display_into() {
     printf 'format\n' >> "$trace_file"
     printf -v "$1" '%s' "$2"
@@ -1563,6 +1564,8 @@ actual=$(cat "$trace_file")
 INNER
 
     [ "$status" -eq 0 ]
+    # A helper the script forgot to load only shows up as a diagnostic.
+    [ -z "$output" ] || { echo "$output"; return 1; }
 }
 
 @test "select_apps_for_uninstall keeps menu line width within 80 columns for Yesterday items (#1573)" {

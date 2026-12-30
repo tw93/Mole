@@ -1414,6 +1414,13 @@ EOF
     [ "$output" = "short|com.m…ode.ShipIt|微…存目录|" ]
 }
 
+@test "menu width ignores a COLUMNS that is not a plain width" {
+    # Exported, as tput reads it too: it takes 010 for 8 and 0x10 for 16.
+    run env TERM=xterm-256color /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; for c in 55 0 080 010 055 0x10 bad 9223372036854775807; do export COLUMNS=\$c; printf '%s/%s ' \"\$(mole_window_columns)\" \"\$(mole_menu_columns)\"; done" < /dev/null 2> "$BATS_TEST_TMPDIR/err"
+    [ "$status" -eq 0 ] || return 1
+    [ "$output" = "55/55 /80 /80 /80 /80 /80 /80 /80 " ] || { echo "$output"; return 1; }
+}
+
 @test "truncate_by_display_width counts ASCII as one column (#1918)" {
     run /bin/bash -c "export MOLE_BASE_LOADED=1; source '$PROJECT_ROOT/lib/core/ui.sh'; truncate_by_display_width 'abcdefghijklmnop' 10; truncate_by_display_width '中文abcdefghij' 10"
     [ "$status" -eq 0 ]

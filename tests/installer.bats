@@ -49,6 +49,154 @@ EOF
     [ "$(cat "$INSTALLER_WIDTH_TRACE")" = cols ]
 }
 
+@test "installer menu fits its width and clears the header on every draw" {
+    local name width
+    for name in one two three; do
+        /bin/dd if=/dev/zero of="$HOME/Downloads/a-rather-long-installer-name-$name.dmg" \
+            bs=1000 count=0 seek=1000 2> /dev/null
+    done
+
+    # The totals grow on "a" and shrink again on "i". The header needs one row
+    # at 80 columns and two at 40.
+    local cl=$'\r\033[2K' title="Select Installers to Remove" totals expected frames
+    for width in 40 80; do
+        mole_test_fake_command tput "if [[ \"\$1\" == cols ]]; then echo $width; fi"
+
+        # shellcheck disable=SC2016
+        run env MOLE_TEST_MODE=1 WIDTH="$width" /bin/bash -euo pipefail -c '
+            source "$1"
+            scan_all_installers() { scan_installers_in_path "$HOME/Downloads" "$1"; }
+            collect_installers
+            for row in "${DISPLAY_NAMES[@]}"; do
+                # Cursor, checkbox and two spaces take four columns.
+                (($(get_display_width "$row") + 4 <= WIDTH)) || { echo "row wraps: $row"; exit 1; }
+            done
+            show_installer_menu || true
+        ' bash "$PROJECT_ROOT/bin/installer.sh" < <(printf aiq)
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+        expected=""
+        for totals in "0B, 0 selected" "3.0MB, 3 selected" "0B, 0 selected"; do
+            if ((width == 40)); then
+                expected+="$cl$title"$'\n'"$cl$totals"$'\n'
+            else
+                expected+="$cl$title · $totals"$'\n'"$cl"$'\n'
+            fi
+        done
+        # The two header rows of each draw, colors removed.
+        frames=$(printf '%s\n' "$output" | LC_ALL=C sed $'s/\033\\[[0-9;]*m//g' |
+            LC_ALL=C awk 'index($0, "\033[H") { sub(/.*\033\[H/, ""); print; getline; print }')
+        [ "$frames"$'\n' = "$expected" ] || { printf '%q\n' "$frames"; return 1; }
+    done
+}
+
+@test "installer menu keeps the position and huge totals inside a 36-column window" {
+    # shellcheck disable=SC2016 # The fake command runs in a child shell.
+    mole_test_fake_command tput 'if [[ "$1" == cols ]]; then echo 36; fi'
+
+    # Title and "[100/100]" together are 37 columns, and so is the second row
+    # once 100 files of 100 TB are all selected.
+    local downs
+    downs=$(printf '\033[B%.0s' {1..99})
+    # shellcheck disable=SC2016
+    run env MOLE_TEST_MODE=1 /bin/bash -euo pipefail -c '
+        source "$1"
+        names=()
+        for ((i = 0; i < 100; i++)); do
+            names+=("file-$i")
+            INSTALLER_SIZES+=(100000000000000)
+        done
+        select_installers "${names[@]}" || true
+    ' bash "$PROJECT_ROOT/bin/installer.sh" < <(printf '%saq' "$downs")
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+    local cl=$'\r\033[2K' frames
+    frames=$(printf '%s\n' "$output" | LC_ALL=C sed $'s/\033\\[[0-9;]*m//g' |
+        LC_ALL=C awk 'index($0, "\033[H") { sub(/.*\033\[H/, ""); print; getline; print }')
+    [[ "$frames" == *"${cl}Select Installers to Remove"$'\n'"${cl}[100/100] 0B, 0 selected"$'\n'* &&
+        "$frames" == *$'\n'"${cl}[100/100] 10000000.00GB, 100 sel" ]] ||
+        { printf '%q\n' "${frames: -120}"; return 1; }
+    printf '%s\n' "$frames" | LC_ALL=C awk '{ gsub(/\r|\033\[2K/, ""); if (length($0) > 36) exit 1 }'
+}
+
+@test "installer rows fit narrow windows and keep both ends of a name" {
+    # shellcheck disable=SC2016
+    run env MOLE_TEST_MODE=1 /bin/bash -euo pipefail -c '
+        source "$1"
+        # Cursor, checkbox and two spaces take four columns.
+        for width in 36 40 66; do
+            row=$(format_installer_display DesktopTool-universal-installer-arm64.dmg 1000.00GB Downloads "$width")
+            (($(get_display_width "$row") + 4 <= width)) || { echo "row wraps at $width: $row"; exit 1; }
+        done
+        format_installer_display DesktopTool-arm64.dmg 30MB Downloads 40; echo
+        format_installer_display DesktopTool-intel.dmg 30MB Downloads 40; echo
+        format_installer_display DesktopTool-universal-arm64.dmg 30MB Downloads 45; echo
+        format_installer_display DesktopTool-universal-arm64.dmg 30MB Downloads 46; echo
+    ' bash "$PROJECT_ROOT/bin/installer.sh"
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"…arm64.dmg "* && "$output" == *"…intel.dmg "* ]] || { echo "$output"; return 1; }
+    # The middle is cut under 20 columns of name; from 20 on, the end, as before.
+    [[ "$output" == *"Deskto…al-arm64.dmg "* && "$output" == *"DesktopTool-unive... "* ]] ||
+        { echo "$output"; return 1; }
+}
+
+@test "installer menu reads the real terminal width for its header and rows" {
+    command -v python3 > /dev/null 2>&1 || skip "python3 not available"
+    printf x > "$HOME/Downloads/a-rather-long-installer-name.dmg"
+
+    # tput in a command substitution answers 80 here, so this needs a real pty.
+    # shellcheck disable=SC2016
+    local menu='source "$1"
+        scan_all_installers() { scan_installers_in_path "$HOME/Downloads" "$1"; }
+        collect_installers
+        ! show_installer_menu'
+    run env -u COLUMNS MOLE_TEST_MODE=1 python3 - /bin/bash -c "$menu" bash "$PROJECT_ROOT/bin/installer.sh" << 'EOF'
+import fcntl, os, pty, re, select, signal, struct, sys, termios, time
+
+pid, fd = pty.fork()
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 14, 40, 0, 0))
+    os.execv(sys.argv[1], sys.argv[1:])
+
+# One deadline covers drawing and quitting, so a stuck menu cannot hang the run.
+out, status, sent, deadline = b"", None, False, time.monotonic() + 30
+try:
+    while status is None:
+        if time.monotonic() > deadline:
+            raise AssertionError("menu did not finish: %r" % out)
+        if select.select([fd], [], [], 0.1)[0]:
+            try:
+                out += os.read(fd, 65536)
+            except OSError:
+                pass  # the child closed the pty
+        if not sent and b"Q Quit" in out:
+            os.write(fd, b"q")
+            sent = True
+        done, code = os.waitpid(pid, os.WNOHANG)
+        if done:
+            status = code
+finally:
+    if status is None:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+    os.close(fd)
+
+if status != 0:
+    raise AssertionError("menu exited with wait status %d: %r" % (status, out))
+lines = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\r", "", line) for line in out.decode().split("\n")]
+# On one row the header is 44 columns, so it has to take two.
+top = next((i for i, line in enumerate(lines) if "Select Installers" in line), 0)
+if lines[top:top + 2] != ["Select Installers to Remove", "0B, 0 selected"]:
+    raise AssertionError(lines)
+rows = [line for line in lines if "| Download" in line]
+if not rows or any(len(row) > 40 for row in rows):
+    raise AssertionError(rows)
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 # Test arguments
 
 @test "installer.sh rejects unknown options" {
