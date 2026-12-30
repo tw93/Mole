@@ -21,6 +21,9 @@ One entry per run of `.claude/skills/weekly-audit`, newest first, covering Mole 
 | Old `gh` read as a failed attestation; probe failing at random with 126 | Fixed | I-301, I-302 |
 | Repeated GPU and fan readings; mounted volumes offered to the Trash route; unquoted paths in generated scripts | Fixed | I-303 to I-305 |
 | Windows whitelist without a byte order mark, large purge folders, user PATH, menu flicker | Fixed | windows I-50 to I-53 |
+| `mo update` and `install.sh` refusals name the cause and the next step | Fixed, approved by the maintainer | I-311, `7b12f002` |
+| App leftovers skipped at random because of a link to a file | Fixed | I-310, `0ec27f25` |
+| Duplicate maintainer reply on #2175 | Removed | maintainer, 2026-12-30 |
 | Windows Analyze cursor jumped after a rescan and lost measured sizes | Fixed | windows I-56, ported from main |
 
 ### Decided, do not re-report
@@ -32,13 +35,11 @@ One entry per run of `.claude/skills/weekly-audit`, newest first, covering Mole 
 
 ### Open
 
-- Every refusal of `mo update` and `install.sh` naming what to run next is written and tested, and waits for the maintainer because it changes what users read (decide list).
 - `mo update` shows no progress while the attestation is checked.
 - Windows: an uninstaller that is a console program and exits with an error leaves its Windows Terminal tab open, and Mole waits until that tab is closed.
 - #2800 (one-shot disk I/O on windows) was read and is fine to merge; its `I-49` is taken and needs a new number.
 - The bundle ids of Maestro Studio and DevEco Studio were taken from public sources, not from an installed copy.
 - Linux status refreshes thermal, fan and GPU values every 30 seconds; the cost of a live read is not measured.
-- #2175 has two duplicate maintainer replies; deleting one waits for the maintainer.
 
 ## 2026-12-22 Pre-release review of main since V1.77.0
 

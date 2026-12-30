@@ -4,6 +4,17 @@ This is the synchronization entry point for **Mole CLI (macOS)**, branch `main` 
 
 Dated sections whose rows are all closed for every destination move verbatim to [docs/sync-archive.md](docs/sync-archive.md), which stays searchable; a standing decision from an archived section keeps a pointer row in Current disposition.
 
+## 2026-12-30: Restore images, render files, nvm downloads and agent worktree folders
+
+Source: tw93/Mole#2782 to #2785.
+
+| Topic | Status | Source and verification |
+|---|---|---|
+| Finished Apple restore images (`.ipsw`) in Downloads are offered by `mo installer` (#2782) | Implemented (Mole CLI (macOS), `cf37a874`); Pending (Mole Mac: it lists no `.ipsw` in Downloads; decide with its next installers change); Not applicable (Mole CLI (Linux), Mole CLI (Windows), Mole for Windows: Apple Configurator and Finder keep these only on a Mac) | `installer deletes an idle restore image without a password and keeps an open one` |
+| iMovie and Final Cut Pro render files as a review row (#2783) | Implemented (Mole CLI (macOS), `6b3bdd28`); Implemented (Mole Mac for Final Cut Pro, its Final Cut render media row; iMovie libraries stay closed there); Not applicable (the other CLIs, Mole for Windows: Mac apps) | `tests/clean_user_core.bats` |
+| nvm downloads older than 30 days whose version is installed (#2784) | Implemented (Mole CLI (macOS), `eba3d811`); Pending (Mole CLI (Linux): the same layout under `~/.nvm/.cache`; Mole Mac: it has no such row); Not applicable (Mole CLI (Windows), Mole for Windows: nvm-windows keeps no archives) | `tests/clean_dev_caches.bats` |
+| Cursor, Paradev, Superset and OpenCode worktree folders in purge and Large files (#2785) | Implemented (Mole CLI (macOS), `aff0a676`); Pending (Mole CLI (Linux): `lib/purge/scan.sh` and `bin/clean.sh` name Codex, Claude Code and T3 Code only; Mole Mac and Mole CLI (Windows): neither names these four) | `a linked agent folder listed in purge_paths is still searched` |
+
 ## 2026-12-30: Shared cache folders, listed volumes and the review of all three CLIs
 
 Source: a review of all three CLIs; `f5c4eb91` to `ad32dac9` on `main`.

@@ -107,6 +107,7 @@ discover_project_dirs() {
     local discovery_status=0
 
     for path in "${DEFAULT_PURGE_SEARCH_PATHS[@]}"; do
+        mole_purge_agent_root_redirected "$path" && continue
         if [[ -d "$path" ]]; then
             # Resolve to canonical casing to avoid duplicates on
             # case-insensitive filesystems (macOS APFS).
