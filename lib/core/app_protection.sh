@@ -3121,6 +3121,37 @@ get_diagnostic_report_paths_for_app() {
     return 0
 }
 
+# Print the installed files of privileged helpers an app declares.
+#
+# SMJobBless requires the app to list each helper's exact label under
+# SMPrivilegedExecutables, and installs it at two fixed paths. The label
+# need not share the app's bundle id or name (TG Pro installs
+# com.tunabellysoftware.TGFanHelper), so bundle-id and name matching miss it.
+# Exact paths only, and the caller keeps system files review-only.
+# Usage: _mole_uninstall_declared_helper_files <app_path> [library_root]
+_mole_uninstall_declared_helper_files() {
+    local app_info="${1:-}/Contents/Info.plist"
+    local library_root="${2:-/Library}"
+    [[ -n "${1:-}" && -f "$app_info" ]] || return 0
+
+    local labels="" label helper_path
+    labels=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        /usr/bin/plutil -extract SMPrivilegedExecutables raw "$app_info" 2> /dev/null) || return 0
+    while IFS= read -r label; do
+        # Reverse-DNS only, which also rejects slashes, "..", globs and blanks.
+        mole_is_reverse_dns_bundle_id "$label" || continue
+        # Any case: the system volume is usually case-insensitive.
+        [[ "$label" == [Cc][Oo][Mm].[Aa][Pp][Pp][Ll][Ee].* ]] && continue
+        for helper_path in "$library_root/LaunchDaemons/$label.plist" \
+            "$library_root/PrivilegedHelperTools/$label"; do
+            if [[ -e "$helper_path" || -L "$helper_path" ]]; then
+                printf '%s\n' "$helper_path"
+            fi
+        done
+    done <<< "$labels"
+    return 0
+}
+
 # Locate system-level application files
 find_app_system_files() {
     local bundle_id="$1"
@@ -3319,6 +3350,16 @@ find_app_system_files() {
                 fi
             done < "$system_scan_file"
         fi
+    fi
+
+    # Helpers the app declares under a label unrelated to its bundle id or name.
+    # The sibling guard passes "unknown" while another copy survives, and that
+    # copy still needs its helper, so a demoted id skips this lookup too.
+    if mole_is_reverse_dns_bundle_id "$bundle_id"; then
+        local declared_file
+        while IFS= read -r declared_file; do
+            [[ -n "$declared_file" ]] && system_files+=("$declared_file")
+        done < <(_mole_uninstall_declared_helper_files "$app_path")
     fi
 
     # Some vendors name privileged helpers after the product rather than the
