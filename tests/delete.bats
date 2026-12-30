@@ -179,15 +179,17 @@ mount_row() {
     [ "$output" = $'link=refused\ndeep/link=refused\nreal=ok' ]
 }
 
-@test "a doubled slash above a cache child is refused, since no mount is spelled that way" {
+@test "a doubled slash in the path of a cache child is refused" {
     mkdir -p "$HOME/.cache/tool/child"
-    { mount_row /; mount_row "$HOME/.cache/tool/child"; } > "$TEST_ROOT/mountinfo"
-    mole_run core '_MOLE_MOUNTINFO="'"$TEST_ROOT"'/mountinfo"
-        for d in "$HOME/.cache//tool" "$HOME//.cache/tool"; do
-            mole_cache_child_ok "$d/child" "$d" && echo ok || echo refused
-        done'
+    mount_row / > "$TEST_ROOT/mountinfo"
+    mole_run core '_MOLE_MOUNTINFO="'"$TEST_ROOT"'/mountinfo"; tool="$HOME/.cache/tool"
+        check() { mole_cache_child_ok "$1" "$2" && echo ok || echo refused; }
+        check "$tool/child" "$tool"
+        check "$tool//child" "$tool"
+        check "$HOME/.cache//tool/child" "$HOME/.cache//tool"
+        check "$HOME//.cache/tool/child" "$HOME//.cache/tool"'
     [ "$status" -eq 0 ]
-    [ "$output" = $'refused\nrefused' ]
+    [ "$output" = $'ok\nrefused\nrefused\nrefused' ]
 }
 
 @test "a mount table that is empty, cut or fails to read refuses a cache child" {
