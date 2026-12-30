@@ -1057,6 +1057,12 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		for i := range m.history {
 			if !m.history[i].IsOverview {
+				// Changes inside a child don't touch its parent's mtime. Back
+				// must remeasure the parent, and a scan higher up must not
+				// reuse its old subtree total.
+				m.history[i].NeedsRefresh = true
+				delete(m.cache, m.history[i].Path)
+				removeCacheEntry(m.history[i].Path)
 				continue
 			}
 			for j := range m.history[i].Entries {
