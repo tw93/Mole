@@ -305,15 +305,15 @@ _mole_brew_prefetch_cask_info() {
     return 0
 }
 
-# `brew info --cask <token>` for the ownership checks: a prefetched slice
-# when list mode stored one, otherwise a fresh bounded probe.
+# `brew info --cask <token>` for the ownership checks: what the prefetch
+# learned (a stored slice, a timeout or an untrusted-tap refusal, which
+# Homebrew would repeat), otherwise a fresh bounded probe.
 _mole_brew_cask_info() {
     local token="$1"
     if [[ "${_MOLE_BREW_BATCH_INFO_READY:-0}" == 1 ]] && _mole_brew_info_token_is_storable "$token"; then
         if [[ -e "$_MOLE_BREW_BATCH_INFO_DIR/timeout/$token" ]]; then
             return 124
         fi
-        # Asked alone, Homebrew refuses a cask from an untrusted tap again.
         [[ ! -e "$_MOLE_BREW_BATCH_INFO_DIR/refused/$token" ]] || return 1
         if [[ -f "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token" ]]; then
             cat -- "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token"
