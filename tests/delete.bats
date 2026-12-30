@@ -166,10 +166,7 @@ mount_row() {
 @test "under a snapshot a cache child on another device is still refused" {
     # A btrfs subvolume has its own device and no row in the mount table.
     mkdir -p "$HOME/.cache/tool/subvol" "$HOME/.cache/tool/plain"
-    real_stat="$(command -v stat)"
-    real_find="$(command -v find)"
-    fake_command stat 'if [[ "${!#}" == */subvol ]]; then echo 98; echo 99; else exec '"$real_stat"' "$@"; fi'
-    fake_command find "$real_find"' "$@" | sed -z "s|^[0-9]* \\(.*/subvol\\)\$|99 \\1|"'
+    fake_other_device subvol
     mole_run core 'tool="$HOME/.cache/tool"
         mole_mount_snapshot "$tool" || echo snapshot-failed
         for c in subvol plain; do mole_cache_child_ok "$tool/$c" "$tool" && echo "$c=ok" || echo "$c=refused"; done'

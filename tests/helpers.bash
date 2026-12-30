@@ -41,6 +41,15 @@ fake_command() {
     chmod +x "$TEST_ROOT/bin/$name"
 }
 
+# Paths ending in /$1 sit on another device, for stat and for find's %D.
+fake_other_device() {
+    local name="$1" real_stat real_find
+    real_stat="$(command -v stat)"
+    real_find="$(command -v find)"
+    fake_command stat 'if [[ "${!#}" == */'"$name"' ]]; then echo 98; echo 99; else exec '"$real_stat"' "$@"; fi'
+    fake_command find "$real_find"' "$@" | sed -z "s|^[0-9][0-9]* \\(.*/'"$name"'\\)\$|99 \\1|"'
+}
+
 # A fake /proc entry under $1 for code that reads _MOLE_PROC_ROOT:
 # fake_proc <root> <pid> <uid> <comm> <exe or -> [argv...]
 fake_proc() {
