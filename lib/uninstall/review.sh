@@ -127,6 +127,11 @@ _uninstall_own_identifier_data() {
         /var/folders/*/*/C | /var/folders/*/*/T | /private/var/folders/*/*/C | /private/var/folders/*/*/T)
             # `*` crosses `/` in a case pattern: hold the folder to its depth.
             [[ "$parent" =~ ^(/private)?/var/folders/[^/]+/[^/]+/[CT]$ ]] || return 1
+            # Only the main app's exact WebKit service directories are discovered.
+            local helper
+            for helper in "${UNINSTALL_WEBKIT_HELPERS[@]}"; do
+                [[ "$leaf" == "$helper+$id" ]] && return 0
+            done
             ;;
         *) return 1 ;;
     esac

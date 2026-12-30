@@ -598,6 +598,49 @@ EOF
     [[ "$result" != *"darwin-cache/C"$'\n'* ]] || return 1
 }
 
+@test "find_app_files takes only the app's exact Darwin and WebKit directories" {
+    local id="app.hatoba.desktop" root helper result
+    local -a expected=()
+    mole_darwin_user_cache_root() { printf '%s\n' "$HOME/darwin/C"; }
+    _mole_darwin_user_temp_dir() { printf '%s/\n' "$HOME/darwin/T"; }
+    for root in "$HOME/darwin/C" "$HOME/darwin/T"; do
+        expected+=("$root/$id")
+        mkdir -p "$root/$id.beta" "$root/com.apple.WebKit.Other+$id"
+        for helper in GPU Networking WebContent; do
+            expected+=("$root/com.apple.WebKit.$helper+$id")
+            mkdir -p "$root/com.apple.WebKit.$helper" "$root/com.apple.WebKit.$helper+$id.beta" \
+                "$root/com.apple.WebKit.$helper+app.hatoba.other"
+        done
+    done
+    mkdir -p "${expected[@]}" "$HOME/Documents/$id"
+    result=$(find_app_files "$id" Hatoba)
+    diff -u <(printf '%s\n' "${expected[@]}" | sort) <(printf '%s\n' "$result" | sort) || return 1
+
+    # A bundle claiming a WebKit service's own id cannot take the shared root.
+    result=$(find_app_files com.apple.WebKit.GPU Example)
+    [[ -z "$result" ]] || return 1
+}
+
+@test "find_app_files skips uncertain Darwin roots and rejects linked or non-directory leaves" {
+    local id="app.hatoba.desktop" result rc=0
+    mkdir -p "$HOME/darwin/C/$id" "$HOME/darwin/T/$id" "$HOME/other"
+    ln -s "$HOME/other" "$HOME/darwin/T/com.apple.WebKit.GPU+$id"
+    touch "$HOME/darwin/T/com.apple.WebKit.Networking+$id"
+    mole_darwin_user_cache_root() { printf '%s\n' "$HOME/darwin/C"; return 124; }
+    _mole_darwin_user_temp_dir() { printf '%s\n' "$HOME/darwin/T"; }
+    result=$(find_app_files "$id" Hatoba)
+    [[ "$result" == "$HOME/darwin/T/$id" ]] || return 1
+
+    # Failed probes can still have written a path. Never use it or fall back to TMPDIR.
+    mole_darwin_user_cache_root() { printf '%s\n' "$HOME/darwin/C"; }
+    _mole_darwin_user_temp_dir() { printf '%s\n' "$HOME/darwin/T"; return 1; }
+    result=$(TMPDIR="$HOME/darwin/T" find_app_files "$id" Hatoba)
+    [[ "$result" == "$HOME/darwin/C/$id" ]] || return 1
+    _mole_darwin_user_temp_dir() { return 130; }
+    result=$(find_app_files "$id" Hatoba) || rc=$?
+    [[ "$rc" == 130 && -z "$result" ]] || return 1
+}
+
 @test "find_app_files skips the Darwin cache folder when its root cannot be resolved (#1736)" {
     local id="com.example.starry.proplus.8.osx"
     mkdir -p "$HOME/darwin-cache/C/$id"

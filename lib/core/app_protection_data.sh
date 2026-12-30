@@ -652,6 +652,16 @@ readonly DATA_PROTECTED_BUNDLES=(
     "org.sparkle-project.Sparkle*"
 )
 
+# WebKit names per-app Darwin directories <helper>+<bundle id>. Discovery
+# and data review must agree on the helpers, never the shared service roots.
+# In Bash 3.2, readonly NAME=(...) is local when sourced inside a function.
+UNINSTALL_WEBKIT_HELPERS=(
+    com.apple.WebKit.GPU
+    com.apple.WebKit.Networking
+    com.apple.WebKit.WebContent
+)
+readonly UNINSTALL_WEBKIT_HELPERS
+
 # Generic app-name words that collide with many unrelated LaunchAgents/Daemons.
 # find_app_files uses these to prioritize user LaunchAgents. System job review
 # applies the case-insensitive guard in _mole_uninstall_is_common_app_name.
