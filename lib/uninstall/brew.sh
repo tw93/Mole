@@ -45,7 +45,8 @@ _mole_brew_probe() {
         export -f brew
     fi
 
-    HOMEBREW_NO_ENV_HINTS=1 run_with_timeout "$duration" \
+    # brew info downloads each cask's install counts, which no caller reads.
+    HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_ANALYTICS=1 run_with_timeout "$duration" \
         /bin/bash --noprofile --norc -c 'brew "$@"' mole-brew-probe "$@"
 }
 
