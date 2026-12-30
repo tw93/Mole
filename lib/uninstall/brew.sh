@@ -115,9 +115,9 @@ _mole_brew_detection_list() {
 # never reads another cask's output. A chunk whose output does not split into
 # exactly its tokens' blocks in request order can be retried in smaller groups
 # within one inspection budget. A chunk Homebrew refuses over one cask from an
-# untrusted tap is asked again without that cask. Any other failed chunk leaves
-# its tokens to the per-token probe, and so does the refused cask; a signal
-# cancels. A timed-out initial chunk marks its tokens unknown,
+# untrusted tap is asked again without that cask, which counts as a failed
+# lookup. Any other failed chunk leaves its tokens to the per-token probe; a
+# signal cancels. A timed-out initial chunk marks its tokens unknown,
 # as a timed-out per-token probe would, which `--list` shows as no cask. The
 # uninstall scan passes --timeout-to-probe instead: there an unknown owner
 # aborts the whole batch, so a chunk that shared one budget across up to 16
@@ -171,7 +171,8 @@ _mole_brew_prefetch_cask_info() {
     fi
     [[ "${_MOLE_BREW_BATCH_LIST_READY:-0}" == 1 && "${_MOLE_BREW_BATCH_LIST_RC:-1}" -eq 0 ]] || return 0
     [[ -n "${_MOLE_BREW_BATCH_INFO_DIR:-}" && -d "$_MOLE_BREW_BATCH_INFO_DIR" ]] || return 0
-    mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR/ok" "$_MOLE_BREW_BATCH_INFO_DIR/timeout" || return 0
+    mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR/ok" "$_MOLE_BREW_BATCH_INFO_DIR/timeout" \
+        "$_MOLE_BREW_BATCH_INFO_DIR/refused" || return 0
 
     local -a list_tokens=() list_lower=() bundle_names=() base_names=() lower_names=()
     local -a room_names=() room_tokens=() candidates=()
@@ -258,7 +259,11 @@ _mole_brew_prefetch_cask_info() {
             local refused="${BASH_REMATCH[1]}"
             local -a rest=()
             for token in "${chunk[@]}"; do
-                [[ "$token" == "$refused" ]] || rest+=("$token")
+                if [[ "$token" == "$refused" ]]; then
+                    : > "$_MOLE_BREW_BATCH_INFO_DIR/refused/$token" || return 1
+                else
+                    rest+=("$token")
+                fi
             done
             # A name outside this chunk must not queue the same chunk forever.
             if [[ ${#rest[@]} -ge 2 && ${#rest[@]} -lt ${#chunk[@]} ]]; then
@@ -300,14 +305,16 @@ _mole_brew_prefetch_cask_info() {
     return 0
 }
 
-# `brew info --cask <token>` for the ownership checks: a prefetched slice
-# when list mode stored one, otherwise a fresh bounded probe.
+# `brew info --cask <token>` for the ownership checks: what the prefetch
+# learned (a stored slice, a timeout or an untrusted-tap refusal, which
+# Homebrew would repeat), otherwise a fresh bounded probe.
 _mole_brew_cask_info() {
     local token="$1"
     if [[ "${_MOLE_BREW_BATCH_INFO_READY:-0}" == 1 ]] && _mole_brew_info_token_is_storable "$token"; then
         if [[ -e "$_MOLE_BREW_BATCH_INFO_DIR/timeout/$token" ]]; then
             return 124
         fi
+        [[ ! -e "$_MOLE_BREW_BATCH_INFO_DIR/refused/$token" ]] || return 1
         if [[ -f "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token" ]]; then
             cat -- "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token"
             return
