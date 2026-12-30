@@ -614,7 +614,7 @@ purge_artifact_has_authored_content() {
         _purge_not_edit_expression "$path" "$node_marker"
         evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
             \( -name .git -o -name '*-keypair.json' \) -print -quit -o \
-            -type f "${_PURGE_NOT_EDIT_EXPR[@]}" -newer "$node_marker" \
+            -type f -newer "$node_marker" "${_PURGE_NOT_EDIT_EXPR[@]}" \
             -print -quit 2> /dev/null) || probe_rc=$?
     else
         evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
@@ -939,8 +939,8 @@ purge_node_modules_is_protected() {
         probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
         _purge_not_edit_expression "$path" "$marker"
         evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-            -type f "${_PURGE_NOT_EDIT_EXPR[@]}" \
-            -newer "$marker" -print -quit 2> /dev/null) || rc=$?
+            -type f -newer "$marker" "${_PURGE_NOT_EDIT_EXPR[@]}" \
+            -print -quit 2> /dev/null) || rc=$?
         [[ $rc -le 128 ]] || return "$rc"
         [[ $rc -eq 0 ]] || return 2
         [[ -z "$evidence" ]] || return 0
