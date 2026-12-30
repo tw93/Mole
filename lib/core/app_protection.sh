@@ -2486,12 +2486,13 @@ find_app_files() {
         local nsurlsession_dl="$HOME/Library/Caches/com.apple.nsurlsessiond/Downloads/$bundle_id"
         [[ -d "$nsurlsession_dl" ]] && files_to_clean+=("$nsurlsession_dl")
 
-        # Group Containers (special handling)
+        # Keep the validated bundle ID filter case-insensitive so Bash still
+        # decides case and dot boundaries, even with nocasematch enabled.
         if [[ -d ~/Library/Group\ Containers ]]; then
             discovery_scan_rc=0
             _mole_uninstall_materialize_find0 "$discovery_scan_file" \
                 "$HOME/Library/Group Containers" -maxdepth 1 -type d \
-                -print0 || discovery_scan_rc=$?
+                -iname "*$bundle_id*" -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
@@ -2518,7 +2519,8 @@ find_app_files() {
             [[ -d "$derived_root" ]] || continue
             discovery_scan_rc=0
             _mole_uninstall_materialize_find0 "$discovery_scan_file" \
-                "$derived_root" -maxdepth 1 -type d -print0 || discovery_scan_rc=$?
+                "$derived_root" -maxdepth 1 -type d \
+                -iname "*$bundle_id*" -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
@@ -2539,11 +2541,13 @@ find_app_files() {
         done
     fi
 
-    # UUID container names carry no app identity; their owner metadata does.
+    # Match only the UUID shape here. The ownership check still validates
+    # the hex digits and reads the container's owner from its metadata.
     if [[ "$bundle_id_valid" == true && -d "$HOME/Library/Containers" ]]; then
         discovery_scan_rc=0
         _mole_uninstall_materialize_find0 "$discovery_scan_file" \
-            "$HOME/Library/Containers" -mindepth 1 -maxdepth 1 -type d -print0 || discovery_scan_rc=$?
+            "$HOME/Library/Containers" -mindepth 1 -maxdepth 1 -type d \
+            -name '????????-????-????-????-????????????' -print0 || discovery_scan_rc=$?
         if [[ $discovery_scan_rc -ne 0 ]]; then
             rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
             return "$discovery_scan_rc"
