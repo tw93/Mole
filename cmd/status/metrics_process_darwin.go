@@ -124,8 +124,9 @@ type coalitionCPU struct {
 }
 
 type idleOtherProcess struct {
-	key coalitionCPU
-	row ProcessInfo
+	key       coalitionCPU
+	row       ProcessInfo
+	confirmAt time.Time // zero once confirmed
 }
 
 // idleProcess identifies one process and its cumulative CPU time.
@@ -144,28 +145,31 @@ func idleKey(info []byte) idleProcess {
 	}
 }
 
-// A task's CPU time can advance before pth_cpu_usage reflects the burst.
-// Recheck a zero after one process refresh interval before reusing it.
-// A full collection can follow a process-only one much sooner than that.
 type idleSample struct {
 	key       idleProcess
 	confirmAt time.Time // zero once confirmed
+}
+
+// Task and coalition CPU time can advance before thread usage reflects a
+// burst. A zero needs a fresh reading at least one refresh interval later.
+// Earlier samples must neither confirm it nor postpone the deadline.
+func (r *libprocReader) nextIdleCheck(unchanged bool, confirmAt time.Time) time.Time {
+	if !unchanged {
+		return r.sampleAt.Add(processWatchInterval)
+	}
+	if r.sampleAt.Before(confirmAt) {
+		return confirmAt
+	}
+	return time.Time{}
 }
 
 // idleCandidate returns what to remember if usage is zero and whether the
 // last sample already confirmed it, in which case no thread walk is needed.
 func (r *libprocReader) idleCandidate(pid int32, key idleProcess) (idleSample, bool) {
 	last, ok := r.idle[pid]
-	if !ok || last.key != key {
-		return idleSample{key: key, confirmAt: r.sampleAt.Add(processWatchInterval)}, false
-	}
-	if last.confirmAt.IsZero() {
-		return last, true
-	}
-	if !r.sampleAt.Before(last.confirmAt) {
-		last.confirmAt = time.Time{}
-	}
-	return last, false
+	unchanged := ok && last.key == key
+	next := idleSample{key: key, confirmAt: r.nextIdleCheck(unchanged, last.confirmAt)}
+	return next, unchanged && last.confirmAt.IsZero()
 }
 
 // beginSample makes the idle processes found by the last sample the ones
@@ -331,9 +335,8 @@ func (r *libprocReader) zombieParent(pid int32) (int, bool) {
 	return int(kp.Eproc.Ppid), true
 }
 
-// idleOther returns the row ps printed for pid in the last sample when pid
-// showed zero pcpu then and its coalition has used no CPU since. pth_cpu_usage
-// only grows while a thread runs, so ps would print zero again.
+// idleOther reuses a row only after ps confirmed zero pcpu and the
+// coalition has used no CPU since. The confirming sample still runs ps.
 func (r *libprocReader) idleOther(pid int32) (ProcessInfo, bool) {
 	key, ok := r.coalitionKey(pid)
 	if !ok {
@@ -341,7 +344,7 @@ func (r *libprocReader) idleOther(pid int32) (ProcessInfo, bool) {
 	}
 	r.otherKeys[pid] = key
 	last, ok := r.others[pid]
-	if !ok || last.key != key {
+	if !ok || last.key != key || !last.confirmAt.IsZero() {
 		return ProcessInfo{}, false
 	}
 	return last.row, true
@@ -354,8 +357,14 @@ func (r *libprocReader) keepIdleOthers(rows []ProcessInfo) {
 		if row.CPU != 0 || isZombieState(row.State) {
 			continue
 		}
-		if key, ok := r.otherKeys[int32(row.PID)]; ok {
-			r.othersNext[int32(row.PID)] = idleOtherProcess{key: key, row: row}
+		pid := int32(row.PID)
+		if key, ok := r.otherKeys[pid]; ok {
+			last, seen := r.others[pid]
+			r.othersNext[pid] = idleOtherProcess{
+				key:       key,
+				row:       row,
+				confirmAt: r.nextIdleCheck(seen && last.key == key, last.confirmAt),
+			}
 		}
 	}
 }
