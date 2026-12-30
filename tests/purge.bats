@@ -248,26 +248,30 @@ install_project() {
     touch -t 202001020000 "$artifact/$3"
 }
 after_record() { mkdir -p "$(dirname "$1")" && touch -t 202001020001 "$1"; }
+shim() { after_record "$1" && chmod +x "$1"; }
 
 # Brackets are glob characters to find -path.
 install_project "$HOME/www/pnpm[1]" pnpm-lock.yaml .modules.yaml
 # pnpm 9 writes the first two, pnpm 10 all three, pnpm 12 the first and last.
 after_record "$artifact/.pnpm/lock.yaml"
-after_record "$artifact/.bin/example"
+shim "$artifact/.bin/example"
 after_record "$artifact/.pnpm-workspace-state-v1.json"
 report_protection install
 for edit in "$package/index.js" "$artifact/.pnpm/lock.yaml.bak" "$artifact/.bin/store/example/index.js" \
     "$artifact/example/.bin/example" "$artifact/example/.pnpm-workspace-state-v1.json"; do
-    after_record "$edit"
+    shim "$edit"
     report_protection "${edit#"$artifact/"}"
     touch -t 202001010000 "$edit"
 done
+after_record "$artifact/.bin/notes.txt"
+report_protection .bin/notes.txt
+touch -t 202001010000 "$artifact/.bin/notes.txt"
 report_protection restored
 
 # npm links its .bin entries, so a newer regular file there is not its own.
 install_project "$HOME/www/npm" package-lock.json .package-lock.json
 report_protection npm-install
-after_record "$artifact/.bin/example"
+shim "$artifact/.bin/example"
 report_protection npm-bin
 EOF
 
@@ -278,6 +282,7 @@ EOF
 .bin/store/example/index.js=0,0
 example/.bin/example=0,0
 example/.pnpm-workspace-state-v1.json=0,0
+.bin/notes.txt=0,0
 restored=1,1
 npm-install=1,1
 npm-bin=0,0'

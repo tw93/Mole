@@ -554,21 +554,28 @@ _purge_node_modules_marker() {
 
 # Sets _PURGE_NOT_EDIT_EXPR: find tests that leave out files nobody edited when
 # looking in node_modules $1 for files newer than its install record $2. Those
-# are Finder metadata and what pnpm writes after .modules.yaml: its current
-# lockfile, the shims directly in .bin (regular files, where npm makes links)
-# and the workspace state (#2827).
+# are Finder view metadata and the tool caches kept at the top of node_modules:
+# .cache, Vite's cacheDir .vite (vitest keeps its results there), Vite's bundled
+# configs in .vite-temp, and vitest's module cache .vitest-cache. Running the
+# tests once must not keep the folder. pnpm also writes after its own record:
+# its current lockfile, the workspace state and the executable shims directly in
+# .bin, which are regular files where npm makes links (#2827).
 _purge_not_edit_expression() {
     local find_path="$1" marker="$2"
-    _PURGE_NOT_EDIT_EXPR=(! -name '.DS_Store')
-    [[ "${marker##*/}" == ".modules.yaml" ]] || return 0
     find_path="${find_path//\\/\\\\}"
     find_path="${find_path//\*/\\*}"
     find_path="${find_path//\?/\\?}"
     find_path="${find_path//\[/\\[}"
+    _PURGE_NOT_EDIT_EXPR=(
+        ! -name '.DS_Store'
+        ! -path "$find_path/.cache/*" ! -path "$find_path/.vite/*"
+        ! -path "$find_path/.vite-temp/*" ! -path "$find_path/.vitest-cache/*"
+    )
+    [[ "${marker##*/}" == ".modules.yaml" ]] || return 0
     _PURGE_NOT_EDIT_EXPR+=(
         ! -path "$find_path/.pnpm/lock.yaml"
         ! -path "$find_path/.pnpm-workspace-state-v1.json"
-        ! \( -path "$find_path/.bin/*" ! -path "$find_path/.bin/*/*" \)
+        ! \( -perm -u+x -path "$find_path/.bin/*" ! -path "$find_path/.bin/*/*" \)
     )
 }
 
@@ -604,17 +611,10 @@ purge_artifact_has_authored_content() {
         # Avoid -prune on the four disposable tool caches so nested .git
         # directories or keypairs inside them are still caught, while excluding
         # files under those caches from the -newer predicate.
-        local find_path="$path"
-        find_path="${find_path//\\/\\\\}"
-        find_path="${find_path//\*/\\*}"
-        find_path="${find_path//\?/\\?}"
-        find_path="${find_path//\[/\\[}"
         _purge_not_edit_expression "$path" "$node_marker"
         evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
             \( -name .git -o -name '*-keypair.json' \) -print -quit -o \
             -type f "${_PURGE_NOT_EDIT_EXPR[@]}" -newer "$node_marker" \
-            ! -path "$find_path/.cache/*" ! -path "$find_path/.vite/*" \
-            ! -path "$find_path/.vite-temp/*" ! -path "$find_path/.vitest-cache/*" \
             -print -quit 2> /dev/null) || probe_rc=$?
     else
         evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
@@ -937,14 +937,9 @@ purge_node_modules_is_protected() {
     fi
     if [[ "${_PURGE_NODE_MODULES_NEWER_CLEAN:-}" != "$path" ]]; then
         probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
-        # Finder view metadata and the tool caches kept at the top of node_modules
-        # are not package edits: .cache, Vite's cacheDir .vite (vitest keeps its
-        # results there), Vite's bundled configs in .vite-temp, and vitest's module
-        # cache .vitest-cache. Running the tests once must not keep the folder.
         _purge_not_edit_expression "$path" "$marker"
         evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-            -type d \( -path "$path/.cache" -o -path "$path/.vite" -o -path "$path/.vite-temp" \
-            -o -path "$path/.vitest-cache" \) -prune -o -type f "${_PURGE_NOT_EDIT_EXPR[@]}" \
+            -type f "${_PURGE_NOT_EDIT_EXPR[@]}" \
             -newer "$marker" -print -quit 2> /dev/null) || rc=$?
         [[ $rc -le 128 ]] || return "$rc"
         [[ $rc -eq 0 ]] || return 2
