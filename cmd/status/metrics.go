@@ -73,6 +73,7 @@ type MetricsSnapshot struct {
 	Proxy              ProxyStatus        `json:"proxy"`
 	Batteries          []BatteryStatus    `json:"batteries"`
 	TopProcesses       []ProcessInfo      `json:"top_processes"`
+	topMemoryName      string             // The memory leader can be outside the CPU top five.
 	ProcessCollectedAt *time.Time         `json:"process_collected_at,omitempty"`
 	ProcessStale       *bool              `json:"process_stale,omitempty"`
 	ProcessWatch       ProcessWatchConfig `json:"process_watch"`
@@ -507,6 +508,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, uptime uint64, collected 
 		Proxy:              collected.proxyStats,
 		Batteries:          collected.batteryStats,
 		TopProcesses:       topProcs,
+		topMemoryName:      topMemoryProcessName(collected.allProcs),
 		ProcessCollectedAt: processCollectedAt,
 		ProcessStale:       processStale,
 		ProcessWatch:       c.processWatch,
@@ -952,6 +954,16 @@ func topProcesses(processes []ProcessInfo, limit int) []ProcessInfo {
 		top[i] = heap.Pop(h).(ProcessInfo)
 	}
 	return top
+}
+
+func topMemoryProcessName(processes []ProcessInfo) string {
+	var top ProcessInfo
+	for _, proc := range processes {
+		if proc.Memory > top.Memory {
+			top = proc
+		}
+	}
+	return top.Name
 }
 
 func formatProcessLabel(proc ProcessInfo) string {

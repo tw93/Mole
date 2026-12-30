@@ -2,6 +2,10 @@
 
 This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid Windows app or the macOS CLI. Read [AGENTS.md](../AGENTS.md) and the area rules in `.claude/rules/` for current policy and [development pitfalls](development-pitfalls.md) for reusable lessons. Git history retains individual edits; this file records completed batches and their delivery boundaries. Recheck live state before resuming work.
 
+## 2026-12-30 Status memory pressure
+
+[CLI-SYNC-44](../SYNC.md) and [I-59](incidents.md#incidents) cover `8cf7b040`. With simulated processes on macOS, the dashboards from V1.48.0-windows and `9aaa2d19` named a 100 MiB worker while an idle editor used 10 GiB. The dashboard now names the editor on fresh samples and omits the name on stale ones. The same sample produced identical JSON before and after. Go tests, race detection, vet, Windows lint and both Windows cross-builds passed. Native process readings and release delivery remain unverified.
+
 ## 2026-12-30 Status network rates
 
 [CLI-SYNC-43](../SYNC.md) and [I-58](incidents.md#incidents) cover `cc95643a`. With a simulated 8 MiB/s download and a slow drive lookup on macOS, `mo status --watch` showed about 22 then 3.7 MiB/s on both V1.48.0-windows and `182e94cc`. It now reports 8 MiB/s throughout. The Go suite, race tests, vet, Windows lint and both Windows cross-builds passed. Native adapter readings and release delivery remain unverified.
