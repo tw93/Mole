@@ -2229,7 +2229,6 @@ for dot in .vscode .vscode-insiders .cursor; do
     [[ ! -d "$HOME/$dot/extensions/pub.old-1.0.0" ]] || echo "KEPT:$dot"
 done
 EOF
-    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 make_obsolete_extension() {
@@ -2252,6 +2251,7 @@ make_obsolete_extension() {
         done
         for dry in true false; do
             run_obsolete_cleanup_with_editor "$home" "$running" "$dry"
+            [ "$status" -eq 0 ] || { echo "$output"; return 1; }
             kept="" skipped=""
             for editor in 'Code|.vscode|VS Code|Visual Studio Code' \
                 'Code - Insiders|.vscode-insiders|VS Code Insiders|Visual Studio Code - Insiders' \
@@ -2281,6 +2281,7 @@ make_obsolete_extension() {
 
     for running in 'Visual Studio Code|Code' 'Cursor|Cursor'; do
         run_obsolete_cleanup_with_editor "$home" "$running" false
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
         [[ "$output" != *"Obsolete "* ]] || { echo "$output"; return 1; }
         [[ "$output" == *"SKIPPED:Visual Studio Code or Cursor"* ]] || { echo "$output"; return 1; }
         [[ -f "$home/.vscode/extensions/pub.old-1.0.0/extension.js" ]] || return 1
@@ -2288,6 +2289,7 @@ make_obsolete_extension() {
 
     # An editor with a folder of its own does not hold the shared one back.
     run_obsolete_cleanup_with_editor "$home" 'Visual Studio Code - Insiders|Code - Insiders' false
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ ! -e "$home/.vscode/extensions/pub.old-1.0.0" ]] || { echo "$output"; return 1; }
 }
 
