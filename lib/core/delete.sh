@@ -117,7 +117,9 @@ mole_path_is_plain_home_item() {
         dir="${path%/*}"
         [[ -n "$dir" ]] || dir=/
     fi
-    if [[ "$dir$HOME" == *$'\n'* ]]; then
+    if [[ -n "${_MOLE_MOUNT_SNAP_ROOT:-}" && "$dir" == "$_MOLE_MOUNT_SNAP_ROOT" ]]; then
+        resolved="$_MOLE_MOUNT_SNAP_PHYS" home_real="$_MOLE_MOUNT_SNAP_HOME"
+    elif [[ "$dir$HOME" == *$'\n'* ]]; then
         resolved=$(readlink -f -- "$dir" 2> /dev/null) || return 1
         home_real=$(readlink -f -- "$HOME" 2> /dev/null) || return 1
     else
@@ -298,9 +300,12 @@ mole_cache_child_ok() {
     # rm --one-file-system stays on the device of the path it is given, so a
     # child that is itself a mount point (sshfs, a bind mount) would lose its
     # contents. Only children on the cache root's own device are removed.
-    local devs
-    devs=$(stat -c %d -- "$root" "$path" 2> /dev/null) || return 1
-    [[ "$devs" == *$'\n'* && "${devs%%$'\n'*}" == "${devs#*$'\n'}" ]] || return 1
+    if [[ -z "${_MOLE_MOUNT_SNAP_ROOT:-}" || "$root" != "$_MOLE_MOUNT_SNAP_ROOT" ||
+        -z "${_MOLE_MOUNT_SNAP_SAME_DEV["$path"]:-}" ]]; then
+        local devs
+        devs=$(stat -c %d -- "$root" "$path" 2> /dev/null) || return 1
+        [[ "$devs" == *$'\n'* && "${devs%%$'\n'*}" == "${devs#*$'\n'}" ]] || return 1
+    fi
     # A bind mount of a folder on the same filesystem keeps that device, at
     # the child or deeper, and rm would empty the bound folder: any mount
     # point at or below the child refuses it, and so does a table that
