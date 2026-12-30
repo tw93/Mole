@@ -1500,6 +1500,41 @@ EOF
 	[[ "$output" == *"cut answer rc=2"* ]] || { echo "$output"; return 1; }
 }
 
+@test "a receipt scan finds every app with more receipts than file descriptors" {
+	# Bash 3.2 closes a process substitution only when the function returns, so
+	# one per receipt runs out of descriptors and drops the remaining apps.
+	local mock_bin="$HOME/mock-pkgutil-many" i
+	mkdir -p "$mock_bin"
+	for i in {10..89}; do
+		mkdir -p "$HOME/usr-local/Many-$i.app"
+	done
+	cat > "$mock_bin/pkgutil" << MOCK
+#!/bin/bash
+case "\$1" in
+    --pkgs) printf 'com.example.%s\n' {10..89} ;;
+    --files) printf '${HOME#/}/usr-local/Many-%s.app\n' "\${2##*.}" ;;
+esac
+MOCK
+	chmod +x "$mock_bin/pkgutil"
+
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_many_test.sh"
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$mock_bin:/usr/bin:/bin" \
+		MOLE_PKG_RECEIPT_CACHE_DISABLE=1 MOLE_PKG_RECEIPT_SCAN_TIMEOUT=60 \
+		/bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_many_test.sh"
+ulimit -n 64
+pkg_receipt_nonstandard_app_paths --require-complete | grep -c 'Many-'
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == 80 ]] || { echo "$output"; return 1; }
+}
+
 @test "a receipt app missing during the scan returns to the cached complete answer" {
 	# The cache outlives the scan, and the sibling guard reads a hit as a
 	# complete answer. An app that was briefly gone (in the Trash, mid

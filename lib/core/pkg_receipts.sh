@@ -84,8 +84,7 @@ pkg_receipt_nonstandard_app_paths() {
             local cache_header=""
             IFS= read -r cache_header < "$cache_file" || cache_header=""
             if [[ "$cache_header" == "#receipts:$receipts_fingerprint" ]]; then
-                # In a subshell, as in the cache write below: after a failed write
-                # bash 3.2 keeps the text and prints it into the next output.
+                # In a subshell for the same reason as the cache write below.
                 (
                     cache_line_no=0
                     while IFS= read -r cached_app_path; do
@@ -100,10 +99,7 @@ pkg_receipt_nonstandard_app_paths() {
         fi
     fi
 
-    local -a seen_apps=()
-    # The sibling guard calls this without a subshell, several times per
-    # uninstall, so the dedupe set must not outlive the call.
-    local _pkg_seen_set=""
+    local app_paths=""
     # Only a scan that read every receipt may be cached: a complete caller
     # reads a cache hit as proof that no other package owns an app.
     local scan_complete=1
@@ -134,11 +130,11 @@ pkg_receipt_nonstandard_app_paths() {
             fi
         fi
 
-        local pkg_extracted="" pkg_files_rc=0 app_path
+        local pkg_extracted="" pkg_files_rc=0
         # Record every /usr/local/.../*.app and /opt/.../*.app whether or not it
         # exists now: the cache can outlive this scan, and an app that is
         # briefly missing must not disappear until its receipt changes.
-        # Never hold the listing in a variable, an Office one is 4.5 MB. pipefail
+        # The listing can be several MB, so it never goes into a variable. pipefail
         # keeps the status of a listing that failed or timed out.
         pkg_extracted=$("${list_receipt_files[@]}" 2> /dev/null |
             LC_ALL=C /usr/bin/awk -v usr_prefix="/usr/local/" -v opt_prefix="/opt/" '
@@ -175,23 +171,14 @@ pkg_receipt_nonstandard_app_paths() {
             scan_complete=0
         fi
 
-        if [[ -n "$pkg_extracted" ]]; then
-            while IFS= read -r app_path; do
-                [[ -n "$app_path" ]] || continue
-                case $'\n'"${_pkg_seen_set:-}"$'\n' in
-                    *$'\n'"$app_path"$'\n'*) continue ;;
-                esac
-                _pkg_seen_set="${_pkg_seen_set:+${_pkg_seen_set}$'\n'}${app_path}"
-                seen_apps+=("$app_path")
-            done < <(printf '%s\n' "$pkg_extracted")
-        fi
+        [[ -z "$pkg_extracted" ]] || app_paths+="$pkg_extracted"$'\n'
     done < <(printf '%s\n' "$pkgs_output")
 
-    if [[ ${#seen_apps[@]} -gt 0 ]]; then
-        local seen_app
-        if ! for seen_app in "${seen_apps[@]}"; do
-            if [[ -d "$seen_app" ]]; then
-                printf '%s\n' "$seen_app"
+    if [[ -n "$app_paths" ]]; then
+        local app_path
+        if ! printf '%s' "$app_paths" | while IFS= read -r app_path; do
+            if [[ -d "$app_path" ]]; then
+                printf '%s\n' "$app_path"
             fi
         done | sort -u; then
             [[ "$require_complete" == "1" ]] && return 2
@@ -213,10 +200,12 @@ pkg_receipt_nonstandard_app_paths() {
         local cache_tmp
         cache_tmp=$(mktemp "${TMPDIR:-/tmp}/mole.pkg_receipts.XXXXXX" 2> /dev/null || true)
         if [[ -n "$cache_tmp" ]]; then
-            # A list cut short by a full disk must not become the cache.
+            # A list cut short by a full disk must not become the cache. The
+            # subshell is for bash 3.2: after a failed write it keeps the text and
+            # prints it into the next output.
             (
                 printf '#receipts:%s\n' "$receipts_fingerprint" || exit 1
-                [[ ${#seen_apps[@]} -eq 0 ]] || printf '%s\n' "${seen_apps[@]}" | sort -u
+                printf '%s' "$app_paths" | sort -u
             ) > "$cache_tmp" && mv -f "$cache_tmp" "$cache_file" 2> /dev/null ||
                 rm -f "$cache_tmp" 2> /dev/null || true
         fi
