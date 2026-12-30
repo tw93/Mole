@@ -951,6 +951,32 @@ EOF
     [ "$result" = "not-protected" ]
 }
 
+@test "should_protect_path keeps a protected product's folders as the product spells them" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF2'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+for name in Backblaze BackblazeGUIInstaller Dropbox Tailscale ZeroTier NordVPN ExpressVPN \
+    ProtonVPN Surfshark Windscribe "Mullvad VPN" NekoRay nekoray WireGuard; do
+    for root in "$HOME/Library/Logs" "$HOME/Library/Caches" "/Library/Logs"; do
+        should_protect_path "$root/$name" || { echo "exposed: $root/$name"; exit 1; }
+        should_protect_path "$root/$name/inner.log" || { echo "exposed: $root/$name/inner.log"; exit 1; }
+    done
+done
+for path in "/Library/Backblaze.bzpkg" "/Library/Application Support/ZeroTier/One"; do
+    should_protect_path "$path" || { echo "exposed: $path"; exit 1; }
+done
+# A project that lives in Dropbox, is named after one of them, or both, stays
+# purgeable, and so does what Xcode built from it.
+for path in "$HOME/Dropbox/app/node_modules" "$HOME/Library/CloudStorage/Dropbox/app/node_modules" \
+    "$HOME/Library/CloudStorage/Dropbox/Tailscale-tools/node_modules" \
+    "$HOME/Library/Developer/Xcode/DerivedData/MullvadVPN-abcd" \
+    "$HOME/www/Tailscale-tools/node_modules" "$HOME/Library/Caches/Ordinary"; do
+    ! should_protect_path "$path" || { echo "kept: $path"; exit 1; }
+done
+EOF2
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "protected bundle alternation matches exactly what each pattern matches alone" {
     run env HOME="$HOME" /bin/bash --noprofile --norc <<'EOF2'
 set -euo pipefail
