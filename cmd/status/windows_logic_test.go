@@ -272,6 +272,32 @@ func TestCollectDiskIOBoundsAShortSampleGap(t *testing.T) {
 	}
 }
 
+func TestCollectTimesNetworkAtCounterRead(t *testing.T) {
+	stubPlatform(t)
+	c := NewCollector(ProcessWatchOptions{})
+	start := time.Now().Add(-time.Second) // Stay above the minimum sample interval.
+	c.primeNetworkCounters(start)
+
+	var adaptersReady, polled time.Time
+	readNetAdaptersFn = func() ([]netAdapter, error) {
+		adaptersReady = time.Now()
+		return []netAdapter{{Name: "Ethernet"}}, nil
+	}
+	readNetCountersFn = func() (map[string]netCounter, error) {
+		polled = time.Now()
+		return map[string]netCounter{"Ethernet": {rx: 1 << 20}}, nil
+	}
+	got, err := c.Collect()
+	if err != nil || len(got.Network) != 1 {
+		t.Fatalf("network = %+v, err = %v", got.Network, err)
+	}
+	// The interval for 1 MiB received ends between adapter lookup and the poll.
+	low, high := 1/polled.Sub(start).Seconds(), 1/adaptersReady.Sub(start).Seconds()
+	if rate := got.Network[0].RxRateMBs; rate < low || rate > high {
+		t.Fatalf("download = %v MiB/s, want between %v and %v", rate, low, high)
+	}
+}
+
 func TestCollectNetworkListsRoutedTunnelOnlyAndShowsDefaultIP(t *testing.T) {
 	stubPlatform(t)
 	c := NewCollector(ProcessWatchOptions{})

@@ -386,7 +386,7 @@ func (c *Collector) collect(includeProcesses, full bool) (MetricsSnapshot, error
 		func() error { return memErr },
 		func() (err error) { collected.diskStats, err = readDisksFunc(next.external); return },
 		func() error { collected.diskIO = c.collectDiskIO(time.Now()); return nil },
-		func() error { collected.netStats = c.collectNetwork(now, adapters); return nil },
+		func() error { collected.netStats = c.collectNetwork(time.Now(), adapters); return nil },
 	}
 	if includeProcesses {
 		tasks = append(tasks, func() error { return c.collectProcessesInto(&collected) })
