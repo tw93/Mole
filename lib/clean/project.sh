@@ -578,6 +578,12 @@ purge_artifact_has_authored_content() {
     # command-probe one.
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
     local probe_rc=0
+    # A local Terraform state is the only record of what an apply created, and
+    # Terragrunt keeps it inside the cache folder this command offers.
+    # .terraform/terraform.tfstate only names the backend; init writes it again.
+    local -a authored=('(' -name .git -o -name '*-keypair.json'
+        -o -iname '*.tfstate*' ! -type d
+        ! -path '*/.terraform/terraform.tfstate' ! -path '*/.terraform/terraform.tfstate.backup' ')')
     local node_marker="${_PURGE_CHECK_NODE_MARKER:-}"
     if [[ -n "$node_marker" ]]; then
         # Merge authored-content and post-install edit checks into one tree walk.
@@ -590,22 +596,22 @@ purge_artifact_has_authored_content() {
         find_path="${find_path//\?/\\?}"
         find_path="${find_path//\[/\\[}"
         evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-            \( -name .git -o -name '*-keypair.json' \) -print -quit -o \
+            "${authored[@]}" -print -quit -o \
             -type f ! -name '.DS_Store' -newer "$node_marker" \
             ! -path "$find_path/.cache/*" ! -path "$find_path/.vite/*" \
             ! -path "$find_path/.vite-temp/*" ! -path "$find_path/.vitest-cache/*" \
             -print -quit 2> /dev/null) || probe_rc=$?
     else
         evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-            \( -name .git -o -name '*-keypair.json' \) -print -quit 2> /dev/null) || probe_rc=$?
+            "${authored[@]}" -print -quit 2> /dev/null) || probe_rc=$?
     fi
     [[ $probe_rc -le 128 ]] || return "$probe_rc"
     [[ $probe_rc -eq 0 ]] || return 2
     if [[ -n "$evidence" ]]; then
         local evidence_base="${evidence##*/}"
-        if [[ "$evidence_base" == ".git" || "$evidence_base" == *-keypair.json ]]; then
-            return 0
-        fi
+        case "$evidence_base" in
+            .git | *-keypair.json | *.[Tt][Ff][Ss][Tt][Aa][Tt][Ee]*) return 0 ;;
+        esac
         # Matched a post-install edit under node_modules. Defer protection to
         # purge_node_modules_is_protected so in_use/launch_agent can still set
         # PURGE_PROTECTION_REASON first.
