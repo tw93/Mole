@@ -1377,7 +1377,13 @@ brew() {
     block_beta=$(printf '==> beta (Beta): 2.0\nBeta.app (App)\n')
     block_gamma=$(printf '==> gamma: 3.0\n%s\n' "$HOME/Applications/Gamma.app")
     case "$*" in
-        "list --cask") printf '%s\n' alpha beta gamma unrelated ;;
+        "list --cask") printf '%s\n' alpha beta gamma unrelated; return 0 ;;
+    esac
+    if [[ "$BREW_INFO_MODE" == untrusted && "$*" == *beta* ]]; then
+        printf '%s\n' "Error: Refusing to load cask user/tap/beta from untrusted tap user/tap." >&2
+        return 1
+    fi
+    case "$*" in
         "info --cask alpha") printf '%s\n' "$block_alpha" ;;
         "info --cask beta") printf '%s\n' "$block_beta" ;;
         "info --cask gamma") printf '%s\n' "$block_gamma" ;;
@@ -1386,8 +1392,15 @@ brew() {
                 split) printf '%s\n\n%s\n\n%s\n' "$block_alpha" "$block_beta" "$block_gamma" ;;
                 # Homebrew titles a cask outside homebrew/cask as user/tap/token.
                 tapped) printf '%s\n\n%s\n\n%s\n' "$block_alpha" "${block_beta/==> /==> user/tap/}" "${block_gamma/==> /==> user/tap/}" ;;
+                untrusted) printf '%s\n\n%s\n' "$block_alpha" "$block_gamma" ;;
                 unordered) printf '%s\n\n%s\n\n%s\n' "$block_beta" "$block_alpha" "$block_gamma" ;;
                 failed) printf '%s\n' "$block_alpha"; return 1 ;;
+                refuses-other)
+                    # Stop a scan that would ask forever.
+                    [[ $(grep -c . "$HOME/brew-calls") -lt 10 ]] || return 130
+                    printf '%s\n' "Error: Refusing to load cask user/tap/other from untrusted tap user/tap." >&2
+                    return 1
+                    ;;
                 timeout) return 124 ;;
                 signal) return 130 ;;
             esac
@@ -1442,9 +1455,21 @@ list_mode_info_calls() {
     [[ "$output" == *'"name": "Beta", "bundle_id": "com.example.beta", "source": "App"'* ]]
 }
 
+@test "uninstall --list asks again for the other casks when Homebrew refuses an untrusted one" {
+    run_list_mode_brew_case untrusted
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"rc=0"* ]] || return 1
+    # Only the refused cask is left to a probe of its own.
+    [[ "$(grep '^info --cask' "$HOME/brew-calls")" == "info --cask alpha beta gamma"$'\n'"info --cask alpha gamma"$'\n'"info --cask beta" ]] ||
+        { cat "$HOME/brew-calls"; return 1; }
+    [[ "$output" == *'"name": "Alpha", "bundle_id": "com.example.alpha", "source": "Homebrew", "uninstall_name": "alpha"'* ]] || return 1
+    [[ "$output" == *'"name": "Gamma", "bundle_id": "com.example.gamma", "source": "Homebrew", "uninstall_name": "gamma"'* ]] || return 1
+    [[ "$output" == *'"name": "Beta", "bundle_id": "com.example.beta", "source": "App"'* ]]
+}
+
 @test "uninstall --list falls back to per-token brew info when the batch cannot be split" {
     local mode
-    for mode in unordered failed; do
+    for mode in unordered failed refuses-other; do
         run_list_mode_brew_case "$mode"
         [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
         [[ "$(list_mode_info_calls)" -eq 4 ]] || { echo "$mode"; cat "$HOME/brew-calls"; return 1; }
