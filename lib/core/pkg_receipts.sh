@@ -102,75 +102,40 @@ pkg_receipt_nonstandard_app_paths() {
     # Only a scan that read every receipt may be cached: a complete caller
     # reads a cache hit as proof that no other package owns an app.
     local scan_complete=1
-    local scan_start=$SECONDS
     local scan_timeout="${MOLE_PKG_RECEIPT_SCAN_TIMEOUT:-8}"
     local scan_deadline=0
     if [[ "$scan_timeout" =~ ^[0-9]+$ && $scan_timeout -gt 0 ]]; then
-        scan_deadline=$((scan_start + scan_timeout))
+        scan_deadline=$((SECONDS + scan_timeout))
     elif [[ "$require_complete" == "1" ]]; then
         return 2
     fi
     local pkg_id
     while IFS= read -r pkg_id; do
-        if [[ "$scan_timeout" =~ ^[0-9]+$ && $scan_timeout -gt 0 && $((SECONDS - scan_start)) -ge $scan_timeout ]]; then
-            [[ "$require_complete" == "1" ]] && return 124
-            scan_complete=0
-            break
-        fi
-
         [[ -n "$pkg_id" ]] || continue
         [[ "$pkg_id" =~ ^com\.apple\. ]] && continue
 
-        local pkg_files=""
-        local pkg_files_rc=0
-        if [[ "$require_complete" == "1" ]]; then
+        local -a list_receipt_files=(pkgutil --files "$pkg_id")
+        if [[ $scan_deadline -gt 0 ]]; then
             local remaining=$((scan_deadline - SECONDS))
-            [[ $remaining -gt 0 ]] || return 124
+            if [[ $remaining -le 0 ]]; then
+                [[ "$require_complete" == "1" ]] && return 124
+                scan_complete=0
+                break
+            fi
             if declare -f run_with_timeout > /dev/null 2>&1; then
-                pkg_files=$(run_with_timeout "$remaining" \
-                    pkgutil --files "$pkg_id" 2> /dev/null) || pkg_files_rc=$?
-            else
-                pkg_files=$(pkgutil --files "$pkg_id" 2> /dev/null) || pkg_files_rc=$?
+                list_receipt_files=(run_with_timeout "$remaining" "${list_receipt_files[@]}")
             fi
-            if [[ $pkg_files_rc -ne 0 ]]; then
-                mole_rc_timeout_or_signal "$pkg_files_rc" && return "$pkg_files_rc"
-                return 2
-            fi
-        else
-            if [[ $scan_deadline -gt 0 ]]; then
-                local remaining=$((scan_deadline - SECONDS))
-                if [[ $remaining -le 0 ]]; then
-                    scan_complete=0
-                    break
-                fi
-                if declare -f run_with_timeout > /dev/null 2>&1; then
-                    pkg_files=$(run_with_timeout "$remaining" \
-                        pkgutil --files "$pkg_id" 2> /dev/null) || pkg_files_rc=$?
-                else
-                    pkg_files=$(pkgutil --files "$pkg_id" 2> /dev/null) || pkg_files_rc=$?
-                fi
-            else
-                pkg_files=$(pkgutil --files "$pkg_id" 2> /dev/null) || pkg_files_rc=$?
-            fi
-            [[ $pkg_files_rc -eq 0 ]] || scan_complete=0
-        fi
-        [[ -n "$pkg_files" ]] || continue
-        case "$pkg_files" in
-            *.[aA][pP][pP]*) ;;
-            *) continue ;;
-        esac
-
-        if [[ "$scan_timeout" =~ ^[0-9]+$ && $scan_timeout -gt 0 && $((SECONDS - scan_start)) -ge $scan_timeout ]]; then
-            [[ "$require_complete" == "1" ]] && return 124
-            scan_complete=0
-            break
         fi
 
-        local pkg_extracted="" app_path
+        local pkg_extracted="" pkg_files_rc=0 app_path
         # Record every /usr/local/.../*.app and /opt/.../*.app whether or not it
         # exists now: the cache can outlive this scan, and an app that is
         # briefly missing must not disappear until its receipt changes.
-        pkg_extracted=$(LC_ALL=C /usr/bin/awk -v usr_prefix="/usr/local/" -v opt_prefix="/opt/" '
+        # The listing goes straight to awk: an Office receipt is 4.5 MB, and
+        # holding it in a variable cost bash more time than pkgutil itself.
+        # pipefail keeps the status of a listing that failed or timed out.
+        pkg_extracted=$("${list_receipt_files[@]}" 2> /dev/null |
+            LC_ALL=C /usr/bin/awk -v usr_prefix="/usr/local/" -v opt_prefix="/opt/" '
             {
                 line = $0
                 sub(/^\//, "", line)
@@ -195,7 +160,14 @@ pkg_receipt_nonstandard_app_paths() {
                     pos = pos + 3 + rest_pos
                 }
             }
-        ' <<< "$pkg_files") || pkg_extracted=""
+        ') || pkg_files_rc=$?
+        if [[ $pkg_files_rc -ne 0 ]]; then
+            if [[ "$require_complete" == "1" ]]; then
+                mole_rc_timeout_or_signal "$pkg_files_rc" && return "$pkg_files_rc"
+                return 2
+            fi
+            scan_complete=0
+        fi
 
         if [[ -n "$pkg_extracted" ]]; then
             while IFS= read -r app_path; do
