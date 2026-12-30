@@ -189,8 +189,8 @@ format_deferred_cleanup_families() {
 # The critical-disk thresholds of `mo status` (diskIsCritical in
 # cmd/status/metrics_health.go), which Mole Mac and Mole for Windows share: at
 # least 90% used with under 30 GB (decimal) free. Clean applies them to the df
-# reading its Free space line prints. `mo status` reads the startup disk through
-# Finder, which counts purgeable space as free, so near the line the two can
+# reading its Free space line prints. `mo status` reads the free space Finder
+# shows, which counts purgeable space as free, so near the line the two can
 # disagree; the hint follows the number printed right above it.
 readonly MOLE_DISK_CRITICAL_PERCENT=90
 readonly MOLE_DISK_CRITICAL_FREE_KB=29296875
