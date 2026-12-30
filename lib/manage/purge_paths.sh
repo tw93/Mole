@@ -80,7 +80,7 @@ manage_purge_paths() {
     if [[ $custom_count -gt 0 ]]; then
         echo -e "${GRAY}Using custom config with $custom_count paths${NC}"
     else
-        echo -e "${GRAY}Using ${#DEFAULT_PURGE_SEARCH_PATHS[@]} default paths${NC}"
+        echo -e "${GRAY}Using ${#PURGE_SEARCH_PATHS[@]} default paths${NC}"
     fi
 
     echo ""
