@@ -103,19 +103,32 @@ _mole_mounts_at_or_below() {
         END { exit found ? 0 : 1 }' "$_MOLE_MOUNTINFO" 2> /dev/null
 }
 
-# Takes the snapshot mole_mount_within reads for paths below the folder $1:
-# its physical path and the mount points at or below it. The caller declares
-# _MOLE_MOUNT_SNAP_ROOT, _MOLE_MOUNT_SNAP_PHYS and _MOLE_MOUNT_SNAP_LIST local.
-# On failure no snapshot is set, so every check reads the table itself and
-# refuses when it cannot.
+# The home's physical path and the children of the snapshot's folder that sit
+# on its device. Meaningful only while _MOLE_MOUNT_SNAP_ROOT is set.
+_MOLE_MOUNT_SNAP_HOME=""
+declare -gA _MOLE_MOUNT_SNAP_SAME_DEV=()
+
+# Takes the snapshot mole_mount_within and mole_cache_child_ok read for paths
+# below the folder $1: its physical path, the home's, the mount points at or
+# below it and the children on its device, so a cache of thousands of packages
+# starts no process per child. The caller declares _MOLE_MOUNT_SNAP_ROOT,
+# _MOLE_MOUNT_SNAP_PHYS and _MOLE_MOUNT_SNAP_LIST local. On failure no snapshot
+# is set, so every check reads the table itself and refuses when it cannot.
 mole_mount_snapshot() {
-    local root="$1" phys esc list rc=0
+    local root="$1" phys esc list rc=0 entry root_dev=""
     _MOLE_MOUNT_SNAP_ROOT="" _MOLE_MOUNT_SNAP_PHYS="" _MOLE_MOUNT_SNAP_LIST=""
+    _MOLE_MOUNT_SNAP_SAME_DEV=()
     [[ "$root" == /* && "$root" != / && "$root" != */ ]] || return 1
     phys=$(readlink -e -- "$root" 2> /dev/null) || return 1
     _mole_escape_mount esc "$phys"
     list=$(_mole_mounts_at_or_below "$esc") || rc=$?
     ((rc <= 1)) || return 1
+    _MOLE_MOUNT_SNAP_HOME=$(readlink -f -- "$HOME" 2> /dev/null) || return 1
+    # The folder itself comes first. A child missing here is asked on its own.
+    while IFS= read -r -d '' entry; do
+        [[ -n "$root_dev" ]] || root_dev="${entry%% *}"
+        [[ "${entry%% *}" != "$root_dev" ]] || _MOLE_MOUNT_SNAP_SAME_DEV["${entry#* }"]=1
+    done < <(find "$root" -maxdepth 1 -printf '%D %p\0' 2> /dev/null)
     _MOLE_MOUNT_SNAP_ROOT="$root" _MOLE_MOUNT_SNAP_PHYS="$phys" _MOLE_MOUNT_SNAP_LIST="$list"
 }
 
