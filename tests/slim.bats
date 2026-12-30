@@ -323,7 +323,9 @@ slim_env() {
 			exec 2> /dev/null
 			slim_skip_reason() { :; }
 			slim_signing_team() { echo ABCDE12345; }
+			ps -o pgid= -p $$ > "$CHECK_PIDS.groups"
 			slim_plan_app() {
+				/bin/sh -c "ps -o pgid= -p \$\$" >> "$CHECK_PIDS.groups"
 				create_temp_file > /dev/null
 				# Two is stopped inside its plan, several processes below its check.
 				[[ "$1" != *Two.app ]] || nested=$(spctl plan)
@@ -343,6 +345,8 @@ slim_env() {
 
 		[ "$status" -eq "$expected" ] || { echo "$signal: $status $output"; return 1; }
 		[[ "$output" != *"not interrupted"* ]] || return 1
+		# In a shared group, macOS can send HUP to the caller too (GitHub runners).
+		[ "$(sort -u "$pids.groups" | grep -c .)" -eq 3 ] || { echo "$signal: shared process group"; return 1; }
 		while read -r pid; do
 			! kill -0 "$pid" 2> /dev/null || { echo "$signal left check $pid running"; return 1; }
 		done < "$pids"

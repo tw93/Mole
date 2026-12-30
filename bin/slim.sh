@@ -66,13 +66,16 @@ slim_end_app_checks() {
         for pid in $level; do
             kill -STOP "$pid" 2> /dev/null || true
         done
-        checks+="$level"$'\n'
+        # Deepest first: killing a parent can make macOS wake its children.
+        checks="$level"$'\n'"$checks"
         level=$(pgrep -P "${level//$'\n'/,}" || true)
     done
     for pid in $checks; do
         kill -KILL "$pid" 2> /dev/null || true
     done
-    { wait; } 2> /dev/null || true
+    # By PID: a bare wait lets Bash 3.2 print "Killed: 9" for the last check.
+    # shellcheck disable=SC2086 # One argument per process.
+    { wait $1; } 2> /dev/null || true
 }
 
 cleanup() {
@@ -84,6 +87,9 @@ cleanup() {
     show_cursor
     slim_end_app_checks "$(jobs -pr)"
     cleanup_temp_files
+    # The scan sends stderr to /dev/null while it starts a check, and a signal
+    # then would leave the spinner's line on screen.
+    [[ ! -t 1 ]] || printf '\r\033[2K'
     # Close any open slim session opened by this invocation before an early
     # exit or signal trap. Normal runs already closed it via
     # slim_end_operation_session and cleared SLIM_SESSION_OPENED.
@@ -581,6 +587,8 @@ slim_plan_app() {
 # app is out of scope. The scan runs several of these at once.
 slim_scan_app() {
     local app="$1" plan_file="$2"
+    # In its own process group, `stty tostop` would stop it at a --debug line.
+    trap '' TTOU
     local reason
     reason=$(slim_skip_reason "$app" false)
     if [[ -n "$reason" ]]; then
@@ -648,8 +656,15 @@ collect_slim_candidates() {
     local -a pids=()
     local max_jobs=12 i slot done_pid
     for ((i = 0; i < ${#apps[@]}; i++)); do
-        slim_scan_app "${apps[i]}" "$scan_dir/$i.plan" > "$scan_dir/$i.row" < /dev/null &
-        pids+=("$!")
+        # A process group of its own: macOS can send HUP to a whole group that
+        # has a frozen process, and slim_end_app_checks freezes these. With
+        # set -m, `bash -c` (the tests) reports finished jobs on stderr.
+        {
+            set -m
+            slim_scan_app "${apps[i]}" "$scan_dir/$i.plan" > "$scan_dir/$i.row" < /dev/null 2>&3 3>&- &
+            pids+=("$!")
+            set +m
+        } 3>&2 2> /dev/null
         [[ ${#pids[@]} -ge $max_jobs ]] || continue
         done_pid=""
         mole_wait_for_any_worker done_pid "${pids[@]}" || true
