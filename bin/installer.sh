@@ -167,8 +167,9 @@ is_installer_zip() {
     if [[ $rc -eq 0 ]]; then
         duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_SHORT_QUERY_SEC" "$deadline") || rc=$?
         if [[ $rc -eq 0 ]]; then
+            # shellcheck disable=SC2016 # $0 is the current archive entry in awk.
             run_with_timeout "$duration" awk -v cap="$MAX_ZIP_ENTRIES" '
-                NR <= cap && /\.(app|pkg|dmg|xip)(\/|$)/ { found=1 }
+                NR <= cap && tolower($0) ~ /\.(app|pkg|dmg|xip)(\/|$)/ { found=1 }
                 END { exit found ? 0 : 1 }
             ' "$listing" || rc=$?
         fi

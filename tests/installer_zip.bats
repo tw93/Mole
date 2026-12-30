@@ -327,6 +327,46 @@ EOF
     done
 }
 
+@test "scan_installers_in_path matches mixed-case installer entries inside ZIPs" {
+    if ! require_zip_support; then
+        skip "zip and a ZIP listing tool are required"
+    fi
+
+    local fixtures="$BATS_TEST_TMPDIR/ZIP files"
+    mkdir -p "$fixtures" "$BATS_TEST_TMPDIR/Demo.ApP/Contents"
+    (
+        cd "$BATS_TEST_TMPDIR" || exit 1
+        touch Demo.ApP/Contents/Info.plist Setup.PKG Image.DmG Tools.XIP Control.pkg Notes.PKG.txt ReadmeXIP
+        zip -q "$fixtures/App.zip" Demo.ApP/Contents/Info.plist
+        zip -q "$fixtures/Control.zip" Control.pkg
+        zip -q "$fixtures/Package.zip" Setup.PKG
+        zip -q "$fixtures/Image.zip" Image.DmG
+        zip -q "$fixtures/Tools.zip" Tools.XIP
+        zip -q "$fixtures/Personal.zip" Notes.PKG.txt ReadmeXIP
+    )
+
+    local tool expected failed=0
+    expected=$(printf '%s\n' "$fixtures"/{App,Control,Image,Package,Tools}.zip)
+    for tool in zipinfo unzip; do
+        command -v "$tool" > /dev/null 2>&1 || continue
+        # shellcheck disable=SC2016 # The child shell expands its positional arguments.
+        run env MOLE_TEST_MODE=1 /bin/bash -euo pipefail -c '
+            source "$1"
+            if [[ "$3" == unzip ]]; then
+                ZIP_LIST_CMD=(unzip -Z -1)
+            else
+                ZIP_LIST_CMD=(zipinfo -1)
+            fi
+            scan_installers_in_path "$2" | tr "\000" "\n" | sort
+        ' bash "$PROJECT_ROOT/bin/installer.sh" "$fixtures" "$tool"
+        if [[ "$status" -ne 0 || "$output" != "$expected" ]]; then
+            printf '%s returned %s and listed\n%s\n' "$tool" "$status" "$output"
+            failed=1
+        fi
+    done
+    [ "$failed" -eq 0 ]
+}
+
 # Failure path tests for scan_installers_in_path
 
 @test "scan_installers_in_path: skips corrupt ZIP files" {
