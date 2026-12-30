@@ -2609,23 +2609,22 @@ printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > /dev/null 2>&1
 [[ -f "$HOME/Library/Preferences/SharedName.plist" ]] || { echo "WRONG: shared-name prefs removed (case 2)"; exit 1; }
 [[ ! -f "$HOME/login.log" ]] || { echo "WRONG: login item removed on colliding name (case 2)"; exit 1; }
 
-# Case 3: some toolchain blocks in find_app_files match a substring of the app
-# name, so even a non-colliding basename ("DockerClone-beta") would take the
-# buildx data that the surviving install still uses. The sibling guard must
-# disable them.
-mkdir -p "$HOME/Applications/DockerClone.app" "$HOME/Applications/DockerClone-beta.app"
+# Case 3: two installs of Docker share the bundle id that the toolchain blocks
+# in find_app_files key on, so uninstalling one must leave the buildx data the
+# surviving install still uses.
+mkdir -p "$HOME/Applications/Docker.app" "$HOME/Applications/Docker-beta.app"
 mkdir -p "$HOME/.docker/buildx"
 
 apps_data=(
-	"0|$HOME/Applications/DockerClone.app|DockerClone|com.example.dockerclone|0|Never|0"
-	"0|$HOME/Applications/DockerClone-beta.app|DockerClone|com.example.dockerclone|0|Never|0"
+	"0|$HOME/Applications/Docker.app|Docker|com.docker.docker|0|Never|0"
+	"0|$HOME/Applications/Docker-beta.app|Docker|com.docker.docker|0|Never|0"
 )
-selected_apps=("0|$HOME/Applications/DockerClone-beta.app|DockerClone|com.example.dockerclone|0|Never")
+selected_apps=("0|$HOME/Applications/Docker-beta.app|Docker|com.docker.docker|0|Never")
 
 printf '\n' | MOLE_TEST_MODE=1 MOLE_UNINSTALL_WITH_DATA=1 batch_uninstall_applications > /dev/null 2>&1
 
-[[ ! -d "$HOME/Applications/DockerClone-beta.app" ]] || { echo "WRONG: beta bundle preserved (case 3)"; exit 1; }
-[[ -d "$HOME/Applications/DockerClone.app" ]] || { echo "WRONG: survivor removed (case 3)"; exit 1; }
+[[ ! -d "$HOME/Applications/Docker-beta.app" ]] || { echo "WRONG: beta bundle preserved (case 3)"; exit 1; }
+[[ -d "$HOME/Applications/Docker.app" ]] || { echo "WRONG: survivor removed (case 3)"; exit 1; }
 [[ -d "$HOME/.docker/buildx" ]] || { echo "WRONG: buildx data taken despite surviving sibling (case 3)"; exit 1; }
 
 # Case 4: inverse direction: uninstalling the base-named install while the

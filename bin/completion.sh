@@ -68,6 +68,14 @@ emit_fish_completions() {
     done
 }
 
+# One literal fish word; a plain path stays as it is.
+fish_quote() {
+    case "$1" in
+        *[!A-Za-z0-9_@%+=:,./-]*) printf '%s' "$1" | sed -e "s/[\\']/\\\\&/g" -e "1s/^/'/" -e "\$s/\$/'/" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
 # A dotfile chain is followed to its final file; a broken link or a cycle
 # leaves the config untouched and says what to fix.
 _completion_rc_target() {
@@ -240,7 +248,7 @@ if [[ $# -eq 0 ]]; then
         "$completion_name" completion fish >| "$mole_file"
         # mo.fish sources mole.fish so Fish loads mo completions on `mo<Tab>`
         printf '# Mole completions for mo (alias) -- auto-generated, do not edit\n' >| "$mo_file"
-        printf 'source %s\n' "$mole_file" >> "$mo_file"
+        printf 'source %s\n' "$(fish_quote "$mole_file")" >> "$mo_file"
 
         if [[ -f "$mole_file" ]]; then
             echo -e "${GREEN}${ICON_SUCCESS}${NC} Fish completions written to $fish_dir"
@@ -445,6 +453,10 @@ EOF
     zsh)
         printf '#compdef mole mo\n\n'
         printf '_mole() {\n'
+        # `mole` accepts --debug before the command.
+        printf "    if (( CURRENT > 2 )) && [[ \"\$words[2]\" == --debug ]]; then\n"
+        printf '        shift words; (( CURRENT-- ))\n'
+        printf '    fi\n'
         printf '    local -a subcommands\n'
         printf '    subcommands=(\n'
         emit_zsh_subcommands
@@ -489,15 +501,26 @@ EOF
         printf '        completion)\n'
         printf "            _arguments -S '1:shell:(bash zsh fish)'\n"
         printf '            ;;\n'
-        printf '        *)\n'
-        printf "            _describe 'subcommand' subcommands\n"
-        printf '            ;;\n'
         printf '    esac\n'
         printf '}\n\n'
         printf "if [[ \"\$funcstack[1]\" == \"_mole\" ]]; then\n"
         printf '    _mole "$@"\n'
-        printf 'else\n'
+        printf 'elif whence compdef > /dev/null; then\n'
         printf '    compdef _mole mole mo\n'
+        printf 'else\n'
+        # Nothing has loaded zsh completion yet. A later line of .zshrc may, and
+        # its compinit would drop an earlier registration, so wait for the prompt.
+        printf '    _mole_register() {\n'
+        printf '        add-zsh-hook -d precmd _mole_register\n'
+        printf '        unfunction _mole_register\n'
+        printf '        if ! whence compdef > /dev/null; then\n'
+        printf '            autoload -Uz compinit\n'
+        printf '            compinit -i\n'
+        printf '        fi\n'
+        printf '        compdef _mole mole mo\n'
+        printf '    }\n'
+        printf '    autoload -Uz add-zsh-hook\n'
+        printf '    add-zsh-hook precmd _mole_register\n'
         printf 'fi\n'
         ;;
     fish)

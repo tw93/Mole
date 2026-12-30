@@ -99,6 +99,46 @@ setup() {
 	[[ "$output" == *"_mole()"* ]]
 }
 
+@test "completion zsh registers with no compinit, or with one later in zshrc" {
+	run "$PROJECT_ROOT/bin/completion.sh" zsh
+	[ "$status" -eq 0 ]
+	local rc="$HOME/zsh-rc" compinit_line
+	mkdir -p "$rc/site"
+	printf '#compdef foo\n' >"$rc/site/_foo"
+
+	for compinit_line in "" "autoload -Uz compinit; compinit" "fpath=($rc/site \$fpath); autoload -Uz compinit; compinit"; do
+		printf '%s\n%s\n' "$output" "$compinit_line" >"$rc/.zshrc"
+		# An interactive shell runs precmd before each prompt.
+		# Without +Z it reads the commands from a controlling terminal, not the pipe.
+		# shellcheck disable=SC2016 # zsh expands ${_comps[...]} inside the interactive shell.
+		registered=$(printf 'print -r -- "mo=${_comps[mo]} foo=${_comps[foo]}"\n' | ZDOTDIR="$rc" /bin/zsh -d -i +Z 2>&1)
+		[[ "$registered" != *"not found"* ]] || return 1
+		[[ "$registered" == *"mo=_mole"* ]] || return 1
+		[[ "$compinit_line" != fpath* || "$registered" == *"foo=_foo"* ]] || return 1
+	done
+	rm -rf "$rc"
+}
+
+@test "completion zsh offers command names only as the first argument" {
+	run env -u ZDOTDIR "$PROJECT_ROOT/bin/completion.sh" zsh
+	[ "$status" -eq 0 ]
+	printf '%s\n' "$output" >"$HOME/mole-completion.zsh"
+
+	# _describe is where the command names are offered.
+	# shellcheck disable=SC2016 # zsh expands $HOME and $words inside the subshell.
+	run env -u ZDOTDIR /bin/zsh -f -c '
+		compdef() { :; }
+		_describe() { print -r -- "offered: $words"; }
+		eval "$(<"$HOME/mole-completion.zsh")"
+		words=(mo cl) CURRENT=2; _mole
+		words=(mo uninstall cl) CURRENT=3; _mole
+		words=(mo --debug cl) CURRENT=3; _mole
+	'
+	rm -f "$HOME/mole-completion.zsh"
+	[ "$status" -eq 0 ]
+	[ "$output" = $'offered: mo cl\noffered: --debug cl' ]
+}
+
 @test "completion zsh includes command descriptions" {
 	run "$PROJECT_ROOT/bin/completion.sh" zsh
 	[ "$status" -eq 0 ]
@@ -369,6 +409,20 @@ SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     grep -Fq '# Completions for mole' "$fish_dir/mole.fish" || { cat "$fish_dir/mole.fish"; return 1; }
     grep -Fxq "source $fish_dir/mole.fish" "$fish_dir/mo.fish" || { cat "$fish_dir/mo.fish"; return 1; }
+}
+
+@test "completion fish quotes the sourced path as one literal fish word" {
+    # shellcheck disable=SC2016 # Literal folder name, not an expansion.
+    local odd_home="$HOME"'/odd $(touch pwned) it'"'"'s \\ home'
+    mkdir -p "$odd_home"
+    run env HOME="$odd_home" SHELL=/bin/fish "$PROJECT_ROOT/bin/completion.sh" <<< ""
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+
+    # Inside fish single quotes only a backslash and a single quote are escaped.
+    # shellcheck disable=SC1003,SC2016 # Same literal.
+    local expected="source '$HOME"'/odd $(touch pwned) it\'"'"'s \\\\ home/.config/fish/completions/mole.fish'"'"
+    grep -Fxq -- "$expected" "$odd_home/.config/fish/completions/mo.fish" ||
+        { echo "want $expected"; cat "$odd_home/.config/fish/completions/mo.fish"; return 1; }
 }
 
 @test "bash analyze completion suggests literal paths after the terminator" {

@@ -2320,6 +2320,37 @@ SCRIPT
     [ "$output" = $'active=0\nother/active=1\nidle=1' ] || { echo "$output"; return 1; }
 }
 
+@test "purge anchors relative project arguments below a non-ASCII parent" {
+    # lsof spells the parent \xHH in the C locale while pgrep prints the
+    # argument raw, so the joined path never matched the project.
+    local root="$BATS_TEST_TMPDIR/项目 é" suffix="$$"
+    root="${root// /-}"
+    mkdir -p "$root/tools" "$root/active-$suffix" "$root/idle-$suffix" "$root/other/active-$suffix" "$root/目录-$suffix"
+    (cd "$root" && exec /usr/bin/perl -e 'sleep 20' "active-$suffix/server.py") &
+    local holder=$!
+    (cd "$root/tools" && exec /usr/bin/perl -e 'sleep 20' "../目录-$suffix/server.py") &
+    local second=$!
+    sleep 0.2
+    run env ROOT="$root" SUFFIX="$suffix" HOLDERS="$holder,$second" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SCRIPT'
+set -euo pipefail
+export LC_ALL=C LANG=C
+source "$PROJECT_ROOT/lib/clean/project.sh"
+root=$(cd "$ROOT" && pwd -P)
+for locale in C en_US.UTF-8; do
+    _PURGE_OPEN_SNAPSHOT=$(LC_ALL="$locale" /usr/sbin/lsof -a -p "$HOLDERS" -d cwd -Fpfn 2> /dev/null)
+    for project in active 目录 other/active idle; do
+        rc=0
+        purge_node_project_running "$root/$project-$SUFFIX" || rc=$?
+        echo "$locale:$project=$rc"
+    done
+done
+SCRIPT
+    kill "$holder" "$second" 2> /dev/null || true
+    wait "$holder" "$second" 2> /dev/null || true
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = $'C:active=0\nC:目录=0\nC:other/active=1\nC:idle=1\nen_US.UTF-8:active=0\nen_US.UTF-8:目录=0\nen_US.UTF-8:other/active=1\nen_US.UTF-8:idle=1' ] || { echo "$output"; return 1; }
+}
+
 @test "purge relative argument check reads only the current user's processes" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SCRIPT'
 set -euo pipefail

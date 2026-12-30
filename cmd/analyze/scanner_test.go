@@ -46,6 +46,14 @@ func TestMergeSpotlightMatchesKeepsBothSourcesWithinLimit(t *testing.T) {
 		t.Fatalf("expected the current size once, ahead of the smaller file: %+v", got)
 	}
 
+	// Spotlight returns the decomposed spelling of a composed name.
+	composed := fileEntry{Name: "caf\u00e9", Path: "/caf\u00e9", Size: 2 << 20}
+	decomposed := fileEntry{Name: "cafe\u0301", Path: "/cafe\u0301", Size: 150 << 20}
+	got = mergeSpotlightMatches([]fileEntry{composed}, []fileEntry{decomposed})
+	if want := (fileEntry{Name: composed.Name, Path: composed.Path, Size: decomposed.Size}); !reflect.DeepEqual(got, []fileEntry{want}) {
+		t.Fatalf("an accented name must be listed once under its walked path: %+v", got)
+	}
+
 	var full []fileEntry
 	for i := range maxLargeFiles {
 		full = append(full, fileEntry{Path: fmt.Sprintf("/match-%02d", i), Size: 150 << 20})

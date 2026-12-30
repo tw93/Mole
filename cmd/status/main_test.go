@@ -435,6 +435,39 @@ func TestCollectorKeepsFastDisksWhenCacheHasNone(t *testing.T) {
 	}
 }
 
+func TestCollectorReadsGPUAndFansLiveBetweenFullRefreshes(t *testing.T) {
+	usage, rpm := 40.0, 2400
+	collector := &Collector{
+		hasEnrichment: true,
+		enrichment: snapshotEnrichment{
+			gpu:     []GPUStatus{{Name: "GPU", Usage: 1}},
+			thermal: ThermalStatus{FanCount: 2, FanSpeed: 1000},
+		},
+		readGPUUsage: func() float64 { return usage },
+		readFans:     func() (int, int) { return 2, rpm },
+	}
+	var next MetricsSnapshot
+	collector.applyEnrichment(&next, true)
+	if next.GPU[0].Usage != 40 || next.Thermal.FanSpeed != 2400 {
+		t.Fatalf("expected live readings, got GPU %v and fan %d", next.GPU[0].Usage, next.Thermal.FanSpeed)
+	}
+
+	// A failed read keeps the last full refresh, and a GPU that reports no
+	// usage (Intel, nvidia-smi absent) stays unreported.
+	usage, rpm = -1, 0
+	collector.readFans = func() (int, int) { return 0, 0 }
+	collector.applyEnrichment(&next, true)
+	if next.GPU[0].Usage != 1 || next.Thermal.FanSpeed != 1000 {
+		t.Fatalf("expected cached readings after a failed read, got GPU %v and fan %d", next.GPU[0].Usage, next.Thermal.FanSpeed)
+	}
+	collector.enrichment.gpu[0].Usage = -1
+	usage = 30
+	collector.applyEnrichment(&next, true)
+	if next.GPU[0].Usage != -1 {
+		t.Fatalf("expected unreported usage to stay -1, got %v", next.GPU[0].Usage)
+	}
+}
+
 func TestCollectorKeepsLiveProcessDataWhenApplyingEnrichment(t *testing.T) {
 	collector := NewCollector(ProcessWatchOptions{})
 	zeroZombies := 0

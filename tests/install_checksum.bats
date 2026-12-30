@@ -75,10 +75,12 @@ EOF
 	[[ "$output" == *"Updated to latest version, 1.59.2"* ]] || return 1
 }
 
-@test "download_binary installs release asset only after checksum verification" {
+@test "download_binary prefers the verified release for stable and source for mo update --nightly" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 mole_source_installer
+set -e
+unset MOLE_EDGE_INSTALL
 
 INSTALL_DIR="$HOME/install"
 CONFIG_DIR="$HOME/config"
@@ -118,12 +120,24 @@ curl() {
 	esac
 }
 
-download_binary "analyze"
-grep -q "verified-binary" "$CONFIG_DIR/bin/analyze-go"
+mkdir -p "$SOURCE_DIR/cmd/analyze"
+go() {
+	while [[ $# -gt 0 && "$1" != -o ]]; do shift; done
+	[[ $# -ge 2 ]] || return 1
+	printf 'built-from-source' > "$2"
+}
+
+MOLE_VERSION=V1.2.3 download_binary analyze
+grep -qx "$content" "$CONFIG_DIR/bin/analyze-go"
+test -x "$CONFIG_DIR/bin/analyze-go"
+
+# mo update passes main in the environment, without a positional version.
+MOLE_VERSION=main download_binary analyze
+grep -qx 'built-from-source' "$CONFIG_DIR/bin/analyze-go"
 test -x "$CONFIG_DIR/bin/analyze-go"
 EOF
 
-	[ "$status" -eq 0 ]
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 	[[ "$output" == *"SUCCESS:Installed analyze"* ]]
 }
 
@@ -612,6 +626,50 @@ actual=$(/bin/bash -c 'source "$1"; printf "%s" "$SCRIPT_DIR"' _ "$INSTALL_DIR/m
 [[ "$actual" == "$CONFIG_DIR" ]] || { printf 'WRONG:%s\nEXPECTED:%s\n' "$actual" "$CONFIG_DIR"; exit 1; }
 EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "install_files stages the launcher under a private name and pins it before the rename" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -uo pipefail
+mole_source_installer
+SOURCE_DIR="$HOME/source"
+INSTALL_DIR="$HOME/install"
+CONFIG_DIR="$HOME/config"
+mkdir -p "$SOURCE_DIR" "$CONFIG_DIR/bin" "$CONFIG_DIR/lib" "$INSTALL_DIR"
+printf '%s\n' '#!/bin/bash' 'SCRIPT_DIR="$(dirname "$0")"' 'new launcher' > "$SOURCE_DIR/mole"
+printf '%s\n' '#!/bin/bash' 'new alias' > "$SOURCE_DIR/mo"
+resolve_source_dir() { :; }
+needs_sudo() { return 1; }
+download_binary() { return 0; }
+# INSTALL_DIR may be group-writable, so someone else can plant these first.
+printf 'victim\n' > "$HOME/victim"
+ln -s "$HOME/victim" "$INSTALL_DIR/mole.new"
+ln -s "$HOME/victim" "$INSTALL_DIR/mo.new"
+maybe_sudo() {
+    if [[ "$1" == mv && "${!#}" == "$INSTALL_DIR/mole" ]]; then
+        # Whatever reaches the final name is already pinned and runnable.
+        grep -Fxq "SCRIPT_DIR=$CONFIG_DIR" "$3" || { echo "renamed before it was pinned"; exit 1; }
+        [[ "$(/usr/bin/stat -f %Lp "$3")" == 755 ]] || { echo "renamed before chmod"; exit 1; }
+    fi
+    "$@"
+}
+install_files > /dev/null || { echo "install failed"; exit 1; }
+[[ "$(cat "$HOME/victim")" == victim ]] || { echo "wrote through a planted name"; exit 1; }
+[[ "$(/usr/bin/stat -f %Lp "$INSTALL_DIR/mole") $(/usr/bin/stat -f %Lp "$INSTALL_DIR/mo")" == "755 755" ]] || exit 1
+grep -Fxq "SCRIPT_DIR=$CONFIG_DIR" "$INSTALL_DIR/mole" && grep -Fxq 'new alias' "$INSTALL_DIR/mo" || exit 1
+
+# A failure at any step keeps the old launcher and leaves no staged copy.
+printf '%s\n' '#!/bin/bash' 'old launcher' > "$INSTALL_DIR/mole"
+for broken in cp /usr/bin/sed chmod mv; do
+    maybe_sudo() { [[ "$1" != "$broken" ]] || return 1; "$@"; }
+    out=$(install_files 2>&1) && { echo "$broken failure was ignored"; exit 1; }
+    [[ "$out" == *"Failed to "*"$INSTALL_DIR"* ]] || { echo "$broken: $out"; exit 1; }
+    grep -Fxq 'old launcher' "$INSTALL_DIR/mole" || { echo "$broken replaced the launcher"; exit 1; }
+    left=$(find "$INSTALL_DIR" -name '.mo*' -print)
+    [[ -z "$left" ]] || { echo "$broken left $left"; exit 1; }
+done
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "install_files replaces read-only files an earlier sudo install left in the config tree" {
@@ -1333,6 +1391,55 @@ EOF
 	}
 }
 
+@test "an install probe runs when the parent already put it in its own process group" {
+	# Both sides call setpgid, and about one probe in 150 lost that race: the
+	# call returned EPERM and the probe exited 126 without running, which read
+	# as a broken sw_vers or a missing gh sign-in. The module makes the child
+	# lose every time.
+	mkdir -p "$HOME/perl-race"
+	cat > "$HOME/perl-race/LostRace.pm" <<'PM'
+package LostRace;
+use POSIX ();
+no warnings "redefine";
+my $real = \&POSIX::setpgid;
+*POSIX::setpgid = sub { my $rc = $real->(@_); return $_[0] == 0 ? undef : $rc; };
+1;
+PM
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH=/usr/bin:/bin INSTALL_PROBE_INTERRUPTIBLE=true \
+		PERL5LIB="$HOME/perl-race" PERL5OPT=-MLostRace /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mole_source_installer
+[[ "$(run_install_probe_with_timeout 5 /bin/echo ran)" == ran ]] || { echo "the probe did not run"; exit 1; }
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "stopping an install probe stops its command too" {
+	# The command runs in its own process group, so the signal reaches only the
+	# supervisor: gh outlived a Ctrl-C with no deadline left.
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH=/usr/bin:/bin INSTALL_PROBE_INTERRUPTIBLE=true \
+		/bin/bash --noprofile --norc <<'EOF'
+set -uo pipefail
+mole_source_installer
+for signal in INT TERM HUP; do
+    rm -f "$HOME/child.pid"
+    # A background job ignores INT, and Perl keeps an ignored signal unless it
+    # installs a handler of its own, which is what this relies on.
+    run_install_probe_with_timeout 30 /bin/sh -c 'echo $$ > "$HOME/child.pid"; exec sleep 30' &
+    job=$!
+    for ((i = 0; i < 250; i++)); do [[ -s "$HOME/child.pid" ]] && break; sleep 0.02; done
+    child=$(cat "$HOME/child.pid")
+    supervisor=$(ps -o ppid= -p "$child" | tr -d ' ')
+    kill -"$signal" "$supervisor"
+    rc=0
+    wait "$job" || rc=$?
+    [[ $rc -eq $((128 + $(kill -l "$signal"))) ]] || { echo "$signal gave $rc"; exit 1; }
+    ! kill -0 "$child" 2> /dev/null || { kill -9 "$child"; echo "$signal left the command running"; exit 1; }
+done
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "verify_release_attestation maps gh availability and result to 2/0/1" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
@@ -1344,7 +1451,11 @@ cat > "$stubdir/gh" <<'STUB'
 printf '%s\n' "$*" >> "$GH_TRACE"
 case "$1 $2" in
 	"auth status") exit "${STUB_AUTH_RC:-0}" ;;
-	"attestation verify") exit "${STUB_VERIFY_RC:-0}" ;;
+	"attestation --help") exit "${STUB_HELP_RC:-0}" ;;
+	"attestation verify")
+		printf '\n%s\n' "${STUB_VERIFY_ERROR:-}" >&2
+		exit "${STUB_VERIFY_RC:-0}"
+		;;
 esac
 exit 0
 STUB
@@ -1369,6 +1480,33 @@ export GH_TRACE
 ( PATH="$stubdir:$PATH"; export STUB_AUTH_RC=0 STUB_VERIFY_RC=1; verify_release_attestation "$target" ) && rc=0 || rc=$?
 [ "$rc" -eq 1 ] || { echo "WRONG: verify-fail rc=$rc want 1"; exit 1; }
 
+# gh without the attestation command -> cannot verify (2)
+( PATH="$stubdir:$PATH"; export STUB_HELP_RC=1 STUB_VERIFY_RC=1; verify_release_attestation "$target" ) && rc=0 || rc=$?
+[ "$rc" -eq 2 ] || { echo "WRONG: old-gh rc=$rc want 2"; exit 1; }
+
+# A mismatch stays a failure (1); a check gh could not finish is 3. Both carry
+# gh's last line, without the signature in a bundle link's query.
+attestation_verdict() {
+	(
+		PATH="$stubdir:$PATH"
+		export STUB_VERIFY_RC=1 STUB_VERIFY_ERROR="$1"
+		rc=0
+		verify_release_attestation "$target" || rc=$?
+		printf '%s|%s' "$rc" "$RELEASE_ATTESTATION_DETAIL"
+	)
+}
+while IFS='>' read -r message want; do
+	got="$(attestation_verdict "$message" < /dev/null)"
+	[ "$got" = "$want" ] || { echo "WRONG: [$message] gave [$got] want [$want]"; exit 1; }
+done <<'CASES'
+Error: no attestations found>1|no attestations found
+Error: verifying with issuer "sigstore.dev">1|verifying with issuer "sigstore.dev"
+Error: HTTP 404: Not Found (https://api.github.com/x?per_page=30)>1|HTTP 404: Not Found (https://api.github.com/x)
+Error: HTTP 502: Bad Gateway>3|HTTP 502: Bad Gateway
+error creating Sigstore verifier: no valid Sigstore verifiers could be initialized>3|error creating Sigstore verifier: no valid Sigstore verifiers could be initialized
+Error: Get "https://store.example/a.sn?sig=SECRET": dial tcp: connection refused>3|Get "https://store.example/a.sn": dial tcp: connection refused
+CASES
+
 grep -Fq "attestation verify $target --repo tw93/Mole --deny-self-hosted-runners" "$GH_TRACE" || {
     echo "WRONG: attestation verification was not repository-scoped"
     cat "$GH_TRACE"
@@ -1383,7 +1521,7 @@ grep -Fq "attestation verify $target --repo tw93/Mole --deny-self-hosted-runners
 rm -rf "$stubdir" "$target" "$GH_TRACE"
 EOF
 
-	[ "$status" -eq 0 ]
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "verify_release_asset_checksum enforces attestation policy gate" {
@@ -1407,6 +1545,14 @@ verify_release_attestation() { return 1; }
 out="$(verify_release_asset_checksum V1.0.0 "$asset" "$file")" && rc=0 || rc=$?
 [ "$rc" -eq 1 ] || { echo "WRONG: status1 rc=$rc want 1"; exit 1; }
 [[ "$out" == *"ERROR:Release attestation verification failed"* ]] || { echo "WRONG: status1 error missing: $out"; exit 1; }
+
+# gh could not finish the check (status 3) -> fatal too, under its own name
+verify_release_attestation() { RELEASE_ATTESTATION_DETAIL="HTTP 502: Bad Gateway"; return 3; }
+out="$(verify_release_asset_checksum V1.0.4 "$asset" "$file")" && rc=0 || rc=$?
+[ "$rc" -eq 1 ] || { echo "WRONG: status3 rc=$rc want 1"; exit 1; }
+[[ "$out" == *"ERROR:Could not check the release attestation for $asset: HTTP 502: Bad Gateway"* ]] || { echo "WRONG: status3 error missing: $out"; exit 1; }
+[[ "$out" != *"verification failed"* ]] || { echo "WRONG: status3 reported as a failed verification: $out"; exit 1; }
+RELEASE_ATTESTATION_DETAIL=""
 
 # cannot verify (status 2) + MOLE_REQUIRE_ATTESTATION=1 -> fatal
 verify_release_attestation() { return 2; }
