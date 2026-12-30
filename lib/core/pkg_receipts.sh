@@ -84,12 +84,17 @@ pkg_receipt_nonstandard_app_paths() {
             local cache_header=""
             IFS= read -r cache_header < "$cache_file" || cache_header=""
             if [[ "$cache_header" == "#receipts:$receipts_fingerprint" ]]; then
-                local cache_line_no=0
-                while IFS= read -r cached_app_path; do
-                    cache_line_no=$((cache_line_no + 1))
-                    [[ $cache_line_no -eq 1 ]] && continue
-                    [[ -n "$cached_app_path" && -d "$cached_app_path" ]] && printf '%s\n' "$cached_app_path"
-                done < "$cache_file"
+                # In a subshell, as in the cache write below: after a failed write
+                # bash 3.2 keeps the text and prints it into the next output.
+                (
+                    cache_line_no=0
+                    while IFS= read -r cached_app_path; do
+                        cache_line_no=$((cache_line_no + 1))
+                        if [[ $cache_line_no -gt 1 && -d "$cached_app_path" ]]; then
+                            printf '%s\n' "$cached_app_path" || exit 2
+                        fi
+                    done < "$cache_file"
+                ) || return 2
                 return 0
             fi
         fi
@@ -208,11 +213,12 @@ pkg_receipt_nonstandard_app_paths() {
         local cache_tmp
         cache_tmp=$(mktemp "${TMPDIR:-/tmp}/mole.pkg_receipts.XXXXXX" 2> /dev/null || true)
         if [[ -n "$cache_tmp" ]]; then
-            printf '#receipts:%s\n' "$receipts_fingerprint" > "$cache_tmp"
-            if [[ ${#seen_apps[@]} -gt 0 ]]; then
-                printf '%s\n' "${seen_apps[@]}" | sort -u >> "$cache_tmp"
-            fi
-            mv -f "$cache_tmp" "$cache_file" 2> /dev/null || rm -f "$cache_tmp" 2> /dev/null || true
+            # A list cut short by a full disk must not become the cache.
+            (
+                printf '#receipts:%s\n' "$receipts_fingerprint" || exit 1
+                [[ ${#seen_apps[@]} -eq 0 ]] || printf '%s\n' "${seen_apps[@]}" | sort -u
+            ) > "$cache_tmp" && mv -f "$cache_tmp" "$cache_file" 2> /dev/null ||
+                rm -f "$cache_tmp" 2> /dev/null || true
         fi
     fi
 }

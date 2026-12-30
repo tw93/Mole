@@ -1456,6 +1456,50 @@ EOF
 	[[ "$output" == "$HOME/usr-local/Shared.app" ]] || { echo "$output"; return 1; }
 }
 
+@test "a receipt list cut short by a full disk is neither cached nor returned as complete" {
+	local mock_bin="$HOME/mock-pkgutil-short-write" i
+	mkdir -p "$mock_bin"
+	# Over 1 KB of paths, so the list outgrows the limit below but its header fits.
+	for i in {10..69}; do
+		mkdir -p "$HOME/usr-local/Shared-$i.app/Contents"
+	done
+	cat > "$mock_bin/pkgutil" << MOCK
+#!/bin/bash
+case "\$1" in
+    --pkgs) printf 'com.example.shared\n' ;;
+    --files) printf '${HOME#/}/usr-local/Shared-%s.app/Contents/Info.plist\n' {10..69} ;;
+esac
+MOCK
+	chmod +x "$mock_bin/pkgutil"
+
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_short_write_test.sh"
+
+	cat > "$HOME/short-write-scan.sh" << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_short_write_test.sh"
+export MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/short-write-cache"
+count_apps() { pkg_receipt_nonstandard_app_paths --require-complete | grep -c 'Shared-'; }
+trap '' XFSZ
+(ulimit -f 1; echo "scan during=$(count_apps)")
+echo "scan after=$(count_apps)"
+[[ -s "$MOLE_PKG_RECEIPT_CACHE_FILE" ]] || exit 1
+rc=0
+(ulimit -f 1; pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/short-answer") || rc=$?
+echo "cut answer rc=$rc"
+EOF
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$mock_bin:/usr/bin:/bin" \
+		/bin/bash --noprofile --norc "$HOME/short-write-scan.sh"
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"scan during=60"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"scan after=60"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"cut answer rc=2"* ]] || { echo "$output"; return 1; }
+}
+
 @test "a receipt app missing during the scan returns to the cached complete answer" {
 	# The cache outlives the scan, and the sibling guard reads a hit as a
 	# complete answer. An app that was briefly gone (in the Trash, mid
