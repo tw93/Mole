@@ -114,8 +114,10 @@ _mole_brew_detection_list() {
 # token's block is stored in its own file, so an ownership check for one cask
 # never reads another cask's output. A chunk whose output does not split into
 # exactly its tokens' blocks in request order can be retried in smaller groups
-# within one inspection budget. A failed chunk leaves tokens to the per-token
-# probe; a signal cancels. A timed-out initial chunk marks its tokens unknown,
+# within one inspection budget. A chunk Homebrew refuses over one cask from an
+# untrusted tap is asked again without that cask. Any other failed chunk leaves
+# its tokens to the per-token probe, and so does the refused cask; a signal
+# cancels. A timed-out initial chunk marks its tokens unknown,
 # as a timed-out per-token probe would, which `--list` shows as no cask. The
 # uninstall scan passes --timeout-to-probe instead: there an unknown owner
 # aborts the whole batch, so a chunk that shared one budget across up to 16
@@ -234,14 +236,14 @@ _mole_brew_prefetch_cask_info() {
     unset -f _mole_brew_add_info_candidate
 
     _MOLE_BREW_BATCH_INFO_READY=1
-    local start=0 total=${#candidates[@]} split_deadline=""
-    while [[ $start -lt $total ]]; do
+    local start=0 split_deadline="" error_file="$_MOLE_BREW_BATCH_INFO_DIR/error"
+    while [[ $start -lt ${#candidates[@]} ]]; do
         local -a chunk=("${candidates[@]:$start:$MOLE_BREW_INFO_CHUNK_SIZE}")
-        start=$((start + MOLE_BREW_INFO_CHUNK_SIZE))
+        start=$((start + ${#chunk[@]}))
         local duration="" info_rc=0 info_output=""
         duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_PKG_LIST_SEC" "${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-}") || info_rc=$?
         if [[ $info_rc -eq 0 ]]; then
-            info_output=$(_mole_brew_probe "$duration" info --cask "${chunk[@]}" 2> /dev/null) || info_rc=$?
+            info_output=$(_mole_brew_probe "$duration" info --cask "${chunk[@]}" 2> "$error_file") || info_rc=$?
         fi
         [[ $info_rc -lt 128 ]] || return "$info_rc"
         if mole_rc_timeout "$info_rc"; then
@@ -251,7 +253,19 @@ _mole_brew_prefetch_cask_info() {
             done
             continue
         fi
-        [[ $info_rc -eq 0 ]] || continue
+        if [[ $info_rc -ne 0 ]]; then
+            [[ "$(< "$error_file")" =~ "Refusing to load cask "[^[:space:]]+/([^/[:space:]]+)" from untrusted tap " ]] || continue
+            local refused="${BASH_REMATCH[1]}"
+            local -a rest=()
+            for token in "${chunk[@]}"; do
+                [[ "$token" == "$refused" ]] || rest+=("$token")
+            done
+            # A name outside this chunk must not queue the same chunk forever.
+            if [[ ${#rest[@]} -ge 2 && ${#rest[@]} -lt ${#chunk[@]} ]]; then
+                candidates+=("${rest[@]}")
+            fi
+            continue
+        fi
 
         local store_rc=0
         _mole_brew_store_info_chunk "$info_output" "${chunk[@]}" || store_rc=$?

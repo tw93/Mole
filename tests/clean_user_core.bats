@@ -1343,6 +1343,48 @@ EOF
     [[ ! -e "$HOME/.Trash/one.tmp" ]]
 }
 
+@test "clean_trash adds emptied items and their size to the run total" {
+    local test_home
+    test_home=$(mktemp -d "$HOME/trash-totals.XXXXXX")
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+DRY_RUN=false
+note_activity() { :; }
+fill_trash() {
+    mkdir -p "$HOME/.Trash"
+    local name
+    for name in a b; do
+        dd if=/dev/urandom of="$HOME/.Trash/$name" bs=4096 count=4 2> /dev/null
+    done
+    files_cleaned=0 total_size_cleaned=0 total_items=0
+}
+
+fill_trash
+clean_trash
+echo "emptied=$files_cleaned:$total_size_cleaned:$total_items"
+
+# Ctrl-C on the second item keeps the first one in the total.
+fill_trash
+removals=0
+safe_remove() {
+    removals=$((removals + 1))
+    [[ $removals -eq 1 ]] || return 130
+    rm -f "$1"
+}
+rc=0
+clean_trash || rc=$?
+echo "interrupted=$files_cleaned:$total_size_cleaned:$total_items rc=$rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"emptied=2:32:1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"interrupted=1:16:1 rc=130"* ]] || { echo "$output"; return 1; }
+}
+
 @test "clean_trash removes input-method leftovers already in Trash (#1517)" {
     rm -rf "$HOME/.Trash" # SAFE: reset this test's temporary HOME fixture before populating it
     mkdir -p "$HOME/.Trash/Input Methods"

@@ -382,6 +382,80 @@ SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "personal-data rows are cut to the window and search still reads the whole path" {
+    run env HOME="$HOME/narrow-picker" PROJECT_ROOT="$PROJECT_ROOT" KEYS="$BATS_TEST_TMPDIR/keys" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/ui/menu_paginated.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+enter_alt_screen() { :; }
+leave_alt_screen() { :; }
+stty() { :; }
+export MOLE_MANAGED_ALT_SCREEN=1 COLUMNS=60
+read_key() {
+    local first
+    first=$(head -n 1 "$KEYS")
+    tail -n +2 "$KEYS" > "$KEYS.rest" && mv "$KEYS.rest" "$KEYS"
+    # QUIT once the keys run out, so a broken search fails instead of waiting.
+    printf '%s\n' "${first:-QUIT}"
+}
+_uninstall_apply_data_selection() { :; }
+recent="$HOME/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.example.app.sfl3"
+_review_personal_paths=("$HOME/Library/Containers/com.example.app" "$recent")
+_review_selected_paths=()
+# The searched word sits in the part of the row that the cut removes.
+printf '%s\n' CHAR:/ CHAR:l CHAR:s CHAR:s CHAR:h CHAR:a CHAR:r CHAR:e CHAR:d ENTER SPACE ENTER > "$KEYS"
+_uninstall_choose_personal_data <<< '' 2> "$KEYS.screen"
+[[ "${_review_selected_paths[*]-}" == "$recent" ]] || { echo "picked: ${_review_selected_paths[*]-}"; exit 1; }
+rows=0
+while IFS= read -r line; do
+    [[ "$line" == *Library/* ]] || continue
+    rows=$((rows + 1))
+    [[ $(get_display_width "$line") -le 60 ]] || { echo "wider than the window: $line"; exit 1; }
+done < <(LC_ALL=C sed $'s/\033\\[[0-9;?]*[A-Za-z]//g; s/\r//g' "$KEYS.screen")
+[[ $rows -gt 0 ]] || exit 1
+grep -q 'com.example.app.sfl3' "$KEYS.screen" || exit 1
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "personal-data paths that cut to the same text are told apart" {
+    run env HOME="$HOME/twin-picker" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/ui/menu_paginated.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+enter_alt_screen() { :; }
+leave_alt_screen() { :; }
+stty() { :; }
+export MOLE_MANAGED_ALT_SCREEN=1
+read_key() { echo QUIT; }
+support="$HOME/Library/Application Support"
+host="NativeMessagingHosts/com.example.desktop.integration.json"
+_review_personal_paths=("$support/Google/Chrome/$host" "$support/Google/Chrome Beta/$host" "$support/Microsoft Edge/$host"
+    "$support/Example/Profile/default.sqlite" "$HOME/Library/Application Scripts/Example/Profile/default.sqlite")
+_review_selected_paths=()
+for width in 40 60 80; do
+    export COLUMNS=$width
+    screen=$(_uninstall_choose_personal_data <<< '' 2>&1)
+    rows=$(printf '%s\n' "$screen" | LC_ALL=C sed $'s/\033\\[[0-9;?]*[A-Za-z]//g; s/\r//g' | sed -n 's/^.*○ //p')
+    [[ $(printf '%s\n' "$rows" | grep -c .) -eq 5 && $(printf '%s\n' "$rows" | sort -u | grep -c .) -eq 5 ]] ||
+        { printf 'at %s columns:\n%s\n' "$width" "$rows"; exit 1; }
+    [[ $width -ne 80 || ("$rows" == *"Chrome/"* && "$rows" == *"Beta/"* && "$rows" == *"Microsoft Edge/"*) ]] ||
+        { printf 'browser folder cut out:\n%s\n' "$rows"; exit 1; }
+    while IFS= read -r row; do
+        [[ $(get_display_width "$row") -le $((width - 4)) ]] || { echo "wider than $width: $row"; exit 1; }
+    done <<< "$rows"
+done
+# Nothing in a row is evaluated, a tab included.
+export COLUMNS=40
+row=$'one row that is wider than the window\tand\tBASH_VERSINFO[$(touch "$HOME/evaluated")]'
+(_MOLE_MENU_CUT_ROWS=true paginated_multi_select "Rows" "$row" "$row" <<< '') > /dev/null 2>&1 || true
+[[ ! -e "$HOME/evaluated" ]] || { echo "a row was evaluated"; exit 1; }
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "configuration hints only inspect absent paths from successful non-dry removals" {
     run env HOME="$HOME/config-batch" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail

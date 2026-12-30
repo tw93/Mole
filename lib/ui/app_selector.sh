@@ -118,7 +118,8 @@ select_apps_for_uninstall() {
     # Build menu options
     # Show loading for large lists (formatting can be slow due to width calculations)
     local app_count=${#apps_data[@]}
-    local terminal_width=$(tput cols 2> /dev/null || echo 80)
+    # A row ends two columns short of the width it is laid out for.
+    local terminal_width=$(mole_menu_columns 2)
     # The uninstall scan already left a "Preparing app list..." line on its
     # alternate screen.
     if [[ $app_count -gt 100 && "${MOLE_ALT_SCREEN_ACTIVE:-}" != "1" ]]; then

@@ -976,3 +976,67 @@ $storage/tonka3000.raycast" ] || { echo "$result"; return 1; }
     result=$(find_app_system_files "com.example.apple" "Apple" "/Applications/Apple.app")
     [[ "$result" != *"/Library/Application Support/Apple"* ]]
 }
+
+# Write an app declaring the given SMPrivilegedExecutables labels.
+write_helper_app() {
+    local app="$1" label
+    shift
+    mkdir -p "$app/Contents"
+    {
+        printf '%s' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+        printf '%s' '<key>CFBundleIdentifier</key><string>com.vendor.fanapp</string>'
+        printf '%s' '<key>SMPrivilegedExecutables</key><dict>'
+        for label in "$@"; do
+            printf '<key>%s</key><string>anchor apple generic</string>' "$label"
+        done
+        printf '%s\n' '</dict></dict></plist>'
+    } > "$app/Contents/Info.plist"
+}
+
+@test "declared privileged helpers are found when the label matches neither bundle id nor app name" {
+    local root="$HOME/library-root" app="$HOME/Fan App.app"
+    mkdir -p "$root/LaunchDaemons" "$root/PrivilegedHelperTools"
+    : > "$root/LaunchDaemons/com.vendor.XFanHelper.plist"
+    : > "$root/PrivilegedHelperTools/com.vendor.XFanHelper"
+    # Same vendor, not declared by this app.
+    : > "$root/LaunchDaemons/com.vendor.OtherHelper.plist"
+    : > "$root/PrivilegedHelperTools/com.vendor.XFanHelper2"
+    write_helper_app "$app" com.vendor.XFanHelper com.vendor.NotInstalled
+
+    result=$(_mole_uninstall_declared_helper_files "$app" "$root")
+    [[ "$result" == "$root/LaunchDaemons/com.vendor.XFanHelper.plist
+$root/PrivilegedHelperTools/com.vendor.XFanHelper" ]] || { echo "$result"; return 1; }
+}
+
+@test "declared privileged helpers reject labels that are not plain reverse-DNS names" {
+    local root="$HOME/library-root" app="$HOME/Fan App.app"
+    mkdir -p "$root/LaunchDaemons" "$root/PrivilegedHelperTools"
+    : > "$root/LaunchDaemons/com.other.victim.plist"
+    : > "$root/PrivilegedHelperTools/com.other.victim"
+    : > "$root/PrivilegedHelperTools/com.apple.victim"
+    write_helper_app "$app" '../LaunchDaemons/com.other.victim' '*' 'com.other.*' '' \
+        com.apple.victim COM.APPLE.victim
+
+    result=$(_mole_uninstall_declared_helper_files "$app" "$root")
+    [[ -z "$result" ]] || { echo "$result"; return 1; }
+
+    # No declaration, no plist and no app path are all an empty, successful answer.
+    printf '%s\n' '<plist version="1.0"><dict></dict></plist>' > "$app/Contents/Info.plist"
+    result=$(_mole_uninstall_declared_helper_files "$app" "$root") || return 1
+    [[ -z "$result" ]] || return 1
+    result=$(_mole_uninstall_declared_helper_files "$HOME/Missing.app" "$root") || return 1
+    [[ -z "$result" ]] || return 1
+    result=$(_mole_uninstall_declared_helper_files "" "$root") || return 1
+    [[ -z "$result" ]]
+}
+
+@test "find_app_system_files reports declared helpers unless the sibling guard demoted the bundle id" {
+    # shellcheck disable=SC2329 # Called by find_app_system_files.
+    _mole_uninstall_declared_helper_files() { printf '%s\n' "/Library/DECLARED:$1"; }
+
+    result=$(find_app_system_files "com.vendor.fanapp" "Fan App" "$HOME/Fan App.app")
+    [[ "$result" == *"/Library/DECLARED:$HOME/Fan App.app"* ]] || { echo "$result"; return 1; }
+
+    result=$(find_app_system_files "unknown" "Fan App" "$HOME/Fan App.app")
+    [[ "$result" != *"DECLARED"* ]]
+}
