@@ -46,6 +46,14 @@ func TestMergeSpotlightMatchesKeepsBothSourcesWithinLimit(t *testing.T) {
 		t.Fatalf("expected the current size once, ahead of the smaller file: %+v", got)
 	}
 
+	// Spotlight returns the decomposed spelling of a composed name.
+	composed := fileEntry{Name: "caf\u00e9", Path: "/caf\u00e9", Size: 2 << 20}
+	decomposed := fileEntry{Name: "cafe\u0301", Path: "/cafe\u0301", Size: 150 << 20}
+	got = mergeSpotlightMatches([]fileEntry{composed}, []fileEntry{decomposed})
+	if want := (fileEntry{Name: composed.Name, Path: composed.Path, Size: decomposed.Size}); !reflect.DeepEqual(got, []fileEntry{want}) {
+		t.Fatalf("an accented name must be listed once under its walked path: %+v", got)
+	}
+
 	var full []fileEntry
 	for i := range maxLargeFiles {
 		full = append(full, fileEntry{Path: fmt.Sprintf("/match-%02d", i), Size: 150 << 20})
@@ -56,8 +64,6 @@ func TestMergeSpotlightMatchesKeepsBothSourcesWithinLimit(t *testing.T) {
 	}
 }
 
-// Exercise the real mdfind arguments. With line separators both paths
-// below can turn into another existing file.
 func TestSpotlightPreservesFilenameBytes(t *testing.T) {
 	root := t.TempDir()
 	if isInFoldedDir(root) {
@@ -70,22 +76,12 @@ func TestSpotlightPreservesFilenameBytes(t *testing.T) {
 	writeFileWithSize(t, multiline, 8192)
 	writeFileWithSize(t, padded, 4096)
 
-	bin := t.TempDir()
-	stub := `#!/bin/sh
-for arg do
-    if [ "$arg" = "-0" ]; then
-        printf '%s\000' "$MULTILINE" "$PADDED"
-        exit 0
-    fi
-done
-printf '%s\n' "$MULTILINE" "$PADDED"
-`
-	if err := os.WriteFile(filepath.Join(bin, "mdfind"), []byte(stub), 0o755); err != nil {
-		t.Fatal(err)
+	original := spotlightQueryRunner
+	t.Cleanup(func() { spotlightQueryRunner = original })
+	spotlightQueryRunner = func(context.Context, string, string) ([]byte, error) {
+		// The incomplete final record also names an existing file.
+		return []byte(multiline + "\x00" + padded + "\x00" + prefix), nil
 	}
-	t.Setenv("PATH", bin)
-	t.Setenv("MULTILINE", multiline)
-	t.Setenv("PADDED", padded)
 	got, err := findLargeFilesWithSpotlight(t.Context(), root, 1, nil)
 	if err != nil {
 		t.Fatal(err)

@@ -2337,6 +2337,45 @@ EOF
     [[ "$output" == *"Orphaned services · "*" found dry"* ]]
 }
 
+@test "orphaned services preview counts only the files it lists" {
+    mole_test_fake_command mdfind
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 DRY_RUN=true MOLE_DRY_RUN=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+scan_installed_apps() { : > "$1"; }
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+tmp_dir="$(mktemp -d)"
+plists=()
+for name in listed refused recorded-elsewhere; do
+    plists+=("$tmp_dir/com.sogou.$name.plist")
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>com.sogou.%s</string><key>Program</key><string>%s/missing-binary</string></dict></plist>\n' \
+        "$name" "$tmp_dir" > "$tmp_dir/com.sogou.$name.plist"
+done
+sudo() {
+    if [[ "$1" == "-n" && "$2" == "true" ]]; then return 0; fi
+    [[ "${1:-}" == "-n" ]] && shift
+    case "$1" in
+        find) if [[ "$2" == /Library/LaunchDaemons ]]; then printf '%s\0' "${plists[@]}"; fi ;;
+        du) echo "4 file" ;;
+        *) command "$@" ;;
+    esac
+}
+# The sink refuses one file, or in the second round every file.
+validate_path_for_deletion() { [[ "$REFUSE" == one && "$1" != *refused* ]]; }
+record_dry_run_cleanup_target() { [[ "$1" != *recorded-elsewhere* ]] && echo "LISTED:${1##*/}"; }
+for REFUSE in one all; do
+    echo "CASE:$REFUSE"
+    clean_orphaned_system_services
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"LISTED:com.sogou.listed.plist"*"Orphaned services · "*"1 found dry"*"CASE:all"* ]] || { echo "$output"; return 1; }
+    [ "$(grep -c 'found dry' <<< "$output")" -eq 1 ] || { echo "$output"; return 1; }
+}
+
 @test "clean_orphaned_system_services never takes a brew services job under either label" {
     # Homebrew 7 writes sh.brew.<formula>; older services keep homebrew.mxcl.<formula>.
     # A job whose program is gone is still brew's to manage, never Mole's orphan.
@@ -4880,6 +4919,39 @@ EOF
     [[ "$output" == *"Orphaned app container stubs"* ]]
 }
 
+@test "clean_orphaned_container_stubs previews the stub a real run removes" {
+    # The real recorder, not a stub of it: it refuses ~/Library/Containers.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=true MOLE_DRY_RUN=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+DRY_RUN=true
+_container_stub_app_exists() { return 1; }
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+containers="$HOME/Library/Containers"
+for name in com.macpaw.CleanMyMac-preview com.macpaw.CleanMyMac-listed; do
+    mkdir -p "$containers/$name"
+    touch "$containers/$name/.com.apple.containermanagerd.metadata.plist"
+done
+WHITELIST_PATTERNS=("$containers/com.macpaw.CleanMyMac-listed")
+CLEAN_PREVIEW_LEDGER_FILE="$HOME/stub-preview.ledger"
+: > "$CLEAN_PREVIEW_LEDGER_FILE"
+TRACK_SECTION=1
+SECTION_ACTIVITY=0
+clean_orphaned_container_stubs
+echo "ACTIVITY=$SECTION_ACTIVITY"
+tr '\0' '\n' < "$CLEAN_PREVIEW_LEDGER_FILE" | grep "^$containers/" | sort -u | sed "s#^$containers/#LEDGER:#"
+[[ -d "$containers/com.macpaw.CleanMyMac-preview" ]] || exit 1
+rm -rf "$containers/com.macpaw.CleanMyMac-preview" "$containers/com.macpaw.CleanMyMac-listed"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Orphaned app container stubs"*"1 stubs dry"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"LEDGER:com.macpaw.CleanMyMac-preview"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"LEDGER:com.macpaw.CleanMyMac-listed"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"ACTIVITY=1"* ]] || { echo "$output"; return 1; }
+}
+
 @test "clean_orphaned_container_stubs preserves content that appears during removal" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=false /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -5557,6 +5629,42 @@ SH
     [[ -L "$apps/Broken.app" && -L "$apps/Loop.app" ]]
 }
 
+@test "scan_installed_apps skips a link to a file when stat resolves its trailing slash" {
+    local fixture="$BATS_TEST_TMPDIR/home" apps="$BATS_TEST_TMPDIR/home/Applications"
+    mkdir -p "$fixture/bin" "$apps/Real.app/Contents"
+    /usr/bin/plutil -create xml1 "$apps/Real.app/Contents/Info.plist"
+    /usr/bin/plutil -insert CFBundleIdentifier -string com.example.real "$apps/Real.app/Contents/Info.plist"
+    ln -s "$apps/Real.app/Contents/Info.plist" "$apps/File.app"
+    cat > "$fixture/bin/find" <<'SH'
+#!/bin/sh
+[ "$1" = "$HOME/Applications" ] || exit 0
+exec /usr/bin/find "$@"
+SH
+    # macOS 26 runners answer this way at times instead of "Not a directory".
+    cat > "$fixture/bin/stat" <<'SH'
+#!/bin/sh
+for last; do :; done
+case "$last" in
+    */File.app/) echo asked >> "$HOME/stat-asked"; echo "Regular File"; exit 0 ;;
+esac
+exec /usr/bin/stat "$@"
+SH
+    printf '#!/bin/sh\nexit 0\n' > "$fixture/bin/lsappinfo"
+    chmod +x "$fixture/bin/find" "$fixture/bin/stat" "$fixture/bin/lsappinfo"
+    run env HOME="$fixture" PROJECT_ROOT="$PROJECT_ROOT" PATH="$fixture/bin:$PATH" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/apps.sh"
+STAT_BSD="$HOME/bin/stat"
+scan_installed_apps "$HOME/installed"
+/bin/cat "$HOME/installed"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.example.real"* ]] || return 1
+    [ -s "$fixture/stat-asked" ]
+}
+
 @test "a linked app protects its helper until removed (#2459)" {
     run env HOME="$BATS_TEST_TMPDIR" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -5616,7 +5724,7 @@ for phase in fresh legacy denied removed; do
     fi
 done
 EOF
-    [ "$status" -eq 0 ] || return 1
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"fresh:ready:1"* ]] || return 1
     [[ "$output" == *"legacy:ready:1"* ]] || return 1
     [[ "$output" == *"denied:unavailable:1"* ]] || return 1

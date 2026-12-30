@@ -520,7 +520,7 @@ func correctDiskTotalBytesWithProbe(rawTotal uint64, probe *diskPlistProbe) uint
 //  3. statfs free space against the reported total
 func correctAPFSDiskUsageWithProbe(mountpoint string, total, rawUsed, rawFree uint64, probe *diskPlistProbe) (used uint64, usedPercent float64, purgeable uint64) {
 	// Tier 1: Finder via osascript (startup disk at "/" only).
-	if mountpoint == "/" && commandExists("osascript") {
+	if mountpoint == "/" && commandExists(osascriptBinary) {
 		if finderFree, finderTotal, err := getFinderStartupDiskFreeBytes(); err == nil &&
 			finderTotal > 0 && finderFree <= finderTotal {
 			used = finderTotal - finderFree
@@ -567,6 +567,10 @@ func authPromptsDisabled() bool {
 	return os.Getenv("MOLE_TEST_MODE") == "1" || os.Getenv("MOLE_TEST_NO_AUTH") == "1"
 }
 
+// osascriptBinary is absolute, so a same-named tool on PATH never answers for
+// Finder.
+const osascriptBinary = "/usr/bin/osascript"
+
 // getFinderStartupDiskFreeBytes queries Finder via osascript for the startup
 // disk free space. Finder's value includes purgeable caches and APFS snapshots,
 // matching the "X GB of Y GB used" display. Results are cached for 2 minutes.
@@ -591,7 +595,7 @@ func getFinderStartupDiskFreeBytes() (free, total uint64, err error) {
 	defer cancel()
 
 	// Single call returns both values as a comma-separated pair.
-	out, err := runCmd(ctx, "osascript", "-e",
+	out, err := runCmd(ctx, osascriptBinary, "-e",
 		`tell application "Finder" to return {free space of startup disk, capacity of startup disk}`)
 	if err != nil {
 		// Back off for the full TTL without giving an expired sample a new timestamp.

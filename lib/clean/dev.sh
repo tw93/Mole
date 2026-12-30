@@ -249,19 +249,48 @@ _dev_safe_clean_owner_absent_cache() {
     return "$rc"
 }
 
+# `uv cache prune` deletes everything in its folder that is not uv's, so a
+# configured root that holds anything else (UV_CACHE_DIR=~/shared) is left
+# alone. The bucket names are uv 0.4 to 0.14's; one a later uv adds keeps the
+# cache until it is listed here.
+_uv_cache_holds_only_uv_entries() {
+    local root="${1%/}" entry
+    [[ -e "$root" ]] || return 0
+    [[ -d "$root" && -r "$root" && -x "$root" ]] || return 1
+    local buckets='archive|archive-metadata|binaries|builds|built-wheels|environments|files|flat-index|git|interpreter|osv|python|sdists|simple|wheels'
+    local uv_entry="^(CACHEDIR[.]TAG|[.]gitignore|[.]git|[.]lock|[.]DS_Store|[.]tmp[A-Za-z0-9]{6}|($buckets)-v[0-9]+)\$"
+    for entry in "$root"/* "$root"/.[!.]* "$root"/..?*; do
+        [[ -e "$entry" || -L "$entry" ]] || continue
+        [[ "${entry##*/}" =~ $uv_entry ]] || return 1
+    done
+    return 0
+}
+
+# uv also reads its cache folder from a uv.toml or pyproject.toml where it runs,
+# so both uv commands run from / and a project's setting never names the root.
+_uv_from_root() {
+    (cd / && "$@")
+}
+
 clean_uv_cache() {
     local uv_cache_path="$HOME/.cache/uv"
     if command -v uv > /dev/null 2>&1 && run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" uv --version > /dev/null 2>&1; then
         local detected_cache cache_rc=0
-        detected_cache=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" uv cache dir 2> /dev/null) || cache_rc=$?
+        detected_cache=$(_uv_from_root run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" uv cache dir 2> /dev/null) || cache_rc=$?
         mole_rc_signal "$cache_rc" && return "$cache_rc"
         # The owner may use a configured root. A failed lookup is not permission
         # to check the default path and mutate a different one.
         [[ $cache_rc -eq 0 && "$detected_cache" == /* && "$detected_cache" != *$'\n'* ]] || return 0
         uv_cache_path="$detected_cache"
+        if ! _uv_cache_holds_only_uv_entries "$uv_cache_path"; then
+            debug_log "uv cache kept: $uv_cache_path holds more than uv's own entries"
+            log_operation "${MOLE_CURRENT_COMMAND:-clean}" "SKIPPED" "$uv_cache_path" "cache folder holds other files"
+            return 0
+        fi
         # A long-running uvx holds the cache lock, and prune would wait for it
         # until the owner timeout.
-        UV_LOCK_TIMEOUT="$MOLE_TIMEOUT_SHORT_QUERY_SEC" clean_tool_cache "uv cache" "$uv_cache_path" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" uv cache prune || return $?
+        UV_LOCK_TIMEOUT="$MOLE_TIMEOUT_SHORT_QUERY_SEC" clean_tool_cache "uv cache" "$uv_cache_path" \
+            _uv_from_root run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" uv --cache-dir "$uv_cache_path" cache prune || return $?
     else
         # An unresolvable uv is not proof the cache is orphaned: a uv outside
         # Mole's PATH may still hold it, so only a confirmed idle owner clears it.
@@ -830,10 +859,52 @@ _bun_pm_cache_rm() {
     (cd "$project_dir" && "$@")
 }
 
+# `bun pm cache rm`, `mise cache clear` and `go clean -modcache` delete everything
+# in the configured folder, so one the user picked (GOMODCACHE=~/shared) is handed over
+# only when a walk meets nothing but entries the tool writes. The arguments are
+# the find test for those entries; the tool's default root, unless it is a link
+# to a folder elsewhere, and a whitelisted one, which its row reports, are not
+# asked. Returns 0 to go on, 1 to keep the folder,
+# a signal status unchanged. Folders holding no file at all pass.
+_owner_root_holds_only() {
+    local root="$1" default_root="$2" foreign="" rc=0
+    shift 2
+    [[ -e "$root" ]] || return 0
+    [[ -L "$default_root" || ! "$root" -ef "$default_root" ]] || return 0
+    ! is_path_whitelisted "$root" || return 0
+    foreign=$(cd "$root" 2> /dev/null && MO_DEBUG=0 run_with_timeout "$MOLE_TIMEOUT_HINT_SCAN_SEC" \
+        "$FIND_BSD" -E . -mindepth 1 \( "$@" -o -type d -o -type f -name .DS_Store \) \
+        -o -print -quit 2> /dev/null < /dev/null) || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -ne 0 || -n "$foreign" ]] || return 0
+    debug_log "Cache folder kept, it holds other files or could not be read: $root ($foreign)"
+    log_operation "${MOLE_CURRENT_COMMAND:-clean}" "SKIPPED" "$root" "cache folder holds other files"
+    return 1
+}
+
+# Names from bun 1.1 to 1.5: name@1.2.3@@@1 packages (also below @scope),
+# @G@, @GH@ and @T@ sources, @t@, <hex>.git, .bunx-<uid>, links/<package>-<hash>,
+# <hash>.npm manifests, and per-package folders that hold only version links.
+_bun_cache_root_is_bun_only() {
+    local scope='(@[^/@]+/)?'
+    _owner_root_holds_only "$1" "$HOME/.bun/install/cache" \
+        -type d -regex "\\./(${scope}[^/@]+@[0-9]+\\.[0-9]+\\.[0-9]+[^/]*@@@[0-9]+[^/]*|@(G|GH|T)@[^/]+|@t@|[0-9a-f]{16}\\.git|\\.bunx-[0-9]+|links/[^/]+@[^/]+-[0-9a-f]+)" -prune \
+        -o -type f -regex '\./[0-9a-f]+(-[0-9a-f]+)?\.npm' \
+        -o -type l -regex "\\./${scope}[^/@]+/[^/]+@@@[0-9]+"
+}
+
+_clean_bun_default_cache() {
+    local rc=0
+    _bun_cache_root_is_bun_only "$HOME/.bun/install/cache" || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 ]] || return 0
+    _dev_safe_clean_owner_absent_cache bun_process_state "bun" "$HOME/.bun/install/cache"/* "$1"
+}
+
 clean_bun_cache() {
     local bun_default_cache="$HOME/.bun/install/cache"
     if ! command -v bun > /dev/null 2>&1 || ! run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" bun --version > /dev/null 2>&1; then
-        _dev_safe_clean_owner_absent_cache bun_process_state "bun" "$bun_default_cache"/* "Bun cache"
+        _clean_bun_default_cache "Bun cache"
         return $?
     fi
 
@@ -850,8 +921,12 @@ clean_bun_cache() {
     # "/" strips to empty, and clean_tool_cache skips root policy for an empty path.
     [[ -n "$bun_cache_path" ]] || return 0
 
-    local _MOLE_CLEAN_GUARD_REASON=""
-    if ! is_path_whitelisted "$bun_cache_path" &&
+    local _MOLE_CLEAN_GUARD_REASON="" bun_root_rc=0
+    _bun_cache_root_is_bun_only "$bun_cache_path" || bun_root_rc=$?
+    mole_rc_signal "$bun_root_rc" && return "$bun_root_rc"
+    if [[ $bun_root_rc -ne 0 ]]; then
+        : # Not only bun's folder; the default root below is still looked at.
+    elif ! is_path_whitelisted "$bun_cache_path" &&
         ! mole_clean_process_guard bun_process_state "bun started"; then
         mole_report_guard_stop "bun cache" mole_defer_cleanup_family "bun"
     else
@@ -868,10 +943,87 @@ clean_bun_cache() {
     fi
     if [[ "$bun_cache_physical" != "$bun_default_physical" ]]; then
         # Another bun environment may still use the default root.
-        _dev_safe_clean_owner_absent_cache bun_process_state "bun" "$bun_default_cache"/* "Orphaned bun cache"
+        _clean_bun_default_cache "Orphaned bun cache"
         return $?
     fi
     return 0
+}
+
+# nvm stores the archive separately from the installed Node executable.
+# Keep the last copy of any version that could be needed by an offline install.
+_nvm_download_is_stale() {
+    local archive="$1" root="$HOME/.nvm"
+    local parent="${archive%/*}" slug version installed locks metadata format arch
+    slug="${parent##*/}"
+    version="${slug#node-}"
+    version="${version%%-*}"
+    [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    [[ "$archive" == "$parent/$slug.tar.xz" || "$archive" == "$parent/$slug.tar.gz" ]] || return 1
+    [[ ! -L "$root" && ! -L "$root/.cache" && ! -L "${parent%/*}" && ! -L "$parent" ]] || return 1
+    [[ ! -L "$archive" && -f "$archive" && -O "$archive" ]] || return 1
+    metadata=$("$STAT_BSD" -f '%l:%m' "$archive" 2> /dev/null) || return 1
+    [[ "$metadata" =~ ^1:[1-9][0-9]*$ && ${metadata#*:} -le $_MOLE_NVM_CUTOFF ]] || return 1
+
+    installed="$root/versions/node/$version"
+    [[ ! -L "$root/versions" && ! -L "$root/versions/node" && ! -L "$installed" && ! -L "$installed/bin" ]] || return 1
+    [[ ! -L "$installed/bin/node" && -f "$installed/bin/node" && -x "$installed/bin/node" ]] || return 1
+    [[ ! -L "$installed/bin/npm" || -e "$installed/bin/npm" ]] || return 1
+    # An Intel archive may be the only copy kept for Rosetta on an ARM Mac.
+    # Check the installed binary without starting it or invoking Xcode tools.
+    format=$(LC_ALL=C /usr/bin/file -b "$installed/bin/node" 2> /dev/null) || return 1
+    case "$format" in
+        'Mach-O 64-bit executable arm64') arch=arm64 ;;
+        'Mach-O 64-bit executable x86_64') arch=x64 ;;
+        *) return 1 ;;
+    esac
+    [[ "$parent" == "$root/.cache/src/node-$version" || "$parent" == "$root/.cache/bin/node-$version-darwin-$arch" ]] || return 1
+
+    locks="$root/.cache/locks"
+    [[ ! -L "$locks" && ! -e "$locks/$version" && ! -L "$locks/$version" ]] || return 1
+    [[ ! -e "$locks" || (-d "$locks" && -x "$locks") ]]
+}
+
+_nvm_download_guard_state() {
+    # nvm is a shell function. Its subprocesses use the cache path directly.
+    local state=0
+    mole_pgrep_any -f '/[.]nvm/[.]cache/(bin|src)/node-v' -f '(^|[[:space:]])nvm[[:space:]]+(install|uninstall|cache)' || state=$?
+    [[ $state -eq 1 ]] || return "$state"
+    if [[ -n "${_MOLE_DEV_GUARDED_PATH:-}" ]]; then
+        _nvm_download_is_stale "$_MOLE_DEV_GUARDED_PATH" || return 2
+    fi
+    return 1
+}
+
+# Derive exact archive names from installed versions instead of walking source
+# builds or running nvm cache clear, which also removes locks and offline copies.
+clean_nvm_downloads() {
+    local root="$HOME/.nvm"
+    [[ "${NVM_DIR:-$root}" == "$root" && "${NVM_OFFLINE:-0}" != 1 ]] || return 0
+    [[ ! -L "$root" && ! -L "$root/.cache" && -d "$root/.cache" ]] || return 0
+    [[ ! -L "$root/versions" && ! -L "$root/versions/node" && -d "$root/versions/node" ]] || return 0
+    local now installed versions version slug dir archive rc=0
+    local -a downloads=()
+    now=$(get_epoch_seconds)
+    [[ "$now" =~ ^[1-9][0-9]*$ ]] || return 0
+    local _MOLE_NVM_CUTOFF=$((now - 30 * 86400))
+    local deadline=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))
+    versions=$(run_with_timeout "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$FIND_BSD" -E "$root/versions/node" \
+        -mindepth 1 -maxdepth 1 -type d -regex '.*/v[0-9]+\.[0-9]+\.[0-9]+' -print 2> /dev/null) || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 && -n "$versions" ]] || return 0
+    while IFS= read -r installed; do
+        [[ $SECONDS -lt $deadline ]] || return 0
+        version="${installed##*/}"
+        for dir in "src/node-$version" "bin/node-$version-darwin-arm64" "bin/node-$version-darwin-x64"; do
+            slug="${dir##*/}"
+            for archive in "$root/.cache/$dir/$slug.tar."{xz,gz}; do
+                _nvm_download_is_stale "$archive" && downloads+=("$archive")
+            done
+        done
+    done <<< "$versions"
+    [[ ${#downloads[@]} -gt 0 ]] || return 0
+    local _MOLE_DEV_PROCESS_GUARD_UNKNOWN_REASON="process or cache path state unknown"
+    _dev_safe_clean_owner_absent_cache _nvm_download_guard_state "nvm" "${downloads[@]}" "nvm downloads"
 }
 
 clean_dev_npm() {
@@ -927,6 +1079,7 @@ clean_dev_npm() {
     safe_clean "$HOME/Library/Caches/pnpm"/metadata*/* "pnpm metadata cache"
     clean_corepack_cache || return $?
     clean_bun_cache || return $?
+    clean_nvm_downloads || return $?
 
     note_activity
     safe_clean ~/.tnpm/_cacache/* "tnpm cache directory"
@@ -1210,6 +1363,13 @@ go_cache_process_state() {
     mole_pgrep_any -x go -x gopls
 }
 
+# Modules sit in <path>@v<version> folders, everything else below cache/.
+_go_modcache_root_is_go_only() {
+    _owner_root_holds_only "$1" "$HOME/go/pkg/mod" \
+        -type d -regex '\./(cache/(download|vcs)|([^/]+/)*[^/]+@v[0-9][^/]*)' -prune \
+        -o -type f -regex '\./cache/lock'
+}
+
 # Resolve an owner-reported Go cache root to a stable physical directory. A
 # custom Go root is allowed, but broad home/cache parents, protected paths, and
 # directories not owned by the invoking user fail closed. A leaf symlink is
@@ -1338,6 +1498,16 @@ clean_go_cache_root() {
     if [[ -n "$whitelist_path" ]]; then
         clean_tool_cache "$display_name" "$whitelist_path" : || return $?
         return 0
+    fi
+
+    if [[ "$cache_kind" == "GOMODCACHE" ]]; then
+        local own_rc=0
+        _go_modcache_root_is_go_only "$cache_root" || own_rc=$?
+        if mole_rc_signal "$own_rc"; then
+            _mole_record_clean_cancellation "$own_rc" "$display_name"
+            return "$own_rc"
+        fi
+        [[ $own_rc -eq 0 ]] || return 0
     fi
 
     local process_state=0
@@ -1514,9 +1684,22 @@ mise_process_state() {
     mole_pgrep_any -x mise
 }
 
+# mise names a folder after every tool it knows, so a tool folder counts as its
+# own only while every file in it is one of mise's metadata files. Folders with
+# names only mise uses are not opened. Names from mise 2026.12.
+_mise_cache_root_is_mise_only() {
+    local infra='aqua-registry|config-includes|downloads-cas|go-meta|install-tree|invocation-downloads|lock-provenance|mise-registry|nix-evaluations|nix-inputs|npm-meta|npm/aube|packslip-generated|python/pyenv|remote-(git|http|oci|zip)-tasks-cache|ruby/ruby-(build|install)|task-artifacts|tool-stubs|uv-install-identity|versions-index|wrapper-plans|[^/]+/published_at'
+    _owner_root_holds_only "$1" "$HOME/Library/Caches/mise" \
+        -type d -regex "\\./($infra)" -prune \
+        -o -type f -regex '\./(.*\.msgpack\.z|[^/]+/[^/]+/(incomplete|postinstall-token)|\.auto_prune|auto-update(-last-check)?|latest-version(-[0-9a-f]+)?(\.releases-v[0-9]+)?|patrons\.json|rust/rustup-init|lockfiles/[0-9a-f]{16})'
+}
+
 clean_dev_mise() {
     local mise_cache_path mise_cache_rc=0
     mise_cache_path=$(get_mise_cache_path) || mise_cache_rc=$?
+    mole_rc_signal "$mise_cache_rc" && return "$mise_cache_rc"
+    [[ $mise_cache_rc -eq 0 ]] || return 0
+    _mise_cache_root_is_mise_only "$mise_cache_path" || mise_cache_rc=$?
     mole_rc_signal "$mise_cache_rc" && return "$mise_cache_rc"
     [[ $mise_cache_rc -eq 0 ]] || return 0
 

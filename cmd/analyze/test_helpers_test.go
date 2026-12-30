@@ -21,14 +21,14 @@ func skipIfFinderUnavailable(t *testing.T) {
 	if os.Getenv("MOLE_SKIP_FINDER_TESTS") == "1" {
 		t.Skip("Skipping Finder-dependent test via MOLE_SKIP_FINDER_TESTS")
 	}
-	if _, err := exec.LookPath("osascript"); err != nil {
+	if _, err := exec.LookPath("/usr/bin/osascript"); err != nil {
 		t.Skipf("Skipping Finder-dependent test, osascript unavailable: %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "osascript", "-e", `tell application "Finder" to get name`)
+	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", `tell application "Finder" to get name`)
 	output, err := cmd.CombinedOutput()
 	text := strings.ToLower(string(output))
 	if ctx.Err() == context.DeadlineExceeded {

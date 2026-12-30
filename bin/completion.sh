@@ -68,6 +68,14 @@ emit_fish_completions() {
     done
 }
 
+# One literal fish word; a plain path stays as it is.
+fish_quote() {
+    case "$1" in
+        *[!A-Za-z0-9_@%+=:,./-]*) printf '%s' "$1" | sed -e "s/[\\']/\\\\&/g" -e "1s/^/'/" -e "\$s/\$/'/" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
 # A dotfile chain is followed to its final file; a broken link or a cycle
 # leaves the config untouched and says what to fix.
 _completion_rc_target() {
@@ -240,7 +248,7 @@ if [[ $# -eq 0 ]]; then
         "$completion_name" completion fish >| "$mole_file"
         # mo.fish sources mole.fish so Fish loads mo completions on `mo<Tab>`
         printf '# Mole completions for mo (alias) -- auto-generated, do not edit\n' >| "$mo_file"
-        printf 'source %s\n' "$mole_file" >> "$mo_file"
+        printf 'source %s\n' "$(fish_quote "$mole_file")" >> "$mo_file"
 
         if [[ -f "$mole_file" ]]; then
             echo -e "${GREEN}${ICON_SUCCESS}${NC} Fish completions written to $fish_dir"

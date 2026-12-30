@@ -816,6 +816,85 @@ _naming_write_bundle_name() {
     [[ -z "$result" ]]
 }
 
+# Folders the toolchain rules collect, one per product.
+make_toolchain_leftovers() {
+    mkdir -p "$HOME/Library/Application Support/Godot/app_userdata/Example Game" \
+        "$HOME/.docker/buildx" "$HOME/.docker/scan" \
+        "$HOME/.android/cache" "$HOME/Library/Application Support/Google/AndroidStudio2026.1" \
+        "$HOME/Library/Caches/Huawei/DevEcoStudio5.0" \
+        "$HOME/Library/Caches/JetBrains/PyCharm2026.2" \
+        "$HOME/.mobiledev" "$HOME/Library/Application Support/AnkiProgramFiles" \
+        "$HOME/.vscode" "$HOME/Library/Application Support/Code"
+}
+
+@test "find_app_files gives toolchain folders to the product's bundle id, never to a name that contains it" {
+    make_toolchain_leftovers
+    local row
+    # Third-party apps whose name carries the product's word, a few of them the
+    # product's exact name.
+    for row in "org.godots.launcher|Godots" "com.example.launcher|Godot Launcher" \
+        "com.example.dockerbar|DockerBar" "com.example.docker|Docker" \
+        "com.example.helper|Helper for Android Studio" \
+        "com.example.deveco|DevEco Themes" "com.huawei.deveco-device-tool|DevEco Device Tool" \
+        "com.example.pycharm|PyCharm" "com.example.jetbrains.tools|PyCharm" \
+        "com.example.maestro|My Maestro Studio Runner" "com.example.flashcards|Anki" \
+        "com.microsoft.VSCodeExploration|VS Code Exploration"; do
+        result=$(find_app_files "${row%%|*}" "${row#*|}")
+        [[ -z "$result" ]] || { echo "$row claimed: $result"; return 1; }
+    done
+}
+
+@test "find_app_files keeps each toolchain product's own leftovers" {
+    make_toolchain_leftovers
+    local row id name path
+    for row in "org.godotengine.godot|Godot|Library/Application Support/Godot" \
+        "org.godotengine.godot|Godot_mono|Library/Application Support/Godot" \
+        "com.docker.docker|Docker|.docker/buildx" "com.docker.docker|Docker|.docker/scan" \
+        "com.google.android.studio|Android Studio|.android/cache" \
+        "com.google.android.studio|Android Studio Preview Canary|Library/Application Support/Google/AndroidStudio2026.1" \
+        "com.huawei.devecostudio.ds|DevEco-Studio|Library/Caches/Huawei/DevEcoStudio5.0" \
+        "com.jetbrains.pycharm|PyCharm|Library/Caches/JetBrains/PyCharm2026.2" \
+        "COM.JETBRAINS.PyCharm|PyCharm|Library/Caches/JetBrains/PyCharm2026.2" \
+        "com.maestro.studio|Maestro Studio|.mobiledev" "unknown|Maestro Studio|.mobiledev" \
+        "net.ankiweb.anki|Anki|Library/Application Support/AnkiProgramFiles" \
+        "net.ankiweb.launcher|Anki|Library/Application Support/AnkiProgramFiles" \
+        "com.microsoft.VSCode|Visual Studio Code|.vscode"; do
+        IFS='|' read -r id name path <<< "$row"
+        result=$(find_app_files "$id" "$name")
+        grep -Fxq "$HOME/$path" <<< "$result" || { echo "$row missed: $result"; return 1; }
+        # Another install of the product still uses the folder. VS Code is not
+        # in this set: its rule relies on the batch demoting the shared id.
+        [[ "$id" != com.microsoft.* ]] || continue
+        result=$(MOLE_UNINSTALL_SIBLING_SURVIVES=1 find_app_files "$id" "$name")
+        ! grep -Fxq "$HOME/$path" <<< "$result" || [[ "$path" == "Library/Application Support/$name" ]] || {
+            echo "$row taken from the surviving install: $result"
+            return 1
+        }
+    done
+}
+
+@test "find_app_files leaves the other VS Code channel's updater cache" {
+    # Only paths under the fixture HOME count: the host's own Darwin cache
+    # folder for the same id is listed too when the machine has the app.
+    mkdir -p "$HOME/Library/Caches/com.microsoft.VSCode" "$HOME/Library/Caches/com.microsoft.VSCode.ShipIt" \
+        "$HOME/Library/Caches/com.microsoft.VSCodeInsiders" "$HOME/Library/Caches/com.microsoft.VSCodeInsiders.ShipIt"
+    result=$(find_app_files "com.microsoft.VSCode" "Visual Studio Code" | grep "^$HOME/" | sort)
+    [ "$result" = "$HOME/Library/Caches/com.microsoft.VSCode
+$HOME/Library/Caches/com.microsoft.VSCode.ShipIt" ] || { echo "$result"; return 1; }
+    result=$(find_app_files "com.microsoft.VSCodeInsiders" "Visual Studio Code - Insiders" | grep "^$HOME/" | sort)
+    [ "$result" = "$HOME/Library/Caches/com.microsoft.VSCodeInsiders
+$HOME/Library/Caches/com.microsoft.VSCodeInsiders.ShipIt" ] || { echo "$result"; return 1; }
+}
+
+@test "find_app_files takes only Raycast's own VS Code extension storage" {
+    local storage="$HOME/Library/Application Support/Code/User/globalStorage"
+    mkdir -p "$storage/raycast.raycast" "$storage/tonka3000.raycast" \
+        "$storage/acme.raycast-agents" "$storage/jun.vscode-raycast-bridge" "$storage/raycast-x.raycast"
+    result=$(find_app_files "com.raycast.macos" "Raycast" | grep "^$HOME/" | sort)
+    [ "$result" = "$storage/raycast.raycast
+$storage/tonka3000.raycast" ] || { echo "$result"; return 1; }
+}
+
 @test "find_app_files never lets a look-alike name claim a sibling product's folders" {
     # shellcheck disable=SC2030 # Bats runs each test in its own subshell.
     export MOLE_TEST_MODE=1 MOLE_TEST_APP_FAMILY_ROOT="$HOME/apps"

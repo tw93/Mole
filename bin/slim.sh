@@ -162,17 +162,65 @@ _SLIM_ROSETTA_CACHE_LOADED=false
 _SLIM_ROSETTA_IDS=""
 _SLIM_PS_COMMS=""
 
+# ps in the C locale spells every byte outside printable ASCII the vis(3) way
+# (e-acute is M-CM-)), so a raw path never matched a running app with a
+# non-ASCII name. A UTF-8 ps is no cure: it still escapes what it cannot print,
+# such as the U+200E in WhatsApp's bundle name.
+slim_vis_path() {
+    local LC_ALL=C
+    local path="$1" byte code char form=""
+    for byte in $(printf '%s' "$path" | /usr/bin/od -An -v -tx1); do
+        code=$((16#$byte))
+        # vis(3) writes tab, newline and byte A0 in octal.
+        if [[ $code -eq 9 || $code -eq 10 || $code -eq 160 ]]; then
+            printf -v char '\\%03o' "$code"
+            form+="$char"
+            continue
+        fi
+        if [[ $code -ge 128 ]]; then
+            form+="M"
+            code=$((code - 128))
+            [[ $code -lt 32 || $code -eq 127 ]] || form+="-"
+        fi
+        if [[ $code -lt 32 || $code -eq 127 ]]; then
+            form+="^"
+            code=$((code ^ 64))
+        fi
+        printf -v char '\\%03o' "$code"
+        printf -v char '%b' "$char"
+        form+="$char"
+    done
+    printf '%s' "$form"
+}
+
+# An app opened through LaunchServices reports its path in decomposed Unicode
+# whatever the disk uses, and one started by path in the caller's spelling.
+_SLIM_PS_FORMS=()
+slim_ps_path_forms() {
+    local LC_ALL=C
+    local path="$1" conversion form
+    _SLIM_PS_FORMS=("$path")
+    [[ "$path" == *[!\ -~]* ]] || return 0
+    _SLIM_PS_FORMS+=("$(slim_vis_path "$path")")
+    for conversion in "UTF-8 UTF-8-MAC" "UTF-8-MAC UTF-8"; do
+        form=$(printf '%s' "$path" | /usr/bin/iconv -f "${conversion% *}" -t "${conversion#* }" 2> /dev/null) || continue
+        [[ -z "$form" || "$form" == "$path" ]] || _SLIM_PS_FORMS+=("$(slim_vis_path "$form")")
+    done
+}
+
+# A failed or empty process listing proves nothing, so it counts as running.
 slim_app_is_running() {
-    local app="${1%/}" comm
-    if [[ -n "${_SLIM_PS_COMMS:-}" ]]; then
-        while IFS= read -r comm; do
-            [[ "$comm" == "$app/"* ]] && return 0
-        done <<< "$_SLIM_PS_COMMS"
-        return 1
+    local app="${1%/}" comm form comms="${_SLIM_PS_COMMS:-}"
+    if [[ -z "$comms" ]]; then
+        comms=$(LC_ALL=C ps -axww -o comm= 2> /dev/null) || return 0
+        [[ -n "$comms" ]] || return 0
     fi
+    slim_ps_path_forms "$app"
     while IFS= read -r comm; do
-        [[ "$comm" == "$app/"* ]] && return 0
-    done < <(ps -axww -o comm= 2> /dev/null || true)
+        for form in "${_SLIM_PS_FORMS[@]}"; do
+            [[ "$comm" == "$form/"* ]] && return 0
+        done
+    done <<< "$comms"
     return 1
 }
 
@@ -886,7 +934,7 @@ confirm_slim_selection() {
     local -a indices=("$@")
     local idx total=0 running=false tag
     local _SLIM_PS_COMMS=""
-    _SLIM_PS_COMMS=$(ps -axww -o comm= 2> /dev/null || true)
+    _SLIM_PS_COMMS=$(LC_ALL=C ps -axww -o comm= 2> /dev/null) || _SLIM_PS_COMMS=""
     echo -e "\n${PURPLE_BOLD}Apps to slim:${NC}"
     for idx in "${indices[@]}"; do
         tag=""

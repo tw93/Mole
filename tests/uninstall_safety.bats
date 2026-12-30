@@ -646,7 +646,7 @@ EOF
 		HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-find_app_files "com.huawei.deveco" "DevEco-Studio"
+find_app_files "com.huawei.devecostudio.ds" "DevEco-Studio"
 EOF
 	)"
 
