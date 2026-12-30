@@ -1955,6 +1955,7 @@ MOCK
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
+pgrep() { return 1; }
 safe_clean() { echo "CLEAN:$1"; }
 clean_editor_obsolete_extensions
 EOF
@@ -1976,6 +1977,7 @@ JSON
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
+pgrep() { return 1; }
 safe_clean() { echo "CLEAN:$1"; }
 clean_editor_obsolete_extensions
 EOF
@@ -2006,6 +2008,7 @@ JSON
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
+pgrep() { return 1; }
 safe_clean() { echo "CLEAN:$1"; }
 clean_editor_obsolete_extensions
 EOF
@@ -2045,6 +2048,7 @@ run_editor_extension_cleanup() {
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/app_caches.sh"
+pgrep() { return 1; }
 safe_clean() { echo "CLEAN:$1"; }
 note_activity() { :; }
 mole_defer_cleanup_family() { echo "DEFER:$1"; }
@@ -2196,6 +2200,97 @@ JSON
     [[ "$output" != *"CLEAN:$ext_root/val-int-one"* ]] || return 1
     [[ "$output" != *"CLEAN:$ext_root/val-string-true"* ]] || return 1
     [[ "$output" != *"CLEAN:$ext_root/val-false"* ]] || return 1
+}
+
+# Runs the real cleanup once over $1, with the process table holding only the
+# editor in $2 ("bundle|process", or "none"). $3 is DRY_RUN.
+run_obsolete_cleanup_with_editor() {
+    run env HOME="$1" PROJECT_ROOT="$PROJECT_ROOT" RUNNING="$2" DRY="$3" \
+        MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+note_activity() { :; }
+get_cleanup_path_size_kb() { echo 1; }
+# Mole is run from the editor's own terminal: like macOS pgrep, leave that
+# ancestor out unless -a is given.
+pgrep() {
+    [[ "$RUNNING" != none && "$1" == -a ]] || return 1
+    case "$2" in
+        -x) [[ "${RUNNING#*|}" =~ ^($3)$ ]] ;;
+        -f) [[ "/Applications/${RUNNING%|*}.app/Contents/MacOS/${RUNNING#*|}" =~ $3 ]] ;;
+        *) return 2 ;;
+    esac
+}
+DRY_RUN="$DRY"
+DEFERRED_CLEANUP_FAMILIES=()
+clean_editor_obsolete_extensions
+echo "SKIPPED:${DEFERRED_CLEANUP_FAMILIES[*]-}"
+for dot in .vscode .vscode-insiders .cursor; do
+    [[ ! -d "$HOME/$dot/extensions/pub.old-1.0.0" ]] || echo "KEPT:$dot"
+done
+EOF
+}
+
+make_obsolete_extension() {
+    mkdir -p "$1/pub.old-1.0.0"
+    touch "$1/pub.old-1.0.0/extension.js"
+    printf '{"pub.old-1.0.0":true}' > "$1/.obsolete"
+}
+
+@test "a running editor keeps the extension folders .obsolete marks" {
+    local running home dry editor process dot label app kept skipped
+    local all=$'KEPT:.vscode\nKEPT:.vscode-insiders\nKEPT:.cursor'
+    # The last two rows match by one probe each: a renamed app bundle, and a
+    # helper process that only the bundle path identifies.
+    for running in none 'Visual Studio Code|Code' 'Visual Studio Code - Insiders|Code - Insiders' 'Cursor|Cursor' \
+        'My Editor|Code' 'Visual Studio Code|Code Helper (Plugin)'; do
+        # The "|" in HOME must not shift any field of the editor list.
+        home="$BATS_TEST_TMPDIR/obsolete|$running"
+        for dot in .vscode .vscode-insiders .cursor; do
+            make_obsolete_extension "$home/$dot/extensions"
+        done
+        for dry in true false; do
+            run_obsolete_cleanup_with_editor "$home" "$running" "$dry"
+            [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+            kept="" skipped=""
+            for editor in 'Code|.vscode|VS Code|Visual Studio Code' \
+                'Code - Insiders|.vscode-insiders|VS Code Insiders|Visual Studio Code - Insiders' \
+                'Cursor|.cursor|Cursor|Cursor'; do
+                IFS='|' read -r process dot label app <<< "$editor"
+                if [[ "$process" == "${running#*|}" || "$app" == "${running%|*}" ]]; then
+                    kept+="${kept:+$'\n'}KEPT:$dot"
+                    skipped="$app"
+                    [[ "$output" != *"Obsolete $label extension"* ]] || { echo "$output"; return 1; }
+                else
+                    [[ "$output" == *"Obsolete $label extension"* ]] || { echo "$output"; return 1; }
+                fi
+            done
+            # A preview removes nothing, whichever editor runs.
+            [[ "$dry" == false ]] || kept="$all"
+            [[ "$(grep '^SKIPPED:' <<< "$output")" == "SKIPPED:$skipped" ]] || { echo "$output"; return 1; }
+            [[ "$(grep '^KEPT:' <<< "$output" || true)" == "$kept" ]] || { echo "$output"; return 1; }
+        done
+    done
+}
+
+@test "a linked extensions folder waits for every editor that uses it" {
+    local home="$BATS_TEST_TMPDIR/obsolete-linked" running
+    make_obsolete_extension "$home/.vscode/extensions"
+    mkdir -p "$home/.cursor"
+    ln -s "$home/.vscode/extensions" "$home/.cursor/extensions"
+
+    for running in 'Visual Studio Code|Code' 'Cursor|Cursor'; do
+        run_obsolete_cleanup_with_editor "$home" "$running" false
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+        [[ "$output" != *"Obsolete "* ]] || { echo "$output"; return 1; }
+        [[ "$output" == *"SKIPPED:Visual Studio Code or Cursor"* ]] || { echo "$output"; return 1; }
+        [[ -f "$home/.vscode/extensions/pub.old-1.0.0/extension.js" ]] || return 1
+    done
+
+    # An editor with a folder of its own does not hold the shared one back.
+    run_obsolete_cleanup_with_editor "$home" 'Visual Studio Code - Insiders|Code - Insiders' false
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ ! -e "$home/.vscode/extensions/pub.old-1.0.0" ]] || { echo "$output"; return 1; }
 }
 
 @test "clean_code_editors includes CodeBuddy Extension caches when directory exists" {
