@@ -2259,6 +2259,48 @@ EOF
     [[ "$output" == *"STATE=2 UV=kept BUN=kept UNKNOWN=2"* ]] || { echo "$output"; return 1; }
 }
 
+@test "interrupted Corepack, uv and Bun version probes stop before direct cache cleanup" {
+    # When the timeout backend hands the terminal to the probe, only its
+    # exit status tells Mole that the user pressed Ctrl-C.
+    run env HOME="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH" \
+        COREPACK_HOME="" MOLE_CURRENT_COMMAND=clean MOLE_DRY_RUN=0 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+pgrep() { return 1; }
+mkdir -p "$HOME/bin"
+for tool in corepack uv bun; do
+    case "$tool" in
+        corepack) fixture_cache="$HOME/.cache/node/corepack/v1" ;;
+        uv) fixture_cache="$HOME/.cache/uv/wheels-v5" ;;
+        bun) fixture_cache="$HOME/.bun/install/cache/pkg" ;;
+    esac
+    cat > "$HOME/bin/$tool" <<'PROBE'
+#!/bin/bash
+echo "$*" > "$HOME/probe"
+exit "$PROBE_RC"
+PROBE
+    chmod +x "$HOME/bin/$tool"
+    mkdir -p "$fixture_cache"
+    echo cached > "$fixture_cache/item"
+    # An errno-derived failure still exercises the idle-owner fallback.
+    for code in 130 143 243; do
+        : > "$HOME/probe"
+        MOLE_CLEAN_CANCEL_STATUS=0
+        rc=0
+        PROBE_RC="$code" _run_developer_cleanup_step "clean_${tool}_cache" || rc=$?
+        [[ "$(cat "$HOME/probe")" == --version ]] || exit 1
+        echo "$tool $code rc=$rc cancel=$MOLE_CLEAN_CANCEL_STATUS"
+        if [[ "$code" == 243 ]]; then
+            [[ $rc -eq 0 && $MOLE_CLEAN_CANCEL_STATUS -eq 0 && ! -e "$fixture_cache/item" ]] || exit 1
+        else
+            [[ $rc -eq $code && $MOLE_CLEAN_CANCEL_STATUS -eq $code && -f "$fixture_cache/item" ]] || exit 1
+        fi
+    done
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "clean_dev_npm never removes the bun cache directly after its owner command stops" {
     # Ctrl-C while `bun pm cache rm` holds the terminal reaches only the child.
     # A signal stops cleanup; a plain failure, a timeout or an errno-derived
