@@ -2261,6 +2261,27 @@ EOF
     [[ "$output" != *"/Acme/Studio"* ]] || { echo "$output"; return 1; }
 }
 
+@test "a child folder with a newline in its name never lists the vendor folder" {
+    mkdir -p "$HOME/Library/Caches/Acme/Acme Writer" \
+        "$HOME/Library/Caches/Acme/Studio" \
+        "$HOME/Library/Caches/Acme/"$'\n' \
+        "$HOME/Library/Logs/Acme/"$'Acme Writer\n'
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+# A name that fails to lowercase must not match the empty product variant.
+_mole_uninstall_lower() {
+    [[ "$1" == Studio ]] || printf '%s' "$1" | /usr/bin/tr '[:upper:]' '[:lower:]'
+}
+find_vendor_nested_app_paths "com.acme.writer.studio" "Acme Writer" \
+    "$HOME/Library/Caches" "$HOME/Library/Logs"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == "$HOME/Library/Caches/Acme/Acme Writer" ]] || { echo "$output"; return 1; }
+}
+
 @test "should_protect_path protects Siri caches and expanded password managers" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail

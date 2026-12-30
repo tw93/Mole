@@ -187,6 +187,16 @@ clean_tool_cache() {
     return 0
 }
 
+# A version probe can hold the terminal and receive Ctrl-C on its own.
+# Return 0 for available, 1 for the idle-owner fallback, or the signal status.
+_dev_cache_owner_available() {
+    command -v "$1" > /dev/null 2>&1 || return 1
+    local rc=0
+    run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$1" --version > /dev/null 2>&1 || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 ]]
+}
+
 corepack_process_state() {
     # Node can run Corepack through a package manager shim outside PATH.
     mole_pgrep_any -x corepack -f '(^|[[:space:]]|/)(corepack|pnpm|pnpx|yarn|yarnpkg)([.]c?js)?([[:space:]]|$)'
@@ -213,7 +223,10 @@ clean_corepack_cache() {
     # and the command looks frozen until the timeout fires (seen on a Node setup
     # where corepack is installed; machines without corepack take the else
     # branch and never hit this).
-    if command -v corepack > /dev/null 2>&1 && COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" corepack --version > /dev/null 2>&1; then
+    local owner_rc=0
+    COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 _dev_cache_owner_available corepack || owner_rc=$?
+    [[ $owner_rc -le 1 ]] || return "$owner_rc"
+    if [[ $owner_rc -eq 0 ]]; then
         COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 clean_tool_cache "Corepack cache" "$corepack_home" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" corepack cache clean || return $?
     else
         # Without the corepack binary, only wipe a relocated COREPACK_HOME when
@@ -274,7 +287,10 @@ _uv_from_root() {
 
 clean_uv_cache() {
     local uv_cache_path="$HOME/.cache/uv"
-    if command -v uv > /dev/null 2>&1 && run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" uv --version > /dev/null 2>&1; then
+    local owner_rc=0
+    _dev_cache_owner_available uv || owner_rc=$?
+    [[ $owner_rc -le 1 ]] || return "$owner_rc"
+    if [[ $owner_rc -eq 0 ]]; then
         local detected_cache cache_rc=0
         detected_cache=$(_uv_from_root run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" uv cache dir 2> /dev/null) || cache_rc=$?
         mole_rc_signal "$cache_rc" && return "$cache_rc"
@@ -903,7 +919,10 @@ _clean_bun_default_cache() {
 
 clean_bun_cache() {
     local bun_default_cache="$HOME/.bun/install/cache"
-    if ! command -v bun > /dev/null 2>&1 || ! run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" bun --version > /dev/null 2>&1; then
+    local owner_rc=0
+    _dev_cache_owner_available bun || owner_rc=$?
+    [[ $owner_rc -le 1 ]] || return "$owner_rc"
+    if [[ $owner_rc -ne 0 ]]; then
         _clean_bun_default_cache "Bun cache"
         return $?
     fi
