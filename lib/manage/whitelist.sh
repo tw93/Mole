@@ -54,7 +54,9 @@ save_whitelist_patterns() {
         header_text="# Mole Whitelist - Protected paths won't be deleted\n${WHITELIST_CLEAN_FORMAT_PREFIX}${WHITELIST_CLEAN_FORMAT_VERSION}\n# Saved selections replace optional defaults; built-in safety protections still apply.\n# Add one pattern per line to keep items safe."
     fi
 
-    ensure_user_file "$config_file"
+    # An empty file would override clean defaults or hide the legacy optimize
+    # list if the first save failed before the rename.
+    ensure_user_dir "${config_file%/*}"
 
     local -a unique_patterns=()
     if [[ ${#patterns[@]} -gt 0 ]]; then

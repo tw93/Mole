@@ -118,6 +118,28 @@ SH
     [ "$occurrences" -eq 1 ]
 }
 
+@test "a failed first whitelist save keeps clean defaults and legacy optimize exclusions" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+source "$PROJECT_ROOT/lib/manage/whitelist.sh"
+mkdir -p "$HOME/.config/mole"
+printf '%s\n' fix_broken_configs > "$HOME/.config/mole/whitelist_checks"
+
+# Allow file creation but fail the first write, as on a full disk.
+(
+    trap '' XFSZ
+    ulimit -f 0 || exit 1
+    if save_whitelist_patterns clean "$HOME/.cache/keep"; then exit 1; fi
+    load_whitelist optimize || :
+) > /dev/null 2>&1 || exit 1
+
+load_mole_whitelist "$HOME" || exit 1
+is_path_whitelisted "$HOME/.gradle/caches/build-cache-1" || { echo "lost Gradle default"; exit 1; }
+load_whitelist optimize || exit 1
+is_whitelisted fix_broken_configs || { echo "lost legacy exclusion"; exit 1; }
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "save_whitelist_patterns keeps the previous list when a write fails" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
