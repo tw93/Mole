@@ -3052,9 +3052,10 @@ INNER
     [[ "$output" == *'"name": "Alpha", "bundle_id": "com.example.Alpha", "source": "App"'* ]] || return 1
     [[ "$output" == *'"name": "Gamma", "bundle_id": "com.example.Gamma", "source": "App"'* ]] || return 1
     [[ "$output" == *$'\n'"rc=0"$'\n'* ]] || return 1
-    # One `brew list --cask` and one Caskroom scan, not one per app row.
+    # One `brew list --cask` and one Caskroom scan, not one per app row. The
+    # second roots call is the staged-link check of the one claimed cask.
     [[ "$output" == *$'\n'"list_calls=1"$'\n'* ]] || return 1
-    [[ "${lines[${#lines[@]} - 1]}" == "room_scans=1" ]]
+    [[ "${lines[${#lines[@]} - 1]}" == "room_scans=2" ]]
 }
 
 @test "uninstall --list keeps rows as App when the Homebrew snapshot times out" {
