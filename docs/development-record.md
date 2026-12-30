@@ -4,7 +4,7 @@ This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid
 
 ## 2026-12-30 Status network rates
 
-[CLI-SYNC-43](../SYNC.md) and [I-58](incidents.md#incidents) cover `f31d0f58`. With a simulated 8 MiB/s download and a slow drive lookup on macOS, `mo status --watch` showed about 22 then 3.7 MiB/s on both V1.48.0-windows and `182e94cc`. It now reports 8 MiB/s throughout. The Go suite, race tests, vet, Windows lint and both Windows cross-builds passed. Native adapter readings and release delivery remain unverified.
+[CLI-SYNC-43](../SYNC.md) and [I-58](incidents.md#incidents) cover `cc95643a`. With a simulated 8 MiB/s download and a slow drive lookup on macOS, `mo status --watch` showed about 22 then 3.7 MiB/s on both V1.48.0-windows and `182e94cc`. It now reports 8 MiB/s throughout. The Go suite, race tests, vet, Windows lint and both Windows cross-builds passed. Native adapter readings and release delivery remain unverified.
 
 ## 2026-12-30 Status disk I/O in a single snapshot
 
