@@ -453,70 +453,71 @@ _mole_load_process_table() {
         return 0
     fi
 
-    local raw=""
-    if ! raw=$(ps -axo pid,ppid,comm,args 2> /dev/null) || [[ -z "$raw" ]]; then
-        _MOLE_PROCESS_TABLE_STATE="unavailable"
-        return 1
-    fi
-    # Before args, ps cuts comm to 16 bytes; as the LAST column it prints the
-    # whole executable path, spaces included. That second read is the only
-    # unambiguous answer to "which bundle runs this", because argv can be
-    # rewritten and a path with spaces has no field boundary. It rides on the
-    # end of each line after \037; a pid missing from it keeps the argv
-    # heuristic. A failed read only loses the extra evidence.
-    local executables=""
-    executables=$(ps -axo pid=,comm= 2> /dev/null) || executables=""
-    # Every app bundle an executable runs from, nested helpers included. Taken
-    # before Mole's own tree is dropped below: the terminal running Mole is a
-    # live app too, and a path here is a real executable, never an argument.
-    _MOLE_RUNNING_APP_BUNDLES=$(printf '%s\n' "$executables" | LC_ALL=C awk '
-        {
-            if (!match($0, /^[[:space:]]*[0-9]+[[:space:]]+\//)) next
-            rest = substr($0, RSTART + RLENGTH - 1)
-            head = ""
-            while ((at = index(rest, ".app/")) > 0) {
-                head = head substr(rest, 1, at + 3)
-                if (!(head in seen)) { seen[head] = 1; print head }
-                head = head "/"
-                rest = substr(rest, at + 5)
-            }
-        }') || _MOLE_RUNNING_APP_BUNDLES=""
+    # One read answers both "what does the line say" and "which bundle runs
+    # this". Before args, ps cuts comm to 16 bytes, unless the column's header
+    # is wider: this one is longer than PATH_MAX, so comm prints the whole
+    # path, spaces included, and argv starts at a fixed byte. The
+    # path is the only unambiguous answer to the second question, because argv
+    # can be rewritten and a path with spaces has no field boundary. It rides on
+    # the end of each line after \037; a line without one keeps the argv
+    # heuristic, and so does a table whose header has no wide column.
+    local path_header
+    printf -v path_header '%01100d' 0
 
-    # Every text tool below runs under LC_ALL=C so it compares BYTES. A process
-    # table is not guaranteed to be UTF-8: an app named 富途牛牛 makes awk and
-    # grep abort with "illegal byte sequence" in a UTF-8 locale, and an aborted
+    # The text tools run under LC_ALL=C so they compare BYTES. A process table
+    # is not guaranteed to be UTF-8: an app named 富途牛牛 makes awk and grep
+    # abort with "illegal byte sequence" in a UTF-8 locale, and an aborted
     # filter would silently shorten the table into a false "owner is idle".
-    local filtered=""
-
+    #
     # Mole must not vote on itself. `pgrep -f` skipped the caller for free;
     # a raw table does not, and every candidate id reaches this code as an
     # argument, so the shell running `mo clean` (and any wrapper above it)
     # carries that id in its own argv. Walking the ppid chain drops the whole
     # invoking tree, which is also what excludes the `du` and `find` children
     # forked to MEASURE the very directory being judged.
-    if ! filtered=$(printf '%s\n' "$raw" | MOLE_PS_EXECUTABLES="$executables" LC_ALL=C awk -v self="$$" '
-        BEGIN {
-            rows = split(ENVIRON["MOLE_PS_EXECUTABLES"], exe_rows, "\n")
-            for (r = 1; r <= rows; r++) {
-                row = exe_rows[r]
-                sub(/^[[:space:]]+/, "", row)
-                if (!match(row, /^[0-9]+[[:space:]]+\//)) continue
-                exe_pid = substr(row, 1, RLENGTH)
-                sub(/[[:space:]]+\/$/, "", exe_pid)
-                exe_path = substr(row, RLENGTH)
-                if (index(exe_path, "\037") == 0) exe[exe_pid] = exe_path
-            }
-        }
-        NR > 1 {
+    #
+    # Output: the byte count of the app bundle list, that list, the table.
+    local snapshot=""
+    if ! snapshot=$(
+        # A caller may run with pipefail off, which would hide a failed ps.
+        set -o pipefail
+        ps -axo pid,ppid -o comm="$path_header" -o args 2> /dev/null |
+            LC_ALL=C awk -v self="$$" -v path_header="$path_header" '
+        NR == 1 { path_at = index($0, path_header); next }
+        {
             pid = $1
             parent[pid] = $2
             order[++count] = pid
-            # Drop the pid/ppid columns back off the line.
-            sub(/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+/, "")
-            text[pid] = $0
-            comm[pid] = $1
+            if (path_at) {
+                path = substr($0, path_at, length(path_header))
+                sub(/ +$/, "", path)
+                text[pid] = sprintf("%-16s ", substr(path, 1, 16)) substr($0, path_at + length(path_header) + 1)
+                sub(/^ +/, "", path)
+                if (path ~ /^\// && index(path, "\037") == 0) exe[pid] = path
+            } else {
+                # Drop the pid/ppid columns back off the line.
+                sub(/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+/, "")
+                text[pid] = $0
+            }
+            # Every app bundle an executable runs from, nested helpers included.
+            # Taken before the tree of Mole is dropped below: the terminal
+            # running Mole is a live app too, and a path here is a real
+            # executable, never an argument.
+            rest = exe[pid]
+            head = ""
+            while ((at = index(rest, ".app/")) > 0) {
+                head = head substr(rest, 1, at + 3)
+                if (!(head in seen_app)) {
+                    seen_app[head] = 1
+                    apps = apps (apps == "" ? "" : "\n") head
+                }
+                head = head "/"
+                rest = substr(rest, at + 5)
+            }
         }
         END {
+            if (NR == 0) exit 1
+            printf "%d\n%s\n", length(apps), apps
             for (p = self; p != "" && p != "0" && p != "1" && !(p in seen); p = parent[p]) {
                 seen[p] = 1
                 mine[p] = 1
@@ -535,23 +536,30 @@ _mole_load_process_table() {
             for (i = 1; i <= count; i++) {
                 pid = order[i]
                 if (pid in mine) continue
-                n = split(comm[pid], parts, "/")
+                split(text[pid], words, " ")
+                n = split(words[1], parts, "/")
                 base = parts[n]
                 if (base == "du" || base == "find" || base == "mdfind" ||
                     base == "ps" || base == "grep" || base == "stat" ||
                     base == "ls" || base == "rm") continue
                 if (index(tolower(text[pid]), "com.tw93.mole") > 0) continue
-                if (pid in exe) print text[pid] "\037" exe[pid]
+                if (exe[pid] != "") print text[pid] "\037" exe[pid]
                 else print text[pid]
             }
-        }'); then
-        # A filter that died mid-table would leave a SHORT table, which reads
-        # as "nothing owns this cache". Refuse to answer instead.
+        }'
+    ); then
+        # A read or a filter that died mid-table would leave a SHORT table,
+        # which reads as "nothing owns this cache". Refuse to answer instead.
         _MOLE_PROCESS_TABLE_STATE="unavailable"
         return 1
     fi
 
-    _MOLE_PROCESS_TABLE="$filtered"
+    # Bytes, to match the count awk printed.
+    local LC_ALL=C
+    local apps_bytes="${snapshot%%$'\n'*}"
+    local apps_start=$((${#apps_bytes} + 1))
+    _MOLE_RUNNING_APP_BUNDLES="${snapshot:apps_start:apps_bytes}"
+    _MOLE_PROCESS_TABLE="${snapshot:apps_start+apps_bytes+1}"
     _MOLE_PROCESS_TABLE_STATE="ok"
     return 0
 }

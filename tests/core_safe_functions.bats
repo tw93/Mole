@@ -4434,9 +4434,10 @@ EOF
 
 @test "cache owner probe attributes a rewritten argv by the executable ps reports" {
     # Helpers can rewrite argv so no bundle path is left in the args column.
-    # `ps -o comm=` as the last column still names the full executable, which
-    # is what the owner probe attributes by; a pid missing from that read keeps
-    # the argv heuristic, which stays busy for a line it cannot place.
+    # Under a header wider than the path, ps still names the full executable in
+    # comm, which is what the owner probe attributes by; a table without that
+    # column keeps the argv heuristic, which stays busy for a line it cannot
+    # place.
     local case_home="$HOME/rewritten-argv"
     local apps="$case_home/Applications"
     local name id
@@ -4453,45 +4454,37 @@ APPS
     local origin_helper="$apps/Brave Origin Nightly.app/Contents/MacOS/Brave Origin Nightly Helper"
     local nightly="$apps/Brave Browser Nightly.app/Contents/MacOS/Brave Browser Nightly"
     local console="$apps/Autodesk Fusion.app/Contents/MacOS/AcCoreConsole"
+    printf '  PID  PPID %01100d ARGS\n  801     1 %-1100s Brave Origin Nightly Helper --type=renderer\n' \
+        0 "$origin_helper" > "$case_home/rewritten-table"
     printf '  PID  PPID COMM ARGS\n  801     1 %s Brave Origin Nightly Helper --type=renderer\n' \
-        "${origin_helper:0:16}" > "$case_home/rewritten-table"
-    printf '  801 %s\n' "$origin_helper" > "$case_home/rewritten-exe"
-    : > "$case_home/rewritten-exe-missing"
-    printf '  PID  PPID COMM ARGS\n  802     1 %s Brave Browser Nightly --restore\n' \
-        "${nightly:0:16}" > "$case_home/owner-table"
-    printf '  802 %s\n' "$nightly" > "$case_home/owner-exe"
-    printf '  PID  PPID COMM ARGS\n  803     1 %s AcCoreConsole --vendor autodesk\n' \
-        "${console:0:16}" > "$case_home/helper-table"
-    printf '  803 %s\n' "$console" > "$case_home/helper-exe"
+        "${origin_helper:0:16}" > "$case_home/rewritten-table-no-path"
+    printf '  PID  PPID %01100d ARGS\n  802     1 %-1100s Brave Browser Nightly --restore\n' \
+        0 "$nightly" > "$case_home/owner-table"
+    printf '  PID  PPID %01100d ARGS\n  803     1 %-1100s AcCoreConsole --vendor autodesk\n' \
+        0 "$console" > "$case_home/helper-table"
 
     run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/file_ops.sh"
-ps() {
-    case "$*" in
-        *comm=*) cat "$HOME/$EXE" ;;
-        *) cat "$HOME/$TABLE" ;;
-    esac
-}
+ps() { cat "$HOME/$TABLE"; }
 probe() {
     local state=0
     _mole_reset_process_snapshot
     TABLE="$1"
-    EXE="$2"
-    _mole_user_cache_owner_process_state "$3" || state=$?
-    printf '%s/%s %s=%s\n' "$1" "$2" "$3" "$state"
+    _mole_user_cache_owner_process_state "$2" || state=$?
+    printf '%s %s=%s\n' "$1" "$2" "$state"
 }
-probe rewritten-table rewritten-exe com.brave.Browser.nightly
-probe rewritten-table rewritten-exe-missing com.brave.Browser.nightly
-probe owner-table owner-exe com.brave.Browser.nightly
-probe helper-table helper-exe com.autodesk.AcCoreConsole
+probe rewritten-table com.brave.Browser.nightly
+probe rewritten-table-no-path com.brave.Browser.nightly
+probe owner-table com.brave.Browser.nightly
+probe helper-table com.autodesk.AcCoreConsole
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [[ "$output" == *"rewritten-table/rewritten-exe com.brave.Browser.nightly=1"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"rewritten-table/rewritten-exe-missing com.brave.Browser.nightly=0"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"owner-table/owner-exe com.brave.Browser.nightly=0"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"helper-table/helper-exe com.autodesk.AcCoreConsole=0"* ]]
+    [[ "$output" == *"rewritten-table com.brave.Browser.nightly=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"rewritten-table-no-path com.brave.Browser.nightly=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"owner-table com.brave.Browser.nightly=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"helper-table com.autodesk.AcCoreConsole=0"* ]]
 }
 
 # Most apps put neither their vendor nor their full id on the process line, so
@@ -4515,20 +4508,21 @@ APPS
     printf 'not a plist' > "$apps/Damaged.app/Contents/Info.plist"
     # An unreadable bundle must not hide the ones after it, and the process
     # that hosts Mole itself is still a running app.
-    cat > "$case_home/exe" <<EXE
-  810 $apps/Damaged.app/Contents/MacOS/Damaged
-  811 $apps/Ghostty.app/Contents/MacOS/ghostty
-  812 $apps/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper
-  SELF $apps/Terminal Host.app/Contents/MacOS/host
-EXE
+    {
+        printf '  PID  PPID %01100d ARGS\n' 0
+        printf '%s     1 %-1100s %s\n' \
+            '  810' "$apps/Damaged.app/Contents/MacOS/Damaged" damaged \
+            '  811' "$apps/Ghostty.app/Contents/MacOS/ghostty" ghostty \
+            '  812' "$apps/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper" code \
+            ' SELF' "$apps/Terminal Host.app/Contents/MacOS/host" host
+    } > "$case_home/table"
     run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 ps() {
-    case "$*" in
-        *comm=*) sed "s/SELF/$$/" "$HOME/exe" ;;
-        *) printf '  PID PPID COMM ARGS\n  811 1 ghostty ghostty\n  %s 1 host host\n' "$$" ;;
-    esac
+    local self
+    printf -v self '%5d' "$$"
+    sed "s/ SELF/$self/" "$HOME/table"
 }
 probe() {
     local state=0
@@ -4582,6 +4576,51 @@ EOF
     [[ "$output" == *"cancel=130"* ]] || { echo "$output"; return 1; }
 }
 
+# The table asks ps for a comm column as wide as its header and cuts it by
+# bytes, so this one goes through the real ps, with a path that has spaces and
+# multibyte letters.
+@test "process table reads the whole executable path beside argv in one ps call" {
+    local app="$HOME/富途 牛牛.app"
+    local executable="$app/Contents/MacOS/牛牛 Helper"
+    mkdir -p "${executable%/*}"
+    ln -s /bin/sleep "$executable"
+    "$executable" 60 3>&- &
+    local helper_pid=$!
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APP="$app" EXECUTABLE="$executable" \
+        LC_ALL=en_US.UTF-8 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    _mole_reset_process_snapshot
+    _mole_load_process_table
+    [[ "$_MOLE_PROCESS_TABLE" != *"$EXECUTABLE"* ]] || break
+    sleep 0.1
+done
+line=$(LC_ALL=C grep -F -- "$EXECUTABLE" <<< "$_MOLE_PROCESS_TABLE")
+[[ "$line" == *" $EXECUTABLE 60"$'\037'"$EXECUTABLE" ]] && echo LINE=whole
+[[ $'\n'"$_MOLE_RUNNING_APP_BUNDLES"$'\n' == *$'\n'"$APP"$'\n'* ]] && echo BUNDLE=listed
+
+# Cut by characters, the bundle list would swallow the first row. An app
+# started with a blank before its path still counts as running.
+ps() {
+    LC_ALL=C printf '  PID  PPID %01100d ARGS\n  801     1 %-1100s first row\n  802     1 %-1100s last row\n' \
+        0 /bin/sh " $EXECUTABLE"
+}
+_mole_reset_process_snapshot
+_mole_load_process_table
+[[ "$_MOLE_RUNNING_APP_BUNDLES" == "$APP" ]] && echo BUNDLES=exact
+[[ "$_MOLE_PROCESS_TABLE" == "/bin/sh "*" first row"$'\037'"/bin/sh"$'\n'* ]] && echo FIRST=kept
+EOF
+    kill "$helper_pid" 2> /dev/null || true
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"LINE=whole"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"BUNDLE=listed"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"BUNDLES=exact"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"FIRST=kept"* ]] || { echo "$output"; return 1; }
+}
+
 @test "cache owner probes reuse one process table snapshot" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -4598,17 +4637,14 @@ first_state=0
 _mole_user_cache_owner_process_state "com.example.First" || first_state=$?
 second_state=0
 _mole_user_cache_owner_process_state "com.example.Second" || second_state=$?
-# One snapshot is one table read plus one executable-path read.
-table_calls=$(grep -c 'pid,ppid,comm,args' "$ps_calls" || true)
-exe_calls=$(grep -c 'pid=,comm=' "$ps_calls" || true)
-call_count="${table_calls}+${exe_calls}"
+call_count=$(grep -c . "$ps_calls" || true)
 command rm -f "$ps_calls"
 printf 'FIRST=%s SECOND=%s CALLS=%s STATE=%s\n' \
 	"$first_state" "$second_state" "$call_count" "$_MOLE_PROCESS_TABLE_STATE"
 EOF
 
 	[ "$status" -eq 0 ] || return 1
-	[[ "$output" == "FIRST=0 SECOND=1 CALLS=1+1 STATE=ok" ]] || return 1
+	[[ "$output" == "FIRST=0 SECOND=1 CALLS=1 STATE=ok" ]] || return 1
 }
 
 @test "safe_remove refreshes process evidence at the final deletion boundary" {
@@ -4688,13 +4724,21 @@ ps() { return 1; }
 state=0
 _mole_user_cache_owner_process_state "com.example.SampleApp" || state=$?
 printf 'UNREADABLE=%s\n' "$state"
+_mole_reset_process_snapshot
+# The Application Support sweep calls the probe with pipefail off.
+set +o pipefail
+ps() { printf '  PID  PPID COMM ARGS\n  701     1 /bin/sh sh\n'; return 1; }
+state=0
+_mole_user_cache_owner_process_state "com.example.SampleApp" || state=$?
+printf 'CUT_SHORT=%s\n' "$state"
 EOF
 
     [ "$status" -eq 0 ] || {
         echo "$output"
         return 1
     }
-    [[ "$output" == *"UNREADABLE=2"* ]]
+    [[ "$output" == *"UNREADABLE=2"* ]] || return 1
+    [[ "$output" == *"CUT_SHORT=2"* ]]
 }
 
 @test "SQLite handle timeout keeps the file without cancelling later cleanup (#1595)" {
