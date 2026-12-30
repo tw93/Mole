@@ -241,6 +241,28 @@ EOF
     [[ ! "$result" =~ Library/Application\ Support/OtherVendor/Sibelius ]]
 }
 
+@test "find_app_files leaves a longer-named product's vendor folder alone" {
+    local root
+    for root in "Application Support" Caches Logs; do
+        mkdir -p "$HOME/Library/$root/appsolute/MAMP" "$HOME/Library/$root/appsolute/MAMP PRO" \
+            "$HOME/Library/$root/Google/Chrome" "$HOME/Library/$root/Google/Chrome Beta" \
+            "$HOME/Library/$root/Google/Chrome-Canary" "$HOME/Library/$root/Google/Chrome_Dev" \
+            "$HOME/Library/$root/Google/Chrome.old" "$HOME/Library/$root/Google/Google Chrome 2"
+    done
+
+    # Neither sibling app is installed: a removed app's kept data stays too.
+    result=$(find_app_files "de.appsolute.MAMP" "MAMP"
+        find_app_files "com.google.Chrome" "Google Chrome")
+
+    for root in "Application Support" Caches Logs; do
+        grep -Fxq -- "$HOME/Library/$root/appsolute/MAMP" <<< "$result" || return 1
+        grep -Fxq -- "$HOME/Library/$root/Google/Chrome" <<< "$result" || return 1
+    done
+    for root in "MAMP PRO" "Chrome Beta" "Chrome-Canary" "Chrome_Dev" "Chrome.old" "Google Chrome 2"; do
+        [[ "$result" != *"/$root"* ]] || { echo "claimed: $root"; return 1; }
+    done
+}
+
 @test "find_app_files does not match empty app name" {
     mkdir -p "$HOME/Library/Application Support/test"
     mkdir -p "$HOME/Library/Preferences"
