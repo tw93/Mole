@@ -2044,6 +2044,10 @@ perform_cleanup() {
             end_section
         else
             start_project_cache_prefetch
+            local -a _MOLE_CLAUDE_REVIEW_ROOTS=()
+            local _MOLE_CLAUDE_APP="" _MOLE_CLAUDE_EXECUTABLE="" _MOLE_CLAUDE_APP_ID=""
+            local _MOLE_CLAUDE_ROOT_STAMP=""
+            _run_cleanup_step prepare_claude_desktop_cleanup || return $?
 
             # ===== 1. System =====
             if [[ "$SYSTEM_CLEAN" == "true" ]]; then
@@ -2117,6 +2121,7 @@ perform_cleanup() {
 
             # ===== 10. App leftovers =====
             start_section "App leftovers"
+            _run_cleanup_step report_claude_desktop_leftovers || return $?
             _run_cleanup_step clean_orphaned_app_data || return $?
             _run_cleanup_step clean_orphaned_system_services || return $?
             # No stale-LaunchServices step here. An earlier note said
