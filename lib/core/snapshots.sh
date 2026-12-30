@@ -110,10 +110,10 @@ declare -gA _MOLE_MOUNT_SNAP_SAME_DEV=()
 
 # Takes the snapshot mole_mount_within and mole_cache_child_ok read for paths
 # below the folder $1: its physical path, the home's, the mount points at or
-# below it and the children on its device, so a cache of thousands of packages
-# starts no process per child. The caller declares _MOLE_MOUNT_SNAP_ROOT,
-# _MOLE_MOUNT_SNAP_PHYS and _MOLE_MOUNT_SNAP_LIST local. On failure no snapshot
-# is set, so every check reads the table itself and refuses when it cannot.
+# below it and the children on its device. The caller declares
+# _MOLE_MOUNT_SNAP_ROOT, _MOLE_MOUNT_SNAP_PHYS and _MOLE_MOUNT_SNAP_LIST local.
+# On failure no snapshot is set, so every check reads the table itself and
+# refuses when it cannot.
 mole_mount_snapshot() {
     local root="$1" phys esc list rc=0 entry root_dev=""
     _MOLE_MOUNT_SNAP_ROOT="" _MOLE_MOUNT_SNAP_PHYS="" _MOLE_MOUNT_SNAP_LIST=""
