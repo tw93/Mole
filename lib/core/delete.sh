@@ -100,7 +100,9 @@ mole_root_chain_ok() {
 
 # The path, its parents and the home must be plain: no symlinked component, so
 # the rule's path is the path that gets removed. Must also be inside $HOME and
-# owned by the user.
+# owned by the user. Leaves the physical path of the folder $1 sits in in
+# _MOLE_PLAIN_DIR.
+_MOLE_PLAIN_DIR=""
 mole_path_is_plain_home_item() {
     local path="$1" resolved
     [[ "$path" == /* && "$path" != *"/../"* && "$path" != *"/./"* && "$path" != */.. && "$path" != */. ]] || return 1
@@ -108,8 +110,9 @@ mole_path_is_plain_home_item() {
     [[ -e "$path" || -L "$path" ]] || return 1
     # $HOME itself may be a link (/home -> /var/home); below it nothing may be.
     # The parent is cut off without a fork where that equals dirname (no
-    # trailing or doubled slash), and one readlink resolves both folders
-    # unless a newline in either would split its output wrongly.
+    # trailing or doubled slash), and one subshell resolves both folders
+    # without a program, unless a newline in either would split its output
+    # wrongly.
     local dir home_real both
     if [[ "$path" == */ || "$path" == *//* ]]; then
         dir=$(dirname -- "$path")
@@ -123,13 +126,14 @@ mole_path_is_plain_home_item() {
         resolved=$(readlink -f -- "$dir" 2> /dev/null) || return 1
         home_real=$(readlink -f -- "$HOME" 2> /dev/null) || return 1
     else
-        both=$(readlink -f -- "$dir" "$HOME" 2> /dev/null) || return 1
+        both=$(cd -P -- "$dir" 2> /dev/null && pwd -P && cd -P -- "$HOME" 2> /dev/null && pwd -P) || return 1
         [[ "$both" == *$'\n'* ]] || return 1
         resolved="${both%%$'\n'*}"
         home_real="${both#*$'\n'}"
     fi
     [[ "$resolved" == "$home_real${dir#"$HOME"}" ]] || return 1
     mole_root_chain_ok "$resolved" || return 1
+    _MOLE_PLAIN_DIR="$resolved"
     if [[ -L "$path" ]]; then
         local owner_uid
         owner_uid=$(mole_c stat -c %u -- "$path" 2> /dev/null) || return 1
@@ -311,7 +315,7 @@ mole_cache_child_ok() {
     # point at or below the child refuses it, and so does a table that
     # cannot be read.
     local mounted=0
-    mole_mount_within "$path" || mounted=$?
+    mole_mount_within "$path" "$_MOLE_PLAIN_DIR" || mounted=$?
     [[ $mounted -eq 1 ]]
 }
 
