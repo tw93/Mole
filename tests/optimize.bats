@@ -1352,7 +1352,7 @@ EOF
 	done
 }
 
-@test "opt_spotlight_index_optimize reports optimal when probes are fast" {
+@test "opt_spotlight_index_optimize settles for optimal after one fast probe" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 STUB="$HOME/spotlight-stubs"
@@ -1370,7 +1370,7 @@ EOF
 
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"Spotlight index already optimal"* ]] || return 1
-	[[ "$output" == *"probes=2"* ]] || return 1
+	[[ "$output" == *"probes=1"* ]] || return 1
 }
 
 @test "opt_spotlight_index_optimize skips the speed probe on battery" {
