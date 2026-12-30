@@ -187,6 +187,16 @@ clean_tool_cache() {
     return 0
 }
 
+# A version probe can hold the terminal and receive Ctrl-C on its own.
+# Return 0 for available, 1 for the idle-owner fallback, or the signal status.
+_dev_cache_owner_available() {
+    command -v "$1" > /dev/null 2>&1 || return 1
+    local rc=0
+    run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$1" --version > /dev/null 2>&1 || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 ]]
+}
+
 corepack_process_state() {
     # Node can run Corepack through a package manager shim outside PATH.
     mole_pgrep_any -x corepack -f '(^|[[:space:]]|/)(corepack|pnpm|pnpx|yarn|yarnpkg)([.]c?js)?([[:space:]]|$)'
@@ -213,7 +223,10 @@ clean_corepack_cache() {
     # and the command looks frozen until the timeout fires (seen on a Node setup
     # where corepack is installed; machines without corepack take the else
     # branch and never hit this).
-    if command -v corepack > /dev/null 2>&1 && COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" corepack --version > /dev/null 2>&1; then
+    local owner_rc=0
+    COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 _dev_cache_owner_available corepack || owner_rc=$?
+    [[ $owner_rc -le 1 ]] || return "$owner_rc"
+    if [[ $owner_rc -eq 0 ]]; then
         COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 clean_tool_cache "Corepack cache" "$corepack_home" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" corepack cache clean || return $?
     else
         # Without the corepack binary, only wipe a relocated COREPACK_HOME when
@@ -274,7 +287,10 @@ _uv_from_root() {
 
 clean_uv_cache() {
     local uv_cache_path="$HOME/.cache/uv"
-    if command -v uv > /dev/null 2>&1 && run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" uv --version > /dev/null 2>&1; then
+    local owner_rc=0
+    _dev_cache_owner_available uv || owner_rc=$?
+    [[ $owner_rc -le 1 ]] || return "$owner_rc"
+    if [[ $owner_rc -eq 0 ]]; then
         local detected_cache cache_rc=0
         detected_cache=$(_uv_from_root run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" uv cache dir 2> /dev/null) || cache_rc=$?
         mole_rc_signal "$cache_rc" && return "$cache_rc"
@@ -903,7 +919,10 @@ _clean_bun_default_cache() {
 
 clean_bun_cache() {
     local bun_default_cache="$HOME/.bun/install/cache"
-    if ! command -v bun > /dev/null 2>&1 || ! run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" bun --version > /dev/null 2>&1; then
+    local owner_rc=0
+    _dev_cache_owner_available bun || owner_rc=$?
+    [[ $owner_rc -le 1 ]] || return "$owner_rc"
+    if [[ $owner_rc -ne 0 ]]; then
         _clean_bun_default_cache "Bun cache"
         return $?
     fi
@@ -947,6 +966,83 @@ clean_bun_cache() {
         return $?
     fi
     return 0
+}
+
+# nvm stores the archive separately from the installed Node executable.
+# Keep the last copy of any version that could be needed by an offline install.
+_nvm_download_is_stale() {
+    local archive="$1" root="$HOME/.nvm"
+    local parent="${archive%/*}" slug version installed locks metadata format arch
+    slug="${parent##*/}"
+    version="${slug#node-}"
+    version="${version%%-*}"
+    [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    [[ "$archive" == "$parent/$slug.tar.xz" || "$archive" == "$parent/$slug.tar.gz" ]] || return 1
+    [[ ! -L "$root" && ! -L "$root/.cache" && ! -L "${parent%/*}" && ! -L "$parent" ]] || return 1
+    [[ ! -L "$archive" && -f "$archive" && -O "$archive" ]] || return 1
+    metadata=$("$STAT_BSD" -f '%l:%m' "$archive" 2> /dev/null) || return 1
+    [[ "$metadata" =~ ^1:[1-9][0-9]*$ && ${metadata#*:} -le $_MOLE_NVM_CUTOFF ]] || return 1
+
+    installed="$root/versions/node/$version"
+    [[ ! -L "$root/versions" && ! -L "$root/versions/node" && ! -L "$installed" && ! -L "$installed/bin" ]] || return 1
+    [[ ! -L "$installed/bin/node" && -f "$installed/bin/node" && -x "$installed/bin/node" ]] || return 1
+    [[ ! -L "$installed/bin/npm" || -e "$installed/bin/npm" ]] || return 1
+    # An Intel archive may be the only copy kept for Rosetta on an ARM Mac.
+    # Check the installed binary without starting it or invoking Xcode tools.
+    format=$(LC_ALL=C /usr/bin/file -b "$installed/bin/node" 2> /dev/null) || return 1
+    case "$format" in
+        'Mach-O 64-bit executable arm64') arch=arm64 ;;
+        'Mach-O 64-bit executable x86_64') arch=x64 ;;
+        *) return 1 ;;
+    esac
+    [[ "$parent" == "$root/.cache/src/node-$version" || "$parent" == "$root/.cache/bin/node-$version-darwin-$arch" ]] || return 1
+
+    locks="$root/.cache/locks"
+    [[ ! -L "$locks" && ! -e "$locks/$version" && ! -L "$locks/$version" ]] || return 1
+    [[ ! -e "$locks" || (-d "$locks" && -x "$locks") ]]
+}
+
+_nvm_download_guard_state() {
+    # nvm is a shell function. Its subprocesses use the cache path directly.
+    local state=0
+    mole_pgrep_any -f '/[.]nvm/[.]cache/(bin|src)/node-v' -f '(^|[[:space:]])nvm[[:space:]]+(install|uninstall|cache)' || state=$?
+    [[ $state -eq 1 ]] || return "$state"
+    if [[ -n "${_MOLE_DEV_GUARDED_PATH:-}" ]]; then
+        _nvm_download_is_stale "$_MOLE_DEV_GUARDED_PATH" || return 2
+    fi
+    return 1
+}
+
+# Derive exact archive names from installed versions instead of walking source
+# builds or running nvm cache clear, which also removes locks and offline copies.
+clean_nvm_downloads() {
+    local root="$HOME/.nvm"
+    [[ "${NVM_DIR:-$root}" == "$root" && "${NVM_OFFLINE:-0}" != 1 ]] || return 0
+    [[ ! -L "$root" && ! -L "$root/.cache" && -d "$root/.cache" ]] || return 0
+    [[ ! -L "$root/versions" && ! -L "$root/versions/node" && -d "$root/versions/node" ]] || return 0
+    local now installed versions version slug dir archive rc=0
+    local -a downloads=()
+    now=$(get_epoch_seconds)
+    [[ "$now" =~ ^[1-9][0-9]*$ ]] || return 0
+    local _MOLE_NVM_CUTOFF=$((now - 30 * 86400))
+    local deadline=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))
+    versions=$(run_with_timeout "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$FIND_BSD" -E "$root/versions/node" \
+        -mindepth 1 -maxdepth 1 -type d -regex '.*/v[0-9]+\.[0-9]+\.[0-9]+' -print 2> /dev/null) || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 && -n "$versions" ]] || return 0
+    while IFS= read -r installed; do
+        [[ $SECONDS -lt $deadline ]] || return 0
+        version="${installed##*/}"
+        for dir in "src/node-$version" "bin/node-$version-darwin-arm64" "bin/node-$version-darwin-x64"; do
+            slug="${dir##*/}"
+            for archive in "$root/.cache/$dir/$slug.tar."{xz,gz}; do
+                _nvm_download_is_stale "$archive" && downloads+=("$archive")
+            done
+        done
+    done <<< "$versions"
+    [[ ${#downloads[@]} -gt 0 ]] || return 0
+    local _MOLE_DEV_PROCESS_GUARD_UNKNOWN_REASON="process or cache path state unknown"
+    _dev_safe_clean_owner_absent_cache _nvm_download_guard_state "nvm" "${downloads[@]}" "nvm downloads"
 }
 
 clean_dev_npm() {
@@ -1002,6 +1098,7 @@ clean_dev_npm() {
     safe_clean "$HOME/Library/Caches/pnpm"/metadata*/* "pnpm metadata cache"
     clean_corepack_cache || return $?
     clean_bun_cache || return $?
+    clean_nvm_downloads || return $?
 
     note_activity
     safe_clean ~/.tnpm/_cacache/* "tnpm cache directory"

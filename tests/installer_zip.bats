@@ -716,3 +716,130 @@ DECOY
     expected_dash_dir=$(cd -P -- "$work/caller-cwd/-" && pwd -P)
     [[ "$output" == "${expected_dash_dir}/dash-zip-tool" ]] || { echo "$output"; return 1; }
 }
+
+make_restore_image() {
+    # Restore.plist can appear thousands of entries after the first disk image.
+    local work="$BATS_TEST_TMPDIR/firmware"
+    mkdir -p "$work"
+    (
+        cd "$work" || exit 1
+        touch BuildManifest.plist 123-45678-001.dmg.aea part-{1..55}
+        printf 'fixture-manifest' > Restore.plist
+        zip -0q - BuildManifest.plist 123-45678-001.dmg.aea part-* Restore.plist > "$1"
+    )
+}
+
+@test "installer finds downloaded Apple restore images with both manifests beyond the ordinary ZIP limit" {
+    require_zip_support || return 0
+    local image="$HOME/Downloads/UniversalMac_27.3.1_26C91_Restore.ipsw"
+    make_restore_image "$image"
+    local ipad="$HOME/Downloads/iPad14,1_18.0_22A000_Restore.IPSW"
+    cp "$image" "$ipad"
+    mkdir -p "$HOME/Downloads/Archive"
+    cp "$image" "$HOME/Downloads/Archive/iPhone17,1_18.0_22A000_Restore.ipsw"
+    cp "$image" "$HOME/Downloads/Personal.ipsw"
+    cp "$image" "$HOME/Desktop/iPhone17,1_18.0_22A000_Restore.ipsw"
+    cp "$image" "$image.download"
+    ln -s "$image" "$HOME/Downloads/iPhone17,2_18.0_22A000_Restore.ipsw"
+    cp "$image" "$HOME/pinned.ipsw"
+    ln "$HOME/pinned.ipsw" "$HOME/Downloads/iPhone17,7_18.0_22A000_Restore.ipsw"
+    printf broken > "$HOME/Downloads/iPhone17,3_18.0_22A000_Restore.ipsw"
+    # Keep a complete directory but invalidate the CRC of Restore.plist.
+    /usr/bin/perl -pe 's/fixture-manifest/damaged-manifest/' "$image" > "$HOME/Downloads/iPhone17,6_18.0_22A000_Restore.ipsw"
+    (cd "$BATS_TEST_TMPDIR/firmware" && zip -q - BuildManifest.plist 123-45678-001.dmg.aea) > \
+        "$HOME/Downloads/iPhone17,4_18.0_22A000_Restore.ipsw"
+    (cd "$BATS_TEST_TMPDIR/firmware" && zip -q - BuildManifest.plist Restore.plist) > \
+        "$HOME/Downloads/iPhone17,5_18.0_22A000_Restore.ipsw"
+
+    local backend
+    local -a paths=(/usr/bin:/bin:/usr/sbin:/sbin)
+    if command -v fd > /dev/null 2>&1; then paths+=("$PATH"); fi
+    for backend in "${paths[@]}"; do
+        run env PATH="$backend" MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 /bin/bash -euo pipefail -s -- "$PROJECT_ROOT/bin/installer.sh" <<'EOF'
+source "$1"
+scan_all_installers() {
+    scan_installers_in_path "$HOME/Downloads" "$1"
+    scan_installers_in_path "$HOME/Desktop" "$1"
+}
+collect_installers
+printf '%s\n' "${INSTALLER_PATHS[@]}"
+EOF
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+        [ "$output" = "$image"$'\n'"$ipad" ] || { echo "$output"; return 1; }
+    done
+    [ -f "$image" ] && [ -f "$ipad" ]
+}
+
+@test "installer keeps a restore image if it becomes busy, changes format or its use cannot be checked" {
+    require_zip_support || return 0
+    local image="$HOME/Downloads/iPhone17,1_18.0_22A000_Restore.ipsw"
+    make_restore_image "$image"
+    run env MOLE_DRY_RUN=0 MOLE_TEST_MODE=1 /bin/bash -euo pipefail -s -- "$PROJECT_ROOT/bin/installer.sh" "$image" <<'EOF'
+source "$1"
+INSTALLER_PATHS=("$2")
+INSTALLER_SIZES=("$(installer_file_size_bytes "$2")")
+_MOLE_SAFE_REMOVE_FINAL_GUARD=outer_guard
+outer_guard() {
+    [[ "$scenario" != outer ]] || { touch "$HOME/outer-guard"; return 1; }
+}
+_installer_restore_image_open() {
+    [[ "$1" == "${INSTALLER_PATHS[0]}" ]] || return 2
+    probes=$((probes + 1))
+    if [[ "$scenario" == outer ]]; then return 1; fi
+    if [[ "$scenario" == late && $probes == 1 ]]; then return 1; fi
+    if [[ "$scenario" == late ]]; then return 0; fi
+    return "$scenario"
+}
+for scenario in 0 2 124 130 late outer 1; do
+    probes=0
+    reset_installer_delete_results
+    build_installer_delete_plan 0
+    rc=0
+    execute_installer_delete_plan || rc=$?
+    case "$scenario" in
+        outer) [[ $rc == "$INSTALLER_EXIT_INCOMPLETE" && -f "$HOME/outer-guard" && -f "$2" ]] || exit 1 ;;
+        130) [[ $rc == 130 && -f "$2" ]] || exit 1 ;;
+        1) [[ $rc == 0 && ! -e "$2" && $total_deleted == 1 ]] || exit 1 ;;
+        *) [[ $rc == "$INSTALLER_EXIT_INCOMPLETE" && -f "$2" && $total_deleted == 0 ]] || exit 1 ;;
+    esac
+    case "$scenario" in
+        0 | late) [[ "${INSTALLER_DELETE_FAILURES[0]}" == *"image in use"* ]] || exit 1 ;;
+        2 | 124) [[ "${INSTALLER_DELETE_FAILURES[0]}" == *"could not check image use"* ]] || exit 1 ;;
+    esac
+done
+printf 'personal file' > "$2"
+INSTALLER_SIZES=("$(installer_file_size_bytes "$2")")
+reset_installer_delete_results
+build_installer_delete_plan 0
+rc=0
+execute_installer_delete_plan || rc=$?
+[[ $rc == "$INSTALLER_EXIT_INCOMPLETE" && -f "$2" && $total_deleted == 0 ]] || exit 1
+[[ "${INSTALLER_DELETE_FAILURES[0]}" == *"check the download"* ]] || exit 1
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "installer deletes an idle restore image without a password and keeps an open one" {
+    require_zip_support || return 0
+    local image="$HOME/Downloads/iPhone17,1_18.0_22A000_Restore.ipsw"
+    make_restore_image "$image"
+    run env MOLE_DRY_RUN=0 MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash -euo pipefail -s -- "$PROJECT_ROOT/bin/installer.sh" "$image" <<'EOF'
+source "$1"
+INSTALLER_PATHS=("$2")
+INSTALLER_SIZES=("$(installer_file_size_bytes "$2")")
+attempt() {
+    rc=0
+    reset_installer_delete_results
+    build_installer_delete_plan 0
+    execute_installer_delete_plan || rc=$?
+}
+exec 9< "$2"
+attempt
+exec 9<&-
+[[ $rc == "$INSTALLER_EXIT_INCOMPLETE" && -f "$2" ]] || { echo "open: $rc"; exit 1; }
+[[ "${INSTALLER_DELETE_FAILURES[0]}" == *"image in use"* ]] || { echo "${INSTALLER_DELETE_FAILURES[0]}"; exit 1; }
+attempt
+[[ $rc == 0 && ! -e "$2" && $total_deleted == 1 ]] || { echo "idle: $rc ${INSTALLER_DELETE_FAILURES[*]-}"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

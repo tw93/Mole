@@ -2899,7 +2899,7 @@ STUB
 	chmod +x "$HOME/gh-bin/gh"
 }
 
-@test "attestation check falls back on an old gh, fails closed otherwise, and passes an interrupt on" {
+@test "attestation check tells a failed verification from one gh could not finish" {
 	write_gh_stub
 	run env PROJECT_ROOT="$PROJECT_ROOT" PATH="$HOME/gh-bin:/usr/bin:/bin" /bin/bash <<'EOF'
 set -euo pipefail
@@ -2907,45 +2907,131 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/manage/update.sh"
 printf 'sums\n' > "$HOME/sums"
 expect() {
-    local want="$1" rc=0
+    local want="$1" detail="$2" rc=0
+    _UPDATE_ATTESTATION_DETAIL=""
     _update_verify_release_attestation "$HOME/sums" || rc=$?
-    [[ "$rc" == "$want" ]] || { echo "line ${BASH_LINENO[0]}: want $want, got $rc"; exit 1; }
+    [[ "$rc" == "$want" && "$_UPDATE_ATTESTATION_DETAIL" == "$detail" ]] || {
+        printf 'want %s [%s], got %s [%s]\n' "$want" "$detail" "$rc" "$_UPDATE_ATTESTATION_DETAIL"
+        exit 1
+    }
 }
-expect 0
+expect 0 ""
 grep -Fxq "attestation verify $HOME/sums --repo tw93/Mole --deny-self-hosted-runners" "$HOME/gh.trace" || exit 1
-(PATH=/usr/bin:/bin expect 2)
+(PATH=/usr/bin:/bin expect 2 missing)
 export GH_AUTH_RC=1
-expect 2
+expect 2 signed_out
 export GH_AUTH_RC=0 GH_HELP_RC=1
 : > "$HOME/gh.trace"
-expect 2
+expect 2 no_subcommand
 ! grep -q 'attestation verify' "$HOME/gh.trace" || exit 1
-export GH_HELP_RC=0 GH_VERIFY_ERROR='Error: no attestations found'
-expect 1
-GH_VERIFY_ERROR=""
+export GH_HELP_RC=0 GH_VERIFY_ERROR
+# What gh prints for a changed file, a file from another repository and another
+# workflow's file. Text gh has not been seen to print counts as a failure too.
+GH_VERIFY_ERROR='Error: HTTP 404: Not Found (https://api.github.com/repos/tw93/Mole/attestations/sha256:453e?per_page=30&predicate_type=x)'
+expect 1 'HTTP 404: Not Found (https://api.github.com/repos/tw93/Mole/attestations/sha256:453e)'
+GH_VERIFY_ERROR='Error: no attestations found'
+expect 1 'no attestations found'
+GH_VERIFY_ERROR='Error: verifying with issuer "sigstore.dev"'
+expect 1 'verifying with issuer "sigstore.dev"'
+GH_VERIFY_ERROR='Error: something new'
+expect 1 'something new'
+# GitHub, the bundle store or Sigstore out of reach, and gh 2.48 and 2.49,
+# which cannot read the current trust root.
+GH_VERIFY_ERROR='Error: HTTP 403: API rate limit exceeded'
+expect 3 'HTTP 403: API rate limit exceeded'
+GH_VERIFY_ERROR='Error: request to fetch bundle from URL failed: Get "https://store.example/a.sn?sig=SECRET&se=1": proxyconnect tcp: dial tcp 127.0.0.1:1: connect: connection refused'
+expect 3 'request to fetch bundle from URL failed: Get "https://store.example/a.sn": proxyconnect tcp: dial tcp 127.0.0.1:1: connect: connection refused'
+GH_VERIFY_ERROR='error creating Sigstore verifier: no valid Sigstore verifiers could be initialized'
+expect 3 "$GH_VERIFY_ERROR"
+GH_VERIFY_ERROR='failed to create Public Good Sigstore verifier: failed to get trusted root: unsupported tlog public key type: PKIX_ED25519'
+expect 3 "$GH_VERIFY_ERROR"
+FORCED_RC=124
 run_with_interruptible_timeout() {
     shift
     [[ "$2 $3" != "attestation verify" ]] || return "$FORCED_RC"
     "$@"
 }
-FORCED_RC=124
-expect 1
-FORCED_RC=137
-expect 1
+expect 3 "gh did not finish within 60 seconds"
 FORCED_RC=130
-expect 130
+rc=0
+_update_verify_release_attestation "$HOME/sums" || rc=$?
+[[ $rc -eq 130 ]] || { echo "interrupt read as $rc"; exit 1; }
 run_with_interruptible_timeout() { shift; "$@"; }
 # A gh killed at launch cannot answer; that is no Ctrl-C.
 GH_AUTH_RC=137
-expect 2
+expect 2 signed_out
 GH_AUTH_RC=0 GH_HELP_RC=137
-expect 2
+expect 2 no_subcommand
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
 
-# An old gh leaves the checksum in charge.
-GH_HELP_RC=1
+@test "update verification refusals name the cause and the next step" {
+	write_gh_stub
+	run env PROJECT_ROOT="$PROJECT_ROOT" PATH="$HOME/gh-bin:/usr/bin:/bin" /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/update.sh"
 printf 'installer\n' > "$HOME/installer"
-_update_download_file() { printf '%s  install.sh\n' "$(shasum -a 256 "$HOME/installer" | awk '{print $1}')" > "$2"; }
+good=$(shasum -a 256 "$HOME/installer" | awk '{print $1}')
+sums="$good  install.sh"
+_update_download_file() { [[ -n "$sums" ]] && printf '%s\n' "$sums" > "$2"; }
+# Two lines, in order, and nothing else: the cause, then what to run.
+refuses() {
+    local cause="$1" next="$2" out="" rc=0
+    out=$(_update_verify_release_installer V2.0.0 "$HOME/installer" 2>&1) || rc=$?
+    out=$(printf '%s\n' "$out" | sed $'s/\033\\[[0-9;]*m//g')
+    [[ $rc -eq 1 && "$out" == "$ICON_ERROR $cause"$'\n'"$ICON_REVIEW $next" ]] || {
+        printf 'rc=%s, expected:\n%s\n%s\ngot:\n%s\n' "$rc" "$cause" "$next" "$out"
+        exit 1
+    }
+}
+report='https://github.com/tw93/mole/issues'
+_update_verify_release_installer V2.0.0 "$HOME/installer" || { echo "a good installer was refused"; exit 1; }
+
+export GH_VERIFY_ERROR='Error: no attestations found'
+refuses 'Release attestation verification failed for install.sh (V2.0.0): no attestations found' \
+    "Nothing was installed. Report it at $report"
+GH_VERIFY_ERROR='Error: HTTP 502: Bad Gateway'
+refuses 'Could not check the release attestation for install.sh (V2.0.0): HTTP 502: Bad Gateway' \
+    'Check that github.com and sigstore.dev are reachable and gh is up to date, then try again with: mo update'
+GH_VERIFY_ERROR=""
+
+export MOLE_REQUIRE_ATTESTATION=1 GH_AUTH_RC=1 GH_HELP_RC=0
+refuses 'MOLE_REQUIRE_ATTESTATION=1 is set, but gh could not confirm a GitHub sign-in' \
+    'Sign in with gh auth login, then try again with: mo update'
+GH_AUTH_RC=0 GH_HELP_RC=1
+refuses 'MOLE_REQUIRE_ATTESTATION=1 is set, but this gh is too old to check attestations' \
+    'Upgrade gh with brew upgrade gh, then try again with: mo update'
+(
+    PATH=/usr/bin:/bin
+    refuses 'MOLE_REQUIRE_ATTESTATION=1 is set, but gh is not installed' \
+        'Install and sign in with brew install gh && gh auth login, then try again with: mo update'
+)
+GH_HELP_RC=0
+sums="$good  analyze-darwin-arm64"
+refuses 'Release SHA256SUMS for V2.0.0 does not include install.sh; aborting because MOLE_REQUIRE_ATTESTATION=1' \
+    "Nothing was installed. Report it at $report"
+unset MOLE_REQUIRE_ATTESTATION
+
+# Without the opt-in, a gh that cannot check leaves the checksum in charge.
+GH_HELP_RC=1
+sums="$good  install.sh"
 _update_verify_release_installer V2.0.0 "$HOME/installer" || { echo "an old gh blocked a good installer"; exit 1; }
+sums="$(printf '%064d' 0)  install.sh"
+refuses 'Checksum verification failed for install.sh (V2.0.0); aborting update' \
+    "Try mo update again on another network. If it repeats, report it at $report"
+sums=""
+refuses 'Could not download release SHA256SUMS for V2.0.0; aborting unverified update' \
+    'Check that github.com is reachable, then try again with: mo update'
+sums="$good  install.sh"
+_update_calculate_sha256() { return 1; }
+refuses 'Could not calculate the checksum of install.sh (V2.0.0); aborting update' \
+    'Check that shasum --version runs, then try again with: mo update'
+mktemp_file() { return 1; }
+MOLE_RESOLVED_TMPDIR=/scratch
+refuses 'Update verification failed: unable to create temporary checksums file' \
+    'Check that /scratch is writable and has free space, then try again with: mo update'
 EOF
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
@@ -3009,6 +3095,7 @@ if ( update_mole false false ); then echo "MISSING_HASH_ALLOWED"; exit 1; fi
 EOF
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 	[[ "$output" == *"refusing nightly update"* ]] || return 1
+	[[ "$output" == *"Install the signed stable release instead with: "*"mo update"* ]] || return 1
 	[[ "$output" == *"refusing unverified self-heal"* ]] || return 1
 	[[ "$output" == *"does not include install.sh"* ]] || return 1
 }

@@ -637,7 +637,11 @@ scan_installed_apps() {
                     local link_error="" link_rc=0
                     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$worker_deadline") || exit 1
                     link_error=$(run_with_timeout "$probe_timeout" /usr/bin/env LC_ALL=C \
-                        "$STAT_BSD" -f %HT -- "$app_path/" 2>&1 > /dev/null < /dev/null) || link_rc=$?
+                        "$STAT_BSD" -f %HT -- "$app_path/" 2>&1 < /dev/null) || link_rc=$?
+                    # macOS sometimes resolves "file/" to the file instead of
+                    # reporting that it is not a directory. Either answer means
+                    # the link names no app.
+                    [[ $link_rc -eq 0 && "$link_error" == *"Regular File" ]] && continue
                     if [[ $link_rc -ne 0 ]]; then
                         case "$link_rc:$link_error" in
                             1:*": No such file or directory" | 1:*": Not a directory" | 1:*": Too many levels of symbolic links") continue ;;
