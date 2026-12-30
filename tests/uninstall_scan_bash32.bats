@@ -1381,6 +1381,45 @@ EOF
 	[[ "$output" == *"COMPLETE=[$HOME/usr-local/Shared.app]"* ]] || return 1
 }
 
+@test "a receipt filter that fails is not read as a receipt without apps" {
+	local mock_bin="$HOME/mock-pkgutil-filter"
+	mkdir -p "$mock_bin" "$HOME/usr-local/Shared.app/Contents"
+	cat > "$mock_bin/pkgutil" << MOCK
+#!/bin/bash
+case "\$1" in
+    --pkgs) printf 'com.example.shared\n' ;;
+    --files) printf '%s\n' "${HOME#/}/usr-local/Shared.app/Contents/Info.plist" ;;
+esac
+MOCK
+	chmod +x "$mock_bin/pkgutil"
+
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|/usr/bin/awk|/usr/bin/false|' \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_filter_test.sh"
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		PATH="$mock_bin:/usr/bin:/bin" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache-filter" \
+		/bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_filter_test.sh"
+rc=0
+pkg_receipt_nonstandard_app_paths --require-complete || rc=$?
+pkg_receipt_nonstandard_app_paths
+cached=no
+[[ -e "$MOLE_PKG_RECEIPT_CACHE_FILE" ]] && cached=yes
+printf 'RC=%s CACHED=%s\n' "$rc" "$cached"
+EOF
+
+	[ "$status" -eq 0 ] || {
+		echo "$output"
+		return 1
+	}
+	[[ "$output" == "RC=2 CACHED=no" ]] || { echo "$output"; return 1; }
+}
+
 @test "a receipt app missing during the scan returns to the cached complete answer" {
 	# The cache outlives the scan, and the sibling guard reads a hit as a
 	# complete answer. An app that was briefly gone (in the Trash, mid
@@ -1485,9 +1524,10 @@ EOF
 	[[ "$output" == *"CACHE=[$both]"* ]] || { echo "$output"; return 1; }
 }
 
-@test "a fingerprinted receipt cache from the leaking build is not read" {
-	# A nightly whose seen-set leaked across calls could write
-	# pkg_receipt_apps_v1 with a valid fingerprint and missing apps.
+@test "fingerprinted receipt caches from builds that could lose an app are not read" {
+	# A nightly whose seen-set leaked across calls (v1) and builds that read a
+	# failed filter as "no apps" (v2) could write a valid fingerprint over a
+	# list with missing apps.
 	local mock_bin="$HOME/mock-pkgutil-poisoned"
 	mkdir -p "$mock_bin" "$HOME/usr-local/Shared.app/Contents"
 	cat > "$mock_bin/pkgutil" << MOCK
@@ -1509,12 +1549,14 @@ MOCK
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$HOME/pkg_receipts_poisoned_test.sh"
-old="$HOME/.cache/mole/pkg_receipt_apps_v1"
-MOLE_PKG_RECEIPT_CACHE_FILE="$old" pkg_receipt_nonstandard_app_paths --require-complete > /dev/null
-# Keep only the valid fingerprint header, as the leaking build wrote it.
-header=$(head -n 1 "$old")
-[[ "$header" == "#receipts:"* ]] || exit 1
-printf '%s\n' "$header" > "$old"
+for version in v1 v2; do
+    old="$HOME/.cache/mole/pkg_receipt_apps_$version"
+    MOLE_PKG_RECEIPT_CACHE_FILE="$old" pkg_receipt_nonstandard_app_paths --require-complete > /dev/null
+    # Keep only the valid fingerprint header, as those builds wrote it.
+    header=$(head -n 1 "$old")
+    [[ "$header" == "#receipts:"* ]] || exit 1
+    printf '%s\n' "$header" > "$old"
+done
 answer=$(pkg_receipt_nonstandard_app_paths --require-complete)
 printf 'ANSWER=[%s]\n' "$answer"
 EOF

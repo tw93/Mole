@@ -16,9 +16,9 @@ pkg_receipt_nonstandard_app_paths() {
 
     local require_complete=0
     [[ "${1:-}" == "--require-complete" ]] && require_complete=1
-    # v2: a build whose seen-set leaked across calls in one shell could write
-    # a fingerprinted v1 list that omitted apps an earlier call had seen.
-    local cache_file="${MOLE_PKG_RECEIPT_CACHE_FILE:-$HOME/.cache/mole/pkg_receipt_apps_v2}"
+    # v3: v1 and v2 could hold a fingerprinted list with apps missing, from a
+    # seen-set that leaked across calls or a filter failure read as "no apps".
+    local cache_file="${MOLE_PKG_RECEIPT_CACHE_FILE:-$HOME/.cache/mole/pkg_receipt_apps_v3}"
     local cache_ttl=3600
     local now_epoch=0
     if declare -f get_epoch_seconds > /dev/null 2>&1; then
@@ -131,9 +131,8 @@ pkg_receipt_nonstandard_app_paths() {
         # Record every /usr/local/.../*.app and /opt/.../*.app whether or not it
         # exists now: the cache can outlive this scan, and an app that is
         # briefly missing must not disappear until its receipt changes.
-        # The listing goes straight to awk: an Office receipt is 4.5 MB, and
-        # holding it in a variable cost bash more time than pkgutil itself.
-        # pipefail keeps the status of a listing that failed or timed out.
+        # Never hold the listing in a variable, an Office one is 4.5 MB. pipefail
+        # keeps the status of a listing that failed or timed out.
         pkg_extracted=$("${list_receipt_files[@]}" 2> /dev/null |
             LC_ALL=C /usr/bin/awk -v usr_prefix="/usr/local/" -v opt_prefix="/opt/" '
             {
