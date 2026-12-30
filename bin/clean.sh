@@ -335,6 +335,11 @@ record_dry_run_cleanup_target() {
                 return "$download_open_state"
             fi
         fi
+        # The checks above judge the literal path; a linked parent can lead to
+        # data the real run keeps.
+        if declare -F _mole_linked_target_still_safe > /dev/null 2>&1; then
+            _mole_linked_target_still_safe "$path" || return $?
+        fi
     fi
 
     if [[ -z "${CLEAN_PREVIEW_LEDGER_FILE:-}" || ! -f "$CLEAN_PREVIEW_LEDGER_FILE" ]]; then

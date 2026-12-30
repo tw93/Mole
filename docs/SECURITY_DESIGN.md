@@ -81,7 +81,10 @@ Location: `validate_path_for_deletion` in `lib/core/file_ops.sh`.
    target: a redirected `~/Library/Caches` would let a cache sweep walk
    into `~/Documents` or a system tree. So the validator canonicalizes the
    parent (a physical `cd` resolves every ancestor link) and re-runs the
-   deny predicates on the resolved leaf. Two properties matter here:
+   deny predicates and the live-cache, database and partial-download
+   checks on the resolved leaf; the removal and Trash sinks repeat
+   them. Three properties matter here:
+   - **Fails closed.** A parent link that cannot be resolved is refused.
    - **Deny-only.** A resolved path never *grants* permission the literal
      path lacked, so legitimate targets keep their existing verdict. This
      is why `/var` is deliberately not in the fuzz test's critical-root
