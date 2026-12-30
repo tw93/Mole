@@ -801,24 +801,28 @@ func TestStatusDiagnosisLineDoesNotNameStaleCPUProcess(t *testing.T) {
 	}
 }
 
-func TestStatusDiagnosisLineUsesMemoryContributorWhenCPUIsCalm(t *testing.T) {
-	stale := false
-	m := MetricsSnapshot{
-		CPU:          CPUStatus{Usage: 20},
-		ProcessStale: &stale,
-		Memory: MemoryStatus{
-			UsedPercent: 86,
-			Pressure:    "warn",
+func TestStatusDiagnosisNamesMemoryLeaderOutsideCPUTopFive(t *testing.T) {
+	stubPlatform(t)
+	c := NewCollector(ProcessWatchOptions{})
+	m := c.snapshotFromMetrics(time.Now(), 0, collectedMetrics{
+		cpuStats:     CPUStatus{Usage: 20},
+		memStats:     MemoryStatus{UsedPercent: 86, Pressure: "warn"},
+		hasProcesses: true,
+		allProcs: []ProcessInfo{
+			{Name: "Worker1", CPU: 5, Memory: 2},
+			{Name: "Worker2", CPU: 4, Memory: 1},
+			{Name: "Editor", Memory: 60},
+			{Name: "Worker3", CPU: 3, Memory: 1},
+			{Name: "Worker4", CPU: 2, Memory: 1},
+			{Name: "Worker5", CPU: 1, Memory: 1},
 		},
-		TopProcesses: []ProcessInfo{
-			{Name: "Chrome", Memory: 31},
-			{Name: "Finder", Memory: 2},
-		},
-	}
+	})
 
-	got := statusDiagnosisLine(m)
-	if got != "Chrome memory pressure" {
-		t.Fatalf("statusDiagnosisLine() = %q, want memory contributor", got)
+	if len(m.TopProcesses) != 5 || m.TopProcesses[4].Name != "Worker5" {
+		t.Fatalf("CPU top five changed: %+v", m.TopProcesses)
+	}
+	if got := statusDiagnosisLine(m); got != "Editor memory pressure" {
+		t.Fatalf("statusDiagnosisLine() = %q, want the idle editor", got)
 	}
 }
 
@@ -829,7 +833,7 @@ func TestStatusDiagnosisLineDoesNotNameUnknownMemoryProcess(t *testing.T) {
 			UsedPercent: 86,
 			Pressure:    "warn",
 		},
-		TopProcesses: []ProcessInfo{{Name: "Chrome", Memory: 31}},
+		topMemoryName: "Chrome",
 	}
 
 	if got := statusDiagnosisLine(m); got != "Memory pressure high" {

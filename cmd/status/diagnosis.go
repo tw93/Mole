@@ -20,10 +20,8 @@ func statusDiagnosisLine(m MetricsSnapshot) string {
 		return "CPU load high"
 	}
 	if m.Memory.Pressure == "warn" || m.Memory.Pressure == "critical" || m.Memory.UsedPercent > memHighThreshold {
-		if processSnapshotFresh(m.ProcessStale) {
-			if proc, ok := leadingMemoryProcess(m.TopProcesses); ok && proc.Memory > 0 {
-				return fmt.Sprintf("%s memory pressure", shorten(proc.Name, 18))
-			}
+		if processSnapshotFresh(m.ProcessStale) && m.topMemoryName != "" {
+			return fmt.Sprintf("%s memory pressure", shorten(m.topMemoryName, 18))
 		}
 		return "Memory pressure high"
 	}
@@ -62,16 +60,6 @@ func leadingCPUProcess(procs []ProcessInfo, threshold float64) (ProcessInfo, boo
 		return ProcessInfo{}, false
 	}
 	return best, true
-}
-
-func leadingMemoryProcess(procs []ProcessInfo) (ProcessInfo, bool) {
-	var best ProcessInfo
-	for i, proc := range procs {
-		if i == 0 || proc.Memory > best.Memory {
-			best = proc
-		}
-	}
-	return best, len(procs) > 0
 }
 
 // Only the system drive can supply the cached hardware capacity.
