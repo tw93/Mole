@@ -234,14 +234,14 @@ _mole_brew_prefetch_cask_info() {
     unset -f _mole_brew_add_info_candidate
 
     _MOLE_BREW_BATCH_INFO_READY=1
-    local start=0 total=${#candidates[@]} split_deadline=""
-    while [[ $start -lt $total ]]; do
+    local start=0 split_deadline="" error_file="$_MOLE_BREW_BATCH_INFO_DIR/error"
+    while [[ $start -lt ${#candidates[@]} ]]; do
         local -a chunk=("${candidates[@]:$start:$MOLE_BREW_INFO_CHUNK_SIZE}")
-        start=$((start + MOLE_BREW_INFO_CHUNK_SIZE))
+        start=$((start + ${#chunk[@]}))
         local duration="" info_rc=0 info_output=""
         duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_PKG_LIST_SEC" "${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-}") || info_rc=$?
         if [[ $info_rc -eq 0 ]]; then
-            info_output=$(_mole_brew_probe "$duration" info --cask "${chunk[@]}" 2> /dev/null) || info_rc=$?
+            info_output=$(_mole_brew_probe "$duration" info --cask "${chunk[@]}" 2> "$error_file") || info_rc=$?
         fi
         [[ $info_rc -lt 128 ]] || return "$info_rc"
         if mole_rc_timeout "$info_rc"; then
@@ -251,7 +251,20 @@ _mole_brew_prefetch_cask_info() {
             done
             continue
         fi
-        [[ $info_rc -eq 0 ]] || continue
+        if [[ $info_rc -ne 0 ]]; then
+            # One cask from an untrusted tap makes Homebrew refuse the whole
+            # chunk. It keeps its own probe, and the others are asked again.
+            [[ "$(< "$error_file")" =~ "Refusing to load cask "[^[:space:]]+/([^/[:space:]]+)" from untrusted tap " ]] || continue
+            local refused="${BASH_REMATCH[1]}"
+            local -a rest=()
+            for token in "${chunk[@]}"; do
+                [[ "$token" == "$refused" ]] || rest+=("$token")
+            done
+            if [[ ${#rest[@]} -ge 2 && ${#rest[@]} -lt ${#chunk[@]} ]]; then
+                candidates+=("${rest[@]}")
+            fi
+            continue
+        fi
 
         local store_rc=0
         _mole_brew_store_info_chunk "$info_output" "${chunk[@]}" || store_rc=$?
