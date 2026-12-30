@@ -475,6 +475,9 @@ mole_recut_menu_row() {
 # Read single keyboard input
 read_key() {
     local key rest read_status
+    # Text input takes one byte per read in every Bash and locale; the menu puts
+    # characters back together, and no UTF-8 byte then reads as a control.
+    [[ "${MOLE_READ_KEY_FORCE_CHAR:-}" != "1" ]] || local LC_ALL=C
     if [[ "${1:-}" == "1" ]]; then
         # Bash 3.2 returns 1 for both EOF and timeout; elapsed shell time
         # distinguishes an idle tick from immediate EOF. ESC reads stay below.
