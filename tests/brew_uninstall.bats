@@ -1459,8 +1459,8 @@ list_mode_info_calls() {
     run_list_mode_brew_case untrusted
     [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
     [[ "$output" == *"rc=0"* ]] || return 1
-    # Only the refused cask is left to a probe of its own.
-    [[ "$(grep '^info --cask' "$HOME/brew-calls")" == "info --cask alpha beta gamma"$'\n'"info --cask alpha gamma"$'\n'"info --cask beta" ]] ||
+    # Homebrew already answered for the refused cask, so it is not asked alone.
+    [[ "$(grep '^info --cask' "$HOME/brew-calls")" == "info --cask alpha beta gamma"$'\n'"info --cask alpha gamma" ]] ||
         { cat "$HOME/brew-calls"; return 1; }
     [[ "$output" == *'"name": "Alpha", "bundle_id": "com.example.alpha", "source": "Homebrew", "uninstall_name": "alpha"'* ]] || return 1
     [[ "$output" == *'"name": "Gamma", "bundle_id": "com.example.gamma", "source": "Homebrew", "uninstall_name": "gamma"'* ]] || return 1
