@@ -1187,6 +1187,66 @@ EOF
     rm -rf "$test_home"
 }
 
+@test "Android Studio Local History survives cleanup under a default and a custom whitelist" {
+    run env HOME="$HOME/android-history" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+google="$HOME/Library/Caches/Google"
+mkdir -p "$HOME/.config/mole"
+for mode in default custom; do
+    if [[ "$mode" == custom ]]; then
+        printf '%s\n' "$HOME/.cache/custom" > "$HOME/.config/mole/whitelist"
+    fi
+    load_mole_whitelist "$HOME"
+    for studio in "$google/AndroidStudio2025.1" "$google/AndroidStudioPreview2026.1"; do
+        for path in "$studio/LocalHistory" "$studio/LocalHistory/changes.storageData" \
+            "$studio/caches" "$studio/caches/records.dat" "$studio" "$google"; do
+            is_path_whitelisted "$path" || { echo "$mode exposed $path"; exit 1; }
+        done
+        ! is_path_whitelisted "$studio/index" || { echo "$mode kept the index"; exit 1; }
+    done
+    ! is_path_whitelisted "$google/Chrome/Default/Cache" || exit 1
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "Android Studio indexes stay while any of its channels runs or cannot be checked" {
+    run env HOME="$HOME/android-running" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+index="$HOME/Library/Caches/Google/AndroidStudio2026.1/index"
+mkdir -p "$index"
+note_activity() { :; }
+mole_defer_cleanup_family() { echo "DEFER:$1"; }
+safe_clean() { echo "CLEAN:$1"; }
+running=""
+pgrep() {
+    [[ "$running" != unknown ]] || return 3
+    # Without -a, pgrep leaves out its own ancestors: Mole run from the
+    # terminal inside Android Studio would read it as idle.
+    [[ " $* " == *" -a "* ]] || return 1
+    local pattern="${*: -1}"
+    [[ "$running" =~ $pattern ]] && echo 42
+}
+clean() {
+    _dev_safe_clean_owner_absent_cache _android_studio_process_state "Android Studio" \
+        ~/Library/Caches/Google/AndroidStudio*/* "Android Studio cache"
+}
+running="/Applications/Android Studio.app/Contents/MacOS/studio"; echo "stable $(clean)"
+running="/Applications/Android Studio Preview.app/Contents/MacOS/studio"; echo "preview $(clean)"
+running=unknown; echo "unknown $(clean)"
+running="/Applications/Other.app/Contents/MacOS/other"; echo "idle $(clean)"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"stable DEFER:Android Studio"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"preview DEFER:Android Studio"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"unknown "*"process state unknown"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"idle CLEAN:"*"/AndroidStudio2026.1/index"* ]] || { echo "$output"; return 1; }
+    [[ "$(grep -c 'CLEAN:' <<< "$output")" -eq 1 ]] || { echo "$output"; return 1; }
+}
+
 @test "the user cache sweep keeps Buzz models and plugins even with a custom whitelist" {
     # Buzz keeps downloaded Whisper models, installed plugins and the user's
     # presentation CSS under ~/Library/Caches/Buzz, the folder its FAQ points

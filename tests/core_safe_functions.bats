@@ -355,6 +355,96 @@ check_find_delete_cancellation() {
     [[ "$output" == *"resolves into a critical system path"* ]] || return 1
 }
 
+@test "a linked parent folder cannot hide a live cache or a transfer in progress" {
+    run env HOME="$TEST_DIR/linked-home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+caches="$HOME/Library/Caches"
+mkdir -p "$caches/com.example.live" "$caches/com.example.idle" "$HOME/Downloads"
+touch "$HOME/Downloads/movie.crdownload" "$HOME/Downloads/done.zip"
+ln -s "$caches" "$HOME/cache-link"
+ln -s "$HOME/Downloads" "$HOME/downloads-link"
+_mole_user_cache_owner_process_state() { [[ "$1" == com.example.live ]]; }
+_mole_paths_have_open_handle() { [[ "$1" == *movie.crdownload ]]; }
+verdict() { if validate_path_for_deletion "$1"; then echo "$2=ok"; else echo "$2=$_MOLE_VALIDATION_REASON"; fi; }
+verdict "$HOME/cache-link/com.example.live" live
+verdict "$HOME/cache-link/com.example.idle" idle
+verdict "$HOME/downloads-link/movie.crdownload" transfer
+verdict "$HOME/downloads-link/done.zip" finished
+
+# The owner starts after validation: the last check before rm asks again.
+validate_path_for_deletion() { return 0; }
+rc=0
+safe_remove "$HOME/cache-link/com.example.live" true || rc=$?
+[[ $rc -ne 0 && -d "$caches/com.example.live" ]] || { echo "sink removed a live cache"; exit 1; }
+safe_remove "$HOME/cache-link/com.example.idle" true
+[[ ! -d "$caches/com.example.idle" ]] || { echo "sink kept an idle cache"; exit 1; }
+
+# The link is pointed at a protected folder after validation.
+mkdir -p "$HOME/Library/Keychains/item"
+ln -s "$HOME/Library/Keychains" "$HOME/moved-link"
+rc=0
+safe_remove "$HOME/moved-link/item" true || rc=$?
+[[ $rc -ne 0 && -d "$HOME/Library/Keychains/item" ]] || { echo "sink followed the link into Keychains"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"live=live user cache"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"idle=ok"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"transfer=active or unknown download"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"finished=ok"* ]] || { echo "$output"; return 1; }
+}
+
+@test "the clean preview leaves out what a linked parent folder keeps in the real run" {
+    run env HOME="$TEST_DIR/linked-preview" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+caches="$HOME/Library/Caches"
+mkdir -p "$caches/com.example.live" "$caches/com.example.idle"
+ln -s "$caches" "$HOME/cache-link"
+_mole_user_cache_owner_process_state() { [[ "$1" == com.example.live ]]; }
+_mole_paths_have_open_handle() { return 1; }
+for name in live idle; do
+    if record_dry_run_cleanup_target "$HOME/cache-link/com.example.$name" 4 1 true; then
+        echo "$name=listed"
+    else
+        echo "$name=left out"
+    fi
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"live=left out"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"idle=listed"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a folder that is not there yet under a linked parent is not an unresolved link" {
+    mkdir -p "$TEST_DIR/real-parent" "$TEST_DIR/Library/Keychains"
+    ln -s "$TEST_DIR/real-parent" "$TEST_DIR/parent-link"
+    ln -s "$TEST_DIR/Library" "$TEST_DIR/library-link"
+    ln -s "$TEST_DIR/nowhere" "$TEST_DIR/dangling-link"
+    run validate_path_for_deletion "$TEST_DIR/parent-link/gone/deeper/item"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    # Where the missing folder would land is still judged.
+    run validate_path_for_deletion "$TEST_DIR/library-link/Keychains/gone/item"
+    [ "$status" -eq 1 ] || return 1
+    run validate_path_for_deletion "$TEST_DIR/dangling-link/gone/item"
+    [ "$status" -eq 1 ] || return 1
+    [[ "$output" == *"cannot resolve a linked parent folder"* ]]
+}
+
+@test "validate_path_for_deletion refuses a linked parent folder it cannot resolve" {
+    mkdir -p "$TEST_DIR/locked/sub"
+    ln -s "$TEST_DIR/locked" "$TEST_DIR/locked-link"
+    chmod 000 "$TEST_DIR/locked"
+    run validate_path_for_deletion "$TEST_DIR/locked-link/item"
+    local direct_status=$status direct_output=$output
+    run validate_path_for_deletion "$TEST_DIR/locked-link/sub/item"
+    chmod 755 "$TEST_DIR/locked"
+    [ "$direct_status" -eq 1 ] || return 1
+    [[ "$direct_output" == *"cannot resolve a linked parent folder"* ]] || { echo "$direct_output"; return 1; }
+    [ "$status" -eq 1 ] || return 1
+    [[ "$output" == *"cannot resolve a linked parent folder"* ]]
+}
+
 @test "validate_path_for_deletion rejects a target whose ancestor symlink redirects into protected user data" {
     local protected_home="$TEST_DIR/home"
     mkdir -p "$protected_home/Library/Keychains"
@@ -4402,6 +4492,94 @@ EOF
     [[ "$output" == *"rewritten-table/rewritten-exe-missing com.brave.Browser.nightly=0"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"owner-table/owner-exe com.brave.Browser.nightly=0"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"helper-table/helper-exe com.autodesk.AcCoreConsole=0"* ]]
+}
+
+# Most apps put neither their vendor nor their full id on the process line, so
+# the token match alone called a running Ghostty or VS Code idle.
+@test "cache owner probe finds a running app by its bundle id when the line names no vendor" {
+    local case_home="$HOME/plain-app-lines"
+    local apps="$case_home/Applications"
+    local name id
+    rm -rf "$case_home"
+    while IFS='|' read -r name id; do
+        mkdir -p "$apps/$name/Contents/MacOS"
+        [[ -z "$id" ]] || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $id" \
+            "$apps/$name/Contents/Info.plist" > /dev/null
+    done <<'APPS'
+Ghostty.app|com.mitchellh.ghostty
+Visual Studio Code.app|com.microsoft.VSCode
+Visual Studio Code.app/Contents/Frameworks/Code Helper.app|com.github.Electron.helper
+Terminal Host.app|com.example.TerminalHost
+Damaged.app|
+APPS
+    printf 'not a plist' > "$apps/Damaged.app/Contents/Info.plist"
+    # An unreadable bundle must not hide the ones after it, and the process
+    # that hosts Mole itself is still a running app.
+    cat > "$case_home/exe" <<EXE
+  810 $apps/Damaged.app/Contents/MacOS/Damaged
+  811 $apps/Ghostty.app/Contents/MacOS/ghostty
+  812 $apps/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper
+  SELF $apps/Terminal Host.app/Contents/MacOS/host
+EXE
+    run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+ps() {
+    case "$*" in
+        *comm=*) sed "s/SELF/$$/" "$HOME/exe" ;;
+        *) printf '  PID PPID COMM ARGS\n  811 1 ghostty ghostty\n  %s 1 host host\n' "$$" ;;
+    esac
+}
+probe() {
+    local state=0
+    _mole_user_cache_owner_process_state "$1" || state=$?
+    printf '%s=%s\n' "$1" "$state"
+}
+probe com.mitchellh.ghostty
+probe com.microsoft.VSCode
+probe com.github.electron.helper
+probe com.example.TerminalHost
+probe com.mitchellh.ghostty.nightly
+probe com.example.Idle
+
+# The app went to the Trash while a helper of it still runs: its leftovers are
+# no longer a running app's.
+mv "$HOME/Applications/Ghostty.app" "$HOME/Ghostty-trashed.app"
+_MOLE_USER_CACHE_OWNER_STATE_CACHE=""
+printf 'trashed '; probe com.mitchellh.ghostty
+
+# A bundle that will not answer leaves the others unknown, once.
+mv "$HOME/Ghostty-trashed.app" "$HOME/Applications/Ghostty.app"
+_MOLE_USER_CACHE_OWNER_STATE_CACHE=""
+run_with_timeout() { echo asked >> "$HOME/stalls"; return 124; }
+printf 'stalled '; probe com.mitchellh.ghostty
+printf 'stalled '; probe com.example.Idle
+echo "stalls=$(grep -c asked "$HOME/stalls")"
+
+# A read that never ran is no answer either, and Ctrl-C during it ends the run.
+_MOLE_USER_CACHE_OWNER_STATE_CACHE="" _MOLE_RUNNING_APP_IDS_SRC=""
+run_with_timeout() { return 127; }
+printf 'unread '; probe com.mitchellh.ghostty
+_MOLE_USER_CACHE_OWNER_STATE_CACHE="" _MOLE_RUNNING_APP_IDS_SRC=""
+export MOLE_CURRENT_COMMAND=clean
+run_with_timeout() { return 130; }
+printf 'interrupted '; probe com.mitchellh.ghostty
+echo "cancel=${MOLE_CLEAN_CANCEL_STATUS:-0}"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.mitchellh.ghostty=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.microsoft.VSCode=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.github.electron.helper=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.example.TerminalHost=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.mitchellh.ghostty.nightly=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.example.Idle=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"trashed com.mitchellh.ghostty=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"stalled com.mitchellh.ghostty=2"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"stalled com.example.Idle=2"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"stalls=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"unread com.mitchellh.ghostty=2"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"interrupted com.mitchellh.ghostty=2"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"cancel=130"* ]] || { echo "$output"; return 1; }
 }
 
 @test "cache owner probes reuse one process table snapshot" {

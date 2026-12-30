@@ -16,9 +16,9 @@ pkg_receipt_nonstandard_app_paths() {
 
     local require_complete=0
     [[ "${1:-}" == "--require-complete" ]] && require_complete=1
-    # v2: a build whose seen-set leaked across calls in one shell could write
-    # a fingerprinted v1 list that omitted apps an earlier call had seen.
-    local cache_file="${MOLE_PKG_RECEIPT_CACHE_FILE:-$HOME/.cache/mole/pkg_receipt_apps_v2}"
+    # v3: v1 and v2 could hold a fingerprinted list with apps missing, from a
+    # seen-set that leaked across calls or a failed read that looked like "no apps".
+    local cache_file="${MOLE_PKG_RECEIPT_CACHE_FILE:-$HOME/.cache/mole/pkg_receipt_apps_v3}"
     local cache_ttl=3600
     local now_epoch=0
     if declare -f get_epoch_seconds > /dev/null 2>&1; then
@@ -84,93 +84,60 @@ pkg_receipt_nonstandard_app_paths() {
             local cache_header=""
             IFS= read -r cache_header < "$cache_file" || cache_header=""
             if [[ "$cache_header" == "#receipts:$receipts_fingerprint" ]]; then
-                local cache_line_no=0
-                while IFS= read -r cached_app_path; do
-                    cache_line_no=$((cache_line_no + 1))
-                    [[ $cache_line_no -eq 1 ]] && continue
-                    [[ -n "$cached_app_path" && -d "$cached_app_path" ]] && printf '%s\n' "$cached_app_path"
-                done < "$cache_file"
+                # In a subshell for the same reason as the cache write below.
+                (
+                    cache_line_no=0
+                    while IFS= read -r cached_app_path; do
+                        cache_line_no=$((cache_line_no + 1))
+                        if [[ $cache_line_no -gt 1 && -d "$cached_app_path" ]]; then
+                            printf '%s\n' "$cached_app_path" || exit 2
+                        fi
+                    done < "$cache_file"
+                ) || return 2
                 return 0
             fi
         fi
     fi
 
-    local -a seen_apps=()
-    # The sibling guard calls this without a subshell, several times per
-    # uninstall, so the dedupe set must not outlive the call.
-    local _pkg_seen_set=""
+    local app_paths=""
     # Only a scan that read every receipt may be cached: a complete caller
     # reads a cache hit as proof that no other package owns an app.
     local scan_complete=1
-    local scan_start=$SECONDS
     local scan_timeout="${MOLE_PKG_RECEIPT_SCAN_TIMEOUT:-8}"
     local scan_deadline=0
     if [[ "$scan_timeout" =~ ^[0-9]+$ && $scan_timeout -gt 0 ]]; then
-        scan_deadline=$((scan_start + scan_timeout))
+        scan_deadline=$((SECONDS + scan_timeout))
     elif [[ "$require_complete" == "1" ]]; then
         return 2
     fi
     local pkg_id
+    # Fed by a pipe: bash 3.2 writes a here-string to a temporary file, and on a
+    # full disk the loop would read nothing and look complete.
     while IFS= read -r pkg_id; do
-        if [[ "$scan_timeout" =~ ^[0-9]+$ && $scan_timeout -gt 0 && $((SECONDS - scan_start)) -ge $scan_timeout ]]; then
-            [[ "$require_complete" == "1" ]] && return 124
-            scan_complete=0
-            break
-        fi
-
         [[ -n "$pkg_id" ]] || continue
         [[ "$pkg_id" =~ ^com\.apple\. ]] && continue
 
-        local pkg_files=""
-        local pkg_files_rc=0
-        if [[ "$require_complete" == "1" ]]; then
+        local -a list_receipt_files=(pkgutil --files "$pkg_id")
+        if [[ $scan_deadline -gt 0 ]]; then
             local remaining=$((scan_deadline - SECONDS))
-            [[ $remaining -gt 0 ]] || return 124
+            if [[ $remaining -le 0 ]]; then
+                [[ "$require_complete" == "1" ]] && return 124
+                scan_complete=0
+                break
+            fi
             if declare -f run_with_timeout > /dev/null 2>&1; then
-                pkg_files=$(run_with_timeout "$remaining" \
-                    pkgutil --files "$pkg_id" 2> /dev/null) || pkg_files_rc=$?
-            else
-                pkg_files=$(pkgutil --files "$pkg_id" 2> /dev/null) || pkg_files_rc=$?
+                list_receipt_files=(run_with_timeout "$remaining" "${list_receipt_files[@]}")
             fi
-            if [[ $pkg_files_rc -ne 0 ]]; then
-                mole_rc_timeout_or_signal "$pkg_files_rc" && return "$pkg_files_rc"
-                return 2
-            fi
-        else
-            if [[ $scan_deadline -gt 0 ]]; then
-                local remaining=$((scan_deadline - SECONDS))
-                if [[ $remaining -le 0 ]]; then
-                    scan_complete=0
-                    break
-                fi
-                if declare -f run_with_timeout > /dev/null 2>&1; then
-                    pkg_files=$(run_with_timeout "$remaining" \
-                        pkgutil --files "$pkg_id" 2> /dev/null) || pkg_files_rc=$?
-                else
-                    pkg_files=$(pkgutil --files "$pkg_id" 2> /dev/null) || pkg_files_rc=$?
-                fi
-            else
-                pkg_files=$(pkgutil --files "$pkg_id" 2> /dev/null) || pkg_files_rc=$?
-            fi
-            [[ $pkg_files_rc -eq 0 ]] || scan_complete=0
-        fi
-        [[ -n "$pkg_files" ]] || continue
-        case "$pkg_files" in
-            *.[aA][pP][pP]*) ;;
-            *) continue ;;
-        esac
-
-        if [[ "$scan_timeout" =~ ^[0-9]+$ && $scan_timeout -gt 0 && $((SECONDS - scan_start)) -ge $scan_timeout ]]; then
-            [[ "$require_complete" == "1" ]] && return 124
-            scan_complete=0
-            break
         fi
 
-        local pkg_extracted="" app_path
+        local pkg_extracted="" pkg_files_rc=0
         # Record every /usr/local/.../*.app and /opt/.../*.app whether or not it
         # exists now: the cache can outlive this scan, and an app that is
         # briefly missing must not disappear until its receipt changes.
-        pkg_extracted=$(LC_ALL=C /usr/bin/awk -v usr_prefix="/usr/local/" -v opt_prefix="/opt/" '
+        # The listing can be several MB, so it never goes into a variable. pipefail
+        # keeps the status of a listing that failed or timed out.
+        pkg_extracted=$("${list_receipt_files[@]}" 2> /dev/null |
+            LC_ALL=C /usr/bin/awk -v usr_prefix="/usr/local/" -v opt_prefix="/opt/" '
             {
                 line = $0
                 sub(/^\//, "", line)
@@ -195,25 +162,23 @@ pkg_receipt_nonstandard_app_paths() {
                     pos = pos + 3 + rest_pos
                 }
             }
-        ' <<< "$pkg_files") || pkg_extracted=""
-
-        if [[ -n "$pkg_extracted" ]]; then
-            while IFS= read -r app_path; do
-                [[ -n "$app_path" ]] || continue
-                case $'\n'"${_pkg_seen_set:-}"$'\n' in
-                    *$'\n'"$app_path"$'\n'*) continue ;;
-                esac
-                _pkg_seen_set="${_pkg_seen_set:+${_pkg_seen_set}$'\n'}${app_path}"
-                seen_apps+=("$app_path")
-            done <<< "$pkg_extracted"
+        ') || pkg_files_rc=$?
+        if [[ $pkg_files_rc -ne 0 ]]; then
+            if [[ "$require_complete" == "1" ]]; then
+                mole_rc_timeout_or_signal "$pkg_files_rc" && return "$pkg_files_rc"
+                return 2
+            fi
+            scan_complete=0
         fi
-    done <<< "$pkgs_output"
 
-    if [[ ${#seen_apps[@]} -gt 0 ]]; then
-        local seen_app
-        if ! for seen_app in "${seen_apps[@]}"; do
-            if [[ -d "$seen_app" ]]; then
-                printf '%s\n' "$seen_app"
+        [[ -z "$pkg_extracted" ]] || app_paths+="$pkg_extracted"$'\n'
+    done < <(printf '%s\n' "$pkgs_output")
+
+    if [[ -n "$app_paths" ]]; then
+        local app_path
+        if ! printf '%s' "$app_paths" | while IFS= read -r app_path; do
+            if [[ -d "$app_path" ]]; then
+                printf '%s\n' "$app_path"
             fi
         done | sort -u; then
             [[ "$require_complete" == "1" ]] && return 2
@@ -235,11 +200,14 @@ pkg_receipt_nonstandard_app_paths() {
         local cache_tmp
         cache_tmp=$(mktemp "${TMPDIR:-/tmp}/mole.pkg_receipts.XXXXXX" 2> /dev/null || true)
         if [[ -n "$cache_tmp" ]]; then
-            printf '#receipts:%s\n' "$receipts_fingerprint" > "$cache_tmp"
-            if [[ ${#seen_apps[@]} -gt 0 ]]; then
-                printf '%s\n' "${seen_apps[@]}" | sort -u >> "$cache_tmp"
-            fi
-            mv -f "$cache_tmp" "$cache_file" 2> /dev/null || rm -f "$cache_tmp" 2> /dev/null || true
+            # A list cut short by a full disk must not become the cache. The
+            # subshell is for bash 3.2: after a failed write it keeps the text and
+            # prints it into the next output.
+            (
+                printf '#receipts:%s\n' "$receipts_fingerprint" || exit 1
+                printf '%s' "$app_paths" | sort -u
+            ) > "$cache_tmp" && mv -f "$cache_tmp" "$cache_file" 2> /dev/null ||
+                rm -f "$cache_tmp" 2> /dev/null || true
         fi
     fi
 }
