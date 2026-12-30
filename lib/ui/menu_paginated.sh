@@ -208,6 +208,38 @@ paginated_multi_select() {
         filter_targets_lower[i]="$filter_target_lower"
     done
 
+    # A row that wraps throws off the cursor addressing. Callers whose rows have
+    # no layout of their own ask for a cut, made after the search targets above
+    # took the whole text.
+    if [[ "${_MOLE_MENU_CUT_ROWS:-false}" == true ]]; then
+        local window_width
+        window_width=$(mole_window_columns)
+        if [[ -n "$window_width" ]]; then
+            # The cursor and checkbox take 4 columns.
+            local room=$((window_width - 4)) row_width keyed="" row full at
+            for ((i = 0; i < total_items; i++)); do
+                _mole_get_display_width_into row_width "${items[i]}"
+                ((row_width > room)) || continue
+                row=$(truncate_middle_by_display_width "${items[i]}" "$room")
+                keyed+="$row"$'\t'"${items[i]}"$'\t'"$i"$'\n'
+                items[i]="$row"
+            done
+            # Two paths must not be left reading as the same row. Sorted, the
+            # closest twin of a row is its neighbor; a blank line ends the list.
+            local last_row="" last_full="" last_at="" before="" after
+            while IFS=$'\t' read -r row full at; do
+                # A tab in a row shifts the fields, and an array index is
+                # evaluated as arithmetic.
+                [[ "$at" != *[!0-9]* ]] || continue
+                after=""
+                [[ "$row" != "$last_row" ]] || after="$full"
+                [[ -z "$before$after" ]] || items[last_at]=$(mole_recut_menu_row "$room" "$last_full" "$before" "$after")
+                before="${after:+$last_full}"
+                last_row="$row" last_full="$full" last_at="$at"
+            done <<< "$(printf '%s' "$keyed" | LC_ALL=C sort)"$'\n'
+        fi
+    fi
+
     local -a selected=()
     local selected_count=0 # Cache selection count to avoid O(n) loops on every draw
 
@@ -316,9 +348,8 @@ paginated_multi_select() {
         shift
         local -a segs=("$@")
 
-        local cols="${COLUMNS:-}"
-        [[ -z "$cols" ]] && cols=$(tput cols 2> /dev/null || echo 80)
-        [[ "$cols" =~ ^[0-9]+$ ]] || cols=80
+        local cols
+        cols=$(mole_menu_columns)
 
         local line="" s candidate
         local clear_line=$'\r\033[2K'
@@ -509,8 +540,8 @@ paginated_multi_select() {
             local marker=""
             [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]] && marker="_"
             local counts="(${#view_indices[@]}/$total_items; $selected_count selected)"
-            local cols="${COLUMNS:-$(tput cols 2> /dev/null || echo 80)}"
-            [[ "$cols" =~ ^[0-9]+$ ]] || cols=80
+            local cols
+            cols=$(mole_menu_columns)
             local query_width=$((cols - ${#counts} - ${#marker} - 12))
             ((query_width < 1)) && query_width=1
             # Keep the newest characters of a long query visible while typing.
@@ -583,9 +614,8 @@ paginated_multi_select() {
         local order_ctrl="${GRAY}O ${reverse_arrow}${NC}"
         local filter_ctrl="${GRAY}/ Search${NC}"
 
-        local term_width="${COLUMNS:-}"
-        [[ -z "$term_width" ]] && term_width=$(tput cols 2> /dev/null || echo 80)
-        [[ "$term_width" =~ ^[0-9]+$ ]] || term_width=80
+        local term_width
+        term_width=$(mole_menu_columns)
         local -a controls=() optional_controls=()
         if [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
             local -a _segs_filter=("${GRAY}Enter Apply${NC}" "${GRAY}Backspace${NC}" "${GRAY}Ctrl+U Clear${NC}" "${GRAY}Esc Clear${NC}")
