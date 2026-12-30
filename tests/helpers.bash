@@ -47,7 +47,7 @@ fake_other_device() {
     real_stat="$(command -v stat)"
     real_find="$(command -v find)"
     fake_command stat 'if [[ "${!#}" == */'"$name"' ]]; then echo 98; echo 99; else exec '"$real_stat"' "$@"; fi'
-    fake_command find "$real_find"' "$@" | sed -z "s|^[0-9][0-9]* \\(.*/'"$name"'\\)\$|99 \\1|"'
+    fake_command find "set -o pipefail; $real_find"' "$@" | sed -z "s|^[0-9][0-9]* \\(.*/'"$name"'\\)\$|99 \\1|"'
 }
 
 # A fake /proc entry under $1 for code that reads _MOLE_PROC_ROOT:
