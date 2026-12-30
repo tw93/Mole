@@ -4587,8 +4587,9 @@ EOF
     "$executable" 60 3>&- &
     local helper_pid=$!
 
+    # LC_ALL=C is what mo clean and mo uninstall export.
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APP="$app" EXECUTABLE="$executable" \
-        LC_ALL=en_US.UTF-8 /bin/bash --noprofile --norc <<'EOF'
+        LC_ALL=C /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 for _ in 1 2 3 4 5 6 7 8 9 10; do

@@ -456,15 +456,15 @@ _mole_load_process_table() {
     # One read answers both "what does the line say" and "which bundle runs
     # this". Before args, ps cuts comm to 16 bytes, unless the column's header
     # is wider: this one is longer than PATH_MAX, so comm prints the whole
-    # path, spaces included, and argv starts at a fixed byte. The
-    # path is the only unambiguous answer to the second question, because argv
-    # can be rewritten and a path with spaces has no field boundary. It rides on
-    # the end of each line after \037; a line without one keeps the argv
-    # heuristic, and so does a table whose header has no wide column.
+    # path, spaces included, and argv starts at a fixed byte. The path is the
+    # only unambiguous answer to the second question, because argv can be
+    # rewritten and a path with spaces has no field boundary. It rides on the
+    # end of each line after \037; a line without one keeps the argv heuristic,
+    # and so does a table whose header has no wide column.
     local path_header
     printf -v path_header '%01100d' 0
 
-    # The text tools run under LC_ALL=C so they compare BYTES. A process table
+    # awk and grep run under LC_ALL=C so they compare BYTES. A process table
     # is not guaranteed to be UTF-8: an app named 富途牛牛 makes awk and grep
     # abort with "illegal byte sequence" in a UTF-8 locale, and an aborted
     # filter would silently shorten the table into a false "owner is idle".
@@ -481,7 +481,9 @@ _mole_load_process_table() {
     if ! snapshot=$(
         # A caller may run with pipefail off, which would hide a failed ps.
         set -o pipefail
-        ps -axo pid,ppid -o comm="$path_header" -o args 2> /dev/null |
+        # Under LC_ALL=C, ps would print 富途牛牛.app as M-eM-/..., which is no
+        # folder, and that running app would read as closed.
+        LC_ALL=en_US.UTF-8 ps -axo pid,ppid -o comm="$path_header" -o args 2> /dev/null |
             LC_ALL=C awk -v self="$$" -v path_header="$path_header" '
         NR == 1 { path_at = index($0, path_header); next }
         {
