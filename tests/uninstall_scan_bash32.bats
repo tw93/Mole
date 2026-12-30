@@ -1420,6 +1420,42 @@ EOF
 	[[ "$output" == "RC=2 CACHED=no" ]] || { echo "$output"; return 1; }
 }
 
+@test "a complete receipt scan does not depend on temporary files" {
+	# Bash 3.2 writes a here-string to a temporary file. When the disk is full
+	# that read comes back empty, which must not pass for "no apps".
+	local mock_bin="$HOME/mock-pkgutil-full-disk"
+	mkdir -p "$mock_bin" "$HOME/usr-local/Shared.app/Contents"
+	cat > "$mock_bin/pkgutil" << MOCK
+#!/bin/bash
+case "\$1" in
+    --pkgs) printf 'com.example.shared\n' ;;
+    --files) printf '%s\n' "${HOME#/}/usr-local/Shared.app/Contents/Info.plist" ;;
+esac
+MOCK
+	chmod +x "$mock_bin/pkgutil"
+
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_full_disk_test.sh"
+
+	cat > "$HOME/full-disk-scan.sh" << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_full_disk_test.sh"
+# No file may grow past zero bytes, as on a full disk.
+trap '' XFSZ
+ulimit -f 0
+pkg_receipt_nonstandard_app_paths --require-complete
+EOF
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		PATH="$mock_bin:/usr/bin:/bin" MOLE_PKG_RECEIPT_CACHE_DISABLE=1 \
+		/bin/bash --noprofile --norc "$HOME/full-disk-scan.sh"
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == "$HOME/usr-local/Shared.app" ]] || { echo "$output"; return 1; }
+}
+
 @test "a receipt app missing during the scan returns to the cached complete answer" {
 	# The cache outlives the scan, and the sibling guard reads a hit as a
 	# complete answer. An app that was briefly gone (in the Trash, mid
@@ -1525,8 +1561,8 @@ EOF
 }
 
 @test "fingerprinted receipt caches from builds that could lose an app are not read" {
-	# A nightly whose seen-set leaked across calls (v1) and builds that read a
-	# failed filter as "no apps" (v2) could write a valid fingerprint over a
+	# A nightly whose seen-set leaked across calls (v1) and builds that took a
+	# failed read for "no apps" (v2) could write a valid fingerprint over a
 	# list with missing apps.
 	local mock_bin="$HOME/mock-pkgutil-poisoned"
 	mkdir -p "$mock_bin" "$HOME/usr-local/Shared.app/Contents"

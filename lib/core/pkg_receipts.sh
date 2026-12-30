@@ -17,7 +17,7 @@ pkg_receipt_nonstandard_app_paths() {
     local require_complete=0
     [[ "${1:-}" == "--require-complete" ]] && require_complete=1
     # v3: v1 and v2 could hold a fingerprinted list with apps missing, from a
-    # seen-set that leaked across calls or a filter failure read as "no apps".
+    # seen-set that leaked across calls or a failed read that looked like "no apps".
     local cache_file="${MOLE_PKG_RECEIPT_CACHE_FILE:-$HOME/.cache/mole/pkg_receipt_apps_v3}"
     local cache_ttl=3600
     local now_epoch=0
@@ -110,6 +110,8 @@ pkg_receipt_nonstandard_app_paths() {
         return 2
     fi
     local pkg_id
+    # Fed by a pipe: bash 3.2 writes a here-string to a temporary file, and on a
+    # full disk the loop would read nothing and look complete.
     while IFS= read -r pkg_id; do
         [[ -n "$pkg_id" ]] || continue
         [[ "$pkg_id" =~ ^com\.apple\. ]] && continue
@@ -176,9 +178,9 @@ pkg_receipt_nonstandard_app_paths() {
                 esac
                 _pkg_seen_set="${_pkg_seen_set:+${_pkg_seen_set}$'\n'}${app_path}"
                 seen_apps+=("$app_path")
-            done <<< "$pkg_extracted"
+            done < <(printf '%s\n' "$pkg_extracted")
         fi
-    done <<< "$pkgs_output"
+    done < <(printf '%s\n' "$pkgs_output")
 
     if [[ ${#seen_apps[@]} -gt 0 ]]; then
         local seen_app
