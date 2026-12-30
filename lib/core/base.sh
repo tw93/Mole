@@ -314,6 +314,12 @@ declare -a SAFETY_WHITELIST_PATTERNS=(
     # the user's presentation CSS in its platformdirs cache folder, which its
     # FAQ names as the place models live: user choices, not rebuildable cache.
     "$HOME/Library/Caches/Buzz"
+    # Android Studio keeps Local History (its own undo record of the user's
+    # edits, the only copy of uncommitted work after a bad revert) in the same
+    # system folder as its indexes, and that history reads the file contents
+    # stored under caches/. Neither can be rebuilt from the project.
+    "$HOME/Library/Caches/Google/AndroidStudio*/LocalHistory"
+    "$HOME/Library/Caches/Google/AndroidStudio*/caches"
 )
 
 # Resolve the cache root used by GitHub CLI without following filesystem

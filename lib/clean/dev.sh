@@ -250,6 +250,13 @@ bun_process_state() {
     mole_pgrep_any -x bun -x bunx
 }
 
+# Its folder is named after the product, not a bundle id, so the live-cache
+# guard cannot place it. Preview channels install as "Android Studio Preview.app".
+# Mole can be run from its own terminal, so ancestors count.
+_android_studio_process_state() {
+    mole_pgrep_any -a -f '/Android Studio[^/]*[.]app/'
+}
+
 # Direct cleanup of a cache whose owner command is unavailable. A running or
 # unknown owner keeps it; a guard stop is routine and does not end the step.
 _dev_safe_clean_owner_absent_cache() {
@@ -4024,7 +4031,8 @@ clean_dev_mobile() {
         "Simulator runtime cache" \
         ~/Library/Developer/CoreSimulator/Profiles/Runtimes/*/Contents/Resources/RuntimeRoot/System/Library/Caches/* \
         "Simulator runtime cache" || return 0
-    safe_clean ~/Library/Caches/Google/AndroidStudio*/* "Android Studio cache"
+    _dev_safe_clean_owner_absent_cache _android_studio_process_state "Android Studio" \
+        ~/Library/Caches/Google/AndroidStudio*/* "Android Studio cache" || return $?
     # safe_clean ~/Library/Caches/CocoaPods/* "CocoaPods cache"
     # safe_clean ~/.cache/flutter/* "Flutter cache"
     safe_clean ~/.android/build-cache/* "Android build cache"
