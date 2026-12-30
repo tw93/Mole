@@ -605,9 +605,9 @@ paginated_multi_select() {
         # points past U+10FFFF and, after C2, the C1 controls.
         printf -v second '%d' "'${filter_pending:1:1}"
         second=$((second & 255))
-        if ((lead >= 0xC2 && lead <= 0xF4 &&
-            second >= (lead == 0xC2 || lead == 0xE0 ? 0xA0 : lead == 0xF0 ? 0x90 : 0x80) &&
-            second <= (lead == 0xED ? 0x9F : lead == 0xF4 ? 0x8F : 0xBF))); then
+        if ((lead >= 0xC2 && lead <= 0xF4)) &&
+            ((second >= (lead == 0xC2 || lead == 0xE0 ? 0xA0 : lead == 0xF0 ? 0x90 : 0x80))) &&
+            ((second <= (lead == 0xED ? 0x9F : lead == 0xF4 ? 0x8F : 0xBF))); then
             filter_char="$filter_pending"
         fi
         filter_pending=""
