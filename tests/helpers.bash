@@ -139,3 +139,9 @@ fedora_host() {
     printf 'NAME="Fedora Linux"\nID=fedora\n' > "$TEST_ROOT/os-release"
     printf 'MOLE_OS_RELEASE="%s"; MOLE_OSTREE_BOOTED="%s"; ' "$TEST_ROOT/os-release" "$TEST_ROOT/ostree-booted"
 }
+
+# Leaves a socket that stands in for snapd's at $TEST_ROOT/snapd.sock.
+fake_snapd_socket() {
+    command -v python3 > /dev/null 2>&1 || skip "python3 not available"
+    python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$TEST_ROOT/snapd.sock"
+}

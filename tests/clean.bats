@@ -1680,7 +1680,8 @@ fake_snap_proc() {
     fake_command snap 'echo "$*" >> "'"$TEST_ROOT"'/snap.log"
         [[ "$1 $2" == "list --all" ]] && printf "Name Version Rev Tracking Publisher Notes\nfirefox 130 4848 latest/stable mozilla -\nfirefox 129 4800 latest/stable mozilla disabled\ncore22 2024 1500 latest/stable canonical base,disabled\ncore22 2024 1564 latest/stable canonical base\n"
         exit 0'
-    mole_run clean 'SNAPD_SNAPS_DIR="'"$snaps"'"; report_snap_revisions; echo "total=$TOTAL_KB"'
+    fake_snapd_socket
+    mole_run clean 'MOLE_SNAPD_SOCKET="'"$TEST_ROOT"'/snapd.sock"; SNAPD_SNAPS_DIR="'"$snaps"'"; report_snap_revisions; echo "total=$TOTAL_KB"'
     [ "$status" -eq 0 ]
     [[ "$output" == *"Snap previous revisions · 4."*"MB, 2 apps keep one for snap revert"*"sudo snap remove firefox --revision=4800"* ]]
     [[ "$output" == *"total=0"* ]]
