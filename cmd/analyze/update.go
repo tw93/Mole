@@ -922,7 +922,11 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cancelOverviewScans([]string{m.path})
 		m.cancelBackgroundCacheWrites([]string{m.path})
 		invalidateCacheTree(m.path)
-		delete(m.cache, m.path)
+		for path := range m.cache {
+			if pathIsWithin(m.path, path) {
+				delete(m.cache, path)
+			}
+		}
 		for _, sizes := range []map[string]int64{m.overviewSizeCache, m.oldDownloadsSize} {
 			for path := range sizes {
 				if pathTouchesRemoved(path, []string{m.path}) {
@@ -932,6 +936,8 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		for i := range m.history {
 			if !m.history[i].IsOverview {
+				// Back restores the parent from history without consulting the cache.
+				m.history[i].NeedsRefresh = true
 				continue
 			}
 			for j := range m.history[i].Entries {
