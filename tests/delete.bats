@@ -152,6 +152,28 @@ mount_row() {
     [ -d "$tool/bound/sub" ]
 }
 
+@test "under a snapshot a cache child is checked without starting a process" {
+    local tool="$HOME/.cache/tool"
+    mkdir -p "$tool/plain" "$tool/my cache " "$tool/a]b" "$tool/\$(x)" "$tool/"$'two\nlines'
+    mole_run core 'tool="$HOME/.cache/tool"
+        mole_mount_snapshot "$tool" || echo snapshot-failed
+        PATH=/nonexistent
+        for c in "$tool"/*; do mole_cache_child_ok "$c" "$tool" && echo ok || echo "refused $c"; done'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'ok\nok\nok\nok\nok' ]
+}
+
+@test "under a snapshot a cache child on another device is still refused" {
+    # A btrfs subvolume has its own device and no row in the mount table.
+    mkdir -p "$HOME/.cache/tool/subvol" "$HOME/.cache/tool/plain"
+    fake_other_device subvol
+    mole_run core 'tool="$HOME/.cache/tool"
+        mole_mount_snapshot "$tool" || echo snapshot-failed
+        for c in subvol plain; do mole_cache_child_ok "$tool/$c" "$tool" && echo "$c=ok" || echo "$c=refused"; done'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'subvol=refused\nplain=ok' ]
+}
+
 @test "a clean rule's dry run leaves a child holding a bind mount out of its count" {
     local tool="$HOME/.cache/tool" phys
     mkdir -p "$tool/bound/sub" "$tool/plain"

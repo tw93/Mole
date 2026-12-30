@@ -547,8 +547,7 @@ make_uv_cache() {
     mkdir -p "$HOME/.cache/tool/plain" "$HOME/.cache/tool/mnt"
     head -c 65536 /dev/zero > "$HOME/.cache/tool/plain/blob"
     head -c 4194304 /dev/zero > "$HOME/.cache/tool/mnt/blob"
-    real_stat="$(command -v stat)"
-    fake_command stat 'if [[ "${!#}" == */mnt ]]; then echo 99; else exec '"$real_stat"' "$@"; fi'
+    fake_other_device mnt
     mole_run clean 'DRY_RUN=true; clean_rule "Tool cache" "$HOME/.cache/tool" ""'
     [[ "$output" == *"Tool cache"*"KB"*"dry"* ]]
     [[ "$output" != *"MB"* ]]
