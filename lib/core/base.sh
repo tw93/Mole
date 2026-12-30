@@ -77,7 +77,14 @@ unset mole_color
 # pgrep reads each pattern as an extended regex, so the patterns of one
 # selector join with | into a single probe; -x still anchors the whole name.
 # A pgrep per pattern cost about 16ms each in per-item delete guards.
+# -a, given first, also matches this shell's ancestors, which macOS pgrep
+# leaves out otherwise.
 mole_pgrep_any() {
+    local ancestors=""
+    if [[ "${1:-}" == "-a" ]]; then
+        ancestors=true
+        shift
+    fi
     if [[ $# -eq 0 || $(($# % 2)) -ne 0 ]] || ! command -v pgrep > /dev/null 2>&1; then
         return 2
     fi
@@ -97,7 +104,7 @@ mole_pgrep_any() {
         [[ "$selector" == "-x" ]] || pattern="$full"
         [[ -n "$pattern" ]] || continue
         probe_rc=0
-        pgrep "$selector" "$pattern" > /dev/null 2>&1 || probe_rc=$?
+        pgrep ${ancestors:+-a} "$selector" "$pattern" > /dev/null 2>&1 || probe_rc=$?
         [[ $probe_rc -ne 0 ]] || return 0
         [[ $probe_rc -eq 1 ]] || aggregate_rc=2
     done

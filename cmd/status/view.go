@@ -881,7 +881,15 @@ func renderBatteryCard(batts []BatteryStatus, thermal ThermalStatus, probed bool
 		}
 		lines = append(lines, subtleStyle.Render("No battery"))
 	} else {
+		// pmset can list a UPS first. Keep that order for JSON, but show the
+		// Mac's own battery on the single Power card whenever it's present.
 		b := batts[0]
+		for _, source := range batts {
+			if source.internal {
+				b = source
+				break
+			}
+		}
 		statusLower := strings.ToLower(b.Status)
 		percentText := fmt.Sprintf("%5.1f%%", b.Percent)
 		if b.Percent < 20 && statusLower != "charging" && statusLower != "charged" {
@@ -966,6 +974,7 @@ func isPoweredByAC(statusLower string) bool {
 	return statusLower == "charging" ||
 		statusLower == "charged" ||
 		statusLower == "ac" ||
+		statusLower == "finishing charge" ||
 		strings.Contains(statusLower, "ac attached")
 }
 
@@ -978,6 +987,8 @@ func formatBatteryStatus(status string) string {
 	switch lower {
 	case "ac":
 		return "AC"
+	case "ac attached":
+		return "AC attached"
 	case "charged":
 		return "Charged"
 	case "charging":

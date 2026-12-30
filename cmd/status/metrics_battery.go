@@ -25,6 +25,10 @@ var (
 	powerCacheTTL   = 30 * time.Second
 )
 
+// errNoBattery means the power sources were read and none is a battery, as on a
+// desktop Mac. Any other error is a failed read that says nothing about them.
+var errNoBattery = errors.New("no battery data found")
+
 func collectBatteries() (batts []BatteryStatus, err error) {
 	return collectBatteriesWith(nil)
 }
@@ -42,10 +46,14 @@ func collectBatteriesWithProfiler(sb *smartBatteryReader, dp *displaysProfilerRe
 	}()
 
 	// macOS: pmset for real-time percentage/status.
+	var pmsetErr error
 	if runtime.GOOS == "darwin" && commandExists("pmset") {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if out, err := runCmd(ctx, "pmset", "-g", "batt"); err == nil {
+		out, err := runCmd(ctx, "pmset", "-g", "batt")
+		if err != nil {
+			pmsetErr = fmt.Errorf("pmset: %w", err)
+		} else {
 			// Health/cycles/capacity from AppleSmartBattery and cached system_profiler.
 			health, cycles, capacity := getCachedPowerDataWith(sb, dp)
 			if batts := parsePMSet(out, health, cycles, capacity); len(batts) > 0 {
@@ -78,7 +86,10 @@ func collectBatteriesWithProfiler(sb *smartBatteryReader, dp *displaysProfilerRe
 		return batts, nil
 	}
 
-	return nil, errors.New("no battery data found")
+	if pmsetErr != nil {
+		return nil, pmsetErr
+	}
+	return nil, errNoBattery
 }
 
 func parsePMSet(raw string, health string, cycles int, capacity int) []BatteryStatus {
@@ -136,6 +147,7 @@ func parsePMSet(raw string, health string, cycles int, capacity int) []BatterySt
 		// Health, cycle count, and max capacity come from the Mac's internal
 		// battery probes and must not be copied onto external UPS entries.
 		if strings.HasPrefix(strings.TrimLeft(line, " \t-"), "InternalBattery") {
+			batt.internal = true
 			batt.Health = health
 			batt.CycleCount = cycles
 			batt.Capacity = capacity

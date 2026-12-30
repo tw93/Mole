@@ -394,6 +394,7 @@ remove_mole() {
     esac
 
     local has_error=false
+    local keep_settings=false
     if [[ "$is_homebrew" == "true" ]]; then
         if [[ -z "$brew_cmd" ]]; then
             log_error "Homebrew command not found. Please ensure Homebrew is installed and in your PATH."
@@ -405,6 +406,7 @@ remove_mole() {
         local brew_uninstall_output
         if ! brew_uninstall_output=$("$brew_cmd" uninstall --force mole 2>&1); then
             has_error=true
+            keep_settings=true
             log_error "Homebrew uninstallation failed:"
             printf "%s\n" "$brew_uninstall_output" | sed "s/^/${RED}  | ${NC}/" >&2
             log_warning "Manual step: ${YELLOW}brew uninstall --force mole${NC}"
@@ -424,19 +426,33 @@ remove_mole() {
             if [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]]; then
                 log_warning "Could not remove $install: admin access is unavailable in test mode"
                 has_error=true
+                [[ "${install##*/}" != "mole" ]] || keep_settings=true
             elif ! sudo rm -f "$install"; then
                 log_warning "Could not remove $install"
                 has_error=true
+                [[ "${install##*/}" != "mole" ]] || keep_settings=true
             else
                 _remove_log_removed "$install" "launcher"
             fi
         elif ! rm -f "$install"; then
             log_warning "Could not remove $install"
             has_error=true
+            [[ "${install##*/}" != "mole" ]] || keep_settings=true
         else
             _remove_log_removed "$install" "launcher"
         fi
     done
+    # A script install runs from its config folder, and a copy that stays
+    # installed still needs the whitelist in it. The mo script only runs the
+    # mole next to it, but a mo left behind can also link to a mole elsewhere.
+    for install in ${alias_installs[@]+"${alias_installs[@]}"}; do
+        ! _remove_is_mole_launcher "$install" || grep -qxF "exec \"\$SCRIPT_DIR/mole\" \"\$@\"" "$install" || keep_settings=true
+    done
+    if [[ "$keep_settings" == "true" ]]; then
+        printf '\n%s\n' "${YELLOW}${ICON_ERROR} Mole was not fully removed.${NC}"
+        printf '  %s\n\n' "Its settings, cache and shell completion were kept. Fix the errors above, then try again."
+        exit 1
+    fi
     # Shell completion is installed outside the config folder, so removing the
     # launchers alone hides it rather than taking it out.
     if ! _remove_completion_integration; then

@@ -140,7 +140,8 @@ _mole_brew_store_info_chunk() {
     while IFS= read -r line || [[ -n "$line" ]]; do
         if [[ $((k + 1)) -lt $n ]]; then
             next="${chunk[$((k + 1))]}"
-            if [[ "$line" == "==> $next: "* || "$line" == "==> $next ("* ]]; then
+            # Homebrew titles a cask outside homebrew/cask as user/tap/token.
+            if [[ "$line" =~ ^"==> "([^/[:space:]]+/[^/[:space:]]+/)?"$next"(": "|" (") ]]; then
                 k=$((k + 1))
                 slices[k]=""
             fi
@@ -364,6 +365,28 @@ _extract_cask_token_from_path() {
     return 1
 }
 
+# Homebrew leaves a link at an app's staged path, pointing where it put the
+# app. When cask $1 has such app links and none leads to app $2, its copy is a
+# different install, so neither a shared name nor $2's path inside a longer one
+# in `brew info` proves anything. The second pattern is for archives that keep
+# the app in a folder; a linked folder there can lead into an app, whose own
+# links were not staged. A subshell, so inherited glob settings cannot hide links.
+_mole_brew_staged_elsewhere() (
+    local token="$1" app_path="$2" room link elsewhere=1
+    local GLOBIGNORE=""
+    set +f
+    shopt -u failglob
+    while IFS= read -r room; do
+        [[ -n "$room" ]] || continue
+        for link in "$room/$token"/*/*.[aA][pP][pP] "$room/$token"/*/*/*.[aA][pP][pP]; do
+            [[ -L "$link" && ! -L "${link%/*}" ]] || continue
+            [[ "$link" -ef "$app_path" ]] && return 1
+            elsewhere=0
+        done
+    done < <(_mole_brew_caskroom_roots)
+    return "$elsewhere"
+)
+
 # Stage 1: Deterministic detection via fully resolved path
 # Fast, no false positives - follows all symlinks
 _detect_cask_via_resolved_path() {
@@ -466,6 +489,7 @@ _detect_cask_via_caskroom_search() {
             return 2
         fi
         if [[ -n "$app_path" ]]; then
+            ! _mole_brew_staged_elsewhere "${uniq[0]}" "$app_path" || return 1
             if grep -qF "$app_path" <<< "$info_output"; then
                 :
             elif [[ "$app_path" == "/Applications/$app_bundle_name" ]] && grep -qF "$app_bundle_name" <<< "$info_output"; then
@@ -574,6 +598,7 @@ _detect_cask_via_brew_list() {
     info_output=$(_mole_brew_cask_info "$cask_name" 2> /dev/null) || info_rc=$?
     mole_rc_timeout_or_signal "$info_rc" && return "$info_rc"
     [[ $info_rc -eq 0 ]] || return 2
+    ! _mole_brew_staged_elsewhere "$cask_name" "$app_path" || return 1
     if grep -qF "$app_path" <<< "$info_output"; then
         echo "$cask_name"
         return 0

@@ -461,7 +461,11 @@ clean_xcode_tools() {
             }
         else
             if [[ $simulator_state -eq 2 ]]; then
-                echo -e "  ${GRAY}${ICON_WARNING}${NC} Simulator caches · skipped (process state unknown)"
+                local simulator_reason="process state unknown"
+                if declare -f _simulator_unknown_reason > /dev/null 2>&1; then
+                    simulator_reason=$(_simulator_unknown_reason)
+                fi
+                echo -e "  ${GRAY}${ICON_WARNING}${NC} Simulator caches · skipped (${simulator_reason})"
                 note_activity
             else
                 mole_defer_cleanup_family "Simulator"
@@ -583,21 +587,40 @@ _mole_obsolete_extension_keys() {
     '
 }
 
+# The running check for one extensions folder, over every editor that uses it.
+# The process name still matches after the app bundle is renamed; the bundle
+# path finds "Code" and "Code - Insiders" under their app names. Mole can be
+# run from the editor's own terminal, so ancestors count.
+_editor_extensions_running() {
+    mole_pgrep_any -a -x "$_MOLE_EDITOR_PROCESSES" \
+        -f "/($_MOLE_EDITOR_APPS)[.]app/"
+}
+
 # Remove extension directories that VS Code / Cursor have marked obsolete.
 # Each editor writes a .obsolete JSON file under its extensions root whose keys
 # are stale extension directory names left behind after an extension update.
 clean_editor_obsolete_extensions() {
-    local -a editor_roots=(
-        "$HOME/.vscode/extensions|VS Code"
-        "$HOME/.vscode-insiders/extensions|VS Code Insiders"
-        "$HOME/.cursor/extensions|Cursor"
-    )
-    local entry ext_root editor_label obsolete_file key target
-    for entry in "${editor_roots[@]}"; do
-        ext_root="${entry%%|*}"
-        editor_label="${entry##*|}"
+    # One editor per index, not a joined table: a "|" in $HOME splits nothing.
+    local -a dot_dirs=(".vscode" ".vscode-insiders" ".cursor")
+    local -a labels=("VS Code" "VS Code Insiders" "Cursor")
+    local -a apps=("Visual Studio Code" "Visual Studio Code - Insiders" "Cursor")
+    local -a processes=("Code" "Code - Insiders" "Cursor")
+    local i j ext_root obsolete_file key target row rc
+    local _MOLE_EDITOR_APPS _MOLE_EDITOR_PROCESSES
+    for i in 0 1 2; do
+        ext_root="$HOME/${dot_dirs[i]}/extensions"
+        row="Obsolete ${labels[i]} extension"
         obsolete_file="$ext_root/.obsolete"
         [[ -f "$obsolete_file" ]] || continue
+
+        # Editors whose folders are linked to this one run from the same files.
+        _MOLE_EDITOR_APPS=""
+        _MOLE_EDITOR_PROCESSES=""
+        for j in 0 1 2; do
+            [[ "$HOME/${dot_dirs[j]}/extensions" -ef "$ext_root" ]] || continue
+            _MOLE_EDITOR_APPS="${_MOLE_EDITOR_APPS:+$_MOLE_EDITOR_APPS|}${apps[j]}"
+            _MOLE_EDITOR_PROCESSES="${_MOLE_EDITOR_PROCESSES:+$_MOLE_EDITOR_PROCESSES|}${processes[j]}"
+        done
 
         while IFS= read -r key; do
             # Each key must be a plain direct-child directory name; reject
@@ -607,7 +630,11 @@ clean_editor_obsolete_extensions() {
             esac
             target="$ext_root/$key"
             [[ -d "$target" ]] || continue
-            safe_clean "$target" "Obsolete $editor_label extension"
+            # A running editor may still have the old version loaded.
+            rc=0
+            _dev_safe_clean_process_guarded _editor_extensions_running \
+                "${_MOLE_EDITOR_APPS//|/ or }" "$row" "$target" "$row" || rc=$?
+            [[ $rc -le 1 ]] || return "$rc"
         done < <(_mole_obsolete_extension_keys "$obsolete_file")
     done
 }

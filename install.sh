@@ -241,6 +241,9 @@ run_install_probe_with_timeout() {
 
     local candidate timeout_bin=""
     for candidate in gtimeout timeout; do
+        # A timeout binary moves the command into its own process group, so
+        # Ctrl-C would wait out the budget; the Perl supervisor stops at once.
+        [[ "${INSTALL_PROBE_INTERRUPTIBLE:-false}" != "true" ]] || break
         if command -v "$candidate" > /dev/null 2>&1; then
             timeout_bin=$(command -v "$candidate")
             break
@@ -268,17 +271,26 @@ run_install_probe_with_timeout() {
     "$perl_bin" -MPOSIX=:sys_wait_h,setpgid -MTime::HiRes=time,sleep -e '
         my ($duration, @command) = @ARGV;
         exit 125 unless @command;
+        # The command sits in its own process group, so a Ctrl-C ends this
+        # supervisor alone and would leave the command running unbounded.
+        my $stopped = 0;
+        $SIG{INT} = sub { $stopped ||= 130; };
+        $SIG{TERM} = sub { $stopped ||= 143; };
+        $SIG{HUP} = sub { $stopped ||= 129; };
         my $pid = fork();
         exit 125 unless defined $pid;
         if ($pid == 0) {
-            my $setpgid_status = POSIX::setpgid(0, 0);
-            exit 126 unless defined $setpgid_status && $setpgid_status == 0;
+            $SIG{INT} = $SIG{TERM} = $SIG{HUP} = "DEFAULT";
+            # The parent makes the same call, and when both run at once the
+            # kernel refuses this one (EPERM) although the group exists.
+            POSIX::setpgid(0, 0);
+            exit 126 unless getpgrp() == $$;
             exec { $command[0] } @command;
             exit 127;
         }
         POSIX::setpgid($pid, $pid);
         my $deadline = time() + $duration;
-        while (time() < $deadline) {
+        while (!$stopped && time() < $deadline) {
             my $result = waitpid($pid, WNOHANG);
             if ($result == $pid) {
                 exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
@@ -289,12 +301,12 @@ run_install_probe_with_timeout() {
         my $grace = time() + 1;
         while (time() < $grace) {
             my $result = waitpid($pid, WNOHANG);
-            exit 124 if $result == $pid;
+            exit($stopped || 124) if $result == $pid;
             sleep(0.02);
         }
         kill "KILL", -$pid;
         waitpid($pid, 0);
-        exit 124;
+        exit($stopped || 124);
     ' "$duration" "$@"
 }
 
@@ -660,6 +672,48 @@ release_install_lock() {
     INSTALL_LOCK_USE_SUDO=false
 }
 
+# The launcher copy that has not been renamed into place yet.
+INSTALL_STAGED_LAUNCHER=""
+
+remove_staged_launcher() {
+    [[ -n "$INSTALL_STAGED_LAUNCHER" ]] || return 0
+    maybe_sudo /bin/rm -f "$INSTALL_STAGED_LAUNCHER" > /dev/null 2>&1 || true # SAFE: exact mktemp-created staged launcher
+    INSTALL_STAGED_LAUNCHER=""
+}
+
+# Put $1 in place as $INSTALL_DIR/$2. The copy is staged under a mktemp name,
+# because INSTALL_DIR may be group-writable and a fixed name could be planted
+# there first, and is complete before the rename: with $3 (an escaped sed
+# replacement) its SCRIPT_DIR line is pinned while still staged, so the
+# launcher is never on disk unpinned. Returns 2 when the pin failed.
+install_launcher() {
+    local source_file="$1" name="$2" script_dir_replacement="${3:-}"
+    local staged
+    if ! staged=$(maybe_sudo /usr/bin/mktemp "$INSTALL_DIR/.$name.XXXXXX"); then
+        [[ -z "$staged" ]] || printf '%s\n' "$staged"
+        return 1
+    fi
+    INSTALL_STAGED_LAUNCHER="$staged"
+    if ! maybe_sudo cp "$source_file" "$staged"; then
+        remove_staged_launcher
+        return 1
+    fi
+    # Absolute /usr/bin/sed (always BSD on macOS), so a GNU sed earlier in PATH
+    # does not break the -i '' syntax.
+    if [[ -n "$script_dir_replacement" ]] &&
+        ! maybe_sudo /usr/bin/sed -i '' "s|^SCRIPT_DIR=.*|SCRIPT_DIR=$script_dir_replacement|" "$staged"; then
+        remove_staged_launcher
+        return 2
+    fi
+    # mktemp files are private to their owner.
+    if ! maybe_sudo chmod 755 "$staged" ||
+        ! maybe_sudo mv -f "$staged" "$INSTALL_DIR/$name"; then
+        remove_staged_launcher
+        return 1
+    fi
+    INSTALL_STAGED_LAUNCHER=""
+}
+
 cleanup_installer() {
     stop_line_spinner 2> /dev/null || true
     release_install_lock
@@ -667,6 +721,7 @@ cleanup_installer() {
         rm -f "$INSTALL_CHECKSUMS_FILE" || true # SAFE: exact mktemp-created checksums file
         INSTALL_CHECKSUMS_FILE=""
     fi
+    remove_staged_launcher
     if [[ -n "$INSTALL_SOURCE_TMP" ]]; then
         # Teardown never decides the exit status. This runs from the EXIT trap
         # under `set -e`, so a refusal here used to turn a finished, verified
@@ -741,6 +796,10 @@ resolve_source_dir() {
         branch="$(get_latest_release_tag_from_git || true)"
     fi
     if [[ -z "$branch" ]]; then
+        if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+            log_error "Could not resolve the latest release tag; refusing fallback to unverified main because MOLE_REQUIRE_ATTESTATION=1"
+            exit 1
+        fi
         # Both release-tag lookups failed (typically GitHub API rate limits
         # while codeload still works). Keep the install usable, but say
         # loudly that this is now a nightly source install, not a release.
@@ -749,6 +808,9 @@ resolve_source_dir() {
     fi
     if [[ "$branch" != "main" && "$branch" != "dev" ]]; then
         branch="$(normalize_release_tag "$branch")"
+    elif [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+        log_error "MOLE_REQUIRE_ATTESTATION=1 requires a released version tag, not ${branch}"
+        exit 1
     fi
     local source_commit=""
     if [[ "$branch" == "main" ]]; then
@@ -764,6 +826,41 @@ resolve_source_dir() {
             SOURCE_COMMIT_HASH="$source_commit"
         fi
     fi
+
+    # For tagged releases, prefer the signed release source archive anchored to
+    # SHA256SUMS + build-provenance attestation before falling back to GitHub's
+    # mutable tag archive (for releases published before mole-source-*.tar.gz).
+    if [[ "$branch" != "main" && "$branch" != "dev" ]] && command -v curl > /dev/null 2>&1; then
+        local release_source_asset="mole-source-${branch}.tar.gz"
+        local release_source_url="https://github.com/tw93/mole/releases/download/${branch}/${release_source_asset}"
+        start_line_spinner "Fetching Mole source, ${branch}..."
+        if curl_download_with_retry "$release_source_url" "$tmp/mole.tar.gz" 2> /dev/null; then
+            stop_line_spinner
+            if ! verify_release_asset_checksum "$branch" "$release_source_asset" "$tmp/mole.tar.gz"; then
+                rm -f "$tmp/mole.tar.gz" # SAFE: exact temp download archive
+                log_error "Verification failed for ${release_source_asset}; aborting instead of falling back to an unverified archive"
+                exit 1
+            fi
+            if tar -xzf "$tmp/mole.tar.gz" -C "$tmp" 2> /dev/null; then
+                local extracted_dir
+                extracted_dir=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+                if [[ -n "$extracted_dir" && -f "$extracted_dir/mole" ]]; then
+                    SOURCE_DIR="$extracted_dir"
+                    return 0
+                fi
+            fi
+            rm -f "$tmp/mole.tar.gz" # SAFE: exact temp download archive
+            log_error "Could not extract verified source archive ${release_source_asset}"
+            exit 1
+        fi
+        stop_line_spinner
+        rm -f "$tmp/mole.tar.gz" # SAFE: exact temp download archive
+        if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+            log_error "Verified source archive ${release_source_asset} unavailable; aborting because MOLE_REQUIRE_ATTESTATION=1"
+            exit 1
+        fi
+    fi
+
     local url
     url=$(source_archive_url "$branch" "$source_commit")
 
@@ -915,36 +1012,79 @@ download_release_checksums() {
     curl_download_with_retry "$url" "$output_file"
 }
 
+RELEASE_ATTESTATION_DETAIL=""
+
+# Run gh with a deadline of $1 seconds, since it can hang on a dead proxy.
+# Without any timeout helper (status 125) it runs unbounded.
+run_release_gh() {
+    local duration="$1" gh_rc=0
+    shift
+    INSTALL_PROBE_INTERRUPTIBLE=true run_install_probe_with_timeout "$duration" gh "$@" || gh_rc=$?
+    [[ $gh_rc -eq 125 ]] || return "$gh_rc"
+    gh "$@"
+}
+
 # Verify the Sigstore/GitHub Actions build-provenance attestation for a release
 # asset. Returns:
 #   0 - attestation verified
 #   1 - verification failed (asset has no matching attestation, or signature invalid)
-#   2 - cannot verify (gh CLI missing or unauthenticated); caller decides policy
+#   2 - cannot verify (gh CLI missing, unauthenticated, or too old to have the
+#       attestation command); caller decides policy
+#   3 - gh could not finish the check (network, Sigstore trust root, timeout)
+# RELEASE_ATTESTATION_DETAIL carries gh's last error line for 1 and 3. gh exits
+# 1 for a mismatch and for a dead network alike, so only its message tells 1
+# from 3; an unknown message counts as a failure, and both abort the install.
 #
 # The release workflow generates attestations via actions/attest-build-provenance
 # covering SHA256SUMS, the per-arch binaries, and the homebrew tarballs.
 # Verifying the SHA256SUMS file is sufficient: the binary's sha256 is then
 # anchored to that attested file by verify_release_asset_checksum().
 verify_release_attestation() {
-    local file="$1"
+    local file="$1" gh_rc=0 gh_error=""
+    RELEASE_ATTESTATION_DETAIL=""
 
     if ! command -v gh > /dev/null 2>&1; then
         return 2
     fi
-    if ! gh auth status > /dev/null 2>&1; then
+    if ! run_release_gh 10 auth status > /dev/null 2>&1; then
         return 2
     fi
+    # gh older than 2.48 answers 1 here. A probe that did not finish proves
+    # nothing, so the verification below still runs and decides.
+    run_release_gh 10 attestation --help > /dev/null 2>&1 || gh_rc=$?
+    [[ $gh_rc -ne 1 && $gh_rc -lt 128 ]] || return 2
 
     # Bind provenance to this exact repository rather than accepting an
     # attestation from any repository owned by tw93. --deny-self-hosted-runners
     # also blocks attestations produced by self-hosted runners, which a repo
     # compromise could otherwise introduce as a sidechannel.
-    if gh attestation verify "$file" \
+    gh_rc=0
+    gh_error=$(run_release_gh 60 attestation verify "$file" \
         --repo tw93/Mole \
         --deny-self-hosted-runners \
-        > /dev/null 2>&1; then
-        return 0
+        2>&1 > /dev/null) || gh_rc=$?
+    [[ $gh_rc -ne 0 ]] || return 0
+    if [[ $gh_rc -eq 124 ]]; then
+        RELEASE_ATTESTATION_DETAIL="gh did not finish within 60 seconds"
+        return 3
+    elif [[ $gh_rc -ge 126 ]]; then
+        RELEASE_ATTESTATION_DETAIL="gh was stopped before it finished"
+        return 3
     fi
+    # Drop the "Error:" label, URL queries (bundle links carry a signature
+    # there) and control characters; log_error prints with echo -e, so double
+    # the backslashes.
+    gh_error=$(printf '%s\n' "$gh_error" | LC_ALL=C awk 'NF { line = $0 } END { print line }' |
+        LC_ALL=C sed -E 's/^Error: //; s/\?[^"[:space:])]*//g' | LC_ALL=C tr -d '\000-\037\177' || true)
+    RELEASE_ATTESTATION_DETAIL="${gh_error//\\/\\\\}"
+    case "$gh_error" in
+        *"HTTP 401"* | *"HTTP 403"* | *"HTTP 429"* | *"HTTP 5"[0-9][0-9]* | *"status code 5"* | \
+            *"dial tcp"* | *"no such host"* | *"connection re"* | *"TLS handshake"* | \
+            *"imeout"* | *"deadline exceeded"* | *"EOF"* | *"failed to fetch bundle"* | \
+            *"igstore verifier"* | *"verifier is not available"* | *"trusted root"* | *"TUF"*)
+            return 3
+            ;;
+    esac
     return 1
 }
 
@@ -1005,8 +1145,8 @@ verify_release_asset_checksum() {
             # an attestation mismatch is fatal; without gh, fall through to
             # checksum-only verification (matches prior behavior). The verdict
             # belongs to the file, so it is reused for the run's other assets.
-            verify_release_attestation "$checksums_file"
-            INSTALL_CHECKSUMS_ATTESTATION=$?
+            INSTALL_CHECKSUMS_ATTESTATION=0
+            verify_release_attestation "$checksums_file" || INSTALL_CHECKSUMS_ATTESTATION=$?
             INSTALL_CHECKSUMS_TAG="$tag"
             INSTALL_CHECKSUMS_FILE="$checksums_file"
             checksums_ready=true
@@ -1020,13 +1160,21 @@ verify_release_asset_checksum() {
 
         if [[ "$attestation_status" -eq 1 ]]; then
             stop_line_spinner
-            log_error "Release attestation verification failed for ${asset_name}"
+            log_error "Release attestation verification failed for ${asset_name}${RELEASE_ATTESTATION_DETAIL:+: $RELEASE_ATTESTATION_DETAIL}"
+            return 1
+        fi
+
+        # Not proof of tampering, but not a pass either: still abort.
+        if [[ "$attestation_status" -ne 0 && "$attestation_status" -ne 2 ]]; then
+            stop_line_spinner
+            log_error "Could not check the release attestation for ${asset_name}${RELEASE_ATTESTATION_DETAIL:+: $RELEASE_ATTESTATION_DETAIL}"
+            log_error "Check that github.com and sigstore.dev are reachable and gh is up to date, then retry"
             return 1
         fi
 
         if [[ "$attestation_status" -eq 2 && "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
             stop_line_spinner
-            log_error "MOLE_REQUIRE_ATTESTATION=1 set but gh CLI unavailable or unauthenticated"
+            log_error "MOLE_REQUIRE_ATTESTATION=1 set but gh CLI unavailable, unauthenticated or without the attestation command"
             return 1
         fi
 
@@ -1386,7 +1534,14 @@ download_binary() {
         return 0
     fi
 
-    if [[ "${MOLE_EDGE_INSTALL:-}" == "true" ]]; then
+    # mo update --nightly passes MOLE_VERSION=main without the positional
+    # argument that sets MOLE_EDGE_INSTALL. Use the same channel as the receipt.
+    if [[ "$(resolve_install_channel)" != "stable" ]]; then
+        if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+            rm -f "$staged_path"
+            log_error "MOLE_REQUIRE_ATTESTATION=1 set; refusing unverified local source build for ${binary_name}"
+            return 1
+        fi
         if build_binary_from_source "$binary_name" "$staged_path" &&
             install_staged_binary "$staged_path" "$target_path"; then
             return 0
@@ -1397,6 +1552,11 @@ download_binary() {
     local version
     version=$(get_source_version)
     if [[ -z "$version" ]]; then
+        if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+            rm -f "$staged_path"
+            log_error "MOLE_REQUIRE_ATTESTATION=1 set; refusing unverified local source build for ${binary_name}"
+            return 1
+        fi
         log_warning "Could not determine version for ${binary_name}, trying local build"
         if build_binary_from_source "$binary_name" "$staged_path" &&
             install_staged_binary "$staged_path" "$target_path"; then
@@ -1466,6 +1626,12 @@ download_binary() {
         fi
         rm -f "$staged_path"
         if [[ -t 1 ]]; then stop_line_spinner; fi
+    fi
+
+    if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+        rm -f "$staged_path"
+        log_error "MOLE_REQUIRE_ATTESTATION=1 set; refusing unverified local source build for ${binary_name} after download failure"
+        return 1
     fi
 
     log_warning "Could not download ${binary_name} binary, v${version}, trying local build"
@@ -1613,10 +1779,26 @@ install_files() {
     fi
 
     if [[ "$source_dir_abs" != "$install_dir_abs" ]]; then
-        # Atomic update: copy to temporary name first, then move
-        if ! maybe_sudo cp "$SOURCE_DIR/mole" "$INSTALL_DIR/mole.new" ||
-            ! maybe_sudo chmod +x "$INSTALL_DIR/mole.new" ||
-            ! maybe_sudo mv -f "$INSTALL_DIR/mole.new" "$INSTALL_DIR/mole"; then
+        # Serialize a literal Bash word first, then escape the sed replacement.
+        # Config paths may contain shell syntax or sed delimiters as data.
+        # The C locale makes bash 3.2 %q escape every non-ASCII byte as octal;
+        # in a UTF-8 locale it leaves lead bytes raw and escapes only some
+        # continuation bytes, so the pinned line is not valid UTF-8.
+        local config_word config_replacement
+        # shellcheck disable=SC2030,SC2031 # each command substitution sets its own C locale
+        config_word=$(
+            export LC_ALL=C
+            printf '%q' "$config_dir_abs"
+        )
+        config_replacement=${config_word//\\/\\\\}
+        config_replacement=${config_replacement//&/\\&}
+        config_replacement=${config_replacement//|/\\|}
+        local launcher_rc=0
+        install_launcher "$SOURCE_DIR/mole" mole "$config_replacement" || launcher_rc=$?
+        if [[ $launcher_rc -eq 2 ]]; then
+            log_error "Failed to point $INSTALL_DIR/mole at $CONFIG_DIR"
+            return 1
+        elif [[ $launcher_rc -ne 0 ]]; then
             log_error "Failed to install mole to $INSTALL_DIR (admin access missing or denied)"
             log_error "Cache credentials first, then retry: sudo -v && mo update"
             return 1
@@ -1624,9 +1806,7 @@ install_files() {
     fi
 
     if [[ -f "$SOURCE_DIR/mo" && "$source_dir_abs" != "$install_dir_abs" ]]; then
-        if ! maybe_sudo cp "$SOURCE_DIR/mo" "$INSTALL_DIR/mo.new" ||
-            ! maybe_sudo chmod +x "$INSTALL_DIR/mo.new" ||
-            ! maybe_sudo mv -f "$INSTALL_DIR/mo.new" "$INSTALL_DIR/mo"; then
+        if ! install_launcher "$SOURCE_DIR/mo" mo; then
             log_error "Failed to install mo alias to $INSTALL_DIR (admin access missing or denied)"
             return 1
         fi
@@ -1653,29 +1833,6 @@ install_files() {
 
     if [[ -f "$SOURCE_DIR/install.sh" && -f "$CONFIG_DIR/install.sh" && ! -L "$CONFIG_DIR/install.sh" ]]; then
         chmod +x "$CONFIG_DIR/install.sh" || return 1
-    fi
-
-    if [[ "$source_dir_abs" != "$install_dir_abs" ]]; then
-        # Use absolute /usr/bin/sed (always BSD on macOS) so PATH-shadowed
-        # GNU sed from Homebrew gnu-sed does not break the -i '' syntax.
-        # Serialize a literal Bash word first, then escape the sed replacement.
-        # Config paths may contain shell syntax or sed delimiters as data.
-        # The C locale makes bash 3.2 %q escape every non-ASCII byte as octal;
-        # in a UTF-8 locale it leaves lead bytes raw and escapes only some
-        # continuation bytes, so the pinned line is not valid UTF-8.
-        local config_word config_replacement
-        # shellcheck disable=SC2030,SC2031 # each command substitution sets its own C locale
-        config_word=$(
-            export LC_ALL=C
-            printf '%q' "$config_dir_abs"
-        )
-        config_replacement=${config_word//\\/\\\\}
-        config_replacement=${config_replacement//&/\\&}
-        config_replacement=${config_replacement//|/\\|}
-        if ! maybe_sudo /usr/bin/sed -i '' "s|^SCRIPT_DIR=.*|SCRIPT_DIR=$config_replacement|" "$INSTALL_DIR/mole"; then
-            log_error "Failed to point $INSTALL_DIR/mole at $CONFIG_DIR"
-            return 1
-        fi
     fi
 
     # One line for the whole file install. Reporting the entry script, the mo

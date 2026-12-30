@@ -2005,6 +2005,75 @@ SH
     [ "$status" -eq 0 ] || { echo "status $status: $output"; return 1; }
 }
 
+@test "is_path_whitelisted matches an entry spelled in the other Unicode form" {
+    local locale
+    for locale in C en_US.UTF-8; do
+        run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" LC_ALL="$locale" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/base.sh"
+source "$PROJECT_ROOT/lib/core/app_protection.sh"
+
+# APFS resolves composed and decomposed names to one folder. A keyboard types
+# the composed form; apps that use Foundation store the decomposed one.
+composed=($'caf\xc3\xa9' $'\xed\x94\x84' $'\xe3\x82\xb0')
+decomposed=($'cafe\xcc\x81' $'\xe1\x84\x91\xe1\x85\xb3' $'\xe3\x82\xaf\xe3\x82\x99')
+check() {
+    local entry="$1" disk="$2"
+    WHITELIST_PATTERNS=("/Users/a/$entry/keep")
+    is_path_whitelisted "/Users/a/$disk/keep" || exit 11
+    is_path_whitelisted "/users/A/$disk/keep/child" || exit 12
+    is_path_whitelisted "/Users/a/$disk" || exit 13
+    ! is_path_whitelisted "/Users/a/$disk/other" || exit 14
+    WHITELIST_PATTERNS=("/Users/a/$entry*")
+    is_path_whitelisted "/Users/a/$disk-old" || exit 15
+    WHITELIST_PATTERNS=("/Users/*/$entry/log")
+    is_path_whitelisted "/Users/a/$disk/log" || exit 16
+    WHITELIST_PATTERNS=("/Users/a/[k]eep/$entry")
+    is_path_whitelisted "/Users/a/keep/$disk" || exit 17
+    ! is_path_whitelisted "/Users/a/beep/$disk" || exit 18
+    WHITELIST_PATTERNS=("/Users/a/[Client] $entry/keep")
+    is_path_whitelisted "/Users/a/[Client] $disk" || exit 19
+    WHITELIST_PATTERNS=("/private/tmp/$entry")
+    is_path_whitelisted "/tmp/$disk" || exit 20
+}
+for i in 0 1 2; do
+    check "${composed[i]}" "${decomposed[i]}"
+    check "${decomposed[i]}" "${composed[i]}"
+done
+
+# Nothing is converted unless both the path and some entry are non-ASCII.
+function /usr/bin/perl {
+    : > "$HOME/composer-ran"
+    command /usr/bin/perl "$@"
+}
+rm -f "$HOME/composer-ran"
+WHITELIST_PATTERNS=("/Users/a/${composed[0]}")
+! is_path_whitelisted "/Users/a/plain" || exit 31
+WHITELIST_PATTERNS=("/Users/a/plain")
+! is_path_whitelisted "/Users/a/${decomposed[0]}" || exit 32
+[[ ! -e "$HOME/composer-ran" ]] || exit 33
+WHITELIST_PATTERNS=("/Users/a/${composed[0]}")
+! is_path_whitelisted "/Users/a/still-plain" || exit 34
+is_path_whitelisted "/Users/a/${decomposed[0]}" || exit 35
+[[ -e "$HOME/composer-ran" ]] || exit 36
+
+# An emoji anywhere in the path does not turn the comparison off.
+is_path_whitelisted "/Users/a/${decomposed[0]}/"$'\xf0\x9f\x8e\xb5 app/build' || exit 37
+WHITELIST_PATTERNS=($'/Users/a/\xf0\x9f\x8e\xb5 '"${composed[0]}")
+is_path_whitelisted $'/Users/a/\xf0\x9f\x8e\xb5 '"${decomposed[0]}" || exit 38
+! is_path_whitelisted $'/Users/a/\xf0\x9f\x8e\xb6 '"${decomposed[0]}" || exit 39
+WHITELIST_PATTERNS=("/Users/a/${composed[0]}")
+
+# A name that is not valid UTF-8 is still matched byte for byte.
+WHITELIST_PATTERNS=($'/Users/a/\xff' "/Users/a/${composed[0]}")
+is_path_whitelisted $'/Users/a/\xff/child' || exit 41
+! is_path_whitelisted $'/Users/a/\xfe' || exit 42
+is_path_whitelisted "/Users/a/${decomposed[0]}" || exit 43
+SH
+        [ "$status" -eq 0 ] || { echo "$locale status $status: $output"; return 1; }
+    done
+}
+
 @test "built-in Xcode device support whitelist row keeps stale DeviceSupport version dirs" {
     local test_home="$HOME/xcode-ds-whitelist-e2e"
     local ds_dir="$test_home/Library/Developer/Xcode/iOS DeviceSupport"

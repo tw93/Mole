@@ -107,6 +107,7 @@ discover_project_dirs() {
     local discovery_status=0
 
     for path in "${DEFAULT_PURGE_SEARCH_PATHS[@]}"; do
+        mole_purge_agent_root_redirected "$path" && continue
         if [[ -d "$path" ]]; then
             # Resolve to canonical casing to avoid duplicates on
             # case-insensitive filesystems (macOS APFS).
@@ -800,14 +801,28 @@ _purge_relative_project_args() {
     done
     [[ "$project" != "/" && -n "${project##*/}" ]] || return 2
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
-    commands=$(run_with_timeout "$probe_timeout" pgrep -ifl "(^|[[:space:]/=])$(_purge_path_regex "${project##*/}")" 2> /dev/null) || rc=$?
+    # -u matches the effective user, as lsof -u does: another user's process has
+    # no cwd in the listing, so its arguments could only ever answer unknown.
+    commands=$(run_with_timeout "$probe_timeout" pgrep -u "$(id -u)" -ifl "(^|[[:space:]/=])$(_purge_path_regex "${project##*/}")" 2> /dev/null) || rc=$?
     [[ $rc -le 128 ]] || return "$rc"
     [[ $rc -ne 1 ]] || return 1
     [[ $rc -eq 0 && -n "$commands" ]] || return 2
-    hits=$(PROJECT="$project" LC_ALL=C /usr/bin/awk '
-        BEGIN { target = tolower(ENVIRON["PROJECT"]) "/"; n = split(target, dirs, "/"); name = dirs[n-1] }
+    # The cwd arrives in lsof's spelling and the argument raw, so each cwd folder
+    # on the project's own path is turned back into its raw name before the join.
+    hits=$(PROJECT="$project" LISTED="$(_purge_lsof_path_form "$project")" LC_ALL=C /usr/bin/awk '
+        BEGIN {
+            target = tolower(ENVIRON["PROJECT"]) "/"; n = split(target, dirs, "/"); name = dirs[n-1]
+            split(tolower(ENVIRON["LISTED"]) "/", listed, "/")
+            for (i = 1; i < n; i++) raw[listed[i]] = dirs[i]
+        }
         /^p[0-9]+$/ { pid = substr($0, 2); next }
-        /^n\// { cwd[pid] = substr($0, 2); next }
+        /^n\// {
+            n = split(substr($0, 2), parts, "/")
+            path = ""
+            for (j = 2; j <= n; j++) path = path "/" ((tolower(parts[j]) in raw) ? raw[tolower(parts[j])] : parts[j])
+            cwd[pid] = path
+            next
+        }
         /^[[:space:]]*[0-9]+[[:space:]]/ {
             # A flattened argument with spaces has no reliable word boundaries.
             if (target ~ /[[:space:]]/) { unknown = 1; next }
@@ -884,7 +899,16 @@ purge_node_modules_is_protected() {
     else
         path=$(cd "$path" 2> /dev/null && /bin/pwd -P) || return 2
     fi
-    _purge_node_modules_marker "$path" || return 0
+    if ! _purge_node_modules_marker "$path"; then
+        project="${path%/*}"
+        if [[ -f "$project/package.json" && -r "$project/package.json" && ! -L "$project/package.json" ]] && {
+            [[ -f "$project/bun.lock" && -r "$project/bun.lock" && ! -L "$project/bun.lock" ]] ||
+                [[ -f "$project/bun.lockb" && -r "$project/bun.lockb" && ! -L "$project/bun.lockb" ]]
+        }; then
+            PURGE_PROTECTION_REASON="bun_no_install_record"
+        fi
+        return 0
+    fi
     marker="$_PURGE_NODE_MARKER_OUT"
     project="${path%/*}"
     if [[ "${_PURGE_NODE_MODULES_NEWER_DIRTY:-}" == "$path" ]]; then
@@ -1542,6 +1566,7 @@ is_protected_purge_artifact() {
     local base="${path##*/}"
 
     PURGE_PROTECTION_UNVERIFIED=false
+    PURGE_PROTECTION_REASON=""
     PURGE_PROTECTION_REASON=""
     # Never offer an artifact that safe_remove's shared path guard will always
     # refuse (for example __pycache__ inside a repo's .claude/skills/ tree).
@@ -2220,6 +2245,9 @@ filter_protected_artifacts() {
             probe_rc=0
             is_protected_purge_artifact "$item" "$deadline" || probe_rc=$?
             printf '%s %s %s\n' "$item_index" "$probe_rc" "$PURGE_PROTECTION_UNVERIFIED" >> "$results"
+            if [[ -n "$verified_file" && "$probe_rc" == "0" && "$PURGE_PROTECTION_UNVERIFIED" == "false" && "${PURGE_PROTECTION_REASON:-}" == "bun_no_install_record" ]]; then
+                printf '%s\n' "$item" >> "${verified_file}.bun_kept" 2> /dev/null || true
+            fi
             [[ $probe_rc -le 128 ]] || exit "$probe_rc"
         ) < /dev/null &
         probe_pids+=("$!")
@@ -3156,7 +3184,7 @@ clean_project_artifacts() {
         # Clean up temp files
         for temp in "${scan_temps[@]+"${scan_temps[@]}"}"; do
             rm -f "$temp" "${temp}.targets" "${temp}.tags" "${temp}.walk" "${temp}.processed" "${temp}.errors" \
-                "${temp}.verified" "${temp}.verified.probes" 2> /dev/null || true
+                "${temp}.verified" "${temp}.verified.probes" "${temp}.verified.bun_kept" 2> /dev/null || true
         done
         # Clean up purge scanning file
         local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mole"
@@ -3382,7 +3410,7 @@ clean_project_artifacts() {
         for interrupted_temp in "${scan_temps[@]+"${scan_temps[@]}"}"; do
             rm -f "$interrupted_temp" "${interrupted_temp}.targets" "${interrupted_temp}.tags" \
                 "${interrupted_temp}.walk" "${interrupted_temp}.processed" "${interrupted_temp}.errors" \
-                "${interrupted_temp}.verified" "${interrupted_temp}.verified.probes" 2> /dev/null || true
+                "${interrupted_temp}.verified" "${interrupted_temp}.verified.probes" "${interrupted_temp}.verified.bun_kept" 2> /dev/null || true
         done
         _restore_purge_scan_traps
         if [[ -t 1 ]]; then
@@ -3408,6 +3436,7 @@ clean_project_artifacts() {
     # below walks only the rest: a repeat walk of every artifact tree was the
     # largest serial step of a purge, and deletion still rechecks each target.
     local discovery_verified=$'\n'
+    local -a bun_kept_candidates=()
     local completed_scan_count=0
     local scan_index
     local -a root_changed=() root_completed=()
@@ -3459,6 +3488,12 @@ clean_project_artifacts() {
                         [[ -n "$verified_item" ]] && discovery_verified+="${verified_item}"$'\n'
                     done < "${scan_output}.verified"
                 fi
+                if [[ -s "${scan_output}.verified.bun_kept" ]]; then
+                    local bun_kept_item
+                    while IFS= read -r bun_kept_item; do
+                        [[ -n "$bun_kept_item" ]] && bun_kept_candidates+=("$bun_kept_item")
+                    done < "${scan_output}.verified.bun_kept"
+                fi
             else
                 scan_status=$?
                 if mole_rc_signal "$scan_status"; then
@@ -3476,7 +3511,7 @@ clean_project_artifacts() {
         fi
         if [[ -n "$scan_output" ]]; then
             rm -f "$scan_output" "${scan_output}.targets" "${scan_output}.tags" "${scan_output}.walk" "${scan_output}.processed" \
-                "${scan_output}.errors" "${scan_output}.verified" "${scan_output}.verified.probes" 2> /dev/null || true
+                "${scan_output}.errors" "${scan_output}.verified" "${scan_output}.verified.probes" "${scan_output}.verified.bun_kept" 2> /dev/null || true
         fi
     done
     # A root binds candidates only when it is unchanged and at least one of
@@ -3530,6 +3565,18 @@ clean_project_artifacts() {
             PURGE_RUN_OUTCOME="scan_failed"
             return 0
         fi
+    fi
+    local bun_kept_notice=false
+    local bun_kept_candidate
+    for bun_kept_candidate in "${bun_kept_candidates[@]+"${bun_kept_candidates[@]}"}"; do
+        if ! is_path_whitelisted "$bun_kept_candidate"; then
+            bun_kept_notice=true
+            break
+        fi
+    done
+    if [[ "$bun_kept_notice" == "true" ]]; then
+        echo ""
+        echo -e "${GRAY}Kept node_modules in projects with a Bun lockfile but no matching install record.${NC}"
     fi
     if [[ ${#all_found_items[@]} -eq 0 ]]; then
         echo ""

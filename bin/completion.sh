@@ -68,6 +68,14 @@ emit_fish_completions() {
     done
 }
 
+# One literal fish word; a plain path stays as it is.
+fish_quote() {
+    case "$1" in
+        *[!A-Za-z0-9_@%+=:,./-]*) printf '%s' "$1" | sed -e "s/[\\']/\\\\&/g" -e "1s/^/'/" -e "\$s/\$/'/" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
 # A dotfile chain is followed to its final file; a broken link or a cycle
 # leaves the config untouched and says what to fix.
 _completion_rc_target() {
@@ -240,7 +248,7 @@ if [[ $# -eq 0 ]]; then
         "$completion_name" completion fish >| "$mole_file"
         # mo.fish sources mole.fish so Fish loads mo completions on `mo<Tab>`
         printf '# Mole completions for mo (alias) -- auto-generated, do not edit\n' >| "$mo_file"
-        printf 'source %s\n' "$mole_file" >> "$mo_file"
+        printf 'source %s\n' "$(fish_quote "$mole_file")" >> "$mo_file"
 
         if [[ -f "$mole_file" ]]; then
             echo -e "${GREEN}${ICON_SUCCESS}${NC} Fish completions written to $fish_dir"
@@ -365,10 +373,24 @@ fi
 
 case "$1" in
     bash)
+        cat << 'EOF'
+# Offer each path as one word: escape what the shell would split on or expand,
+# unless the word being completed already has an open quote.
+_mole_complete_paths()
+{
+    local path escape='s/[][[:space:]!"#$&'\''()*;<>?\^`{|}]/\\&/g'
+    [[ "$cur_word" == [\"\']* ]] && escape=''
+    COMPREPLY=()
+    while IFS= read -r path; do
+        COMPREPLY+=("$path")
+    done < <(compgen "$1" -- "$cur_word" | LC_ALL=C /usr/bin/sed "$escape")
+}
+
+EOF
         cat << EOF
 _mole_completions()
 {
-    local cur_word prev_word subcommand i path
+    local cur_word prev_word subcommand i
     cur_word="\${COMP_WORDS[\$COMP_CWORD]}"
     prev_word="\${COMP_WORDS[\$COMP_CWORD-1]}"
     subcommand="\${COMP_WORDS[1]}"
@@ -381,10 +403,7 @@ _mole_completions()
             COMPREPLY=()
             case "\$subcommand" in
                 analyze|analyse)
-                    while IFS= read -r path; do
-                        printf -v path '%q' "\$path"
-                        COMPREPLY+=("\$path")
-                    done < <(compgen -f -- "\$cur_word")
+                    _mole_complete_paths -f
                     ;;
                 completion)
                     if (( i == 2 && \$COMP_CWORD == 3 )); then
@@ -398,7 +417,7 @@ _mole_completions()
             clean)
                 case "\$prev_word" in
                     --external)
-                        COMPREPLY=( \$(compgen -d -- "\$cur_word") )
+                        _mole_complete_paths -d
                         ;;
                     *)
                         COMPREPLY=( \$(compgen -W "$clean_option_words" -- "\$cur_word") )
@@ -409,7 +428,7 @@ _mole_completions()
                 if [[ "\$cur_word" == -* ]]; then
                     COMPREPLY=( \$(compgen -W "$analyze_option_words" -- "\$cur_word") )
                 else
-                    COMPREPLY=( \$(compgen -f -- "\$cur_word") )
+                    _mole_complete_paths -f
                 fi
                 ;;
             history)
@@ -434,6 +453,10 @@ EOF
     zsh)
         printf '#compdef mole mo\n\n'
         printf '_mole() {\n'
+        # `mole` accepts --debug before the command.
+        printf "    if (( CURRENT > 2 )) && [[ \"\$words[2]\" == --debug ]]; then\n"
+        printf '        shift words; (( CURRENT-- ))\n'
+        printf '    fi\n'
         printf '    local -a subcommands\n'
         printf '    subcommands=(\n'
         emit_zsh_subcommands
@@ -478,15 +501,26 @@ EOF
         printf '        completion)\n'
         printf "            _arguments -S '1:shell:(bash zsh fish)'\n"
         printf '            ;;\n'
-        printf '        *)\n'
-        printf "            _describe 'subcommand' subcommands\n"
-        printf '            ;;\n'
         printf '    esac\n'
         printf '}\n\n'
         printf "if [[ \"\$funcstack[1]\" == \"_mole\" ]]; then\n"
         printf '    _mole "$@"\n'
-        printf 'else\n'
+        printf 'elif whence compdef > /dev/null; then\n'
         printf '    compdef _mole mole mo\n'
+        printf 'else\n'
+        # Nothing has loaded zsh completion yet. A later line of .zshrc may, and
+        # its compinit would drop an earlier registration, so wait for the prompt.
+        printf '    _mole_register() {\n'
+        printf '        add-zsh-hook -d precmd _mole_register\n'
+        printf '        unfunction _mole_register\n'
+        printf '        if ! whence compdef > /dev/null; then\n'
+        printf '            autoload -Uz compinit\n'
+        printf '            compinit -i\n'
+        printf '        fi\n'
+        printf '        compdef _mole mole mo\n'
+        printf '    }\n'
+        printf '    autoload -Uz add-zsh-hook\n'
+        printf '    add-zsh-hook precmd _mole_register\n'
         printf 'fi\n'
         ;;
     fish)

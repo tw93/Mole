@@ -4589,6 +4589,122 @@ EOF
         [ -d "$review_home/.gradle/caches/modules-2" ]
 }
 
+@test "large files reviews only Final Cut Pro and iMovie event renders in real and dry runs" {
+    local root="$HOME/render-review"
+    run env HOME="$root" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+lib="$HOME/Movies/Short Film.fcpbundle"
+event="$lib/First edit"
+imovie="$HOME/Movies/iMovie Library.imovielibrary"
+render="Render Files/High Quality Media"
+mkdir -p "$event/$render" "$event/Original Media" "$event/Transcoded Media/High Quality Media" \
+    "$event/Transcoded Media/Proxy Media" "$lib/Small/$render" "$lib/No marker/$render" \
+    "$imovie/Trip/$render" "$imovie/Trip/Original Media" "$imovie/Mismatch/$render" \
+    "$imovie/Linked/Render Files" "$imovie/Trip/Nested/$render" "$lib/Mismatch/$render" \
+    "$HOME/Movies/Other.fcpbundle/Event/$render" "$HOME/elsewhere/$render" "$lib/Linked"
+touch "$lib/CurrentVersion.flexolibrary" "$event/CurrentVersion.fcpevent" "$lib/Small/CurrentVersion.fcpevent" \
+    "$imovie/CurrentVersion.flexolibrary" "$imovie/Trip/CurrentVersion.imovieevent" "$imovie/Trip/$render/edit.mov" \
+    "$imovie/Linked/CurrentVersion.imovieevent" "$imovie/Trip/Nested/CurrentVersion.imovieevent" \
+    "$imovie/Mismatch/CurrentVersion.fcpevent" "$lib/Mismatch/CurrentVersion.imovieevent" \
+    "$HOME/Movies/Other.fcpbundle/Event/CurrentVersion.fcpevent" "$HOME/elsewhere/CurrentVersion.fcpevent" \
+    "$lib/Linked/CurrentVersion.fcpevent" "$event/$render/only-copy.mov"
+ln -s "$HOME/elsewhere" "$imovie/Linked/$render"
+ln -s "$HOME/elsewhere" "$lib/Linked event"
+ln -s "$HOME/elsewhere/Render Files" "$lib/Linked/Render Files"
+ln -s "$lib" "$HOME/Movies/Alias.fcpbundle"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+mole_network_volume_mounted() { return 0; }
+docker() { return 1; }
+safe_clean() { echo "UNEXPECTED_CLEAN"; }
+safe_remove() { echo "UNEXPECTED_REMOVE"; }
+record_dry_run_cleanup_target() { echo "UNEXPECTED_PREVIEW"; }
+run_with_timeout() {
+    shift
+    if [[ "$1" == du ]]; then
+        local path="${!#}"
+        [[ "$path" != "$HOME/Movies/"* ]] || printf '%s\n' "$path" >> "$HOME/measured"
+        if [[ "$path" == "$lib/Small/$render" ]]; then
+            printf '32\t%s\n' "$path"
+        else
+            printf '2097152\t%s\n' "$path"
+        fi
+        return 0
+    fi
+    "$@"
+}
+for DRY_RUN in true false; do
+    check_large_file_candidates
+    [[ -f "$event/$render/only-copy.mov" && -f "$imovie/Trip/$render/edit.mov" ]] || exit 1
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local expected="Movies/Short Film.fcpbundle/First edit/Render Files/High Quality Media"
+    [[ "$(grep -c 'Final Cut Pro render files.*2[.]15GB.*First edit/Render Files/High Quality Media' <<< "$output")" == 2 ]] || { echo "$output"; return 1; }
+    [[ "$(grep -c 'iMovie render files.*2[.]15GB.*Trip/Render Files/High Quality Media' <<< "$output")" == 2 ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"UNEXPECTED_"* && "$output" != *"Small/Render Files"* ]] || return 1
+    [[ "$(grep -Fxc "$root/$expected" "$root/measured")" == 2 ]] || return 1
+    [[ "$(grep -Fxc "$root/Movies/iMovie Library.imovielibrary/Trip/Render Files/High Quality Media" "$root/measured")" == 2 ]] || return 1
+    [[ "$(grep -c '/Small/Render Files/High Quality Media$' "$root/measured")" == 2 ]] || return 1
+    [[ "$(wc -l < "$root/measured")" -eq 6 ]]
+}
+
+@test "large files discards incomplete Final Cut Pro scans and preserves interruption" {
+    local mode
+    for mode in partial-list partial-size timed-out interrupted; do
+        run env HOME="$HOME/fcp-$mode" PROJECT_ROOT="$PROJECT_ROOT" MODE="$mode" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+event="$HOME/Movies/Project.fcpbundle/Event"
+mkdir -p "$event/Render Files/High Quality Media" "$HOME/.m2/repository"
+touch "$event/../CurrentVersion.flexolibrary" "$event/CurrentVersion.fcpevent"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+mole_network_volume_mounted() { return 0; }
+docker() { return 1; }
+run_with_timeout() {
+    shift
+    if [[ "$1" == "$FIND_BSD" && " $* " == *" $HOME/Movies "* ]]; then
+        echo 'listed' >> "$HOME/probes"
+        printf '%s\0' "$event"
+        [[ "$MODE" != partial-list ]] || return 1
+        return 0
+    fi
+    if [[ "$1" == du ]]; then
+        printf '2097152\t%s\n' "${!#}"
+        if [[ "${!#}" == "$event/Render Files/High Quality Media" ]]; then
+            echo 'measured' >> "$HOME/probes"
+            case "$MODE" in
+                partial-size) return 1 ;;
+                timed-out) return 124 ;;
+                interrupted) return 130 ;;
+            esac
+        fi
+        return 0
+    fi
+    "$@"
+}
+check_large_file_candidates
+EOF
+        [[ "$output" != *"Final Cut Pro render files"* ]] || return 1
+        if [[ "$mode" == interrupted ]]; then
+            [ "$status" -eq 130 ] || { echo "$output"; return 1; }
+            [[ "$output" != *"Maven local repository"* ]] || return 1
+        else
+            [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+            [[ "$output" == *"Maven local repository"* ]] || return 1
+        fi
+        local trace=listed
+        [[ "$mode" == partial-list ]] || trace+=$'\nmeasured'
+        [[ "$(cat "$HOME/fcp-$mode/probes")" == "$trace" ]] || return 1
+    done
+}
+
 @test "large files reports large E5RT caches without deleting or following links (#1631)" {
     local review_home
     review_home=$(mktemp -d "$HOME/e5rt-review.XXXXXX")
@@ -6319,6 +6435,42 @@ EOF
     [[ "$output" == *"SIGNAL=130||"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"FINAL_SOCK=1"* ]] || { echo "$output"; return 1; }
     rm -rf "$sock_home"
+}
+
+@test "_large_prefetch_measure splits a pnpm store and counts what one du counts" {
+    local store="$HOME/split pnpm/store"
+    mkdir -p "$store/v3/files/00" "$store/v3/files/ff/nested" "$store/v3/tmp" "$store/v10/files/0a" "$store/v10/index/0b"
+    # More folders than one du gets, so the total adds up several of them.
+    local folder file kb=4
+    for folder in {100..179}; do
+        mkdir "$store/v3/files/$folder"
+        printf 'data' > "$store/v3/files/$folder/file"
+    done
+    for file in v3/files/00/a v3/files/ff/nested/b v3/files/loose v3/tmp/c "v10/files/0a/d e" v10/index/0b/f v10/index.db top; do
+        dd if=/dev/zero of="$store/$file" bs=1024 count=$kb 2> /dev/null
+        kb=$((kb * 2))
+    done
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" STORE="$store" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+run_with_timeout() {
+    printf 'ran=%s\n' "$2" >&2
+    shift
+    "$@"
+}
+total_kb() { du -skP "$STORE" | awk '{print $1}'; }
+split=$(_large_prefetch_measure 15 "$STORE")
+[[ "$split" == "$(total_kb)" ]] || { echo "split=$split"; exit 1; }
+# pnpm's global virtual store can hard-link its own files.
+mkdir -p "$STORE/v10/links/pkg"
+ln "$STORE/v10/files/0a/d e" "$STORE/v10/links/pkg/d e"
+linked=$(_large_prefetch_measure 15 "$STORE")
+[[ "${linked%%[[:space:]]*}" == "$(total_kb)" ]] || { echo "linked=$linked"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == "ran=/bin/bash"$'\n'"ran=du" ]] || { echo "$output"; return 1; }
 }
 
 @test "_large_prefetch_queue_rows schedules pnpm stores first and queues stale JetBrains dirs" {

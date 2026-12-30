@@ -317,7 +317,7 @@ func safeOpen(path string, reveal bool) error {
 	if reveal {
 		args = []string{"-R", path}
 	}
-	return exec.CommandContext(ctx, "open", args...).Run()
+	return exec.CommandContext(ctx, "/usr/bin/open", args...).Run()
 }
 
 // An absolute path, so a same-named tool on PATH never receives the paths.
@@ -342,5 +342,5 @@ func safePreview(path string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), openCommandTimeout)
 	defer cancel()
-	return exec.CommandContext(ctx, "open", path).Run()
+	return exec.CommandContext(ctx, "/usr/bin/open", path).Run()
 }

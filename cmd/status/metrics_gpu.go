@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -16,14 +14,6 @@ import (
 const (
 	systemProfilerTimeout = 4 * time.Second
 	macGPUInfoTTL         = 10 * time.Minute
-	macGPUUsageTTL        = 5 * time.Second
-	powermetricsTimeout   = 2 * time.Second
-)
-
-// Regex for GPU usage parsing.
-var (
-	gpuActiveResidencyRe = regexp.MustCompile(`GPU HW active residency:\s+([\d.]+)%`)
-	gpuIdleResidencyRe   = regexp.MustCompile(`GPU idle residency:\s+([\d.]+)%`)
 )
 
 type displaysProfilerReader struct {
@@ -94,12 +84,11 @@ func (c *Collector) collectGPUWith(now time.Time, dp *displaysProfilerReader) ([
 
 		// Real-time GPU usage.
 		if len(c.cachedGPU) > 0 {
-			usage := c.getMacGPUUsage(now)
 			result := make([]GPUStatus, len(c.cachedGPU))
 			copy(result, c.cachedGPU)
 			// Apply usage to first GPU (Apple Silicon).
-			if len(result) > 0 {
-				result[0].Usage = usage
+			if c.readGPUUsage != nil {
+				result[0].Usage = c.readGPUUsage()
 			}
 			return result, nil
 		}
@@ -110,8 +99,9 @@ func (c *Collector) collectGPUWith(now time.Time, dp *displaysProfilerReader) ([
 
 	if !commandExists("nvidia-smi") {
 		return []GPUStatus{{
-			Name: "No GPU metrics available",
-			Note: "Install nvidia-smi or use platform-specific metrics",
+			Name:  "No GPU metrics available",
+			Usage: -1,
+			Note:  "Install nvidia-smi or use platform-specific metrics",
 		}}, nil
 	}
 
@@ -141,8 +131,9 @@ func (c *Collector) collectGPUWith(now time.Time, dp *displaysProfilerReader) ([
 
 	if len(gpus) == 0 {
 		return []GPUStatus{{
-			Name: "GPU read failed",
-			Note: "Verify nvidia-smi availability",
+			Name:  "GPU read failed",
+			Usage: -1,
+			Note:  "Verify nvidia-smi availability",
 		}}, nil
 	}
 
@@ -207,57 +198,11 @@ func readMacGPUInfoWith(dp *displaysProfilerReader) ([]GPUStatus, error) {
 
 	if len(gpus) == 0 {
 		return []GPUStatus{{
-			Name: "GPU info unavailable",
-			Note: "Unable to parse system_profiler output",
+			Name:  "GPU info unavailable",
+			Usage: -1,
+			Note:  "Unable to parse system_profiler output",
 		}}, nil
 	}
 
 	return gpus, nil
-}
-
-func (c *Collector) getMacGPUUsage(now time.Time) float64 {
-	if !c.lastGPUUsageAt.IsZero() && now.Sub(c.lastGPUUsageAt) < macGPUUsageTTL {
-		return c.cachedGPUUsage
-	}
-
-	usage := getMacGPUUsage()
-	c.cachedGPUUsage = usage
-	c.lastGPUUsageAt = now
-	return usage
-}
-
-// getMacGPUUsage reads GPU active residency from powermetrics.
-func getMacGPUUsage() float64 {
-	// powermetrics requires root privileges; avoid spawning a doomed subprocess.
-	if os.Geteuid() != 0 {
-		return -1
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), powermetricsTimeout)
-	defer cancel()
-
-	// powermetrics may require root.
-	out, err := runCmd(ctx, "powermetrics", "--samplers", "gpu_power", "-i", "500", "-n", "1")
-	if err != nil {
-		return -1
-	}
-
-	// Parse "GPU HW active residency: X.XX%".
-	matches := gpuActiveResidencyRe.FindStringSubmatch(out)
-	if len(matches) >= 2 {
-		usage, err := strconv.ParseFloat(matches[1], 64)
-		if err == nil {
-			return usage
-		}
-	}
-
-	// Fallback: parse idle residency and derive active.
-	matchesIdle := gpuIdleResidencyRe.FindStringSubmatch(out)
-	if len(matchesIdle) >= 2 {
-		idle, err := strconv.ParseFloat(matchesIdle[1], 64)
-		if err == nil {
-			return 100.0 - idle
-		}
-	}
-
-	return -1
 }

@@ -32,7 +32,8 @@ _uninstall_disposable_leftover() {
 # entries also cover their Beta, Dev and Canary channels) and everything below
 # them, compared case-insensitively because APFS folds case. Game and ROM
 # libraries that sit inside one app's data root stay unselected too: CrossOver
-# and Whisky bottles hold installed Windows games, OpenEmu holds ROMs and saves.
+# and Whisky bottles hold installed Windows games, OpenEmu holds ROMs and saves,
+# and Godot's folder holds app_userdata, the saves of every game made with it.
 # So do virtual machine libraries: the UTM container and VirtualBuddy's
 # Application Support folder hold the VM disks. LM Studio 0.3.5 and earlier
 # kept its whole home, models, presets and chats, in ~/.cache/lm-studio.
@@ -77,6 +78,7 @@ _uninstall_data_preselect_holdback() {
             "$support/crossover" | "$support/crossover/"* | \
             "$support/virtualbuddy" | "$support/virtualbuddy/"* | \
             "$support/openemu" | "$support/openemu/"* | \
+            "$support/godot" | "$support/godot/"* | \
             "$support/dolphin" | "$support/dolphin/"* | \
             "$support/pcsx2" | "$support/pcsx2/"* | \
             "$support/retroarch" | "$support/retroarch/"* | \
@@ -274,6 +276,7 @@ _uninstall_choose_personal_data() {
     # Unlike app selection, Enter on an empty data selection must keep everything.
     local _MOLE_MENU_KEEP_EMPTY=true
     local _MOLE_MENU_SELECT_ALL=true
+    local _MOLE_MENU_CUT_ROWS=true
     paginated_multi_select "Personal data to remove" "${labels[@]}" || rc=$?
     mole_rc_timeout_or_signal "$rc" && return "$rc"
     if [[ $rc -ne 0 ]]; then

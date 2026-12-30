@@ -3924,8 +3924,8 @@ mole_agent_recorded_repositories() {
     unset -f _mole_agent_record_allowed
 }
 
-# List every agent worktree container once, NUL-separated: the fixed Codex and
-# T3 Code containers first, then each `.claude/worktrees` under the project roots,
+# List every agent worktree container once, NUL-separated: the fixed app
+# containers first, then each `.claude/worktrees` under the project roots,
 # then the `.claude/worktrees` and `.codex/worktrees` of every repository Claude
 # Code and Codex record as a project. Containers are told apart by identity.
 agent_worktree_containers() {
@@ -3945,9 +3945,9 @@ agent_worktree_containers() {
         printed_ids+=("$id")
         printf '%s\0' "$1"
     }
-    # The Codex and T3 Code apps keep every worktree under one fixed container
-    # outside any project root, so the find below never reaches them.
-    for container in "$HOME/.codex/worktrees" "$HOME/.t3/worktrees"; do
+    # The find below never reaches app-owned containers outside project roots.
+    for container in "${MOLE_AGENT_WORKTREE_ROOTS[@]}"; do
+        mole_purge_agent_root_redirected "$container" && continue
         if [[ -d "$container" && ! -L "$container" ]]; then
             _mole_print_container_once "$container"
         fi
@@ -4001,9 +4001,7 @@ agent_worktree_containers() {
     unset -f _mole_print_container_once
 }
 
-# AI coding agents create full checkouts that accumulate silently: Claude Code
-# under <project>/.claude/worktrees/, the Codex app under ~/.codex/worktrees/,
-# T3 Code under ~/.t3/worktrees/.
+# AI coding agents create full checkouts under projects and in app data.
 # Report only, same 1GB bar as other large candidates; removal stays a manual
 # `git worktree remove` decision because a worktree may hold agent work.
 # $1 may name a container listing that Large files started ahead of time.
@@ -4032,8 +4030,14 @@ report_agent_worktree_candidates() {
         local owner="${container%/*}"
         owner="${owner%/*}"
         owner="${owner##*/}"
-        [[ "$container" == */.codex/worktrees ]] && owner="Codex"
-        [[ "$container" == */.t3/worktrees ]] && owner="T3 Code"
+        case "$container" in
+            */.codex/worktrees) owner="Codex" ;;
+            */.t3/worktrees) owner="T3 Code" ;;
+            */.cursor/worktrees) owner="Cursor" ;;
+            */.paradev/worktrees) owner="Paradev" ;;
+            */.superset/worktrees) owner="Superset" ;;
+            */.local/share/opencode/worktree) owner="OpenCode" ;;
+        esac
         mole_review_row "AI agent worktrees" "$container" "$(bytes_to_human "$((size_kb * 1024))")" "$owner" path
         _MOLE_WORKTREE_ROW_SHOWN=true
         note_activity
@@ -4179,6 +4183,29 @@ _large_prefetch_queue_rows() {
     fi
 }
 
+# One du over a pnpm store waits on the disk for each of its hundreds of
+# thousands of small files, so its content folders (v*/files/*) are split
+# between four du processes, 64 folders at a time: a store version has 256.
+# Everything above them is passed to du as well. A store with v*/links may
+# hard-link to its own files, which only a single du counts once.
+_large_prefetch_measure() {
+    local timeout_seconds="$1" path="$2" folder split=false
+    for folder in "$path"/v[0-9]*/{files,links}; do
+        [[ -d "$folder" ]] || continue
+        split=true
+        [[ "$folder" != */links ]] || { split=false && break; }
+    done
+    if [[ "$split" == false ]]; then
+        run_with_timeout "$timeout_seconds" du -skP "$path"
+        return
+    fi
+    # GNU xargs reports a du that skipped an unreadable folder as 123, not 1.
+    # shellcheck disable=SC2016  # Expanded by the child shell.
+    run_with_timeout "$timeout_seconds" /bin/bash -c 'set -o pipefail
+        cd "$1" && find . -maxdepth 3 \( ! -type d -o -path "./*/*/*" \) -print0 |
+            /usr/bin/xargs -0 -n 64 -P 4 du -skP | awk "{ kb += \$1 } END { print kb + 0 }"' _ "$path"
+}
+
 # Measure the queued rows before the report runs, at most four at a time,
 # all in this shell so the pool's bookkeeping never sits in a subshell. Each
 # worker writes "status\noutput" to its row's result file. Once the shared
@@ -4222,7 +4249,7 @@ _large_prefetch_run() {
             local path="${_lp_paths[next]}" result="$_lp_dir/$next"
             (
                 rc=0
-                run_with_timeout "$timeout_seconds" du -skP "$path" > "$result.out" 2> /dev/null || rc=$?
+                _large_prefetch_measure "$timeout_seconds" "$path" > "$result.out" 2> /dev/null || rc=$?
                 { printf '%s\n' "$rc" && head -n 1 "$result.out"; } > "$result.tmp" && mv "$result.tmp" "$result"
             ) < /dev/null > /dev/null 2>&1 &
             pids+=("$!")
@@ -4550,6 +4577,49 @@ _check_large_file_candidates_body() {
 
     _report_large_or_stop "Mail data" "$HOME/Library/Mail" || return $?
     _report_large_or_stop "Mail downloads" "$HOME/Library/Mail Downloads" || return $?
+
+    # Rendered footage can outlive its source. Report occupied space only.
+    # Prune unrelated Movies folders before descent. Transcoded Media has a
+    # separate High Quality Media folder that holds optimized footage.
+    local movies="$HOME/Movies"
+    if [[ -n "$_lp_dir" && ! -L "$movies" && -d "$movies" ]]; then
+        local media_deadline=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))
+        local media_rc=0 media_library media_event media_editor media_marker media_render render_timeout
+        run_with_timeout "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$FIND_BSD" -x "$movies" -mindepth 1 -maxdepth 2 \
+            -type d ! -name '*.fcpbundle' ! -name '*.imovielibrary' -prune \
+            \( -path '*.fcpbundle/*' -o -path '*.imovielibrary/*' \) -print0 \
+            > "$_lp_dir/media-events" 2> /dev/null < /dev/null || media_rc=$?
+        if [[ $media_rc -ge 128 ]]; then
+            _mole_record_clean_cancellation "$media_rc"
+            stop_section_spinner
+            return "$media_rc"
+        elif [[ $media_rc -eq 0 ]]; then
+            while IFS= read -r -d '' media_event; do
+                [[ $SECONDS -lt $media_deadline ]] || break
+                media_library="${media_event%/*}"
+                [[ "${media_library%/*}" == "$movies" && ! -L "$media_library" && ! -L "$media_event" ]] || continue
+                [[ ! -L "$media_library/CurrentVersion.flexolibrary" && -f "$media_library/CurrentVersion.flexolibrary" ]] || continue
+                case "$media_library" in
+                    *.fcpbundle)
+                        media_editor="Final Cut Pro"
+                        media_marker="$media_event/CurrentVersion.fcpevent"
+                        ;;
+                    *.imovielibrary)
+                        media_editor="iMovie"
+                        media_marker="$media_event/CurrentVersion.imovieevent"
+                        ;;
+                    *) continue ;;
+                esac
+                [[ ! -L "$media_marker" && -f "$media_marker" ]] || continue
+                media_render="$media_event/Render Files/High Quality Media"
+                [[ ! -L "$media_event/Render Files" && ! -L "$media_render" && -d "$media_render" ]] || continue
+                render_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$media_deadline") || break
+                _report_large_or_stop "$media_editor render files" "$media_render" "$render_timeout" "" exact || return $?
+            done < "$_lp_dir/media-events"
+        else
+            debug_log "Media event listing incomplete (status $media_rc); review skipped"
+        fi
+    fi
 
     # Conductor workspaces and archived chats are authored state, not caches.
     # Report occupied space only; age or a missing worktree registration does

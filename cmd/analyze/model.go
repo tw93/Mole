@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // scanState describes measurement coverage within Mole's scan filters, not an
@@ -341,16 +344,11 @@ func (m *model) hydrateOverviewEntries() {
 	}
 	for i := range m.entries {
 		path := m.entries[i].Path
-		// Browsing Downloads puts the whole folder's size in overviewSizeCache,
-		// so the age-filtered size has a map of its own.
-		if isOldDownloadsOverviewPath(path) {
-			if size, ok := m.oldDownloadsSize[path]; ok {
-				m.entries[i].Size = size
-			}
+		if size, ok := m.measuredOverviewSize(path); ok {
+			m.entries[i].Size = size
 			continue
 		}
-		if size, ok := m.overviewSizeCache[path]; ok {
-			m.entries[i].Size = size
+		if isOldDownloadsOverviewPath(path) {
 			continue
 		}
 		if size, state, err := loadOverviewCachedMeasurement(path); err == nil {
@@ -368,8 +366,42 @@ func (m *model) hydrateOverviewEntries() {
 	m.ensureVisibleOverviewSelection()
 }
 
+func (m *model) measuredOverviewSize(path string) (int64, bool) {
+	// Browsing Downloads puts the whole folder's size in overviewSizeCache,
+	// so the age-filtered size has a map of its own.
+	sizes := m.overviewSizeCache
+	if isOldDownloadsOverviewPath(path) {
+		sizes = m.oldDownloadsSize
+	}
+	size, ok := sizes[path]
+	return size, ok
+}
+
+// fillMeasuredOverviewRows gives pending rows the sizes that arrived while a
+// folder was open. A delete drops the sizes it changed, so those rows stay
+// pending.
+func (m *model) fillMeasuredOverviewRows() {
+	for i := range m.entries {
+		entry := &m.entries[i]
+		if entry.Size >= 0 {
+			continue
+		}
+		if size, ok := m.measuredOverviewSize(entry.Path); ok {
+			entry.Size = size
+			entry.State = scanComplete
+		}
+	}
+}
+
 func (m *model) sortOverviewEntriesBySize() {
+	selectedPath := ""
+	if m.selected > 0 {
+		selectedPath = m.selectedEntryPath()
+	}
 	sortDirEntriesBySize(m.entries)
+	if selectedPath != "" {
+		m.selectEntryPath(selectedPath)
+	}
 	m.ensureVisibleOverviewSelection()
 }
 
@@ -513,6 +545,14 @@ func (m *model) removePathFromView(path string) {
 		}
 	}
 
+	// A row removed above the cursor moves the rows below it up by one.
+	if i := slices.IndexFunc(m.entries, func(entry dirEntry) bool { return entry.Path == path }); i >= 0 && i < m.selected {
+		m.selected--
+	}
+	if i := slices.IndexFunc(m.largeFiles, func(file fileEntry) bool { return file.Path == path }); i >= 0 && i < m.largeSelected {
+		m.largeSelected--
+	}
+
 	// Trim the backing lists once, then rebuild each view from them. Removing
 	// directly from both a backing list and its (possibly aliased) view would
 	// shift the shared array twice and corrupt it; rebuilding via the filters
@@ -570,12 +610,11 @@ func fileEntryName(f fileEntry) string { return f.Name }
 func fileEntryPath(f fileEntry) string { return f.Path }
 func dirEntryPath(e dirEntry) string   { return e.Path }
 
-// filterMatchesPrepared reports whether an item with the given name and path
-// matches a pre-lowercased substring query using a cached home prefix.
-// Single source of truth for both the Top-files and directory filters.
-func filterMatchesPrepared(name, path, needle, home string) bool {
-	return strings.Contains(strings.ToLower(name), needle) ||
-		strings.Contains(strings.ToLower(displayPathWithHome(path, home)), needle)
+// macOS can return a decomposed accent where the keyboard types one rune.
+// Compose before lowercasing (İ and I + combining dot) and keep the
+// original path for navigation and file operations.
+func filterText(s string) string {
+	return strings.ToLower(norm.NFC.String(s))
 }
 
 // filterByQuery returns the items matching query, or the original slice
@@ -584,11 +623,33 @@ func filterByQuery[T any](all []T, query string, nameOf, pathOf func(T) string) 
 	if query == "" {
 		return all
 	}
-	needle := strings.ToLower(query)
+	needle := filterText(query)
 	home := resolveDisplayHome()
+	singleComponent := !strings.Contains(needle, "/")
+	var lastPath string
+	var pathMatches bool
 	out := make([]T, 0, min(len(all), 64))
 	for _, item := range all {
-		if filterMatchesPrepared(nameOf(item), pathOf(item), needle, home) {
+		name := nameOf(item)
+		if strings.Contains(filterText(name), needle) {
+			out = append(out, item)
+			continue
+		}
+
+		// A query without a slash can't span components. When we've
+		// already checked the basename, normalize the parent once for
+		// adjacent siblings. Keep the full path for aliases and ~ itself.
+		path := pathOf(item)
+		if singleComponent && path != home {
+			if dir, base := filepath.Split(path); base == name {
+				path = dir
+			}
+		}
+		if path != lastPath {
+			lastPath = path
+			pathMatches = strings.Contains(filterText(displayPathWithHome(path, home)), needle)
+		}
+		if pathMatches {
 			out = append(out, item)
 		}
 	}

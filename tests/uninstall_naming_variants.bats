@@ -241,6 +241,28 @@ EOF
     [[ ! "$result" =~ Library/Application\ Support/OtherVendor/Sibelius ]]
 }
 
+@test "find_app_files leaves a longer-named product's vendor folder alone" {
+    local root
+    for root in "Application Support" Caches Logs; do
+        mkdir -p "$HOME/Library/$root/appsolute/MAMP" "$HOME/Library/$root/appsolute/MAMP PRO" \
+            "$HOME/Library/$root/Google/Chrome" "$HOME/Library/$root/Google/Chrome Beta" \
+            "$HOME/Library/$root/Google/Chrome-Canary" "$HOME/Library/$root/Google/Chrome_Dev" \
+            "$HOME/Library/$root/Google/Chrome.old" "$HOME/Library/$root/Google/Google Chrome 2"
+    done
+
+    # Neither sibling app is installed: a removed app's kept data stays too.
+    result=$(find_app_files "de.appsolute.MAMP" "MAMP"
+        find_app_files "com.google.Chrome" "Google Chrome")
+
+    for root in "Application Support" Caches Logs; do
+        grep -Fxq -- "$HOME/Library/$root/appsolute/MAMP" <<< "$result" || return 1
+        grep -Fxq -- "$HOME/Library/$root/Google/Chrome" <<< "$result" || return 1
+    done
+    for root in "MAMP PRO" "Chrome Beta" "Chrome-Canary" "Chrome_Dev" "Chrome.old" "Google Chrome 2"; do
+        [[ "$result" != *"/$root"* ]] || { echo "claimed: $root"; return 1; }
+    done
+}
+
 @test "find_app_files does not match empty app name" {
     mkdir -p "$HOME/Library/Application Support/test"
     mkdir -p "$HOME/Library/Preferences"
@@ -428,6 +450,74 @@ find_app_files 'invalid_bundle' ''"
     [[ "$result" != *"com.raycast-x.macos"* ]] || return 1
     [[ "$result" != *"Caches/Raycast-X"* ]] || return 1
     [[ "$result" != *"raycast-x.raycast"* ]] || return 1
+}
+
+@test "find_app_files takes Raycast's folders and leaves Raycast Agents' when uninstalling Raycast" {
+    # Both lists come from the Homebrew casks, plus the RaycastAppIntents container.
+    local -a own=(
+        "Application Scripts/com.raycast.macos.BrowserExtension"
+        "Application Scripts/SY64MV22J9.com.raycast.macos.shared"
+        "Application Support/.com.raycast.macos.backups"
+        "Application Support/com.raycast.macos"
+        "Application Support/com.raycast.shared"
+        "Caches/com.raycast.macos"
+        "Caches/com.raycast.macos.accessibility"
+        "Caches/com.raycast.macos.pasteboard"
+        "Caches/SentryCrash/Raycast Accessibility"
+        "Caches/SentryCrash/Raycast"
+        "Containers/com.raycast.macos.BrowserExtension"
+        "Containers/com.raycast.macos.RaycastAppIntents"
+        "Group Containers/SY64MV22J9.com.raycast.macos.shared"
+        "HTTPStorages/com.raycast.macos"
+        "Logs/com.raycast.macos"
+        "WebKit/com.raycast.macos"
+    )
+    local -a other=(
+        "Application Support/com.raycast.agents"
+        "Caches/com.raycast.agents"
+        "Caches/com.raycast.agents.updater"
+        "Caches/Raycast Agents Updater"
+        "Caches/SentryCrash/Raycast Agents Updater"
+        "Caches/SentryCrash/Raycast Agents"
+        "Logs/com.raycast.agents"
+        "WebKit/com.raycast.agents"
+    )
+    local path
+    for path in "${own[@]}" "${other[@]}"; do
+        mkdir -p "$HOME/Library/$path"
+    done
+
+    result=$(find_app_files "com.raycast.macos" "Raycast")
+
+    for path in "${own[@]}"; do
+        grep -Fxq -- "$HOME/Library/$path" <<< "$result" || return 1
+    done
+    for path in "${other[@]}"; do
+        if grep -Fxq -- "$HOME/Library/$path" <<< "$result"; then
+            return 1
+        fi
+    done
+}
+
+@test "find_app_system_files leaves Raycast Agents' system folder when uninstalling Raycast" {
+    local fake_support="$HOME/system-support"
+    mkdir -p "$fake_support/com.raycast.macos" "$fake_support/com.raycast.agents" \
+        "$fake_support/Raycast Agents"
+    # Redirect the system root, not the find predicates, to match real names.
+    _mole_uninstall_materialize_find0() {
+        local out="$1" base="$2"
+        shift 2
+        case "$base" in
+            "/Library/Application Support") /usr/bin/find "$fake_support" "$@" > "$out" ;;
+            *) : > "$out" ;;
+        esac
+    }
+
+    result=$(find_app_system_files "com.raycast.macos" "Raycast")
+
+    [[ "$result" == *"/com.raycast.macos"* ]] || return 1
+    [[ "$result" != *"com.raycast.agents"* ]] || return 1
+    [[ "$result" != *"Raycast Agents"* ]] || return 1
 }
 
 @test "find_app_files derives a camel-split data dir from the bundle leaf (AyuGram Desktop)" {
@@ -791,6 +881,85 @@ _naming_write_bundle_name() {
     [[ -z "$result" ]]
 }
 
+# Folders the toolchain rules collect, one per product.
+make_toolchain_leftovers() {
+    mkdir -p "$HOME/Library/Application Support/Godot/app_userdata/Example Game" \
+        "$HOME/.docker/buildx" "$HOME/.docker/scan" \
+        "$HOME/.android/cache" "$HOME/Library/Application Support/Google/AndroidStudio2026.1" \
+        "$HOME/Library/Caches/Huawei/DevEcoStudio5.0" \
+        "$HOME/Library/Caches/JetBrains/PyCharm2026.2" \
+        "$HOME/.mobiledev" "$HOME/Library/Application Support/AnkiProgramFiles" \
+        "$HOME/.vscode" "$HOME/Library/Application Support/Code"
+}
+
+@test "find_app_files gives toolchain folders to the product's bundle id, never to a name that contains it" {
+    make_toolchain_leftovers
+    local row
+    # Third-party apps whose name carries the product's word, a few of them the
+    # product's exact name.
+    for row in "org.godots.launcher|Godots" "com.example.launcher|Godot Launcher" \
+        "com.example.dockerbar|DockerBar" "com.example.docker|Docker" \
+        "com.example.helper|Helper for Android Studio" \
+        "com.example.deveco|DevEco Themes" "com.huawei.deveco-device-tool|DevEco Device Tool" \
+        "com.example.pycharm|PyCharm" "com.example.jetbrains.tools|PyCharm" \
+        "com.example.maestro|My Maestro Studio Runner" "com.example.flashcards|Anki" \
+        "com.microsoft.VSCodeExploration|VS Code Exploration"; do
+        result=$(find_app_files "${row%%|*}" "${row#*|}")
+        [[ -z "$result" ]] || { echo "$row claimed: $result"; return 1; }
+    done
+}
+
+@test "find_app_files keeps each toolchain product's own leftovers" {
+    make_toolchain_leftovers
+    local row id name path
+    for row in "org.godotengine.godot|Godot|Library/Application Support/Godot" \
+        "org.godotengine.godot|Godot_mono|Library/Application Support/Godot" \
+        "com.docker.docker|Docker|.docker/buildx" "com.docker.docker|Docker|.docker/scan" \
+        "com.google.android.studio|Android Studio|.android/cache" \
+        "com.google.android.studio|Android Studio Preview Canary|Library/Application Support/Google/AndroidStudio2026.1" \
+        "com.huawei.devecostudio.ds|DevEco-Studio|Library/Caches/Huawei/DevEcoStudio5.0" \
+        "com.jetbrains.pycharm|PyCharm|Library/Caches/JetBrains/PyCharm2026.2" \
+        "COM.JETBRAINS.PyCharm|PyCharm|Library/Caches/JetBrains/PyCharm2026.2" \
+        "com.maestro.studio|Maestro Studio|.mobiledev" "unknown|Maestro Studio|.mobiledev" \
+        "net.ankiweb.anki|Anki|Library/Application Support/AnkiProgramFiles" \
+        "net.ankiweb.launcher|Anki|Library/Application Support/AnkiProgramFiles" \
+        "com.microsoft.VSCode|Visual Studio Code|.vscode"; do
+        IFS='|' read -r id name path <<< "$row"
+        result=$(find_app_files "$id" "$name")
+        grep -Fxq "$HOME/$path" <<< "$result" || { echo "$row missed: $result"; return 1; }
+        # Another install of the product still uses the folder. VS Code is not
+        # in this set: its rule relies on the batch demoting the shared id.
+        [[ "$id" != com.microsoft.* ]] || continue
+        result=$(MOLE_UNINSTALL_SIBLING_SURVIVES=1 find_app_files "$id" "$name")
+        ! grep -Fxq "$HOME/$path" <<< "$result" || [[ "$path" == "Library/Application Support/$name" ]] || {
+            echo "$row taken from the surviving install: $result"
+            return 1
+        }
+    done
+}
+
+@test "find_app_files leaves the other VS Code channel's updater cache" {
+    # Only paths under the fixture HOME count: the host's own Darwin cache
+    # folder for the same id is listed too when the machine has the app.
+    mkdir -p "$HOME/Library/Caches/com.microsoft.VSCode" "$HOME/Library/Caches/com.microsoft.VSCode.ShipIt" \
+        "$HOME/Library/Caches/com.microsoft.VSCodeInsiders" "$HOME/Library/Caches/com.microsoft.VSCodeInsiders.ShipIt"
+    result=$(find_app_files "com.microsoft.VSCode" "Visual Studio Code" | grep "^$HOME/" | sort)
+    [ "$result" = "$HOME/Library/Caches/com.microsoft.VSCode
+$HOME/Library/Caches/com.microsoft.VSCode.ShipIt" ] || { echo "$result"; return 1; }
+    result=$(find_app_files "com.microsoft.VSCodeInsiders" "Visual Studio Code - Insiders" | grep "^$HOME/" | sort)
+    [ "$result" = "$HOME/Library/Caches/com.microsoft.VSCodeInsiders
+$HOME/Library/Caches/com.microsoft.VSCodeInsiders.ShipIt" ] || { echo "$result"; return 1; }
+}
+
+@test "find_app_files takes only Raycast's own VS Code extension storage" {
+    local storage="$HOME/Library/Application Support/Code/User/globalStorage"
+    mkdir -p "$storage/raycast.raycast" "$storage/tonka3000.raycast" \
+        "$storage/acme.raycast-agents" "$storage/jun.vscode-raycast-bridge" "$storage/raycast-x.raycast"
+    result=$(find_app_files "com.raycast.macos" "Raycast" | grep "^$HOME/" | sort)
+    [ "$result" = "$storage/raycast.raycast
+$storage/tonka3000.raycast" ] || { echo "$result"; return 1; }
+}
+
 @test "find_app_files never lets a look-alike name claim a sibling product's folders" {
     # shellcheck disable=SC2030 # Bats runs each test in its own subshell.
     export MOLE_TEST_MODE=1 MOLE_TEST_APP_FAMILY_ROOT="$HOME/apps"
@@ -811,6 +980,30 @@ _naming_write_bundle_name() {
     [[ "$result" != *"Thunderbird"* ]] || return 1
     result=$(find_app_files "com.logi.optionsplus" "Logi Options+")
     [[ "$result" != *"login"* && "$result" != *"Logic"* ]]
+}
+
+@test "find_app_files takes Xcode's toolchain caches by bundle id, not by a name holding Xcode" {
+    local developer="$HOME/Library/Developer"
+    mkdir -p "$developer/Xcode/DerivedData" "$developer/CoreSimulator/Caches" "$HOME/.Xcode"
+
+    # A renamed copy keeps Xcode's bundle id.
+    local name expected
+    for name in "Xcode" "Xcode-beta" "Xcode-16.2"; do
+        result=$(find_app_files "com.apple.dt.Xcode" "$name")
+        for expected in "$developer/Xcode/DerivedData" "$developer/CoreSimulator/Caches" "$HOME/.Xcode"; do
+            grep -Fxq -- "$expected" <<< "$result" || return 1
+        done
+    done
+
+    # Other apps with Xcode in their name, and an app whose id could not be read.
+    local app
+    for app in "com.xcodesorg.xcodesapp|Xcodes" "com.github.CopilotForXcode|Copilot for Xcode" "unknown|Xcode"; do
+        result=$(find_app_files "${app%|*}" "${app#*|}")
+        [[ "$result" != *"$developer/"* && "$result" != *"$HOME/.Xcode"* ]] || {
+            echo "$app claimed: $result"
+            return 1
+        }
+    done
 }
 
 @test "find_app_system_files leaves the family's system folders to another installed build" {

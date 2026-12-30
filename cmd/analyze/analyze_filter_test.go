@@ -215,6 +215,36 @@ func TestEntryFilterNarrowsApplyAndClear(t *testing.T) {
 	}
 }
 
+func TestFiltersMatchComposedAndDecomposedAccents(t *testing.T) {
+	t.Setenv("HOME", "/Users/sam")
+	for _, tc := range []struct{ name, query string }{
+		{"Cafe\u0301", "CAFÉ"},
+		{"Café", "CAFE\u0301"},
+		{"I\u0307stanbul", "İstanbul"},
+	} {
+		// The simulator's display name is absent from its UUID path.
+		path := filepath.Join(simulatorDevicesPath(), simulatorTestUUID)
+		device := dirEntry{Name: simulatorTestUUID, Path: path, IsDir: true}
+		m := model{
+			entriesAll:  []dirEntry{device},
+			simulators:  map[string]simulatorInfo{path: {name: tc.name}},
+			entryFilter: tc.query,
+		}
+		m.applyEntryFilter()
+		if len(m.entries) != 1 || m.entries[0] != device {
+			t.Errorf("name %q, query %q: got %v, want original device", tc.name, tc.query, m.entries)
+		}
+
+		file := fileEntry{Name: "photo.jpg", Path: "/Users/sam/" + tc.name + "/photo.jpg"}
+		m.largeFilesAll = []fileEntry{file, {Name: "photo.jpg", Path: "/Users/sam/Cafe/photo.jpg"}}
+		m.largeFilter = "~/" + tc.query + "/"
+		m.applyLargeFilter()
+		if len(m.largeFiles) != 1 || m.largeFiles[0] != file {
+			t.Errorf("query %q: got %v, want original path %q", m.largeFilter, m.largeFiles, file.Path)
+		}
+	}
+}
+
 func TestEntryFilterSwallowsNavigationKeys(t *testing.T) {
 	m := treeFixture()
 	m, _ = filterRune(t, m, '/')
@@ -546,5 +576,45 @@ func TestTrashConfirmationRequiresAnEnterPress(t *testing.T) {
 	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil || !next.(model).deleting || next.(model).deleteConfirm {
 		t.Fatal("plain Enter did not dispatch the confirmed move")
+	}
+}
+
+func BenchmarkFilterSiblings(b *testing.B) {
+	b.Setenv("HOME", "/Users/sam")
+	for _, dir := range []string{"Photos", "Cafe\u0301"} {
+		b.Run(dir, func(b *testing.B) {
+			files := make([]fileEntry, 4096)
+			for i := range files {
+				name := fmt.Sprintf("image-%04d.jpg", i)
+				files[i] = fileEntry{Name: name, Path: "/Users/sam/" + dir + "/" + name}
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				filterByQuery(files, "missing", fileEntryName, fileEntryPath)
+			}
+		})
+	}
+}
+
+func TestFilterSiblingsMatchesDisplayedPaths(t *testing.T) {
+	t.Setenv("HOME", "/Users/sam")
+	files := []fileEntry{
+		{Name: "home", Path: "/Users/sam"},
+		{Name: "a.jpg", Path: "/Users/sam/Cafe\u0301/a.jpg"},
+		{Name: "b.jpg", Path: "/Users/sam/Cafe\u0301/b.jpg"},
+		{Name: "phone", Path: "/Users/sam/Devices/A1B2"},
+		{Name: "c.jpg", Path: "/Users/samuel/Other/c.jpg"},
+		{Name: "d.jpg", Path: "/Users/sam/Cafe\u0301/d.jpg"},
+	}
+	for _, query := range []string{"café", "é/a", "sam", "phone", "a1b2", "~", "jpg", "missing"} {
+		var want []fileEntry
+		for _, f := range files {
+			if strings.Contains(filterText(f.Name), query) || strings.Contains(filterText(displayPath(f.Path)), query) {
+				want = append(want, f)
+			}
+		}
+		if got := filterByQuery(files, query, fileEntryName, fileEntryPath); !slices.Equal(got, want) {
+			t.Errorf("query %q: got %v, want %v", query, got, want)
+		}
 	}
 }

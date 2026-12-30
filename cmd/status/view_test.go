@@ -608,6 +608,45 @@ func TestDesktopPowerCardShowsSystemWatts(t *testing.T) {
 	}
 }
 
+func TestRenderBatteryCardPrefersInternalBattery(t *testing.T) {
+	const ups = "-UPS-0 (id=1) 100%; charged; present: true"
+	const mac = "-InternalBattery-0 (id=2) 9%; discharging; 0:15 remaining present: true"
+
+	for _, tc := range []struct {
+		name, raw, health string
+		want              []string
+	}{
+		{"UPS first", ups + "\n" + mac, "Service Recommended", []string{"9.0%", "Discharging", "0:15", "Service Recommended"}},
+		{"no health data", ups + "\n" + mac, "", []string{"9.0%", "Discharging", "0:15"}},
+		{"Mac first", mac + "\n" + ups, "", []string{"9.0%", "Discharging", "0:15"}},
+		{"UPS only", ups, "", []string{"100.0%", "Charged"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			batts := parsePMSet(tc.raw, tc.health, 0, 0)
+			card := renderBatteryCard(batts, ThermalStatus{}, true)
+			got := stripANSI(strings.Join(card.lines, "\n"))
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Fatalf("missing %q in Power card:\n%s", want, got)
+				}
+			}
+		})
+	}
+}
+
+func TestRenderBatteryCardNamesHeldAndFinishingCharge(t *testing.T) {
+	for _, tc := range []struct{ pmset, want string }{
+		{"80%; AC attached; not charging present: true", "AC attached 90W · Healthy"},
+		{"98%; finishing charge; 0:12 remaining present: true", "Finishing charge 90W · 0:12 · Healthy"},
+	} {
+		batts := parsePMSet(" -InternalBattery-0 (id=1)\t"+tc.pmset, "", 4, 100)
+		lines := renderBatteryCard(batts, ThermalStatus{AdapterPower: 90}, true).lines
+		if got := stripANSI(lines[len(lines)-1]); !strings.HasPrefix(got, tc.want) {
+			t.Errorf("summary for %q = %q, want prefix %q", tc.pmset, got, tc.want)
+		}
+	}
+}
+
 func TestRenderBatteryCardFoldsAdapterWattsIntoStatus(t *testing.T) {
 	card := renderBatteryCard([]BatteryStatus{{
 		Percent:    80,
@@ -1220,10 +1259,8 @@ func TestStatusDiagnosisLineUsesMemoryContributorWhenCPUIsCalm(t *testing.T) {
 			UsedPercent: 86,
 			Pressure:    "warn",
 		},
-		TopProcesses: []ProcessInfo{
-			{Name: "Chrome", Memory: 31},
-			{Name: "Finder", Memory: 2},
-		},
+		TopProcesses:     []ProcessInfo{{Name: "Finder", CPU: 9, Memory: 2}},
+		topMemoryProcess: ProcessInfo{Name: "Chrome", Memory: 31},
 	}
 
 	got := statusDiagnosisLine(m)
@@ -1239,7 +1276,7 @@ func TestStatusDiagnosisLineDoesNotNameUnknownMemoryProcess(t *testing.T) {
 			UsedPercent: 86,
 			Pressure:    "warn",
 		},
-		TopProcesses: []ProcessInfo{{Name: "Chrome", Memory: 31}},
+		topMemoryProcess: ProcessInfo{Name: "Chrome", Memory: 31},
 	}
 
 	if got := statusDiagnosisLine(m); got != "Memory pressure high" {

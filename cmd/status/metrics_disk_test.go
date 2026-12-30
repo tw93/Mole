@@ -821,10 +821,13 @@ func TestCorrectAPFSDiskUsageReportsFinderPurgeable(t *testing.T) {
 	})
 	finderDiskCachedAt = time.Time{}
 
-	commandExists = func(name string) bool { return name == "osascript" }
+	commandExists = func(name string) bool { return name == "/usr/bin/osascript" }
 	// Finder: 663.7 GB free of 1.8897 TB, i.e. statfs free (522.7 GB) plus
 	// 141 GB purgeable, matching the #1357 scenario.
 	runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name != "/usr/bin/osascript" {
+			t.Errorf("Finder query ran %q, want the absolute system path", name)
+		}
 		return "663700000000, 1889700000000", nil
 	}
 
@@ -854,7 +857,7 @@ func TestAPFSFinderFailureKeepsFallbackUntilRetry(t *testing.T) {
 		finderDiskCachedAt, finderDiskFree, finderDiskTotal = oldAt, oldFree, oldTotal
 	})
 	finderDiskCachedAt = time.Time{}
-	commandExists = func(name string) bool { return name == "osascript" || name == "diskutil" }
+	commandExists = func(name string) bool { return name == "/usr/bin/osascript" || name == "diskutil" }
 	calls := 0
 	runCmd = func(_ context.Context, name string, _ ...string) (string, error) {
 		if name == "diskutil" {
@@ -879,7 +882,7 @@ func TestAPFSFinderFailureKeepsFallbackUntilRetry(t *testing.T) {
 	finderDiskCachedAt = time.Now().Add(-diskCacheTTL)
 	check(75e9, 0, 2) // Timeout falls back to diskutil.
 	check(75e9, 0, 2) // Backoff must not revive the expired sample.
-	commandExists = func(name string) bool { return name == "osascript" }
+	commandExists = func(name string) bool { return name == "/usr/bin/osascript" }
 	check(90e9, 0, 2) // Without diskutil, use raw statfs.
 	if _, _, err := getFinderStartupDiskFreeBytes(); err == nil {
 		t.Fatal("cached failure reported as a successful Finder reading")
@@ -911,7 +914,7 @@ func TestCorrectAPFSDiskUsageClampsPurgeableToZero(t *testing.T) {
 	})
 	finderDiskCachedAt = time.Time{}
 
-	commandExists = func(name string) bool { return name == "osascript" }
+	commandExists = func(name string) bool { return name == "/usr/bin/osascript" }
 	// Finder free below the statfs free means there is no purgeable space.
 	runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
 		return "500000000000, 1889700000000", nil
@@ -947,12 +950,12 @@ func TestCorrectAPFSDiskUsageSkipsFinderUnderTestMode(t *testing.T) {
 			})
 			finderDiskCachedAt = time.Time{}
 
-			commandExists = func(name string) bool { return name == "osascript" || name == "diskutil" }
+			commandExists = func(name string) bool { return name == "/usr/bin/osascript" || name == "diskutil" }
 			var ran []string
 			runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
 				ran = append(ran, name)
 				switch name {
-				case "osascript":
+				case "/usr/bin/osascript":
 					return "663700000000, 1889700000000", nil
 				case "diskutil":
 					return "<dict><key>APFSContainerFree</key><integer>600000000000</integer></dict>", nil
@@ -966,7 +969,7 @@ func TestCorrectAPFSDiskUsageSkipsFinderUnderTestMode(t *testing.T) {
 			used, _, purgeable := correctAPFSDiskUsage("/", total, rawUsed, rawFree)
 
 			for _, name := range ran {
-				if name == "osascript" {
+				if name == "/usr/bin/osascript" {
 					t.Fatalf("%s=1 must not send Apple events to Finder, ran %v", env, ran)
 				}
 			}
@@ -1536,5 +1539,65 @@ func TestDiskIORatesFloorsSubsecondInterval(t *testing.T) {
 	})
 	if fallback.ReadRate != 2 || fallback.WriteRate != 0 {
 		t.Fatalf("non-positive elapsed rates = (read=%.2f, write=%.2f), want (2.00, 0.00) MiB/s", fallback.ReadRate, fallback.WriteRate)
+	}
+}
+
+// A one-shot run collects once: the baseline comes from startup, and the window
+// ends when the counters are read, after the CPU sample, not before it.
+func TestCollectReportsDiskIOSinceStartup(t *testing.T) {
+	origRunCmd, origCommandExists := runCmd, commandExists
+	origPartitions, origUsage := diskPartitionsFunc, diskUsageFunc
+	origIOCounters := diskIOCountersFunc
+	origCPU, origMemory, origProcesses := collectCPUFunc, collectMemoryFunc, collectProcessesFunc
+	t.Cleanup(func() {
+		runCmd, commandExists = origRunCmd, origCommandExists
+		diskPartitionsFunc, diskUsageFunc = origPartitions, origUsage
+		diskIOCountersFunc = origIOCounters
+		collectCPUFunc, collectMemoryFunc, collectProcessesFunc = origCPU, origMemory, origProcesses
+	})
+	t.Setenv("HOME", t.TempDir())
+	runCmd = func(context.Context, string, ...string) (string, error) {
+		return "", errors.New("optional metric unavailable")
+	}
+	commandExists = func(string) bool { return false }
+	diskPartitionsFunc = func(bool) ([]disk.PartitionStat, error) { return nil, nil }
+	diskUsageFunc = func(string) (*disk.UsageStat, error) { return nil, errors.New("no disk") }
+	const cpuSample = 500 * time.Millisecond
+	collectCPUFunc = func() (CPUStatus, error) {
+		time.Sleep(cpuSample)
+		return CPUStatus{LogicalCPU: 2}, nil
+	}
+	collectMemoryFunc = func() (MemoryStatus, error) { return MemoryStatus{Total: 8 << 30}, nil }
+	collectProcessesFunc = func(processNameNeeds) (processSample, error) { return processSample{}, nil }
+	var reads uint64
+	diskIOCountersFunc = func(...string) (map[string]disk.IOCountersStat, error) {
+		stat := disk.IOCountersStat{ReadBytes: reads * (5 << 20), WriteBytes: reads * (10 << 20)}
+		reads++
+		return map[string]disk.IOCountersStat{"disk0": stat}, nil
+	}
+
+	got, err := NewCollector(ProcessWatchOptions{}).Collect()
+	if err != nil {
+		t.Fatalf("Collect() error = %v", err)
+	}
+	// 5 MiB read and 10 MiB written over at least the CPU sample.
+	maxRead, maxWrite := 5/cpuSample.Seconds(), 10/cpuSample.Seconds()
+	if got.DiskIO.ReadRate <= 0 || got.DiskIO.ReadRate > maxRead ||
+		got.DiskIO.WriteRate <= 0 || got.DiskIO.WriteRate > maxWrite {
+		t.Fatalf("one-shot disk IO = %+v, want read in (0, %g] and write in (0, %g] MiB/s", got.DiskIO, maxRead, maxWrite)
+	}
+}
+
+func TestNewCollectorSurvivesDiskCounterPanic(t *testing.T) {
+	origIOCounters := diskIOCountersFunc
+	t.Cleanup(func() { diskIOCountersFunc = origIOCounters })
+	diskIOCountersFunc = func(...string) (map[string]disk.IOCountersStat, error) { panic("probe failed") }
+
+	c := NewCollector(ProcessWatchOptions{})
+	diskIOCountersFunc = func(...string) (map[string]disk.IOCountersStat, error) {
+		return map[string]disk.IOCountersStat{"disk0": {ReadBytes: 1 << 30}}, nil
+	}
+	if got := c.collectDiskIO(); got.ReadRate != 0 || got.WriteRate != 0 {
+		t.Fatalf("first good sample = %+v, want zero rates", got)
 	}
 }
