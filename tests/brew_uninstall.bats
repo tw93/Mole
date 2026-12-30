@@ -1395,6 +1395,12 @@ brew() {
                 untrusted) printf '%s\n\n%s\n' "$block_alpha" "$block_gamma" ;;
                 unordered) printf '%s\n\n%s\n\n%s\n' "$block_beta" "$block_alpha" "$block_gamma" ;;
                 failed) printf '%s\n' "$block_alpha"; return 1 ;;
+                refuses-other)
+                    # Stop a scan that would ask forever.
+                    [[ $(grep -c . "$HOME/brew-calls") -lt 10 ]] || return 130
+                    printf '%s\n' "Error: Refusing to load cask user/tap/other from untrusted tap user/tap." >&2
+                    return 1
+                    ;;
                 timeout) return 124 ;;
                 signal) return 130 ;;
             esac
@@ -1463,7 +1469,7 @@ list_mode_info_calls() {
 
 @test "uninstall --list falls back to per-token brew info when the batch cannot be split" {
     local mode
-    for mode in unordered failed; do
+    for mode in unordered failed refuses-other; do
         run_list_mode_brew_case "$mode"
         [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
         [[ "$(list_mode_info_calls)" -eq 4 ]] || { echo "$mode"; cat "$HOME/brew-calls"; return 1; }

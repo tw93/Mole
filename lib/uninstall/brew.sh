@@ -114,8 +114,10 @@ _mole_brew_detection_list() {
 # token's block is stored in its own file, so an ownership check for one cask
 # never reads another cask's output. A chunk whose output does not split into
 # exactly its tokens' blocks in request order can be retried in smaller groups
-# within one inspection budget. A failed chunk leaves tokens to the per-token
-# probe; a signal cancels. A timed-out initial chunk marks its tokens unknown,
+# within one inspection budget. A chunk Homebrew refuses over one cask from an
+# untrusted tap is asked again without that cask. Any other failed chunk leaves
+# its tokens to the per-token probe, and so does the refused cask; a signal
+# cancels. A timed-out initial chunk marks its tokens unknown,
 # as a timed-out per-token probe would, which `--list` shows as no cask. The
 # uninstall scan passes --timeout-to-probe instead: there an unknown owner
 # aborts the whole batch, so a chunk that shared one budget across up to 16
@@ -252,14 +254,13 @@ _mole_brew_prefetch_cask_info() {
             continue
         fi
         if [[ $info_rc -ne 0 ]]; then
-            # One cask from an untrusted tap makes Homebrew refuse the whole
-            # chunk. It keeps its own probe, and the others are asked again.
             [[ "$(< "$error_file")" =~ "Refusing to load cask "[^[:space:]]+/([^/[:space:]]+)" from untrusted tap " ]] || continue
             local refused="${BASH_REMATCH[1]}"
             local -a rest=()
             for token in "${chunk[@]}"; do
                 [[ "$token" == "$refused" ]] || rest+=("$token")
             done
+            # A name outside this chunk must not queue the same chunk forever.
             if [[ ${#rest[@]} -ge 2 && ${#rest[@]} -lt ${#chunk[@]} ]]; then
                 candidates+=("${rest[@]}")
             fi
