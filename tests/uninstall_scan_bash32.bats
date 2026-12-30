@@ -1086,12 +1086,12 @@ EOF
 }
 
 @test "receipt discovery survives its first candidate on /bin/bash 3.2 (#1354)" {
-	# The seen_apps dedup loop ran over "${seen_apps[@]}" while the array
+	# An earlier dedupe loop ran over "${seen_apps[@]}" while the array
 	# was still empty for the first candidate; bash 3.2 under set -u
 	# aborts that expansion, the scan subshell died, and the uninstall
 	# spinner span forever. The candidate prefixes are fixed system paths,
 	# so the harness rewrites them into the test HOME (same pattern as
-	# sourceable_uninstall_sh) and leaves the loop under test untouched.
+	# sourceable_uninstall_sh) and leaves the scan untouched.
 	local mock_bin="$HOME/mock-pkgutil"
 	mkdir -p "$mock_bin" "$HOME/usr-local/Example.app/Contents"
 	cat > "$mock_bin/pkgutil" << MOCK
@@ -1590,7 +1590,9 @@ case "\$1" in
             com.example.shared) printf '%s\n' "${HOME#/}/usr-local/Shared.app/Contents/Info.plist" ;;
             com.example.other)
                 [[ -e "$timeout_flag" ]] && exit 124
-                printf '%s\n' "${HOME#/}/usr-local/Other.app/Contents/Info.plist"
+                # Shared.app belongs to both packages and must be listed once.
+                printf '%s\n' "${HOME#/}/usr-local/Other.app/Contents/Info.plist" \
+                    "${HOME#/}/usr-local/Shared.app/Contents/Info.plist"
                 ;;
         esac
         ;;
