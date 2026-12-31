@@ -137,26 +137,36 @@ clean_trash() {
     fi
 
     local cleaned_count=0
+    local cleaned_kb=0
     local skipped_count=0
     local processed_count=0
+    local cancel_rc=0
     while IFS= read -r -d '' item; do
+        # One measurement feeds both the run total and the log row.
+        local item_kb size_rc=0
+        item_kb=$(get_path_size_kb "$item" "" readable 2> /dev/null) || size_rc=$?
+        mole_item_size_continues "$size_rc" || {
+            cancel_rc=$size_rc
+            break
+        }
+        [[ $size_rc -eq 0 && "$item_kb" =~ ^[0-9]+$ ]] || item_kb=0
         local rm_rc=0
-        safe_remove "$item" true || rm_rc=$?
+        safe_remove "$item" true "$item_kb" || rm_rc=$?
         if [[ $rm_rc -eq 0 ]]; then
             cleaned_count=$((cleaned_count + 1))
+            cleaned_kb=$((cleaned_kb + item_kb))
         elif mole_rc_signal "$rm_rc" || {
             mole_rc_timeout "$rm_rc" &&
                 [[ "${MOLE_CURRENT_COMMAND:-}" == "clean" ]] &&
                 mole_rc_timeout_or_signal "${MOLE_CLEAN_CANCEL_STATUS:-0}"
         }; then
-            [[ -t 1 ]] && stop_inline_spinner
-            local cancel_rc="$rm_rc"
+            cancel_rc="$rm_rc"
             if mole_rc_timeout "$rm_rc" && [[ "${MOLE_CURRENT_COMMAND:-}" == "clean" ]] &&
                 mole_rc_timeout_or_signal "${MOLE_CLEAN_CANCEL_STATUS:-0}"; then
                 cancel_rc="$MOLE_CLEAN_CANCEL_STATUS"
             fi
             _mole_record_clean_cancellation "$cancel_rc"
-            return "$cancel_rc"
+            break
         else
             skipped_count=$((skipped_count + 1))
         fi
@@ -171,6 +181,10 @@ clean_trash() {
     done < <(command find "$HOME/.Trash" -mindepth 1 -maxdepth 1 -print0 2> /dev/null || true)
 
     [[ -t 1 ]] && stop_inline_spinner
+
+    # Items emptied before an interrupt still count.
+    [[ $cleaned_count -eq 0 ]] || mole_add_cleaned_row "$cleaned_count" "$cleaned_kb"
+    [[ $cancel_rc -eq 0 ]] || return "$cancel_rc"
 
     if [[ $cleaned_count -gt 0 ]]; then
         if [[ $skipped_count -gt 0 ]]; then
@@ -4831,6 +4845,36 @@ _check_large_file_candidates_body() {
     local fvm_versions="$HOME/fvm/versions"
     [[ "${FVM_CACHE_PATH:-}" == /* ]] && fvm_versions="$FVM_CACHE_PATH/versions"
     _report_large_or_stop "FVM Flutter SDKs" "$fvm_versions" || return $?
+
+    # A Feishu or Lark removed without its data leaves gigabytes of chat history
+    # and files in a folder no bundle id names, so the orphan sweep never sees
+    # it. The user's own data: shown once the app that writes it is gone, never
+    # deleted here.
+    local lark_support="$HOME/Library/Application Support"
+    local lark_dir lark_id lark_rc lark_label
+    for lark_dir in "$lark_support/LarkShell" "$lark_support/LarkInternational" "$lark_support"/LarkShell-ka-*; do
+        [[ -d "$lark_dir" && ! -L "$lark_dir" ]] || continue
+        lark_label="Feishu leftover data"
+        case "${lark_dir##*/}" in
+            LarkShell) lark_id="com.electron.lark" ;;
+            LarkInternational)
+                lark_id="com.larksuite.larkApp"
+                lark_label="Lark leftover data"
+                ;;
+            *) lark_id="com.dancesuite.dance.ka.${lark_dir##*/LarkShell-ka-}.mac" ;;
+        esac
+        # A folder uninstall would not map to this id has no known owner.
+        [[ "$(mole_lark_data_folder "$lark_id")" == "${lark_dir##*/}" ]] || continue
+        lark_rc=0
+        bundle_has_installed_app "$lark_id" || lark_rc=$?
+        if [[ $lark_rc -ge 128 ]]; then
+            _mole_record_clean_cancellation "$lark_rc"
+            stop_section_spinner
+            return "$lark_rc"
+        fi
+        [[ $lark_rc -ne 0 ]] || continue
+        _report_large_or_stop "$lark_label" "$lark_dir" "$MOLE_TIMEOUT_HINT_SCAN_SEC" "date" || return $?
+    done
 
     # JetBrains keeps one data dir per IDE version (GoLand2025.1, ...). After
     # an upgrade the previous version's dir lingers forever with plugins and

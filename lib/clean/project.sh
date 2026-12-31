@@ -552,6 +552,33 @@ _purge_node_modules_marker() {
     return 1
 }
 
+# Sets _PURGE_NOT_EDIT_EXPR: find tests that leave out files nobody edited when
+# looking in node_modules $1 for files newer than its install record $2. Those
+# are Finder view metadata and the tool caches kept at the top of node_modules:
+# .cache, Vite's cacheDir .vite (vitest keeps its results there), Vite's bundled
+# configs in .vite-temp, and vitest's module cache .vitest-cache. Running the
+# tests once must not keep the folder. pnpm also writes after its own record:
+# its current lockfile, the workspace state and the executable shims directly in
+# .bin, which are regular files where npm makes links (#2827).
+_purge_not_edit_expression() {
+    local find_path="$1" marker="$2"
+    find_path="${find_path//\\/\\\\}"
+    find_path="${find_path//\*/\\*}"
+    find_path="${find_path//\?/\\?}"
+    find_path="${find_path//\[/\\[}"
+    _PURGE_NOT_EDIT_EXPR=(
+        ! -name '.DS_Store'
+        ! -path "$find_path/.cache/*" ! -path "$find_path/.vite/*"
+        ! -path "$find_path/.vite-temp/*" ! -path "$find_path/.vitest-cache/*"
+    )
+    [[ "${marker##*/}" == ".modules.yaml" ]] || return 0
+    _PURGE_NOT_EDIT_EXPR+=(
+        ! -path "$find_path/.pnpm/lock.yaml"
+        ! -path "$find_path/.pnpm-workspace-state-v1.json"
+        ! \( -perm -u+x -path "$find_path/.bin/*" ! -path "$find_path/.bin/*/*" \)
+    )
+}
+
 purge_artifact_has_authored_content() {
     local path="${1%/}"
     local deadline="${2:-}"
@@ -578,34 +605,34 @@ purge_artifact_has_authored_content() {
     # command-probe one.
     probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
     local probe_rc=0
+    # A local Terraform state is the only record of what an apply created, and
+    # Terragrunt keeps it inside the cache folder this command offers.
+    # .terraform/terraform.tfstate only names the backend; init writes it again.
+    local -a authored=('(' -name .git -o -name '*-keypair.json'
+        -o -iname '*.tfstate*' ! -type d
+        ! -path '*/.terraform/terraform.tfstate' ! -path '*/.terraform/terraform.tfstate.backup' ')')
     local node_marker="${_PURGE_CHECK_NODE_MARKER:-}"
     if [[ -n "$node_marker" ]]; then
         # Merge authored-content and post-install edit checks into one tree walk.
         # Avoid -prune on the four disposable tool caches so nested .git
         # directories or keypairs inside them are still caught, while excluding
         # files under those caches from the -newer predicate.
-        local find_path="$path"
-        find_path="${find_path//\\/\\\\}"
-        find_path="${find_path//\*/\\*}"
-        find_path="${find_path//\?/\\?}"
-        find_path="${find_path//\[/\\[}"
+        _purge_not_edit_expression "$path" "$node_marker"
         evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-            \( -name .git -o -name '*-keypair.json' \) -print -quit -o \
-            -type f ! -name '.DS_Store' -newer "$node_marker" \
-            ! -path "$find_path/.cache/*" ! -path "$find_path/.vite/*" \
-            ! -path "$find_path/.vite-temp/*" ! -path "$find_path/.vitest-cache/*" \
+            "${authored[@]}" -print -quit -o \
+            -type f -newer "$node_marker" "${_PURGE_NOT_EDIT_EXPR[@]}" \
             -print -quit 2> /dev/null) || probe_rc=$?
     else
         evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-            \( -name .git -o -name '*-keypair.json' \) -print -quit 2> /dev/null) || probe_rc=$?
+            "${authored[@]}" -print -quit 2> /dev/null) || probe_rc=$?
     fi
     [[ $probe_rc -le 128 ]] || return "$probe_rc"
     [[ $probe_rc -eq 0 ]] || return 2
     if [[ -n "$evidence" ]]; then
         local evidence_base="${evidence##*/}"
-        if [[ "$evidence_base" == ".git" || "$evidence_base" == *-keypair.json ]]; then
-            return 0
-        fi
+        case "$evidence_base" in
+            .git | *-keypair.json | *.[Tt][Ff][Ss][Tt][Aa][Tt][Ee]*) return 0 ;;
+        esac
         # Matched a post-install edit under node_modules. Defer protection to
         # purge_node_modules_is_protected so in_use/launch_agent can still set
         # PURGE_PROTECTION_REASON first.
@@ -916,14 +943,10 @@ purge_node_modules_is_protected() {
     fi
     if [[ "${_PURGE_NODE_MODULES_NEWER_CLEAN:-}" != "$path" ]]; then
         probe_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_HINT_SCAN_SEC" "$deadline") || return 2
-        # Finder view metadata and the tool caches kept at the top of node_modules
-        # are not package edits: .cache, Vite's cacheDir .vite (vitest keeps its
-        # results there), Vite's bundled configs in .vite-temp, and vitest's module
-        # cache .vitest-cache. Running the tests once must not keep the folder.
+        _purge_not_edit_expression "$path" "$marker"
         evidence=$(run_with_timeout "$probe_timeout" /usr/bin/find "$path" \
-            -type d \( -path "$path/.cache" -o -path "$path/.vite" -o -path "$path/.vite-temp" \
-            -o -path "$path/.vitest-cache" \) -prune -o -type f ! -name '.DS_Store' \
-            -newer "$marker" -print -quit 2> /dev/null) || rc=$?
+            -type f -newer "$marker" "${_PURGE_NOT_EDIT_EXPR[@]}" \
+            -print -quit 2> /dev/null) || rc=$?
         [[ $rc -le 128 ]] || return "$rc"
         [[ $rc -eq 0 ]] || return 2
         [[ -z "$evidence" ]] || return 0

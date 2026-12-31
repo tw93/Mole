@@ -223,6 +223,72 @@ EOF
     [[ "$output" == $'baseline=1\nvite-caches=1\nnested-vite-dir=0\nlook-alike-name=0\npackage-edit=0' ]] || { echo "$output"; return 1; }
 }
 
+@test "purge node_modules ignores the files pnpm writes after its install record" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+purge_artifact_in_use() { return 1; }
+purge_node_project_running() { return 1; }
+
+# Runs the full guard, then the node_modules check on its own walk.
+report_protection() {
+    local full=0 alone=0
+    is_protected_purge_artifact "$artifact" || full=$?
+    _PURGE_NODE_MODULES_NEWER_CLEAN=""
+    _PURGE_NODE_MODULES_NEWER_DIRTY=""
+    purge_node_modules_is_protected "$artifact" || alone=$?
+    printf '%s=%s,%s\n' "$1" "$full" "$alone"
+}
+install_project() {
+    artifact="$1/node_modules"
+    package="$artifact/.pnpm/example@1.0.0/node_modules/example"
+    mkdir -p "$package" "$artifact/.bin"
+    touch "$1/package.json" "$1/$2"
+    touch -t 202001010000 "$package/index.js"
+    touch -t 202001020000 "$artifact/$3"
+}
+after_record() { mkdir -p "$(dirname "$1")" && touch -t 202001020001 "$1"; }
+shim() { after_record "$1" && chmod +x "$1"; }
+
+# Brackets are glob characters to find -path.
+install_project "$HOME/www/pnpm[1]" pnpm-lock.yaml .modules.yaml
+# pnpm 9 writes the first two, pnpm 10 all three, pnpm 12 the first and last.
+after_record "$artifact/.pnpm/lock.yaml"
+shim "$artifact/.bin/example"
+after_record "$artifact/.pnpm-workspace-state-v1.json"
+report_protection install
+for edit in "$package/index.js" "$artifact/.pnpm/lock.yaml.bak" "$artifact/.bin/store/example/index.js" \
+    "$artifact/example/.bin/example" "$artifact/example/.pnpm-workspace-state-v1.json"; do
+    shim "$edit"
+    report_protection "${edit#"$artifact/"}"
+    touch -t 202001010000 "$edit"
+done
+after_record "$artifact/.bin/notes.txt"
+report_protection .bin/notes.txt
+touch -t 202001010000 "$artifact/.bin/notes.txt"
+report_protection restored
+
+# npm links its .bin entries, so a newer regular file there is not its own.
+install_project "$HOME/www/npm" package-lock.json .package-lock.json
+report_protection npm-install
+shim "$artifact/.bin/example"
+report_protection npm-bin
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local expected='install=1,1
+.pnpm/example@1.0.0/node_modules/example/index.js=0,0
+.pnpm/lock.yaml.bak=0,0
+.bin/store/example/index.js=0,0
+example/.bin/example=0,0
+example/.pnpm-workspace-state-v1.json=0,0
+.bin/notes.txt=0,0
+restored=1,1
+npm-install=1,1
+npm-bin=0,0'
+    [[ "$output" == "$expected" ]] || { echo "$output"; return 1; }
+}
+
 @test "mole_purge_is_cloud_synced_path matches only exact cloud roots and descendants" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail

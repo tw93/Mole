@@ -1768,7 +1768,8 @@ _mole_uninstall_embedded_bundle_ids() {
     fi
 
     local -a embedded_ids=()
-    local info bundle_root bundle_name ext embedded_id
+    local info bundle_root bundle_name ext embedded_id own_helper_only own_lower id_lower
+    mole_ascii_lowercase own_lower "$primary_bundle_id"
     while IFS= read -r -d '' info; do
         scanned=$((scanned + 1))
         [[ $scanned -le $max_info_plists ]] || break
@@ -1779,12 +1780,16 @@ _mole_uninstall_embedded_bundle_ids() {
         # Extensions are ASCII; an unexpected byte only fails the match below.
         mole_ascii_lowercase ext "${bundle_name##*.}"
 
+        # A helper app anywhere else (Electron keeps them in Frameworks) counts
+        # only under the app's own <bundle id>.helper name: an app may embed
+        # another product whole.
+        own_helper_only=false
         case "$ext" in
             xpc | appex) ;;
             app)
                 case "$bundle_root" in
                     "$app_path/Contents/Library/LoginItems/"* | "$app_path/Contents/Preferences/"*) ;;
-                    *) continue ;;
+                    *) own_helper_only=true ;;
                 esac
                 ;;
             *) continue ;;
@@ -1793,6 +1798,10 @@ _mole_uninstall_embedded_bundle_ids() {
         embedded_id=$(plutil -extract CFBundleIdentifier raw "$info" 2> /dev/null || true)
         mole_is_reverse_dns_bundle_id "$embedded_id" || continue
         [[ "$embedded_id" == "$primary_bundle_id" ]] && continue
+        if [[ "$own_helper_only" == true ]]; then
+            mole_ascii_lowercase id_lower "$embedded_id"
+            [[ "$id_lower" == "$own_lower.helper" || "$id_lower" == "$own_lower.helper."* ]] || continue
+        fi
         # Shared framework services are not owned by every app that embeds them.
         case "$embedded_id" in
             org.sparkle-project.*)
@@ -2119,6 +2128,26 @@ _MOLE_RAYCAST_FOLDER_NAMES=(
     -o -iname "*.com.raycast.macos" -o -iname "*.com.raycast.macos.*"
     -o -iname "com.raycast.shared"
 )
+
+# The folder under Application Support and Caches that a Feishu or Lark build
+# keeps its data in, worked out from its exact bundle id: Feishu writes
+# LarkShell, the international Lark writes LarkInternational, and a company's
+# private build com.dancesuite.dance.ka.<company>.mac writes
+# LarkShell-ka-<company>. The Mac App Store builds use their containers.
+# Mole Mac parity: RemnantScanner.larkDataFolder.
+mole_lark_data_folder() {
+    case "$1" in
+        com.electron.lark) printf 'LarkShell\n' ;;
+        com.larksuite.larkApp) printf 'LarkInternational\n' ;;
+        com.dancesuite.dance.ka.*.mac)
+            local company="${1#com.dancesuite.dance.ka.}"
+            company="${company%.mac}"
+            [[ "$company" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || return 1
+            printf 'LarkShell-ka-%s\n' "$company"
+            ;;
+        *) return 1 ;;
+    esac
+}
 
 find_app_files() {
     local bundle_id="$1"
@@ -2509,12 +2538,13 @@ find_app_files() {
         local nsurlsession_dl="$HOME/Library/Caches/com.apple.nsurlsessiond/Downloads/$bundle_id"
         [[ -d "$nsurlsession_dl" ]] && files_to_clean+=("$nsurlsession_dl")
 
-        # Group Containers (special handling)
+        # Keep the validated bundle ID filter case-insensitive so Bash still
+        # decides case and dot boundaries, even with nocasematch enabled.
         if [[ -d ~/Library/Group\ Containers ]]; then
             discovery_scan_rc=0
             _mole_uninstall_materialize_find0 "$discovery_scan_file" \
                 "$HOME/Library/Group Containers" -maxdepth 1 -type d \
-                -print0 || discovery_scan_rc=$?
+                -iname "*$bundle_id*" -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
@@ -2541,7 +2571,8 @@ find_app_files() {
             [[ -d "$derived_root" ]] || continue
             discovery_scan_rc=0
             _mole_uninstall_materialize_find0 "$discovery_scan_file" \
-                "$derived_root" -maxdepth 1 -type d -print0 || discovery_scan_rc=$?
+                "$derived_root" -maxdepth 1 -type d \
+                -iname "*$bundle_id*" -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
@@ -2562,11 +2593,13 @@ find_app_files() {
         done
     fi
 
-    # UUID container names carry no app identity; their owner metadata does.
+    # Match only the UUID shape here. The ownership check still validates
+    # the hex digits and reads the container's owner from its metadata.
     if [[ "$bundle_id_valid" == true && -d "$HOME/Library/Containers" ]]; then
         discovery_scan_rc=0
         _mole_uninstall_materialize_find0 "$discovery_scan_file" \
-            "$HOME/Library/Containers" -mindepth 1 -maxdepth 1 -type d -print0 || discovery_scan_rc=$?
+            "$HOME/Library/Containers" -mindepth 1 -maxdepth 1 -type d \
+            -name '????????-????-????-????-????????????' -print0 || discovery_scan_rc=$?
         if [[ $discovery_scan_rc -ne 0 ]]; then
             rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
             return "$discovery_scan_rc"
@@ -2647,6 +2680,12 @@ find_app_files() {
         fi
         while IFS= read -r embedded_id; do
             [[ -n "$embedded_id" ]] || continue
+            # The helper keeps a shader cache beside the app's in the user's
+            # Darwin cache root; the prefix keeps a shared service's out.
+            if [[ -n "${darwin_cache_root:-}" && "$embedded_id" == "$bundle_id".* &&
+                -e "$darwin_cache_root/$embedded_id" && ! -L "$darwin_cache_root/$embedded_id" ]]; then
+                files_to_clean+=("$darwin_cache_root/$embedded_id")
+            fi
             for embedded_candidate in \
                 "$HOME/Library/Application Scripts/$embedded_id" \
                 "$HOME/Library/Application Support/FileProvider/$embedded_id" \
@@ -2907,6 +2946,21 @@ find_app_files() {
         done
     fi
 
+    # Feishu and Lark name their data after the code name, not the app or its
+    # bundle id, so a 3.3 GB folder outlived every uninstall. The font folder
+    # is Feishu's alone.
+    if [[ "$collect_toolchain_leftovers" == "true" ]]; then
+        local lark_folder lark_dir
+        if lark_folder=$(mole_lark_data_folder "$bundle_id"); then
+            for lark_dir in "$HOME/Library/Application Support/$lark_folder" \
+                "$HOME/Library/Caches/$lark_folder" \
+                "$HOME/Library/Application Support/com.electron.lark.font_workaround"; do
+                [[ "$lark_dir" != *.font_workaround || "$bundle_id" == "com.electron.lark" ]] || continue
+                [[ -d "$lark_dir" && ! -L "$lark_dir" ]] && files_to_clean+=("$lark_dir")
+            done
+        fi
+    fi
+
     # Antigravity keeps its extensions in ~/.antigravity. The name patterns
     # already reach its Library folders, but a top-level dotdir needs an exact
     # product rule, as ~/.vscode does above. Issue #2165.
@@ -3144,6 +3198,37 @@ get_diagnostic_report_paths_for_app() {
     return 0
 }
 
+# Print the installed files of privileged helpers an app declares.
+#
+# SMJobBless requires the app to list each helper's exact label under
+# SMPrivilegedExecutables, and installs it at two fixed paths. The label
+# need not share the app's bundle id or name (TG Pro installs
+# com.tunabellysoftware.TGFanHelper), so bundle-id and name matching miss it.
+# Exact paths only, and the caller keeps system files review-only.
+# Usage: _mole_uninstall_declared_helper_files <app_path> [library_root]
+_mole_uninstall_declared_helper_files() {
+    local app_info="${1:-}/Contents/Info.plist"
+    local library_root="${2:-/Library}"
+    [[ -n "${1:-}" && -f "$app_info" ]] || return 0
+
+    local labels="" label helper_path
+    labels=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        /usr/bin/plutil -extract SMPrivilegedExecutables raw "$app_info" 2> /dev/null) || return 0
+    while IFS= read -r label; do
+        # Reverse-DNS only, which also rejects slashes, "..", globs and blanks.
+        mole_is_reverse_dns_bundle_id "$label" || continue
+        # Any case: the system volume is usually case-insensitive.
+        [[ "$label" == [Cc][Oo][Mm].[Aa][Pp][Pp][Ll][Ee].* ]] && continue
+        for helper_path in "$library_root/LaunchDaemons/$label.plist" \
+            "$library_root/PrivilegedHelperTools/$label"; do
+            if [[ -e "$helper_path" || -L "$helper_path" ]]; then
+                printf '%s\n' "$helper_path"
+            fi
+        done
+    done <<< "$labels"
+    return 0
+}
+
 # Locate system-level application files
 find_app_system_files() {
     local bundle_id="$1"
@@ -3342,6 +3427,16 @@ find_app_system_files() {
                 fi
             done < "$system_scan_file"
         fi
+    fi
+
+    # Helpers the app declares under a label unrelated to its bundle id or name.
+    # The sibling guard passes "unknown" while another copy survives, and that
+    # copy still needs its helper, so a demoted id skips this lookup too.
+    if mole_is_reverse_dns_bundle_id "$bundle_id"; then
+        local declared_file
+        while IFS= read -r declared_file; do
+            [[ -n "$declared_file" ]] && system_files+=("$declared_file")
+        done < <(_mole_uninstall_declared_helper_files "$app_path")
     fi
 
     # Some vendors name privileged helpers after the product rather than the

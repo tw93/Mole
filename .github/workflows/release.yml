@@ -313,9 +313,12 @@ jobs:
       - name: Verify formula updates
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_GITHUB_API_TOKEN }}
+          VERSION: ${{ steps.tag_version.outputs.version }}
+          TAG: ${{ steps.tag_version.outputs.tag }}
+          CORE_STATUS: ${{ steps.official_core.outputs.core_status }}
+          PR_NUMBER: ${{ steps.official_core.outputs.pr_number }}
+          PR_URL: ${{ steps.official_core.outputs.pr_url }}
         run: |
-          CORE_STATUS="${{ steps.official_core.outputs.core_status }}"
-          PR_NUMBER="${{ steps.official_core.outputs.pr_number }}"
           if [[ "$CORE_STATUS" == "pr-open" ]]; then
             PR_STATE=$(gh api "repos/Homebrew/homebrew-core/pulls/${PR_NUMBER}" --jq '.state')
             if [[ "$PR_STATE" != "open" ]]; then
@@ -328,6 +331,6 @@ jobs:
           fi
 
           echo "✓ Homebrew Core formula update verified"
-          echo "  Version: ${{ steps.tag_version.outputs.version }}"
-          echo "  Tag: ${{ steps.tag_version.outputs.tag }}"
-          echo "  Official core: ${{ steps.official_core.outputs.pr_url }}"
+          echo "  Version: ${VERSION}"
+          echo "  Tag: ${TAG}"
+          echo "  Official core: ${PR_URL}"

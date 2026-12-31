@@ -189,8 +189,8 @@ format_deferred_cleanup_families() {
 # The critical-disk thresholds of `mo status` (diskIsCritical in
 # cmd/status/metrics_health.go), which Mole Mac and Mole for Windows share: at
 # least 90% used with under 30 GB (decimal) free. Clean applies them to the df
-# reading its Free space line prints. `mo status` reads the startup disk through
-# Finder, which counts purgeable space as free, so near the line the two can
+# reading its Free space line prints. `mo status` reads the free space Finder
+# shows, which counts purgeable space as free, so near the line the two can
 # disagree; the hint follows the number printed right above it.
 readonly MOLE_DISK_CRITICAL_PERCENT=90
 readonly MOLE_DISK_CRITICAL_FREE_KB=29296875
@@ -251,8 +251,6 @@ append_dry_run_cleanup_target() {
     local size_kb="${2:-0}"
     local item_count="${3:-1}"
     local size_known="${4:-true}"
-    local identity
-    mole_path_identity "$path" identity
 
     [[ "$size_kb" =~ ^[0-9]+$ ]] || {
         size_kb=0
@@ -262,8 +260,10 @@ append_dry_run_cleanup_target() {
     [[ "$size_known" == "true" || "$size_known" == "false" ]] || size_known=false
 
     if [[ -n "${CLEAN_PREVIEW_LEDGER_FILE:-}" && -f "$CLEAN_PREVIEW_LEDGER_FILE" && ! -L "$CLEAN_PREVIEW_LEDGER_FILE" ]]; then
-        printf '%s\0%s\0%s\0%s\0%s\0%s\0' \
-            "$identity" "$size_kb" "$item_count" "$size_known" "${CURRENT_SECTION:-Uncategorized}" "$path" \
+        # The reader fills in the empty identity, statting every path in one
+        # process. A stat here cost about 3ms per item.
+        printf '\0%s\0%s\0%s\0%s\0%s\0' \
+            "$size_kb" "$item_count" "$size_known" "${CURRENT_SECTION:-Uncategorized}" "$path" \
             >> "$CLEAN_PREVIEW_LEDGER_FILE"
         return 0
     fi
@@ -335,6 +335,11 @@ record_dry_run_cleanup_target() {
                 return "$download_open_state"
             fi
         fi
+        # The checks above judge the literal path; a linked parent can lead to
+        # data the real run keeps.
+        if declare -F _mole_linked_target_still_safe > /dev/null 2>&1; then
+            _mole_linked_target_still_safe "$path" || return $?
+        fi
     fi
 
     if [[ -z "${CLEAN_PREVIEW_LEDGER_FILE:-}" || ! -f "$CLEAN_PREVIEW_LEDGER_FILE" ]]; then
@@ -389,10 +394,17 @@ emit_deduplicated_dry_run_ledger() {
                     chomp $field;
                     push @record, $field;
                 }
-                next if $seen{$identity}++;
-                push @records, \@record;
                 my $path = $record[5];
                 $path =~ s{/+\z}{} if length($path) > 1;
+                if ($identity eq "") {
+                    no warnings "newline";
+                    my @stat = stat $path;
+                    @stat = lstat $path unless @stat;
+                    $identity = @stat ? "inode:$stat[0]:$stat[1]" : "path:$path";
+                    $record[0] = $identity;
+                }
+                next if $seen{$identity}++;
+                push @records, \@record;
                 $measured{$path} = 1 if $record[3] eq "true";
             }
             for my $record (@records) {
@@ -436,6 +448,7 @@ emit_deduplicated_dry_run_ledger() {
         IFS= read -r -d '' size_known &&
         IFS= read -r -d '' section &&
         IFS= read -r -d '' path; do
+        [[ -n "$identity" ]] || mole_path_identity "$path" identity
         # The needle must be separator-free too: a value that happens to
         # contain the separator could match across two stored entries.
         if [[ "$seen_joined_usable" == "true" && "$identity" != *"$measured_separator"* ]]; then
@@ -1083,6 +1096,10 @@ _safe_clean_impl() {
     local delete_guard_stopped=0
     local cleanup_interrupt_rc=0
     local section_deadline="${_MOLE_CLEAN_SECTION_DEADLINE:-}"
+    # A preview removes nothing, so guards that ask through mole_pgrep_any ask
+    # once per row. A run asks again right before each removal.
+    local _MOLE_PREVIEW_IDLE_PROBES=""
+    [[ "$DRY_RUN" != "true" ]] || _MOLE_PREVIEW_IDLE_PROBES=$'\n'
     # A guarded cleanup may bind the exact object it approved to safe_remove's
     # final identity check. These names deliberately use dynamic scope so the
     # callback can populate them without stdout/command-substitution races.
@@ -1369,8 +1386,8 @@ _safe_clean_impl() {
             show_cleaning_spinner=true
             _MOLE_SAFE_CLEAN_COLS="${COLUMNS:-$(tput cols 2> /dev/null || echo 80)}"
         elif [[ -n "$delete_guard" && -t 1 ]]; then
-            # The preview still asks the owner guard about every item, about
-            # 70ms each, which left VS Code logs silent for 0.7s.
+            # The preview still runs the guard on every item, and one that
+            # checks each item's open files can leave the row silent.
             start_section_spinner "Checking ${description}..."
             cleaning_spinner_started=true
         fi

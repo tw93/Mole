@@ -805,6 +805,55 @@ SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "a default uninstall of Feishu selects its LarkShell data and --keep-data keeps it" {
+    run env HOME="$HOME/feishu-review" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/ui/menu_paginated.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+support="$HOME/Library/Application Support"
+own_check() { _uninstall_own_identifier_data "$1" "$2" ""; }
+own_check "$support/LarkInternational" com.larksuite.larkApp || exit 1
+own_check "$support/LarkShell-ka-acme1" com.dancesuite.dance.ka.acme1.mac || exit 1
+! own_check "$support/LarkShell" com.larksuite.larkApp || exit 1
+! own_check "$support/LarkShell-ka-acme1" com.electron.lark || exit 1
+! own_check "$support/LarkShell/sdk_storage" com.electron.lark || exit 1
+! own_check "$HOME/Library/WebKit/LarkShell" com.electron.lark || exit 1
+id="com.electron.lark"
+app="$HOME/Applications/Feishu.app"
+data=("$support/LarkShell" "$support/$id.font_workaround")
+cache="$HOME/Library/Caches/LarkShell"
+mkdir -p "$app" "$cache" "${data[@]}" "$support/LarkInternational"
+encoded=$(find_app_files "$id" Feishu "$app" | base64 | tr -d '\n')
+running_apps=() sudo_apps=() brew_cask_apps=() leftover_notes=()
+get_path_size_kb() { printf '10\n'; }
+calculate_total_size() { if [[ -n "$1" ]]; then printf '1\n'; else printf '0\n'; fi; }
+drain_pending_input() { :; }
+paginated_multi_select() { return 9; }
+review() {
+    app_details=("Feishu|$app|$id|12|$encoded||true|false|false|||||none||||")
+    total_estimated_size=12
+    MOLE_UNINSTALL_WITH_DATA="$1" MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< ''
+    IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
+    printf 'SELECTED:\n'
+    decode_file_list "$result" Feishu
+}
+default_run=$(review own 2>&1)
+selected="${default_run##*SELECTED:}"
+for path in "${data[@]}" "$cache"; do
+    grep -Fxq -- "$path" <<< "$selected" || { echo "not selected: $path"; echo "$default_run"; exit 1; }
+done
+[[ "$selected" != *LarkInternational* ]] || exit 1
+[[ "${default_run%%SELECTED:*}" == *"Personal data to remove"*LarkShell* ]] || { echo "$default_run"; exit 1; }
+kept_run=$(review 0 2>&1)
+selected="${kept_run##*SELECTED:}"
+for path in "${data[@]}"; do
+    ! grep -Fxq -- "$path" <<< "$selected" || { echo "kept run selected: $path"; exit 1; }
+done
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "--with-data preselects every app's personal data but holds back browser profiles and App Groups" {
     run env HOME="$HOME/with-data-review" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
