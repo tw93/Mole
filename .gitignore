@@ -74,8 +74,12 @@ mole-analyze
 # Go binaries
 bin/analyze-go
 bin/status-go
+bin/ai-go
 bin/analyze-darwin-*
 bin/status-darwin-*
+bin/ai-darwin-*
+bin/ai-linux-*
+bin/ai-windows-*
 
 # Local research clones and scratch output (oss-linux study clones, sync reviews)
 /.artifacts/
