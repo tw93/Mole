@@ -3323,6 +3323,15 @@ osascript() {
     answer=$(head -1 "$HOME/answers")
     /usr/bin/sed -i '' '1d' "$HOME/answers" 2> /dev/null || true
     [[ "$answer" == signal ]] && return 130
+    if [[ "$answer" == gone ]]; then
+        echo 'syntax error: Can’t get application id "com.example.workbuddy". (-1728)' >&2
+        return 1
+    fi
+    if [[ "$answer" == noisy-* ]]; then
+        echo 'osascript[1:2] unrelated system warning' >&2
+        answer="${answer#noisy-}"
+    fi
+    [[ "$answer" != denied ]] || { echo 'execution error: Not authorized. (-1743)' >&2; return 1; }
     echo "$answer"
 }
 scenario() {
@@ -3337,6 +3346,10 @@ scenario() {
 [[ $(scenario true true false) == 0 ]] || exit 1
 [[ $(cat "$HOME/trace") == quit ]] || { echo "expected one quit"; exit 1; }
 [[ $(scenario $(for i in $(seq 1 30); do echo true; done)) == 1 ]] || { echo "kept running not reported"; exit 1; }
+# The bundle was just unregistered, so a closed app does not resolve.
+[[ $(scenario gone) == 0 ]] || { echo "closed app reported as running"; exit 1; }
+[[ $(scenario noisy-true noisy-false) == 0 && $(cat "$HOME/trace") == quit ]] || { echo "a warning hid the answer"; exit 1; }
+[[ $(scenario denied) == 1 ]] || { echo "unknown state reported as closed"; exit 1; }
 [[ $(scenario signal) == 130 ]] || { echo "signal not propagated"; exit 1; }
 [[ ! -e "$HOME/name-trace" ]] || { cat "$HOME/name-trace"; exit 1; }
 EOF
