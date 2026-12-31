@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -420,19 +421,15 @@ func isDatabaseLikePath(p string) bool {
 }
 
 func appendUniquePID(list []int32, pid int32) []int32 {
-	for _, existing := range list {
-		if existing == pid {
-			return list
-		}
+	if slices.Contains(list, pid) {
+		return list
 	}
 	return append(list, pid)
 }
 
 func appendUniqueString(list []string, s string) []string {
-	for _, existing := range list {
-		if existing == s {
-			return list
-		}
+	if slices.Contains(list, s) {
+		return list
 	}
 	return append(list, s)
 }

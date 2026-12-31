@@ -47,10 +47,7 @@ func TestCleanerDryRunRealExecutionTruncateAndLogs(t *testing.T) {
 	}
 
 	// Extra path trying to sneak in protected settings.json must be moved to plan.Protected.
-	plan, err := cleaner.CreatePlan(context.Background(), reg, report, scannedIDs, []string{settingsFile}, nil)
-	if err != nil {
-		t.Fatalf("CreatePlan: %v", err)
-	}
+	plan := cleaner.CreatePlan(context.Background(), reg, report, scannedIDs, []string{settingsFile}, nil)
 	if plan.PlanID == "" {
 		t.Fatal("CreatePlan returned empty PlanID")
 	}

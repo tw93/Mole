@@ -137,7 +137,7 @@ func parseArgs(args []string, stdout, stderr io.Writer) (cliConfig, int, bool) {
 	}
 
 	if appsStr != "" {
-		for _, a := range strings.Split(appsStr, ",") {
+		for a := range strings.SplitSeq(appsStr, ",") {
 			if trimmed := strings.TrimSpace(a); trimmed != "" {
 				cfg.apps = append(cfg.apps, trimmed)
 			}
@@ -164,7 +164,7 @@ func parseArgs(args []string, stdout, stderr io.Writer) (cliConfig, int, bool) {
 func parseTierList(raw string) ([]Tier, error) {
 	seen := make(map[Tier]bool)
 	var out []Tier
-	for _, tok := range strings.Split(raw, ",") {
+	for tok := range strings.SplitSeq(raw, ",") {
 		switch strings.ToLower(strings.TrimSpace(tok)) {
 		case "":
 			continue
@@ -312,11 +312,7 @@ func main() {
 				}
 			}
 		}
-		plan, err := cleaner.CreatePlan(ctx, reg, report, nil, nil, quitApps)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "plan failed: %v\n", err)
-			os.Exit(1)
-		}
+		plan := cleaner.CreatePlan(ctx, reg, report, nil, nil, quitApps)
 		res, err := cleaner.ExecutePlan(ctx, reg, plan, CleanOptions{
 			DryRun:     cfg.dryRun,
 			QuitLocked: cfg.quitLocked,
@@ -380,11 +376,7 @@ func main() {
 		renderRAMTable(os.Stdout, procs)
 
 	case "discover":
-		entries, err := scanner.DiscoverUnknownBloat(ctx, reg, cfg.minSize)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "discover failed: %v\n", err)
-			os.Exit(1)
-		}
+		entries := scanner.DiscoverUnknownBloat(ctx, reg, cfg.minSize)
 		if cfg.jsonOut {
 			_ = writeJSON(os.Stdout, map[string]any{"entries": entries, "count": len(entries)})
 			return

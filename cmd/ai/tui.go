@@ -96,10 +96,7 @@ func (m aiTUIModel) executeCleanCmd(dryRun bool) tea.Cmd {
 		}
 	}
 	return func() tea.Msg {
-		plan, err := cleaner.CreatePlan(context.Background(), reg, report, ids, nil, nil)
-		if err != nil {
-			return aiTUICleanMsg{err: err}
-		}
+		plan := cleaner.CreatePlan(context.Background(), reg, report, ids, nil, nil)
 		res, err := cleaner.ExecutePlan(context.Background(), reg, plan, CleanOptions{DryRun: dryRun})
 		return aiTUICleanMsg{result: res, err: err}
 	}

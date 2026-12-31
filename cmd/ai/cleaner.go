@@ -146,7 +146,7 @@ func NewCleaner(env PathEnv, scanner *Scanner) *Cleaner {
 // CreatePlan builds a validated, signed CleanupPlan from a ScanReport's item
 // IDs plus any optional extra paths and quit_apps. Every item is checked
 // against the Never-Delete Allowlist, open locks, and ancestor protection.
-func (c *Cleaner) CreatePlan(ctx context.Context, reg *Registry, report *ScanReport, itemIDs []string, extraPaths []string, quitApps []string) (*CleanupPlan, error) {
+func (c *Cleaner) CreatePlan(ctx context.Context, reg *Registry, report *ScanReport, itemIDs []string, extraPaths []string, quitApps []string) *CleanupPlan {
 	byID := make(map[string]Finding)
 	if report != nil {
 		for _, f := range report.Findings {
@@ -273,7 +273,7 @@ func (c *Cleaner) CreatePlan(ctx context.Context, reg *Registry, report *ScanRep
 		}
 	}
 
-	return c.Plans.Save(plan), nil
+	return c.Plans.Save(plan)
 }
 
 // ExecutePlan runs a signed CleanupPlan (or dry-run preview) with final-sink

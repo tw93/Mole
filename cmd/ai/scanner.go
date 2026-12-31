@@ -473,7 +473,7 @@ func (s *Scanner) InspectPath(ctx context.Context, rawPath string, maxDepth, top
 // DiscoverUnknownBloat scans depth-1 directories under ~.*, AppSupport/Config,
 // Caches, and $DARWIN_C (strictly TCC-safe) for large folders not yet covered
 // by registry.yaml.
-func (s *Scanner) DiscoverUnknownBloat(ctx context.Context, reg *Registry, minSizeBytes int64) ([]DiscoverEntry, error) {
+func (s *Scanner) DiscoverUnknownBloat(ctx context.Context, reg *Registry, minSizeBytes int64) []DiscoverEntry {
 	if minSizeBytes <= 0 {
 		minSizeBytes = 50 * 1024 * 1024 // 50 MB default
 	}
@@ -568,7 +568,7 @@ func (s *Scanner) DiscoverUnknownBloat(ctx context.Context, reg *Registry, minSi
 		}
 		return results[i].Path < results[j].Path
 	})
-	return results, nil
+	return results
 }
 
 func (s *Scanner) now() time.Time {

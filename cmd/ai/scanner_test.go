@@ -258,10 +258,7 @@ func TestInspectPathAndDiscoverUnknownBloat(t *testing.T) {
 		t.Errorf("InspectPath did not flag user documents: %+v", inspected)
 	}
 
-	discovered, err := scanner.DiscoverUnknownBloat(context.Background(), reg, 1024)
-	if err != nil {
-		t.Fatalf("DiscoverUnknownBloat: %v", err)
-	}
+	discovered := scanner.DiscoverUnknownBloat(context.Background(), reg, 1024)
 	foundQwen := false
 	for _, d := range discovered {
 		if d.Name == ".qwen" {

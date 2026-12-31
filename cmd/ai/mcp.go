@@ -247,9 +247,8 @@ func (s *MCPServer) dispatchTool(ctx context.Context, name string, rawArgs json.
 			return map[string]string{"error": err.Error()}, true
 		}
 		// Generate a short-lived plan_id covering the safe actionable items.
-		if plan, planErr := s.Cleaner.CreatePlan(ctx, s.Registry, report, nil, nil, nil); planErr == nil {
-			report.PlanID = plan.PlanID
-		}
+		plan := s.Cleaner.CreatePlan(ctx, s.Registry, report, nil, nil, nil)
+		report.PlanID = plan.PlanID
 		s.mu.Lock()
 		s.lastScan = report
 		s.lastReport = report
@@ -305,10 +304,7 @@ func (s *MCPServer) dispatchTool(ctx context.Context, name string, rawArgs json.
 		if args.MinSizeMB > 0 {
 			minBytes = int64(args.MinSizeMB * 1024 * 1024)
 		}
-		entries, err := s.Scanner.DiscoverUnknownBloat(ctx, s.Registry, minBytes)
-		if err != nil {
-			return map[string]string{"error": err.Error()}, true
-		}
+		entries := s.Scanner.DiscoverUnknownBloat(ctx, s.Registry, minBytes)
 		return map[string]any{"entries": entries, "count": len(entries)}, false
 
 	case "create_cleanup_plan":
@@ -336,10 +332,7 @@ func (s *MCPServer) dispatchTool(ctx context.Context, name string, rawArgs json.
 			s.lastScan = scan
 			s.mu.Unlock()
 		}
-		plan, err := s.Cleaner.CreatePlan(ctx, s.Registry, scan, args.ItemIDs, args.ExtraPaths, args.QuitApps)
-		if err != nil {
-			return map[string]string{"error": err.Error()}, true
-		}
+		plan := s.Cleaner.CreatePlan(ctx, s.Registry, scan, args.ItemIDs, args.ExtraPaths, args.QuitApps)
 		return plan, false
 
 	case "execute_cleanup_plan":

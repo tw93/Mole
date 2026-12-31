@@ -69,7 +69,7 @@ func TestAITUIModelSelectionAndRendering(t *testing.T) {
 	// Verify no rendered line exceeds terminal width across standard sizes.
 	for _, w := range []int{80, 96, 120} {
 		m.width = w
-		for _, line := range strings.Split(m.View().Content, "\n") {
+		for line := range strings.SplitSeq(m.View().Content, "\n") {
 			if got := displayWidth(line); got > w {
 				t.Errorf("width=%d: line width %d exceeds terminal width: %q", w, got, line)
 			}

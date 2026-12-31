@@ -19,7 +19,8 @@ func LoadRegistry(env PathEnv) (*Registry, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("parse embedded registry: %w", err)
 	}
-	raw := string(defaultRegistryYAML)
+	var raw strings.Builder
+	raw.WriteString(string(defaultRegistryYAML))
 
 	for _, overridePath := range env.UserRuleOverridePaths() {
 		data, readErr := os.ReadFile(overridePath)
@@ -41,9 +42,10 @@ func LoadRegistry(env PathEnv) (*Registry, string, error) {
 			custom = parsed
 		}
 		reg = mergeRegistries(reg, custom)
-		raw += "\n# --- user overrides: " + overridePath + " ---\n" + string(data)
+		raw.WriteString("\n# --- user overrides: " + overridePath + " ---\n")
+		raw.Write(data)
 	}
-	return reg, raw, nil
+	return reg, raw.String(), nil
 }
 
 func mergeRegistries(base, override *Registry) *Registry {

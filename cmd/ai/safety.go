@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -134,10 +135,8 @@ func (g *SafetyGuard) CheckPath(targetPath string, tier Tier, appPreserve []stri
 		return false, "invalid path"
 	}
 	// Reject uncleaned traversal segments in raw input.
-	for _, part := range strings.Split(filepath.ToSlash(targetPath), "/") {
-		if part == ".." {
-			return false, "path traversal refused"
-		}
+	if slices.Contains(strings.Split(filepath.ToSlash(targetPath), "/"), "..") {
+		return false, "path traversal refused"
 	}
 
 	cleaned := filepath.Clean(targetPath)
@@ -479,8 +478,7 @@ func matchPreservePattern(targetPath, pattern string) bool {
 	}
 
 	// Recursive suffix "/**" matches the directory itself and everything underneath it.
-	if strings.HasSuffix(p, "/**") {
-		prefix := strings.TrimSuffix(p, "/**")
+	if prefix, ok := strings.CutSuffix(p, "/**"); ok {
 		lt, lp := strings.ToLower(t), strings.ToLower(prefix)
 		if lt == lp || strings.HasPrefix(lt, lp+"/") {
 			return true

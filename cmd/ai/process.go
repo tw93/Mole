@@ -375,7 +375,7 @@ func matchCommandToken(cmdline, pattern string) bool {
 	if strings.Contains(pattern, " ") || strings.Contains(pattern, "/") {
 		return strings.Contains(cmdline, pattern)
 	}
-	for _, field := range strings.Fields(cmdline) {
+	for field := range strings.FieldsSeq(cmdline) {
 		base := strings.ToLower(filepath.Base(field))
 		if base == pattern || strings.HasPrefix(base, pattern+".") {
 			return true
