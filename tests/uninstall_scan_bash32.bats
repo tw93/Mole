@@ -1337,6 +1337,212 @@ EOF
 	[[ "$output" == *"AFTER=[$HOME/usr-local/New.app]"* ]] || return 1
 }
 
+@test "cold receipt listings overlap and merge every app exactly once" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/cache" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+run_with_timeout() { shift; "$@"; }
+pkgutil() {
+    if [[ $1 == --pkgs ]]; then
+        printf '%s\n' com.apple.ignore com.example.{1..9}
+        return
+    fi
+    [[ $1 == --files && $2 == com.example.[1-9] ]] || return 1
+    local n=${2##*.} attempt
+    printf '%s\n' "$n" >> "$HOME/listed"
+    if [[ $n == 1 ]]; then
+        # Require overlap without asserting a machine-dependent speedup.
+        for ((attempt = 0; attempt < 150; attempt++)); do
+            [[ ! -f "$HOME/second" ]] || break
+            sleep 0.02
+        done
+        [[ -f "$HOME/second" ]] || return 1
+    elif [[ $n == 2 ]]; then
+        : > "$HOME/second"
+    fi
+    printf 'opt/example/Shared.app/Contents/X\nopt/example/App%s.app' "$n"
+}
+pkg_receipt_nonstandard_app_paths --require-complete > /dev/null
+sort "$HOME/listed"
+sed 1d "$HOME/cache"
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	local expected
+	expected=$(printf '%s\n' {1..9} /opt/example/App{1..9}.app /opt/example/Shared.app)
+	[ "$output" = "$expected" ]
+}
+
+@test "a late receipt failure rejects all strict results and leaves no cache" {
+	mkdir -p "$HOME/usr-local/Shared.app"
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_test.sh"
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/cache" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_test.sh"
+run_with_timeout() { shift; "$@"; }
+pkgutil() {
+    if [[ $1 == --pkgs ]]; then
+        printf '%s\n' com.example.{1..8}
+        return
+    fi
+    printf '%s\n' "${HOME#/}/usr-local/Shared.app/Contents/X"
+    [[ "$2" != com.example.7 ]] || return "$failure"
+}
+for failure in 1 124 130; do
+    rc=0
+    pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/paths" || rc=$?
+    [[ ! -s "$HOME/paths" && ! -e "$HOME/cache" ]] || exit 1
+    printf '%s\n' "$rc"
+done
+# A signal also cancels a best-effort inventory.
+rc=0
+pkg_receipt_nonstandard_app_paths > "$HOME/paths" || rc=$?
+[[ $rc == 130 && ! -s "$HOME/paths" && ! -e "$HOME/cache" ]] || exit 1
+# Inventory can still show the discovered app, but cannot certify the scan.
+failure=1
+pkg_receipt_nonstandard_app_paths
+[[ ! -e "$HOME/cache" ]] || exit 1
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[ "$output" = $'2\n124\n130\n'"$HOME/usr-local/Shared.app" ]
+}
+
+@test "a receipt reader stops when its collector exits even if the owner is alive" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+pkg_ids=(com.example.one)
+readers=4 scan_deadline=0 require_complete=1 owner_pid=$$
+pkgutil() { : > "$HOME/listed"; }
+# Reap a short-lived process so the two liveness checks disagree.
+true &
+collector_pid=$!
+wait "$collector_pid"
+rc=0
+(_mole_pkg_receipt_worker 0) > /dev/null || rc=$?
+[[ $rc == 143 && ! -e "$HOME/listed" ]]
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "a receipt worker closing its pipe early cannot certify a scan" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/cache" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+run_with_timeout() { shift; "$@"; }
+pkgutil() {
+    if [[ "$1" == --pkgs ]]; then printf '%s\n' com.example.{1..4}; fi
+}
+_mole_pkg_receipt_worker() {
+    if [[ $1 == 2 ]]; then
+        printf '%s\n' "$HOME"
+        return 1
+    fi
+    printf '\0%d\n' 0
+}
+rc=0
+pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/paths" || rc=$?
+[[ ! -s "$HOME/paths" && ! -e "$HOME/cache" ]] || exit 1
+pkg_receipt_nonstandard_app_paths > "$HOME/partial"
+[[ ! -s "$HOME/partial" && ! -e "$HOME/cache" ]] || exit 1
+printf 'RC=%s\n' "$rc"
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[ "$output" = "RC=2" ]
+}
+
+@test "interrupting a receipt scan cannot cache a partial answer on Bash 3.2" {
+	mkdir -p "$HOME/bin"
+	cat > "$HOME/bin/pkgutil" << 'MOCK'
+#!/bin/bash
+case "$1" in
+    --pkgs) printf 'com.example.%s\n' {1..8} ;;
+    --files)
+        : > "$MARKER"
+        sleep 1
+        printf 'opt/example/Shared.app/Contents/X\n'
+        ;;
+esac
+MOCK
+	chmod +x "$HOME/bin/pkgutil"
+
+	cat > "$HOME/scan.sh" << 'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+# Model the batch trap, which returns from the interrupted helper, and
+# a caller that only records the signal and relies on the scan's status.
+caught=0
+trap 'caught=1; return 130' INT
+trap 'caught=1' TERM
+rc=0
+pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/out" || rc=$?
+[[ ! -s "$HOME/out" && ! -e "$HOME/cache" ]] || exit 1
+printf '%s %s\n' "$caught" "$rc"
+SH
+
+	# Use a separate session so the signal can never reach the test runner.
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$HOME/bin:$PATH" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/cache" python3 - << 'PY'
+import os, pathlib, signal, subprocess, time
+home = pathlib.Path.home()
+for sig in (signal.SIGINT, signal.SIGTERM):
+    # A reader from the previous run may still be finishing its last listing.
+    marker = home / sig.name
+    env = dict(os.environ, MARKER=str(marker))
+    with subprocess.Popen(["/bin/bash", home / "scan.sh"], env=env, start_new_session=True) as scan:
+        deadline = time.monotonic() + 10
+        while not marker.exists():
+            if scan.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("receipt listing did not start")
+            time.sleep(0.01)
+        os.killpg(scan.pid, sig)
+        if scan.wait(timeout=10):
+            raise RuntimeError(f"receipt scan returned {scan.returncode} on {sig.name}")
+PY
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[ "$output" = $'1 130\n1 143' ] || { echo "$output"; return 1; }
+}
+
+@test "receipt scan cancellation and failures take precedence over timeouts in any reader order" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/cache" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+run_with_timeout() { shift; "$@"; }
+pkgutil() {
+    case "$1" in
+        --pkgs) printf 'com.example.%s\n' 1 2 ;;
+        --files)
+            if [[ "$2" == com.example.1 ]]; then return "$first"; fi
+            return "$second"
+            ;;
+    esac
+}
+for pair in 124:1 1:124 1:130 130:1; do
+    first=${pair%:*}
+    second=${pair#*:}
+    rc=0
+    pkg_receipt_nonstandard_app_paths --require-complete || rc=$?
+    [[ ! -e "$HOME/cache" ]] || exit 1
+    printf '%s\n' "$rc"
+done
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[ "$output" = $'2\n2\n130\n130' ]
+}
+
 @test "an incomplete receipt scan is not cached for a complete caller" {
 	# The list scan tolerates a failed listing, but its partial answer must not
 	# be stored where the uninstall guard reads a hit as a complete answer.

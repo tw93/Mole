@@ -9,6 +9,118 @@ if [[ -n "${MOLE_PKG_RECEIPTS_LOADED:-}" ]]; then
 fi
 readonly MOLE_PKG_RECEIPTS_LOADED=1
 
+# Take every fourth receipt so all workers share the same deadline and
+# no worker needs to buffer a file listing. pkg_ids is local to the scan.
+_mole_pkg_receipt_worker() {
+    local i pkg_id rc=0
+    trap 'printf "\0%d\n" 143; exit 143' TERM
+    for ((i = $1; i < ${#pkg_ids[@]}; i += readers)); do
+        # A native timeout may finish after Ctrl-C. Do not start another
+        # listing if the collector has already gone away.
+        kill -0 "$collector_pid" 2> /dev/null || return 143
+        kill -0 "$owner_pid" 2> /dev/null || return 143
+        pkg_id=${pkg_ids[i]}
+        local -a list_receipt_files=(pkgutil --files "$pkg_id")
+        if [[ $scan_deadline -gt 0 ]]; then
+            local remaining=$((scan_deadline - SECONDS))
+            if [[ $remaining -le 0 ]]; then
+                rc=124
+                break
+            fi
+            if declare -f run_with_timeout > /dev/null 2>&1; then
+                list_receipt_files=(run_with_timeout "$remaining" "${list_receipt_files[@]}")
+            fi
+        fi
+
+        local pkg_extracted="" pkg_files_rc=0
+        # Record every /usr/local/.../*.app and /opt/.../*.app whether or not it
+        # exists now: the cache can outlive this scan, and an app that is
+        # briefly missing must not disappear until its receipt changes.
+        # The listing can be several MB, so it never goes into a variable. pipefail
+        # keeps the status of a listing that failed or timed out.
+        pkg_extracted=$("${list_receipt_files[@]}" 2> /dev/null |
+            LC_ALL=C /usr/bin/awk -v usr_prefix="/usr/local/" -v opt_prefix="/opt/" '
+            {
+                line = $0
+                sub(/^\//, "", line)
+                if (line == "") next
+                cand = "/" line
+                if (index(cand, usr_prefix) != 1 && index(cand, opt_prefix) != 1) next
+                lc = tolower(cand)
+                pos = index(lc, ".app")
+                while (pos > 0) {
+                    next_ch = substr(lc, pos + 4, 1)
+                    if (next_ch == "" || next_ch == "/") {
+                        app_path = substr(cand, 1, pos + 3)
+                        if (!(app_path in seen)) {
+                            seen[app_path] = 1
+                            print app_path
+                        }
+                        break
+                    }
+                    rest = substr(lc, pos + 4)
+                    rest_pos = index(rest, ".app")
+                    if (rest_pos == 0) break
+                    pos = pos + 3 + rest_pos
+                }
+            }
+        ') || pkg_files_rc=$?
+        if [[ $pkg_files_rc -ne 0 ]]; then
+            rc=$pkg_files_rc
+            [[ $rc -ge 128 || "$require_complete" == "1" ]] && break
+        fi
+        [[ -z "$pkg_extracted" ]] || printf '%s\n' "$pkg_extracted" || return 2
+    done
+    # Bash 3.2 cannot wait for process substitutions. A NUL ends the path
+    # list, followed by the worker's status. EOF alone never proves success.
+    printf '\0%d\n' "$rc"
+}
+
+# Bash 3.2 holds process substitutions open until the function returns.
+# Drain four fixed pipes, including after a failed listing, without temp files.
+_mole_pkg_receipt_collect() {
+    local stream paths status rc=0
+    [[ $# -eq $readers ]] || return 2
+    for stream in "$@"; do
+        if ! { IFS= read -r -d '' paths && IFS= read -r status; } < "$stream" ||
+            [[ ! "$status" =~ ^(0|[1-9][0-9]{0,2})$ || $status -gt 255 ]]; then
+            status=2
+            paths=""
+        fi
+        # A signal cancels the scan. An error takes priority over a
+        # deadline, which the sibling guard can handle as a partial scan.
+        if [[ $status -ge 128 ]]; then
+            return "$status"
+        elif [[ $status -ne 0 ]] && { [[ $rc -eq 0 ]] || mole_rc_timeout "$rc"; }; then
+            rc=$status
+        fi
+        printf '%s' "$paths" || return 2
+    done
+    return "$rc"
+}
+
+# Keep the caller's traps intact. Bash 3.2 can report success when the batch
+# INT trap returns out of this helper. Only the final assignment certifies
+# that the collector actually finished.
+_mole_pkg_receipt_scan() {
+    local rc=0 readers=4 owner_pid
+    # $$ is the top-level shell even in a Bash 3.2 subshell.
+    owner_pid=$(exec /bin/sh -c 'echo "$PPID"') || return 2
+    app_paths=$(
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        local collector_pid
+        collector_pid=$(exec /bin/sh -c 'echo "$PPID"') || exit 2
+        _mole_pkg_receipt_collect \
+            <(_mole_pkg_receipt_worker 0 < /dev/null) \
+            <(_mole_pkg_receipt_worker 1 < /dev/null) \
+            <(_mole_pkg_receipt_worker 2 < /dev/null) \
+            <(_mole_pkg_receipt_worker 3 < /dev/null)
+    ) || rc=$?
+    [[ -z "$app_paths" ]] || app_paths+=$'\n'
+    scan_rc=$rc
+}
+
 pkg_receipt_nonstandard_app_paths() {
     if ! command -v pkgutil > /dev/null 2>&1; then
         return 0
@@ -111,68 +223,26 @@ pkg_receipt_nonstandard_app_paths() {
         return 2
     fi
     local pkg_id
-    # Fed by a pipe: bash 3.2 writes a here-string to a temporary file, and on a
-    # full disk the loop would read nothing and look complete.
+    local -a pkg_ids=()
+    # A here-string needs a temporary file on Bash 3.2. A full disk would
+    # make the receipt list look empty and that empty answer cacheable.
     while IFS= read -r pkg_id; do
-        [[ -n "$pkg_id" ]] || continue
-        [[ "$pkg_id" =~ ^com\.apple\. ]] && continue
+        [[ -n "$pkg_id" && "$pkg_id" != com.apple.* ]] || continue
+        pkg_ids+=("$pkg_id")
+    done < <(printf '%s\n' "$pkgs_output")
 
-        local -a list_receipt_files=(pkgutil --files "$pkg_id")
-        if [[ $scan_deadline -gt 0 ]]; then
-            local remaining=$((scan_deadline - SECONDS))
-            if [[ $remaining -le 0 ]]; then
-                [[ "$require_complete" == "1" ]] && return 124
-                scan_complete=0
-                break
-            fi
-            if declare -f run_with_timeout > /dev/null 2>&1; then
-                list_receipt_files=(run_with_timeout "$remaining" "${list_receipt_files[@]}")
-            fi
-        fi
-
-        local pkg_extracted="" pkg_files_rc=0
-        # Record every /usr/local/.../*.app and /opt/.../*.app whether or not it
-        # exists now: the cache can outlive this scan, and an app that is
-        # briefly missing must not disappear until its receipt changes.
-        # The listing can be several MB, so it never goes into a variable. pipefail
-        # keeps the status of a listing that failed or timed out.
-        pkg_extracted=$("${list_receipt_files[@]}" 2> /dev/null |
-            LC_ALL=C /usr/bin/awk -v usr_prefix="/usr/local/" -v opt_prefix="/opt/" '
-            {
-                line = $0
-                sub(/^\//, "", line)
-                if (line == "") next
-                cand = "/" line
-                if (index(cand, usr_prefix) != 1 && index(cand, opt_prefix) != 1) next
-                lc = tolower(cand)
-                pos = index(lc, ".app")
-                while (pos > 0) {
-                    next_ch = substr(lc, pos + 4, 1)
-                    if (next_ch == "" || next_ch == "/") {
-                        app_path = substr(cand, 1, pos + 3)
-                        if (!(app_path in seen)) {
-                            seen[app_path] = 1
-                            print app_path
-                        }
-                        break
-                    }
-                    rest = substr(lc, pos + 4)
-                    rest_pos = index(rest, ".app")
-                    if (rest_pos == 0) break
-                    pos = pos + 3 + rest_pos
-                }
-            }
-        ') || pkg_files_rc=$?
-        if [[ $pkg_files_rc -ne 0 ]]; then
+    if [[ ${#pkg_ids[@]} -gt 0 ]]; then
+        local scan_rc=130
+        _mole_pkg_receipt_scan || scan_rc=$?
+        [[ $scan_rc -lt 128 ]] || return "$scan_rc"
+        if [[ $scan_rc -ne 0 ]]; then
             if [[ "$require_complete" == "1" ]]; then
-                mole_rc_timeout_or_signal "$pkg_files_rc" && return "$pkg_files_rc"
+                mole_rc_timeout "$scan_rc" && return "$scan_rc"
                 return 2
             fi
             scan_complete=0
         fi
-
-        [[ -z "$pkg_extracted" ]] || app_paths+="$pkg_extracted"$'\n'
-    done < <(printf '%s\n' "$pkgs_output")
+    fi
 
     if [[ -n "$app_paths" ]]; then
         local app_path
