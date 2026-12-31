@@ -1539,6 +1539,7 @@ selected_apps=()
 
 _mole_get_display_width_into() { printf -v "$1" '%s' "${#2}"; }
 mole_menu_columns() { echo 80; }
+mole_app_name_column_width() { echo 40; }
 _mole_format_app_display_into() {
     printf 'format\n' >> "$trace_file"
     printf -v "$1" '%s' "$2"

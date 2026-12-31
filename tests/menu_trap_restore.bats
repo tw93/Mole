@@ -288,7 +288,7 @@ for idx in range(1, len(chunks), 5):
                 assert key in footer, (key, controls)
             assert ('A All' in footer) == (select_all == 'true'), controls
         item_rows = [line for line in lines if 'App ' in line]
-        assert len(item_rows) == 12 - 4 - len(controls), (columns, mode, len(item_rows), controls)
+        assert len(item_rows) == 12 - 5 - len(controls), (columns, mode, len(item_rows), controls)
     else:
         frame = next(frame for frame in stderr.split('\x1b[H') if 'Enter Apply' in frame)
         lines = ansi.sub('', frame).splitlines()
