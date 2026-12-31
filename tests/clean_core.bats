@@ -700,6 +700,48 @@ EOF
     [ "$failures" -eq 0 ] || return 1
 }
 
+@test "a preview row asks once whether an owner runs, a real run asks before every item" {
+    local base="$HOME/preview_owner_once"
+    mkdir -p "$base"
+    local i
+    for i in 1 2 3 4 5; do printf 'x' > "$base/item$i.log"; done
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" BASE="$base" MOLE_TEST_MODE=1 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/bin/clean.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+is_path_whitelisted() { return 1; }
+safe_remove() { return 0; }
+pgrep() { printf x >> "$HOME/owner-calls"; return 1; }
+owner_state() { mole_pgrep_any -x "Some Browser" -x "Some Helper"; }
+delete_guard() { mole_clean_process_guard owner_state "Some Browser started"; }
+row() {
+    : > "$HOME/owner-calls"
+    safe_clean_guarded delete_guard "$BASE"/item*.log "Owned logs" > /dev/null
+    printf '%s=%s\n' "$1" "$(wc -c < "$HOME/owner-calls" | tr -d ' ')"
+}
+
+DRY_RUN=true
+row preview
+row next_preview
+DRY_RUN=false
+row run
+EOF
+
+    [ "$status" -eq 0 ] || {
+        echo "$output"
+        return 1
+    }
+    [[ "$output" == *"preview=1"$'\n'"next_preview=1"$'\n'"run=5"* ]] || {
+        echo "$output"
+        return 1
+    }
+}
+
 @test "safe_clean_guarded filters ineligible targets before the dry-run guard" {
     local base="$HOME/safe_clean_guarded_filtered"
     mkdir -p "$base/protected" "$base/whitelisted"
@@ -1854,6 +1896,66 @@ EOF
     perl_body=$(printf '%s\n' "$output" | grep '^perl ' | sed 's/^perl //')
     bash_body=$(printf '%s\n' "$output" | grep '^bash ' | sed 's/^bash //')
     [[ -n "$perl_body" && "$perl_body" == "$bash_body" ]] || return 1
+}
+
+@test "the preview reads every file identity when it renders, not once per item" {
+    # Two spellings of one file count once, a broken link and a file that left
+    # after it was listed keep their rows, and both engines agree.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+
+DRY_RUN=true
+CURRENT_SECTION="Section"
+base="$HOME/identities"
+mkdir -p "$base/real"
+printf 'x' > "$base/real/file"
+ln -s "$base/real" "$base/alias"
+ln -s "$base/nowhere" "$base/broken"
+eval "original_$(declare -f mole_path_identity)"
+
+for engine in perl bash; do
+    CLEAN_PREVIEW_FINAL_FILE="$HOME/identities-$engine.txt"
+    prepare_clean_preview_file
+    printf 'x' > "$base/gone"
+    mole_path_identity() { echo "UNEXPECTED_IDENTITY:$1"; }
+    append_dry_run_cleanup_target "$base/real/file" 10
+    append_dry_run_cleanup_target "$base/alias/file" 10
+    append_dry_run_cleanup_target "$base/broken" 10
+    append_dry_run_cleanup_target "$base/gone" 10
+    append_dry_run_cleanup_target "$base/gone"$'\n' 10
+    mole_path_identity() { original_mole_path_identity "$@"; }
+    rm -f "$base/gone"
+    if [[ "$engine" == "bash" ]]; then
+        # No perl at all: neither the system perl timeout.sh resolved nor a PATH one.
+        MO_TIMEOUT_PERL_BIN=""
+        command() {
+            if [[ "${1:-}" == "-v" && "${2:-}" == "perl" ]]; then
+                return 1
+            fi
+            builtin command "$@"
+        }
+    fi
+    emit_deduplicated_dry_run_ledger 2>&1 | tr '\0\n' '|^' | sed "s|$HOME||g; s|^|$engine: |"
+    echo
+done
+EOF
+
+    [ "$status" -eq 0 ] || {
+        echo "$output"
+        return 1
+    }
+    [[ "$output" != *"UNEXPECTED_IDENTITY"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Unsuccessful"* ]] || { echo "$output"; return 1; }
+    local engine line
+    for engine in perl bash; do
+        line=$(printf '%s\n' "$output" | grep "^$engine: ")
+        [[ "$line" == *"|/identities/real/file|"* ]] || { echo "$output"; return 1; }
+        [[ "$line" != *"|/identities/alias/file|"* ]] || { echo "$output"; return 1; }
+        [[ "$line" == *"|/identities/broken|"* ]] || { echo "$output"; return 1; }
+        [[ "$line" == *"path:/identities/gone|10|1|true|Section|/identities/gone|"* ]] || { echo "$output"; return 1; }
+    done
 }
 
 @test "dry-run ledger engines agree on separator bytes, trailing newlines and covered unknown rows" {

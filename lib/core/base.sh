@@ -79,7 +79,14 @@ unset mole_color
 # A pgrep per pattern cost about 16ms each in per-item delete guards.
 # -a, given first, also matches this shell's ancestors, which macOS pgrep
 # leaves out otherwise.
+# Inside one preview row, a question already answered "not running" is not
+# asked again: 57 Chrome crash reports asked it 57 times, for 2.6s. Only
+# _safe_clean_impl turns this on, in a dry run; the reset below keeps an
+# inherited value from answering for a real run.
+_MOLE_PREVIEW_IDLE_PROBES=""
 mole_pgrep_any() {
+    local question=$'\n'"$*"$'\n'
+    [[ "${_MOLE_PREVIEW_IDLE_PROBES:-}" != *"$question"* ]] || return 1
     local ancestors=""
     if [[ "${1:-}" == "-a" ]]; then
         ancestors=true
@@ -109,6 +116,9 @@ mole_pgrep_any() {
         [[ $probe_rc -eq 1 ]] || aggregate_rc=2
     done
 
+    if [[ $aggregate_rc -eq 1 && -n "${_MOLE_PREVIEW_IDLE_PROBES:-}" ]]; then
+        _MOLE_PREVIEW_IDLE_PROBES+="$question"
+    fi
     return "$aggregate_rc"
 }
 
