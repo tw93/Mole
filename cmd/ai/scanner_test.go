@@ -281,3 +281,55 @@ func TestInspectPathAndDiscoverUnknownBloat(t *testing.T) {
 		t.Errorf("DiscoverUnknownBloat missed unregistered .qwen directory: %+v", discovered)
 	}
 }
+
+func TestScannerCrossPlatformLinuxAndWindowsFiltering(t *testing.T) {
+	reg, err := ParseRegistryYAML(defaultRegistryYAML)
+	if err != nil {
+		t.Fatalf("ParseRegistryYAML: %v", err)
+	}
+
+	for _, targetOS := range []string{"linux", "windows"} {
+		t.Run(targetOS, func(t *testing.T) {
+			home := t.TempDir()
+			sysTmp := filepath.Join(home, "tmp")
+			env := PathEnvForOS(targetOS, home, sysTmp)
+
+			// Seed cross-OS caches (Claude, Antigravity AppSupport, Trae CN) AND a darwin-only path.
+			mustWriteFile(t, filepath.Join(home, ".claude", "cache", "c1.bin"), "claude")
+			mustWriteFile(t, filepath.Join(env.AppSupport, "antigravity", "Cache", "a1.bin"), "agy")
+			mustWriteFile(t, filepath.Join(env.AppSupport, "Trae CN", "logs", "t1.log"), "trae")
+			darwinOnly := filepath.Join(home, "Library", "WebKit", "com.google.GeminiMacOS", "WebsiteData", "w1")
+			mustWriteFile(t, darwinOnly, "darwin-only")
+
+			scanner := &Scanner{
+				Env:   env,
+				Guard: NewSafetyGuard(env),
+				Proc:  &ProcessGuard{Provider: &mockProcessProvider{selfPID: 100}, Now: time.Now},
+				Now:   time.Now,
+			}
+			report, err := scanner.Scan(context.Background(), reg, ScanOptions{
+				Tiers:      []Tier{TierCaches},
+				IncludeTmp: false,
+			})
+			if err != nil {
+				t.Fatalf("Scan(%s): %v", targetOS, err)
+			}
+			if report.OS != targetOS {
+				t.Errorf("report.OS = %q, want %q", report.OS, targetOS)
+			}
+
+			found := make(map[string]bool)
+			for _, f := range report.Findings {
+				found[f.AppID] = true
+				if filepath.Clean(f.Path) == filepath.Clean(darwinOnly) {
+					t.Errorf("%s scan matched darwin-only WebKit path %q", targetOS, darwinOnly)
+				}
+			}
+			for _, app := range []string{"claude", "antigravity", "trae-cn"} {
+				if !found[app] {
+					t.Errorf("%s scan missed %q cache", targetOS, app)
+				}
+			}
+		})
+	}
+}

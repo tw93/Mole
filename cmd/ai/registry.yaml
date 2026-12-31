@@ -178,6 +178,7 @@ apps:
     name: "Trae CN & Global"
     process_patterns:
       - "/Applications/Trae CN.app"
+      - "Trae CN"
       - "Trae CN Helper"
       - "/Applications/Trae.app"
       - "Trae.exe"

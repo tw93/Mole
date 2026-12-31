@@ -243,8 +243,8 @@ func isCriticalSystemRoot(cleaned string, env PathEnv) bool {
 	if slash == "/" || slash == "." || slash == "" {
 		return true
 	}
-	// Windows drive root like C:\ or C:/
-	if len(slash) <= 3 && strings.HasSuffix(slash, ":/") {
+	// Windows drive root like C:\, C:/, or C:
+	if len(slash) <= 3 && (strings.HasSuffix(slash, ":/") || strings.HasSuffix(slash, ":")) {
 		return true
 	}
 	for _, prefix := range []string{"/System", "/Library/Apple", "/usr", "/bin", "/sbin", "/etc", "/dev", "/proc", "/sys"} {
