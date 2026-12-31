@@ -2,6 +2,10 @@
 
 This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid Windows app or the macOS CLI. Read [AGENTS.md](../AGENTS.md) and the area rules in `.claude/rules/` for current policy and [development pitfalls](development-pitfalls.md) for reusable lessons. Git history retains individual edits; this file records completed batches and their delivery boundaries. Recheck live state before resuming work.
 
+## 2027-01-01 Status disk I/O beside a virtual drive
+
+[CLI-SYNC-41](../SYNC.md) and [I-61](incidents.md#incidents) cover `19803bf7`. On Windows 11 x64, `a6d7be86` built with a simulated fixed drive `G:` that points to the `NUL` device reported 0 MB/s while a script wrote several hundred MB/s to `C:`. The fixed build reports the writes with and without that drive. On the real drive the new reader matches the byte counts of gopsutil. Go tests, vet, lint and both Windows builds passed. A real Google Drive mount, ARM64 execution and release delivery remain unverified.
+
 ## 2026-12-31 Analyze parent sizes
 
 [CLI-SYNC-45](../SYNC.md) and [I-60](incidents.md#incidents) cover `a89d497c`. In a terminal on macOS, the Windows TUI from V1.48.0-windows and `55f36fee` still showed 8 KB after a child grew to 8 MB and was refreshed. Back and immediate re-entry now show 8 MB in both the listing and the Recycle Bin prompt. The prompts were cancelled. Go tests, race detection, vet, Windows lint and both Windows cross-builds passed. Native Windows execution and release delivery remain unverified.
