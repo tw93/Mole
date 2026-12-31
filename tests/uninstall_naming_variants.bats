@@ -229,6 +229,38 @@ EOF
     [[ "$output" != *"tr forked"* ]]
 }
 
+@test "find_app_files takes the app's own helper data and no other embedded app's" {
+    local app="$HOME/Applications/Helped.app" id
+    for id in com.example.helped.helper com.example.helped.Helper.GPU com.example.helped.other com.other.product; do
+        mkdir -p "$app/Contents/Frameworks/$id.app/Contents"
+        printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string></dict></plist>\n' \
+            "$id" > "$app/Contents/Frameworks/$id.app/Contents/Info.plist"
+        mkdir -p "$HOME/Library/Caches/$id" "$HOME/Library/HTTPStorages/$id" "$HOME/darwin/C/$id"
+        mkdir -p "$HOME/Library/Preferences"
+        : > "$HOME/Library/Preferences/$id.plist"
+    done
+    # A name alone proves nothing: this helper is not in the bundle.
+    mkdir -p "$HOME/Library/Caches/com.example.helped.helper.absent"
+
+    run env HOME="$HOME" APP="$app" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+mole_darwin_user_cache_root() { printf '%s\n' "$HOME/darwin/C"; }
+find_app_files "com.example.helped" "Helped" "$APP"
+EOF
+
+    [ "$status" -eq 0 ] || return 1
+    for id in com.example.helped.helper com.example.helped.Helper.GPU; do
+        grep -Fxq "$HOME/Library/Caches/$id" <<< "$output" || return 1
+        grep -Fxq "$HOME/Library/HTTPStorages/$id" <<< "$output" || return 1
+        grep -Fxq "$HOME/Library/Preferences/$id.plist" <<< "$output" || return 1
+        grep -Fxq "$HOME/darwin/C/$id" <<< "$output" || return 1
+    done
+    [[ "$output" != *"com.example.helped.other"* ]] || return 1
+    [[ "$output" != *"com.other.product"* ]] || return 1
+    [[ "$output" != *"helper.absent"* ]]
+}
+
 @test "find_app_files detects vendor-nested Application Support directories" {
     mkdir -p "$HOME/Library/Application Support/Avid/Sibelius"
     mkdir -p "$HOME/Library/Application Support/OtherVendor/Sibelius"
