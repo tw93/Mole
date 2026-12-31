@@ -1211,6 +1211,38 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "the user cache sweep keeps JetBrains Local History even with a custom whitelist" {
+    # A saved custom whitelist replaces the default JetBrains row, so only app
+    # protection keeps the folder that holds Local History.
+    local fixture="$HOME/jetbrains-sweep-home"
+    local ide="$fixture/Library/Caches/JetBrains/GoLand2025.2"
+    mkdir -p "$fixture/.config/mole" "$ide/LocalHistory" "$ide/caches" \
+        "$fixture/Library/Caches/com.example.disposable"
+    printf 'history\n' > "$ide/LocalHistory/changes.storageData"
+    printf 'records\n' > "$ide/caches/records.dat"
+    printf 'cache\n' > "$fixture/Library/Caches/com.example.disposable/data"
+    printf '%s\n' "$fixture/.cache/keep-my-own-thing/*" > "$fixture/.config/mole/whitelist"
+
+    run env -u DENO_DIR HOME="$fixture" PROJECT_ROOT="$PROJECT_ROOT" \
+        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+ps() { printf '  PID  PPID COMM ARGS\n'; }
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+clean_user_essentials
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -f "$ide/LocalHistory/changes.storageData" ] || { echo "$output"; return 1; }
+    [ -f "$ide/caches/records.dat" ] || { echo "$output"; return 1; }
+    [ ! -e "$fixture/Library/Caches/com.example.disposable/data" ] || { echo "$output"; return 1; }
+    rm -rf "$fixture"
+}
+
 @test "Android Studio indexes stay while any of its channels runs or cannot be checked" {
     run env HOME="$HOME/android-running" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
