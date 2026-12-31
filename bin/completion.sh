@@ -27,6 +27,7 @@ clean_option_words="--dry-run -n --external --whitelist --debug --help -h"
 analyze_option_words="--json --help -h"
 history_option_words="--json --limit --help -h"
 purge_option_words="--paths --dry-run -n --yes --include-empty --debug --help -h"
+ai_option_words="scan clean ram discover mcp --tier --apps --dry-run -n --yes -y --quit-locked --kill-zombies --min-size --deep --json --help -h"
 
 emit_zsh_subcommands() {
     for entry in "${MOLE_COMMANDS[@]}"; do
@@ -60,6 +61,17 @@ emit_fish_completions() {
     printf 'complete -f -c %s -n "__fish_seen_subcommand_from purge" -l yes -d "Confirm unattended cleanup of eligible artifacts"\n' "$cmd"
     printf 'complete -f -c %s -n "__fish_seen_subcommand_from purge" -l debug -d "Show detailed logs"\n' "$cmd"
     printf 'complete -f -c %s -n "__fish_seen_subcommand_from purge" -l help -s h -d "Show help"\n' "$cmd"
+    printf 'complete -f -c %s -n "__fish_seen_subcommand_from ai" -a "scan clean ram discover mcp" -d "AI cleaner subcommand"\n' "$cmd"
+    printf 'complete -f -c %s -n "__fish_seen_subcommand_from ai" -l tier -r -d "Safety tiers (1, 2, 3)"\n' "$cmd"
+    printf 'complete -f -c %s -n "__fish_seen_subcommand_from ai" -l apps -r -d "Comma-separated AI app IDs"\n' "$cmd"
+    printf 'complete -f -c %s -n "__fish_seen_subcommand_from ai" -l dry-run -s n -d "Preview AI cleanup without making changes"\n' "$cmd"
+    printf 'complete -f -c %s -n "__fish_seen_subcommand_from ai" -l yes -s y -d "Confirm non-interactive cleanup"\n' "$cmd"
+    printf 'complete -f -c %s -n "__fish_seen_subcommand_from ai" -l quit-locked -d "Quit locked non-ancestor apps before cleaning"\n' "$cmd"
+    printf 'complete -f -c %s -n "__fish_seen_subcommand_from ai" -l kill-zombies -d "Stop verified zombie AI processes"\n' "$cmd"
+    printf 'complete -f -c %s -n "__fish_seen_subcommand_from ai" -l min-size -r -d "Minimum folder size for discover"\n' "$cmd"
+    printf 'complete -f -c %s -n "__fish_seen_subcommand_from ai" -l deep -d "Include deeper inspection details"\n' "$cmd"
+    printf 'complete -f -c %s -n "__fish_seen_subcommand_from ai" -l json -d "Output machine-readable JSON"\n' "$cmd"
+    printf 'complete -f -c %s -n "__fish_seen_subcommand_from ai" -l help -s h -d "Show help"\n' "$cmd"
     printf '\n'
     local shell_name
     for shell_name in bash zsh fish; do
@@ -437,6 +449,9 @@ _mole_completions()
             purge)
                 COMPREPLY=( \$(compgen -W "$purge_option_words" -- "\$cur_word") )
                 ;;
+            ai)
+                COMPREPLY=( \$(compgen -W "$ai_option_words" -- "\$cur_word") )
+                ;;
             completion)
                 COMPREPLY=( \$(compgen -W "bash zsh fish" -- "\$cur_word") )
                 ;;
@@ -496,6 +511,22 @@ EOF
         printf "                '--include-empty[Show zero-size project artifact directories]' \\\\\n"
         printf "                '--yes[Confirm unattended cleanup of eligible artifacts]' \\\\\n"
         printf "                '--debug[Show detailed logs]' \\\\\n"
+        printf "                '(-h --help)'{-h,--help}'[Show help]'\n"
+        printf '            ;;\n'
+        printf '        ai)\n'
+        printf '            _arguments -S \\\n'
+        printf "                '1:action:(scan clean ram discover mcp)' \\\\\n"
+        printf "                '--tier[Safety tiers (1, 2, 3)]:tiers:' \\\\\n"
+        printf "                '--apps[Comma-separated AI app IDs]:apps:' \\\\\n"
+        printf "                '--dry-run[Preview AI cleanup without making changes]' \\\\\n"
+        printf "                '-n[Preview AI cleanup without making changes]' \\\\\n"
+        printf "                '--yes[Confirm non-interactive cleanup]' \\\\\n"
+        printf "                '-y[Confirm non-interactive cleanup]' \\\\\n"
+        printf "                '--quit-locked[Quit locked non-ancestor apps before cleaning]' \\\\\n"
+        printf "                '--kill-zombies[Stop verified zombie AI processes]' \\\\\n"
+        printf "                '--min-size[Minimum folder size for discover]:size:' \\\\\n"
+        printf "                '--deep[Include deeper inspection details]' \\\\\n"
+        printf "                '--json[Output machine-readable JSON]' \\\\\n"
         printf "                '(-h --help)'{-h,--help}'[Show help]'\n"
         printf '            ;;\n'
         printf '        completion)\n'

@@ -119,9 +119,10 @@ mole_dispatch_early() {
             fi
             exec "$SCRIPT_DIR/bin/history.sh"
             ;;
-        "analyze" | "analyse" | "status")
+        "analyze" | "analyse" | "status" | "ai")
             local early_bin="$SCRIPT_DIR/bin/analyze-go"
             [[ "$cmd" == "status" ]] && early_bin="$SCRIPT_DIR/bin/status-go"
+            [[ "$cmd" == "ai" ]] && early_bin="$SCRIPT_DIR/bin/ai-go"
             [[ -x "$early_bin" ]] || return 0
             local direct_exec=false
             if [[ ! -t 0 || ! -t 1 || ! -t 2 ]]; then
@@ -133,7 +134,7 @@ mole_dispatch_early() {
                         --)
                             break
                             ;;
-                        --json | -json | --json=* | -json=* | --ndjson | --watch | -watch | --watch=* | -watch=* | --help | -h | --version | -V | --list | --list=*)
+                        --json | -json | --json=* | -json=* | --ndjson | --watch | -watch | --watch=* | -watch=* | --help | -h | --version | -V | --list | --list=* | mcp | scan | clean | ram | discover)
                             direct_exec=true
                             break
                             ;;
@@ -239,6 +240,7 @@ show_main_menu() {
     printf '\r\033[2K%s\n' "$(show_menu_option 3 "Optimize     Refresh caches and services" "$([[ $selected -eq 3 ]] && echo true || echo false)")"
     printf '\r\033[2K%s\n' "$(show_menu_option 4 "Analyze      Explore disk usage" "$([[ $selected -eq 4 ]] && echo true || echo false)")"
     printf '\r\033[2K%s\n' "$(show_menu_option 5 "Status       Monitor system health" "$([[ $selected -eq 5 ]] && echo true || echo false)")"
+    printf '\r\033[2K%s\n' "$(show_menu_option 6 "AI           Audit and clean local AI tool bloat" "$([[ $selected -eq 6 ]] && echo true || echo false)")"
 
     if [[ -t 0 ]]; then
         printf '\r\033[2K\n'
@@ -313,7 +315,7 @@ interactive_main_menu() {
 
         case "$key" in
             "UP") ((current_option > 1)) && ((current_option--)) ;;
-            "DOWN") ((current_option < 5)) && ((current_option++)) ;;
+            "DOWN") ((current_option < 6)) && ((current_option++)) ;;
             "ENTER")
                 case $current_option in
                     1) launch_menu_command "$SCRIPT_DIR/bin/clean.sh" ;;
@@ -321,6 +323,7 @@ interactive_main_menu() {
                     3) launch_menu_command "$SCRIPT_DIR/bin/optimize.sh" ;;
                     4) launch_menu_command "$SCRIPT_DIR/bin/analyze.sh" ;;
                     5) launch_menu_command "$SCRIPT_DIR/bin/status.sh" ;;
+                    6) launch_menu_command "$SCRIPT_DIR/bin/ai.sh" ;;
                 esac
                 ;;
             "CHAR:1")
@@ -337,6 +340,9 @@ interactive_main_menu() {
                 ;;
             "CHAR:5")
                 launch_menu_command "$SCRIPT_DIR/bin/status.sh"
+                ;;
+            "CHAR:6")
+                launch_menu_command "$SCRIPT_DIR/bin/ai.sh"
                 ;;
             "MORE")
                 show_cursor
@@ -411,6 +417,9 @@ main() {
             ;;
         "status")
             run_mole_command "$SCRIPT_DIR/bin/status.sh" "${args[@]:1}"
+            ;;
+        "ai")
+            run_mole_command "$SCRIPT_DIR/bin/ai.sh" "${args[@]:1}"
             ;;
         "purge")
             run_mole_command "$SCRIPT_DIR/bin/purge.sh" "${args[@]:1}"
