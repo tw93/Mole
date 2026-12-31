@@ -1096,8 +1096,8 @@ _safe_clean_impl() {
     local delete_guard_stopped=0
     local cleanup_interrupt_rc=0
     local section_deadline="${_MOLE_CLEAN_SECTION_DEADLINE:-}"
-    # A preview removes nothing, so its row asks once whether an owner runs
-    # (mole_pgrep_any). A run asks again right before each removal.
+    # A preview removes nothing, so guards that ask through mole_pgrep_any ask
+    # once per row. A run asks again right before each removal.
     local _MOLE_PREVIEW_IDLE_PROBES=""
     [[ "$DRY_RUN" != "true" ]] || _MOLE_PREVIEW_IDLE_PROBES=$'\n'
     # A guarded cleanup may bind the exact object it approved to safe_remove's
@@ -1386,8 +1386,8 @@ _safe_clean_impl() {
             show_cleaning_spinner=true
             _MOLE_SAFE_CLEAN_COLS="${COLUMNS:-$(tput cols 2> /dev/null || echo 80)}"
         elif [[ -n "$delete_guard" && -t 1 ]]; then
-            # The preview still runs the guard on every item, which can take
-            # about 70ms each and left VS Code logs silent for 0.7s.
+            # The preview still runs the guard on every item, and one that
+            # checks each item's open files can leave the row silent.
             start_section_spinner "Checking ${description}..."
             cleaning_spinner_started=true
         fi

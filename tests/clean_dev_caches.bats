@@ -2592,8 +2592,10 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 
 matched_query=""
+# One probe can carry several names of one selector, joined with |.
 pgrep() {
-    [[ "$*" == "$matched_query" ]]
+    printf x >> "$HOME/codex-probes"
+    [[ "$1" == "${matched_query%% *}" && "|$2|" == *"|${matched_query#* }|"* ]]
 }
 
 for matched_query in "-x Codex" "-f /Codex.app/" "-x ChatGPT" "-f /ChatGPT.app/"; do
@@ -2602,8 +2604,10 @@ done
 
 matched_query="-x unrelated"
 state=0
+: > "$HOME/codex-probes"
 codex_desktop_process_state || state=$?
 [[ "$state" -eq 1 ]] || exit 1
+[[ "$(cat "$HOME/codex-probes")" == "xx" ]] || exit 1
 printf 'CODEX_DESKTOP_ALIASES_OK\n'
 EOF
 
@@ -2648,7 +2652,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 _MOLE_COMPLETE_LSOF_MODE=direct
-pgrep() { [[ "$1" == "-x" && "$2" == "ChatGPT" ]]; }
+pgrep() { [[ "$1" == "-x" && "|$2|" == *"|ChatGPT|"* ]]; }
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
 is_path_whitelisted() { return 1; }
@@ -3144,7 +3148,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-pgrep() { [[ "$1" == "-x" && "$2" == "Codex" ]]; }
+pgrep() { [[ "$1" == "-x" && "|$2|" == *"|Codex|"* ]]; }
 is_path_whitelisted() { return 1; }
 safe_clean() { echo "SAFE_CLEAN:$2|$1"; }
 note_activity() { :; }

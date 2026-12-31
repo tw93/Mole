@@ -1899,8 +1899,9 @@ EOF
 }
 
 @test "the preview reads every file identity when it renders, not once per item" {
-    # Two spellings of one file count once, a broken link and a file that left
-    # after it was listed keep their rows, and both engines agree.
+    # Two spellings of one file, or of one broken link, count once. A file that
+    # left after it was listed keeps its row. A name ending in a newline is its
+    # own file for perl; the Bash fallback merges it with the name without it.
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
         /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
@@ -1913,6 +1914,7 @@ mkdir -p "$base/real"
 printf 'x' > "$base/real/file"
 ln -s "$base/real" "$base/alias"
 ln -s "$base/nowhere" "$base/broken"
+ln -s "$base" "$base/alias2"
 eval "original_$(declare -f mole_path_identity)"
 
 for engine in perl bash; do
@@ -1923,6 +1925,7 @@ for engine in perl bash; do
     append_dry_run_cleanup_target "$base/real/file" 10
     append_dry_run_cleanup_target "$base/alias/file" 10
     append_dry_run_cleanup_target "$base/broken" 10
+    append_dry_run_cleanup_target "$base/alias2/broken" 10
     append_dry_run_cleanup_target "$base/gone" 10
     append_dry_run_cleanup_target "$base/gone"$'\n' 10
     mole_path_identity() { original_mole_path_identity "$@"; }
@@ -1954,8 +1957,11 @@ EOF
         [[ "$line" == *"|/identities/real/file|"* ]] || { echo "$output"; return 1; }
         [[ "$line" != *"|/identities/alias/file|"* ]] || { echo "$output"; return 1; }
         [[ "$line" == *"|/identities/broken|"* ]] || { echo "$output"; return 1; }
+        [[ "$line" != *"|/identities/alias2/broken|"* ]] || { echo "$output"; return 1; }
         [[ "$line" == *"path:/identities/gone|10|1|true|Section|/identities/gone|"* ]] || { echo "$output"; return 1; }
     done
+    line=$(printf '%s\n' "$output" | grep "^perl: ")
+    [[ "$line" == *"|/identities/gone^|"* ]] || { echo "$output"; return 1; }
 }
 
 @test "dry-run ledger engines agree on separator bytes, trailing newlines and covered unknown rows" {
