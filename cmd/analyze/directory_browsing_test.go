@@ -215,6 +215,51 @@ func TestBackRefreshesChangedDirectoryWithoutLosingSelection(t *testing.T) {
 	}
 }
 
+func TestBackAfterRefreshingChild(t *testing.T) {
+	for _, visit := range []string{"back", "reenter"} {
+		t.Run(visit, func(t *testing.T) {
+			root := t.TempDir()
+			child := filepath.Join(root, "projects", "build")
+			if err := os.MkdirAll(child, 0700); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(child, "data")
+			if err := os.WriteFile(file, []byte("old"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m := completeListing(t, newModel(root, false))
+			for range 2 {
+				next, _ := m.enterSelectedDir()
+				m = completeListing(t, next.(model))
+			}
+
+			// Growing the file leaves both parent directory mtimes unchanged.
+			if err := os.WriteFile(file, make([]byte, 1<<20), 0600); err != nil {
+				t.Fatal(err)
+			}
+			refreshing, _ := m.updateKey(keyRunes("r"))
+			fresh := completeListing(t, refreshing.(model))
+			if fresh.totalSize <= m.totalSize {
+				t.Fatal("the refresh did not measure the larger file")
+			}
+
+			back, cmd := fresh.goBack()
+			if visit == "reenter" {
+				// Leave before the parent scan runs, then enter the same folder again.
+				rootView, _ := back.(model).goBack()
+				back, cmd = rootView.(model).enterSelectedDir()
+			}
+			if !back.(model).scanning || cmd == nil {
+				t.Fatal("accepted the old parent size after refreshing the child")
+			}
+			parent := completeListing(t, back.(model))
+			if parent.selectedEntryPath() != child || parent.totalSize != fresh.totalSize || parent.entries[0].Size != fresh.totalSize {
+				t.Fatalf("parent total %d, rows %v, want %d", parent.totalSize, parent.entries, fresh.totalSize)
+			}
+		})
+	}
+}
+
 func TestWarmedDirectorySummaryRefreshesBeforeBrowsing(t *testing.T) {
 	root := t.TempDir()
 	child := filepath.Join(root, "child")
