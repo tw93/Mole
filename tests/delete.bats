@@ -152,6 +152,81 @@ mount_row() {
     [ -d "$tool/bound/sub" ]
 }
 
+@test "removing the next cache child resolves no path and reads no mount table with awk" {
+    local tool="$HOME/.cache/tool"
+    mkdir -p "$tool/first" "$tool/second" "$tool/"$'two\nlines'
+    mole_run core 'tool="$HOME/.cache/tool"; _MOLE_MOUNTINFO="'"$TEST_ROOT"'/mountinfo"
+        echo "41 1 259:2 / / rw - ext4 /dev/vda1 rw" > "$_MOLE_MOUNTINFO"
+        mole_remove_cache "$tool/first" "$tool"
+        readlink() { echo readlink >> "$HOME/ran"; command readlink "$@"; }
+        awk() { echo awk >> "$HOME/ran"; command awk "$@"; }
+        for c in "$tool"/*; do mole_remove_cache "$c" "$tool" && echo removed; done'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'removed\nremoved' ]
+    [ ! -e "$HOME/ran" ]
+    [ -z "$(ls -A "$tool")" ]
+}
+
+@test "a link between the home and a cache child is refused at any depth" {
+    mkdir -p "$HOME/real/tool/child"
+    ln -s real "$HOME/link"
+    mkdir -p "$HOME/deep"
+    ln -s ../real "$HOME/deep/link"
+    mole_run core 'for d in link deep/link real; do
+            mole_cache_child_ok "$HOME/$d/tool/child" "$HOME/$d/tool" && echo "$d=ok" || echo "$d=refused"
+        done'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'link=refused\ndeep/link=refused\nreal=ok' ]
+}
+
+@test "a doubled slash in the path of a cache child is refused" {
+    mkdir -p "$HOME/.cache/tool/child"
+    mount_row / > "$TEST_ROOT/mountinfo"
+    mole_run core '_MOLE_MOUNTINFO="'"$TEST_ROOT"'/mountinfo"; tool="$HOME/.cache/tool"
+        check() { mole_cache_child_ok "$1" "$2" && echo ok || echo refused; }
+        check "$tool/child" "$tool"
+        check "$tool//child" "$tool"
+        check "$HOME/.cache//tool/child" "$HOME/.cache//tool"
+        check "$HOME//.cache/tool/child" "$HOME//.cache/tool"'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'ok\nrefused\nrefused\nrefused' ]
+}
+
+@test "a mount table that is empty, cut or fails to read refuses a cache child" {
+    mkdir -p "$HOME/.cache/tool/child" "$TEST_ROOT/unreadable"
+    : > "$TEST_ROOT/empty"
+    mount_row / > "$TEST_ROOT/table"
+    { mount_row /; printf '\0'; mount_row /boot; } > "$TEST_ROOT/cut"
+    mole_run core 'awk() { return 1; }
+        for t in empty unreadable cut table; do
+            _MOLE_MOUNTINFO="'"$TEST_ROOT"'/$t"
+            mole_cache_child_ok "$HOME/.cache/tool/child" "$HOME/.cache/tool" && echo "$t=ok" || echo "$t=refused"
+        done'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'empty=refused\nunreadable=refused\ncut=refused\ntable=ok' ]
+}
+
+@test "a home that moves during the run is resolved again for every child" {
+    mkdir -p "$TEST_ROOT/one/.cache/tool/child" "$TEST_ROOT/two/.cache/tool/child"
+    ln -s one "$TEST_ROOT/home-link"
+    local real
+    real=$(readlink -f -- "$TEST_ROOT")
+    { mount_row /; mount_row "$real/two/.cache/tool/child"; mount_row "$real/moved/.cache/tool/child"; } > "$TEST_ROOT/mountinfo"
+    mole_run core '_MOLE_MOUNTINFO="'"$TEST_ROOT"'/mountinfo"; root="'"$TEST_ROOT"'"
+        check() { mole_cache_child_ok "$HOME/.cache/tool/child" "$HOME/.cache/tool" && echo "$1=ok" || echo "$1=refused"; }
+        HOME="$root/home-link"
+        check link
+        ln -sfn two "$HOME"
+        check relinked
+        HOME="$root/one"
+        check plain
+        mv "$root/one" "$root/moved"
+        ln -s moved "$root/one"
+        check moved'
+    [ "$status" -eq 0 ]
+    [ "$output" = $'link=ok\nrelinked=refused\nplain=ok\nmoved=refused' ]
+}
+
 @test "under a snapshot a cache child is checked without starting a process" {
     local tool="$HOME/.cache/tool"
     mkdir -p "$tool/plain" "$tool/my cache " "$tool/a]b" "$tool/\$(x)" "$tool/"$'two\nlines'

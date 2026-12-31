@@ -69,6 +69,7 @@ mole_mount_of() {
 # review is still seen right before rm. Under a snapshot the path's physical
 # spelling is the folder's plus the rest of $1, which holds only because the
 # caller (mole_cache_child_ok) has already refused a symlink below the home.
+# $2 is the physical path of the folder $1 sits in, when the caller has it.
 mole_mount_within() {
     local path="$1" parent phys esc mp
     [[ "$path" == /* && "$path" != / && "$path" != */ ]] || return 2
@@ -82,9 +83,12 @@ mole_mount_within() {
         done <<< "$_MOLE_MOUNT_SNAP_LIST"
         return 1
     fi
-    parent="${path%/*}"
-    [[ -n "$parent" ]] || parent=/
-    parent=$(readlink -e -- "$parent" 2> /dev/null) || return 2
+    parent="${2:-}"
+    if [[ -z "$parent" ]]; then
+        parent="${path%/*}"
+        [[ -n "$parent" ]] || parent=/
+        parent=$(readlink -e -- "$parent" 2> /dev/null) || return 2
+    fi
     phys="${parent%/}/${path##*/}"
     _mole_escape_mount esc "$phys"
     _mole_mounts_at_or_below "$esc" > /dev/null
@@ -96,6 +100,13 @@ mole_mount_within() {
 # glob characters means only itself.
 _mole_mounts_at_or_below() {
     [[ -r "$_MOLE_MOUNTINFO" ]] || return 2
+    # A mount point follows a space, so a table without " $1" holds none and
+    # needs no awk. When a read fails, read leaves the table empty, while $(<)
+    # would return the first half of it as if it were whole.
+    local LC_ALL=C table=""
+    IFS= read -r -d '' table 2> /dev/null < "$_MOLE_MOUNTINFO" && return 2
+    [[ -n "$table" ]] || return 2
+    [[ "$table" == *" $1"* ]] || return 1
     # ENVIRON, not -v: awk -v would turn the table's \040 back into a space.
     MOLE_MOUNT_PREFIX="$1" LC_ALL=C awk '
         BEGIN { p = ENVIRON["MOLE_MOUNT_PREFIX"] }
