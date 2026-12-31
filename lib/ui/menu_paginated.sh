@@ -40,8 +40,8 @@ _pm_get_terminal_height() {
 # Calculate dynamic items per page based on terminal height
 _pm_calculate_items_per_page() {
     local term_height=$(_pm_get_terminal_height)
-    # Header, two blank rows and a cursor row, plus the measured controls.
-    local reserved=$((4 + ${1:-2}))
+    # Header, column header, two blank rows and a cursor row, plus the measured controls.
+    local reserved=$((5 + ${1:-2}))
     local available=$((term_height - reserved))
 
     # Ensure minimum and maximum bounds
@@ -764,6 +764,24 @@ paginated_multi_select() {
 
         draw_header
 
+        # Blank separator row between the menu title and the column header.
+        printf '%b' "${clear_line}\n" >&2
+
+        # Column header row (only when the caller exported column-width metadata,
+        # i.e. the uninstall path). NAME column shares max_name_width with the
+        # data rows so title and data stay aligned; truncated to terminal width.
+        if [[ -n "${MOLE_MENU_COLUMN_NAME_WIDTH:-}" ]]; then
+            local term_width name_col_width
+            term_width=$(mole_menu_columns)
+            name_col_width="${MOLE_MENU_COLUMN_NAME_WIDTH}"
+            local max_name_col=$((term_width - 26)) # 4 checkbox + 1 space + 9 size + 1 space + 1 pipe + 1 space + 9 last
+            [[ $max_name_col -lt 1 ]] && max_name_col=1
+            [[ $name_col_width -gt $max_name_col ]] && name_col_width=$max_name_col
+            local header_row
+            printf -v header_row "    %-*s %9s | %s" "$name_col_width" "NAME" "SIZE" "LAST USED"
+            printf "\r\033[2K%s\n" "$header_row" >&2
+        fi
+
         # Visible slice
         local visible_total=${#view_indices[@]}
         local visible_count=$((visible_total - top_index))
@@ -773,8 +791,6 @@ paginated_multi_select() {
             cursor_pos=$((visible_count - 1))
             [[ $cursor_pos -lt 0 ]] && cursor_pos=0
         fi
-
-        printf '%b' "${clear_line}\n" >&2
 
         # Items for current window
         local start_idx=$top_index
@@ -858,15 +874,15 @@ paginated_multi_select() {
                         draw_header
                     fi
 
-                    local old_row=$((old_cursor + 3))
-                    local new_row=$((new_cursor + 3))
+                    local old_row=$((old_cursor + 4))
+                    local new_row=$((new_cursor + 4))
 
                     printf "\033[%d;1H" "$old_row" >&2
                     render_item "$old_cursor" false
                     printf "\033[%d;1H" "$new_row" >&2
                     render_item "$new_cursor" true
 
-                    printf "\033[%d;1H" "$((items_per_page + 4))" >&2
+                    printf "\033[%d;1H" "$((items_per_page + 5))" >&2
 
                     continue
                 elif [[ $top_index -gt 0 ]]; then
@@ -882,14 +898,14 @@ paginated_multi_select() {
                     [[ $end_idx -ge $visible_total ]] && end_idx=$((visible_total - 1))
 
                     for ((i = start_idx; i <= end_idx; i++)); do
-                        local row=$((i - start_idx + 3))
+                        local row=$((i - start_idx + 4))
                         printf "\033[%d;1H" "$row" >&2
                         local is_current=false
                         [[ $((i - start_idx)) -eq $cursor_pos ]] && is_current=true
                         render_item $((i - start_idx)) $is_current
                     done
 
-                    printf "\033[%d;1H" "$((items_per_page + 4))" >&2
+                    printf "\033[%d;1H" "$((items_per_page + 5))" >&2
 
                     continue
                 fi
@@ -913,15 +929,15 @@ paginated_multi_select() {
                                 draw_header
                             fi
 
-                            local old_row=$((old_cursor + 3))
-                            local new_row=$((new_cursor + 3))
+                            local old_row=$((old_cursor + 4))
+                            local new_row=$((new_cursor + 4))
 
                             printf "\033[%d;1H" "$old_row" >&2
                             render_item "$old_cursor" false
                             printf "\033[%d;1H" "$new_row" >&2
                             render_item "$new_cursor" true
 
-                            printf "\033[%d;1H" "$((items_per_page + 4))" >&2
+                            printf "\033[%d;1H" "$((items_per_page + 5))" >&2
 
                             continue
                         elif [[ $((top_index + visible_count)) -lt ${#view_indices[@]} ]]; then
@@ -942,14 +958,14 @@ paginated_multi_select() {
                             [[ $end_idx -ge $visible_total ]] && end_idx=$((visible_total - 1))
 
                             for ((i = start_idx; i <= end_idx; i++)); do
-                                local row=$((i - start_idx + 3))
+                                local row=$((i - start_idx + 4))
                                 printf "\033[%d;1H" "$row" >&2
                                 local is_current=false
                                 [[ $((i - start_idx)) -eq $cursor_pos ]] && is_current=true
                                 render_item $((i - start_idx)) $is_current
                             done
 
-                            printf "\033[%d;1H" "$((items_per_page + 4))" >&2
+                            printf "\033[%d;1H" "$((items_per_page + 5))" >&2
 
                             continue
                         fi
@@ -1020,13 +1036,13 @@ paginated_multi_select() {
                     # Header is at row 1
                     draw_header
 
-                    # Redraw current item row (+3: row 1=header, row 2=blank, row 3=first item)
-                    local item_row=$((cursor_pos + 3))
+                    # Redraw current item row (+4: row 1=header, row 2=blank, row 3=column header, row 4=first item)
+                    local item_row=$((cursor_pos + 4))
                     printf "\033[%d;1H" "$item_row" >&2
                     render_item "$cursor_pos" true
 
-                    # Move cursor to footer to avoid visual artifacts (items + header + 2 blanks)
-                    printf "\033[%d;1H" "$((items_per_page + 4))" >&2
+                    # Move cursor to footer to avoid visual artifacts (items + header + column header + 2 blanks)
+                    printf "\033[%d;1H" "$((items_per_page + 5))" >&2
 
                     continue # Skip full redraw
                 fi

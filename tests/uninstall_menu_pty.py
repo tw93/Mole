@@ -76,6 +76,10 @@ def check_menu(columns, exported=True):
             frame = receive(b'Enter Save')
             app_rows = [line for line in plain(frame).splitlines() if ' | Unknown' in line]
             assert len(app_rows) == 5 and 'alph' in app_rows[0] and 'Zebra' in app_rows[-1], app_rows
+            # Column header row is rendered on row 2 (below the title header).
+            header_rows = [line for line in plain(frame).splitlines()
+                           if 'NAME' in line and 'SIZE' in line and 'LAST USED' in line]
+            assert len(header_rows) == 1, ('missing column header', header_rows, plain(frame))
             assert_fits(frame, 16, columns)
             if columns > 80 and not exported:
                 # A wider window keeps the 80-column rows.

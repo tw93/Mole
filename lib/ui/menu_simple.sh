@@ -71,7 +71,12 @@ _ms_calculate_items_per_page() {
     fi
 }
 
-# Main paginated multi-select menu function
+# Main paginated multi-select menu function.
+#
+# NOTE: The uninstall column-header row (MOLE_MENU_COLUMN_NAME_WIDTH) is only
+# rendered in lib/ui/menu_paginated.sh's draw_menu. This simpler twin
+# implementation (used by clean/whitelist paths) intentionally does not draw a
+# column header; callers that need the header must route through menu_paginated.sh.
 paginated_multi_select() {
     local title="$1"
     shift

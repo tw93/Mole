@@ -137,23 +137,12 @@ select_apps_for_uninstall() {
         _mole_get_display_width_into name_width "$display_name"
         [[ $name_width -gt $max_name_width ]] && max_name_width=$name_width
     done
-    # Constrain based on terminal width: fixed=28 (prefix 4-6 + space 1 + size 9 + sep 3 + max_last 9)
-    local fixed_width=28
-    local available=$((terminal_width - fixed_width))
+    # Constrain based on terminal width using the shared column spec (ui.sh).
+    local available
+    available=$(mole_app_name_column_width "$terminal_width")
 
-    # Dynamic minimum: wider terminals get larger minimum for better spacing
-    local min_width=18
-    if [[ $terminal_width -ge 120 ]]; then
-        min_width=48 # Wide terminals: very generous spacing
-    elif [[ $terminal_width -ge 100 ]]; then
-        min_width=38 # Medium-wide terminals: generous spacing
-    elif [[ $terminal_width -ge 80 ]]; then
-        min_width=25 # Standard terminals
-    fi
-
-    [[ $max_name_width -lt $min_width ]] && max_name_width=$min_width
+    [[ $max_name_width -lt 18 ]] && max_name_width=18
     [[ $available -lt $max_name_width ]] && max_name_width=$available
-    [[ $max_name_width -gt 60 ]] && max_name_width=60
     ((max_name_width < 1)) && max_name_width=1
 
     local -a menu_options=()
@@ -220,6 +209,9 @@ select_apps_for_uninstall() {
     fi
     export MOLE_MENU_FILTER_NAMES="$names_newline"
     export MOLE_MENU_IGNORE_INITIAL_ENTER=1
+    # Column-width metadata shared with the menu header row (internal, not a
+    # user-facing config key; cleared below on exit).
+    export MOLE_MENU_COLUMN_NAME_WIDTH="$max_name_width"
 
     # The uninstall scan hands its "Preparing app list..." line to an inline
     # spinner; stop it just before the menu draws over that line.
@@ -234,7 +226,7 @@ select_apps_for_uninstall() {
     local exit_code=$?
 
     # Clean env leakage for safety
-    unset MOLE_MENU_META_EPOCHS MOLE_MENU_META_SIZEKB MOLE_MENU_FILTER_NAMES MOLE_MENU_IGNORE_INITIAL_ENTER
+    unset MOLE_MENU_META_EPOCHS MOLE_MENU_META_SIZEKB MOLE_MENU_FILTER_NAMES MOLE_MENU_IGNORE_INITIAL_ENTER MOLE_MENU_COLUMN_NAME_WIDTH
 
     if [[ $exit_code -ne 0 ]]; then
         return 1
