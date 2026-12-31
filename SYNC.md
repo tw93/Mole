@@ -361,6 +361,7 @@ Source: Mole CLI (Windows) `bb4f2353` (#2033). `Get-TreeItemsNoFollow` attaches 
 | CLI-SYNC-42 | Recover hardware capacity after a missed sample (I-45) | Implemented in source | Mole CLI (macOS) `9bc16619` retries incomplete hardware data. Mole CLI (Windows) updates RAM and system drive capacity from each sample and keeps the ten-minute interval for machine identity. See [I-45](docs/incidents.md#incidents). |
 | CLI-SYNC-43 | Time network rates at the counter read (I-58) | Implemented in source | Following Mole CLI (macOS) `b0d4a91e` and Mole CLI (Linux) `d7d381e8`, Mole CLI (Windows) timestamps the network poll in `cmd/status/metrics.go` after CPU sampling and adapter lookup. See [I-58](docs/incidents.md#incidents). |
 | CLI-SYNC-44 | Identify the largest memory user independently of CPU rank (I-59) | Implemented in source | Following Mole CLI (macOS) `1634b745` and Mole CLI (Linux) `4f2760d5`, Mole CLI (Windows) uses the full process sample in `cmd/status/metrics.go` for the memory pressure message. The CPU list and JSON stay unchanged. See [I-59](docs/incidents.md#incidents). |
+| CLI-SYNC-45 | Remeasure parent folders after a refresh in Analyze (I-60) | Implemented in source | Following Mole CLI (Linux) `bfb46eb9` (#2842), Mole CLI (Windows) refreshes parent listings on Back and drops cached ancestors in `cmd/analyze/update.go`. Windows keeps this cache in memory only. See [I-60](docs/incidents.md#incidents). |
 
 ## Verification and delivery
 
