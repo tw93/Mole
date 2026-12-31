@@ -2284,16 +2284,41 @@ find_app_files() {
         for release_channel in nightly beta alpha dev canary preview insider edge stable release rc lts; do
             user_patterns+=("$HOME/Library/Application Support/$bundle_id.$release_channel")
         done
-        # The per-user Darwin cache root holds a folder named by the exact
-        # bundle id too. An unresolved root skips this one path, a signal stops.
-        local darwin_cache_root="" darwin_cache_rc=0
-        darwin_cache_root=$(mole_darwin_user_cache_root 2> /dev/null) || darwin_cache_rc=$?
-        if mole_rc_signal "$darwin_cache_rc" 2> /dev/null; then
-            return "$darwin_cache_rc"
-        fi
-        if [[ $darwin_cache_rc -eq 0 && -n "$darwin_cache_root" ]]; then
-            user_patterns+=("$darwin_cache_root/$bundle_id")
-        fi
+    fi
+
+    # A bundle claiming WebKit's own identifier cannot own a shared service root.
+    local darwin_id
+    mole_ascii_lowercase darwin_id "$bundle_id"
+    if [[ "$bundle_id_valid" == true && "$darwin_id" != com.apple.webkit && "$darwin_id" != com.apple.webkit.* ]]; then
+        # Darwin keeps both the bundle directory and app-specific WebKit
+        # directories in C and T. Resolve each independently, never via TMPDIR.
+        local darwin_cache_root=""
+        local darwin_kind darwin_root darwin_rc darwin_leaf darwin_path helper
+        local -a darwin_leaves=("$bundle_id")
+        for helper in "${UNINSTALL_WEBKIT_HELPERS[@]}"; do
+            darwin_leaves+=("$helper+$bundle_id")
+        done
+        for darwin_kind in C T; do
+            darwin_rc=0
+            if [[ "$darwin_kind" == C ]]; then
+                darwin_root=$(mole_darwin_user_cache_root) || darwin_rc=$?
+            else
+                darwin_root=$(_mole_darwin_user_temp_dir) || darwin_rc=$?
+            fi
+            if mole_rc_signal "$darwin_rc"; then
+                rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
+                return "$darwin_rc"
+            fi
+            darwin_root="${darwin_root%/}"
+            [[ $darwin_rc -eq 0 && "$darwin_root" == /*/"$darwin_kind" &&
+                ! -L "$darwin_root" && -d "$darwin_root" && -O "$darwin_root" ]] || continue
+            [[ "$darwin_kind" != C ]] || darwin_cache_root="$darwin_root"
+            for darwin_leaf in "${darwin_leaves[@]}"; do
+                darwin_path="$darwin_root/$darwin_leaf"
+                [[ ! -L "$darwin_path" && -d "$darwin_path" && -O "$darwin_path" ]] || continue
+                user_patterns+=("$darwin_path")
+            done
+        done
     fi
 
     # Exact product leaves only; framework parents belong to many apps.

@@ -2749,7 +2749,7 @@ EOF
 @test "batch_uninstall_applications keeps system remnants review-only" {
     local fixture_home
     fixture_home=$(mktemp -d "$HOME/inventory-fixture.XXXXXX")
-    mkdir -p "$fixture_home/Applications/ReviewOnly.app" "$fixture_home/system"
+    mkdir -p "$fixture_home/Applications/ReviewOnly.app" "$fixture_home/Applications/SharesHelper.app" "$fixture_home/system"
     touch "$fixture_home/system/com.example.review.helper"
 
     run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
@@ -2787,18 +2787,26 @@ mole_delete() {
 	return 0
 }
 
-selected_apps=("0|$HOME/Applications/ReviewOnly.app|ReviewOnly|com.example.review|0|Never")
+# Both apps report the same helper, which must still be listed once.
+selected_apps=(
+    "0|$HOME/Applications/ReviewOnly.app|ReviewOnly|com.example.review|0|Never"
+    "0|$HOME/Applications/SharesHelper.app|SharesHelper|com.example.shares|0|Never"
+)
 files_cleaned=0
 total_items=0
 total_size_cleaned=0
 
 printf '\n' | MOLE_TEST_MODE=1 batch_uninstall_applications > "$HOME/output.log" 2>&1
 
-grep -q "Review only: ~/system/com.example.review.helper" "$HOME/output.log"
-# The summary states the count, not the paths: they were already listed above
-# the confirmation prompt, so the path must appear exactly once in the run.
-[[ "$(grep -cF "~/system/com.example.review.helper" "$HOME/output.log")" -eq 1 ]] || exit 1
-grep -q "Kept 1 system-level path, which Mole never removes" "$HOME/output.log"
+# The preview lists it under its own heading, not among the files to be removed.
+grep -A1 "System files kept" "$HOME/output.log" |
+    grep -qF "~/system/com.example.review.helper" || exit 1
+! sed -n '/Files to be removed/,/System files kept/p' "$HOME/output.log" |
+    grep -qF "com.example.review.helper" || exit 1
+# Named once in the preview and once in the summary, under the count.
+[[ "$(grep -cF "~/system/com.example.review.helper" "$HOME/output.log")" -eq 2 ]] || exit 1
+grep -A1 "Kept 1 system-level path, which uninstall doesn't remove:" "$HOME/output.log" |
+    grep -qF "~/system/com.example.review.helper" || exit 1
 # Keeping system paths is the designed outcome, so the run is not "incomplete".
 ! grep -q "Uninstall incomplete" "$HOME/output.log" || exit 1
 grep -q "Uninstall complete" "$HOME/output.log"
@@ -2812,6 +2820,61 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+
+@test "uninstall summary names kept system paths literally and only counts diagnostic reports" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+success_count=1 failed_count=0 total_size_freed=2048
+failed_items=() success_items=("Foo")
+system_extension_warning_apps=() running_at_uninstall_apps=()
+background_items_warning_apps=() daemon_guidance=()
+review_only_system_leftovers=(
+    /Library/Logs/DiagnosticReports/Foo-1.ips
+    '/Library/LaunchDaemons/com.example\cfoo.plist'
+    /Library/Logs/DiagnosticReports/Foo-2.ips
+)
+_batch_render_summary
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Uninstall complete"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"Kept 3 system-level paths, which uninstall doesn't remove:"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *'/Library/LaunchDaemons/com.example\cfoo.plist'$'\n'* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"2 diagnostic reports in /Library/Logs/DiagnosticReports"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"Foo-1.ips"* ]] || { echo "$output"; return 1; }
+}
+
+@test "uninstall preview does not promise to keep system files a Homebrew cask may remove" {
+    local fixture_home
+    fixture_home=$(mktemp -d "$HOME/cask-preview.XXXXXX")
+    mkdir -p "$fixture_home/Applications/Foo.app" "$fixture_home/system"
+    touch "$fixture_home/system/com.example.foo.helper"
+
+    local is_cask
+    for is_cask in true false; do
+        run env HOME="$fixture_home" PROJECT_ROOT="$PROJECT_ROOT" IS_CASK="$is_cask" MOLE_TEST_MODE=1 MOLE_DRY_RUN=1 \
+            /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+review=$(printf '%s' "$HOME/system/com.example.foo.helper" | base64 | tr -d '\n')
+app_details=("Foo|$HOME/Applications/Foo.app|com.example.foo|1|||false|false|$IS_CASK|foo||$review||")
+brew_cask_apps=() running_apps=() sudo_apps=() leftover_notes=() total_estimated_size=1
+_batch_preview_and_confirm <<< "q" || true
+EOF
+        [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+        [[ "$output" == *"System files kept"*"com.example.foo.helper"* ]] || { echo "$output"; return 1; }
+        # Gray, like kept personal data: color marks what will be removed.
+        [[ "$output" == *$'\033[0;2mSystem files kept'* ]] || { echo "$output"; return 1; }
+        if [[ "$is_cask" == "true" ]]; then
+            [[ "$output" == *"System files kept, though Homebrew may remove some:"* ]] || { echo "$output"; return 1; }
+        else
+            [[ "$output" == *"System files kept, remove manually if unneeded:"* ]] || { echo "$output"; return 1; }
+        fi
+    done
+}
 
 # Exercise the production removal/accounting phase with fixture-only sinks.
 run_leftover_accounting_case() {
