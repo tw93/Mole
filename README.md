@@ -66,6 +66,7 @@ mo uninstall                 # Remove installed apps + their leftovers
 mo optimize                  # Refresh caches & services
 mo analyze                   # Visual disk explorer (or 'mo analyse')
 mo status                    # Live system health dashboard
+mo ai                        # Audit & clean local AI tool bloat (+ MCP server)
 mo purge                     # Clean project build artifacts
 mo installer                 # Find and remove installer files
 mo slim                      # Remove Intel code from universal apps
@@ -88,6 +89,7 @@ mo optimize --dry-run
 mo purge --dry-run
 mo installer --dry-run
 mo slim --dry-run
+mo ai clean --tier 1 --dry-run
 mo history
 mo history --json
 
@@ -476,6 +478,21 @@ Removed 5 installers, freed 3.83GB
 ### Slim
 
 `mo slim` removes the Intel code that universal apps carry on Apple Silicon Macs. It lists the apps you own that are signed with a Developer ID, with the size of each app's Intel code, and changes only the apps you select. Each app is slimmed on a copy, touching only main executables and nested code that carries its own signature; the copy replaces the app only after it keeps its Apple Silicon code and passes code signing and Gatekeeper checks, and the original moves to the Trash. App Store apps, Apple apps, apps set to open using Rosetta, apps owned by another user, and running apps are left alone. It needs no developer tools, and an app update brings the Intel code back.
+
+### AI Cleaner
+
+`mo ai` audits and safely cleans caches, logs, orphaned temp files, closed conversation databases, AI memory, and zombie background processes across local AI tools (Antigravity, Claude, OpenCode, Trae CN, DeepSeek Harness, WorkBuddy, and Codex) on macOS, Linux, and Windows.
+
+It groups targets into three safety tiers (`1` safe caches/temp by default, `2` opt-in sessions/backups, `3` opt-in memory/scratch/RAM), protects credentials, configs, extensions, skills, user documents, open SQLite locks, active conversations, and any terminal-hosting ancestor app, and includes a built-in stdio MCP server (`mo ai mcp`) with signed confirmation plans. See [docs/AI_CLEANER.md](docs/AI_CLEANER.md) for the full target registry, custom rules, and MCP setup.
+
+```bash
+mo ai                                         # Interactive TUI grouped by app and safety tier
+mo ai scan --json                             # Read-only audit with sizes and lock status
+mo ai clean --tier 1 --dry-run                # Preview safe Tier 1 cache & temp cleanup
+mo ai ram --kill-zombies --dry-run            # Inspect AI RAM and zombie daemons
+mo ai discover --min-size 50MB                # Find large unregistered AI folders
+mo ai mcp                                     # Run stdio MCP server for LLM-assisted cleanup
+```
 
 ## Quick Launchers
 
