@@ -571,6 +571,26 @@ SH
     [[ "$confirmed" == *"Remove 1 app, "*", including personal data"* ]] || { echo "$output"; return 1; }
 }
 
+@test "uninstall preselects only exact app-specific WebKit helpers in Darwin roots" {
+    source "$PROJECT_ROOT/lib/core/common.sh"
+    source "$PROJECT_ROOT/lib/uninstall/review.sh"
+    local id="app.hatoba.desktop" root helper path
+    for root in /var/folders/z8/abc/C /private/var/folders/z8/abc/T; do
+        for helper in GPU Networking WebContent; do
+            path="$root/com.apple.WebKit.$helper+$id"
+            _uninstall_own_identifier_data "$path" "$id" || return 1
+            # Keep these in the data review so --keep-data can still retain them.
+            ! _uninstall_disposable_leftover "$path" || return 1
+            ! _uninstall_own_identifier_data "$path.beta" "$id" || return 1
+            ! _uninstall_own_identifier_data "$path" app.hatoba.other || return 1
+        done
+        ! _uninstall_own_identifier_data "$root/com.apple.WebKit.Other+$id" "$id" || return 1
+        ! _uninstall_own_identifier_data "$root/com.apple.WebKit.GPU" "$id" || return 1
+        ! _uninstall_own_identifier_data "$root/sub/C/com.apple.WebKit.GPU+$id" "$id" || return 1
+    done
+    ! _uninstall_own_identifier_data "$HOME/Library/WebKit/com.apple.WebKit.GPU+$id" "$id" || return 1
+}
+
 @test "a default uninstall starts with the app's own identifier data selected and nothing matched by name" {
     run env HOME="$HOME/own-data-review" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
