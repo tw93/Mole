@@ -88,4 +88,4 @@ record which rows it finds.
 | I-57 | 2026-12-30 | `mo status --json` always showed zero disk I/O because a single snapshot only read the counters once. | 6e6f6aab | e35936d4 | unit | `TestCollectMeasuresDiskIOOnFirstFullSnapshot` |
 | I-58 | 2026-12-30 | `mo status` could overstate network rates during a slow refresh and understate them on the next poll because it timed the frame before reading the counters. | 6e6f6aab | cc95643a | unit | `TestCollectTimesNetworkAtCounterRead` |
 | I-59 | 2026-12-30 | `mo status` could name the wrong process under memory pressure because it searched only the five busiest CPU users. | 6e6f6aab | 07cdd2c3 | unit | `TestStatusDiagnosisNamesMemoryLeaderOutsideCPUTopFive` |
-| I-60 | 2026-12-31 | After refreshing a folder in Analyze, returning to its parent could show the old size in the listing and the Recycle Bin prompt. | 8a37f63b | a89d497c | unit | `TestBackAfterRefreshingChild` |
+| I-60 | 2026-12-31 | After refreshing a folder in Analyze, returning to its parent could show the old size in the listing and the Recycle Bin prompt. | 8a37f63b | d01b48bf | unit | `TestBackAfterRefreshingChild` |
