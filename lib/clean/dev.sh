@@ -5848,23 +5848,7 @@ clean_dev_api_tools() {
 }
 
 codex_desktop_process_state() {
-    command -v pgrep > /dev/null 2>&1 || return 2
-
-    local mode pattern probe_status
-    while IFS='|' read -r mode pattern; do
-        if pgrep "$mode" "$pattern" > /dev/null 2>&1; then
-            return 0
-        else
-            probe_status=$?
-            [[ $probe_status -eq 1 ]] || return 2
-        fi
-    done << 'EOF'
--x|Codex
--x|ChatGPT
--f|/Codex.app/
--f|/ChatGPT.app/
-EOF
-    return 1
+    mole_pgrep_any -x Codex -x ChatGPT -f /Codex.app/ -f /ChatGPT.app/
 }
 
 codex_runtime_process_state() {

@@ -525,7 +525,8 @@ source "$PROJECT_ROOT/bin/clean.sh"
 probe_count=0
 pgrep() {
     probe_count=$((probe_count + 1))
-    if [[ $probe_count -ge 5 ]]; then
+    # The first check asks twice: by name and by path.
+    if [[ $probe_count -ge 3 ]]; then
         return 0
     fi
     return 1
@@ -548,7 +549,7 @@ target="$HOME/Library/Caches/Codex/Default/Cache/owned.bin"
 mkdir -p "$(dirname "$target")"
 touch "$target"
 source "$PROJECT_ROOT/bin/clean.sh"
-pgrep() { [[ "$1" == "-x" && "$2" == "ChatGPT" ]]; }
+pgrep() { [[ "$1" == "-x" && "|$2|" == *"|ChatGPT|"* ]]; }
 clean_codex_desktop_caches
 [[ -f "$target" ]] || exit 1
 EOF
