@@ -384,6 +384,14 @@ mole_snap_running() {
     return "$rc"
 }
 
+# snap list, failing at once when snapd has no socket (masked, or no systemd):
+# the client would retry it for two minutes.
+MOLE_SNAPD_SOCKET=/run/snapd.socket
+mole_snap_list() {
+    [[ -S "$MOLE_SNAPD_SOCKET" ]] || return 1
+    mole_c timeout 20 snap list "$@" 2> /dev/null
+}
+
 # 0 when apt, dpkg or a frontend runs (as root, so any user), 1 when none
 # does, 2 when it cannot tell. apt's lock files exist whether or not apt runs,
 # so the processes are asked instead. unattended-upgrade is a python script

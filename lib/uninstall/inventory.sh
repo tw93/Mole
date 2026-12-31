@@ -421,7 +421,7 @@ _inventory_snap() {
     command -v snap > /dev/null 2>&1 || return 0
     [[ -d "$MOLE_SNAP_DESKTOP_DIR" ]] || return 0
     local out line name rev notes
-    out=$(mole_c timeout 20 snap list 2> /dev/null) || return 0
+    out=$(mole_snap_list) || return 0
     declare -A cur=()
     while IFS= read -r line; do
         read -r name _ rev _ _ notes <<< "$line"
@@ -527,7 +527,7 @@ mole_pkg_installed() {
             return 1
             ;;
         snap)
-            out=$(mole_c timeout 20 snap list 2> /dev/null) || return 2
+            out=$(mole_snap_list) || return 2
             awk -v n="$pkg" '$1 == n { f = 1 } END { exit !f }' <<< "$out" && return 0
             return 1
             ;;

@@ -924,16 +924,29 @@ $TEST_ROOT/usr/bin/tool" ]
     printf '[Desktop Entry]\nName=Odd\n' > "$desk/nounderscore.desktop"
     head -c 2048000 /dev/zero > "$snaps/firefox_4848.snap"
     fake_command snap '[[ "$1" == list ]] && { printf "Name Version Rev Tracking Publisher Notes\nfirefox 130.0 4848 latest/stable mozilla -\ncore22 2024 1564 latest/stable canonical base\nsnapd-desktop-integration 0.9 178 latest/stable canonical -\n"; exit 0; }; exit 1'
-    mole_run uninstall 'MOLE_SNAP_DESKTOP_DIR="'"$desk"'"; MOLE_SNAP_SNAPS_DIR="'"$snaps"'"; _inventory_snap'
+    fake_snapd_socket
+    mole_run uninstall 'MOLE_SNAPD_SOCKET="'"$TEST_ROOT"'/snapd.sock"; MOLE_SNAP_DESKTOP_DIR="'"$desk"'"; MOLE_SNAP_SNAPS_DIR="'"$snaps"'"; _inventory_snap'
     [ "$status" -eq 0 ]
     [ "$(grep -c . <<< "$output")" -eq 1 ]
     grep -qxF $'snap\tfirefox\tFirefox\t2000\tfirefox_firefox\tfirefox\tsystem' <<< "$output"
 }
 
+@test "snap: without snapd's socket the client is not asked, and whether a snap is installed stays unknown" {
+    fake_command snap 'echo "$*" >> "'"$TEST_ROOT"'/snap.log"; echo "firefox 130 4848 latest/stable mozilla -"'
+    mole_run uninstall 'MOLE_SNAPD_SOCKET="'"$TEST_ROOT"'/none"; rc=0; mole_pkg_installed snap firefox || rc=$?; echo "rc=$rc"'
+    [ "$output" = "rc=2" ]
+    [ ! -e "$TEST_ROOT/snap.log" ]
+    fake_snapd_socket
+    mole_run uninstall 'MOLE_SNAPD_SOCKET="'"$TEST_ROOT"'/snapd.sock"; rc=0; mole_pkg_installed snap firefox || rc=$?; echo "rc=$rc"'
+    [ "$output" = "rc=0" ]
+    [ "$(cat "$TEST_ROOT/snap.log")" = "list" ]
+}
+
 @test "snap: removal goes through sudo snap remove after Mole's own confirmation, and a running snap blocks it" {
     fake_command sudo 'echo "$*" >> "'"$TEST_ROOT"'/sudo.log"; [[ "$1" == -* ]] && exit 0; exec "$@"'
     fake_command snap 'echo "$*" >> "'"$TEST_ROOT"'/snap.log"; [[ "$1" == remove ]] && { : > "'"$TEST_ROOT"'/gone"; exit 0; }; [[ "$1" == list ]] && { echo "Name Version Rev Tracking Publisher Notes"; [[ -e "'"$TEST_ROOT"'/gone" ]] || echo "firefox 130 4848 latest/stable mozilla -"; exit 0; }; exit 1'
-    mole_run uninstall '
+    fake_snapd_socket
+    mole_run uninstall 'MOLE_SNAPD_SOCKET="'"$TEST_ROOT"'/snapd.sock"
         APP_KIND=(snap); APP_ID=(firefox); APP_NAME=(Firefox); APP_SCOPE=(system); SELECTED=(0)
         remove_packages < /dev/null; echo "removed=${REMOVED[*]-}"'
     [ "$status" -eq 0 ]
@@ -1051,9 +1064,9 @@ $TEST_ROOT/usr/bin/tool" ]
 @test "inventory and leftover path overrides in the environment are ignored outside the tests' own assignments" {
     mkdir -p "$TEST_ROOT/apps" "$TEST_ROOT/db"
     MOLE_SYS_APPS_DIR="$TEST_ROOT/apps" MOLE_SNAP_DESKTOP_DIR="$TEST_ROOT/apps" MOLE_SNAP_SNAPS_DIR="$TEST_ROOT/apps" \
-        MOLE_PACMAN_DBPATH="$TEST_ROOT/db" mole_run uninstall '
-        echo "apps=$MOLE_SYS_APPS_DIR snapdesk=$MOLE_SNAP_DESKTOP_DIR snaps=$MOLE_SNAP_SNAPS_DIR db=$MOLE_PACMAN_DBPATH"'
-    [ "$output" = "apps=/usr/share/applications snapdesk=/var/lib/snapd/desktop/applications snaps=/var/lib/snapd/snaps db=/var/lib/pacman" ]
+        MOLE_PACMAN_DBPATH="$TEST_ROOT/db" MOLE_SNAPD_SOCKET="$TEST_ROOT/x.sock" mole_run uninstall '
+        echo "apps=$MOLE_SYS_APPS_DIR snapdesk=$MOLE_SNAP_DESKTOP_DIR snaps=$MOLE_SNAP_SNAPS_DIR db=$MOLE_PACMAN_DBPATH snapd=$MOLE_SNAPD_SOCKET"'
+    [ "$output" = "apps=/usr/share/applications snapdesk=/var/lib/snapd/desktop/applications snaps=/var/lib/snapd/snaps db=/var/lib/pacman snapd=/run/snapd.socket" ]
     MOLE_DOCKER_SYSTEM_SOCKETS="$TEST_ROOT/x.sock" APT_ARCHIVES_DIR="$TEST_ROOT/apt" SNAPD_SNAPS_DIR="$TEST_ROOT/snaps" \
         mole_run clean 'echo "docker=$MOLE_DOCKER_SYSTEM_SOCKETS apt=$APT_ARCHIVES_DIR snaps=$SNAPD_SNAPS_DIR"'
     [ "$output" = "docker=/var/run/docker.sock /run/docker.sock apt=/var/cache/apt/archives snaps=/var/lib/snapd/snaps" ]

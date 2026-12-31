@@ -1301,7 +1301,7 @@ report_snap_revisions() {
     local label="Snap previous revisions"
     mole_whitelisted "$label" "$SNAPD_SNAPS_DIR" && return 0
     local out line name rev notes bytes total=0 apps=0 first=""
-    out=$(mole_c timeout 20 snap list --all 2> /dev/null) || return 0
+    out=$(mole_snap_list --all) || return 0
     declare -A seen=()
     while IFS= read -r line; do
         read -r name _ rev _ _ notes <<< "$line"
