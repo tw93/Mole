@@ -1176,13 +1176,52 @@ $root/PrivilegedHelperTools/com.vendor.XFanHelper" ]] || { echo "$result"; retur
     [[ -z "$result" ]]
 }
 
-@test "find_app_system_files reports declared helpers unless the sibling guard demoted the bundle id" {
+# Write a launch job holding the given extra plist XML.
+write_launch_job() {
+    mkdir -p "${1%/*}"
+    printf '%s\n' "<plist version=\"1.0\"><dict><key>Label</key><string>job</string>$2</dict></plist>" > "$1"
+}
+
+@test "launch jobs that name only this app as their owner are found under any label" {
+    local root="$HOME/library-root" key='<key>AssociatedBundleIdentifiers</key>'
+    rm -rf "$root"
+    write_launch_job "$root/LaunchAgents/com.vendor.updater.plist" "$key<array><string>com.vendor.XApp</string></array>"
+    write_launch_job "$root/LaunchDaemons/vendor-daemon.plist" "$key<string>com.Vendor.xapp</string>"
+    write_launch_job "$root/LaunchDaemons/com.vendor.binary.plist" "$key<array><string>com.vendor.XApp</string></array>"
+    /usr/bin/plutil -convert binary1 "$root/LaunchDaemons/com.vendor.binary.plist"
+    # Another app shares this job, so it is not this app's alone.
+    write_launch_job "$root/LaunchAgents/com.vendor.shared.plist" \
+        "$key<array><string>com.vendor.XApp</string><string>com.vendor.Suite</string></array>"
+    write_launch_job "$root/LaunchAgents/com.vendor.longer.plist" "$key<string>com.vendor.XAppPro</string>"
+    # The id appears, but not as the owner.
+    write_launch_job "$root/LaunchAgents/com.vendor.mention.plist" "<key>Program</key><string>com.vendor.XApp</string>"
+    write_launch_job "$root/LaunchDaemons/com.apple.thing.plist" "$key<string>com.vendor.XApp</string>"
+    printf 'com.vendor.XApp but not a plist\n' > "$root/LaunchDaemons/com.vendor.broken.plist"
+
+    result=$(_mole_uninstall_associated_launch_jobs com.vendor.XApp "$root" | sort)
+    [[ "$result" == "$root/LaunchAgents/com.vendor.updater.plist
+$root/LaunchDaemons/com.vendor.binary.plist
+$root/LaunchDaemons/vendor-daemon.plist" ]] || { echo "$result"; return 1; }
+
+    # An unknown id, an unclaimed id and a missing folder are empty, successful answers.
+    result=$(_mole_uninstall_associated_launch_jobs unknown "$root") || return 1
+    [[ -z "$result" ]] || return 1
+    result=$(_mole_uninstall_associated_launch_jobs com.vendor.Nobody "$root") || return 1
+    [[ -z "$result" ]] || return 1
+    result=$(_mole_uninstall_associated_launch_jobs com.vendor.XApp "$HOME/missing") || return 1
+    [[ -z "$result" ]]
+}
+
+@test "find_app_system_files reports declared helpers and owned jobs unless the sibling guard demoted the bundle id" {
     # shellcheck disable=SC2329 # Called by find_app_system_files.
     _mole_uninstall_declared_helper_files() { printf '%s\n' "/Library/DECLARED:$1"; }
+    # shellcheck disable=SC2329 # Called by find_app_system_files.
+    _mole_uninstall_associated_launch_jobs() { printf '%s\n' "/Library/OWNED:$1"; }
 
     result=$(find_app_system_files "com.vendor.fanapp" "Fan App" "$HOME/Fan App.app")
     [[ "$result" == *"/Library/DECLARED:$HOME/Fan App.app"* ]] || { echo "$result"; return 1; }
+    [[ "$result" == *"/Library/OWNED:com.vendor.fanapp"* ]] || { echo "$result"; return 1; }
 
     result=$(find_app_system_files "unknown" "Fan App" "$HOME/Fan App.app")
-    [[ "$result" != *"DECLARED"* ]]
+    [[ "$result" != *"DECLARED"* && "$result" != *"OWNED"* ]]
 }
