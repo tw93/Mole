@@ -4602,8 +4602,10 @@ line=$(LC_ALL=C grep -F -- "$EXECUTABLE" <<< "$_MOLE_PROCESS_TABLE")
 [[ "$line" == *" $EXECUTABLE 60"$'\037'"$EXECUTABLE" ]] && echo LINE=whole
 [[ $'\n'"$_MOLE_RUNNING_APP_BUNDLES"$'\n' == *$'\n'"$APP"$'\n'* ]] && echo BUNDLE=listed
 
-# Cut by characters, the bundle list would swallow the first row. An app
-# started with a blank before its path still counts as running.
+# Cut by characters, which only a UTF-8 caller could do, the bundle list would
+# swallow the first row. An app started with a blank before its path still
+# counts as running.
+LC_ALL=en_US.UTF-8
 ps() {
     LC_ALL=C printf '  PID  PPID %01100d ARGS\n  801     1 %-1100s first row\n  802     1 %-1100s last row\n' \
         0 /bin/sh " $EXECUTABLE"
