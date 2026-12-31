@@ -2461,22 +2461,34 @@ _mole_privileged_path_has_mutable_ancestor() {
     local path="$1"
     local probe="${path%/*}"
     local invoking_uid=""
+    [[ "$path" == /* ]] || return 0
     [[ -n "$probe" ]] || probe="/"
     invoking_uid=$(get_invoking_uid 2> /dev/null || true)
     [[ "$invoking_uid" =~ ^[0-9]+$ ]] || return 0
 
+    local -a ancestors=()
     while true; do
-        if [[ -L "$probe" ]]; then
-            return 0
-        fi
+        ancestors+=("$probe")
+        [[ "$probe" == "/" ]] && break
+        probe="${probe%/*}"
+        [[ -n "$probe" ]] || probe="/"
+    done
 
-        local owner_uid=""
-        local mode=""
-        owner_uid=$($STAT_BSD -f%u "$probe" 2> /dev/null || true)
-        mode=$($STAT_BSD -f%Lp "$probe" 2> /dev/null || true)
-        if [[ ! "$owner_uid" =~ ^[0-9]+$ || ! "$mode" =~ ^[0-7]+$ ]]; then
-            return 0
-        fi
+    # One line per parent: owner, mode and type, which tells a link apart. stat
+    # fails when it cannot read one of them.
+    local parents_info=""
+    parents_info=$("$STAT_BSD" -f'%u %Lp %HT' "${ancestors[@]}" 2> /dev/null) || return 0
+    parents_info+=$'\n'
+
+    # Not a here-string: Bash 3.2 writes it to a temporary file, and on a full
+    # disk every file would be refused.
+    local owner_uid=""
+    local mode=""
+    for probe in "${ancestors[@]}"; do
+        [[ "${parents_info%%$'\n'*}" =~ ^([0-9]+)\ ([0-7]+)\ Directory$ ]] || return 0
+        owner_uid="${BASH_REMATCH[1]}"
+        mode="${BASH_REMATCH[2]}"
+        parents_info="${parents_info#*$'\n'}"
         if [[ "$owner_uid" -ne 0 ]] || (((8#$mode & 0022) != 0)); then
             return 0
         fi
@@ -2503,10 +2515,6 @@ _mole_privileged_path_has_mutable_ancestor() {
                 return 0
             fi
         fi
-
-        [[ "$probe" == "/" ]] && break
-        probe="${probe%/*}"
-        [[ -n "$probe" ]] || probe="/"
     done
     return 1
 }
