@@ -345,6 +345,53 @@ find_app_files 'invalid_bundle' ''"
     [[ "$sibling" != *"Claude-3p"* ]]
 }
 
+@test "find_app_files takes each Feishu and Lark build's own data folder and no other build's" {
+    local support="$HOME/Library/Application Support" caches="$HOME/Library/Caches" folder result
+    for folder in LarkShell LarkInternational LarkShell-ka-acme1 LarkShell-ka-other2 LarkShell-PRIVATE-BOE; do
+        mkdir -p "$support/$folder/sdk_storage" "$caches/$folder"
+    done
+    mkdir -p "$support/com.electron.lark.font_workaround"
+
+    local id name own
+    while IFS='|' read -r id name own; do
+        result=$(find_app_files "$id" "$name")
+        for folder in LarkShell LarkInternational LarkShell-ka-acme1 LarkShell-ka-other2 LarkShell-PRIVATE-BOE; do
+            if [[ "$folder" == "$own" ]]; then
+                grep -Fxq -- "$support/$folder" <<< "$result" || { echo "$id lost $folder"; return 1; }
+                grep -Fxq -- "$caches/$folder" <<< "$result" || { echo "$id lost cache $folder"; return 1; }
+            elif grep -Eq -- "/$folder\$" <<< "$result"; then
+                echo "$id took $folder"
+                return 1
+            fi
+        done
+        if [[ "$own" == LarkShell ]]; then
+            grep -Fxq -- "$support/com.electron.lark.font_workaround" <<< "$result" || return 1
+        else
+            [[ "$result" != *font_workaround* ]] || return 1
+        fi
+    done << 'EOF'
+com.electron.lark|Feishu|LarkShell
+com.electron.lark|Lark|LarkShell
+com.larksuite.larkApp|Lark|LarkInternational
+com.dancesuite.dance.ka.acme1.mac|Acme|LarkShell-ka-acme1
+com.dancesuite.dance.ka.acme1.mac.helper|Acme Helper|none
+com.dancesuite.dance.ka.*.mac|Acme|none
+com.dancesuite.dance.ka.acme1.other2.mac|Acme|none
+com.bytedance.macos.feishu|Feishu|none
+com.example.feishu|Feishu|none
+unknown|Feishu|none
+EOF
+
+    result=$(MOLE_UNINSTALL_SIBLING_SURVIVES=1 find_app_files "com.electron.lark" "Feishu")
+    [[ "$result" != *LarkShell* ]] || return 1
+
+    rm -rf "$support/LarkShell"
+    mkdir -p "$HOME/elsewhere"
+    ln -s "$HOME/elsewhere" "$support/LarkShell"
+    result=$(find_app_files "com.electron.lark" "Feishu")
+    if grep -Fxq -- "$support/LarkShell" <<< "$result"; then return 1; fi
+}
+
 @test "find_app_files detects the Antigravity extension directory (#2165)" {
     mkdir -p "$HOME/Library/Caches/antigravity-updater"
     mkdir -p "$HOME/.antigravity"

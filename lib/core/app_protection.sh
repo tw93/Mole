@@ -2120,6 +2120,26 @@ _MOLE_RAYCAST_FOLDER_NAMES=(
     -o -iname "com.raycast.shared"
 )
 
+# The folder under Application Support and Caches that a Feishu or Lark build
+# keeps its data in, worked out from its exact bundle id: Feishu writes
+# LarkShell, the international Lark writes LarkInternational, and a company's
+# private build com.dancesuite.dance.ka.<company>.mac writes
+# LarkShell-ka-<company>. The Mac App Store builds use their containers.
+# Mole Mac parity: RemnantScanner.larkDataFolder.
+mole_lark_data_folder() {
+    case "$1" in
+        com.electron.lark) printf 'LarkShell\n' ;;
+        com.larksuite.larkApp) printf 'LarkInternational\n' ;;
+        com.dancesuite.dance.ka.*.mac)
+            local company="${1#com.dancesuite.dance.ka.}"
+            company="${company%.mac}"
+            [[ "$company" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || return 1
+            printf 'LarkShell-ka-%s\n' "$company"
+            ;;
+        *) return 1 ;;
+    esac
+}
+
 find_app_files() {
     local bundle_id="$1"
     local app_name="$2"
@@ -2886,6 +2906,21 @@ find_app_files() {
         for claude_3p_dir in "$HOME/Library/Application Support/Claude-3p" "$HOME/Library/Logs/Claude-3p"; do
             [[ -d "$claude_3p_dir" && ! -L "$claude_3p_dir" ]] && files_to_clean+=("$claude_3p_dir")
         done
+    fi
+
+    # Feishu and Lark name their data after the code name, not the app or its
+    # bundle id, so a 3.3 GB folder outlived every uninstall. The font folder
+    # is Feishu's alone.
+    if [[ "$collect_toolchain_leftovers" == "true" ]]; then
+        local lark_folder lark_dir
+        if lark_folder=$(mole_lark_data_folder "$bundle_id"); then
+            for lark_dir in "$HOME/Library/Application Support/$lark_folder" \
+                "$HOME/Library/Caches/$lark_folder" \
+                "$HOME/Library/Application Support/com.electron.lark.font_workaround"; do
+                [[ "$lark_dir" != *.font_workaround || "$bundle_id" == "com.electron.lark" ]] || continue
+                [[ -d "$lark_dir" && ! -L "$lark_dir" ]] && files_to_clean+=("$lark_dir")
+            done
+        fi
     fi
 
     # Antigravity keeps its extensions in ~/.antigravity. The name patterns

@@ -5116,6 +5116,61 @@ EOF
         [ -d "$review_home/custom-fvm/versions/3.44.0" ]
 }
 
+@test "large files names Feishu data only once the app that writes it is gone, without deleting" {
+    local review_home="$HOME/large-review-feishu"
+    local support="$review_home/Library/Application Support"
+    mkdir -p "$support/LarkShell/sdk_storage" "$support/LarkInternational" \
+        "$support/LarkShell-ka-acme1" "$support/LarkShell-ka-a b" "$support/LarkShell-ka-a.b" "$review_home/elsewhere"
+    ln -s "$review_home/elsewhere" "$support/LarkShell-ka-linked"
+
+    local installed
+    for installed in none com.electron.lark com.larksuite.larkApp com.dancesuite.dance.ka.acme1.mac signal; do
+        run env INSTALLED="$installed" HOME="$review_home" PROJECT_ROOT="$PROJECT_ROOT" \
+            /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+docker() { return 1; }
+defaults() { return 1; }
+du() { printf '2097152 %s\n' "${2:-/tmp}"; }
+format_path_link() { printf '%s' "$1"; }
+run_with_timeout() {
+    shift
+    "$@"
+}
+bundle_has_installed_app() {
+    [[ "$INSTALLED" != signal ]] || return 130
+    [[ "$1" == "$INSTALLED" ]]
+}
+check_large_file_candidates
+EOF
+        if [[ "$installed" == signal ]]; then
+            [ "$status" -eq 130 ] || { echo "$output"; return 1; }
+            continue
+        fi
+        [ "$status" -eq 0 ] || { echo "$installed: $output"; return 1; }
+        local folder id shown
+        while IFS='|' read -r folder id; do
+            shown=false
+            grep -Eq "leftover data.*Application Support/$folder( |\$)" <<< "$(printf '%s' "$output" | sed $'s/\033\\[[0-9;]*m//g')" && shown=true
+            if [[ " $id " == *" $installed "* ]]; then
+                [[ "$shown" == false ]] || { echo "$installed still shows $folder: $output"; return 1; }
+            else
+                [[ "$shown" == true ]] || { echo "$installed hides $folder: $output"; return 1; }
+            fi
+        done << 'EOF'
+LarkShell|com.electron.lark
+LarkInternational|com.larksuite.larkApp
+LarkShell-ka-acme1|com.dancesuite.dance.ka.acme1.mac
+EOF
+        [[ "$output" != *"ka-linked"* && "$output" != *"ka-a b"* && "$output" != *"ka-a.b"* ]] || { echo "$output"; return 1; }
+    done
+    [ -d "$support/LarkShell/sdk_storage" ] && [ -d "$support/LarkInternational" ]
+}
+
 @test "large files shows where each row is and closes with how to look inside" {
     local review_home="$HOME/large-review-short-path"
     mkdir -p "$review_home/Library/Application Support/MobileSync/Backup/00008150-DEVICE" "$review_home/.gradle/caches"
