@@ -399,7 +399,7 @@ _user_cache_final_guard() {
     elif mole_rc_signal "$sock_rc"; then
         return "$sock_rc"
     fi
-    return 0
+    [[ -z "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] || _mole_claude_desktop_candidate_allowed "$candidate"
 }
 
 # Delete-time callback for the User app cache sweep: the Deno root check, whose
@@ -424,7 +424,11 @@ _user_cache_delete_guard() {
             return "$sock_rc"
         fi
     fi
-    _user_cache_root_held_by_singleton "$candidate" || return 0
+    if ! _user_cache_root_held_by_singleton "$candidate"; then
+        if [[ -z "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] || _mole_claude_desktop_candidate_allowed "$candidate"; then
+            return 0
+        fi
+    fi
     _MOLE_SAFE_CLEAN_SKIP_PATH="$candidate"
     return 1
 }
@@ -442,6 +446,10 @@ _user_log_delete_guard() {
             "$_MOLE_USER_REPORTS_PARENT" "$_MOLE_USER_LOG_ROOT_ID" "$_MOLE_USER_REPORTS_ID" || return 1
     else
         [[ "${candidate%/*}" == "$_MOLE_USER_LOG_ROOT" ]] || return 1
+    fi
+    if [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] && ! _mole_claude_desktop_candidate_allowed "$candidate"; then
+        _MOLE_SAFE_CLEAN_SKIP_PATH="$candidate"
+        return 1
     fi
 }
 
@@ -464,6 +472,9 @@ _clean_user_log_directory() {
     local entry
     for entry in "$_MOLE_USER_LOG_ROOT"/*; do
         [[ -e "$entry" || -L "$entry" ]] || continue
+        if [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] && ! _mole_claude_desktop_candidate_allowed "$entry"; then
+            continue
+        fi
         if [[ "$_MOLE_USER_LOG_ROOT" == "$HOME/Library/Logs" && "$entry" == "$reports" ]]; then
             # Keep the crash-report directory itself (#1689), including a link.
             if [[ -d "$reports" && ! -L "$reports" ]] && _mole_snapshot_path_identity "$reports"; then
@@ -516,6 +527,9 @@ clean_user_essentials() {
     if [[ "$deno_cache_root_valid" == "true" ]]; then
         for user_cache_target in "$HOME/Library/Caches"/*; do
             [[ -e "$user_cache_target" || -L "$user_cache_target" ]] || continue
+            if [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] && ! _mole_claude_desktop_candidate_allowed "$user_cache_target"; then
+                continue
+            fi
             # Google holds Chrome's live HTTP cache, which clean_browsers
             # cleans only after Chrome quits; Android Studio has its own row.
             # Swept whole, it went while Chrome ran and failed every run
@@ -3169,8 +3183,24 @@ clean_application_support_logs() {
     [[ "$total_apps" =~ ^[0-9]+$ ]] || total_apps=0
     local last_progress_update
     last_progress_update=$(get_epoch_seconds)
+    local _MOLE_CLAUDE_PREVIOUS_FINAL_GUARD="${_MOLE_SAFE_REMOVE_FINAL_GUARD:-}"
+    local app_sink_guard claude_support_path
     for app_dir in ~/Library/Application\ Support/*; do
         [[ -d "$app_dir" ]] || continue
+        app_sink_guard="$_MOLE_CLAUDE_PREVIOUS_FINAL_GUARD"
+        if [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]]; then
+            claude_support_path="$app_dir"
+            # This sweep enumerates children, so an app-directory symlink can
+            # reach the same support data through a different spelling.
+            if ! _mole_claude_desktop_path "$app_dir" &&
+                [[ -L "$app_dir" || -L "${app_dir%/*}" || -L "$HOME/Library" ]]; then
+                claude_support_path=$(cd -P -- "$app_dir" 2> /dev/null && pwd -P) || claude_support_path="$app_dir"
+            fi
+            if _mole_claude_desktop_path "$claude_support_path"; then
+                _mole_claude_desktop_can_clean || continue
+                app_sink_guard=_mole_claude_desktop_final_guard
+            fi
+        fi
         local app_name="${app_dir##*/}"
         app_count=$((app_count + 1))
         update_progress_if_needed "$app_count" "$total_apps" last_progress_update 1 "Application Support" || true
@@ -3255,12 +3285,15 @@ clean_application_support_logs() {
                     start_section_spinner "Scanning Application Support... $app_count/$total_apps [$app_label, bulk clean]"
                     if [[ "$DRY_RUN" == "true" ]]; then
                         if declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
+                            if [[ "$app_sink_guard" == _mole_claude_desktop_final_guard ]]; then
+                                _mole_claude_desktop_can_clean || continue
+                            fi
                             mole_record_user_sink_dry_run_target "$candidate" 0 1 false || continue
                         fi
                     else
                         # Remove entire candidate directory in one go
                         local remove_rc=0
-                        safe_remove "$candidate" true > /dev/null 2>&1 || remove_rc=$?
+                        _MOLE_SAFE_REMOVE_FINAL_GUARD="$app_sink_guard" safe_remove "$candidate" true > /dev/null 2>&1 || remove_rc=$?
                         if mole_rc_signal "$remove_rc" || {
                             mole_rc_timeout "$remove_rc" &&
                                 [[ "${MOLE_CURRENT_COMMAND:-}" == "clean" ]] &&
@@ -3306,14 +3339,17 @@ clean_application_support_logs() {
                         fi
                     fi
                     if [[ "$DRY_RUN" == "true" ]] && declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
+                        if [[ "$app_sink_guard" == _mole_claude_desktop_final_guard ]]; then
+                            _mole_claude_desktop_can_clean || continue
+                        fi
                         mole_record_user_sink_dry_run_target "$item" "$item_size_kb" 1 "$item_size_known" || continue
                     fi
                     if [[ "$DRY_RUN" != "true" ]]; then
                         local remove_rc=0
                         if [[ "$item_size_known" == "true" ]]; then
-                            safe_remove "$item" true "$item_size_kb" > /dev/null 2>&1 || remove_rc=$?
+                            _MOLE_SAFE_REMOVE_FINAL_GUARD="$app_sink_guard" safe_remove "$item" true "$item_size_kb" > /dev/null 2>&1 || remove_rc=$?
                         else
-                            safe_remove "$item" true > /dev/null 2>&1 || remove_rc=$?
+                            _MOLE_SAFE_REMOVE_FINAL_GUARD="$app_sink_guard" safe_remove "$item" true > /dev/null 2>&1 || remove_rc=$?
                         fi
                         if mole_rc_signal "$remove_rc" || {
                             mole_rc_timeout "$remove_rc" &&

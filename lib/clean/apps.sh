@@ -1174,6 +1174,165 @@ orphan_cleanup_candidate_still_eligible() {
     return 0
 }
 
+readonly _MOLE_CLAUDE_DESKTOP_ID="com.anthropic.claudefordesktop"
+readonly -a _MOLE_CLAUDE_REVIEW_PATHS=(
+    "Library/Application Support/Claude"
+    "Library/Caches/$_MOLE_CLAUDE_DESKTOP_ID"
+    "Library/Logs/Claude"
+    "Library/Preferences/$_MOLE_CLAUDE_DESKTOP_ID.plist"
+)
+
+# One stat call ties the bundle, plist and executable to the inspected
+# generation. Do not run the executable or accept linked bundle members.
+readonly _MOLE_CLAUDE_STAT_FORMAT='%d:%i:%.9Fm:%.9Fc:%z:%p'
+_mole_claude_bundle_identity() {
+    local app="$1" executable="$2" plist="$1/Contents/Info.plist"
+    local ancestor="$app"
+    while [[ -n "$ancestor" ]]; do
+        [[ ! -L "$ancestor" ]] || return 1
+        ancestor="${ancestor%/*}"
+    done
+    [[ -d "$app" && ! -L "$app" && ! -L "$app/Contents" && ! -L "$app/Contents/MacOS" &&
+        -f "$plist" && ! -L "$plist" && -f "$executable" && -x "$executable" && ! -L "$executable" ]] || return 1
+    "$STAT_BSD" -f "$_MOLE_CLAUDE_STAT_FORMAT" -- "$app" "$plist" "$executable" 2> /dev/null
+}
+
+_mole_claude_desktop_can_clean() {
+    [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] || return 0
+    [[ -n "$_MOLE_CLAUDE_APP" ]] || return 1
+    local stamp="" rc=0
+    stamp=$(_mole_claude_bundle_identity "$_MOLE_CLAUDE_APP" "$_MOLE_CLAUDE_EXECUTABLE") || rc=$?
+    if [[ $rc -eq 0 && -n "$stamp" && "$stamp" == "$_MOLE_CLAUDE_APP_ID" ]]; then
+        return 0
+    fi
+    _MOLE_CLAUDE_APP=""
+    mole_rc_signal "$rc" && _mole_record_clean_cancellation "$rc"
+    return 1
+}
+
+# Exact Claude Desktop roots and descendants in an active clean run.
+_mole_claude_desktop_path() {
+    [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] || return 1
+    local lower_path="${1%/}" root
+    case "$lower_path" in
+        *//* | */./* | */. | /System/Volumes/Data/*)
+            lower_path=$(_mole_normalize_deletion_policy_path "$lower_path")
+            ;;
+    esac
+    mole_ascii_lowercase lower_path "$lower_path"
+    for root in "${_MOLE_CLAUDE_REVIEW_ROOTS[@]}"; do
+        [[ "$lower_path" != "$root" && "$lower_path" != "$root/"* ]] || return 0
+    done
+    return 1
+}
+
+# Used only at Claude-capable business entry points.
+_mole_claude_desktop_candidate_allowed() {
+    ! _mole_claude_desktop_path "$1" || _mole_claude_desktop_can_clean
+}
+
+_mole_claude_desktop_final_guard() {
+    local previous="${_MOLE_CLAUDE_PREVIOUS_FINAL_GUARD:-}"
+    if [[ -n "$previous" ]] && declare -F "$previous" > /dev/null; then
+        "$previous" "$@" || return $?
+    fi
+    _mole_claude_desktop_can_clean
+}
+
+_claude_app_root_stamps() {
+    local root stamp rc
+    for root in "${_MOLE_BUNDLE_RESOLVER_APP_ROOTS[@]}"; do
+        rc=0
+        stamp=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+            "$STAT_BSD" -f '%HT:%d:%i:%.9Fm:%.9Fc' -- "$root" 2>&1 < /dev/null) || rc=$?
+        mole_rc_signal "$rc" && return "$rc"
+        case "$rc:$stamp" in
+            0:Directory:*) printf '%s\n' "$stamp" ;;
+            1:*": No such file or directory") printf '%s\n' missing ;;
+            *) return 1 ;;
+        esac
+    done
+}
+
+# Only a physical, unstaged APPL with its declared executable can authorize
+# the existing cleanup. A seen ID without this proof still vetoes the report.
+_claude_bind_install() {
+    local app="$1" plist="$1/Contents/Info.plist"
+    local before metadata metadata_id executable stamp
+    [[ "$app" == /* ]] || return 1
+    case "/${app#"$HOME"/}" in
+        */Caskroom/* | */.*/* | */.*.[aA][pP][pP] | */'('* | */'（'* | *.[aA][pP][pP]/*) return 1 ;;
+    esac
+    [[ $(cd -P -- "$app" 2> /dev/null && pwd -P) == "$app" && ! -L "$app/Contents" && ! -L "$plist" ]] || return 1
+    before=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$STAT_BSD" -f "$_MOLE_CLAUDE_STAT_FORMAT" -- "$app" "$plist") || return $?
+    metadata=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \
+        -c 'Print :CFBundlePackageType' -c 'Print :CFBundleExecutable' "$plist" 2> /dev/null) || return $?
+    mole_ascii_lowercase metadata_id "${metadata%%$'\n'*}"
+    [[ "$metadata_id" == "$_MOLE_CLAUDE_DESKTOP_ID" && "$metadata" == *$'\nAPPL\n'* ]] || return 1
+    executable="${metadata#*$'\nAPPL\n'}"
+    case "$executable" in "" | . | .. | */* | *[[:cntrl:]]*) return 1 ;; esac
+    executable="$app/Contents/MacOS/$executable"
+    stamp=$(_mole_claude_bundle_identity "$app" "$executable") || return $?
+    [[ "${stamp%$'\n'*}" == "$before" ]] || return 1
+    _MOLE_CLAUDE_APP="$app"
+    _MOLE_CLAUDE_EXECUTABLE="$executable"
+    _MOLE_CLAUDE_APP_ID="$stamp"
+}
+
+prepare_claude_desktop_cleanup() {
+    local path lower home rc=0 need_scan=false
+    _mole_lower_home home
+    for path in "${_MOLE_CLAUDE_REVIEW_PATHS[@]}"; do
+        mole_ascii_lowercase lower "$path"
+        _MOLE_CLAUDE_REVIEW_ROOTS+=("$home/$lower")
+        [[ ! -e "$HOME/$path" || -L "$HOME/$path" ]] || need_scan=true
+    done
+    [[ "$need_scan" == true ]] || return 0
+    local roots_before
+    roots_before=$(_claude_app_root_stamps) || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 ]] || return 0
+
+    bundle_has_installed_app "$_MOLE_CLAUDE_DESKTOP_ID" \
+        "$((SECONDS + ${MOLE_TIMEOUT_HINT_SCAN_SEC%%.*}))" _claude_bind_install || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -ne 1 ]] || _MOLE_CLAUDE_ROOT_STAMP="$roots_before"
+    return 0
+}
+
+report_claude_desktop_leftovers() {
+    [[ -n "${_MOLE_CLAUDE_ROOT_STAMP:-}" ]] || return 0
+    local rc=0 hit running roots_after heading=false path
+    hit=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" mdfind \
+        "kMDItemCFBundleIdentifier == '$_MOLE_CLAUDE_DESKTOP_ID'c" < /dev/null 2>&1) || rc=$?
+    [[ -n "$hit" || $rc -ne 0 ]] || mole_spotlight_answers_bundle_queries || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 && -z "$hit" ]] || return 0
+    running=$(run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" lsappinfo list 2> /dev/null < /dev/null) || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 ]] || return 0
+    /usr/bin/grep -Fqi -- '"CFBundleIdentifier"="'"$_MOLE_CLAUDE_DESKTOP_ID"'"' <<< "$running" || rc=$?
+    [[ $rc -eq 1 ]] || return 0
+    rc=0
+    roots_after=$(_claude_app_root_stamps) || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 && "$roots_after" == "$_MOLE_CLAUDE_ROOT_STAMP" ]] || return 0
+
+    for path in "${_MOLE_CLAUDE_REVIEW_PATHS[@]}"; do
+        path="$HOME/$path"
+        [[ -e "$path" && ! -L "$path" ]] || continue
+        if [[ "$heading" == false ]]; then
+            note_activity
+            mole_review_row "Claude Desktop leftovers · Review only"
+            heading=true
+        fi
+        printf '    '
+        format_path_link "$path"
+        printf '\n'
+    done
+    return 0
+}
+
 # Orphaned app data sweep.
 clean_orphaned_app_data() {
     if ! ls "$HOME/Library/Caches" > /dev/null 2>&1; then
@@ -1218,7 +1377,7 @@ clean_orphaned_app_data() {
 
     # The bundle name may vary across versions; only vm_bundles holds the VM.
     local claude_vm_root="$HOME/Library/Application Support/Claude/vm_bundles"
-    if [[ -d "$claude_vm_root" ]]; then
+    if [[ -d "$claude_vm_root" ]] && ! _mole_claude_desktop_path "$claude_vm_root"; then
         local claude_scan_file=""
         claude_scan_file=$(create_temp_file) || {
             rm -f -- "$installed_bundles" 2> /dev/null || true # SAFE: exact tracked temp file created above
@@ -1339,6 +1498,7 @@ clean_orphaned_app_data() {
                 fi
                 for match in "${matches[@]}"; do
                     [[ -e "$match" ]] || continue
+                    _mole_claude_desktop_path "$match" && continue
                     iteration_count=$((iteration_count + 1))
                     if [[ $iteration_count -gt $MOLE_MAX_ORPHAN_ITERATIONS ]]; then
                         break
