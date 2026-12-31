@@ -214,6 +214,20 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "brew info runs without downloading install counts" {
+    run env -u HOMEBREW_NO_ANALYTICS HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/brew.sh"
+
+brew() { printf '%s no_analytics=%s\n' "$*" "${HOMEBREW_NO_ANALYTICS:-}"; }
+_mole_brew_cask_info slack
+EOF
+
+    [ "$status" -eq 0 ]
+    [ "$output" = "info --cask slack no_analytics=1" ]
+}
+
 @test "brew uninstall preserves an interrupted app size probe" {
     mkdir -p "$HOME/Applications/Probe.app"
 
