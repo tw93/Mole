@@ -3,13 +3,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
+// Match the shell and analyze spinner's centered 2x2 shape in lib/core/ui.sh.
 var tuiSpinnerFrames = []string{"⠖", "⠲", "⠴", "⠦"}
 
 type aiTUITickMsg time.Time
@@ -102,6 +103,17 @@ func (m aiTUIModel) executeCleanCmd(dryRun bool) tea.Cmd {
 		res, err := cleaner.ExecutePlan(context.Background(), reg, plan, CleanOptions{DryRun: dryRun})
 		return aiTUICleanMsg{result: res, err: err}
 	}
+}
+
+func (m aiTUIModel) listViewport() int {
+	// Reserve rows for leading blank line, title, subtitle, blank line,
+	// blank line, footer, and optional confirm/status notice so the frame
+	// never overflows the terminal height.
+	reserved := 8
+	if m.confirming || m.statusNote != "" {
+		reserved += 2
+	}
+	return max(m.height-reserved, 5)
 }
 
 func (m aiTUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -200,7 +212,7 @@ func (m aiTUIModel) handleKey(key string) (tea.Model, tea.Cmd) {
 	}
 
 	total := len(m.report.Findings)
-	viewport := max(m.height-10, 5)
+	viewport := m.listViewport()
 
 	switch key {
 	case "esc":
@@ -218,6 +230,16 @@ func (m aiTUIModel) handleKey(key string) (tea.Model, tea.Cmd) {
 			if m.cursor >= m.offset+viewport {
 				m.offset = m.cursor - viewport + 1
 			}
+		}
+	case "pgup", "b":
+		m.cursor = max(0, m.cursor-viewport)
+		if m.cursor < m.offset {
+			m.offset = m.cursor
+		}
+	case "pgdown", "f":
+		m.cursor = min(total-1, m.cursor+viewport)
+		if m.cursor >= m.offset+viewport {
+			m.offset = m.cursor - viewport + 1
 		}
 	case " ", "space":
 		f := m.report.Findings[m.cursor]
@@ -326,107 +348,234 @@ func (m aiTUIModel) selectedCount() int {
 	return n
 }
 
-func (m aiTUIModel) View() tea.View {
-	var b strings.Builder
-
-	b.WriteString(paint(colorPurpleBold, "Mole AI Cleaner"))
-	if m.report != nil {
-		selCount, selBytes := m.selectedStats()
-		headerMeta := fmt.Sprintf("  %s selected (%d) · Total: %s · AI RAM: %.0f MB",
-			formatBytes(selBytes), selCount, formatBytes(m.report.Actionable), m.report.TotalRAMMB)
-		b.WriteString(paint(colorGray, headerMeta))
+func (m aiTUIModel) footerLine() string {
+	full := "↑↓ Move  |  Space Toggle  |  1/2/3 Tiers  |  A App  |  D Dry-run  |  Enter Clean  |  R Rescan  |  Q Quit"
+	medium := "↑↓ Move | Space Toggle | 1/2/3 Tiers | D Dry-run | Enter Clean | Q Quit"
+	compact := "↑↓ | Space | 1/2/3 | D Dry | Enter | Q Quit"
+	switch {
+	case m.width <= 0 || displayWidth(full) <= m.width:
+		return full
+	case displayWidth(medium) <= m.width:
+		return medium
+	default:
+		return compact
 	}
-	b.WriteString("\n\n")
+}
+
+// View renders the TUI using Mole's full-screen alternate buffer convention
+// (matching cmd/analyze/view.go and cmd/status/view.go).
+func (m aiTUIModel) View() tea.View {
+	view := tea.NewView(m.viewContent())
+	view.AltScreen = true
+	return view
+}
+
+func (m aiTUIModel) viewContent() string {
+	var b strings.Builder
+	fmt.Fprintln(&b)
+
+	// Header matching cmd/analyze/view.go ("Analyze Disk  (302.1 GB free)").
+	fmt.Fprint(&b, paint(colorPurpleBold, "AI Cleaner"))
+	if m.report != nil {
+		if m.report.DiskFree > 0 {
+			fmt.Fprintf(&b, "  %s", paint(colorGray, fmt.Sprintf("(%s free)", formatBytes(m.report.DiskFree))))
+		}
+		selCount, selBytes := m.selectedStats()
+		meta := fmt.Sprintf("  |  Selected: %s (%d)  |  AI RAM: %.0f MB",
+			formatBytes(selBytes), selCount, m.report.TotalRAMMB)
+		if m.width <= 0 || displayWidth("AI Cleaner  (999.9 GB free)"+meta) <= m.width {
+			fmt.Fprint(&b, paint(colorGray, meta))
+		} else {
+			shortMeta := fmt.Sprintf("  |  %s (%d) · %.0f MB RAM", formatBytes(selBytes), selCount, m.report.TotalRAMMB)
+			fmt.Fprint(&b, paint(colorGray, shortMeta))
+		}
+	}
+	fmt.Fprintln(&b)
 
 	if m.loading {
 		frame := tuiSpinnerFrames[m.spinFrame%len(tuiSpinnerFrames)]
 		elapsed := time.Since(m.startedAt).Seconds()
 		fmt.Fprintf(&b, "%s Scanning local AI caches, databases, and processes... %s\n",
-			paint(colorPurpleBold, frame), paint(colorGray, fmt.Sprintf("%.1fs · Q to quit", elapsed)))
-		return tea.NewView(b.String())
+			paint(colorCyan+colorBold, frame),
+			paint(colorGray, fmt.Sprintf("%.1fs", elapsed)),
+		)
+		fmt.Fprintln(&b)
+		fmt.Fprintln(&b, paint(colorGray, "Q Quit"))
+		return b.String()
 	}
+
 	if m.cleaning {
 		frame := tuiSpinnerFrames[m.spinFrame%len(tuiSpinnerFrames)]
-		fmt.Fprintf(&b, "%s Cleaning selected AI targets...\n", paint(colorPurpleBold, frame))
-		return tea.NewView(b.String())
+		actionLabel := "Cleaning selected AI targets"
+		if m.dryRun {
+			actionLabel = "Building dry-run preview"
+		}
+		fmt.Fprintf(&b, "%s %s, please wait...\n", paint(colorCyan+colorBold, frame), actionLabel)
+		return b.String()
 	}
+
 	if m.errMsg != "" {
-		b.WriteString(paint(colorRed, "Error: "+m.errMsg) + "\n")
-		return tea.NewView(b.String())
+		fmt.Fprintf(&b, "\n  %s\n\n", paint(colorRed, "Error: "+m.errMsg))
+		fmt.Fprintln(&b, paint(colorGray, "R Rescan  |  Q Quit"))
+		return b.String()
 	}
+
 	if m.result != nil {
 		renderCleanSummary(&b, m.result)
-		b.WriteString("\n" + paint(colorGray, "R Rescan  |  Enter/Q Quit") + "\n")
-		return tea.NewView(b.String())
+		fmt.Fprintln(&b)
+		fmt.Fprintln(&b, paint(colorGray, "R Rescan  |  Enter/Q Quit"))
+		return b.String()
 	}
+
 	if m.report == nil || len(m.report.Findings) == 0 {
-		b.WriteString(paint(colorGreen, "✓ No AI bloat found across registered tools.") + "\n\n")
-		b.WriteString(paint(colorGray, "R Rescan  |  Q Quit") + "\n")
-		return tea.NewView(b.String())
+		fmt.Fprintf(&b, "%s\n\n", paint(colorGray, "Select items to clean:"))
+		fmt.Fprintf(&b, "  %s\n\n", paint(colorGreen, "✓ No AI cache or bloat found across registered tools"))
+		fmt.Fprintln(&b, paint(colorGray, "R Rescan  |  Q Quit"))
+		return b.String()
 	}
 
-	viewport := max(m.height-10, 5)
-	end := min(m.offset+viewport, len(m.report.Findings))
-	pathWidth := max(m.width-44, 18)
+	total := len(m.report.Findings)
+	viewport := m.listViewport()
+	start := max(m.offset, 0)
+	end := min(start+viewport, total)
 
-	var lastTier Tier
-	for i := m.offset; i < end; i++ {
-		f := m.report.Findings[i]
-		if f.Tier != lastTier {
-			b.WriteString(paint(colorCyan, f.Tier.Title()) + "\n")
-			lastTier = f.Tier
+	subtitle := fmt.Sprintf("Select items to clean (%d–%d of %d · Total: %s):",
+		start+1, end, total, formatBytes(m.report.TotalBytes))
+	fmt.Fprintf(&b, "%s\n\n", paint(colorGray, subtitle))
+
+	maxBytes := int64(1)
+	for _, f := range m.report.Findings {
+		if f.Bytes > maxBytes {
+			maxBytes = f.Bytes
+		}
+	}
+
+	indexWidth := max(2, len(strconv.Itoa(total)))
+	barW := calculateAIBarWidth(m.width)
+	divider := paint(colorGray, "|")
+
+	// Fixed row columns:
+	// entryPrefix(3) + selectIcon(1) + space(1) + index(indexWidth) + "."(1) + space(1)
+	// + [bar(barW) + "  "(2)] + "|  "(3) + tierTag(3) + name(availName) + space(1) + size(10)
+	fixedCols := 24 + indexWidth
+	if barW > 0 {
+		fixedCols += barW + 2
+	}
+	nameWidth := max(12, m.width-fixedCols)
+
+	for idx := start; idx < end; idx++ {
+		f := m.report.Findings[idx]
+		isSelected := m.selected[f.ID]
+		isCursor := idx == m.cursor
+		isActionable := f.Action == ActionDelete || f.Action == ActionTruncate
+
+		percent := 0.0
+		if m.report.TotalBytes > 0 && f.Bytes > 0 {
+			percent = float64(f.Bytes) / float64(m.report.TotalBytes) * 100
 		}
 
-		pointer := "  "
-		if i == m.cursor {
-			pointer = paint(colorPurpleBold, "➤ ")
-		}
-
-		box := "○"
+		// Selection icon matching cmd/analyze/view.go.
+		selectIcon := paint(colorGray, "○")
+		nameColor := ""
 		switch {
-		case f.Action == ActionSkipAncestor || f.Action == ActionSkipLocked || f.Action == ActionSkipProtected:
-			box = paint(colorYellow, "◎")
-		case m.selected[f.ID]:
-			box = paint(colorGreen, "●")
+		case !isActionable:
+			selectIcon = paint(colorYellow, "◎")
+			nameColor = colorGray
+		case isSelected:
+			selectIcon = paint(colorGreen, "●")
+			nameColor = colorGreen
 		}
 
-		labelPath := f.Path
-		if ansi.StringWidth(labelPath) > pathWidth {
-			labelPath = ansi.TruncateLeft(labelPath, ansi.StringWidth(labelPath)-pathWidth+1, "…")
+		entryPrefix := "   "
+		numColor := ""
+		sizeColor := sizeColorForPercent(percent)
+		if isCursor {
+			entryPrefix = " " + paint(colorCyan+colorBold, "▶") + " "
+			if !isSelected {
+				nameColor = colorCyan
+			}
+			numColor = colorCyan
+			sizeColor = colorCyan
 		}
 
-		badge := ""
+		tierTag := fmt.Sprintf("T%d ", int(f.Tier))
+		tierColor := colorGray
+		switch f.Tier {
+		case TierSessions:
+			tierColor = colorBlue
+		case TierMemory:
+			tierColor = colorYellow
+		}
+
+		shortPath := displayPathWithHome(f.Path, m.env.Home)
+		label := f.AppID + " · " + shortPath
+
+		badgeText := ""
+		badgeColor := colorGray
 		switch f.Action {
 		case ActionSkipAncestor:
-			badge = " " + paint(colorYellow, "[HOSTING]")
+			badgeText = "hosting"
+			badgeColor = colorYellow
 		case ActionSkipLocked:
-			badge = " " + paint(colorYellow, "[LOCKED]")
+			badgeText = "locked"
+			badgeColor = colorYellow
 		case ActionSkipProtected:
-			badge = " " + paint(colorGray, "[SAFE]")
+			badgeText = "protected"
+			badgeColor = colorGray
 		case ActionTruncate:
-			badge = " " + paint(colorGray, "[TRUNC]")
+			badgeText = "truncate"
+			badgeColor = colorGray
 		}
 
-		fmt.Fprintf(&b, "%s%s %s  %s  %s%s\n",
-			pointer,
-			box,
-			fitCell(f.AppID, 11),
-			fitRight(formatBytes(f.Bytes), 9),
-			labelPath,
-			badge,
-		)
+		availName := nameWidth
+		if badgeText != "" && availName > displayWidth(badgeText)+18 {
+			availName -= displayWidth(badgeText) + 2
+		} else {
+			badgeText = ""
+		}
+
+		trimmedName := truncateMiddle(label, availName)
+		paddedName := fitCell(trimmedName, availName)
+		sizeText := fitRight(formatBytes(f.Bytes), 10)
+
+		var row strings.Builder
+		row.WriteString(entryPrefix)
+		row.WriteString(selectIcon)
+		row.WriteByte(' ')
+		row.WriteString(paint(numColor, fmt.Sprintf("%*d.", indexWidth, idx+1)))
+		row.WriteByte(' ')
+		if barW > 0 {
+			row.WriteString(coloredProgressBar(f.Bytes, maxBytes, percent, barW))
+			row.WriteString("  ")
+		}
+		row.WriteString(divider)
+		row.WriteString("  ")
+		row.WriteString(paint(tierColor, tierTag))
+		row.WriteString(paint(nameColor, paddedName))
+		row.WriteByte(' ')
+		row.WriteString(paint(sizeColor, sizeText))
+		if badgeText != "" {
+			row.WriteString("  ")
+			row.WriteString(paint(badgeColor, badgeText))
+		}
+		b.WriteString(row.String())
+		b.WriteByte('\n')
 	}
 
-	b.WriteString("\n")
+	fmt.Fprintln(&b)
+	fmt.Fprintln(&b, paint(colorGray, m.footerLine()))
+
 	if m.confirming {
 		selCount, selBytes := m.selectedStats()
-		b.WriteString(paint(colorYellow, fmt.Sprintf("Confirm cleanup of %d items (%s)? [Y/Enter confirm · N/Esc cancel]", selCount, formatBytes(selBytes))) + "\n")
-	} else {
-		if m.statusNote != "" {
-			b.WriteString(paint(colorYellow, m.statusNote) + "\n")
-		}
-		b.WriteString(paint(colorGray, "↑↓ Move  |  Space Toggle  |  1/2/3 Tiers  |  A App  |  D Dry-run  |  Enter Clean  |  R Rescan  |  Q Quit") + "\n")
+		fmt.Fprintln(&b)
+		fmt.Fprintf(&b, "%s  %s\n",
+			paint(colorYellow, fmt.Sprintf("Clean %d selected items (%s)?", selCount, formatBytes(selBytes))),
+			paint(colorGray, "Enter confirm  |  Esc cancel"),
+		)
+	} else if m.statusNote != "" {
+		fmt.Fprintln(&b)
+		fmt.Fprintln(&b, paint(colorYellow, m.statusNote))
 	}
 
-	return tea.NewView(b.String())
+	return b.String()
 }

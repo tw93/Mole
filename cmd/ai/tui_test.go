@@ -18,12 +18,14 @@ func TestAITUIModelSelectionAndRendering(t *testing.T) {
 
 	report := &ScanReport{
 		OS:         "darwin",
+		TotalBytes: 5000,
 		Actionable: 3000,
 		TotalRAMMB: 420.5,
+		DiskFree:   100 * 1000 * 1000 * 1000,
 		Findings: []Finding{
-			{ID: "f1", AppID: "claude", AppName: "Claude", Path: "/tmp/claude/cache", Tier: TierCaches, Bytes: 1000, Action: ActionDelete},
-			{ID: "f2", AppID: "trae-cn", AppName: "Trae CN", Path: "/tmp/trae/database.db", Tier: TierSessions, Bytes: 2000, Action: ActionSkipLocked, SkipReason: "locked by Trae CN"},
-			{ID: "f3", AppID: "antigravity", AppName: "Antigravity", Path: "/tmp/agy/implicit", Tier: TierMemory, Bytes: 2000, Action: ActionDelete},
+			{ID: "f1", AppID: "claude", AppName: "Claude", Path: home + "/.claude/cache/blob", Tier: TierCaches, Bytes: 1000, Action: ActionDelete},
+			{ID: "f2", AppID: "trae-cn", AppName: "Trae CN", Path: home + "/Library/Application Support/Trae CN/database.db", Tier: TierSessions, Bytes: 2000, Action: ActionSkipLocked, SkipReason: "locked by Trae CN"},
+			{ID: "f3", AppID: "antigravity", AppName: "Antigravity", Path: home + "/.gemini/antigravity/implicit", Tier: TierMemory, Bytes: 2000, Action: ActionDelete},
 		},
 	}
 
@@ -53,8 +55,24 @@ func TestAITUIModelSelectionAndRendering(t *testing.T) {
 		t.Error("pressing '3' should select actionable Tier 3 item f3")
 	}
 
-	view := m.View().Content
-	if !strings.Contains(view, "Mole AI Cleaner") || !strings.Contains(view, "[LOCKED]") || !strings.Contains(view, "420 MB") {
-		t.Errorf("TUI View missing expected content:\n%s", view)
+	view := m.View()
+	if !view.AltScreen {
+		t.Error("TUI View must enable AltScreen to match Mole analyze/status standard")
+	}
+	content := view.Content
+	for _, want := range []string{"AI Cleaner", "100.0 GB free", "420 MB", "▶", "T1 ", "T2 ", "T3 ", "locked", "~/.claude/cache/blob"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("TUI View missing %q:\n%s", want, content)
+		}
+	}
+
+	// Verify no rendered line exceeds terminal width across standard sizes.
+	for _, w := range []int{80, 96, 120} {
+		m.width = w
+		for _, line := range strings.Split(m.View().Content, "\n") {
+			if got := displayWidth(line); got > w {
+				t.Errorf("width=%d: line width %d exceeds terminal width: %q", w, got, line)
+			}
+		}
 	}
 }
