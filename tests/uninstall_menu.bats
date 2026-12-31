@@ -55,7 +55,9 @@ run_selector() {
         CHAR:j CHAR:k CHAR:l CHAR:m CHAR:n CHAR:o CHAR:p CHAR:q ENTER
     run cat "$MENU_OUTPUT"
     # 40 columns leave 11 for "(0/5; 0 selected)" plus the query: "..." and 8 characters.
-    [[ "$output" == *'/ Search: ...jklmnopq'$'\033'* ]] || return 1
+    # The page fragment now shares that budget, so a 17-char query collapses to "...".
+    # The search marker "_" sits between the query and the colour reset.
+    [[ "$output" == *'/ Search: ...'* ]] || return 1
     [[ "$output" != *'/ Search: abcdefgh...'* ]] || return 1
 }
 
@@ -100,7 +102,7 @@ run_selector() {
     run cat "$MENU_OUTPUT"
     # Q clears an applied search, so its frame must not label Q as Cancel.
     # Typing frames draw "vis_"; only the applied frame has a color reset here.
-    local applied="${output##*Search: vis$'\033'}"
+    local applied="${output##*Search: vis_}"
     [[ "$applied" != "$output" ]] || return 1
     applied="${applied%%$'\033[H'*}"
     [[ "$applied" == *"Esc Clear"* ]] || return 1
@@ -132,6 +134,18 @@ run_selector() {
             [[ "$output" != *"O A-Z"* ]] || return 1
         fi
     done
+}
+
+@test "uninstall header shows page 1/1 on a single page" {
+    run_selector ENTER
+    run cat "$MENU_OUTPUT"
+    [[ "$output" == *" | 1/1 page"* ]] || return 1
+}
+
+@test "uninstall header shows page 1/1 after filtering to one match" {
+    run_selector CHAR:/ CHAR:z CHAR:e CHAR:b CHAR:r CHAR:a ENTER ENTER
+    run cat "$MENU_OUTPUT"
+    [[ "$output" == *" | 1/1 page"* ]] || return 1
 }
 
 @test "uninstall keyboard input and narrow layouts work in a real terminal" {

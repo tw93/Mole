@@ -144,6 +144,50 @@ def check_term_without_keypress():
             os.close(master)
 
 
+def check_paging():
+    # A short window splits 41 items across several pages; paging right
+    # advances the page number from 1/N to 2/N.
+    with tempfile.TemporaryDirectory(prefix="mole-menu-paging-") as home:
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, bytes([12, 0, 120, 0, 0, 0, 0, 0]))
+        env = dict(os.environ, HOME=home, TERM="xterm-256color",
+                   MOLE_TEST_MODE="1", MOLE_TEST_NO_AUTH="1", TEST_ROOT=str(root))
+
+        def own_terminal():
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        process = subprocess.Popen(
+            ["/bin/bash", "--noprofile", "--norc", "-c", child_script],
+            stdin=slave, stdout=slave, stderr=slave, env=env,
+            preexec_fn=own_terminal)
+        output = b''
+        try:
+            output = read_until(master, output, b'selected', 10)
+            assert b' | 1/' in output, ('missing first-page marker', output[-500:])
+            mark = len(output)
+            os.write(master, b'\x1b[C')  # RIGHT arrow -> next page
+            output = read_until(master, output[mark:], b'selected', 5)
+            assert b' | 2/' in output, ('missing second-page marker', output[-500:])
+            print('PASS: paging advances 1/N -> 2/N')
+        finally:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except PermissionError:
+                    process.kill()
+                deadline = time.monotonic() + 5
+                while process.poll() is None and time.monotonic() < deadline:
+                    if select.select([master], [], [], .02)[0]:
+                        try:
+                            os.read(master, 65536)
+                        except OSError:
+                            break
+                process.wait(timeout=5)
+            os.close(slave)
+            os.close(master)
+
+
 def check_word_search():
     # Words match in any order; one missing word empties the list; an extra
     # space, and a glob character, stay literal.
@@ -172,9 +216,11 @@ def check_word_search():
                 mark = len(output)
                 os.write(master, term)
                 output = read_until(master, output, b'Search: ' + term + b'_', 5)
-                output = read_until(master, output[mark:], b'selected)', 5)
+                output = read_until(master, output[mark:], b'selected', 5)
                 # The header counts the matches of the 41 rows; the list follows it.
                 assert (b'(1/41;' if found else b'(0/41;') in output, (term, output[-200:])
+                # 41 rows fit one page at 40 lines: the page fragment must show.
+                assert b' | 1/1 page' in output, (term, output[-200:])
                 print('PASS: search for', term.decode(), 'found' if found else 'empty')
             finally:
                 if process.poll() is None:
@@ -234,7 +280,7 @@ def check_search_steps(label, steps, script=child_script, total=41, extra_env=()
                 if not shown:
                     continue
                 # The header counts the matches; the list follows it.
-                output = read_until(master, output[output.rindex(marker):], b'selected)', 5)
+                output = read_until(master, output[output.rindex(marker):], b'selected', 5)
                 assert b'(%d/%d;' % (count, total) in output, (shown, output[-200:])
             print('PASS:', label)
         finally:
@@ -344,3 +390,4 @@ check_word_search_steps()
 check_non_ascii_search()
 check_failed_composing()
 check_term_without_keypress()
+check_paging()

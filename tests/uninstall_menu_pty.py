@@ -96,7 +96,9 @@ def check_menu(columns, exported=True):
             assert len(app_rows) == 5 and 'Zebra' in app_rows[0] and 'alph' in app_rows[-1], app_rows
             assert_fits(frame, 16, columns)
             # An unrecognized sequence (Shift+Up) must not leak bytes into
-            # the query, while a later paste is still kept whole.
+            # the query, while a later paste is still kept whole. The width
+            # guard drops the page fragment on narrow windows, so the query
+            # shows in full even at 40 columns.
             os.write(master, b'/vIs')
             receive(b'/ Search: vIs_')
             os.write(master, b'\x1b[1;2A')
@@ -107,7 +109,11 @@ def check_menu(columns, exported=True):
             # Wait for Enter to apply (editing frames also show Esc Clear).
             if b'Enter Save' not in frame:
                 frame += receive(b'Enter Save')
-            assert '(1/5; 0 selected)' in plain(frame), plain(frame)
+            if columns >= 60:
+                assert '(1/5; 0 selected | 1/1 page)' in plain(frame), plain(frame)
+            else:
+                # Narrow window drops the page fragment to keep the header on one row.
+                assert '(1/5; 0 selected' in plain(frame), plain(frame)
             assert_fits(frame, 16, columns)
             os.write(master, b' ')
             receive(b'1 selected')
