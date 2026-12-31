@@ -596,6 +596,26 @@ func (c *Collector) collectDiskIO(now time.Time) DiskIOStatus {
 	}
 }
 
+// readDriveCounters reads every drive on its own. A virtual drive such as
+// Google Drive's looks like a fixed disk but has no counters, and it must not
+// hide the activity of the others. It fails only when no drive answered.
+func readDriveCounters(drives []string, read func(string) (diskCounter, error)) (map[string]diskCounter, error) {
+	counters := make(map[string]diskCounter, len(drives))
+	var firstErr error
+	for _, drive := range drives {
+		counter, err := read(drive)
+		if err == nil {
+			counters[drive] = counter
+		} else if firstErr == nil {
+			firstErr = err
+		}
+	}
+	if len(counters) == 0 {
+		return nil, firstErr
+	}
+	return counters, nil
+}
+
 func counterDelta(current, previous uint64) uint64 {
 	if current < previous {
 		return 0
