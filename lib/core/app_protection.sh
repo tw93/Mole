@@ -1331,6 +1331,14 @@ _mole_spelling_whitelisted() {
 }
 
 _mole_uninstall_lower() {
+    # bin/uninstall.sh exports LC_ALL=C, where only ASCII letters change.
+    # Avoid starting tr for every name in a shared folder.
+    if [[ "${LC_ALL:-}" == C ]]; then
+        local lowered
+        mole_ascii_lowercase lowered "${1:-}"
+        printf '%s' "$lowered"
+        return
+    fi
     printf '%s' "${1:-}" | /usr/bin/tr '[:upper:]' '[:lower:]'
 }
 
