@@ -4061,6 +4061,76 @@ SCRIPT
     [[ -e "$target_dir/old.log" ]]
 }
 
+@test "privileged paths are checked against every parent with one stat" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+counting_stat() {
+    echo stat >> "$HOME/stat-calls"
+    if [[ -z "${FAKE_LINE:-}" ]]; then
+        /usr/bin/stat "$@"
+        return
+    fi
+    # Every parent is root-owned and 0755, except the one FAKE_LINE replaces.
+    shift
+    local parent
+    for parent in "$@"; do
+        if [[ "$parent" != "$FAKE_PARENT" ]]; then
+            echo "0 755 Directory"
+        elif [[ "$FAKE_LINE" != missing ]]; then
+            echo "$FAKE_LINE"
+        fi
+    done
+}
+STAT_BSD=counting_stat
+check() {
+    : > "$HOME/stat-calls"
+    if _mole_privileged_path_has_mutable_ancestor "$1"; then
+        printf '%s mutable\n' "$2"
+    else
+        printf '%s immutable calls=%s\n' "$2" "$(grep -c stat "$HOME/stat-calls")"
+    fi
+}
+check /private/var/db/item system
+check /var/db/item link
+check var/db/item relative
+mkdir -p "$HOME/locked"
+chmod 0555 "$HOME/locked"
+FAKE_PARENT=/ FAKE_LINE="0 755 Directory" check "$HOME/locked/item" writable
+check /private/tmp/item sticky
+check /private/var/db/no-such-folder/item unreadable
+FAKE_PARENT=/private/var FAKE_LINE="0 755 Directory" check /private/var/db/item fake
+FAKE_PARENT=/private/var FAKE_LINE="501 755 Directory" check /private/var/db/item owner
+FAKE_PARENT=/private/var FAKE_LINE="0 775 Directory" check /private/var/db/item group
+FAKE_PARENT=/ FAKE_LINE="0 757 Directory" check /private/var/db/item root
+FAKE_PARENT=/private/var FAKE_LINE="0 755 Symbolic Link" check /private/var/db/item swapped
+FAKE_PARENT=/private/var/db FAKE_LINE="garbage" check /private/var/db/item garbage
+FAKE_PARENT=/private/var/db FAKE_LINE="missing" check /private/var/db/item missing
+STAT_BSD=/usr/bin/stat
+(
+    ulimit -f 0
+    _mole_privileged_path_has_mutable_ancestor /private/var/db/item || echo "full disk immutable"
+)
+SCRIPT
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local expected="system immutable calls=1
+link mutable
+relative mutable
+writable mutable
+sticky mutable
+unreadable mutable
+fake immutable calls=1
+owner mutable
+group mutable
+root mutable
+swapped mutable
+garbage mutable
+missing mutable
+full disk immutable"
+    [[ "$output" == "$expected" ]] || { echo "$output"; return 1; }
+}
+
 @test "safe_sudo_find_delete treats a user-owned 0555 parent as mutable" {
     local target_dir="$TEST_DIR/sudo-owner-mutable-parent"
     local script="$TEST_DIR/sudo-owner-mutable-parent-test.sh"
