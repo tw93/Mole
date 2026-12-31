@@ -28,6 +28,30 @@ setup() {
     source "$PROJECT_ROOT/lib/core/app_protection.sh"
 }
 
+@test "uninstall name folding skips tr in the C locale and preserves UTF-8 case mapping" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" LC_ALL=C /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+sample=$'ABCDEFGHIJKLMNOPQRSTUVWXYZ-_.%\200\377Z'
+expected=$(printf '%s' "$sample" | /usr/bin/tr '[:upper:]' '[:lower:]')
+[[ "$(_mole_uninstall_lower "$sample")" == "$expected" ]] || exit 1
+# Trace the call because the absolute /usr/bin/tr path bypasses a PATH shim.
+(
+    set -x
+    _mole_uninstall_lower 'ÉCRIVAIN Pro'
+) 2> "$HOME/fold.trace"
+[[ "$(<"$HOME/fold.trace")" != *"/usr/bin/tr "* ]] || { cat "$HOME/fold.trace"; exit 1; }
+printf '\n'
+LC_ALL=en_US.UTF-8 _mole_uninstall_lower 'ÉCRIVAIN Pro'
+printf '\n'
+unset LC_ALL LC_CTYPE
+LANG=en_US.UTF-8 _mole_uninstall_lower 'ÉCRIVAIN Pro'
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = $'Écrivain pro\nécrivain pro\nécrivain pro' ]
+}
+
 @test "find_app_files detects lowercase-hyphen variant (maestro-studio)" {
     mkdir -p "$HOME/.config/maestro-studio"
     echo "test" > "$HOME/.config/maestro-studio/config.json"
