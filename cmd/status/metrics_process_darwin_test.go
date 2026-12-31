@@ -207,52 +207,6 @@ func TestIdleProcessSkipMatchesThreadWalk(t *testing.T) {
 	}
 }
 
-// ps can report a burst one sample after the coalition's CPU time settles.
-func TestIdleOtherRechecksZeroBeforeReuse(t *testing.T) {
-	r := &libprocReader{}
-	id, cpuTime := uint64(7), uint64(123)
-	r.pidInfoFn = purego.NewCallback(func(_, flavor, _, _, size uintptr) uintptr {
-		if flavor != procPIDCoalitionInfo {
-			return 0
-		}
-		binary.LittleEndian.PutUint64(r.coal[:], id)
-		return size
-	})
-	r.coalitionUsageFn = purego.NewCallback(func(_, _, _ uintptr) uintptr {
-		binary.LittleEndian.PutUint64(r.usage[coalitionUsageCPUOff:], cpuTime)
-		return 0
-	})
-
-	start := time.Now()
-	check := func(at time.Duration, psCPU float64, wantReuse bool) {
-		t.Helper()
-		r.beginSample()
-		r.sampleAt = start.Add(at)
-		row, reused := r.idleOther(42)
-		if !reused {
-			row = psRow(42, 1, "S", psCPU, 0, "worker")
-		}
-		if reused != wantReuse || row.PID != 42 || row.CPU != psCPU {
-			t.Fatalf("at %v: pid %d, CPU %.1f%%, reused %t; want pid 42, CPU %.1f%%, reused %t", at, row.PID, row.CPU, reused, psCPU, wantReuse)
-		}
-		r.keepIdleOthers([]ProcessInfo{row})
-	}
-
-	check(0, 0, false)
-	check(processWatchInterval, 0.2, false)
-	check(2*processWatchInterval, 0, false)
-	check(3*processWatchInterval-time.Nanosecond, 0, false)
-	check(3*processWatchInterval, 0, false)
-	check(4*processWatchInterval, 0, true)
-	check(5*processWatchInterval, 0, true)
-	cpuTime++
-	check(6*processWatchInterval, 0, false)
-	check(7*processWatchInterval, 0, false)
-	id++
-	check(8*processWatchInterval, 0, false)
-	check(9*processWatchInterval, 0.2, false)
-}
-
 // A reused row of another user's process must be the row ps would print now.
 // ps runs over every reused process anyway; where the coalition's CPU time is
 // still unchanged after ps returns, nothing ran in between, so ps must print

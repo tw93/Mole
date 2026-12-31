@@ -2292,6 +2292,7 @@ find_app_files() {
     if [[ "$bundle_id_valid" == true && "$darwin_id" != com.apple.webkit && "$darwin_id" != com.apple.webkit.* ]]; then
         # Darwin keeps both the bundle directory and app-specific WebKit
         # directories in C and T. Resolve each independently, never via TMPDIR.
+        local darwin_cache_root=""
         local darwin_kind darwin_root darwin_rc darwin_leaf darwin_path helper
         local -a darwin_leaves=("$bundle_id")
         for helper in "${UNINSTALL_WEBKIT_HELPERS[@]}"; do
@@ -2311,6 +2312,7 @@ find_app_files() {
             darwin_root="${darwin_root%/}"
             [[ $darwin_rc -eq 0 && "$darwin_root" == /*/"$darwin_kind" &&
                 ! -L "$darwin_root" && -d "$darwin_root" && -O "$darwin_root" ]] || continue
+            [[ "$darwin_kind" != C ]] || darwin_cache_root="$darwin_root"
             for darwin_leaf in "${darwin_leaves[@]}"; do
                 darwin_path="$darwin_root/$darwin_leaf"
                 [[ ! -L "$darwin_path" && -d "$darwin_path" && -O "$darwin_path" ]] || continue
