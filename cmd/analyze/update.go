@@ -775,9 +775,17 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 		m.cancelOverviewScans([]string{m.path})
 		m.invalidateCacheTree(m.path)
+		// An overview shortcut can skip a parent that is still cached.
+		for path := range m.cache {
+			if pathIsWithin(m.path, path) {
+				delete(m.cache, path)
+			}
+		}
 		for i := range m.history {
 			if m.history[i].IsOverview {
 				markRemovedOverviewRowsPending(m.history[i].Entries, []string{m.path})
+			} else {
+				m.history[i].NeedsRefresh = true
 			}
 		}
 		m.status = "Refreshing..."
