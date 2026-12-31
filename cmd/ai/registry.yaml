@@ -1,0 +1,360 @@
+# Mole AI Cleaner declarative target registry.
+# Embedded into the mo ai binary and extensible via ~/.config/mole/ai-rules.yaml.
+#
+# Supported path variables (resolved cross-platform on macOS, Linux, and Windows):
+#   ~                 User home directory
+#   $APP_SUPPORT      macOS: ~/Library/Application Support | Linux: ~/.config | Windows: %APPDATA%
+#   $LOCAL_APP_DATA   macOS: ~/Library/Caches | Linux: ~/.cache | Windows: %LOCALAPPDATA%
+#   $DATA_DIR         macOS: ~/Library/Application Support | Linux: ~/.local/share | Windows: %LOCALAPPDATA%
+#   $STATE_DIR        macOS: ~/.local/state | Linux: ~/.local/state | Windows: %LOCALAPPDATA%
+#   $DARWIN_C         macOS: getconf DARWIN_USER_CACHE_DIR | Linux: $XDG_CACHE_HOME | Windows: %LOCALAPPDATA%\Temp
+#   $DARWIN_T         macOS: getconf DARWIN_USER_TEMP_DIR | Linux: $TMPDIR | Windows: %TEMP%
+#   $SYS_TMP          macOS: /private/tmp | Linux: /tmp | Windows: %TEMP%
+
+apps:
+  - id: antigravity
+    name: "Antigravity & Gemini"
+    process_patterns:
+      - "/Applications/Antigravity.app"
+      - "Antigravity"
+      - "language_server"
+      - "agy"
+      - "Gemini"
+    quit_app_name: "Antigravity"
+    tier1_caches:
+      - path: "$APP_SUPPORT/antigravity/{Cache,Code Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache,GraphiteDawnCache,GPUPersistentCache}/*"
+        category: "cache"
+      - path: "$APP_SUPPORT/antigravity/Partitions/*/{Cache,Code Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache}/*"
+        category: "cache"
+      - path: "~/.gemini/{antigravity,antigravity-cli}/cache/marketplaces/*"
+        category: "cache"
+      - path: "~/.gemini/{antigravity,antigravity-cli}/log/*"
+        category: "logs"
+        skip_today_log: true
+      - path: "~/.gemini/{antigravity,antigravity-cli}/crashes/*"
+        category: "logs"
+      - path: "~/Library/WebKit/com.google.GeminiMacOS/WebsiteData/*"
+        category: "cache"
+        os: ["darwin"]
+      - path: "~/Library/HTTPStorages/com.google.antigravity/*"
+        category: "cache"
+        os: ["darwin"]
+      - path: "$DARWIN_C/com.google.antigravity.helper/*"
+        category: "cache"
+        os: ["darwin"]
+      - path: "$DARWIN_C/com.google.GeminiMacOS/*"
+        category: "cache"
+        os: ["darwin"]
+      - path: "$APP_SUPPORT/Google/Chrome-headless/scoped_dir*"
+        category: "tmp"
+        require_process_gone: "Chrome-headless"
+    tier2_sessions:
+      - path: "~/.gemini/{antigravity,antigravity-cli}/conversations/*"
+        category: "sessions"
+        requires_unlocked: true
+        skip_active_conversation: true
+      - path: "~/.gemini/{antigravity,antigravity-cli}/brain/*"
+        category: "sessions"
+        requires_unlocked: true
+        skip_active_conversation: true
+        exclude_subpath_names: ["tempmediaStorage"]
+      - path: "~/.gemini/{antigravity,antigravity-cli}/annotations/*"
+        category: "sessions"
+        skip_active_conversation: true
+      - path: "~/.gemini/antigravity-cli/history.jsonl"
+        category: "sessions"
+        action: "truncate"
+    tier3_memory:
+      - path: "~/.gemini/{antigravity,antigravity-cli}/implicit/*"
+        category: "memory"
+    preserve:
+      - "~/.gemini/bin/**"
+      - "~/.gemini/config/**"
+      - "~/.gemini/*/plugin_bin/**"
+      - "~/.gemini/*/plugin_data/**"
+      - "*antigravity-oauth-token*"
+      - "*credential-user-scope*"
+      - "*app_storage.json"
+      - "*conversation_summaries.db*"
+
+  - id: claude
+    name: "Claude (Code & Desktop)"
+    process_patterns:
+      - "claude"
+      - "Claude.app"
+      - "Claude.exe"
+    quit_app_name: "Claude"
+    tier1_caches:
+      - path: "~/.claude/{cache,telemetry,paste-cache,shell-snapshots}/*"
+        category: "cache"
+      - path: "~/.claude/stats-cache.json"
+        category: "cache"
+      - path: "~/.claude/mcp-needs-auth-cache.json"
+        category: "cache"
+      - path: "~/.claude/plugins/plugin-directory-cache-v2.json*"
+        category: "cache"
+      - path: "~/.claude/plugins/plugin-catalog-cache.json"
+        category: "cache"
+      - path: "$DARWIN_C/com.anthropic.claudefordesktop*/*"
+        category: "cache"
+        os: ["darwin"]
+      - path: "~/Library/Caches/com.anthropic.claudefordesktop*/*"
+        category: "cache"
+        os: ["darwin"]
+      - path: "$APP_SUPPORT/Claude/{Cache,Code Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache,GraphiteDawnCache}/*"
+        category: "cache"
+    tier2_sessions:
+      - path: "~/.claude/projects/*/*.jsonl"
+        category: "sessions"
+        requires_unlocked: true
+      - path: "~/.claude/{file-history,backups,install-backups,session-env,tasks,sessions}/*"
+        category: "sessions"
+      - path: "~/.claude/history.jsonl"
+        category: "sessions"
+        action: "truncate"
+    tier3_memory:
+      - path: "~/.claude/projects/*/memory/*"
+        category: "memory"
+    preserve:
+      - "~/.claude.json"
+      - "~/.claude/settings.json"
+      - "~/.claude/settings.local.json"
+      - "~/.claude/skills/**"
+      - "~/.claude/commands/**"
+      - "~/.claude/agents/**"
+      - "~/.claude/hooks/**"
+      - "~/.claude/scripts/**"
+      - "~/.claude/plugins/installed_plugins.json"
+      - "~/.claude/plugins/known_marketplaces.json"
+      - "~/.claude/plugins/marketplaces/**"
+      - "~/.claude/plugins/cache/**"
+
+  - id: opencode
+    name: "OpenCode"
+    process_patterns:
+      - "opencode"
+      - "opencode serve"
+      - "opencode-pty"
+    quit_app_name: "opencode"
+    tier1_caches:
+      - path: "$DATA_DIR/opencode/log/*"
+        category: "logs"
+      - path: "$DATA_DIR/opencode/tool-output/*"
+        category: "cache"
+      - path: "~/.local/share/opencode/log/*"
+        category: "logs"
+      - path: "~/.local/share/opencode/tool-output/*"
+        category: "cache"
+      - path: "~/.cache/opencode/*"
+        category: "cache"
+        exclude_subpath_names: ["bin"]
+    tier2_sessions:
+      - path: "~/.local/share/opencode/opencode.db*"
+        category: "sessions"
+        requires_unlocked: true
+      - path: "$DATA_DIR/opencode/opencode.db*"
+        category: "sessions"
+        requires_unlocked: true
+      - path: "~/.local/share/opencode/{snapshot,shell}/*"
+        category: "sessions"
+        requires_unlocked: true
+      - path: "~/.local/state/opencode/latest"
+        category: "sessions"
+      - path: "~/.local/state/opencode/prompt-history.jsonl"
+        category: "sessions"
+        action: "truncate"
+    tier3_memory:
+      - path: "$DARWIN_T/.bun-*"
+        category: "tmp"
+        requires_unlocked: true
+        warning: "Stop stale opencode serve daemons first to release .bun-* libraries"
+    preserve:
+      - "~/.config/opencode/**"
+      - "~/.local/state/opencode/model.json"
+      - "~/.local/state/opencode/service.json"
+      - "~/.cache/opencode/bin/**"
+
+  - id: trae-cn
+    name: "Trae CN & Global"
+    process_patterns:
+      - "/Applications/Trae CN.app"
+      - "Trae CN Helper"
+      - "/Applications/Trae.app"
+      - "Trae.exe"
+      - "trae-cn"
+    quit_app_name: "Trae CN"
+    tier1_caches:
+      - path: "$APP_SUPPORT/{Trae CN,Trae}/{Cache,CachedData,Code Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache,GraphiteDawnCache}/*"
+        category: "cache"
+      - path: "$APP_SUPPORT/{Trae CN,Trae}/Partitions/*/{Cache,Code Cache,Service Worker,GPUCache,DawnWebGPUCache,DawnGraphiteCache}/*"
+        category: "cache"
+      - path: "$APP_SUPPORT/{Trae CN,Trae}/logs/*"
+        category: "logs"
+      - path: "$APP_SUPPORT/{Trae CN,Trae}/WebStorage/*"
+        category: "cache"
+      - path: "$APP_SUPPORT/{Trae CN,Trae}/Crashpad/{pending,completed}/*"
+        category: "logs"
+      - path: "~/.trae-cn/{dl_cache,.thumbnails,hub_event_cache,install-backups,trash-transit}/*"
+        category: "cache"
+      - path: "~/Library/HTTPStorages/cn.trae.app/*"
+        category: "cache"
+        os: ["darwin"]
+      - path: "$DARWIN_C/{cn.trae.*,com.trae.*}/*"
+        category: "cache"
+        os: ["darwin"]
+    tier2_sessions:
+      - path: "$APP_SUPPORT/{Trae CN,Trae}/ModularData/ai-agent/database.db*"
+        category: "sessions"
+        requires_unlocked: true
+      - path: "$APP_SUPPORT/{Trae CN,Trae}/ModularData/ai-agent/{snapshot,sandbox}/*"
+        category: "sessions"
+        requires_unlocked: true
+      - path: "$APP_SUPPORT/{Trae CN,Trae}/User/History/*"
+        category: "sessions"
+      - path: "~/.trae-cn/{attachments,trae-browser-screenshots,screenshots}/*"
+        category: "sessions"
+    tier3_memory:
+      - path: "~/.trae-cn/memory/*"
+        category: "memory"
+      - path: "~/.trae-cn/work/*"
+        category: "memory"
+        warning: "Contains agent-generated build and scratch workspaces"
+    preserve:
+      - "~/.trae-cn/{extensions,builtin,mcps,plugins,tools,skills,commands,builtin_skills}/**"
+      - "~/.trae-cn/user_rules.md"
+      - "~/.trae-cn/trae-jwt-token"
+      - "~/.trae-cn/installed-plugins.json"
+      - "~/.trae-cn/skill-config.json"
+      - "$APP_SUPPORT/{Trae CN,Trae}/User/settings.json"
+      - "$APP_SUPPORT/{Trae CN,Trae}/User/keybindings.json"
+      - "$APP_SUPPORT/{Trae CN,Trae}/User/globalStorage/**"
+
+  - id: deepseek
+    name: "DeepSeek Harness"
+    process_patterns:
+      - "DeepSeek Harness"
+      - "com.deepseek.dsh"
+      - "dsh-desktop"
+    quit_app_name: "DeepSeek Harness"
+    tier1_caches:
+      - path: "$APP_SUPPORT/@deepseek-ai/dsh-desktop/{Cache,Code Cache,GPUCache,GraphiteDawnCache,DawnWebGPUCache,DawnGraphiteCache,WebStorage}/*"
+        category: "cache"
+      - path: "$APP_SUPPORT/DeepSeek Harness/Computer Use/*"
+        category: "cache"
+      - path: "~/Library/WebKit/deepseek/*"
+        category: "cache"
+        os: ["darwin"]
+      - path: "~/Library/HTTPStorages/com.deepseek.dsh/*"
+        category: "cache"
+        os: ["darwin"]
+      - path: "$DARWIN_C/com.deepseek.*/*"
+        category: "cache"
+        os: ["darwin"]
+      - path: "$DARWIN_T/com.deepseek.dsh.ShipIt.*"
+        category: "tmp"
+        requires_unlocked: true
+    tier2_sessions:
+      - path: "~/.dsh.backup-*"
+        category: "backups"
+      - path: "~/.dsh/{attachments,sessions,storages}/*"
+        category: "sessions"
+        requires_unlocked: true
+      - path: "~/.deepseek/snapshots/*"
+        category: "sessions"
+      - path: "~/.deepseek/composer_history.txt"
+        category: "sessions"
+        action: "truncate"
+    preserve:
+      - "~/.dsh/dsh-runtimes/**"
+      - "~/.dsh/profiles/**"
+      - "~/.dsh/.credentials.yaml"
+      - "~/.dsh/.anonymous-user-id"
+
+  - id: workbuddy
+    name: "WorkBuddy"
+    process_patterns:
+      - "WorkBuddy"
+      - "com.tencent.workbuddy"
+    quit_app_name: "WorkBuddy"
+    tier1_caches:
+      - path: "$APP_SUPPORT/WorkBuddy/pending-telemetry/*"
+        category: "cache"
+      - path: "~/Library/WebKit/com.tencent.workbuddy.mac/*"
+        category: "cache"
+        os: ["darwin"]
+      - path: "~/Library/HTTPStorages/com.tencent.workbuddy.mac/*"
+        category: "cache"
+        os: ["darwin"]
+      - path: "$DARWIN_C/{com.workbuddy.*,com.tencent.workbuddy.*}/*"
+        category: "cache"
+        os: ["darwin"]
+    tier2_sessions:
+      - path: "~/WorkBuddy/*/output/cache-backup-*"
+        category: "backups"
+        protect_user_docs: true
+    preserve:
+      - "~/.workbuddy"
+      - "~/.workbuddy-key-fallback"
+
+  - id: codex
+    name: "Codex (Desktop & CLI)"
+    process_patterns:
+      - "Codex"
+      - "codex"
+    quit_app_name: "Codex"
+    tier1_caches:
+      - path: "$APP_SUPPORT/Codex/{component_crx_cache,GraphiteDawnCache,GPUCache,Code Cache,Cache,DawnGraphiteCache,DawnWebGPUCache}/*"
+        category: "cache"
+      - path: "$APP_SUPPORT/Codex/Default/{Cache,Code Cache,GPUCache,DawnWebGPUCache,DawnGraphiteCache,Service Worker}/*"
+        category: "cache"
+      - path: "$APP_SUPPORT/Codex/Default/Partitions/*/{Cache,Code Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache}/*"
+        category: "cache"
+      - path: "$DARWIN_C/com.openai.codex*/*"
+        category: "cache"
+        os: ["darwin"]
+    tier2_sessions:
+      - path: "~/.codex/sessions/*"
+        category: "sessions"
+        requires_unlocked: true
+      - path: "~/.codex/log/*"
+        category: "logs"
+      - path: "~/.codex/history.jsonl"
+        category: "sessions"
+        action: "truncate"
+    preserve:
+      - "$APP_SUPPORT/Codex/WasmTtsEngine/**"
+      - "$APP_SUPPORT/Codex/WidevineCdm/**"
+      - "~/.codex/auth.json"
+      - "~/.codex/config.toml"
+
+  - id: tmp
+    name: "System & Sandbox Temp"
+    tier1_caches:
+      - path: "$SYS_TMP/.sboxcache_*"
+        category: "tmp"
+        requires_unlocked: true
+      - path: "$SYS_TMP/.vmlib_*"
+        category: "tmp"
+        requires_unlocked: true
+      - path: "$SYS_TMP/mcp.log"
+        category: "tmp"
+        requires_unlocked: true
+      - path: "$SYS_TMP/zeb_def_ipc_*"
+        category: "tmp"
+        dead_pid_socket: true
+      - path: "$SYS_TMP/{blood-*,dsh-cua-*,harness_hooks_env-*,opencode-pty-*,wb-browser-*}"
+        category: "tmp"
+        requires_unlocked: true
+      - path: "$DARWIN_T/{node-compile-cache,scoped_dir*,hongling-env*,kotlin-daemon.*.log,trae-host-meta-*.zip,.bun-*}"
+        category: "tmp"
+        requires_unlocked: true
+    preserve:
+      - "*.s.PGSQL.*"
+      - "*mysql.sock*"
+      - "*mysqlx.sock*"
+      - "*com.apple.launchd.*"
+      - "*com.google.Keystone*"
+      - "*powerlog*"
+      - "*.vbox-*"
+      - "*cc-socks*"
+      - "*pnpm-store-operation-locks-*"
