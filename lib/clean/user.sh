@@ -4846,6 +4846,36 @@ _check_large_file_candidates_body() {
     [[ "${FVM_CACHE_PATH:-}" == /* ]] && fvm_versions="$FVM_CACHE_PATH/versions"
     _report_large_or_stop "FVM Flutter SDKs" "$fvm_versions" || return $?
 
+    # A Feishu or Lark removed without its data leaves gigabytes of chat history
+    # and files in a folder no bundle id names, so the orphan sweep never sees
+    # it. The user's own data: shown once the app that writes it is gone, never
+    # deleted here.
+    local lark_support="$HOME/Library/Application Support"
+    local lark_dir lark_id lark_rc lark_label
+    for lark_dir in "$lark_support/LarkShell" "$lark_support/LarkInternational" "$lark_support"/LarkShell-ka-*; do
+        [[ -d "$lark_dir" && ! -L "$lark_dir" ]] || continue
+        lark_label="Feishu leftover data"
+        case "${lark_dir##*/}" in
+            LarkShell) lark_id="com.electron.lark" ;;
+            LarkInternational)
+                lark_id="com.larksuite.larkApp"
+                lark_label="Lark leftover data"
+                ;;
+            *) lark_id="com.dancesuite.dance.ka.${lark_dir##*/LarkShell-ka-}.mac" ;;
+        esac
+        # A folder uninstall would not map to this id has no known owner.
+        [[ "$(mole_lark_data_folder "$lark_id")" == "${lark_dir##*/}" ]] || continue
+        lark_rc=0
+        bundle_has_installed_app "$lark_id" || lark_rc=$?
+        if [[ $lark_rc -ge 128 ]]; then
+            _mole_record_clean_cancellation "$lark_rc"
+            stop_section_spinner
+            return "$lark_rc"
+        fi
+        [[ $lark_rc -ne 0 ]] || continue
+        _report_large_or_stop "$lark_label" "$lark_dir" "$MOLE_TIMEOUT_HINT_SCAN_SEC" "date" || return $?
+    done
+
     # JetBrains keeps one data dir per IDE version (GoLand2025.1, ...). After
     # an upgrade the previous version's dir lingers forever with plugins and
     # settings inside. Report every dir that is not the newest version of its

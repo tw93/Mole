@@ -1768,7 +1768,8 @@ _mole_uninstall_embedded_bundle_ids() {
     fi
 
     local -a embedded_ids=()
-    local info bundle_root bundle_name ext embedded_id
+    local info bundle_root bundle_name ext embedded_id own_helper_only own_lower id_lower
+    mole_ascii_lowercase own_lower "$primary_bundle_id"
     while IFS= read -r -d '' info; do
         scanned=$((scanned + 1))
         [[ $scanned -le $max_info_plists ]] || break
@@ -1779,12 +1780,16 @@ _mole_uninstall_embedded_bundle_ids() {
         # Extensions are ASCII; an unexpected byte only fails the match below.
         mole_ascii_lowercase ext "${bundle_name##*.}"
 
+        # A helper app anywhere else (Electron keeps them in Frameworks) counts
+        # only under the app's own <bundle id>.helper name: an app may embed
+        # another product whole.
+        own_helper_only=false
         case "$ext" in
             xpc | appex) ;;
             app)
                 case "$bundle_root" in
                     "$app_path/Contents/Library/LoginItems/"* | "$app_path/Contents/Preferences/"*) ;;
-                    *) continue ;;
+                    *) own_helper_only=true ;;
                 esac
                 ;;
             *) continue ;;
@@ -1793,6 +1798,10 @@ _mole_uninstall_embedded_bundle_ids() {
         embedded_id=$(plutil -extract CFBundleIdentifier raw "$info" 2> /dev/null || true)
         mole_is_reverse_dns_bundle_id "$embedded_id" || continue
         [[ "$embedded_id" == "$primary_bundle_id" ]] && continue
+        if [[ "$own_helper_only" == true ]]; then
+            mole_ascii_lowercase id_lower "$embedded_id"
+            [[ "$id_lower" == "$own_lower.helper" || "$id_lower" == "$own_lower.helper."* ]] || continue
+        fi
         # Shared framework services are not owned by every app that embeds them.
         case "$embedded_id" in
             org.sparkle-project.*)
@@ -2119,6 +2128,26 @@ _MOLE_RAYCAST_FOLDER_NAMES=(
     -o -iname "*.com.raycast.macos" -o -iname "*.com.raycast.macos.*"
     -o -iname "com.raycast.shared"
 )
+
+# The folder under Application Support and Caches that a Feishu or Lark build
+# keeps its data in, worked out from its exact bundle id: Feishu writes
+# LarkShell, the international Lark writes LarkInternational, and a company's
+# private build com.dancesuite.dance.ka.<company>.mac writes
+# LarkShell-ka-<company>. The Mac App Store builds use their containers.
+# Mole Mac parity: RemnantScanner.larkDataFolder.
+mole_lark_data_folder() {
+    case "$1" in
+        com.electron.lark) printf 'LarkShell\n' ;;
+        com.larksuite.larkApp) printf 'LarkInternational\n' ;;
+        com.dancesuite.dance.ka.*.mac)
+            local company="${1#com.dancesuite.dance.ka.}"
+            company="${company%.mac}"
+            [[ "$company" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || return 1
+            printf 'LarkShell-ka-%s\n' "$company"
+            ;;
+        *) return 1 ;;
+    esac
+}
 
 find_app_files() {
     local bundle_id="$1"
@@ -2628,6 +2657,12 @@ find_app_files() {
         fi
         while IFS= read -r embedded_id; do
             [[ -n "$embedded_id" ]] || continue
+            # The helper keeps a shader cache beside the app's in the user's
+            # Darwin cache root; the prefix keeps a shared service's out.
+            if [[ -n "${darwin_cache_root:-}" && "$embedded_id" == "$bundle_id".* &&
+                -e "$darwin_cache_root/$embedded_id" && ! -L "$darwin_cache_root/$embedded_id" ]]; then
+                files_to_clean+=("$darwin_cache_root/$embedded_id")
+            fi
             for embedded_candidate in \
                 "$HOME/Library/Application Scripts/$embedded_id" \
                 "$HOME/Library/Application Support/FileProvider/$embedded_id" \
@@ -2886,6 +2921,21 @@ find_app_files() {
         for claude_3p_dir in "$HOME/Library/Application Support/Claude-3p" "$HOME/Library/Logs/Claude-3p"; do
             [[ -d "$claude_3p_dir" && ! -L "$claude_3p_dir" ]] && files_to_clean+=("$claude_3p_dir")
         done
+    fi
+
+    # Feishu and Lark name their data after the code name, not the app or its
+    # bundle id, so a 3.3 GB folder outlived every uninstall. The font folder
+    # is Feishu's alone.
+    if [[ "$collect_toolchain_leftovers" == "true" ]]; then
+        local lark_folder lark_dir
+        if lark_folder=$(mole_lark_data_folder "$bundle_id"); then
+            for lark_dir in "$HOME/Library/Application Support/$lark_folder" \
+                "$HOME/Library/Caches/$lark_folder" \
+                "$HOME/Library/Application Support/com.electron.lark.font_workaround"; do
+                [[ "$lark_dir" != *.font_workaround || "$bundle_id" == "com.electron.lark" ]] || continue
+                [[ -d "$lark_dir" && ! -L "$lark_dir" ]] && files_to_clean+=("$lark_dir")
+            done
+        fi
     fi
 
     # Antigravity keeps its extensions in ~/.antigravity. The name patterns
