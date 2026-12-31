@@ -895,10 +895,8 @@ func invalidateCache(path string) {
 	removeOverviewSnapshots(path)
 }
 
-// invalidateCacheAncestry drops the cache entry and overview snapshot of each
-// removed path and of every directory above it. Deleting deep in a tree leaves
-// the ancestors' mtimes untouched, so their recorded totals, which still count
-// the removed bytes, would otherwise pass every freshness check until the TTL.
+// invalidateCacheAncestry drops cached listings and overview sizes up to the
+// root. A change deep in a tree can leave every ancestor's mtime untouched.
 func invalidateCacheAncestry(paths []string) {
 	seen := make(map[string]bool)
 	var targets []string
@@ -914,13 +912,12 @@ func invalidateCacheAncestry(paths []string) {
 	for _, target := range targets {
 		removeCacheEntry(target)
 	}
-	// One snapshot save for all of them, as in invalidateCacheTree.
+	// Save once, even when a refresh covers many child directories.
 	removeOverviewSnapshots(targets...)
 }
 
-// invalidateCacheTree invalidates the cache for path and all its direct
-// child directories so that a rescan does not reuse stale subdirectory
-// sizes. See #812.
+// A manual refresh invalidates this directory, its direct children (#812)
+// and the ancestors whose totals include it.
 func invalidateCacheTree(path string) {
 	paths := []string{path}
 	if children, err := os.ReadDir(path); err == nil {
@@ -930,12 +927,7 @@ func invalidateCacheTree(path string) {
 			}
 		}
 	}
-	for _, target := range paths {
-		removeCacheEntry(target)
-	}
-	// One snapshot save for the whole tree: dropping them one at a time
-	// rewrote the entire overview store once per child directory.
-	removeOverviewSnapshots(paths...)
+	invalidateCacheAncestry(paths)
 }
 
 func removeOverviewSnapshots(paths ...string) {

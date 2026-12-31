@@ -1250,7 +1250,8 @@ func TestInvalidateCacheTreeDropsChildSnapshotsInOneSave(t *testing.T) {
 	t.Setenv("HOME", home)
 	resetOverviewSnapshotForTest()
 
-	parent := filepath.Join(home, "parent")
+	root := filepath.Join(home, "root")
+	parent := filepath.Join(root, "parent")
 	childA := filepath.Join(parent, "a")
 	childB := filepath.Join(parent, "b")
 	for _, dir := range []string{childA, childB} {
@@ -1258,7 +1259,7 @@ func TestInvalidateCacheTreeDropsChildSnapshotsInOneSave(t *testing.T) {
 			t.Fatalf("mkdir %s: %v", dir, err)
 		}
 	}
-	for _, dir := range []string{parent, childA, childB} {
+	for _, dir := range []string{root, parent, childA, childB} {
 		if err := storeOverviewSize(dir, 1<<20); err != nil {
 			t.Fatalf("storeOverviewSize(%s): %v", dir, err)
 		}
@@ -1289,7 +1290,7 @@ func TestInvalidateCacheTreeDropsChildSnapshotsInOneSave(t *testing.T) {
 	if persisted[other].Size != 42 {
 		t.Fatalf("lost unrelated snapshot: %v", persisted[other])
 	}
-	for _, dir := range []string{parent, childA, childB} {
+	for _, dir := range []string{root, parent, childA, childB} {
 		if _, ok := persisted[dir]; ok {
 			t.Fatalf("expected %s snapshot to be dropped", dir)
 		}
@@ -2262,6 +2263,32 @@ func TestLiveScanChildUpdateUpdatesRowTotalAndCache(t *testing.T) {
 		case <-deadline:
 			t.Fatalf("timed out waiting for child update")
 		}
+	}
+}
+
+func TestManualRefreshUpdatesParentSize(t *testing.T) {
+	m := rescanTree(t, 1)
+	opened, _ := m.enterSelectedDir()
+	child := opened.(model)
+
+	// Growing an existing file leaves both directory mtimes unchanged.
+	writeFileWithSize(t, filepath.Join(child.path, "data"), 1<<20)
+	refreshing, cmd := child.updateKey(tea.KeyPressMsg{Code: 'r', Text: "r"})
+	fresh := runScanResultCmd(t, cmd)
+	if fresh.err != nil || fresh.result.TotalSize <= m.totalSize {
+		t.Fatalf("child refresh: size %d, error %v", fresh.result.TotalSize, fresh.err)
+	}
+	refreshed, _ := refreshing.(model).Update(fresh)
+	if entry, ok := refreshed.(model).cache[m.path]; ok && !entry.NeedsRefresh {
+		t.Error("re-entering the parent would reuse its old size")
+	}
+	back, cmd := refreshed.(model).goBack()
+	if !back.(model).scanning || cmd == nil {
+		t.Fatal("Back accepted the old parent size without rescanning")
+	}
+	got := runScanResultCmd(t, cmd)
+	if got.err != nil || len(got.result.Entries) != 1 || got.result.Entries[0].Size != fresh.result.TotalSize {
+		t.Fatalf("Back: rows %v, want child size %d, error %v", got.result.Entries, fresh.result.TotalSize, got.err)
 	}
 }
 

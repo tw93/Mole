@@ -49,6 +49,10 @@ As in Mole CLI (macOS) `7c9ec450`, Mole CLI (Linux) keeps the launcher's PID for
 
 Mole CLI (Linux) implements Mole CLI (macOS) #2350 in `cmd/status/main.go`. `TestParseArgsRejectsBadInvocations` covers unexpected positional arguments and options that would otherwise be skipped. [Native Linux verification](https://github.com/Yuxin-Qiao/Mole/actions/runs/48923381044)
 
+## Analyze parent sizes after a refresh
+
+Mole CLI (Linux) implements the behavior proposed for Mole CLI (macOS) in #2815. Refreshing a folder invalidates its parents' totals even when their modification times stay the same. `TestManualRefreshUpdatesParentSize` covers Back and the session cache. `TestInvalidateCacheTreeDropsChildSnapshotsInOneSave` covers the on-disk entries.
+
 ## Analyze overview percentages
 
 Implemented in Mole CLI (Linux) following Mole CLI (macOS) `d6707e12` (#2694). The `mo analyze` percentages use the JSON total so that a row inside User Cache stays visible without adding its bytes twice. `TestOverviewPercentagesCountCoveredRowsOnce` passed on Debian 12 arm64 with Home at 60.0% of the total, up from 54.5%.
