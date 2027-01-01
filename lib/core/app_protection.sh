@@ -3239,6 +3239,52 @@ _mole_uninstall_declared_helper_files() {
     return 0
 }
 
+# Print the system launch jobs that name the app as their owner.
+#
+# A job can state its app in AssociatedBundleIdentifiers under a label that
+# shares nothing with the bundle id or the app name (Zoom, us.zoom.xos, installs
+# us.zoom.updater.plist), so label matching misses it. A job that also names
+# another app is not this app's alone and is left out.
+# Exact ids only, and the caller keeps system files review-only.
+# Usage: _mole_uninstall_associated_launch_jobs <bundle_id> [library_root]
+_mole_uninstall_associated_launch_jobs() {
+    local bundle_id="${1:-}" library_root="${2:-/Library}"
+    mole_is_reverse_dns_bundle_id "$bundle_id" || return 0
+
+    local plist
+    local -a plists=()
+    for plist in "$library_root/LaunchAgents"/*.plist "$library_root/LaunchDaemons"/*.plist; do
+        [[ -f "$plist" && "${plist##*/}" != [Cc][Oo][Mm].[Aa][Pp][Pp][Ll][Ee].* ]] && plists+=("$plist")
+    done
+    [[ ${#plists[@]} -gt 0 ]] || return 0
+
+    # One grep finds the few jobs that mention the id, so plutil runs only on
+    # those. Both plist formats store an ASCII id as plain bytes.
+    local mentions="" owners="" line owner owned
+    mentions=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        /usr/bin/grep -liF -- "$bundle_id" "${plists[@]}" 2> /dev/null) || true
+    mole_ascii_lowercase bundle_id "$bundle_id"
+    while IFS= read -r plist; do
+        [[ -f "$plist" ]] || continue
+        owners=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+            /usr/bin/plutil -extract AssociatedBundleIdentifiers xml1 -o - "$plist" 2> /dev/null) || continue
+        owned=false
+        # The value is one id or a list of them.
+        while IFS= read -r line; do
+            [[ "$line" == *"<string>"*"</string>"* ]] || continue
+            owner="${line#*<string>}"
+            mole_ascii_lowercase owner "${owner%%</string>*}"
+            if [[ "$owner" != "$bundle_id" ]]; then
+                owned=false
+                break
+            fi
+            owned=true
+        done <<< "$owners"
+        [[ "$owned" == true ]] && printf '%s\n' "$plist"
+    done <<< "$mentions"
+    return 0
+}
+
 # Locate system-level application files
 find_app_system_files() {
     local bundle_id="$1"
@@ -3439,14 +3485,18 @@ find_app_system_files() {
         fi
     fi
 
-    # Helpers the app declares under a label unrelated to its bundle id or name.
-    # The sibling guard passes "unknown" while another copy survives, and that
-    # copy still needs its helper, so a demoted id skips this lookup too.
+    # Helpers the app declares, and launch jobs that name the app, under a label
+    # unrelated to its bundle id or name. The sibling guard passes "unknown"
+    # while another copy survives, and that copy still needs its helper, so a
+    # demoted id skips this lookup too.
     if mole_is_reverse_dns_bundle_id "$bundle_id"; then
         local declared_file
         while IFS= read -r declared_file; do
             [[ -n "$declared_file" ]] && system_files+=("$declared_file")
-        done < <(_mole_uninstall_declared_helper_files "$app_path")
+        done < <(
+            _mole_uninstall_declared_helper_files "$app_path"
+            _mole_uninstall_associated_launch_jobs "$bundle_id"
+        )
     fi
 
     # Some vendors name privileged helpers after the product rather than the
