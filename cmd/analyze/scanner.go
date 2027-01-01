@@ -26,7 +26,7 @@ import (
 )
 
 var spotlightQueryRunner = func(ctx context.Context, root, query string) ([]byte, error) {
-	return exec.CommandContext(ctx, "/usr/bin/mdfind", "-onlyin", root, query).Output()
+	return exec.CommandContext(ctx, "/usr/bin/mdfind", "-0", "-onlyin", root, query).Output()
 }
 
 // scanFailures retains only the first failure, even for a large unreadable tree,
@@ -883,15 +883,21 @@ func findLargeFilesWithSpotlight(ctx context.Context, root string, minSize int64
 	h := &largeFileHeap{}
 	heap.Init(h)
 
-	for line := range strings.Lines(strings.TrimSpace(string(output))) {
+	// Spaces and newlines are legal in a filename. Only a NUL from
+	// mdfind -0 ends a complete path.
+	for len(output) > 0 {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		// strings.Lines keeps the terminator; a path with it never stats.
-		line = strings.TrimSuffix(line, "\n")
-		if line == "" {
+		record, rest, ok := bytes.Cut(output, []byte{0})
+		if !ok {
+			break
+		}
+		output = rest
+		if len(record) == 0 {
 			continue
 		}
+		line := string(record)
 
 		// Filter code files first (cheap).
 		if shouldSkipFileForLargeTracking(line) {

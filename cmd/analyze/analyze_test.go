@@ -2121,7 +2121,7 @@ func TestSpotlightConsumerStopsWhenScanIsCanceled(t *testing.T) {
 	originalRunner := spotlightQueryRunner
 	spotlightQueryRunner = func(_ context.Context, _, _ string) ([]byte, error) {
 		cancel()
-		return []byte(strings.Repeat(file+"\n", 10_000)), nil
+		return []byte(strings.Repeat(file+"\x00", 10_000)), nil
 	}
 	t.Cleanup(func() {
 		spotlightQueryRunner = originalRunner
@@ -2136,8 +2136,7 @@ func TestSpotlightConsumerStopsWhenScanIsCanceled(t *testing.T) {
 	}
 }
 
-// mdfind prints one path per line. Every candidate must survive parsing,
-// not only the last one, which is the only line without a trailing newline.
+// Every mdfind result must survive parsing, including the last one.
 func TestSpotlightKeepsEveryOutputLine(t *testing.T) {
 	root := t.TempDir()
 	if isInFoldedDir(root) {
@@ -2156,7 +2155,7 @@ func TestSpotlightKeepsEveryOutputLine(t *testing.T) {
 
 	originalRunner := spotlightQueryRunner
 	spotlightQueryRunner = func(_ context.Context, _, _ string) ([]byte, error) {
-		return []byte(strings.Join(paths, "\n") + "\n"), nil
+		return []byte(strings.Join(paths, "\x00") + "\x00"), nil
 	}
 	t.Cleanup(func() {
 		spotlightQueryRunner = originalRunner
