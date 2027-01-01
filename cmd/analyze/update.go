@@ -599,25 +599,30 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.clampEntrySelection()
 		return m, waitLiveScanEventCmd(msg.events)
 	case liveScanEventMsg:
-		if !m.isCurrentLiveScan(msg.id, msg.path) {
-			return m, nil
-		}
-		switch msg.kind {
-		case liveScanChildProgress:
-			m.applyLiveChildProgress(msg.entry)
-			return m, waitLiveScanEventCmd(m.liveScanEvents)
-		case liveScanChildDone:
-			m.applyLiveChildUpdate(msg.entry, msg.result)
-			return m, waitLiveScanEventCmd(m.liveScanEvents)
-		case liveScanComplete:
-			m.finishLiveScan(msg.result)
-			return m, nil
-		case liveScanFailed:
-			m.applyLiveChildUpdate(msg.entry, scanResult{State: scanUnavailable})
-			m.status = fmt.Sprintf("Scan failed: %v", msg.err)
-			return m, waitLiveScanEventCmd(m.liveScanEvents)
-		default:
-			return m, waitLiveScanEventCmd(m.liveScanEvents)
+		// Bubble Tea builds a view after each Update. Share it across ready
+		// events, but yield to keys and ticks even if the queue stays full.
+		// We're the only reader until we schedule the next wait.
+		const maxEventsPerUpdate = 32
+		for ready := min(len(m.liveScanEvents), maxEventsPerUpdate-1); ; ready-- {
+			if !m.isCurrentLiveScan(msg.id, msg.path) {
+				return m, nil
+			}
+			switch msg.kind {
+			case liveScanChildProgress:
+				m.applyLiveChildProgress(msg.entry)
+			case liveScanChildDone:
+				m.applyLiveChildUpdate(msg.entry, msg.result)
+			case liveScanComplete:
+				m.finishLiveScan(msg.result)
+				return m, nil
+			case liveScanFailed:
+				m.applyLiveChildUpdate(msg.entry, scanResult{State: scanUnavailable})
+				m.status = fmt.Sprintf("Scan failed: %v", msg.err)
+			}
+			if ready == 0 {
+				return m, waitLiveScanEventCmd(m.liveScanEvents)
+			}
+			msg = <-m.liveScanEvents
 		}
 	case overviewSizeMsg:
 		if m.overviewScanningSet[msg.Path] != msg.publication {
