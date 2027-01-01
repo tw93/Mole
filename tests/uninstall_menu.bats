@@ -136,16 +136,19 @@ run_selector() {
     done
 }
 
-@test "uninstall header shows page 1/1 on a single page" {
+@test "uninstall header omits page indicator on a single page" {
     run_selector ENTER
     run cat "$MENU_OUTPUT"
-    [[ "$output" == *" | 1/1 page"* ]] || return 1
+    [[ "$output" == *"Select Apps to Remove"* && "$output" == *"0/5 selected"* ]] || return 1
+    [[ "$output" != *" | 1/1 page"* ]] || return 1
+    [[ "$output" != *"Select Apps to Remove"*"Select Apps to Remove"*"0/5 selected"* ]] || return 1
 }
 
-@test "uninstall header shows page 1/1 after filtering to one match" {
+@test "uninstall header omits page indicator after filtering to one match" {
     run_selector CHAR:/ CHAR:z CHAR:e CHAR:b CHAR:r CHAR:a ENTER ENTER
     run cat "$MENU_OUTPUT"
-    [[ "$output" == *" | 1/1 page"* ]] || return 1
+    [[ "$output" == *"(1/5; 0 selected)"* ]] || return 1
+    [[ "$output" != *" | 1/1 page"* ]] || return 1
 }
 
 @test "uninstall keyboard input and narrow layouts work in a real terminal" {

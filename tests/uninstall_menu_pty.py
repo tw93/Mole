@@ -109,11 +109,9 @@ def check_menu(columns, exported=True):
             # Wait for Enter to apply (editing frames also show Esc Clear).
             if b'Enter Save' not in frame:
                 frame += receive(b'Enter Save')
-            if columns >= 60:
-                assert '(1/5; 0 selected | 1/1 page)' in plain(frame), plain(frame)
-            else:
-                # Narrow window drops the page fragment to keep the header on one row.
-                assert '(1/5; 0 selected' in plain(frame), plain(frame)
+            # Single page of filtered results omits the redundant 1/1 page fragment.
+            assert '(1/5; 0 selected)' in plain(frame), plain(frame)
+            assert ' | 1/1 page' not in plain(frame), plain(frame)
             assert_fits(frame, 16, columns)
             os.write(master, b' ')
             receive(b'1 selected')
