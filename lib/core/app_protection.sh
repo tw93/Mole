@@ -170,6 +170,9 @@ official_uninstaller_vendor() {
     local app_path="${3:-}"
     local normalized_bundle normalized_name normalized_path
     normalized_bundle=$(printf '%s' "$bundle_id" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+    # The vendor's Mac uninstaller does not cover its iPhone or iPad app, which
+    # cannot install the daemons and extensions these id rules are about.
+    mole_ios_wrapper_info_plist "$app_path" > /dev/null && normalized_bundle=""
     normalized_name=$(printf '%s' "$display_name" | LC_ALL=C tr '[:upper:]' '[:lower:]')
     normalized_path=$(basename "${app_path:-}")
     normalized_path="${normalized_path%.[aA][pP][pP]}"
@@ -1840,6 +1843,21 @@ mole_is_playcover_app() {
     [[ -d "$app_path" && ! -L "$app_path" ]] || return 1
     [[ -f "$app_path/Info.plist" && ! -L "$app_path/Info.plist" ]] || return 1
     [[ ! -e "$app_path/Contents" && ! -L "$app_path/Contents" ]]
+}
+
+# Print the Info.plist of an iPhone or iPad app from the App Store. The bundle
+# has no Contents/; the real app sits at Wrapper/<name>.app (#1339). Two wrapped
+# apps would leave the identity ambiguous, so that shape stays unknown.
+mole_ios_wrapper_info_plist() {
+    local app_path="$1" wrapped="" found=""
+    [[ -n "$app_path" && ! -e "$app_path/Contents" && ! -L "$app_path/Contents" ]] || return 1
+    for wrapped in "$app_path"/Wrapper/*.[aA][pP][pP]/Info.plist; do
+        [[ -f "$wrapped" ]] || continue
+        [[ -z "$found" ]] || return 1
+        found="$wrapped"
+    done
+    [[ -n "$found" ]] || return 1
+    printf '%s\n' "$found"
 }
 
 # Prints the installed bundle a PlayCover launcher alias points at. Only a real
@@ -3784,6 +3802,8 @@ force_kill_app() {
     # A flat PlayCover bundle keeps its plist at the root; falling back to the
     # display name there could match a different app with the same name.
     [[ -n "$app_path" ]] && mole_is_playcover_app "$app_path" && info_plist="$app_path/Info.plist"
+    local wrapped_plist=""
+    wrapped_plist=$(mole_ios_wrapper_info_plist "$app_path") && info_plist="$wrapped_plist"
     if [[ -n "$app_path" && -e "$info_plist" ]]; then
         # Targeted key reads (see the CFBundleExecutable note above): defaults
         # read parses the entire plist for one value.
@@ -3809,10 +3829,12 @@ force_kill_app() {
     esac
     # A shared runtime name such as Electron matches every unrenamed Electron
     # app, so name-based probes and kills would reach apps the user did not
-    # select. Only Apple Events addressed by bundle id stay exact: quit the app
-    # if it runs, and report it as possibly running when it does not exit.
-    if mole_is_shared_runtime_executable "$match_pattern"; then
-        debug_log "force_kill_app: no name-based kill for shared runtime executable '$match_pattern'"
+    # select. iPhone and iPad apps share names too: a Flutter one ships its
+    # executable as Runner by default. Only Apple Events addressed by bundle id stay exact:
+    # quit the app if it runs, and report it as possibly running when it does
+    # not exit.
+    if [[ -n "$wrapped_plist" ]] || mole_is_shared_runtime_executable "$match_pattern"; then
+        debug_log "force_kill_app: no name-based kill for '$match_pattern', whose name can belong to another app"
         [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]] && return 0
         command -v osascript > /dev/null 2>&1 || return 1
         mole_is_reverse_dns_bundle_id "$bundle_id" || return 1
@@ -3820,9 +3842,14 @@ force_kill_app() {
         while true; do
             shared_rc=0
             shared_state=$(run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" \
-                osascript -e "application id \"$bundle_id\" is running" 2> /dev/null < /dev/null) || shared_rc=$?
+                osascript -e "application id \"$bundle_id\" is running" 2>&1 < /dev/null) || shared_rc=$?
             [[ $shared_rc -ge 128 ]] && return "$shared_rc"
+            # The answer is the last line; a system warning can precede it.
+            shared_state="${shared_state##*$'\n'}"
             [[ $shared_rc -eq 0 && "$shared_state" == "false" ]] && return 0
+            # The uninstall already unregistered the bundle, so a closed app no
+            # longer resolves (-1728). A running one still does.
+            [[ $shared_rc -ne 0 && "$shared_state" == *"(-1728)"* ]] && return 0
             [[ $shared_rc -eq 0 && "$shared_state" == "true" ]] || return 1
             [[ $shared_wait -gt 0 ]] || return 1
             if [[ $shared_wait -eq 20 ]]; then

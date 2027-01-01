@@ -824,6 +824,11 @@ uninstall_resolve_bundle_id() {
     local bundle_id=""
     local plist="$app_path/Contents/Info.plist"
     mole_is_playcover_app "$app_path" && plist="$app_path/Info.plist"
+    # Without this an iPhone or iPad app had no id, and its data was not listed.
+    if [[ ! -e "$app_path/Contents" ]]; then
+        local wrapped_plist=""
+        wrapped_plist=$(mole_ios_wrapper_info_plist "$app_path") && plist="$wrapped_plist"
+    fi
 
     fallback_bundle_id="${fallback_bundle_id//|/-}"
     fallback_bundle_id="${fallback_bundle_id//[$'\t\r\n']/}"

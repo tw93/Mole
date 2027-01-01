@@ -2206,6 +2206,8 @@ _batch_selected_app_info_identity() {
     local app_path="$1"
     local info="$app_path/Contents/Info.plist"
     mole_is_playcover_app "$app_path" && info="$app_path/Info.plist"
+    local wrapped_plist=""
+    wrapped_plist=$(mole_ios_wrapper_info_plist "$app_path") && info="$wrapped_plist"
     if [[ ! -e "$info" && ! -L "$info" ]]; then
         printf '%s\n' "missing"
         return 0
