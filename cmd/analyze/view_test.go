@@ -551,6 +551,49 @@ func TestTopFilesToggleAndFilter(t *testing.T) {
 	}
 }
 
+func TestFiltersMatchEquivalentUnicodeNames(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	m := model{path: home}
+	// Both spellings can be distinct paths. Filtering must keep each one intact.
+	for _, name := range []string{"Cafe\u0301", "Café", "Cafe"} {
+		dir := filepath.Join(home, name)
+		m.entriesAll = append(m.entriesAll, dirEntry{Name: name, Path: dir, IsDir: true})
+		m.largeFilesAll = append(m.largeFilesAll, fileEntry{Name: "photo.jpg", Path: filepath.Join(dir, "photo.jpg")})
+	}
+	m.entries = m.entriesAll
+	m.largeFiles = m.largeFilesAll
+
+	press := func(key tea.KeyMsg) {
+		next, _ := m.Update(key)
+		m = next.(model)
+	}
+	filter := func(query string) {
+		press(keyRunes("/"))
+		press(keyRunes(query))
+		press(tea.KeyMsg{Type: tea.KeyEnter})
+	}
+	for _, query := range []string{"CAFÉ", "CAFE\u0301"} {
+		filter(query)
+		if len(m.entries) != 2 || m.selectedEntryPath() != filepath.Join(home, "Cafe\u0301") ||
+			m.entries[1].Path != filepath.Join(home, "Café") {
+			t.Errorf("directory matches for %q = %+v, selected %q", query, m.entries, m.selectedEntryPath())
+		}
+		press(tea.KeyMsg{Type: tea.KeyEsc})
+	}
+
+	press(keyRunes("T"))
+	for _, query := range []string{"CAFÉ", filepath.Join("~", "CAFE\u0301", "photo")} {
+		filter(query)
+		if len(m.largeFiles) != 2 || m.largeFiles[0].Path != filepath.Join(home, "Cafe\u0301", "photo.jpg") ||
+			m.largeFiles[1].Path != filepath.Join(home, "Café", "photo.jpg") {
+			t.Errorf("Top Files matches for %q = %+v", query, m.largeFiles)
+		}
+		press(tea.KeyMsg{Type: tea.KeyEsc})
+	}
+}
+
 func TestRemovePathPreservesBackingLists(t *testing.T) {
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")

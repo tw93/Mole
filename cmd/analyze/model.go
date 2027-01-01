@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // scanState describes measurement coverage, not an atomic filesystem
@@ -473,12 +475,10 @@ func fileEntryPath(f fileEntry) string { return f.Path }
 func dirEntryName(e dirEntry) string   { return e.Name }
 func dirEntryPath(e dirEntry) string   { return e.Path }
 
-// filterMatches reports whether an item with the given name and path matches a
-// case-insensitive substring query.
-func filterMatches(name, path, query string) bool {
-	needle := strings.ToLower(query)
-	return strings.Contains(strings.ToLower(name), needle) ||
-		strings.Contains(strings.ToLower(displayPath(path)), needle)
+// Compose before lowercasing so İ and I + combining dot match.
+// Only normalize comparison text, keeping the original paths for actions.
+func filterText(s string) string {
+	return strings.ToLower(norm.NFC.String(s))
 }
 
 // filterByQuery returns the items matching query, or the original slice
@@ -487,9 +487,31 @@ func filterByQuery[T any](all []T, query string, nameOf, pathOf func(T) string) 
 	if query == "" {
 		return all
 	}
+	needle := filterText(query)
+	singleComponent := !strings.ContainsAny(needle, `\/`)
+	var lastPath string
+	var pathMatches bool
 	out := make([]T, 0, len(all))
 	for _, item := range all {
-		if filterMatches(nameOf(item), pathOf(item), query) {
+		name := nameOf(item)
+		if strings.Contains(filterText(name), needle) {
+			out = append(out, item)
+			continue
+		}
+
+		// A single component cannot span a separator. Once the name was
+		// checked, siblings can share the match for their displayed parent.
+		path := displayPath(pathOf(item))
+		if singleComponent {
+			if i := strings.LastIndexAny(path, `\/`); i >= 0 && path[i+1:] == name {
+				path = path[:i]
+			}
+		}
+		if path != lastPath {
+			lastPath = path
+			pathMatches = strings.Contains(filterText(path), needle)
+		}
+		if pathMatches {
 			out = append(out, item)
 		}
 	}
