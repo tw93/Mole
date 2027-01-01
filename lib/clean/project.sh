@@ -4483,6 +4483,7 @@ clean_project_artifacts() {
                     current_total=$(cat "$stats_dir/purge_stats" 2> /dev/null || echo "0")
                     echo "$((current_total + size_kb))" > "$stats_dir/purge_stats"
                     cleaned_count=$((cleaned_count + 1))
+                    echo "$cleaned_count" > "$stats_dir/purge_count"
                     if [[ "$size_unknown" == "true" ]]; then
                         PURGE_UNKNOWN_SIZE_COUNT=$((PURGE_UNKNOWN_SIZE_COUNT + 1))
                     fi
