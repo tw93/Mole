@@ -1235,9 +1235,9 @@ clean_time_machine_failed_backups() {
                 local size_timeout=""
                 size_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
                     "$tm_scan_deadline") || {
-                        tm_scan_timed_out=true
-                        break
-                    }
+                    tm_scan_timed_out=true
+                    break
+                }
                 local size_rc=0
                 size_kb=$(get_path_size_kb "$inprogress_file" "$size_timeout") || size_rc=$?
                 if mole_rc_timeout "$size_rc"; then
@@ -1391,9 +1391,9 @@ clean_time_machine_failed_backups() {
                     local size_timeout=""
                     size_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_DISK_VERIFY_SEC" \
                         "$tm_scan_deadline") || {
-                            tm_scan_timed_out=true
-                            break
-                        }
+                        tm_scan_timed_out=true
+                        break
+                    }
                     local size_rc=0
                     size_kb=$(get_path_size_kb "$inprogress_file" "$size_timeout") || size_rc=$?
                     if mole_rc_timeout "$size_rc"; then

@@ -426,39 +426,39 @@ clean_xcode_tools() {
                 "Simulator caches" \
                 ~/Library/Developer/CoreSimulator/Caches/* \
                 "Simulator cache" || {
-                    guarded_rc=$?
-                    mole_rc_signal "$guarded_rc" && return "$guarded_rc"
-                    return 0
-                }
+                guarded_rc=$?
+                mole_rc_signal "$guarded_rc" && return "$guarded_rc"
+                return 0
+            }
             _app_cache_safe_clean_guarded \
                 _simulator_app_cache_delete_guard_allows \
                 "Simulator temp files" \
                 ~/Library/Developer/CoreSimulator/Devices/*/data/tmp/* \
                 "Simulator temp files" || {
-                    guarded_rc=$?
-                    mole_rc_signal "$guarded_rc" && return "$guarded_rc"
-                    return 0
-                }
+                guarded_rc=$?
+                mole_rc_signal "$guarded_rc" && return "$guarded_rc"
+                return 0
+            }
             if [[ ${#simulator_device_leaves[@]} -gt 0 ]]; then
                 _app_cache_safe_clean_guarded \
                     _simulator_device_leaf_delete_guard_allows \
                     "Simulator device data" \
                     "${simulator_device_leaves[@]}" \
                     "Simulator device data" || {
-                        guarded_rc=$?
-                        mole_rc_signal "$guarded_rc" && return "$guarded_rc"
-                        return 0
-                    }
+                    guarded_rc=$?
+                    mole_rc_signal "$guarded_rc" && return "$guarded_rc"
+                    return 0
+                }
             fi
             _app_cache_safe_clean_guarded \
                 _simulator_app_cache_delete_guard_allows \
                 "CoreSimulator logs" \
                 ~/Library/Logs/CoreSimulator/* \
                 "CoreSimulator logs" || {
-                    guarded_rc=$?
-                    mole_rc_signal "$guarded_rc" && return "$guarded_rc"
-                    return 0
-                }
+                guarded_rc=$?
+                mole_rc_signal "$guarded_rc" && return "$guarded_rc"
+                return 0
+            }
         else
             if [[ $simulator_state -eq 2 ]]; then
                 local simulator_reason="process state unknown"
@@ -492,10 +492,10 @@ clean_xcode_tools() {
                     "Xcode cache" \
                     ~/Library/Caches/com.apple.dt.Xcode/* \
                     "Xcode cache" || {
-                        guarded_rc=$?
-                        mole_rc_signal "$guarded_rc" && return "$guarded_rc"
-                        return 0
-                    }
+                    guarded_rc=$?
+                    mole_rc_signal "$guarded_rc" && return "$guarded_rc"
+                    return 0
+                }
             fi
 
             # The cache pass may take long enough for the separate build
@@ -524,10 +524,10 @@ clean_xcode_tools() {
                 "Xcode build products" \
                 ~/Library/Developer/Xcode/Products/* \
                 "Xcode build products" || {
-                    guarded_rc=$?
-                    mole_rc_signal "$guarded_rc" && return "$guarded_rc"
-                    return 0
-                }
+                guarded_rc=$?
+                mole_rc_signal "$guarded_rc" && return "$guarded_rc"
+                return 0
+            }
             clean_xcode_derived_data || return $?
         else
             if [[ $xcode_state -eq 2 ]]; then

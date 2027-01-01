@@ -340,7 +340,7 @@ show_menu() {
             $'\e' | q | Q) # ESC or Q
                 return 0
                 ;;
-            "" | $'\n' | $'\r') # Enter
+            "" | $'\n' | $'\r')   # Enter
                 printf "\r\033[K" # Clear the prompt line
                 disable_touchid
                 ;;
@@ -361,7 +361,7 @@ show_menu() {
             $'\e' | q | Q) # ESC or Q
                 return 0
                 ;;
-            "" | $'\n' | $'\r') # Enter
+            "" | $'\n' | $'\r')   # Enter
                 printf "\r\033[K" # Clear the prompt line
                 enable_touchid
                 ;;
