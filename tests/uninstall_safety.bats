@@ -1508,9 +1508,9 @@ EOF
 }
 
 @test "sibling matching folds case in-process instead of forking per candidate" {
-    # The predicate runs once per installed app in every sibling scan, three
-    # scans per selected app. Two tr forks per id and per name made a
-    # 200-app Mac 2.6x slower than V1.58.0; the verdicts must stay identical.
+    # Each live scan can check every installed app. Two tr forks per id
+    # and per name made a 200-app Mac 2.6x slower than V1.58.0.
+    # The verdicts must stay identical.
     local shim="$BATS_TEST_TMPDIR/shim"
     mkdir -p "$shim"
     # shellcheck disable=SC2016  # The shim expands $TR_COUNT_FILE and "$@" when it runs.

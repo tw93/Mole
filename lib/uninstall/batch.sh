@@ -1148,6 +1148,16 @@ uninstall_normalize_bundle_id() {
     printf '%s' "$normalized"
 }
 
+_uninstall_sibling_ids_match() {
+    [[ "$1" == "$2" || "$1" == "$2."* || "$2" == "$1."* ]]
+}
+
+_uninstall_sibling_name_into() {
+    local _name="${2##*/}"
+    _uninstall_strip_version_suffix_into _name "${_name%.[aA][pP][pP]}"
+    mole_ascii_lowercase "$1" "$_name"
+}
+
 # The scanner claims dot-continuation IDs and channel-stripped app names.
 # Any independent installed bundle matching either form can still own those
 # rows. This is a retention predicate, never permission to claim new data.
@@ -1158,8 +1168,7 @@ uninstall_bundles_share_remnants() {
     local selected_lower other_lower
     mole_ascii_lowercase selected_lower "$selected_id"
     mole_ascii_lowercase other_lower "$other_id"
-    if [[ "$selected_lower" == "$other_lower" ||
-        "$selected_lower" == "$other_lower."* || "$other_lower" == "$selected_lower."* ]]; then
+    if _uninstall_sibling_ids_match "$selected_lower" "$other_lower"; then
         return 0
     fi
     if [[ "$selected_lower" == com.jetbrains.* && "$other_lower" == com.jetbrains.* ]]; then
@@ -1180,14 +1189,10 @@ uninstall_bundles_share_remnants() {
             [[ "$selected_selector" != "$other_selector" ]] || return 0
         fi
     fi
-    local selected_name="${selected_path##*/}" other_name="${other_path##*/}"
-    selected_name="${selected_name%.[aA][pP][pP]}"
-    other_name="${other_name%.[aA][pP][pP]}"
-    _uninstall_strip_version_suffix_into selected_name "$selected_name"
-    _uninstall_strip_version_suffix_into other_name "$other_name"
+    local selected_name other_name
+    _uninstall_sibling_name_into selected_name "$selected_path"
+    _uninstall_sibling_name_into other_name "$other_path"
     [[ ${#selected_name} -ge 2 && ${#other_name} -ge 2 ]] || return 1
-    mole_ascii_lowercase selected_name "$selected_name"
-    mole_ascii_lowercase other_name "$other_name"
     [[ "$selected_name" == "$other_name" ]]
 }
 
@@ -1634,6 +1639,64 @@ _uninstall_volume_is_apfs_backup() {
     ' <<< "$apfs_list"
 }
 
+# _batch_scan_app_details owns these search keys. The live scanner never
+# reads them, including the checks before and after moving an app.
+_uninstall_index_preview_candidate() {
+    local id name
+    mole_ascii_lowercase id "$2"
+    _uninstall_sibling_name_into name "$1"
+    _preview_paths+=("$1")
+    _preview_ids+=("$id")
+    _preview_names+=("$name")
+    _preview_receipts+=("$3")
+}
+
+_uninstall_preview_has_other_install() {
+    local bundle_id="$1" selected_path="$2"
+    # shellcheck disable=SC2154 # selected_apps belongs to batch_uninstall_applications.
+    if [[ ${#selected_apps[@]} -le 1 ]] || ! mole_is_reverse_dns_bundle_id "$bundle_id"; then
+        uninstall_live_bundle_has_other_install "$bundle_id" "$selected_path"
+        return $?
+    fi
+    if [[ "$_preview_ready" != true ]]; then
+        _preview_paths=() _preview_ids=() _preview_names=() _preview_receipts=()
+        uninstall_live_bundle_has_other_install "$bundle_id" "$selected_path" preview
+        return $?
+    fi
+
+    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
+    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=()
+    _MOLE_UNINSTALL_SCAN_UNREADABLE=""
+    local deadline=$((SECONDS + (2 * MOLE_TIMEOUT_DISK_VERIFY_SEC)))
+    local id name other_id i rc
+    local -a live_records=() live_paths=()
+    mole_ascii_lowercase id "$bundle_id"
+    _uninstall_sibling_name_into name "$selected_path"
+    for ((i = 0; i < ${#_preview_paths[@]}; i++)); do
+        other_id="${_preview_ids[i]}"
+        # Keep every possible uninstall_bundles_share_remnants match,
+        # including JetBrains pairs and candidates with missing IDs.
+        if [[ -n "$other_id" && "$name" != "${_preview_names[i]}" &&
+            ! ("$id" == com.jetbrains.* && "$other_id" == com.jetbrains.*) ]] &&
+            ! _uninstall_sibling_ids_match "$id" "$other_id"; then
+            continue
+        fi
+        rc=0
+        _uninstall_collect_live_sibling_candidate "${_preview_paths[i]}" "$selected_path" \
+            "$id" "$deadline" "${_preview_receipts[i]}" || rc=$?
+        if [[ $rc -gt 1 ]]; then
+            _preview_ready=false
+            mole_rc_timeout "$rc" && return "$MOLE_UNINSTALL_SCAN_PARTIAL"
+            [[ $rc -ge 128 ]] && return "$rc"
+            return 2
+        fi
+    done
+    [[ ${#live_paths[@]} -gt 0 ]] || return 1
+    local IFS=$'\n'
+    _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT="${live_records[*]}"
+    _MOLE_UNINSTALL_LIVE_SIBLING_PATHS=("${live_paths[@]}")
+}
+
 # Return 0 for one or more other live installs, 1 only for a complete
 # proof of absence, 2 for incomplete/unknown state, and preserve signals.
 # A deadline timeout degrades to MOLE_UNINSTALL_SCAN_PARTIAL: out of budget
@@ -1641,6 +1704,7 @@ _uninstall_volume_is_apfs_backup() {
 # work such as receipt enumeration can outlive the budget on a healthy Mac
 # (#1340). A successful scan always refreshes the fingerprint globals.
 uninstall_live_bundle_has_other_install() {
+    local scan_mode="${3:-live}"
     local bundle_id="$1"
     local selected_path="$2"
     _MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT=""
@@ -1823,6 +1887,9 @@ uninstall_live_bundle_has_other_install() {
         rm -f -- "$volume_roots_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
     fi
 
+    # A partial receipt or volume scan already rules out reuse. Avoid
+    # building an index we would discard for every selected app.
+    [[ "$scan_indeterminate" == true ]] && scan_mode=live
     local root app
     local -a live_records=()
     local -a live_paths=()
@@ -1854,6 +1921,7 @@ uninstall_live_bundle_has_other_install() {
             # find are still real, so keep going and let the doubt decide the
             # verdict at the end rather than discarding the whole scan.
             scan_indeterminate=true
+            scan_mode=live
         elif [[ $scan_rc -ne 0 ]]; then
             debug_log "Sibling application root scan failed (exit $scan_rc): $(mole_terminal_safe_text "$root")"
             mole_rc_timeout_or_signal "$scan_rc" && result=$scan_rc || result=2
@@ -1865,7 +1933,9 @@ uninstall_live_bundle_has_other_install() {
             # Nested helpers belong to their containing app, not a distinct
             # installation root.
             _uninstall_live_candidate_is_nested_app "$root" "$app" && continue
-            _uninstall_live_candidate_is_selected "$app" "$selected_path" && continue
+            # The first selection can itself be a sibling of a later app.
+            # The collector still excludes the current selection.
+            [[ "$scan_mode" != preview ]] && _uninstall_live_candidate_is_selected "$app" "$selected_path" && continue
             local cand_idx=${#_sib_apps[@]}
             _sib_apps+=("$app")
             _sib_bundles+=("")
@@ -1903,6 +1973,9 @@ uninstall_live_bundle_has_other_install() {
 
         local _sib_i=0
         while ((_sib_i < ${#_sib_apps[@]})); do
+            if [[ "$scan_mode" == preview ]]; then
+                _uninstall_index_preview_candidate "${_sib_apps[$_sib_i]}" "${_sib_bundles[$_sib_i]:-}" false
+            fi
             local candidate_rc=0
             _uninstall_collect_live_sibling_candidate \
                 "${_sib_apps[$_sib_i]}" "$selected_path" "$bundle_id_lower" \
@@ -1923,7 +1996,7 @@ uninstall_live_bundle_has_other_install() {
         local -a _pkg_apps=() _pkg_infos=() _pkg_bundles=() _pkg_app_slot=()
         while IFS= read -r pkg_app; do
             [[ -n "$pkg_app" ]] || continue
-            _uninstall_live_candidate_is_selected "$pkg_app" "$selected_path" && continue
+            [[ "$scan_mode" != preview ]] && _uninstall_live_candidate_is_selected "$pkg_app" "$selected_path" && continue
             local pkg_idx=${#_pkg_apps[@]}
             _pkg_apps+=("$pkg_app")
             _pkg_bundles+=("")
@@ -1959,6 +2032,9 @@ uninstall_live_bundle_has_other_install() {
         if [[ $result -ne 2 ]] && ! mole_rc_timeout_or_signal "$result"; then
             local _pkg_i=0
             while ((_pkg_i < ${#_pkg_apps[@]})); do
+                if [[ "$scan_mode" == preview ]]; then
+                    _uninstall_index_preview_candidate "${_pkg_apps[$_pkg_i]}" "${_pkg_bundles[$_pkg_i]:-}" true
+                fi
                 local candidate_rc=0
                 _uninstall_collect_live_sibling_candidate \
                     "${_pkg_apps[$_pkg_i]}" "$selected_path" "$bundle_id_lower" \
@@ -1991,6 +2067,11 @@ uninstall_live_bundle_has_other_install() {
     # key press. Signals returned earlier stay untouched.
     if mole_rc_timeout "$result"; then
         result="$MOLE_UNINSTALL_SCAN_PARTIAL"
+    fi
+    # A partial scan can still return 0 if it found a sibling for this app.
+    # It cannot rule out siblings for the next one. Retry discovery instead.
+    if [[ "$scan_mode" == preview && "$scan_indeterminate" == false && $result -le 1 ]]; then
+        _preview_ready=true
     fi
     return "$result"
 }
@@ -2242,6 +2323,8 @@ _batch_selected_app_plan_matches() {
 }
 
 _batch_scan_app_details() {
+    local _preview_ready=false
+    local -a _preview_paths=() _preview_ids=() _preview_names=() _preview_receipts=()
     local _MOLE_BREW_BATCH_LIST_READY=0 _MOLE_BREW_BATCH_LIST="" _MOLE_BREW_BATCH_LIST_RC=0
     local _MOLE_BREW_BATCH_ROOM_READY=0 _MOLE_BREW_BATCH_ROOM_FILE="" _MOLE_BREW_BATCH_ROOM_RC=0
     local _MOLE_BREW_BATCH_INFO_READY=0 _MOLE_BREW_BATCH_INFO_DIR=""
@@ -2346,7 +2429,7 @@ _batch_scan_app_details_impl() {
         _batch_scan_stage="other installation check"
         local live_sibling_rc=0
         local live_sibling_present=false
-        uninstall_live_bundle_has_other_install \
+        _uninstall_preview_has_other_install \
             "$original_bundle_id" "$app_path" || live_sibling_rc=$?
         if [[ $live_sibling_rc -eq 0 ]]; then
             live_sibling_present=true
