@@ -90,4 +90,4 @@ record which rows it finds.
 | I-59 | 2026-12-30 | `mo status` could name the wrong process under memory pressure because it searched only the five busiest CPU users. | 6e6f6aab | 07cdd2c3 | unit | `TestStatusDiagnosisNamesMemoryLeaderOutsideCPUTopFive` |
 | I-60 | 2026-12-31 | After refreshing a folder in Analyze, returning to its parent could show the old size in the listing and the Recycle Bin prompt. | 8a37f63b | d01b48bf | unit | `TestBackAfterRefreshingChild` |
 | I-61 | 2027-01-01 | `mo status` showed zero disk I/O for the whole PC while a virtual drive such as Google Drive was mounted, because one drive without counters failed the read for all of them. | 6e6f6aab | a021452b | unit | `TestDiskIOSkipsDriveWithoutCounters` |
-| I-62 | 2027-01-01 | Analyze could miss a folder or a Top Files path when an accent was stored and typed in different Unicode forms. | 7dfb69a8 | 122d05e3 | unit | `TestFiltersMatchEquivalentUnicodeNames` |
+| I-62 | 2027-01-01 | Analyze could miss a folder or a Top Files path when an accent was stored and typed in different Unicode forms. | 7dfb69a8 | 72b2a8d9 | unit | `TestFiltersMatchEquivalentUnicodeNames` |
