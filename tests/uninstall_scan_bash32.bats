@@ -221,26 +221,98 @@ EOF
     [[ "$output" == *"future-stamp-refreshed recent-stamp-kept"* ]] || return 1
 }
 
+@test "warm workers check multiple apps and collect eligible rows in discovery order" {
+    local i id
+    for i in {0..32}; do
+        id="org.example.App$i"
+        if [[ $i -eq 8 ]]; then id=com.apple.Safari; fi
+        create_test_app_bundle "$HOME/Applications/App$i.app" "$id" "App$i"
+    done
+    run /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+uninstall_print_app_search_dirs() { printf '%s\n' "$HOME/Applications"; }
+# One slot makes every launch observable. At eight apps per job, 33 need five jobs.
+get_optimal_parallel_jobs() { printf '1\n'; }
+workers=0
+mole_wait_for_any_worker() {
+    workers=$((workers + 1))
+    results_dir="$metadata_worker_output_dir"
+    printf -v "$1" '%s' "$2"
+    wait "$2"
+}
+cache_source="$HOME/cache"
+discovered_file="$HOME/discovered"
+cached_rows_file="$HOME/cached"
+uncached_rows_file="$HOME/uncached"
+scan_raw_file="$HOME/rows"
+app_data_tuples=() metadata_worker_outputs=() metadata_worker_pids=()
+: > "$uncached_rows_file"
+for i in {0..32}; do
+    app="$HOME/Applications/App$i.app"
+    printf '%s|123|4|0|0|org.example.Stale|App%s|%s\n' "$app" "$i" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" >> "$cache_source"
+    printf '%s|App%s|123\n' "$app" "$i" >> "$discovered_file"
+    [[ $i -eq 8 ]] || printf '%s|App%s|org.example.App%s|123|4\n' "$app" "$i" "$i" >> "$HOME/expected"
+done
+_scan_partition_cache
+diff -u "$HOME/expected" "$scan_raw_file" || exit 1
+[[ $workers -eq 5 ]] || { echo "workers=$workers for 33 apps"; exit 1; }
+[[ ! -e "$results_dir" ]] || { echo "warm results left behind"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "warm metadata cleanup removes a partial batch after 128 results" {
+    run /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+dir=$(create_temp_dir)
+metadata_worker_output_dir="$dir"
+metadata_worker_pids=() metadata_worker_outputs=()
+for i in {0..129}; do
+    metadata_worker_outputs+=("$dir/warm.$i")
+    : > "$dir/warm.$i"
+done
+removals=0
+rm() { removals=$((removals + 1)); command rm "$@"; }
+_scan_stop_metadata_workers
+[[ ! -d "$dir" ]] || exit 1
+[[ $removals -eq 2 ]] || { echo "rm calls=$removals for 130 results"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "uninstall scan TERM drains warm workers and removes their temporary results" {
     run /bin/bash <<'EOF'
 set -euo pipefail
 export TMPDIR="$HOME/tmp/"
 mkdir -p "$TMPDIR"
 source "$PROJECT_ROOT/bin/uninstall.sh"
+# Exercise the scan's own cleanup without the process-wide fallback.
+trap - EXIT
 uninstall_print_app_search_dirs() { printf '%s\n' "$HOME/Applications"; }
 pkg_receipt_nonstandard_app_paths() { return 0; }
 start_uninstall_metadata_refresh() { :; }
 get_optimal_parallel_jobs() { printf '2\n'; }
 mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR"
-for name in First Second Next; do
+for name in {1..17}; do
     app="$HOME/Applications/$name.app"
     mkdir -p "$app/Contents"
     printf '%s|%s|4|1000000000|1000000000|com.example.App|%s|%s\n' \
         "$app" "$(get_file_mtime "$app")" "$name" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" >> "$MOLE_UNINSTALL_META_CACHE_FILE"
 done
-uninstall_resolve_eligible_bundle_id() { sleep 0.2; printf 'com.example.App\n'; }
+uninstall_resolve_eligible_bundle_id() {
+    [[ ! -s "$metadata_worker_output_dir/warm.0" ]] || sleep 0.2
+    printf 'com.example.App\n'
+}
 mole_wait_for_any_worker() {
     shift
+    # Interrupt after a worker has written its first result.
+    for _ in {1..100}; do
+        [[ ! -s "$metadata_worker_output_dir/warm.0" ]] || break
+        sleep 0.01
+    done
+    [[ -s "$metadata_worker_output_dir/warm.0" ]] || exit 1
     printf '%s\n' "$@" > "$HOME/warm-pids"
     [[ -d "$metadata_worker_output_dir" ]] || return 1
     printf '%s\n' "$metadata_worker_output_dir" > "$HOME/warm-dir"
