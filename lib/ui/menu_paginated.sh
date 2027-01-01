@@ -579,7 +579,12 @@ paginated_multi_select() {
             local cols
             cols=$(mole_menu_columns)
             local base_counts="(${visible_count}/$total_items; $selected_count selected"
-            local page_frag=" | $page_current/$page_total page)"
+            local page_frag=""
+            if ((page_total > 1)); then
+                page_frag=" | $page_current/$page_total page)"
+            else
+                page_frag=")"
+            fi
             # Reserve room for "/ Search: " (10), two spaces (2) and at least "..." (3).
             if ((10 + 2 + 3 + ${#base_counts} + ${#page_frag} <= cols)); then
                 local counts="${base_counts}${page_frag}"
@@ -616,13 +621,16 @@ paginated_multi_select() {
             local cols
             cols=$(mole_menu_columns)
             local base="${title}  ${selected_count}/${total_items} selected"
-            local page_frag=" | ${page_current}/${page_total} page"
+            local page_frag=""
+            if ((page_total > 1)); then
+                page_frag=" | ${page_current}/${page_total} page"
+            fi
             local base_len
             _mole_get_display_width_into base_len "$base"
             if ((base_len + ${#page_frag} <= cols)); then
-                printf "\r\033[2K${PURPLE_BOLD}%s${NC}  ${GRAY}%d/%d selected | %d/%d page${NC}\n" "${title}" "$selected_count" "$total_items" "$page_current" "$page_total" >&2
+                printf "\r\033[2K${PURPLE_BOLD}%s${NC}  ${GRAY}%s%s${NC}\n" "${title}" "$base" "$page_frag" >&2
             else
-                printf "\r\033[2K${PURPLE_BOLD}%s${NC}  ${GRAY}%d/%d selected${NC}\n" "${title}" "$selected_count" "$total_items" >&2
+                printf "\r\033[2K${PURPLE_BOLD}%s${NC}  ${GRAY}%s${NC}\n" "${title}" "$base" >&2
             fi
         fi
     }

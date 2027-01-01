@@ -219,8 +219,8 @@ def check_word_search():
                 output = read_until(master, output[mark:], b'selected', 5)
                 # The header counts the matches of the 41 rows; the list follows it.
                 assert (b'(1/41;' if found else b'(0/41;') in output, (term, output[-200:])
-                # 41 rows fit one page at 40 lines: the page fragment must show.
-                assert b' | 1/1 page' in output, (term, output[-200:])
+                # One page of results: no noisy 1/1 page fragment.
+                assert b' | 1/1 page' not in output, (term, output[-200:])
                 print('PASS: search for', term.decode(), 'found' if found else 'empty')
             finally:
                 if process.poll() is None:
