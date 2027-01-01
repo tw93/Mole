@@ -272,6 +272,36 @@ func TestCollectDiskIOBoundsAShortSampleGap(t *testing.T) {
 	}
 }
 
+func TestDiskIOSkipsDriveWithoutCounters(t *testing.T) {
+	stubPlatform(t)
+	noCounters := errors.New("incorrect function")
+	counters := map[string]diskCounter{"C:": {}, "H:": {}}
+	read := func(drive string) (diskCounter, error) {
+		counter, ok := counters[drive]
+		if !ok {
+			return diskCounter{}, noCounters
+		}
+		return counter, nil
+	}
+	readDiskIOFunc = func() (map[string]diskCounter, error) {
+		return readDriveCounters([]string{"C:", "G:", "H:"}, read)
+	}
+
+	c := NewCollector(ProcessWatchOptions{})
+	start := time.Now()
+	c.collectDiskIO(start)
+	counters["C:"] = diskCounter{read: 3 << 20, write: 1 << 20}
+	counters["H:"] = diskCounter{read: 1 << 20}
+	want := DiskIOStatus{ReadRate: 4, WriteRate: 1}
+	if got := c.collectDiskIO(start.Add(time.Second)); got != want {
+		t.Fatalf("disk rates = %+v, want both real drives in %+v", got, want)
+	}
+
+	if _, err := readDriveCounters([]string{"G:"}, read); !errors.Is(err, noCounters) {
+		t.Fatalf("no readable drive: err = %v, want %v", err, noCounters)
+	}
+}
+
 func TestCollectTimesNetworkAtCounterRead(t *testing.T) {
 	stubPlatform(t)
 	c := NewCollector(ProcessWatchOptions{})

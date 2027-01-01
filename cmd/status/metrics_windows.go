@@ -12,7 +12,6 @@ import (
 	"unsafe"
 
 	"github.com/shirou/gopsutil/v3/cpu"
-	"github.com/shirou/gopsutil/v3/disk"
 	"github.com/shirou/gopsutil/v3/mem"
 	"github.com/shirou/gopsutil/v3/net"
 	"golang.org/x/sys/windows"
@@ -173,6 +172,7 @@ func readMemory() (MemoryStatus, error) {
 // --- Disks ---
 
 const (
+	ioctlDiskPerformance      = 0x70020
 	ioctlStorageQueryProperty = 0x2D1400
 	storageBusTypeOffset      = 28 // STORAGE_DEVICE_DESCRIPTOR.BusType
 	busType1394               = 4
@@ -268,13 +268,18 @@ func readExternalDriveSet() (map[string]bool, error) {
 	return external, nil
 }
 
-func driveBusType(device string) (uint32, error) {
+// openDrive opens a device such as "C:" for queries. Zero access rights are
+// enough for them and need no admin.
+func openDrive(device string) (windows.Handle, error) {
 	path, err := windows.UTF16PtrFromString(`\\.\` + device)
 	if err != nil {
-		return 0, err
+		return windows.InvalidHandle, err
 	}
-	// Zero access rights are enough for a property query and need no admin.
-	h, err := windows.CreateFile(path, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+	return windows.CreateFile(path, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+}
+
+func driveBusType(device string) (uint32, error) {
+	h, err := openDrive(device)
 	if err != nil {
 		return 0, err
 	}
@@ -293,16 +298,37 @@ func driveBusType(device string) (uint32, error) {
 	return *(*uint32)(unsafe.Pointer(&out[storageBusTypeOffset])), nil
 }
 
+// diskPerformance is DISK_PERFORMANCE; only the byte counters are used.
+type diskPerformance struct {
+	BytesRead    int64
+	BytesWritten int64
+	_            [72]byte
+}
+
 func readDiskIO() (map[string]diskCounter, error) {
-	stats, err := disk.IOCounters()
+	var fixed []string
+	for _, root := range localDrives() {
+		ptr, err := windows.UTF16PtrFromString(root)
+		if err == nil && windows.GetDriveType(ptr) == windows.DRIVE_FIXED {
+			fixed = append(fixed, strings.TrimSuffix(root, `\`))
+		}
+	}
+	return readDriveCounters(fixed, driveCounter)
+}
+
+func driveCounter(device string) (diskCounter, error) {
+	h, err := openDrive(device)
 	if err != nil {
-		return nil, err
+		return diskCounter{}, err
 	}
-	counters := make(map[string]diskCounter, len(stats))
-	for name, s := range stats {
-		counters[name] = diskCounter{read: s.ReadBytes, write: s.WriteBytes}
+	defer windows.CloseHandle(h) //nolint:errcheck
+
+	var perf diskPerformance
+	var returned uint32
+	if err := windows.DeviceIoControl(h, ioctlDiskPerformance, nil, 0, (*byte)(unsafe.Pointer(&perf)), uint32(unsafe.Sizeof(perf)), &returned, nil); err != nil {
+		return diskCounter{}, err
 	}
-	return counters, nil
+	return diskCounter{read: uint64(perf.BytesRead), write: uint64(perf.BytesWritten)}, nil
 }
 
 // --- Network ---
