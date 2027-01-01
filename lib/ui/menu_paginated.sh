@@ -334,16 +334,16 @@ paginated_multi_select() {
     fi
     hide_cursor
 
-    # Helper functions
-    _strip_ansi_len() {
-        local text="$1"
-        local stripped
-        stripped=$(printf "%s" "$text" | LC_ALL=C awk '{gsub(/\033\[[0-9;]*[A-Za-z]/,""); print}' || true)
-        [[ -z "$stripped" ]] && stripped="$text"
-        # These controls use ASCII and single-cell arrows. Count UTF-8
-        # characters even when the caller (including slim) uses LC_ALL=C.
+    # render_controls uses only GRAY and NC around ASCII and single-cell
+    # arrows. Count the arrows as characters even when the caller sets LC_ALL=C.
+    _control_width_into() {
+        local stripped="$2"
         local LC_ALL=en_US.UTF-8
-        printf "%d" "${#stripped}"
+        if [[ -n "$GRAY" ]]; then
+            stripped="${stripped//"$GRAY"/}"
+            stripped="${stripped//"$NC"/}"
+        fi
+        printf -v "$1" '%d' "${#stripped}"
     }
 
     # Print footer lines wrapping only at separators
@@ -364,8 +364,7 @@ paginated_multi_select() {
                 candidate="$line${sep}${s}"
             fi
             local candidate_len
-            candidate_len=$(_strip_ansi_len "$candidate")
-            [[ -z "$candidate_len" ]] && candidate_len=0
+            _control_width_into candidate_len "$candidate"
             if [[ -n "$line" ]] && ((candidate_len > cols)); then
                 printf "%s%s\n" "$clear_line" "$line" >&2
                 line="$s"
@@ -733,14 +732,15 @@ paginated_multi_select() {
         fi
 
         # Drop only hint text, in priority order. The key handlers stay active.
-        local optional joined control
+        local optional joined control joined_len
         local -a kept=()
         for optional in "${optional_controls[@]}"; do
             joined=""
             for control in "${controls[@]}"; do
                 joined+="${joined:+$sep}$control"
             done
-            [[ $(_strip_ansi_len "$joined") -gt $term_width ]] || break
+            _control_width_into joined_len "$joined"
+            ((joined_len > term_width)) || break
             kept=()
             for control in "${controls[@]}"; do
                 [[ "$control" == "$optional" ]] || kept+=("$control")
