@@ -187,6 +187,16 @@ clean_tool_cache() {
     return 0
 }
 
+# A version probe can hold the terminal and receive Ctrl-C on its own.
+# Return 0 for available, 1 for the idle-owner fallback, or the signal status.
+_dev_cache_owner_available() {
+    command -v "$1" > /dev/null 2>&1 || return 1
+    local rc=0
+    run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$1" --version > /dev/null 2>&1 || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 ]]
+}
+
 corepack_process_state() {
     # Node can run Corepack through a package manager shim outside PATH.
     mole_pgrep_any -x corepack -f '(^|[[:space:]]|/)(corepack|pnpm|pnpx|yarn|yarnpkg)([.]c?js)?([[:space:]]|$)'
@@ -213,7 +223,10 @@ clean_corepack_cache() {
     # and the command looks frozen until the timeout fires (seen on a Node setup
     # where corepack is installed; machines without corepack take the else
     # branch and never hit this).
-    if command -v corepack > /dev/null 2>&1 && COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" corepack --version > /dev/null 2>&1; then
+    local owner_rc=0
+    COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 _dev_cache_owner_available corepack || owner_rc=$?
+    [[ $owner_rc -le 1 ]] || return "$owner_rc"
+    if [[ $owner_rc -eq 0 ]]; then
         COREPACK_ENABLE_NETWORK=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 clean_tool_cache "Corepack cache" "$corepack_home" run_with_timeout "$MOLE_TIMEOUT_PKG_CLEANUP_SEC" corepack cache clean || return $?
     else
         # Without the corepack binary, only wipe a relocated COREPACK_HOME when
@@ -235,6 +248,13 @@ uv_process_state() {
 bun_process_state() {
     # bunx is a link to bun, and a process keeps the name it was started by.
     mole_pgrep_any -x bun -x bunx
+}
+
+# Its folder is named after the product, not a bundle id, so the live-cache
+# guard cannot place it. Preview channels install as "Android Studio Preview.app".
+# Mole can be run from its own terminal, so ancestors count.
+_android_studio_process_state() {
+    mole_pgrep_any -a -f '/Android Studio[^/]*[.]app/'
 }
 
 # Direct cleanup of a cache whose owner command is unavailable. A running or
@@ -274,7 +294,10 @@ _uv_from_root() {
 
 clean_uv_cache() {
     local uv_cache_path="$HOME/.cache/uv"
-    if command -v uv > /dev/null 2>&1 && run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" uv --version > /dev/null 2>&1; then
+    local owner_rc=0
+    _dev_cache_owner_available uv || owner_rc=$?
+    [[ $owner_rc -le 1 ]] || return "$owner_rc"
+    if [[ $owner_rc -eq 0 ]]; then
         local detected_cache cache_rc=0
         detected_cache=$(_uv_from_root run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" uv cache dir 2> /dev/null) || cache_rc=$?
         mole_rc_signal "$cache_rc" && return "$cache_rc"
@@ -903,7 +926,10 @@ _clean_bun_default_cache() {
 
 clean_bun_cache() {
     local bun_default_cache="$HOME/.bun/install/cache"
-    if ! command -v bun > /dev/null 2>&1 || ! run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" bun --version > /dev/null 2>&1; then
+    local owner_rc=0
+    _dev_cache_owner_available bun || owner_rc=$?
+    [[ $owner_rc -le 1 ]] || return "$owner_rc"
+    if [[ $owner_rc -ne 0 ]]; then
         _clean_bun_default_cache "Bun cache"
         return $?
     fi
@@ -4005,7 +4031,8 @@ clean_dev_mobile() {
         "Simulator runtime cache" \
         ~/Library/Developer/CoreSimulator/Profiles/Runtimes/*/Contents/Resources/RuntimeRoot/System/Library/Caches/* \
         "Simulator runtime cache" || return 0
-    safe_clean ~/Library/Caches/Google/AndroidStudio*/* "Android Studio cache"
+    _dev_safe_clean_owner_absent_cache _android_studio_process_state "Android Studio" \
+        ~/Library/Caches/Google/AndroidStudio*/* "Android Studio cache" || return $?
     # safe_clean ~/Library/Caches/CocoaPods/* "CocoaPods cache"
     # safe_clean ~/.cache/flutter/* "Flutter cache"
     safe_clean ~/.android/build-cache/* "Android build cache"
@@ -4740,6 +4767,16 @@ claude_desktop_running() {
         -f "/Claude.app/"
 }
 
+# Preserve the named Electron process check, then recheck the installation
+# in both halves of the existing guarded developer-cache cleanup.
+_claude_electron_cache_running() {
+    local rc=0
+    _mole_named_app_cache_running || rc=$?
+    [[ $rc -eq 1 ]] || return "$rc"
+    _mole_claude_desktop_can_clean || return 2
+    return 1
+}
+
 claude_desktop_sdk_version() {
     local claude_support="$1"
     local sdk_file="$claude_support/claude-code-vm/.sdk-version"
@@ -4819,7 +4856,13 @@ _claude_desktop_delete_guard_allows() {
     local planned_target
     if [[ ${#_MOLE_VERSIONED_AGENT_CLEANUP_TARGETS[@]} -gt 0 ]]; then
         for planned_target in "${_MOLE_VERSIONED_AGENT_CLEANUP_TARGETS[@]}"; do
-            [[ "$planned_target" == "$target" ]] && return 0
+            if [[ "$planned_target" == "$target" ]]; then
+                if [[ -z "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] || _mole_claude_desktop_can_clean; then
+                    return 0
+                fi
+                _MOLE_CLEAN_GUARD_REASON="installation changed"
+                return 1
+            fi
         done
     fi
 
@@ -4857,6 +4900,10 @@ _claude_desktop_safe_clean_guarded() {
         return 0
     fi
 
+    if [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]]; then
+        local _MOLE_CLAUDE_PREVIOUS_FINAL_GUARD="${_MOLE_SAFE_REMOVE_FINAL_GUARD:-}"
+        local _MOLE_SAFE_REMOVE_FINAL_GUARD=_mole_claude_desktop_final_guard
+    fi
     local guarded_rc=0
     safe_clean_guarded _claude_desktop_delete_guard_allows "$@" || guarded_rc=$?
     if [[ $guarded_rc -eq 75 ]]; then
@@ -4879,6 +4926,9 @@ clean_claude_desktop_bundled_versions() {
     local keep_previous="$1"
     local claude_support="$HOME/Library/Application Support/Claude"
     [[ -d "$claude_support" ]] || return 0
+    if [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]]; then
+        _mole_claude_desktop_can_clean || return 0
+    fi
     _MOLE_CLAUDE_DESKTOP_GUARD_CLI_ROOT=""
     _MOLE_CLAUDE_DESKTOP_GUARD_VM_ROOT=""
 
@@ -5821,23 +5871,7 @@ clean_dev_api_tools() {
 }
 
 codex_desktop_process_state() {
-    command -v pgrep > /dev/null 2>&1 || return 2
-
-    local mode pattern probe_status
-    while IFS='|' read -r mode pattern; do
-        if pgrep "$mode" "$pattern" > /dev/null 2>&1; then
-            return 0
-        else
-            probe_status=$?
-            [[ $probe_status -eq 1 ]] || return 2
-        fi
-    done << 'EOF'
--x|Codex
--x|ChatGPT
--f|/Codex.app/
--f|/ChatGPT.app/
-EOF
-    return 1
+    mole_pgrep_any -x Codex -x ChatGPT -f /Codex.app/ -f /ChatGPT.app/
 }
 
 codex_runtime_process_state() {
@@ -7645,14 +7679,23 @@ clean_dev_misc() {
     fi
     # Claude (Electron)
     if [[ -d ~/Library/Application\ Support/Claude ]]; then
-        mole_safe_clean_app_cache "Claude" \
-            ~/Library/Application\ Support/Claude/Cache/* \
-            ~/Library/Application\ Support/Claude/Code\ Cache/* \
-            ~/Library/Application\ Support/Claude/GPUCache/* \
-            ~/Library/Application\ Support/Claude/DawnGraphiteCache/* \
-            ~/Library/Application\ Support/Claude/DawnWebGPUCache/* \
-            ~/Library/Application\ Support/Claude/sentry/* \
+        local -a claude_cache_targets=(
+            ~/Library/Application\ Support/Claude/Cache/*
+            ~/Library/Application\ Support/Claude/Code\ Cache/*
+            ~/Library/Application\ Support/Claude/GPUCache/*
+            ~/Library/Application\ Support/Claude/DawnGraphiteCache/*
+            ~/Library/Application\ Support/Claude/DawnWebGPUCache/*
+            ~/Library/Application\ Support/Claude/sentry/*
             "Claude cache"
+        )
+        if [[ -z "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]]; then
+            mole_safe_clean_app_cache "Claude" "${claude_cache_targets[@]}"
+        elif _mole_claude_desktop_can_clean; then
+            local _MOLE_NAMED_APP_CACHE_PATTERN=Claude claude_cache_rc=0
+            _dev_safe_clean_process_guarded _claude_electron_cache_running "Claude" "Claude cache" \
+                "${claude_cache_targets[@]}" || claude_cache_rc=$?
+            [[ $claude_cache_rc -le 1 ]] || return "$claude_cache_rc"
+        fi
     fi
     # Qoder (VS Code fork, Electron)
     if [[ -d ~/Library/Application\ Support/Qoder ]]; then

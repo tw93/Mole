@@ -137,26 +137,36 @@ clean_trash() {
     fi
 
     local cleaned_count=0
+    local cleaned_kb=0
     local skipped_count=0
     local processed_count=0
+    local cancel_rc=0
     while IFS= read -r -d '' item; do
+        # One measurement feeds both the run total and the log row.
+        local item_kb size_rc=0
+        item_kb=$(get_path_size_kb "$item" "" readable 2> /dev/null) || size_rc=$?
+        mole_item_size_continues "$size_rc" || {
+            cancel_rc=$size_rc
+            break
+        }
+        [[ $size_rc -eq 0 && "$item_kb" =~ ^[0-9]+$ ]] || item_kb=0
         local rm_rc=0
-        safe_remove "$item" true || rm_rc=$?
+        safe_remove "$item" true "$item_kb" || rm_rc=$?
         if [[ $rm_rc -eq 0 ]]; then
             cleaned_count=$((cleaned_count + 1))
+            cleaned_kb=$((cleaned_kb + item_kb))
         elif mole_rc_signal "$rm_rc" || {
             mole_rc_timeout "$rm_rc" &&
                 [[ "${MOLE_CURRENT_COMMAND:-}" == "clean" ]] &&
                 mole_rc_timeout_or_signal "${MOLE_CLEAN_CANCEL_STATUS:-0}"
         }; then
-            [[ -t 1 ]] && stop_inline_spinner
-            local cancel_rc="$rm_rc"
+            cancel_rc="$rm_rc"
             if mole_rc_timeout "$rm_rc" && [[ "${MOLE_CURRENT_COMMAND:-}" == "clean" ]] &&
                 mole_rc_timeout_or_signal "${MOLE_CLEAN_CANCEL_STATUS:-0}"; then
                 cancel_rc="$MOLE_CLEAN_CANCEL_STATUS"
             fi
             _mole_record_clean_cancellation "$cancel_rc"
-            return "$cancel_rc"
+            break
         else
             skipped_count=$((skipped_count + 1))
         fi
@@ -171,6 +181,10 @@ clean_trash() {
     done < <(command find "$HOME/.Trash" -mindepth 1 -maxdepth 1 -print0 2> /dev/null || true)
 
     [[ -t 1 ]] && stop_inline_spinner
+
+    # Items emptied before an interrupt still count.
+    [[ $cleaned_count -eq 0 ]] || mole_add_cleaned_row "$cleaned_count" "$cleaned_kb"
+    [[ $cancel_rc -eq 0 ]] || return "$cancel_rc"
 
     if [[ $cleaned_count -gt 0 ]]; then
         if [[ $skipped_count -gt 0 ]]; then
@@ -385,7 +399,7 @@ _user_cache_final_guard() {
     elif mole_rc_signal "$sock_rc"; then
         return "$sock_rc"
     fi
-    return 0
+    [[ -z "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] || _mole_claude_desktop_candidate_allowed "$candidate"
 }
 
 # Delete-time callback for the User app cache sweep: the Deno root check, whose
@@ -410,7 +424,11 @@ _user_cache_delete_guard() {
             return "$sock_rc"
         fi
     fi
-    _user_cache_root_held_by_singleton "$candidate" || return 0
+    if ! _user_cache_root_held_by_singleton "$candidate"; then
+        if [[ -z "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] || _mole_claude_desktop_candidate_allowed "$candidate"; then
+            return 0
+        fi
+    fi
     _MOLE_SAFE_CLEAN_SKIP_PATH="$candidate"
     return 1
 }
@@ -428,6 +446,10 @@ _user_log_delete_guard() {
             "$_MOLE_USER_REPORTS_PARENT" "$_MOLE_USER_LOG_ROOT_ID" "$_MOLE_USER_REPORTS_ID" || return 1
     else
         [[ "${candidate%/*}" == "$_MOLE_USER_LOG_ROOT" ]] || return 1
+    fi
+    if [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] && ! _mole_claude_desktop_candidate_allowed "$candidate"; then
+        _MOLE_SAFE_CLEAN_SKIP_PATH="$candidate"
+        return 1
     fi
 }
 
@@ -450,6 +472,9 @@ _clean_user_log_directory() {
     local entry
     for entry in "$_MOLE_USER_LOG_ROOT"/*; do
         [[ -e "$entry" || -L "$entry" ]] || continue
+        if [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] && ! _mole_claude_desktop_candidate_allowed "$entry"; then
+            continue
+        fi
         if [[ "$_MOLE_USER_LOG_ROOT" == "$HOME/Library/Logs" && "$entry" == "$reports" ]]; then
             # Keep the crash-report directory itself (#1689), including a link.
             if [[ -d "$reports" && ! -L "$reports" ]] && _mole_snapshot_path_identity "$reports"; then
@@ -502,6 +527,9 @@ clean_user_essentials() {
     if [[ "$deno_cache_root_valid" == "true" ]]; then
         for user_cache_target in "$HOME/Library/Caches"/*; do
             [[ -e "$user_cache_target" || -L "$user_cache_target" ]] || continue
+            if [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] && ! _mole_claude_desktop_candidate_allowed "$user_cache_target"; then
+                continue
+            fi
             # Google holds Chrome's live HTTP cache, which clean_browsers
             # cleans only after Chrome quits; Android Studio has its own row.
             # Swept whole, it went while Chrome ran and failed every run
@@ -3155,8 +3183,24 @@ clean_application_support_logs() {
     [[ "$total_apps" =~ ^[0-9]+$ ]] || total_apps=0
     local last_progress_update
     last_progress_update=$(get_epoch_seconds)
+    local _MOLE_CLAUDE_PREVIOUS_FINAL_GUARD="${_MOLE_SAFE_REMOVE_FINAL_GUARD:-}"
+    local app_sink_guard claude_support_path
     for app_dir in ~/Library/Application\ Support/*; do
         [[ -d "$app_dir" ]] || continue
+        app_sink_guard="$_MOLE_CLAUDE_PREVIOUS_FINAL_GUARD"
+        if [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]]; then
+            claude_support_path="$app_dir"
+            # This sweep enumerates children, so an app-directory symlink can
+            # reach the same support data through a different spelling.
+            if ! _mole_claude_desktop_path "$app_dir" &&
+                [[ -L "$app_dir" || -L "${app_dir%/*}" || -L "$HOME/Library" ]]; then
+                claude_support_path=$(cd -P -- "$app_dir" 2> /dev/null && pwd -P) || claude_support_path="$app_dir"
+            fi
+            if _mole_claude_desktop_path "$claude_support_path"; then
+                _mole_claude_desktop_can_clean || continue
+                app_sink_guard=_mole_claude_desktop_final_guard
+            fi
+        fi
         local app_name="${app_dir##*/}"
         app_count=$((app_count + 1))
         update_progress_if_needed "$app_count" "$total_apps" last_progress_update 1 "Application Support" || true
@@ -3241,12 +3285,15 @@ clean_application_support_logs() {
                     start_section_spinner "Scanning Application Support... $app_count/$total_apps [$app_label, bulk clean]"
                     if [[ "$DRY_RUN" == "true" ]]; then
                         if declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
+                            if [[ "$app_sink_guard" == _mole_claude_desktop_final_guard ]]; then
+                                _mole_claude_desktop_can_clean || continue
+                            fi
                             mole_record_user_sink_dry_run_target "$candidate" 0 1 false || continue
                         fi
                     else
                         # Remove entire candidate directory in one go
                         local remove_rc=0
-                        safe_remove "$candidate" true > /dev/null 2>&1 || remove_rc=$?
+                        _MOLE_SAFE_REMOVE_FINAL_GUARD="$app_sink_guard" safe_remove "$candidate" true > /dev/null 2>&1 || remove_rc=$?
                         if mole_rc_signal "$remove_rc" || {
                             mole_rc_timeout "$remove_rc" &&
                                 [[ "${MOLE_CURRENT_COMMAND:-}" == "clean" ]] &&
@@ -3292,14 +3339,17 @@ clean_application_support_logs() {
                         fi
                     fi
                     if [[ "$DRY_RUN" == "true" ]] && declare -f record_dry_run_cleanup_target > /dev/null 2>&1; then
+                        if [[ "$app_sink_guard" == _mole_claude_desktop_final_guard ]]; then
+                            _mole_claude_desktop_can_clean || continue
+                        fi
                         mole_record_user_sink_dry_run_target "$item" "$item_size_kb" 1 "$item_size_known" || continue
                     fi
                     if [[ "$DRY_RUN" != "true" ]]; then
                         local remove_rc=0
                         if [[ "$item_size_known" == "true" ]]; then
-                            safe_remove "$item" true "$item_size_kb" > /dev/null 2>&1 || remove_rc=$?
+                            _MOLE_SAFE_REMOVE_FINAL_GUARD="$app_sink_guard" safe_remove "$item" true "$item_size_kb" > /dev/null 2>&1 || remove_rc=$?
                         else
-                            safe_remove "$item" true > /dev/null 2>&1 || remove_rc=$?
+                            _MOLE_SAFE_REMOVE_FINAL_GUARD="$app_sink_guard" safe_remove "$item" true > /dev/null 2>&1 || remove_rc=$?
                         fi
                         if mole_rc_signal "$remove_rc" || {
                             mole_rc_timeout "$remove_rc" &&
@@ -4831,6 +4881,36 @@ _check_large_file_candidates_body() {
     local fvm_versions="$HOME/fvm/versions"
     [[ "${FVM_CACHE_PATH:-}" == /* ]] && fvm_versions="$FVM_CACHE_PATH/versions"
     _report_large_or_stop "FVM Flutter SDKs" "$fvm_versions" || return $?
+
+    # A Feishu or Lark removed without its data leaves gigabytes of chat history
+    # and files in a folder no bundle id names, so the orphan sweep never sees
+    # it. The user's own data: shown once the app that writes it is gone, never
+    # deleted here.
+    local lark_support="$HOME/Library/Application Support"
+    local lark_dir lark_id lark_rc lark_label
+    for lark_dir in "$lark_support/LarkShell" "$lark_support/LarkInternational" "$lark_support"/LarkShell-ka-*; do
+        [[ -d "$lark_dir" && ! -L "$lark_dir" ]] || continue
+        lark_label="Feishu leftover data"
+        case "${lark_dir##*/}" in
+            LarkShell) lark_id="com.electron.lark" ;;
+            LarkInternational)
+                lark_id="com.larksuite.larkApp"
+                lark_label="Lark leftover data"
+                ;;
+            *) lark_id="com.dancesuite.dance.ka.${lark_dir##*/LarkShell-ka-}.mac" ;;
+        esac
+        # A folder uninstall would not map to this id has no known owner.
+        [[ "$(mole_lark_data_folder "$lark_id")" == "${lark_dir##*/}" ]] || continue
+        lark_rc=0
+        bundle_has_installed_app "$lark_id" || lark_rc=$?
+        if [[ $lark_rc -ge 128 ]]; then
+            _mole_record_clean_cancellation "$lark_rc"
+            stop_section_spinner
+            return "$lark_rc"
+        fi
+        [[ $lark_rc -ne 0 ]] || continue
+        _report_large_or_stop "$lark_label" "$lark_dir" "$MOLE_TIMEOUT_HINT_SCAN_SEC" "date" || return $?
+    done
 
     # JetBrains keeps one data dir per IDE version (GoLand2025.1, ...). After
     # an upgrade the previous version's dir lingers forever with plugins and

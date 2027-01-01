@@ -34,11 +34,14 @@ def assert_fits(frame, rows, columns):
     assert len(lines) < rows, (rows, len(lines), lines)
 
 
-def check_menu(columns):
+def check_menu(columns, exported=True):
     with tempfile.TemporaryDirectory(prefix='mole-uninstall-menu-') as directory:
         env = dict(os.environ, HOME=directory, PROJECT_ROOT=str(ROOT),
                    TERM='xterm-256color', COLUMNS=str(columns), LINES='16',
                    MOLE_TEST_NO_AUTH='1', MOLE_DRY_RUN='1')
+        if not exported:
+            # A real run has no COLUMNS: the menu has to ask the window.
+            del env['COLUMNS']
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 16, columns, 0, 0))
 
@@ -74,6 +77,18 @@ def check_menu(columns):
             app_rows = [line for line in plain(frame).splitlines() if ' | Unknown' in line]
             assert len(app_rows) == 5 and 'alph' in app_rows[0] and 'Zebra' in app_rows[-1], app_rows
             assert_fits(frame, 16, columns)
+            if columns > 80 and not exported:
+                # A wider window keeps the 80-column rows.
+                assert max(map(len, app_rows)) <= 78, app_rows
+            if columns < 80 and not exported:
+                # A query longer than the window keeps its end on one row.
+                os.write(master, b'/' + b'q' * columns + b'END')
+                frame = receive(b'qEND_')
+                assert_fits(frame, 16, columns)
+                os.write(master, b'\x15')
+                receive(b'(type to search)')
+                os.write(master, b'\r')
+                receive(b'Enter Save')
             os.write(master, b'o')
             frame = receive(b'Enter Save')
             # Verify the actual order even when the order hint is hidden.
@@ -130,4 +145,6 @@ def stop(process):
 
 for terminal_width in (40, 60, 80, 120):
     check_menu(terminal_width)
+for terminal_width in (60, 120):
+    check_menu(terminal_width, exported=False)
 print('PASS: A-Z/Z-A, pasted multiword search, exact selection, and layouts at 40/60/80/120 columns')

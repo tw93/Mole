@@ -4,7 +4,9 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -78,6 +80,95 @@ func TestLiveUpdateTickKeepsFilteredSelection(t *testing.T) {
 				t.Fatal("filtered progress did not refresh at the tick")
 			}
 		})
+	}
+}
+
+func TestLiveScanBatchesReadyChildren(t *testing.T) {
+	m := liveUpdateFixture(33)
+	events := make(chan liveScanEventMsg, len(m.entries))
+	m.liveScanID, m.liveScanEvents = 2, events
+	m.liveScanningPaths = make(map[string]bool)
+	for _, entry := range m.entries {
+		m.liveScanningPaths[entry.Path] = true
+		entry.Size = 5
+		events <- liveScanEventMsg{
+			id: m.liveScanID, path: m.path, kind: liveScanChildDone, entry: entry,
+			result: scanResult{TotalFiles: 1, TotalSize: entry.Size},
+		}
+	}
+
+	// A late event from a previous scan of this path must leave the new queue alone.
+	_, cmd := m.Update(liveScanEventMsg{id: 1, path: m.path, kind: liveScanChildDone})
+	if cmd != nil || len(events) != 33 {
+		t.Fatalf("stale event: waiting=%t, %d queued", cmd != nil, len(events))
+	}
+
+	next, cmd := m.Update(<-events)
+	m = next.(model)
+	if cmd == nil || len(events) != 1 || m.totalFiles != 32 || m.totalSize != 160 {
+		t.Fatalf("first batch: %d queued, %d files, %d bytes", len(events), m.totalFiles, m.totalSize)
+	}
+	if len(m.cache) != 32 || len(m.liveScanningPaths) != 1 {
+		t.Fatalf("first batch: %d cached, %d still scanning", len(m.cache), len(m.liveScanningPaths))
+	}
+	next, cmd = m.Update(cmd())
+	m = next.(model)
+	if cmd == nil || m.totalFiles != 33 || m.totalSize != 165 || len(m.cache) != 33 || len(m.liveScanningPaths) != 0 {
+		t.Fatalf("last child: waiting=%t, %d files, %d bytes, %d cached, %d still scanning",
+			cmd != nil, m.totalFiles, m.totalSize, len(m.cache), len(m.liveScanningPaths))
+	}
+}
+
+func TestLiveScanBatchFinishesAfterChild(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	m := liveUpdateFixture(1)
+	events := make(chan liveScanEventMsg, 1)
+	m.liveScanID, m.liveScanEvents = 1, events
+	child := m.entries[0]
+	child.Size = 5
+	// The final totals also include a file directly in the scanned directory.
+	file := dirEntry{Name: "file", Path: filepath.Join(m.path, "file"), Size: 2}
+	result := scanResult{
+		Entries: []dirEntry{child, file}, TotalSize: 7, TotalFiles: 2,
+		State: scanPartial, transientFailure: true, // Keep this fixture in memory.
+	}
+	events <- liveScanEventMsg{id: 1, path: m.path, kind: liveScanComplete, result: result}
+	next, cmd := m.Update(liveScanEventMsg{
+		id: 1, path: m.path, kind: liveScanChildDone, entry: child,
+		result: scanResult{TotalSize: 5, TotalFiles: 1},
+	})
+	m = next.(model)
+	defer m.cancelBackgroundCacheWrites(nil)
+	if cmd != nil || m.scanning || m.liveScanEvents != nil || m.liveEntriesDirty || m.scanState != scanPartial {
+		t.Fatalf("completion: waiting=%t, scanning=%t, stream=%t, dirty=%t, state=%v",
+			cmd != nil, m.scanning, m.liveScanEvents != nil, m.liveEntriesDirty, m.scanState)
+	}
+	if m.cache[child.Path].TotalSize != 5 || m.totalSize != result.TotalSize || m.totalFiles != result.TotalFiles {
+		t.Fatalf("completion: child size %d, %d bytes, %d files", m.cache[child.Path].TotalSize, m.totalSize, m.totalFiles)
+	}
+}
+
+func TestLiveScanBatchStopsAtFailure(t *testing.T) {
+	m := liveUpdateFixture(2)
+	events := make(chan liveScanEventMsg, 2)
+	m.liveScanID, m.liveScanEvents = 1, events
+	a, b := m.entries[0], m.entries[1]
+	a.State, a.Size = scanUnavailable, 0
+	events <- liveScanEventMsg{id: 1, path: m.path, kind: liveScanFailed, entry: a, err: os.ErrPermission}
+	b.Size = 3
+	events <- liveScanEventMsg{id: 1, path: m.path, kind: liveScanChildDone, entry: b}
+	close(events)
+
+	a.State, a.Size = scanComplete, 5
+	next, cmd := m.Update(liveScanEventMsg{id: 1, path: m.path, kind: liveScanChildProgress, entry: a})
+	m = next.(model)
+	if cmd == nil || len(events) != 1 || m.totalSize != 0 || m.scanState != scanPartial || !strings.Contains(m.status, "Scan failed") {
+		t.Fatalf("failure after progress: %q, %d bytes, %d queued", m.status, m.totalSize, len(events))
+	}
+	next, cmd = m.Update(cmd())
+	m = next.(model)
+	if cmd != nil || m.totalSize != 3 || m.scanState != scanPartial {
+		t.Fatalf("closed stream: waiting=%t, %d bytes, state=%v", cmd != nil, m.totalSize, m.scanState)
 	}
 }
 

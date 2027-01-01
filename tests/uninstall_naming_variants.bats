@@ -28,6 +28,30 @@ setup() {
     source "$PROJECT_ROOT/lib/core/app_protection.sh"
 }
 
+@test "uninstall name folding skips tr in the C locale and preserves UTF-8 case mapping" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" LC_ALL=C /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+sample=$'ABCDEFGHIJKLMNOPQRSTUVWXYZ-_.%\200\377Z'
+expected=$(printf '%s' "$sample" | /usr/bin/tr '[:upper:]' '[:lower:]')
+[[ "$(_mole_uninstall_lower "$sample")" == "$expected" ]] || exit 1
+# Trace the call because the absolute /usr/bin/tr path bypasses a PATH shim.
+(
+    set -x
+    _mole_uninstall_lower 'ÉCRIVAIN Pro'
+) 2> "$HOME/fold.trace"
+[[ "$(<"$HOME/fold.trace")" != *"/usr/bin/tr "* ]] || { cat "$HOME/fold.trace"; exit 1; }
+printf '\n'
+LC_ALL=en_US.UTF-8 _mole_uninstall_lower 'ÉCRIVAIN Pro'
+printf '\n'
+unset LC_ALL LC_CTYPE
+LANG=en_US.UTF-8 _mole_uninstall_lower 'ÉCRIVAIN Pro'
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = $'Écrivain pro\nécrivain pro\nécrivain pro' ]
+}
+
 @test "find_app_files detects lowercase-hyphen variant (maestro-studio)" {
     mkdir -p "$HOME/.config/maestro-studio"
     echo "test" > "$HOME/.config/maestro-studio/config.json"
@@ -229,6 +253,38 @@ EOF
     [[ "$output" != *"tr forked"* ]]
 }
 
+@test "find_app_files takes the app's own helper data and no other embedded app's" {
+    local app="$HOME/Applications/Helped.app" id
+    for id in com.example.helped.helper com.example.helped.Helper.GPU com.example.helped.other com.other.product; do
+        mkdir -p "$app/Contents/Frameworks/$id.app/Contents"
+        printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string></dict></plist>\n' \
+            "$id" > "$app/Contents/Frameworks/$id.app/Contents/Info.plist"
+        mkdir -p "$HOME/Library/Caches/$id" "$HOME/Library/HTTPStorages/$id" "$HOME/darwin/C/$id"
+        mkdir -p "$HOME/Library/Preferences"
+        : > "$HOME/Library/Preferences/$id.plist"
+    done
+    # A name alone proves nothing: this helper is not in the bundle.
+    mkdir -p "$HOME/Library/Caches/com.example.helped.helper.absent"
+
+    run env HOME="$HOME" APP="$app" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+mole_darwin_user_cache_root() { printf '%s\n' "$HOME/darwin/C"; }
+find_app_files "com.example.helped" "Helped" "$APP"
+EOF
+
+    [ "$status" -eq 0 ] || return 1
+    for id in com.example.helped.helper com.example.helped.Helper.GPU; do
+        grep -Fxq "$HOME/Library/Caches/$id" <<< "$output" || return 1
+        grep -Fxq "$HOME/Library/HTTPStorages/$id" <<< "$output" || return 1
+        grep -Fxq "$HOME/Library/Preferences/$id.plist" <<< "$output" || return 1
+        grep -Fxq "$HOME/darwin/C/$id" <<< "$output" || return 1
+    done
+    [[ "$output" != *"com.example.helped.other"* ]] || return 1
+    [[ "$output" != *"com.other.product"* ]] || return 1
+    [[ "$output" != *"helper.absent"* ]]
+}
+
 @test "find_app_files detects vendor-nested Application Support directories" {
     mkdir -p "$HOME/Library/Application Support/Avid/Sibelius"
     mkdir -p "$HOME/Library/Application Support/OtherVendor/Sibelius"
@@ -239,6 +295,28 @@ EOF
 
     [[ "$result" =~ Library/Application\ Support/Avid/Sibelius ]] || return 1
     [[ ! "$result" =~ Library/Application\ Support/OtherVendor/Sibelius ]]
+}
+
+@test "find_app_files leaves a longer-named product's vendor folder alone" {
+    local root
+    for root in "Application Support" Caches Logs; do
+        mkdir -p "$HOME/Library/$root/appsolute/MAMP" "$HOME/Library/$root/appsolute/MAMP PRO" \
+            "$HOME/Library/$root/Google/Chrome" "$HOME/Library/$root/Google/Chrome Beta" \
+            "$HOME/Library/$root/Google/Chrome-Canary" "$HOME/Library/$root/Google/Chrome_Dev" \
+            "$HOME/Library/$root/Google/Chrome.old" "$HOME/Library/$root/Google/Google Chrome 2"
+    done
+
+    # Neither sibling app is installed: a removed app's kept data stays too.
+    result=$(find_app_files "de.appsolute.MAMP" "MAMP"
+        find_app_files "com.google.Chrome" "Google Chrome")
+
+    for root in "Application Support" Caches Logs; do
+        grep -Fxq -- "$HOME/Library/$root/appsolute/MAMP" <<< "$result" || return 1
+        grep -Fxq -- "$HOME/Library/$root/Google/Chrome" <<< "$result" || return 1
+    done
+    for root in "MAMP PRO" "Chrome Beta" "Chrome-Canary" "Chrome_Dev" "Chrome.old" "Google Chrome 2"; do
+        [[ "$result" != *"/$root"* ]] || { echo "claimed: $root"; return 1; }
+    done
 }
 
 @test "find_app_files does not match empty app name" {
@@ -321,6 +399,53 @@ find_app_files 'invalid_bundle' ''"
 
     sibling=$(MOLE_UNINSTALL_SIBLING_SURVIVES=1 find_app_files "com.anthropic.claudefordesktop" "Claude")
     [[ "$sibling" != *"Claude-3p"* ]]
+}
+
+@test "find_app_files takes each Feishu and Lark build's own data folder and no other build's" {
+    local support="$HOME/Library/Application Support" caches="$HOME/Library/Caches" folder result
+    for folder in LarkShell LarkInternational LarkShell-ka-acme1 LarkShell-ka-other2 LarkShell-PRIVATE-BOE; do
+        mkdir -p "$support/$folder/sdk_storage" "$caches/$folder"
+    done
+    mkdir -p "$support/com.electron.lark.font_workaround"
+
+    local id name own
+    while IFS='|' read -r id name own; do
+        result=$(find_app_files "$id" "$name")
+        for folder in LarkShell LarkInternational LarkShell-ka-acme1 LarkShell-ka-other2 LarkShell-PRIVATE-BOE; do
+            if [[ "$folder" == "$own" ]]; then
+                grep -Fxq -- "$support/$folder" <<< "$result" || { echo "$id lost $folder"; return 1; }
+                grep -Fxq -- "$caches/$folder" <<< "$result" || { echo "$id lost cache $folder"; return 1; }
+            elif grep -Eq -- "/$folder\$" <<< "$result"; then
+                echo "$id took $folder"
+                return 1
+            fi
+        done
+        if [[ "$own" == LarkShell ]]; then
+            grep -Fxq -- "$support/com.electron.lark.font_workaround" <<< "$result" || return 1
+        else
+            [[ "$result" != *font_workaround* ]] || return 1
+        fi
+    done << 'EOF'
+com.electron.lark|Feishu|LarkShell
+com.electron.lark|Lark|LarkShell
+com.larksuite.larkApp|Lark|LarkInternational
+com.dancesuite.dance.ka.acme1.mac|Acme|LarkShell-ka-acme1
+com.dancesuite.dance.ka.acme1.mac.helper|Acme Helper|none
+com.dancesuite.dance.ka.*.mac|Acme|none
+com.dancesuite.dance.ka.acme1.other2.mac|Acme|none
+com.bytedance.macos.feishu|Feishu|none
+com.example.feishu|Feishu|none
+unknown|Feishu|none
+EOF
+
+    result=$(MOLE_UNINSTALL_SIBLING_SURVIVES=1 find_app_files "com.electron.lark" "Feishu")
+    [[ "$result" != *LarkShell* ]] || return 1
+
+    rm -rf "$support/LarkShell"
+    mkdir -p "$HOME/elsewhere"
+    ln -s "$HOME/elsewhere" "$support/LarkShell"
+    result=$(find_app_files "com.electron.lark" "Feishu")
+    if grep -Fxq -- "$support/LarkShell" <<< "$result"; then return 1; fi
 }
 
 @test "find_app_files detects the Antigravity extension directory (#2165)" {
@@ -666,6 +791,49 @@ EOF
     [[ "$result" != *"darwin-cache/C"$'\n'* ]] || return 1
 }
 
+@test "find_app_files takes only the app's exact Darwin and WebKit directories" {
+    local id="app.hatoba.desktop" root helper result
+    local -a expected=()
+    mole_darwin_user_cache_root() { printf '%s\n' "$HOME/darwin/C"; }
+    _mole_darwin_user_temp_dir() { printf '%s/\n' "$HOME/darwin/T"; }
+    for root in "$HOME/darwin/C" "$HOME/darwin/T"; do
+        expected+=("$root/$id")
+        mkdir -p "$root/$id.beta" "$root/com.apple.WebKit.Other+$id"
+        for helper in GPU Networking WebContent; do
+            expected+=("$root/com.apple.WebKit.$helper+$id")
+            mkdir -p "$root/com.apple.WebKit.$helper" "$root/com.apple.WebKit.$helper+$id.beta" \
+                "$root/com.apple.WebKit.$helper+app.hatoba.other"
+        done
+    done
+    mkdir -p "${expected[@]}" "$HOME/Documents/$id"
+    result=$(find_app_files "$id" Hatoba)
+    diff -u <(printf '%s\n' "${expected[@]}" | sort) <(printf '%s\n' "$result" | sort) || return 1
+
+    # A bundle claiming a WebKit service's own id cannot take the shared root.
+    result=$(find_app_files com.apple.WebKit.GPU Example)
+    [[ -z "$result" ]] || return 1
+}
+
+@test "find_app_files skips uncertain Darwin roots and rejects linked or non-directory leaves" {
+    local id="app.hatoba.desktop" result rc=0
+    mkdir -p "$HOME/darwin/C/$id" "$HOME/darwin/T/$id" "$HOME/other"
+    ln -s "$HOME/other" "$HOME/darwin/T/com.apple.WebKit.GPU+$id"
+    touch "$HOME/darwin/T/com.apple.WebKit.Networking+$id"
+    mole_darwin_user_cache_root() { printf '%s\n' "$HOME/darwin/C"; return 124; }
+    _mole_darwin_user_temp_dir() { printf '%s\n' "$HOME/darwin/T"; }
+    result=$(find_app_files "$id" Hatoba)
+    [[ "$result" == "$HOME/darwin/T/$id" ]] || return 1
+
+    # Failed probes can still have written a path. Never use it or fall back to TMPDIR.
+    mole_darwin_user_cache_root() { printf '%s\n' "$HOME/darwin/C"; }
+    _mole_darwin_user_temp_dir() { printf '%s\n' "$HOME/darwin/T"; return 1; }
+    result=$(TMPDIR="$HOME/darwin/T" find_app_files "$id" Hatoba)
+    [[ "$result" == "$HOME/darwin/C/$id" ]] || return 1
+    _mole_darwin_user_temp_dir() { return 130; }
+    result=$(find_app_files "$id" Hatoba) || rc=$?
+    [[ "$rc" == 130 && -z "$result" ]] || return 1
+}
+
 @test "find_app_files skips the Darwin cache folder when its root cannot be resolved (#1736)" {
     local id="com.example.starry.proplus.8.osx"
     mkdir -p "$HOME/darwin-cache/C/$id"
@@ -953,4 +1121,107 @@ $storage/tonka3000.raycast" ] || { echo "$result"; return 1; }
     mkdir -p "$HOME/apps/Apple Beta.app"
     result=$(find_app_system_files "com.example.apple" "Apple" "/Applications/Apple.app")
     [[ "$result" != *"/Library/Application Support/Apple"* ]]
+}
+
+# Write an app declaring the given SMPrivilegedExecutables labels.
+write_helper_app() {
+    local app="$1" label
+    shift
+    mkdir -p "$app/Contents"
+    {
+        printf '%s' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+        printf '%s' '<key>CFBundleIdentifier</key><string>com.vendor.fanapp</string>'
+        printf '%s' '<key>SMPrivilegedExecutables</key><dict>'
+        for label in "$@"; do
+            printf '<key>%s</key><string>anchor apple generic</string>' "$label"
+        done
+        printf '%s\n' '</dict></dict></plist>'
+    } > "$app/Contents/Info.plist"
+}
+
+@test "declared privileged helpers are found when the label matches neither bundle id nor app name" {
+    local root="$HOME/library-root" app="$HOME/Fan App.app"
+    mkdir -p "$root/LaunchDaemons" "$root/PrivilegedHelperTools"
+    : > "$root/LaunchDaemons/com.vendor.XFanHelper.plist"
+    : > "$root/PrivilegedHelperTools/com.vendor.XFanHelper"
+    # Same vendor, not declared by this app.
+    : > "$root/LaunchDaemons/com.vendor.OtherHelper.plist"
+    : > "$root/PrivilegedHelperTools/com.vendor.XFanHelper2"
+    write_helper_app "$app" com.vendor.XFanHelper com.vendor.NotInstalled
+
+    result=$(_mole_uninstall_declared_helper_files "$app" "$root")
+    [[ "$result" == "$root/LaunchDaemons/com.vendor.XFanHelper.plist
+$root/PrivilegedHelperTools/com.vendor.XFanHelper" ]] || { echo "$result"; return 1; }
+}
+
+@test "declared privileged helpers reject labels that are not plain reverse-DNS names" {
+    local root="$HOME/library-root" app="$HOME/Fan App.app"
+    mkdir -p "$root/LaunchDaemons" "$root/PrivilegedHelperTools"
+    : > "$root/LaunchDaemons/com.other.victim.plist"
+    : > "$root/PrivilegedHelperTools/com.other.victim"
+    : > "$root/PrivilegedHelperTools/com.apple.victim"
+    write_helper_app "$app" '../LaunchDaemons/com.other.victim' '*' 'com.other.*' '' \
+        com.apple.victim COM.APPLE.victim
+
+    result=$(_mole_uninstall_declared_helper_files "$app" "$root")
+    [[ -z "$result" ]] || { echo "$result"; return 1; }
+
+    # No declaration, no plist and no app path are all an empty, successful answer.
+    printf '%s\n' '<plist version="1.0"><dict></dict></plist>' > "$app/Contents/Info.plist"
+    result=$(_mole_uninstall_declared_helper_files "$app" "$root") || return 1
+    [[ -z "$result" ]] || return 1
+    result=$(_mole_uninstall_declared_helper_files "$HOME/Missing.app" "$root") || return 1
+    [[ -z "$result" ]] || return 1
+    result=$(_mole_uninstall_declared_helper_files "" "$root") || return 1
+    [[ -z "$result" ]]
+}
+
+# Write a launch job holding the given extra plist XML.
+write_launch_job() {
+    mkdir -p "${1%/*}"
+    printf '%s\n' "<plist version=\"1.0\"><dict><key>Label</key><string>job</string>$2</dict></plist>" > "$1"
+}
+
+@test "launch jobs that name only this app as their owner are found under any label" {
+    local root="$HOME/library-root" key='<key>AssociatedBundleIdentifiers</key>'
+    rm -rf "$root"
+    write_launch_job "$root/LaunchAgents/com.vendor.updater.plist" "$key<array><string>com.vendor.XApp</string></array>"
+    write_launch_job "$root/LaunchDaemons/vendor-daemon.plist" "$key<string>com.Vendor.xapp</string>"
+    write_launch_job "$root/LaunchDaemons/com.vendor.binary.plist" "$key<array><string>com.vendor.XApp</string></array>"
+    /usr/bin/plutil -convert binary1 "$root/LaunchDaemons/com.vendor.binary.plist"
+    # Another app shares this job, so it is not this app's alone.
+    write_launch_job "$root/LaunchAgents/com.vendor.shared.plist" \
+        "$key<array><string>com.vendor.XApp</string><string>com.vendor.Suite</string></array>"
+    write_launch_job "$root/LaunchAgents/com.vendor.longer.plist" "$key<string>com.vendor.XAppPro</string>"
+    # The id appears, but not as the owner.
+    write_launch_job "$root/LaunchAgents/com.vendor.mention.plist" "<key>Program</key><string>com.vendor.XApp</string>"
+    write_launch_job "$root/LaunchDaemons/com.apple.thing.plist" "$key<string>com.vendor.XApp</string>"
+    printf 'com.vendor.XApp but not a plist\n' > "$root/LaunchDaemons/com.vendor.broken.plist"
+
+    result=$(_mole_uninstall_associated_launch_jobs com.vendor.XApp "$root" | sort)
+    [[ "$result" == "$root/LaunchAgents/com.vendor.updater.plist
+$root/LaunchDaemons/com.vendor.binary.plist
+$root/LaunchDaemons/vendor-daemon.plist" ]] || { echo "$result"; return 1; }
+
+    # An unknown id, an unclaimed id and a missing folder are empty, successful answers.
+    result=$(_mole_uninstall_associated_launch_jobs unknown "$root") || return 1
+    [[ -z "$result" ]] || return 1
+    result=$(_mole_uninstall_associated_launch_jobs com.vendor.Nobody "$root") || return 1
+    [[ -z "$result" ]] || return 1
+    result=$(_mole_uninstall_associated_launch_jobs com.vendor.XApp "$HOME/missing") || return 1
+    [[ -z "$result" ]]
+}
+
+@test "find_app_system_files reports declared helpers and owned jobs unless the sibling guard demoted the bundle id" {
+    # shellcheck disable=SC2329 # Called by find_app_system_files.
+    _mole_uninstall_declared_helper_files() { printf '%s\n' "/Library/DECLARED:$1"; }
+    # shellcheck disable=SC2329 # Called by find_app_system_files.
+    _mole_uninstall_associated_launch_jobs() { printf '%s\n' "/Library/OWNED:$1"; }
+
+    result=$(find_app_system_files "com.vendor.fanapp" "Fan App" "$HOME/Fan App.app")
+    [[ "$result" == *"/Library/DECLARED:$HOME/Fan App.app"* ]] || { echo "$result"; return 1; }
+    [[ "$result" == *"/Library/OWNED:com.vendor.fanapp"* ]] || { echo "$result"; return 1; }
+
+    result=$(find_app_system_files "unknown" "Fan App" "$HOME/Fan App.app")
+    [[ "$result" != *"DECLARED"* && "$result" != *"OWNED"* ]]
 }

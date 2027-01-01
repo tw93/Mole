@@ -435,9 +435,11 @@ _MOLE_PROCESS_TABLE_STATE=""
 _MOLE_PROCESS_TABLE_LOWER=""
 _MOLE_PROCESS_TABLE_LOWER_SRC=""
 _MOLE_PROCESS_TABLE_LOWER_SET=false
+_MOLE_RUNNING_APP_BUNDLES=""
 
 _mole_reset_process_snapshot() {
     _MOLE_PROCESS_TABLE=""
+    _MOLE_RUNNING_APP_BUNDLES=""
     _MOLE_PROCESS_TABLE_STATE=""
     _MOLE_PROCESS_TABLE_LOWER=""
     _MOLE_PROCESS_TABLE_LOWER_SRC=""
@@ -451,55 +453,73 @@ _mole_load_process_table() {
         return 0
     fi
 
-    local raw=""
-    if ! raw=$(ps -axo pid,ppid,comm,args 2> /dev/null) || [[ -z "$raw" ]]; then
-        _MOLE_PROCESS_TABLE_STATE="unavailable"
-        return 1
-    fi
-    # Before args, ps cuts comm to 16 bytes; as the LAST column it prints the
-    # whole executable path, spaces included. That second read is the only
-    # unambiguous answer to "which bundle runs this", because argv can be
+    # One read answers both "what does the line say" and "which bundle runs
+    # this". Before args, ps cuts comm to 16 bytes, unless the column's header
+    # is wider: this one is longer than PATH_MAX, so comm prints the whole
+    # path, spaces included, and argv starts at a fixed byte. The path is the
+    # only unambiguous answer to the second question, because argv can be
     # rewritten and a path with spaces has no field boundary. It rides on the
-    # end of each line after \037; a pid missing from it keeps the argv
-    # heuristic. A failed read only loses the extra evidence.
-    local executables=""
-    executables=$(ps -axo pid=,comm= 2> /dev/null) || executables=""
+    # end of each line after \037; a line without one keeps the argv heuristic,
+    # and so does a table whose header has no wide column.
+    local path_header
+    printf -v path_header '%01100d' 0
 
-    # Every text tool below runs under LC_ALL=C so it compares BYTES. A process
-    # table is not guaranteed to be UTF-8: an app named 富途牛牛 makes awk and
-    # grep abort with "illegal byte sequence" in a UTF-8 locale, and an aborted
+    # awk and grep run under LC_ALL=C so they compare BYTES. A process table
+    # is not guaranteed to be UTF-8: an app named 富途牛牛 makes awk and grep
+    # abort with "illegal byte sequence" in a UTF-8 locale, and an aborted
     # filter would silently shorten the table into a false "owner is idle".
-    local filtered=""
-
+    #
     # Mole must not vote on itself. `pgrep -f` skipped the caller for free;
     # a raw table does not, and every candidate id reaches this code as an
     # argument, so the shell running `mo clean` (and any wrapper above it)
     # carries that id in its own argv. Walking the ppid chain drops the whole
     # invoking tree, which is also what excludes the `du` and `find` children
     # forked to MEASURE the very directory being judged.
-    if ! filtered=$(printf '%s\n' "$raw" | MOLE_PS_EXECUTABLES="$executables" LC_ALL=C awk -v self="$$" '
-        BEGIN {
-            rows = split(ENVIRON["MOLE_PS_EXECUTABLES"], exe_rows, "\n")
-            for (r = 1; r <= rows; r++) {
-                row = exe_rows[r]
-                sub(/^[[:space:]]+/, "", row)
-                if (!match(row, /^[0-9]+[[:space:]]+\//)) continue
-                exe_pid = substr(row, 1, RLENGTH)
-                sub(/[[:space:]]+\/$/, "", exe_pid)
-                exe_path = substr(row, RLENGTH)
-                if (index(exe_path, "\037") == 0) exe[exe_pid] = exe_path
-            }
-        }
-        NR > 1 {
+    #
+    # Output: the byte count of the app bundle list, that list, the table.
+    local snapshot=""
+    if ! snapshot=$(
+        # A caller may run with pipefail off, which would hide a failed ps.
+        set -o pipefail
+        # Under LC_ALL=C, ps would print 富途牛牛.app as M-eM-/..., which is no
+        # folder, and that running app would read as closed.
+        LC_ALL=en_US.UTF-8 ps -axo pid,ppid -o comm="$path_header" -o args 2> /dev/null |
+            LC_ALL=C awk -v self="$$" -v path_header="$path_header" '
+        NR == 1 { path_at = index($0, path_header); next }
+        {
             pid = $1
             parent[pid] = $2
             order[++count] = pid
-            # Drop the pid/ppid columns back off the line.
-            sub(/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+/, "")
-            text[pid] = $0
-            comm[pid] = $1
+            if (path_at) {
+                path = substr($0, path_at, length(path_header))
+                sub(/ +$/, "", path)
+                text[pid] = sprintf("%-16s ", substr(path, 1, 16)) substr($0, path_at + length(path_header) + 1)
+                sub(/^ +/, "", path)
+                if (path ~ /^\// && index(path, "\037") == 0) exe[pid] = path
+            } else {
+                # Drop the pid/ppid columns back off the line.
+                sub(/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+/, "")
+                text[pid] = $0
+            }
+            # Every app bundle an executable runs from, nested helpers included.
+            # Taken before the tree of Mole is dropped below: the terminal
+            # running Mole is a live app too, and a path here is a real
+            # executable, never an argument.
+            rest = exe[pid]
+            head = ""
+            while ((at = index(rest, ".app/")) > 0) {
+                head = head substr(rest, 1, at + 3)
+                if (!(head in seen_app)) {
+                    seen_app[head] = 1
+                    apps = apps (apps == "" ? "" : "\n") head
+                }
+                head = head "/"
+                rest = substr(rest, at + 5)
+            }
         }
         END {
+            if (NR == 0) exit 1
+            printf "%d\n%s\n", length(apps), apps
             for (p = self; p != "" && p != "0" && p != "1" && !(p in seen); p = parent[p]) {
                 seen[p] = 1
                 mine[p] = 1
@@ -518,23 +538,30 @@ _mole_load_process_table() {
             for (i = 1; i <= count; i++) {
                 pid = order[i]
                 if (pid in mine) continue
-                n = split(comm[pid], parts, "/")
+                split(text[pid], words, " ")
+                n = split(words[1], parts, "/")
                 base = parts[n]
                 if (base == "du" || base == "find" || base == "mdfind" ||
                     base == "ps" || base == "grep" || base == "stat" ||
                     base == "ls" || base == "rm") continue
                 if (index(tolower(text[pid]), "com.tw93.mole") > 0) continue
-                if (pid in exe) print text[pid] "\037" exe[pid]
+                if (exe[pid] != "") print text[pid] "\037" exe[pid]
                 else print text[pid]
             }
-        }'); then
-        # A filter that died mid-table would leave a SHORT table, which reads
-        # as "nothing owns this cache". Refuse to answer instead.
+        }'
+    ); then
+        # A read or a filter that died mid-table would leave a SHORT table,
+        # which reads as "nothing owns this cache". Refuse to answer instead.
         _MOLE_PROCESS_TABLE_STATE="unavailable"
         return 1
     fi
 
-    _MOLE_PROCESS_TABLE="$filtered"
+    # Bytes, to match the count awk printed.
+    local LC_ALL=C
+    local apps_bytes="${snapshot%%$'\n'*}"
+    local apps_start=$((${#apps_bytes} + 1))
+    _MOLE_RUNNING_APP_BUNDLES="${snapshot:apps_start:apps_bytes}"
+    _MOLE_PROCESS_TABLE="${snapshot:apps_start+apps_bytes+1}"
     _MOLE_PROCESS_TABLE_STATE="ok"
     return 0
 }
@@ -663,8 +690,58 @@ _mole_user_cache_owner_process_state() {
         fi
     fi
 
+    # Most apps name neither their vendor nor their full id on the process line
+    # (/Applications/Ghostty.app/Contents/MacOS/ghostty for
+    # com.mitchellh.ghostty), so ask the running bundles for their ids.
+    if [[ $state -eq 1 ]]; then
+        state=0
+        _mole_running_app_has_bundle_id "$lower_owner" || state=$?
+    fi
+
     _MOLE_USER_CACHE_OWNER_STATE_CACHE="${_MOLE_USER_CACHE_OWNER_STATE_CACHE-}${cache_token}${state}|"
     return "$state"
+}
+
+# Does an app bundle in the loaded process snapshot declare exactly this
+# lowercase id? 0 = yes, 1 = no, 2 = the ids could not be read in time. Only
+# the exact id counts: com.brave.Browser running says nothing about
+# com.brave.Browser.nightly. One plutil call reads every bundle, and the answer
+# is kept until the set of running bundles changes, because safe_remove takes a
+# fresh snapshot per item; a stalled read is kept too, or each item would wait
+# for it again. A bundle that is gone from disk leaves the set even while its
+# widget still runs, so its id never holds back its own uninstall leftovers.
+# One without a readable id adds no evidence, and the token match above still
+# speaks for it.
+_MOLE_RUNNING_APP_IDS=""
+_MOLE_RUNNING_APP_IDS_SRC=""
+_MOLE_RUNNING_APP_IDS_STALLED=false
+_mole_running_app_has_bundle_id() {
+    local lower_owner="$1"
+    [[ -n "$lower_owner" && -n "${_MOLE_RUNNING_APP_BUNDLES:-}" ]] || return 1
+    local bundle present="" ids="" read_rc=0
+    local -a plists=()
+    while IFS= read -r bundle; do
+        [[ -f "$bundle/Contents/Info.plist" ]] || continue
+        plists[${#plists[@]}]="$bundle/Contents/Info.plist"
+        present+="$bundle"$'\n'
+    done <<< "$_MOLE_RUNNING_APP_BUNDLES"
+    [[ -n "$present" ]] || return 1
+    if [[ "$_MOLE_RUNNING_APP_IDS_SRC" != "$present" ]]; then
+        # plutil exits 1 when any one file lacks the key and still prints the
+        # others; above that it gave no answer.
+        ids=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+            plutil -extract CFBundleIdentifier raw -o - "${plists[@]}" 2> /dev/null) || read_rc=$?
+        if mole_rc_signal "$read_rc"; then
+            _mole_record_clean_cancellation "$read_rc" "running app ids"
+        fi
+        _MOLE_RUNNING_APP_IDS_STALLED=false
+        [[ $read_rc -le 1 ]] || _MOLE_RUNNING_APP_IDS_STALLED=true
+        _MOLE_RUNNING_APP_IDS=$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<< "$ids") || _MOLE_RUNNING_APP_IDS_STALLED=true
+        _MOLE_RUNNING_APP_IDS_SRC="$present"
+    fi
+    [[ $'\n'"$_MOLE_RUNNING_APP_IDS"$'\n' != *$'\n'"$lower_owner"$'\n'* ]] || return 0
+    [[ "$_MOLE_RUNNING_APP_IDS_STALLED" != "true" ]] || return 2
+    return 1
 }
 
 # CFBundleIdentifier of an app bundle into _MOLE_APP_BUNDLE_ID, memoized for
@@ -1449,6 +1526,134 @@ _mole_resolve_symlink_target_path() {
     _MOLE_RESOLVED_SYMLINK_TARGET="$normalized"
 }
 
+# Canonical location of a path whose parent folders include a symlink, stored
+# in the variable named by $2. 0 = answered (left empty when no parent is a
+# link or the link changes nothing), 2 = a parent link cannot be resolved.
+# A folder that is not there yet is not such a failure: the deepest one that
+# exists says where the rest would land.
+# Runs for every deletion candidate, so the common case stays fork-free: the
+# builtin walk pays for a subshell only when a parent really is a link.
+_mole_resolve_linked_deletion_path() {
+    local policy_path="$1" out_name="$2"
+    local parent_dir="${policy_path%/*}" probe ancestor_is_link=false resolved_parent
+    printf -v "$out_name" '%s' ""
+    [[ -n "$parent_dir" ]] || return 0
+    probe="$parent_dir"
+    while [[ "$probe" == /?* ]]; do
+        if [[ -L "$probe" ]]; then
+            ancestor_is_link=true
+            break
+        fi
+        probe="${probe%/*}"
+    done
+    [[ "$ancestor_is_link" == "true" ]] || return 0
+    local below="${policy_path##*/}"
+    while ! resolved_parent=$(cd -P "$parent_dir" 2> /dev/null && pwd -P); do
+        # Present but closed, or a link to nothing: its destination is unknown.
+        [[ ! -e "$parent_dir" && ! -L "$parent_dir" ]] || return 2
+        below="${parent_dir##*/}/$below"
+        parent_dir="${parent_dir%/*}"
+        [[ -n "$parent_dir" ]] || parent_dir="/"
+    done
+    [[ "$resolved_parent" != "$parent_dir" ]] || return 0
+    resolved_parent=$(_mole_normalize_deletion_policy_path "${resolved_parent%/}/$below")
+    printf -v "$out_name" '%s' "$resolved_parent"
+}
+
+# Does removing this path reach data a process is using? 0 = in use or could
+# not tell, with the operations-log reason in _MOLE_VALIDATION_REASON; 1 =
+# conclusively idle; timeout and signal statuses pass through after recording
+# the cancellation.
+_mole_path_holds_live_data() {
+    local path="$1" state=0
+
+    # Live reverse-DNS user caches (process + SQLite handle). Covers Autodesk
+    # helpers and every other com.vendor tree under ~/Library/Caches (#1390).
+    _mole_should_refuse_live_user_cache_path "$path" || state=$?
+    if [[ $state -eq 0 ]]; then
+        _MOLE_VALIDATION_REASON="live user cache"
+        return 0
+    fi
+    if mole_rc_timeout_or_signal "$state"; then
+        _mole_record_clean_cancellation "$state"
+        return "$state"
+    fi
+
+    # General SQLite family gate from PR #1391: refuse any in-use database even
+    # outside reverse-DNS cache dirs (fail closed when lsof cannot answer).
+    if _mole_is_sqlite_database_path "$path"; then
+        state=0
+        _mole_sqlite_database_in_use "$path" || state=$?
+        if mole_rc_timeout_or_signal "$state"; then
+            _mole_record_clean_cancellation "$state"
+            return "$state"
+        fi
+        if [[ $state -eq 0 || $state -eq 2 ]]; then
+            _MOLE_VALIDATION_REASON="active or unknown SQLite database"
+            return 0
+        fi
+    fi
+
+    # Browser, Homebrew, and electron-updater partial downloads are mutable
+    # files, not ordinary caches. Recheck them here so safe_remove binds the
+    # open-handle evidence at the final deletion boundary instead of trusting
+    # an earlier cleanup scan.
+    if _mole_is_incomplete_download_path "$path" || _mole_is_electron_updater_cache_dir "$path"; then
+        state=0
+        _mole_incomplete_download_open_state "$path" || state=$?
+        if mole_rc_timeout_or_signal "$state"; then
+            _mole_record_clean_cancellation "$state"
+            return "$state"
+        fi
+        if [[ $state -eq 0 || $state -eq 2 ]]; then
+            _MOLE_VALIDATION_REASON="active or unknown download"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# The live-data checks recognize a cache or download by its place under $HOME,
+# so a resolved path is asked in that spelling when the home folder is itself
+# reached through a link. Back at $2, the literal path the caller has already
+# asked about, there is nothing left to ask.
+_mole_linked_path_holds_live_data() {
+    local resolved_path="$1" literal_path="$2" physical_home=""
+    physical_home=$(cd -P "$HOME" 2> /dev/null && pwd -P) || physical_home=""
+    if [[ -n "${physical_home%/}" && "$resolved_path" == "$physical_home"/* ]]; then
+        resolved_path="${HOME%/}${resolved_path#"$physical_home"}"
+    fi
+    [[ "$resolved_path" != "$literal_path" ]] || return 1
+    _mole_path_holds_live_data "$resolved_path"
+}
+
+# Final-sink recheck for a target reached through a linked parent. The checks
+# around it judge the literal path; this asks where the link leads now, since
+# it can be pointed elsewhere after validation. 0 = safe to continue; anything
+# else is the status the sink must return.
+_mole_linked_target_still_safe() {
+    local path="$1" policy_path resolved_path="" state=0
+    policy_path=$(_mole_normalize_deletion_policy_path "$path")
+    _mole_resolve_linked_deletion_path "$policy_path" resolved_path || state=$?
+    if [[ $state -ne 0 ]]; then
+        _MOLE_VALIDATION_REASON="unresolved linked parent"
+        return 1
+    fi
+    [[ -n "$resolved_path" ]] || return 0
+    if _mole_is_critical_deletion_path "$resolved_path" || should_protect_path "$resolved_path"; then
+        _MOLE_VALIDATION_REASON="protected"
+        return 1
+    fi
+    local _MOLE_DEFER_CONTAINER_HANDLE_PROBE=false
+    state=0
+    _mole_linked_path_holds_live_data "$resolved_path" "$policy_path" || state=$?
+    case "$state" in
+        0) return 1 ;;
+        1) return 0 ;;
+        *) return "$state" ;;
+    esac
+}
+
 # Validate path for deletion (absolute, no traversal, not system dir)
 # A refusal leaves its fixed operations-log reason in _MOLE_VALIDATION_REASON
 # so the sink that asked can record why the path stayed.
@@ -1535,36 +1740,25 @@ validate_path_for_deletion() {
     # must stay fork-free: walk the ancestors with the [[ -L ]] builtin and only
     # pay for the canonicalizing subshell when one of them really is a symlink.
     # A dirname + `cd -P` on every call cost ~2ms, about +23% on validation.
-    local parent_dir resolved_parent probe
-    local ancestor_is_link=false
-    parent_dir="${policy_path%/*}"
-    [[ -z "$parent_dir" ]] && parent_dir="/"
-    if [[ -d "$parent_dir" ]]; then
-        probe="$parent_dir"
-        while [[ "$probe" == /?* ]]; do
-            if [[ -L "$probe" ]]; then
-                ancestor_is_link=true
-                break
-            fi
-            probe="${probe%/*}"
-        done
+    local resolved_path="" alias_rc=0
+    _mole_resolve_linked_deletion_path "$policy_path" resolved_path || alias_rc=$?
+    if [[ $alias_rc -eq 2 ]]; then
+        # The link's destination cannot be read, so nothing below can say what
+        # the removal would reach.
+        log_error "Path validation failed: cannot resolve a linked parent folder: $path"
+        return 1
     fi
-    if [[ "$ancestor_is_link" == "true" ]]; then
-        resolved_parent=$(cd -P "$parent_dir" 2> /dev/null && pwd -P) || resolved_parent=""
-        if [[ -n "$resolved_parent" && "$resolved_parent" != "$parent_dir" ]]; then
-            local resolved_path
-            resolved_path=$(_mole_normalize_deletion_policy_path "${resolved_parent}/${policy_path##*/}")
-            if _mole_is_critical_deletion_path "$resolved_path"; then
-                log_error "Path validation failed: resolves into a critical system path: $path -> $resolved_path"
-                return 1
+    if [[ -n "$resolved_path" ]]; then
+        if _mole_is_critical_deletion_path "$resolved_path"; then
+            log_error "Path validation failed: resolves into a critical system path: $path -> $resolved_path"
+            return 1
+        fi
+        if should_protect_path "$resolved_path"; then
+            _mole_record_uninstall_refusal "$path" protected
+            if [[ "${MO_DEBUG:-0}" == "1" ]]; then
+                log_warning "Path validation: resolves into a protected path: $path -> $resolved_path"
             fi
-            if should_protect_path "$resolved_path"; then
-                _mole_record_uninstall_refusal "$path" protected
-                if [[ "${MO_DEBUG:-0}" == "1" ]]; then
-                    log_warning "Path validation: resolves into a protected path: $path -> $resolved_path"
-                fi
-                return 1
-            fi
+            return 1
         fi
     fi
 
@@ -1583,54 +1777,20 @@ validate_path_for_deletion() {
         return 1
     fi
 
-    # Live reverse-DNS user caches (process + SQLite handle). Covers Autodesk
-    # helpers and every other com.vendor tree under ~/Library/Caches (#1390).
-    local live_cache_guard_rc=0
-    _mole_should_refuse_live_user_cache_path "$policy_path" || live_cache_guard_rc=$?
-    if [[ $live_cache_guard_rc -eq 0 ]]; then
-        _mole_record_uninstall_refusal "$path" live-cache
-        _MOLE_VALIDATION_REASON="live user cache"
-        debug_log "Path validation: live user cache kept: $policy_path"
+    # Live user caches, open databases and partial downloads, asked of the
+    # literal path and of where a linked parent really leads.
+    local live_rc=0
+    _mole_path_holds_live_data "$policy_path" || live_rc=$?
+    if [[ $live_rc -eq 1 && -n "$resolved_path" ]]; then
+        live_rc=0
+        _mole_linked_path_holds_live_data "$resolved_path" "$policy_path" || live_rc=$?
+    fi
+    if [[ $live_rc -eq 0 ]]; then
+        [[ "$_MOLE_VALIDATION_REASON" != "live user cache" ]] || _mole_record_uninstall_refusal "$path" live-cache
+        debug_log "Path validation: $_MOLE_VALIDATION_REASON kept: $path"
         return 1
     fi
-    if mole_rc_timeout_or_signal "$live_cache_guard_rc"; then
-        _mole_record_clean_cancellation "$live_cache_guard_rc"
-        return "$live_cache_guard_rc"
-    fi
-
-    # General SQLite family gate from PR #1391: refuse any in-use database even
-    # outside reverse-DNS cache dirs (fail closed when lsof cannot answer).
-    if _mole_is_sqlite_database_path "$policy_path"; then
-        local sqlite_state=0
-        _mole_sqlite_database_in_use "$policy_path" || sqlite_state=$?
-        if mole_rc_timeout_or_signal "$sqlite_state"; then
-            _mole_record_clean_cancellation "$sqlite_state"
-            return "$sqlite_state"
-        fi
-        if [[ $sqlite_state -eq 0 || $sqlite_state -eq 2 ]]; then
-            _MOLE_VALIDATION_REASON="active or unknown SQLite database"
-            debug_log "Path validation: in-use SQLite database kept: $policy_path"
-            return 1
-        fi
-    fi
-
-    # Browser, Homebrew, and electron-updater partial downloads are mutable
-    # files, not ordinary caches. Recheck them here so safe_remove binds the
-    # open-handle evidence at the final deletion boundary instead of trusting
-    # an earlier cleanup scan.
-    if _mole_is_incomplete_download_path "$policy_path" || _mole_is_electron_updater_cache_dir "$policy_path"; then
-        local download_open_state=0
-        _mole_incomplete_download_open_state "$policy_path" || download_open_state=$?
-        if mole_rc_timeout_or_signal "$download_open_state"; then
-            _mole_record_clean_cancellation "$download_open_state"
-            return "$download_open_state"
-        fi
-        if [[ $download_open_state -eq 0 || $download_open_state -eq 2 ]]; then
-            _MOLE_VALIDATION_REASON="active or unknown download"
-            debug_log "Path validation: incomplete download not conclusively idle, keep: $policy_path"
-            return 1
-        fi
-    fi
+    [[ $live_rc -eq 1 ]] || return "$live_rc"
 
     # Endpoint-security/EDR agent caches under var/folders look like ordinary
     # rebuildable caches, but deleting anything in a sensor's container trips
@@ -2011,6 +2171,14 @@ safe_remove() {
     # launch while du is walking the tree (same race class as the compiled
     # model cache check above).
     _mole_reset_process_snapshot
+    # First, so the literal check below still leaves the identity it probed.
+    local linked_target_rc=0
+    _mole_linked_target_still_safe "$path" || linked_target_rc=$?
+    if [[ $linked_target_rc -ne 0 ]]; then
+        debug_log "Skipped removal through a linked parent: $path ($_MOLE_VALIDATION_REASON)"
+        log_operation "${MOLE_CURRENT_COMMAND:-clean}" "SKIPPED" "$path" "$_MOLE_VALIDATION_REASON"
+        return "$linked_target_rc"
+    fi
     local live_cache_guard_rc=0
     _mole_should_refuse_live_user_cache_path "$path" || live_cache_guard_rc=$?
     if [[ $live_cache_guard_rc -eq 0 ]]; then
@@ -2303,22 +2471,34 @@ _mole_privileged_path_has_mutable_ancestor() {
     local path="$1"
     local probe="${path%/*}"
     local invoking_uid=""
+    [[ "$path" == /* ]] || return 0
     [[ -n "$probe" ]] || probe="/"
     invoking_uid=$(get_invoking_uid 2> /dev/null || true)
     [[ "$invoking_uid" =~ ^[0-9]+$ ]] || return 0
 
+    local -a ancestors=()
     while true; do
-        if [[ -L "$probe" ]]; then
-            return 0
-        fi
+        ancestors+=("$probe")
+        [[ "$probe" == "/" ]] && break
+        probe="${probe%/*}"
+        [[ -n "$probe" ]] || probe="/"
+    done
 
-        local owner_uid=""
-        local mode=""
-        owner_uid=$($STAT_BSD -f%u "$probe" 2> /dev/null || true)
-        mode=$($STAT_BSD -f%Lp "$probe" 2> /dev/null || true)
-        if [[ ! "$owner_uid" =~ ^[0-9]+$ || ! "$mode" =~ ^[0-7]+$ ]]; then
-            return 0
-        fi
+    # One line per parent: owner, mode and type, which tells a link apart. stat
+    # fails when it cannot read one of them.
+    local parents_info=""
+    parents_info=$("$STAT_BSD" -f'%u %Lp %HT' "${ancestors[@]}" 2> /dev/null) || return 0
+    parents_info+=$'\n'
+
+    # Not a here-string: Bash 3.2 writes it to a temporary file, and on a full
+    # disk every file would be refused.
+    local owner_uid=""
+    local mode=""
+    for probe in "${ancestors[@]}"; do
+        [[ "${parents_info%%$'\n'*}" =~ ^([0-9]+)\ ([0-7]+)\ Directory$ ]] || return 0
+        owner_uid="${BASH_REMATCH[1]}"
+        mode="${BASH_REMATCH[2]}"
+        parents_info="${parents_info#*$'\n'}"
         if [[ "$owner_uid" -ne 0 ]] || (((8#$mode & 0022) != 0)); then
             return 0
         fi
@@ -2345,10 +2525,6 @@ _mole_privileged_path_has_mutable_ancestor() {
                 return 0
             fi
         fi
-
-        [[ "$probe" == "/" ]] && break
-        probe="${probe%/*}"
-        [[ -n "$probe" ]] || probe="/"
     done
     return 1
 }
@@ -3105,6 +3281,14 @@ _mole_trash_target_still_safe() {
     local expected_file_sha256="${5:-}"
 
     _mole_reset_process_snapshot
+    local linked_target_rc=0
+    _mole_linked_target_still_safe "$path" || linked_target_rc=$?
+    if [[ $linked_target_rc -ne 0 ]]; then
+        [[ "$_MOLE_VALIDATION_REASON" != "live user cache" ]] || _mole_record_uninstall_refusal "$path" live-cache
+        debug_log "Skipped Trash move through a linked parent: $path ($_MOLE_VALIDATION_REASON)"
+        log_operation "${MOLE_CURRENT_COMMAND:-uninstall}" "SKIPPED" "$path" "$_MOLE_VALIDATION_REASON"
+        return "$linked_target_rc"
+    fi
     local live_cache_guard_rc=0
     _mole_should_refuse_live_user_cache_path "$path" || live_cache_guard_rc=$?
     if [[ $live_cache_guard_rc -eq 0 ]]; then

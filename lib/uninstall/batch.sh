@@ -2206,6 +2206,8 @@ _batch_selected_app_info_identity() {
     local app_path="$1"
     local info="$app_path/Contents/Info.plist"
     mole_is_playcover_app "$app_path" && info="$app_path/Info.plist"
+    local wrapped_plist=""
+    wrapped_plist=$(mole_ios_wrapper_info_plist "$app_path") && info="$wrapped_plist"
     if [[ ! -e "$info" && ! -L "$info" ]]; then
         printf '%s\n' "missing"
         return 0
@@ -2718,6 +2720,8 @@ _batch_preview_and_confirm() {
         echo -e "\n${PURPLE_BOLD}Files to be removed:${NC}"
 
         local review_index=0
+        local kept_system_path kept_system_note="remove manually if unneeded"
+        local -a kept_system_paths=()
         for detail in "${app_details[@]}"; do
             IFS='|' read -r app_name app_path bundle_id total_kb encoded_files encoded_system_files has_sensitive_data needs_sudo_flag is_brew_cask cask_name encoded_diag_system encoded_review_system encoded_login_item_helpers sibling_guard _expected_app_identity _original_bundle_id _encoded_live_sibling_fingerprint _expected_info_identity _expected_selector <<< "$detail"
             local app_size_display=$(bytes_to_human "$((total_kb * 1024))")
@@ -2762,7 +2766,15 @@ _batch_preview_and_confirm() {
             _uninstall_print_preview_paths "${_review_auto_files[review_index]}" "  ${GREEN}${ICON_SUCCESS}${NC} " || return $?
             review_index=$((review_index + 1))
             _uninstall_print_preview_paths "$system_files" "  ${BLUE}${ICON_WARNING}${NC} System: " || return $?
-            _uninstall_print_preview_paths "$review_system_display" "  ${YELLOW}${ICON_WARNING}${NC} Review only: " || return $?
+            # Mole never removes these here, so they are listed under their own
+            # heading below, once each when several apps share one. A cask's own
+            # uninstall steps can still delete its helper, so say so for casks.
+            while IFS= read -r kept_system_path; do
+                [[ -n "$kept_system_path" && (-e "$kept_system_path" || -L "$kept_system_path") ]] || continue
+                [[ "$is_brew_cask" != "true" ]] || kept_system_note="though Homebrew may remove some"
+                mole_identity_in_list "$kept_system_path" ${kept_system_paths[@]+"${kept_system_paths[@]}"} ||
+                    kept_system_paths+=("$kept_system_path")
+            done <<< "$review_system_display"
         done
 
         if [[ ${#_review_personal_paths[@]} -gt 0 ]]; then
@@ -2802,6 +2814,15 @@ _batch_preview_and_confirm() {
                     printf '  %b%s%b\n' "${GRAY}${ICON_REVIEW} " "$(mole_terminal_safe_text "$kept_display")" "$NC"
                 done <<< "$kept_data"
             fi
+        fi
+
+        if [[ ${#kept_system_paths[@]} -gt 0 ]]; then
+            # Gray like the kept personal data above: color marks what goes.
+            echo -e "\n${GRAY}System files kept, ${kept_system_note}:${NC}"
+            for kept_system_path in "${kept_system_paths[@]}"; do
+                kept_system_path=$(mole_tilde_path "$kept_system_path")
+                printf '  %b%s%b\n' "${GRAY}${ICON_REVIEW} " "$(mole_terminal_safe_text "$kept_system_path")" "$NC"
+            done
         fi
 
         # Confirmation before requesting sudo.
@@ -3626,17 +3647,32 @@ _batch_render_summary() {
     fi
 
     if [[ ${#review_only_system_leftovers[@]} -gt 0 ]]; then
-        # Deliberately not a warning, and deliberately one line. The CLI never
-        # removes system-level paths, so keeping them is the designed outcome
-        # of a successful uninstall, not an incomplete one; marking the run
-        # "incomplete" told users something went wrong when nothing had. The
-        # exact paths were already listed above the confirmation prompt, so
-        # repeating them plus a generic "review these" line only added noise to
-        # the block the user reads last, with no action attached to it.
+        # Deliberately not a warning. Uninstall never removes system-level paths,
+        # so keeping them is the designed outcome of a successful uninstall, not
+        # an incomplete one; marking the run "incomplete" told users something
+        # went wrong when nothing had. The paths are named because a count alone
+        # gives the user nothing to act on once the preview has scrolled away.
+        # No generic advice line.
+        # Crash reports can be many and need no follow-up, so they stay a count.
         local kept_count=${#review_only_system_leftovers[@]}
         local kept_label="paths"
         [[ $kept_count -eq 1 ]] && kept_label="path"
-        summary_details+=("${ICON_REVIEW} Kept ${kept_count} system-level ${kept_label}, which Mole never removes")
+        summary_details+=("${ICON_REVIEW} Kept ${kept_count} system-level ${kept_label}, which uninstall doesn't remove:")
+        local kept_path kept_reports=0
+        for kept_path in "${review_only_system_leftovers[@]}"; do
+            if [[ "$kept_path" == /Library/Logs/DiagnosticReports/* ]]; then
+                kept_reports=$((kept_reports + 1))
+                continue
+            fi
+            kept_path=$(_uninstall_display_text "$(mole_tilde_path "$kept_path")")
+            # Summary lines use echo -e, so keep backslashes in paths literal.
+            summary_details+=("${GRAY}${ICON_SUBLIST}${NC} ${kept_path//\\/\\\\}")
+        done
+        if [[ $kept_reports -gt 0 ]]; then
+            local report_label="reports"
+            [[ $kept_reports -eq 1 ]] && report_label="report"
+            summary_details+=("${GRAY}${ICON_SUBLIST}${NC} ${kept_reports} diagnostic ${report_label} in /Library/Logs/DiagnosticReports")
+        fi
     fi
 
     if [[ ${#system_extension_warning_apps[@]} -gt 0 ]]; then

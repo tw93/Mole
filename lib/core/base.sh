@@ -77,7 +77,21 @@ unset mole_color
 # pgrep reads each pattern as an extended regex, so the patterns of one
 # selector join with | into a single probe; -x still anchors the whole name.
 # A pgrep per pattern cost about 16ms each in per-item delete guards.
+# -a, given first, also matches this shell's ancestors, which macOS pgrep
+# leaves out otherwise.
+# Inside one preview row, a question already answered "not running" is not
+# asked again: 57 Chrome crash reports asked it 57 times, for 2.6s. Only
+# _safe_clean_impl turns this on, in a dry run; the reset below keeps an
+# inherited value from answering for a real run.
+_MOLE_PREVIEW_IDLE_PROBES=""
 mole_pgrep_any() {
+    local question=$'\n'"$*"$'\n'
+    [[ "${_MOLE_PREVIEW_IDLE_PROBES:-}" != *"$question"* ]] || return 1
+    local ancestors=""
+    if [[ "${1:-}" == "-a" ]]; then
+        ancestors=true
+        shift
+    fi
     if [[ $# -eq 0 || $(($# % 2)) -ne 0 ]] || ! command -v pgrep > /dev/null 2>&1; then
         return 2
     fi
@@ -97,11 +111,14 @@ mole_pgrep_any() {
         [[ "$selector" == "-x" ]] || pattern="$full"
         [[ -n "$pattern" ]] || continue
         probe_rc=0
-        pgrep "$selector" "$pattern" > /dev/null 2>&1 || probe_rc=$?
+        pgrep ${ancestors:+-a} "$selector" "$pattern" > /dev/null 2>&1 || probe_rc=$?
         [[ $probe_rc -ne 0 ]] || return 0
         [[ $probe_rc -eq 1 ]] || aggregate_rc=2
     done
 
+    if [[ $aggregate_rc -eq 1 && -n "${_MOLE_PREVIEW_IDLE_PROBES:-}" ]]; then
+        _MOLE_PREVIEW_IDLE_PROBES+="$question"
+    fi
     return "$aggregate_rc"
 }
 
@@ -307,6 +324,12 @@ declare -a SAFETY_WHITELIST_PATTERNS=(
     # the user's presentation CSS in its platformdirs cache folder, which its
     # FAQ names as the place models live: user choices, not rebuildable cache.
     "$HOME/Library/Caches/Buzz"
+    # Android Studio keeps Local History (its own undo record of the user's
+    # edits, the only copy of uncommitted work after a bad revert) in the same
+    # system folder as its indexes, and that history reads the file contents
+    # stored under caches/. Neither can be rebuilt from the project.
+    "$HOME/Library/Caches/Google/AndroidStudio*/LocalHistory"
+    "$HOME/Library/Caches/Google/AndroidStudio*/caches"
 )
 
 # Resolve the cache root used by GitHub CLI without following filesystem

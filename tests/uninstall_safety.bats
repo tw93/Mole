@@ -743,6 +743,30 @@ EOF
 		|| { echo "missed legitimate LaunchAgent match"; exit 1; }
 }
 
+@test "find_app_files skips unrelated directory names before checking container ownership" {
+	run /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+uuid=abcdefab-1234-1234-1234-123456789ABC
+mkdir -p "$HOME/Library/Group Containers"/{group.com.example.Gizmo,com.other.App} \
+    "$HOME/Library/Application Scripts"/{TEAM.com.example.Gizmo.helper,com.other.App} \
+    "$HOME/Library/Application Support/FileProvider"/{com.example.Gizmo.provider,com.other.App} \
+    "$HOME/Library/Containers"/{com.example.Gizmo,"$uuid","${uuid%?}"}
+
+# Record the inputs to both matchers without relying on wall-clock timing.
+mole_name_has_bundle_id_boundary() { echo "name ${1#"$HOME/Library/"}" >> "$HOME/probes"; return 1; }
+mole_uninstall_uuid_container_owned() { echo "uuid ${1#"$HOME/Library/"}" >> "$HOME/probes"; return 1; }
+find_app_files com.example.Gizmo Gizmo > /dev/null
+LC_ALL=C sort "$HOME/probes"
+SH
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[ "$output" = "name Application Scripts/TEAM.com.example.Gizmo.helper
+name Application Support/FileProvider/com.example.Gizmo.provider
+name Containers/com.example.Gizmo
+name Group Containers/group.com.example.Gizmo
+uuid Containers/abcdefab-1234-1234-1234-123456789ABC" ] || { echo "$output"; return 1; }
+}
+
 @test "find_app_files keeps bundle-id-derived paths on dot boundaries" {
 	mkdir -p "$HOME/Library/Preferences/ByHost"
 	mkdir -p "$HOME/Library/Group Containers/group.com.example.TestApp"
@@ -1706,6 +1730,58 @@ EOF
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "an App Store iPhone or iPad app is known by its wrapped Info.plist" {
+	run env HOME="$HOME/ios-wrapper" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+write_plist() {
+    mkdir -p "${1%/*}"
+    printf '%s\n' "<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>$2</string></dict></plist>" > "$1"
+}
+app="$HOME/Applications/My Events.app"
+write_plist "$app/Wrapper/Events.app/Info.plist" com.example.events
+
+[[ "$(uninstall_resolve_bundle_id "$app")" == com.example.events ]] || exit 11
+# A list cached before this was read holds "unknown"; the live id replaces it.
+[[ "$(uninstall_resolve_eligible_bundle_id "$app" unknown)" == com.example.events ]] || exit 12
+
+# That id reaches the data the app left in the user's Library.
+mkdir -p "$HOME/Library/Containers/com.example.events" "$HOME/Library/Containers/com.example.eventsplus"
+found=$(find_app_files "$(uninstall_resolve_bundle_id "$app")" "My Events" "$app")
+grep -qxF "$HOME/Library/Containers/com.example.events" <<< "$found" || exit 13
+[[ "$found" != *com.example.eventsplus* ]] || exit 14
+
+# The preview is tied to the wrapped plist, so a changed one is noticed.
+touch -t 202001010000 "$app/Wrapper/Events.app/Info.plist"
+before=$(_batch_selected_app_info_identity "$app")
+[[ "$before" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]] || exit 15
+touch -t 202101010000 "$app/Wrapper/Events.app/Info.plist"
+[[ "$(_batch_selected_app_info_identity "$app")" != "$before" ]] || exit 16
+
+# The Mac version can share the id. It keeps the data, whichever one goes.
+pkg_receipt_nonstandard_app_paths() { :; }
+_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Applications")
+_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+! uninstall_live_bundle_has_other_install com.example.events "$app" || exit 17
+write_plist "$HOME/Applications/Events for Mac.app/Contents/Info.plist" com.example.events
+uninstall_live_bundle_has_other_install com.example.events "$app" || exit 18
+uninstall_live_bundle_has_other_install com.example.events "$HOME/Applications/Events for Mac.app" || exit 19
+
+# A vendor's Mac uninstaller is no answer for its iPhone app.
+official_uninstaller_vendor com.teamviewer.example Viewer "$HOME/Applications/Viewer.app" > /dev/null || exit 20
+! official_uninstaller_vendor com.teamviewer.example Viewer "$app" > /dev/null || exit 21
+
+# Two wrapped apps do not say which one this is, and Contents/ always wins.
+write_plist "$app/Wrapper/Other.app/Info.plist" com.example.other
+[[ "$(uninstall_resolve_bundle_id "$app")" == unknown ]] || exit 22
+mac_app="$HOME/Applications/Mac.app"
+mkdir -p "$mac_app/Contents"
+write_plist "$mac_app/Wrapper/Inner.app/Info.plist" com.example.inner
+[[ "$(uninstall_resolve_bundle_id "$mac_app")" == unknown ]] || exit 23
+EOF
+	[ "$status" -eq 0 ] || { echo "status=$status"; echo "$output"; return 1; }
+}
+
 @test "PlayCover inventory reads flat bundle metadata and invalidates its cache (#1715)" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -2259,6 +2335,27 @@ EOF
     [[ "$output" == *"$HOME/Library/Caches/Acme/Acme Writer"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"$HOME/Library/Caches/Writer/Studio"* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"/Acme/Studio"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a child folder with a newline in its name never lists the vendor folder" {
+    mkdir -p "$HOME/Library/Caches/Acme/Acme Writer" \
+        "$HOME/Library/Caches/Acme/Studio" \
+        "$HOME/Library/Caches/Acme/"$'\n' \
+        "$HOME/Library/Logs/Acme/"$'Acme Writer\n'
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+# A name that fails to lowercase must not match the empty product variant.
+_mole_uninstall_lower() {
+    [[ "$1" == Studio ]] || printf '%s' "$1" | /usr/bin/tr '[:upper:]' '[:lower:]'
+}
+find_vendor_nested_app_paths "com.acme.writer.studio" "Acme Writer" \
+    "$HOME/Library/Caches" "$HOME/Library/Logs"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == "$HOME/Library/Caches/Acme/Acme Writer" ]] || { echo "$output"; return 1; }
 }
 
 @test "should_protect_path protects Siri caches and expanded password managers" {

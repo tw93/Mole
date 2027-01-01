@@ -103,13 +103,16 @@ _mole_bundle_app_root_proven_absent() {
 # Return 0 if some installed app either has the given CFBundleIdentifier, or
 # registers a privileged helper with that ID via SMJobBless
 # (Contents/Library/LaunchServices/<id>). Return 1 otherwise.
+# An optional verifier receives exact app paths and may record a valid match.
+# When supplied, 1 requires a complete miss; 0 can also mean uncertainty.
 #
 # Intended for orphan/stale detection: answering "is this launchagent or
 # privileged helper associated with an app that still exists on disk?"
 bundle_has_installed_app() {
     local bundle_id="$1"
-    local deadline_seconds="${2:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}"
+    local deadline_seconds="${2:-$((SECONDS + MOLE_TIMEOUT_DISK_VERIFY_SEC))}" verify_match="${3:-}"
     [[ -z "$bundle_id" ]] && return 1
+    [[ -z "$verify_match" ]] || declare -F "$verify_match" > /dev/null || return 0
 
     # Reject malformed IDs to avoid feeding junk into mdfind/find.
     mole_is_reverse_dns_bundle_id "$bundle_id" || return 1
@@ -122,7 +125,9 @@ bundle_has_installed_app() {
 
     local parent_id_lower=""
     local suffix
+    local spotlight_rc=1 match_rc seen=false app
     for suffix in ".helper" ".daemon" ".agent" ".xpc" ".service"; do
+        [[ -z "$verify_match" ]] || break
         if [[ "$bundle_id_lower" == *"$suffix" ]]; then
             parent_id_lower="${bundle_id_lower%"$suffix"}"
             break
@@ -150,14 +155,23 @@ bundle_has_installed_app() {
             hit=$(run_with_timeout "$mdfind_timeout" mdfind \
                 "$spotlight_query" 2> /dev/null) || mdfind_rc=$?
             [[ $mdfind_rc -ge 128 ]] && return "$mdfind_rc"
-            hit="${hit%%$'\n'*}"
         else
             local mdfind_rc=0
             hit=$(mdfind "$spotlight_query" 2> /dev/null) || mdfind_rc=$?
             [[ $mdfind_rc -ge 128 ]] && return "$mdfind_rc"
-            hit="${hit%%$'\n'*}"
         fi
-        [[ -n "$hit" ]] && return 0
+        spotlight_rc=$mdfind_rc
+        if [[ -z "$verify_match" ]]; then
+            [[ -n "${hit%%$'\n'*}" ]] && return 0
+        elif [[ $spotlight_rc -eq 0 && -n "$hit" ]]; then
+            seen=true
+            while IFS= read -r app; do
+                match_rc=0
+                "$verify_match" "$app" || match_rc=$?
+                [[ $match_rc -ne 0 ]] || return 0
+                [[ $match_rc -lt 128 ]] || return "$match_rc"
+            done <<< "$hit"
+        fi
     fi
 
     # Slow path: walk known app roots. Reads each Info.plist CFBundleIdentifier
@@ -182,8 +196,9 @@ bundle_has_installed_app() {
         )
     fi
 
-    local app_root app info app_bundle
+    local app_root info app_bundle
     for app_root in "${_MOLE_BUNDLE_RESOLVER_APP_ROOTS[@]}"; do
+        if [[ -n "$verify_match" && -L "$app_root" ]]; then return 0; fi
         if [[ ! -d "$app_root" ]]; then
             # Behind a folder this user cannot search, [[ -d ]] also reads
             # false, and the parent app may sit there: installed or unknown.
@@ -205,6 +220,7 @@ bundle_has_installed_app() {
                 app_scan_depth=3
                 ;;
         esac
+        [[ -z "$verify_match" ]] || app_scan_depth=3
         app_scan_timeout=$(_mole_timeout_with_deadline "$app_scan_timeout" \
             "$deadline_seconds") || app_scan_rc=$?
         if [[ $app_scan_rc -eq 0 ]]; then
@@ -224,13 +240,22 @@ bundle_has_installed_app() {
                 app_scan_found_or_unknown=true
                 break
             }
-            if [[ -e "$app/Contents/Library/LaunchServices/$bundle_id" ]]; then
+            if [[ -z "$verify_match" && -e "$app/Contents/Library/LaunchServices/$bundle_id" ]]; then
                 app_scan_found_or_unknown=true
                 break
             fi
             info="$app/Contents/Info.plist"
             if [[ ! -f "$info" ]]; then
-                info=$(mole_flat_bundle_info_plist "$app") || continue
+                if [[ -n "$verify_match" ]]; then
+                    [[ -d "$app" || -L "$app" ]] || continue
+                    info="$app/Info.plist"
+                    if [[ ! -r "$info" || ! -f "$info" ]]; then
+                        app_scan_found_or_unknown=true
+                        break
+                    fi
+                else
+                    info=$(mole_flat_bundle_info_plist "$app") || continue
+                fi
             fi
             app_infos+=("$info")
         done < "$app_scan_file"
@@ -250,20 +275,50 @@ bundle_has_installed_app() {
         app_bundles=$(run_with_timeout "$plist_timeout" plutil \
             -extract CFBundleIdentifier raw "${app_infos[@]}" 2> /dev/null) || plist_probe_rc=$?
         [[ $plist_probe_rc -ge 128 ]] && return "$plist_probe_rc"
-        [[ $plist_probe_rc -eq 0 ]] || return 0
         local -a app_bundle_list=()
-        while IFS= read -r app_bundle; do
-            app_bundle_list+=("$app_bundle")
-        done <<< "$app_bundles"
+        if [[ $plist_probe_rc -eq 0 ]]; then
+            while IFS= read -r app_bundle; do
+                app_bundle_list+=("$app_bundle")
+            done <<< "$app_bundles"
+        elif [[ -n "$verify_match" && $plist_probe_rc -eq 1 ]]; then
+            for info in "${app_infos[@]}"; do
+                plist_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || return 0
+                plist_probe_rc=0
+                app_bundle=$(LC_ALL=C run_with_timeout "$plist_timeout" /usr/libexec/PlistBuddy \
+                    -c 'Print :CFBundleIdentifier' "$info" 2>&1) || plist_probe_rc=$?
+                [[ $plist_probe_rc -ge 128 ]] && return "$plist_probe_rc"
+                if [[ $plist_probe_rc -eq 1 ]]; then
+                    [[ "$app_bundle" == 'Print: Entry, ":CFBundleIdentifier", Does Not Exist' ]] || return 0
+                    app_bundle=""
+                    plist_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "$deadline_seconds") || return 0
+                    plist_probe_rc=0
+                    run_with_timeout "$plist_timeout" /usr/bin/plutil -lint "$info" > /dev/null 2>&1 || plist_probe_rc=$?
+                    [[ $plist_probe_rc -ge 128 ]] && return "$plist_probe_rc"
+                fi
+                [[ $plist_probe_rc -eq 0 ]] || return 0
+                app_bundle_list+=("${app_bundle:-missing value}")
+            done
+        else
+            return 0
+        fi
         [[ ${#app_bundle_list[@]} -eq ${#app_infos[@]} ]] || return 0
+        local index=-1
         for app_bundle in "${app_bundle_list[@]}"; do
+            index=$((index + 1))
+            if [[ -n "$verify_match" && "$app_bundle" == "missing value" ]]; then continue; fi
             [[ -n "$app_bundle" ]] || return 0
             local app_bundle_lower
             # Pure Bash: a tr pipeline per app cost about 2ms.
             mole_ascii_lowercase app_bundle_lower "$app_bundle"
             if [[ "$app_bundle_lower" == "$bundle_id_lower" ||
                 -n "$parent_id_lower" && "$app_bundle_lower" == "$parent_id_lower" ]]; then
-                return 0
+                [[ -n "$verify_match" ]] || return 0
+                seen=true
+                [[ "${app_infos[index]}" == */Contents/Info.plist ]] || continue
+                match_rc=0
+                "$verify_match" "${app_infos[index]%/Contents/Info.plist}" || match_rc=$?
+                [[ $match_rc -ne 0 ]] || return 0
+                [[ $match_rc -lt 128 ]] || return "$match_rc"
             fi
             if ((${#mapped_app_bundles[@]} > 0)); then
                 local mapped_bundle
@@ -274,6 +329,7 @@ bundle_has_installed_app() {
         done
     done
 
+    if [[ -n "$verify_match" && ($spotlight_rc -ne 0 || "$seen" == true) ]]; then return 0; fi
     return 1
 }
 
