@@ -123,7 +123,7 @@ The original ten entries are individually closed as a repair or an explicit reta
 | --- | --- | --- |
 | W01 | No code change | Permanent cleanup has no general undo, and multi-file failure can leave partial completion. Switching every cleanup to recycling would change the existing reclaim-space contract. |
 | W02 | No code change | Final path/owner rechecks close demonstrated stale-evidence gaps, but cannot make a filesystem or third-party owner action atomic. |
-| W03 | No code change | Analyze checks a ten-second traversal budget and 100,000-entry cap. A blocking filesystem-provider call is not forcibly cancellable through that API; oversized or incomplete inspection retains the target. |
+| W03 | No code change | Analyze checks a traversal budget and an entry cap: ten seconds and 100,000 entries at review, five minutes and 5,000,000 entries since 2027-01-01 (I-63), when the walk stopped opening every file. A blocking filesystem-provider call is not forcibly cancellable through that API; oversized or incomplete inspection retains the target. |
 | W04 | No code change | Native recycling waits for the shell's result. A timer cannot safely turn an unknown in-flight operation into success or undo it. |
 | W05 | No code change | Cache tags are owner declarations used for Analyze hints, not automatic deletion authorization or proof that contents are unimportant. |
 | W06 | Fixed and regression-tested | Unknown Store manifest evidence no longer allows listing or removal. Discovery, preview and the final boundary share the conservative predicate; ordinary-package positive controls remain eligible. |

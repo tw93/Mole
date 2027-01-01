@@ -5,15 +5,20 @@ package main
 import (
 	"context"
 	"fmt"
-	"io/fs"
+	"os"
 	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/windows"
 )
 
-const recycleReviewTimeout = 10 * time.Second
-const recycleReviewMaxEntries = 100000
+// The review reads folder listings only, about 4 s per 100,000 entries on an SSD.
+// These bounds stop a runaway walk; a large game folder must fit in them.
+// They are variables so tests can lower them.
+var (
+	recycleReviewTimeout    = 5 * time.Minute
+	recycleReviewMaxEntries = 5000000
+)
 
 type recycleIdentity struct {
 	volume     uint32
@@ -64,14 +69,15 @@ func recycleIdentityChain(path string) (map[string]recycleIdentity, error) {
 	return chain, nil
 }
 
+// checkRecycleTree refuses path when anything below it is protected, is a reparse
+// directory, or cannot be listed. Files are judged from their folder's listing;
+// opening each one made large folders run out of time. Folders are still opened
+// right before they are listed, so one replaced by a link is not followed.
 func checkRecycleTree(path string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), recycleReviewTimeout)
 	defer cancel()
 	count := 0
-	return filepath.WalkDir(path, func(current string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
+	check := func(current string) error {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("recycle review incomplete: %w", err)
 		}
@@ -82,17 +88,53 @@ func checkRecycleTree(path string) error {
 		if isProtectedPath(current) {
 			return fmt.Errorf("protected path cannot be deleted: %s", current)
 		}
-		// WalkDir does not follow directory links. Explicitly stop at every reparse
-		// directory too, including non-name-surrogate providers we cannot classify.
-		id, err := readRecycleIdentity(current)
+		return nil
+	}
+
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if err := check(path); err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return nil
+	}
+
+	pending := []string{path}
+	for len(pending) > 0 {
+		dir := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		// A junction or directory symlink is not a folder to IsDir and is never
+		// entered. This stops at every other reparse directory too, including
+		// non-name-surrogate providers we cannot classify.
+		id, err := readRecycleIdentity(dir)
 		if err != nil {
 			return err
 		}
-		if id.attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && entry.IsDir() {
-			return fmt.Errorf("cannot inspect reparse directory: %s", current)
+		if id.attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return fmt.Errorf("cannot inspect reparse directory: %s", dir)
 		}
-		return nil
-	})
+		entries, err := readScanEntries(dir)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			current := filepath.Join(dir, entry.Name())
+			if err := check(current); err != nil {
+				return err
+			}
+			if !entry.IsDir() {
+				continue
+			}
+			if entry.record != nil && entry.record.Attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+				return fmt.Errorf("cannot inspect reparse directory: %s", current)
+			}
+			pending = append(pending, current)
+		}
+	}
+	return nil
 }
 
 func prepareRecycleTarget(path string) (func() error, error) {

@@ -4,11 +4,15 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestIsProtectedPathAcrossVolumeSpellings(t *testing.T) {
@@ -436,6 +440,79 @@ func TestRecycleReviewRechecksNewProtectedChild(t *testing.T) {
 	}
 	if err := guard(); err == nil {
 		t.Fatal("new protected child accepted")
+	}
+}
+
+// withListing makes every folder under root list records, so a review of a very
+// large folder needs no files on disk.
+func withListing(t *testing.T, root string, records []idBothDirEntry) {
+	t.Helper()
+	original := readIdentityRecords
+	t.Cleanup(func() { readIdentityRecords = original })
+	readIdentityRecords = func(path string) ([]idBothDirEntry, error) {
+		if path == root {
+			return records, nil
+		}
+		return original(path)
+	}
+}
+
+// A folder with more than 100,000 files was refused as incomplete, and every
+// file was opened on the way. The names here do not exist, so opening one fails.
+func TestRecycleReviewReadsLargeFolderFromItsListing(t *testing.T) {
+	root := t.TempDir()
+	records := make([]idBothDirEntry, 150000)
+	for i := range records {
+		records[i].Name = fmt.Sprintf("file-%d.bin", i)
+	}
+	withListing(t, root, records)
+	if err := checkRecycleTree(root); err != nil {
+		t.Fatalf("large folder refused: %v", err)
+	}
+
+	// The last entry must still be reviewed.
+	records[len(records)-1] = idBothDirEntry{
+		Name:       "cloud",
+		Attributes: windows.FILE_ATTRIBUTE_DIRECTORY | windows.FILE_ATTRIBUTE_REPARSE_POINT,
+		ReparseTag: 0x9000001A,
+	}
+	if err := checkRecycleTree(root); err == nil || !strings.Contains(err.Error(), "reparse directory") {
+		t.Fatalf("reparse directory after 149,999 files: err = %v", err)
+	}
+}
+
+func TestRecycleReviewStopsAtItsLimits(t *testing.T) {
+	root := t.TempDir()
+	withListing(t, root, []idBothDirEntry{{Name: "a"}, {Name: "b"}, {Name: "c"}})
+
+	entries, timeout := recycleReviewMaxEntries, recycleReviewTimeout
+	t.Cleanup(func() { recycleReviewMaxEntries, recycleReviewTimeout = entries, timeout })
+	recycleReviewMaxEntries = 3
+	if err := checkRecycleTree(root); err == nil || !strings.Contains(err.Error(), "too many entries") {
+		t.Fatalf("entry limit: err = %v", err)
+	}
+	recycleReviewMaxEntries, recycleReviewTimeout = entries, 0
+	if err := checkRecycleTree(root); err == nil || !strings.Contains(err.Error(), "recycle review incomplete") {
+		t.Fatalf("time limit: err = %v", err)
+	}
+}
+
+func TestRecycleReviewRefusesUnlistableFolder(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "child")
+	if err := os.Mkdir(child, 0755); err != nil {
+		t.Fatal(err)
+	}
+	original := readIdentityRecords
+	t.Cleanup(func() { readIdentityRecords = original })
+	readIdentityRecords = func(path string) ([]idBothDirEntry, error) {
+		if path == child {
+			return nil, windows.ERROR_ACCESS_DENIED
+		}
+		return original(path)
+	}
+	if err := checkRecycleTree(root); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("unlistable folder: err = %v", err)
 	}
 }
 

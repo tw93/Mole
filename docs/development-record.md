@@ -2,6 +2,10 @@
 
 This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid Windows app or the macOS CLI. Read [AGENTS.md](../AGENTS.md) and the area rules in `.claude/rules/` for current policy and [development pitfalls](development-pitfalls.md) for reusable lessons. Git history retains individual edits; this file records completed batches and their delivery boundaries. Recheck live state before resuming work.
 
+## 2027-01-01 Analyze Recycle Bin review of large folders
+
+[I-63](incidents.md#incidents) covers `4ab0891`. On Windows 11 x64, `a9f7736b` refused a 109,925-entry game folder after 10.0 s. With the fix, the two review passes finished in 4.5 s and 4.2 s on an NVMe SSD; the folder was not recycled in that measurement. The opt-in real Recycle Bin integration test passed on a one-file fixture. Recycling a folder of that size end to end, hard disk timing, ARM64 execution and release delivery remain unverified.
+
 ## 2027-01-01 Analyze Unicode filters
 
 [CLI-SYNC-46](../SYNC.md) and [I-62](incidents.md#incidents) cover `122d05e3`. In a terminal on macOS, the Windows TUI from V1.48.0-windows and `a6d7be86` missed equivalent spellings of Café and Hangul in directory and Top Files searches. All eight cases passed after the fix. Go tests, race detection, vet, Windows lint and amd64 and arm64 cross-builds passed. Native Windows execution and release delivery remain unverified.
