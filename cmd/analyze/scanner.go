@@ -1087,31 +1087,28 @@ func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path strin
 	return runDuSize(path)
 }
 
-// duBatchBytes bounds the operands handed to one du so that a folder with very
-// many children stays below the kernel's argument limit.
+// Keep the existing batch size for folders with mount exclusions.
 const duBatchBytes = 128 << 10
 
-// getDirectoriesSizeFromDu sizes several folders together: GNU du shares its
-// hardlink set across the operands of one run, so a file linked into two of
-// them counts once. Past duBatchBytes the folders are split, and a link that
-// spans two batches counts once in each.
-func getDirectoriesSizeFromDu(ctx context.Context, paths []string, timeout time.Duration) (int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
+func getDirectoriesSizeFromDu(ctx context.Context, paths []string, looseLinks map[string]bool) (int64, error) {
 	var total int64
 	var firstErr error
-	for start := 0; start < len(paths) && ctx.Err() == nil; {
-		end, length := start, 0
+	for start, end := 0, 0; end < len(paths) && ctx.Err() == nil; {
+		length := 0
 		var excludes []string
-		for ; end < len(paths) && (end == start || length+len(paths[end]) < duBatchBytes); end++ {
+		for ; end < len(paths) && (length == 0 || length+len(paths[end]) < duBatchBytes); end++ {
 			if err := validatePath(paths[end]); err != nil {
 				return total, err
 			}
 			length += len(paths[end])
 			excludes = append(excludes, currentMountTable().foreignMountsUnder(paths[end])...)
 		}
-		size, err := runDuBatch(ctx, paths[start:end], excludes)
+		// Only mount exclusions need argv space. Folders without exclusions
+		// can share the next run, even across the old argument limit.
+		if len(excludes) == 0 && end < len(paths) {
+			continue
+		}
+		size, err := runDuBatch(ctx, paths[start:end], excludes, looseLinks)
 		total += size
 		if firstErr == nil {
 			firstErr = err
@@ -1124,11 +1121,24 @@ func getDirectoriesSizeFromDu(ctx context.Context, paths []string, timeout time.
 	return total, firstErr
 }
 
-// runDuBatch runs one du over paths and adds up its per-operand lines. -0 keeps
-// a newline in a folder name from being read as another line.
-func runDuBatch(ctx context.Context, paths, excludes []string) (int64, error) {
-	args := append([]string{"-0"}, duSizeArgs(paths[0], nil, excludes)...)
-	cmd := exec.CommandContext(ctx, duBinary, append(args, paths[1:]...)...)
+// Give GNU du the already counted loose links first in each batch so
+// their inodes cost nothing in the folders. NUL separators preserve newlines.
+func runDuBatch(ctx context.Context, paths, excludes []string, looseLinks map[string]bool) (int64, error) {
+	var names bytes.Buffer
+	for path := range looseLinks {
+		if err := validatePath(path); err != nil {
+			return 0, err
+		}
+		names.WriteString(path)
+		names.WriteByte(0)
+	}
+	for _, path := range paths {
+		names.WriteString(path)
+		names.WriteByte(0)
+	}
+	args := append([]string{"-0"}, duSizeArgs("--files0-from=-", nil, excludes)...)
+	cmd := exec.CommandContext(ctx, duBinary, args...)
+	cmd.Stdin = &names
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -1141,13 +1151,13 @@ func runDuBatch(ctx context.Context, paths, excludes []string) (int64, error) {
 	var total int64
 	records := 0
 	for record := range strings.SplitSeq(stdout.String(), "\x00") {
-		fields := strings.Fields(record)
-		if len(fields) == 0 {
+		kbText, path, _ := strings.Cut(record, "\t")
+		if record == "" || looseLinks[path] {
 			continue
 		}
-		kb, err := strconv.ParseInt(fields[0], 10, 64)
+		kb, err := strconv.ParseInt(strings.TrimSpace(kbText), 10, 64)
 		if err != nil || kb < 0 {
-			return total, fmt.Errorf("failed to parse du output: %q", fields[0])
+			return total, fmt.Errorf("failed to parse du output: %q", kbText)
 		}
 		total += kb * 1024
 		records++

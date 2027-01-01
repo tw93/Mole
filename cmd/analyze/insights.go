@@ -149,6 +149,7 @@ func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, e
 	var total int64
 	var seen sync.Map
 	var oldDirs []string
+	looseLinks := make(map[string]bool)
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -173,12 +174,11 @@ func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, e
 
 		if info.ModTime().Before(cutoff) {
 			if !entry.IsDir() {
-				// Old Downloads counts each distinct inode once among loose files.
-				_, attribution := countableFileSize("", info, &seen)
-				if attribution == fileSizeDuplicate {
-					continue
+				size, attribution := countableFileSize("", info, &seen)
+				if attribution == fileSizeShared {
+					looseLinks[filepath.Join(dir, entry.Name())] = true
 				}
-				total += getActualFileSize("", info)
+				total += size
 				continue
 			}
 			child := filepath.Join(dir, entry.Name())
@@ -192,8 +192,7 @@ func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, e
 	}
 
 	if len(oldDirs) > 0 && ctx.Err() == nil {
-		// One du for the aged folders counts a hard link they share once.
-		size, err := getDirectoriesSizeFromDu(ctx, oldDirs, overviewDuTimeout)
+		size, err := getDirectoriesSizeFromDu(ctx, oldDirs, looseLinks)
 		failures.record(err)
 		total += size
 	}

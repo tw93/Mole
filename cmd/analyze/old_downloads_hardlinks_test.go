@@ -101,3 +101,29 @@ func TestOldDownloadsCountsHardlinksSharedByFoldersOnce(t *testing.T) {
 		t.Fatalf("size %d, want the shared 4 MiB file once", size)
 	}
 }
+
+func TestOldDownloadsCountsLooseAndNestedHardlinkOnce(t *testing.T) {
+	dir := t.TempDir()
+	loose := filepath.Join(dir, "archive\t1\n2")
+	folder := filepath.Join(dir, "kit")
+	writeFileWithSize(t, loose, 4<<20+7)
+	writeFileWithSize(t, filepath.Join(folder, "other"), 1<<20)
+	if err := os.Link(loose, filepath.Join(folder, "copy")); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().AddDate(0, 0, -100)
+	for _, path := range []string{loose, folder} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	size, err := measureOldDownloads(context.Background(), dir, 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Allow for folder blocks, but keep the loose file's last seven bytes.
+	if size < 5<<20 || size >= 6<<20 || size%1024 != 7 {
+		t.Fatalf("size %d, want the loose file once plus the independent 1 MiB file and folder blocks", size)
+	}
+}
