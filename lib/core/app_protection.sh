@@ -2974,6 +2974,16 @@ find_app_files() {
         done
     fi
 
+    # 哔哩哔哩 is an Electron app whose package.json is named "bilibili", so its
+    # userData and logs use a name that no Info.plist field gives; 313 MB stayed
+    # without being listed. Exact paths only: com.bilibili.* apps share the word.
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == "com.bilibili.bilibiliPC" ]]; then
+        local bilibili_dir
+        for bilibili_dir in "$HOME/Library/Application Support/bilibili" "$HOME/Library/Logs/bilibili"; do
+            [[ -d "$bilibili_dir" && ! -L "$bilibili_dir" ]] && files_to_clean+=("$bilibili_dir")
+        done
+    fi
+
     # Feishu and Lark name their data after the code name, not the app or its
     # bundle id, so a 3.3 GB folder outlived every uninstall. The font folder
     # is Feishu's alone.

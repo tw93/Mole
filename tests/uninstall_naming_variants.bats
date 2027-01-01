@@ -401,6 +401,29 @@ find_app_files 'invalid_bundle' ''"
     [[ "$sibling" != *"Claude-3p"* ]]
 }
 
+@test "find_app_files takes the bilibili folders for its exact bundle id only" {
+    local support="$HOME/Library/Application Support" logs="$HOME/Library/Logs" id result
+    mkdir -p "$support/bilibili" "$support/bilibili-other" "$logs/bilibili" "$logs/bilibili-other"
+
+    result=$(find_app_files "com.bilibili.bilibiliPC" "哔哩哔哩")
+    grep -Fxq -- "$support/bilibili" <<< "$result" || return 1
+    grep -Fxq -- "$logs/bilibili" <<< "$result" || return 1
+    [[ "$result" != *bilibili-other* ]] || return 1
+
+    for id in com.bilibili.live com.bilibili.bilibiliPC.helper com.typcn.bilibili unknown; do
+        result=$(find_app_files "$id" "哔哩哔哩")
+        [[ "$result" != *"/bilibili"* ]] || { echo "$id took $result"; return 1; }
+    done
+
+    result=$(MOLE_UNINSTALL_SIBLING_SURVIVES=1 find_app_files "com.bilibili.bilibiliPC" "哔哩哔哩")
+    [[ "$result" != *"/bilibili"* ]] || return 1
+
+    mv "$support/bilibili" "$HOME/elsewhere"
+    ln -s "$HOME/elsewhere" "$support/bilibili"
+    result=$(find_app_files "com.bilibili.bilibiliPC" "哔哩哔哩")
+    [[ "$result" != *"$support/bilibili"* ]] || return 1
+}
+
 @test "find_app_files takes each Feishu and Lark build's own data folder and no other build's" {
     local support="$HOME/Library/Application Support" caches="$HOME/Library/Caches" folder result
     for folder in LarkShell LarkInternational LarkShell-ka-acme1 LarkShell-ka-other2 LarkShell-PRIVATE-BOE; do
