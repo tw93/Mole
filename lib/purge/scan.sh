@@ -5,9 +5,9 @@
 # folder beside it proves which tool made it (node_modules next to
 # package.json, target next to Cargo.toml or pom.xml). Names alone prove
 # nothing: a hand-written build/ or vendor/ looks the same. Every candidate is
-# then probed for authored content (a .git inside, Anchor keypairs, files git
-# tracks), for a process working in its project, and for activity in the last
-# seven days. A probe that cannot finish never counts as "safe".
+# then probed for authored content (a .git inside, Anchor keypairs, Terraform
+# state, files git tracks), for a process working in its project, and for
+# activity in the last seven days. A probe that cannot finish never counts as "safe".
 #
 # Rules follow Mole CLI (macOS) lib/clean/purge_shared.sh and project.sh, and
 # kondo's and npkill's target lists (docs/oss-research.md), re-implemented for
@@ -310,13 +310,18 @@ mole_purge_walk() {
 }
 
 # 0 when files inside $1 hold authored work: a git repository, Solana/Anchor
-# keypairs, or any file git tracks. 1 when the probes finished and found none;
-# 2 when one could not finish (callers treat 2 as "keep"). A .git above the
+# keypairs, local Terraform state, or any file git tracks. 1 when the probes
+# finished and found none; 2 when one could not finish (callers treat 2 as "keep"). A .git above the
 # folder that git cannot read (a moved main repository behind a worktree, no
 # git installed, "dubious ownership") is 2, never "nothing tracked".
 mole_purge_has_authored() {
     local path="$1" out rc=0 repo rel n
-    out=$(mole_c timeout "$MOLE_PURGE_PROBE_TIMEOUT" find "$path" \( -name .git -o -name '*-keypair.json' \) -print -quit 2> /dev/null) || rc=$?
+    # With a local backend the state is the only record of what an apply
+    # created, and Terragrunt runs Terraform inside .terragrunt-cache.
+    # .terraform/terraform.tfstate only names the backend; init writes it again.
+    out=$(mole_c timeout "$MOLE_PURGE_PROBE_TIMEOUT" find "$path" \( -name .git -o -name '*-keypair.json' \
+        -o -iname '*.tfstate*' ! -type d ! -path '*/.terraform/terraform.tfstate' \
+        ! -path '*/.terraform/terraform.tfstate.backup' \) -print -quit 2> /dev/null) || rc=$?
     [[ $rc -eq 0 ]] || return 2
     [[ -z "$out" ]] || return 0
     local nearest

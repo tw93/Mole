@@ -124,6 +124,47 @@ age() { find "$1" -exec touch -h -d '30 days ago' {} +; }
     [[ "$output" == *"d=ok"* ]]
 }
 
+@test "a Terragrunt cache that holds local Terraform state is never offered or removed" {
+    local state project module n=0
+    for state in none terraform.tfstate terraform.tfstate.backup terraform.tfstate.1700000000.backup \
+        errored.tfstate PROD.TFSTATE terraform.tfstate.d/dev/terraform.tfstate \
+        .terraform/terraform.tfstate.d/dev/terraform.tfstate; do
+        n=$((n + 1))
+        project="$HOME/www/live$n"
+        module="$project/.terragrunt-cache/hash/source"
+        # The backend record and the providers come back with init.
+        mkdir -p "$module/.terraform/providers" "$module/terraform.tfstate.d"
+        touch "$project/terragrunt.hcl" "$module/.terraform/terraform.tfstate" "$module/.terraform/terraform.tfstate.backup"
+        head -c 65536 /dev/zero > "$module/.terraform/providers/plugin"
+        [[ "$state" == none ]] && continue
+        mkdir -p "$(dirname "$module/$state")"
+        echo '{}' > "$module/$state"
+    done
+    age "$HOME/www"
+    purge_run 'for n in 1 2 3 4 5 6 7 8; do echo "$n=$(mole_purge_refusal "$HOME/www/live$n/.terragrunt-cache")"; done'
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local kept="holds tracked or authored files"
+    [[ "$output" == "1=ok"$'\n'"2=$kept"$'\n'"3=$kept"$'\n'"4=$kept"$'\n'"5=$kept"$'\n'"6=$kept"$'\n'"7=$kept"$'\n'"8=$kept" ]] || { echo "$output"; return 1; }
+
+    run "$MOLE_TEST_REPO/bin/purge.sh" --dry-run
+    [[ "$output" == *live1* && "$output" != *live[2-8]* ]] || { echo "$output"; return 1; }
+    # State written between the list and the removal counts too.
+    purge_run 'mole_purge_other_pids() { echo "$MOLE_PURGE_PIDS_DONE"; }
+        DRY_RUN=false; ASSUME_YES=true; scan
+        state="$HOME/www/live1/.terragrunt-cache/hash/source/late.tfstate"
+        touch -d "30 days ago" "$state"; touch -d "30 days ago" "${state%/*}"
+        mole_purge_proc_snapshot; rc=0; recheck 0 || rc=$?; echo "rc=$rc"
+        rm "$state"; touch -d "30 days ago" "${state%/*}"'
+    [ "$output" = "$kept"$'\n'"rc=1" ] || { echo "recheck: $output"; return 1; }
+
+    run "$MOLE_TEST_REPO/bin/purge.sh" --yes
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ ! -e "$HOME/www/live1/.terragrunt-cache" ]] || { echo "$output"; return 1; }
+    for n in 2 3 4 5 6 7 8; do
+        [[ -d "$HOME/www/live$n/.terragrunt-cache" ]] || { echo "removed live$n: $output"; return 1; }
+    done
+}
+
 @test "node_modules stays without a lockfile record or when changed after install" {
     make_node_project "$HOME/www/ok"
     make_node_project "$HOME/www/nolock"
