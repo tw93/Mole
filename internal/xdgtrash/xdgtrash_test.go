@@ -68,6 +68,58 @@ func TestMoveNeverReusesAName(t *testing.T) {
 	}
 }
 
+func TestMoveShortensNamesTooLongForTheirInfo(t *testing.T) {
+	cases := map[string]struct {
+		name string
+		want []string // stored name of the first, second, … item moved
+	}{
+		"longest name kept whole": {
+			name: strings.Repeat("a", 241) + ".txt",
+			want: []string{strings.Repeat("a", 241) + ".txt", strings.Repeat("a", 239) + ".txt.2"},
+		},
+		"longest file name": {
+			name: strings.Repeat("a", 251) + ".txt",
+			want: []string{strings.Repeat("a", 241) + ".txt", strings.Repeat("a", 239) + ".txt.2"},
+		},
+		"whole characters": {
+			name: strings.Repeat("文", 82) + ".txt",
+			want: []string{strings.Repeat("文", 80) + ".txt", strings.Repeat("文", 79) + ".txt.2"},
+		},
+		"invalid UTF-8": {
+			name: strings.Repeat("\xff", 255),
+			want: []string{strings.Repeat("\xff", 245), strings.Repeat("\xff", 243) + ".2"},
+		},
+	}
+	for label, tc := range cases {
+		t.Run(label, func(t *testing.T) {
+			env, home := testEnv(t)
+			src := filepath.Join(home, tc.name)
+			for i, want := range tc.want {
+				if err := os.WriteFile(src, []byte{byte(i)}, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				res, err := env.Move(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := filepath.Base(res.TrashFile); got != want {
+					t.Fatalf("item %d stored as %q, want %q", i+1, got, want)
+				}
+				if got := filepath.Base(res.TrashInfo); got != want+".trashinfo" {
+					t.Fatalf("item %d info stored as %q", i+1, got)
+				}
+				if data, err := os.ReadFile(res.TrashFile); err != nil || string(data) != string([]byte{byte(i)}) {
+					t.Fatalf("item %d content = %q, %v", i+1, data, err)
+				}
+				info, err := os.ReadFile(res.TrashInfo)
+				if err != nil || !strings.Contains(string(info), "\nPath="+EncodePath(src)+"\n") {
+					t.Fatalf("item %d info lost the original path: %q, %v", i+1, info, err)
+				}
+			}
+		})
+	}
+}
+
 func TestMoveTrashesSymlinkNotTarget(t *testing.T) {
 	env, home := testEnv(t)
 	target := filepath.Join(home, "keep")

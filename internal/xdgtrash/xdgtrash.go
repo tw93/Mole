@@ -24,6 +24,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -231,6 +232,8 @@ func (e *Env) ensureOwnedDir(dir string) error {
 // reserveInfo creates <name>.trashinfo with O_EXCL, trying name, name.2, …
 // reserveInfo claims the first free name: no info file and no item in files/
 // (a stray item left without its info file would otherwise block the name).
+// A name the filesystem finds too long with the suffixes loses characters from
+// its front, which keeps the extension; Path= holds the full name.
 func reserveInfo(infoDir, filesDir, base, body string) (string, string, error) {
 	if base == "" || base == "." || base == "/" || base == ".." {
 		return "", "", fmt.Errorf("invalid item name %q", base)
@@ -247,6 +250,13 @@ func reserveInfo(infoDir, filesDir, base, body string) (string, string, error) {
 		f, err := os.OpenFile(infoPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {
 			continue
+		}
+		if errors.Is(err, unix.ENAMETOOLONG) {
+			if _, n := utf8.DecodeRuneInString(base); n < len(base) {
+				base = base[n:]
+				i-- // same number again with the shorter name
+				continue
+			}
 		}
 		if err != nil {
 			return "", "", fmt.Errorf("cannot write Trash info: %w", err)
