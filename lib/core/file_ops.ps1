@@ -22,6 +22,8 @@ $script:TotalSizeCleaned = 0
 $script:FilesCleaned = 0
 $script:TotalItems = 0
 $script:OwnerCleanups = 0
+$script:MoleDryRunRecordedTargets = @{}
+$script:MoleDryRunMeasuredAncestors = @{}
 
 # ============================================================================
 # Safety Validation Functions
@@ -725,7 +727,16 @@ function Remove-SafeItem {
             $previewTree = Get-SafeDirectoryTreeItems -Path $Path -WhitelistState $whitelistState
             if (-not $previewTree.Success -or -not (Test-MolePathSnapshot $pathSnapshot)) { return $false }
         }
-        if (-not $Recycle) { $script:TotalSizeCleaned += $sizeKB }
+        if (-not $Recycle) {
+            $dryRunEntry = Register-MoleDryRunTarget -Path $Path -Snapshot $pathSnapshot -IsDirectory $isDirectory -ValidatedTree $validatedTree -RawSize $size
+            if (-not $dryRunEntry['Counted']) {
+                return $false
+            }
+            $countedBytes = [long]$dryRunEntry['Bytes']
+            $sizeKB = [Math]::Ceiling($countedBytes / 1024)
+            $sizeHuman = Format-ByteSize -Bytes $countedBytes
+            $script:TotalSizeCleaned += $sizeKB
+        }
         $script:FilesCleaned++
         $script:TotalItems++
         $name = if ($Description) { $Description } else { Split-Path -Leaf $Path }
@@ -837,19 +848,22 @@ function Remove-SafeItems {
         if (-not (Test-SafePath $path -WhitelistState $whitelistState) -or -not (Test-MolePathSnapshot $pathSnapshot)) { continue }
 
         if ($script:MoleDryRunMode -and $null -ne $CanRemove) {
-            $previewEntries.Add(@{ Path = $path; Snapshot = $pathSnapshot; Size = $size; Tree = $validatedTree })
+            $previewEntries.Add(@{ Path = $path; Snapshot = $pathSnapshot; Size = $size; Tree = $validatedTree; IsDirectory = $isDirectory })
             continue
         }
         if (-not (Test-MoleRemovalCondition $CanRemove)) { continue }
-        if ($null -eq $validatedTree -and $size -le 0) { $sizeUnknown = $true }
         if (-not (Test-MolePathSnapshot $pathSnapshot)) { continue }
 
         if ($script:MoleDryRunMode) {
-            $totalSize += $size
+            $dryRunEntry = Register-MoleDryRunTarget -Path $path -Snapshot $pathSnapshot -IsDirectory $isDirectory -ValidatedTree $validatedTree -RawSize $size
+            if (-not $dryRunEntry['Counted']) { continue }
+            if ($null -eq $validatedTree -and $size -le 0) { $sizeUnknown = $true }
+            $totalSize += [long]$dryRunEntry['Bytes']
             $removedCount++
             $dryRunPaths.Add($path)
             continue
         }
+        if ($null -eq $validatedTree -and $size -le 0) { $sizeUnknown = $true }
         
         try {
             if ($isDirectory) {
@@ -885,9 +899,11 @@ function Remove-SafeItems {
 
     if ($previewEntries.Count -gt 0 -and (Test-MoleRemovalCondition $CanRemove)) {
         foreach ($entry in $previewEntries) {
-            if ($null -eq $entry['Tree'] -and $entry['Size'] -le 0) { $sizeUnknown = $true }
             if (-not (Test-MolePathSnapshot $entry['Snapshot'])) { continue }
-            $totalSize += $entry['Size']
+            $dryRunEntry = Register-MoleDryRunTarget -Path $entry['Path'] -Snapshot $entry['Snapshot'] -IsDirectory ([bool]$entry['IsDirectory']) -ValidatedTree $entry['Tree'] -RawSize ([long]$entry['Size'])
+            if (-not $dryRunEntry['Counted']) { continue }
+            if ($null -eq $entry['Tree'] -and $entry['Size'] -le 0) { $sizeUnknown = $true }
+            $totalSize += [long]$dryRunEntry['Bytes']
             $removedCount++
             $dryRunPaths.Add($entry['Path'])
         }
@@ -1033,6 +1049,188 @@ function Get-CleanupStats {
     }
 }
 
+function Reset-DryRunLedger {
+    $script:MoleDryRunRecordedTargets = @{}
+    $script:MoleDryRunMeasuredAncestors = @{}
+}
+
+function Get-MoleDryRunPathKey {
+    param([string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    $fullPath = $null
+    try { $fullPath = [System.IO.Path]::GetFullPath($Path) } catch { return '' }
+    if (-not $fullPath) { return '' }
+    $trimmed = $fullPath.TrimEnd('\')
+    if ($trimmed -match '^[A-Za-z]:$') { $trimmed += '\' }
+    return "path:$($trimmed.ToLowerInvariant())"
+}
+
+function Get-MoleDryRunTargetKeys {
+    param([string]$Path, $Snapshot = $null)
+
+    $keys = New-Object System.Collections.Generic.List[string]
+    $pathKey = Get-MoleDryRunPathKey -Path $Path
+    if ($pathKey) { $keys.Add($pathKey) }
+    if ($Snapshot -is [hashtable] -and $Snapshot.ContainsKey('Path') -and $Snapshot['Path']) {
+        $snapPath = [string]$Snapshot['Path']
+        $snapKey = Get-MoleDryRunPathKey -Path $snapPath
+        if ($snapKey -and -not $keys.Contains($snapKey)) { $keys.Add($snapKey) }
+        if ($Snapshot.ContainsKey('Entries') -and $Snapshot['Entries'] -is [hashtable]) {
+            $entries = $Snapshot['Entries']
+            $leafLookup = $snapPath.TrimEnd('\')
+            if ($leafLookup -match '^[A-Za-z]:$') { $leafLookup += '\' }
+            $leafId = $null
+            if ($entries.ContainsKey($leafLookup)) { $leafId = [string]$entries[$leafLookup] }
+            elseif ($entries.ContainsKey($snapPath)) { $leafId = [string]$entries[$snapPath] }
+            else {
+                foreach ($entryKey in $entries.Keys) {
+                    $normKey = ([string]$entryKey).TrimEnd('\')
+                    if ($normKey -match '^[A-Za-z]:$') { $normKey += '\' }
+                    if ([string]::Equals($normKey, $leafLookup, [StringComparison]::OrdinalIgnoreCase)) {
+                        $leafId = [string]$entries[$entryKey]
+                        break
+                    }
+                }
+            }
+            if ($leafId) {
+                $idKey = "id:$leafId"
+                if (-not $keys.Contains($idKey)) { $keys.Add($idKey) }
+            }
+        }
+    }
+    return $keys.ToArray()
+}
+
+function Get-MoleDryRunAncestorKeys {
+    param([string]$Path, $Snapshot = $null)
+
+    $keys = New-Object System.Collections.Generic.List[string]
+    $candidates = @($Path)
+    if ($Snapshot -is [hashtable] -and $Snapshot.ContainsKey('Path') -and $Snapshot['Path']) {
+        $candidates += [string]$Snapshot['Path']
+    }
+    foreach ($candidate in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
+        $current = $null
+        try { $current = [System.IO.Path]::GetFullPath($candidate).TrimEnd('\') } catch { continue }
+        while ($current) {
+            $parent = [System.IO.Path]::GetDirectoryName($current)
+            if ([string]::IsNullOrEmpty($parent) -or $parent -eq $current) { break }
+            $parentKey = Get-MoleDryRunPathKey -Path $parent
+            if ($parentKey -and -not $keys.Contains($parentKey)) { $keys.Add($parentKey) }
+            $current = $parent
+        }
+    }
+    if ($Snapshot -is [hashtable] -and $Snapshot.ContainsKey('Path') -and $Snapshot.ContainsKey('Entries') -and $Snapshot['Entries'] -is [hashtable]) {
+        $leafLookup = ([string]$Snapshot['Path']).TrimEnd('\')
+        if ($leafLookup -match '^[A-Za-z]:$') { $leafLookup += '\' }
+        $entries = $Snapshot['Entries']
+        foreach ($entryKey in $entries.Keys) {
+            $normKey = ([string]$entryKey).TrimEnd('\')
+            if ($normKey -match '^[A-Za-z]:$') { $normKey += '\' }
+            if (-not [string]::Equals($normKey, $leafLookup, [StringComparison]::OrdinalIgnoreCase)) {
+                $ancId = [string]$entries[$entryKey]
+                if ($ancId) {
+                    $idKey = "id:$ancId"
+                    if (-not $keys.Contains($idKey)) { $keys.Add($idKey) }
+                }
+            }
+        }
+    }
+    return $keys.ToArray()
+}
+
+# A real cleanup deletes each target once, so a later rule sees the file or
+# directory already gone. In dry-run mode nothing is removed from disk; record
+# each accepted target and measured directory tree so overlapping rules count
+# shared bytes and items once without suppressing real runs.
+function Register-MoleDryRunTarget {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path,
+        $Snapshot = $null,
+        [bool]$IsDirectory = $false,
+        [hashtable]$ValidatedTree = $null,
+        [long]$RawSize = 0
+    )
+
+    if ($null -eq $script:MoleDryRunRecordedTargets) { $script:MoleDryRunRecordedTargets = @{} }
+    if ($null -eq $script:MoleDryRunMeasuredAncestors) { $script:MoleDryRunMeasuredAncestors = @{} }
+
+    $targetKeys = @(Get-MoleDryRunTargetKeys -Path $Path -Snapshot $Snapshot)
+    foreach ($key in $targetKeys) {
+        if ($key -and $script:MoleDryRunRecordedTargets.ContainsKey($key)) {
+            return @{ Counted = $false; Bytes = 0L }
+        }
+    }
+    foreach ($key in @(Get-MoleDryRunAncestorKeys -Path $Path -Snapshot $Snapshot)) {
+        if ($key -and $script:MoleDryRunMeasuredAncestors.ContainsKey($key)) {
+            return @{ Counted = $false; Bytes = 0L }
+        }
+    }
+
+    $isRealDirectory = $IsDirectory -and ($null -ne $ValidatedTree) -and (-not (Test-IsReparsePoint -Path $Path))
+    [long]$netBytes = $RawSize
+    $fullyCoveredByDescendants = $false
+
+    if ($isRealDirectory -and $script:MoleDryRunRecordedTargets.Count -gt 0) {
+        $treeItems = @($ValidatedTree['Items'])
+        if ($treeItems.Count -gt 0) {
+            $seenRecords = @{}
+            [long]$alreadyCountedBytes = 0
+            $hasUncoveredItem = $false
+            foreach ($item in $treeItems) {
+                if ($null -eq $item) { continue }
+                $itemSnap = if ($item.PSObject.Properties['MolePathSnapshot']) { $item.MolePathSnapshot } else { $null }
+                $itemCovered = $false
+                foreach ($itemKey in @(Get-MoleDryRunTargetKeys -Path $item.FullName -Snapshot $itemSnap)) {
+                    if ($itemKey -and $script:MoleDryRunRecordedTargets.ContainsKey($itemKey)) {
+                        $itemCovered = $true
+                        $rec = $script:MoleDryRunRecordedTargets[$itemKey]
+                        $recId = [string]$rec['RecordId']
+                        if ($recId -and -not $seenRecords.ContainsKey($recId)) {
+                            $seenRecords[$recId] = $true
+                            $alreadyCountedBytes += [long]$rec['Bytes']
+                        }
+                    }
+                }
+                if (-not $itemCovered) {
+                    foreach ($ancKey in @(Get-MoleDryRunAncestorKeys -Path $item.FullName -Snapshot $itemSnap)) {
+                        if ($ancKey -and $script:MoleDryRunMeasuredAncestors.ContainsKey($ancKey)) {
+                            $itemCovered = $true
+                            break
+                        }
+                    }
+                }
+                if (-not $itemCovered) {
+                    $hasUncoveredItem = $true
+                }
+            }
+            $netBytes = [Math]::Max(0L, [long]$RawSize - [long]$alreadyCountedBytes)
+            if (-not $hasUncoveredItem -and $seenRecords.Count -gt 0) {
+                $fullyCoveredByDescendants = $true
+            }
+        }
+    }
+
+    $recordId = [guid]::NewGuid().ToString('N')
+    $record = @{ RecordId = $recordId; Bytes = $(if ($fullyCoveredByDescendants) { 0L } else { $netBytes }) }
+    foreach ($key in $targetKeys) {
+        if ($key) { $script:MoleDryRunRecordedTargets[$key] = $record }
+    }
+    if ($isRealDirectory) {
+        foreach ($key in $targetKeys) {
+            if ($key) { $script:MoleDryRunMeasuredAncestors[$key] = $true }
+        }
+    }
+
+    if ($fullyCoveredByDescendants) {
+        return @{ Counted = $false; Bytes = 0L }
+    }
+    return @{ Counted = $true; Bytes = $netBytes }
+}
+
 function Reset-CleanupStats {
     <#
     .SYNOPSIS
@@ -1042,6 +1240,7 @@ function Reset-CleanupStats {
     $script:FilesCleaned = 0
     $script:TotalItems = 0
     $script:OwnerCleanups = 0
+    Reset-DryRunLedger
 }
 
 function Set-DryRunMode {
@@ -1051,6 +1250,7 @@ function Set-DryRunMode {
     #>
     param([bool]$Enabled)
     $script:MoleDryRunMode = $Enabled
+    Reset-DryRunLedger
 }
 
 function Test-DryRunMode {

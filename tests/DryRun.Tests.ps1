@@ -93,3 +93,99 @@ Describe "mo purge accounting" {
         $script:ItemsCleaned | Should -Be 1
     }
 }
+
+Describe "mo clean --dry-run nested target accounting" {
+    BeforeEach {
+        Reset-CleanupStats
+        Set-DryRunMode -Enabled $true
+        $script:DryRunFixture = Join-Path $TestDrive ("clean-dedup-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $script:DryRunFixture -Force | Out-Null
+    }
+
+    AfterEach {
+        Set-DryRunMode -Enabled $false
+        Reset-CleanupStats
+        Remove-Variable -Name ExportListFile -Scope Script -ErrorAction SilentlyContinue
+    }
+
+    It "Counts an aged temp file matched by overlapping rules once" {
+        $msiLog = Join-Path $script:DryRunFixture "MSI1234.LOG"
+        [IO.File]::WriteAllBytes($msiLog, (New-Object byte[] 8192))
+        $oldDate = (Get-Date).AddDays(-45)
+        (Get-Item -LiteralPath $msiLog).LastWriteTime = $oldDate
+        (Get-Item -LiteralPath $msiLog).CreationTime = $oldDate
+        $script:ExportListFile = Join-Path $script:DryRunFixture "preview.txt"
+
+        Remove-OldFiles -Path $script:DryRunFixture -DaysOld 7 -Description "User temp files" 6>$null
+        Remove-OldFiles -Path $script:DryRunFixture -DaysOld 30 -Filter "MSI*.LOG" -Description "Old MSI logs" 6>$null
+
+        $stats = Get-CleanupStats
+        $stats.FilesCleaned | Should -Be 1
+        $stats.TotalSizeKB | Should -Be 8
+        @((Get-Content -LiteralPath $script:ExportListFile) | Where-Object { $_ -eq $msiLog }).Count | Should -Be 1
+        Test-Path -LiteralPath $msiLog | Should -BeTrue
+    }
+
+    It "Counts a directory tree and nested cache contents once when parent runs first" {
+        $adobeDir = Join-Path $script:DryRunFixture "Temp\Adobe"
+        $nestedDir = Join-Path $adobeDir "MediaCache"
+        New-Item -ItemType Directory -Path $nestedDir -Force | Out-Null
+        [IO.File]::WriteAllBytes((Join-Path $adobeDir "top.bin"), (New-Object byte[] 4096))
+        [IO.File]::WriteAllBytes((Join-Path $nestedDir "clip.bin"), (New-Object byte[] 8192))
+
+        Remove-SafeItem -Path $adobeDir -Description "Temp Adobe tree" -Recurse 6>$null | Should -BeTrue
+        Clear-DirectoryContents -Path $adobeDir -Description "Adobe cache" 6>$null
+        Remove-SafeItem -Path $nestedDir -Description "Nested Adobe cache" -Recurse 6>$null | Should -BeFalse
+
+        $stats = Get-CleanupStats
+        $stats.FilesCleaned | Should -Be 1
+        $stats.TotalSizeKB | Should -Be 12
+    }
+
+    It "Subtracts already-counted nested cache bytes when child runs before parent" {
+        $nvidiaParent = Join-Path $script:DryRunFixture "Temp\NVIDIA Corporation"
+        $nvCache = Join-Path $nvidiaParent "NV_Cache"
+        New-Item -ItemType Directory -Path $nvCache -Force | Out-Null
+        [IO.File]::WriteAllBytes((Join-Path $nvCache "shader.bin"), (New-Object byte[] 8192))
+        [IO.File]::WriteAllBytes((Join-Path $nvidiaParent "installer.log"), (New-Object byte[] 4096))
+
+        Clear-DirectoryContents -Path $nvCache -Description "NVIDIA shader cache" 6>$null
+        Remove-SafeItem -Path $nvidiaParent -Description "NVIDIA temp folder" -Recurse 6>$null | Should -BeTrue
+
+        $stats = Get-CleanupStats
+        $stats.TotalSizeKB | Should -Be 12
+        $stats.FilesCleaned | Should -Be 2
+    }
+
+    It "Does not suppress a nested row when an outer owner-guarded row is retained" {
+        $outer = Join-Path $script:DryRunFixture "AppCache"
+        $inner = Join-Path $outer "SubCache"
+        New-Item -ItemType Directory -Path $inner -Force | Out-Null
+        [IO.File]::WriteAllBytes((Join-Path $inner "entry.bin"), (New-Object byte[] 4096))
+
+        Remove-SafeItems -Paths @($outer) -Description "Held outer cache" -CanRemove { $false } 6>$null
+        Clear-DirectoryContents -Path $inner -Description "Eligible inner cache" 6>$null
+
+        $stats = Get-CleanupStats
+        $stats.FilesCleaned | Should -Be 1
+        $stats.TotalSizeKB | Should -Be 4
+    }
+
+    It "Does not suppress a subsequent real deletion or a fresh dry run" {
+        $target = Join-Path $script:DryRunFixture "ephemeral.tmp"
+        [IO.File]::WriteAllBytes($target, (New-Object byte[] 4096))
+
+        Remove-SafeItem -Path $target -Description "First dry run" 6>$null | Should -BeTrue
+        (Get-CleanupStats).TotalSizeKB | Should -Be 4
+
+        Reset-CleanupStats
+        Remove-SafeItem -Path $target -Description "Fresh dry run" 6>$null | Should -BeTrue
+        (Get-CleanupStats).TotalSizeKB | Should -Be 4
+
+        Set-DryRunMode -Enabled $false
+        Reset-CleanupStats
+        Remove-SafeItem -Path $target -Description "Real removal" 6>$null | Should -BeTrue
+        Test-Path -LiteralPath $target | Should -BeFalse
+        (Get-CleanupStats).TotalSizeKB | Should -Be 4
+    }
+}
