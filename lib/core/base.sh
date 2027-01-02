@@ -330,6 +330,10 @@ declare -a SAFETY_WHITELIST_PATTERNS=(
     # stored under caches/. Neither can be rebuilt from the project.
     "$HOME/Library/Caches/Google/AndroidStudio*/LocalHistory"
     "$HOME/Library/Caches/Google/AndroidStudio*/caches"
+    # SwiftUI copies dropped files into Caches/com.apple.SwiftUI.Drag-<UUID>
+    # and never removes them; once the original is gone, a folder here can hold
+    # the only remaining copy, and mo clean has no unchecked Trash review tier.
+    "$HOME/Library/Caches/com.apple.SwiftUI.Drag-*"
 )
 
 # Resolve the cache root used by GitHub CLI without following filesystem

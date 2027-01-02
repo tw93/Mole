@@ -805,7 +805,9 @@ should_protect_path() {
             */library/caches/com.apple.homekit | */library/caches/com.apple.homekit/* | \
             */library/caches/com.apple.workflowkit.backgroundshortcutrunner.shortcutssandboxcache | */library/caches/com.apple.workflowkit.backgroundshortcutrunner.shortcutssandboxcache/* | \
             */library/caches/com.apple.siriactionsd.shortcutssandboxcache | */library/caches/com.apple.siriactionsd.shortcutssandboxcache/* | \
-            */library/caches/com.apple.siri.*)
+            */library/caches/com.apple.siri.* | \
+            */library/caches/com.apple.swiftui.drag-* | \
+            */library/group\ containers/*/caches/com.apple.swiftui.drag-*)
             return 0
             ;;
         # Google ID store and Clearcut queue. Deleting them while Gemini runs
