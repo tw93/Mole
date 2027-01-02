@@ -265,9 +265,10 @@ bundle_has_installed_app() {
 
         # One plutil call reads every Info.plist of this root; a call per app
         # cost about 10ms, 1.6s per lookup with 150 apps installed. plutil
-        # prints one line per identifier and exits nonzero when any file has
-        # none, which the per-app read also answered as installed or unknown.
-        # A failure, an empty line or a line count that differs stays unknown.
+        # prints one line per identifier and exits 1 when any file is corrupt,
+        # unreadable, or lacks CFBundleIdentifier. When every plist lints clean,
+        # ID-less bundles simply have no identifier to match; any corrupt or
+        # unreadable plist still stays unknown.
         local plist_timeout=""
         plist_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
             "$deadline_seconds") || return 0
@@ -276,6 +277,7 @@ bundle_has_installed_app() {
             -extract CFBundleIdentifier raw "${app_infos[@]}" 2> /dev/null) || plist_probe_rc=$?
         [[ $plist_probe_rc -ge 128 ]] && return "$plist_probe_rc"
         local -a app_bundle_list=()
+        local expect_all_ids=true
         if [[ $plist_probe_rc -eq 0 ]]; then
             while IFS= read -r app_bundle; do
                 app_bundle_list+=("$app_bundle")
@@ -298,10 +300,29 @@ bundle_has_installed_app() {
                 [[ $plist_probe_rc -eq 0 ]] || return 0
                 app_bundle_list+=("${app_bundle:-missing value}")
             done
+        elif [[ $plist_probe_rc -eq 1 ]]; then
+            plist_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+                "$deadline_seconds") || return 0
+            local lint_rc=0
+            run_with_timeout "$plist_timeout" /usr/bin/plutil \
+                -lint "${app_infos[@]}" > /dev/null 2>&1 || lint_rc=$?
+            [[ $lint_rc -ge 128 ]] && return "$lint_rc"
+            [[ $lint_rc -eq 0 ]] || return 0
+            expect_all_ids=false
+            if [[ -n "$app_bundles" ]]; then
+                while IFS= read -r app_bundle; do
+                    app_bundle_list+=("$app_bundle")
+                done <<< "$app_bundles"
+            fi
         else
             return 0
         fi
-        [[ ${#app_bundle_list[@]} -eq ${#app_infos[@]} ]] || return 0
+        if [[ "$expect_all_ids" == "true" ]]; then
+            [[ ${#app_bundle_list[@]} -eq ${#app_infos[@]} ]] || return 0
+        else
+            ((${#app_bundle_list[@]} <= ${#app_infos[@]})) || return 0
+        fi
+        ((${#app_bundle_list[@]} > 0)) || continue
         local index=-1
         for app_bundle in "${app_bundle_list[@]}"; do
             index=$((index + 1))
