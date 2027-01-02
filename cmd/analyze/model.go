@@ -202,6 +202,12 @@ const (
 	liveSortFreezeOnMove
 )
 
+type overviewPrefetch struct {
+	paths []string
+	ctx   context.Context
+	timer *time.Timer
+}
+
 type overviewSizeMsg struct {
 	publication *scanPublication
 	Path        string
@@ -266,6 +272,7 @@ type model struct {
 	overviewSizeCache   map[string]int64
 	oldDownloadsSize    map[string]int64 // Old Downloads' 90-day size, never the whole folder's
 	overviewScanning    bool
+	prefetch            *overviewPrefetch
 	overviewScanningSet map[string]*scanPublication // Track active measurements by identity
 	cachePublications   map[string]*scanPublication
 	width               int             // Terminal width
