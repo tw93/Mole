@@ -506,14 +506,9 @@ func parseAppleSmartBatteryThermal(out string) ThermalStatus {
 			batteryAbsent = installed == "No"
 		}
 
-		// AppleSmartBattery reports battery temperature in centi-degrees Celsius.
+		// AppleSmartBattery reports centi-degrees Celsius even below 10°C.
 		if tempRaw, found := parseIORegFloatValue(line, "Temperature"); found && tempRaw > 0 {
-			if tempRaw < 1000 {
-				// Some fixtures and non-Apple platforms report Celsius directly.
-				thermal.BatteryTemp = tempRaw
-			} else {
-				thermal.BatteryTemp = float64(tempRaw) / 100.0
-			}
+			thermal.BatteryTemp = tempRaw / 100
 		}
 
 		// Adapter power (Watts) from current adapter. Ignore AppleRawAdapterDetails:
