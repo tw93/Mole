@@ -1323,13 +1323,13 @@ result=$(cat "$apps_file")
     printf 'stale v5 display name leaked:\n%s\n' "$result" >&2
     exit 1
 }
-[[ "$MOLE_UNINSTALL_META_CACHE_FILE" == */uninstall_app_metadata_v6 ]] || {
-    printf 'expected v6 cache path, got: %s\n' "$MOLE_UNINSTALL_META_CACHE_FILE" >&2
+[[ "$MOLE_UNINSTALL_META_CACHE_FILE" == */uninstall_app_metadata_v7 ]] || {
+    printf 'expected v7 cache path, got: %s\n' "$MOLE_UNINSTALL_META_CACHE_FILE" >&2
     exit 1
 }
-cached_v6=$(cat "$MOLE_UNINSTALL_META_CACHE_FILE")
-[[ "$cached_v6" == *"|LocalizedUpgradeName|"* ]] || {
-    printf 'v6 cache missing refreshed name:\n%s\n' "$cached_v6" >&2
+cached_v7=$(cat "$MOLE_UNINSTALL_META_CACHE_FILE")
+[[ "$cached_v7" == *"|LocalizedUpgradeName|"* ]] || {
+    printf 'v7 cache missing refreshed name:\n%s\n' "$cached_v7" >&2
     exit 1
 }
 EOF
