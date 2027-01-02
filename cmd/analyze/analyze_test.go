@@ -5218,6 +5218,57 @@ func TestGoBackToOverviewKeepsSizesMeasuredMeanwhile(t *testing.T) {
 	}
 }
 
+// A row that misses only closed folders is as measured as it will get, so Back
+// keeps it, marked partial, until a refresh or new access can change it.
+func TestGoBackToOverviewKeepsPartialSizesMeasuredMeanwhile(t *testing.T) {
+	const library, logs = "/fixture/Library", "/fixture/Library/Logs"
+	denied := fmt.Errorf("closed folder: %w", os.ErrPermission)
+	for _, tc := range []struct {
+		name    string
+		err     error
+		refresh bool
+		granted bool
+		want    int64
+	}{
+		{"denied", denied, false, false, 4096},
+		{"timed-out", context.DeadlineExceeded, false, false, -1},
+		{"refreshed-below", denied, true, false, -1},
+		{"access-granted", denied, false, true, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", scanHome(t))
+			t.Setenv("MOLE_HAS_FDA", "0")
+			m := newModel("/", true)
+			m.entries = []dirEntry{{Name: "User Library", Path: library, Size: -1, IsDir: true}}
+			m.scheduleOverviewScans()
+			t.Cleanup(func() { m.cancelOverviewScans(nil) })
+			publication := m.overviewScanningSet[library]
+			m.history = []historyEntry{{Path: "/", IsOverview: true, Entries: slices.Clone(m.entries)}}
+			m.isOverview, m.path = false, logs
+
+			updated, _ := m.Update(overviewSizeMsg{Path: library, Size: 4096, Err: tc.err, publication: publication})
+			m = updated.(model)
+			if tc.refresh {
+				updated, _ = m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+				m = updated.(model)
+				m.cancelLiveScan()
+			}
+			if tc.granted {
+				t.Setenv("MOLE_HAS_FDA", "1")
+			}
+			updated, _ = m.goBack()
+			m = updated.(model)
+			row := m.entries[0]
+			if row.Size != tc.want || tc.want > 0 && row.State != scanPartial {
+				t.Fatalf("row = %d, %s; want %d and partial when kept", row.Size, row.State, tc.want)
+			}
+			if measuring := m.overviewScanningSet[library] != nil; measuring != (tc.want < 0) {
+				t.Fatalf("measured again = %t, want %t", measuring, tc.want < 0)
+			}
+		})
+	}
+}
+
 func TestGoBackToOverviewSortsAndTotalsWhenTheLastSizeArrivedMeanwhile(t *testing.T) {
 	m := newModel("/", true)
 	m.isOverview, m.path = false, "/fixture/small"

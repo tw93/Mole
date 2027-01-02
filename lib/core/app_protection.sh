@@ -3844,7 +3844,8 @@ force_kill_app() {
         while true; do
             shared_rc=0
             shared_state=$(run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" \
-                osascript -e "application id \"$bundle_id\" is running" 2>&1 < /dev/null) || shared_rc=$?
+                osascript -e 'on run argv' -e 'application id (item 1 of argv) is running' -e 'end run' \
+                -- "$bundle_id" 2>&1 < /dev/null) || shared_rc=$?
             [[ $shared_rc -ge 128 ]] && return "$shared_rc"
             # The answer is the last line; a system warning can precede it.
             shared_state="${shared_state##*$'\n'}"
@@ -3856,7 +3857,8 @@ force_kill_app() {
             [[ $shared_wait -gt 0 ]] || return 1
             if [[ $shared_wait -eq 20 ]]; then
                 run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" \
-                    osascript -e "tell application id \"$bundle_id\" to quit" > /dev/null 2>&1 < /dev/null || shared_rc=$?
+                    osascript -e 'on run argv' -e 'tell application id (item 1 of argv) to quit' -e 'end run' \
+                    -- "$bundle_id" > /dev/null 2>&1 < /dev/null || shared_rc=$?
                 [[ $shared_rc -ge 128 ]] && return "$shared_rc"
             fi
             sleep 0.1 || return $?
@@ -3891,17 +3893,15 @@ force_kill_app() {
     # missing osascript binary can never stall the uninstall.
     if [[ "${MOLE_TEST_MODE:-0}" != "1" && "${MOLE_TEST_NO_AUTH:-0}" != "1" ]] &&
         command -v osascript > /dev/null 2>&1; then
-        local quit_target=""
+        # The name is an argument, never script text. "--" keeps a name that
+        # starts with a dash from being read as an osascript option.
+        local quit_line='tell application (item 1 of argv) to quit' quit_target="$app_name"
         if mole_is_reverse_dns_bundle_id "$bundle_id"; then
-            quit_target="id \"$bundle_id\""
-        else
-            # Escape embedded double quotes in app_name before passing into
-            # the AppleScript literal.
-            local escaped_name=""
-            mole_applescript_escape escaped_name "$app_name"
-            quit_target="\"$escaped_name\""
+            quit_line='tell application id (item 1 of argv) to quit'
+            quit_target="$bundle_id"
         fi
-        run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" osascript -e "tell application $quit_target to quit" > /dev/null 2>&1 < /dev/null &
+        run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" \
+            osascript -e 'on run argv' -e "$quit_line" -e 'end run' -- "$quit_target" > /dev/null 2>&1 < /dev/null &
         local quit_pid=$!
         # Poll briefly so the kill ladder skips when the app exits cleanly.
         local quit_wait=20

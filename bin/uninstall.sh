@@ -2686,10 +2686,10 @@ uninstall_list_apps() {
         # NAME drops invisible marks; UNINSTALL NAME keeps the bundle's bytes so
         # a copied value still matches exactly in `mo uninstall <name>`.
         mole_strip_invisible_marks app_name "$app_name"
-        name_trunc=$(truncate_by_display_width "$app_name" 34)
-        name_display_w=$(get_display_width "$name_trunc")
-        un_trunc=$(truncate_by_display_width "$uninstall_name" 28)
-        un_display_w=$(get_display_width "$un_trunc")
+        _mole_truncate_by_display_width_into name_trunc "$app_name" 34
+        _mole_get_display_width_into name_display_w "$name_trunc"
+        _mole_truncate_by_display_width_into un_trunc "$uninstall_name" 28
+        _mole_get_display_width_into un_display_w "$un_trunc"
 
         # Get byte count in C locale for printf
         local old_lc="${LC_ALL:-}"

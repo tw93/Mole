@@ -633,6 +633,7 @@ scanChildren:
 		TotalSize:              total,
 		TotalFiles:             localFilesScanned + subtreeFilesScanned.Load(),
 		hasOverviewIgnoredDirs: hasOverviewIgnoredDirs,
+		withoutAccess:          !gate.granted,
 		hasSharedFiles:         hasSharedFiles.Load(),
 		transientFailure:       transient.Load(),
 	}, nil
@@ -1053,7 +1054,7 @@ func measureOverviewSizeWithPublication(ctx context.Context, path string, public
 	}
 	if overviewMeasurementStorable(size, err) {
 		filtered := excludePath != "" || len(ignoreNames) > 0 || gate.reachesBlocked(path)
-		store := func() error { return storeOverviewSnapshot(path, size, err != nil, filtered) }
+		store := func() error { return storeOverviewSnapshot(path, size, err != nil, filtered, !gate.granted) }
 		if publication != nil {
 			if storeErr := publication.commit(store); errors.Is(storeErr, context.Canceled) || errors.Is(storeErr, context.DeadlineExceeded) {
 				return 0, storeErr
@@ -1118,7 +1119,9 @@ func runDuTargets(ctx context.Context, labelPath string, targets []string, ignor
 	if !gate.granted {
 		filteredTargets := make([]string, 0, len(targets))
 		for _, target := range targets {
-			if gate.isBlocked(target) {
+			// du cannot be told to skip one exact path, so a folder that
+			// contains a closed one must arrive here already expanded.
+			if gate.duReachesBlocked(target) {
 				if blockedErr == nil {
 					blockedErr = &os.PathError{Op: "open", Path: target, Err: fs.ErrPermission}
 				}
@@ -1130,7 +1133,7 @@ func runDuTargets(ctx context.Context, labelPath string, targets []string, ignor
 		if len(targets) == 0 {
 			return 0, blockedErr
 		}
-		ignoreNames = gate.duIgnoreNamesForTargets(targets, ignoreNames)
+		ignoreNames = gate.duIgnoreNames(ignoreNames)
 	}
 	if len(targets) == 1 {
 		if _, err := os.Lstat(targets[0]); err != nil {
@@ -1168,6 +1171,9 @@ func runDuTargets(ctx context.Context, labelPath string, targets []string, ignor
 	stderrBytes := stderr.Bytes()
 	if ctx.Err() != nil {
 		runErr = ctx.Err()
+		// A stopped du -c has printed some operands and no total, so its last
+		// line is the size of one folder, not of the row.
+		fields = nil
 	} else if runErr != nil {
 		// BSD du stats entries before applying -I, so a concurrent atomic
 		// cache rename inside ~/.cache/mole/analyzer still emits ENOENT on stderr.
@@ -1259,7 +1265,7 @@ func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path strin
 
 		var totalSize int64
 		var err error
-		if gate.hasExpandedDuDescendant(path) {
+		if gate.duReachesBlocked(path) {
 			totalSize, err = getDirectorySizeFromDuExpandingConsent(ctx, path, "", runDuSize, gate)
 		} else {
 			totalSize, err = runDuSize(path)
@@ -1268,7 +1274,7 @@ func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path strin
 			return 0, err
 		}
 		var excludeSize int64
-		if gate.hasExpandedDuDescendant(excludePath) {
+		if gate.duReachesBlocked(excludePath) {
 			excludeSize, err = getDirectorySizeFromDuExpandingConsent(ctx, excludePath, "", runDuSize, gate)
 		} else {
 			excludeSize, err = runDuSize(excludePath)
@@ -1285,7 +1291,7 @@ func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path strin
 		return totalSize - excludeSize, nil
 	}
 
-	if gate.hasExpandedDuDescendant(path) {
+	if gate.duReachesBlocked(path) {
 		return getDirectorySizeFromDuExpandingConsent(ctx, path, "", runDuSize, gate)
 	}
 
@@ -1366,6 +1372,10 @@ func validateDuIgnoreName(name string) error {
 
 func overviewIgnoreNamesForPath(path string) []string {
 	if currentConsentGate().isBlocked(path) {
+		return nil
+	}
+	// du counts a link as the link. Listing its target could open a closed folder.
+	if info, err := os.Lstat(path); err != nil || !info.IsDir() {
 		return nil
 	}
 	entries, err := os.ReadDir(path)
@@ -1451,7 +1461,7 @@ func getDirectorySizeFromDuExpandingConsent(ctx context.Context, path string, ex
 			if entry.IsDir() && rootDevice.isMountPoint(fullPath, entry) {
 				continue
 			}
-			if entry.IsDir() && gate.hasExpandedDuDescendant(fullPath) {
+			if entry.IsDir() && gate.reachesBlocked(fullPath) {
 				if err := collect(fullPath, false); err != nil {
 					return err
 				}

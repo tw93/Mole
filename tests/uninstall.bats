@@ -3105,7 +3105,7 @@ force_kill_app "TestApp" "$app_path"
 EOF
 
     [ "$status" -eq 0 ]
-    grep -q 'osascript .*tell application id .*com\.example\.TestApp.* to quit' "$trace" ||
+    grep -q 'osascript .*tell application id .* to quit .*-- com\.example\.TestApp$' "$trace" ||
         {
             echo "WRONG: missing AppleScript Quit"
             cat "$trace"
@@ -3206,7 +3206,7 @@ EOF
 
     cat > "$stubdir/osascript" << STUB
 #!/bin/bash
-printf 'osascript %s\n' "\$*" >> "$trace"
+printf '<%s>' "\$@" >> "$trace"
 exit 0
 STUB
     chmod +x "$stubdir/osascript"
@@ -3249,7 +3249,7 @@ export -f sleep
 
 unset MOLE_TEST_MODE MOLE_TEST_NO_AUTH
 
-force_kill_app "TestApp" "$app_path"
+force_kill_app '-x" to display alert "mole' "$app_path"
 EOF
 
     [ "$status" -eq 0 ]
@@ -3258,9 +3258,10 @@ EOF
         cat "$trace"
         return 1
     fi
-    grep -q 'osascript .*tell application "TestApp" to quit' "$trace" ||
+    # The name reaches osascript whole, after "--", and never as script text.
+    grep -qF '<tell application (item 1 of argv) to quit><-e><end run><--><-x" to display alert "mole>' "$trace" ||
         {
-            echo "WRONG: unsafe id did not fall back to app name"
+            echo "WRONG: unsafe id did not fall back to app name as an argument"
             cat "$trace"
             return 1
         }
@@ -3315,16 +3316,17 @@ sleep() { :; }
 # Each scenario lists the answers to successive "is running" queries.
 osascript() {
     local answer
-    if [[ "$2" == *"to quit"* ]]; then
+    [[ "${*: -2}" == '-- com.example.workbuddy' ]] || return 1
+    if [[ "$4" == 'tell application id (item 1 of argv) to quit' ]]; then
         echo "quit" >> "$HOME/trace"
         return 0
     fi
-    [[ "$2" == 'application id "com.example.workbuddy" is running' ]] || return 1
+    [[ "$4" == 'application id (item 1 of argv) is running' ]] || return 1
     answer=$(head -1 "$HOME/answers")
     /usr/bin/sed -i '' '1d' "$HOME/answers" 2> /dev/null || true
     [[ "$answer" == signal ]] && return 130
     if [[ "$answer" == gone ]]; then
-        echo 'syntax error: Can’t get application id "com.example.workbuddy". (-1728)' >&2
+        echo 'execution error: Can’t get application id "com.example.workbuddy" of «script». (-1728)' >&2
         return 1
     fi
     if [[ "$answer" == noisy-* ]]; then

@@ -41,21 +41,16 @@ var (
 		"Pictures/Photos Library.photoslibrary",
 	}
 
-	// Basename-ambiguous roots under HOME where du -I cannot be used without
-	// hiding open folders (such as ~/Music itself or ~/Projects/TV). Instead,
-	// du expands their parent directory around the exact closed child.
-	consentExpandedDuHomeRoots = []string{
-		"Music/Music",
-		"Movies/TV",
-	}
-
 	consentClosedLibrarySuffixes = []string{
 		".photoslibrary",
 		".imovielibrary",
 	}
 
 	// BSD du -I masks match with fnmatch(3) (case-sensitive) and skip matching
-	// directories via FTS_SKIP before open(2).
+	// directories via FTS_SKIP before open(2). A mask matches a name at any
+	// depth, so only the library suffixes use one. The folders above have common
+	// names (a simulator keeps its apps in data/Containers), and du is given
+	// their open siblings instead.
 	consentDuLibraryMasks = []string{
 		"*.[pP][hH][oO][tT][oO][sS][lL][iI][bB][rR][aA][rR][yY]",
 		"*.[iI][mM][oO][vV][iI][eE][lL][iI][bB][rR][aA][rR][yY]",
@@ -76,12 +71,8 @@ type consentSnapshot struct {
 }
 
 type consentGate struct {
-	granted         bool
-	normHome        string
-	normLibrary     string
-	normLibCaches   string
-	blockedFolders  []string
-	expandedDuRoots []string
+	granted        bool
+	blockedFolders []string
 }
 
 func probeSystemFullDiskAccess() bool {
@@ -159,10 +150,6 @@ func newConsentGate(home string, granted bool) consentGate {
 		return gate
 	}
 
-	gate.normHome = normHome
-	gate.normLibrary = normHome + "/library"
-	gate.normLibCaches = normHome + "/library/caches"
-
 	allRoots := make([]string, 0, len(consentAppDataRoots)+len(consentMediaLibraryRoots))
 	allRoots = append(allRoots, consentAppDataRoots...)
 	allRoots = append(allRoots, consentMediaLibraryRoots...)
@@ -172,13 +159,6 @@ func newConsentGate(home string, granted bool) consentGate {
 		if full != "" && !seen[full] {
 			seen[full] = true
 			gate.blockedFolders = append(gate.blockedFolders, full)
-		}
-	}
-
-	for _, rel := range consentExpandedDuHomeRoots {
-		full := normalizeConsentPath(filepath.Join(home, filepath.FromSlash(rel)))
-		if full != "" {
-			gate.expandedDuRoots = append(gate.expandedDuRoots, full)
 		}
 	}
 	return gate
@@ -270,73 +250,25 @@ func (g consentGate) reachesBlocked(path string) bool {
 	return false
 }
 
-// hasExpandedDuDescendant reports whether path is a strict ancestor of a closed
-// media folder whose basename is too generic for `du -I` (~/Music/Music or
-// ~/Movies/TV).
-func (g consentGate) hasExpandedDuDescendant(path string) bool {
-	if g.granted || path == "" || len(g.expandedDuRoots) == 0 {
+// duReachesBlocked reports whether du -P on path would walk into a closed
+// folder. Only a real folder can contain one: du counts a link as the link
+// itself, so a ~/Music that links to another disk reaches nothing.
+func (g consentGate) duReachesBlocked(path string) bool {
+	if g.isBlocked(path) {
+		return true
+	}
+	if !g.reachesBlocked(path) {
 		return false
 	}
-	normPath := normalizeConsentPath(path)
-	if normPath == "" {
-		return false
-	}
-	prefix := normPath
-	if prefix != "/" {
-		prefix += "/"
-	}
-	for _, root := range g.expandedDuRoots {
-		if strings.HasPrefix(root, prefix) {
-			return true
-		}
-	}
-	return false
+	info, err := os.Lstat(path)
+	return err != nil || info.IsDir()
 }
 
-// duIgnoreNamesForTargets merges BSD `du -I` masks needed to keep closed
-// libraries and containers out of a du traversal when Full Disk Access is not
-// granted.
-func (g consentGate) duIgnoreNamesForTargets(targets, baseIgnores []string) []string {
+// duIgnoreNames adds the masks that keep closed libraries out of a du traversal
+// when Full Disk Access is not granted.
+func (g consentGate) duIgnoreNames(baseIgnores []string) []string {
 	if g.granted {
 		return baseIgnores
 	}
-
-	out := slices.Clone(baseIgnores)
-	appendUnique := func(names ...string) {
-		for _, name := range names {
-			if !slices.Contains(out, name) {
-				out = append(out, name)
-			}
-		}
-	}
-
-	appendUnique(consentDuLibraryMasks...)
-
-	if g.normLibrary == "" {
-		return out
-	}
-
-	reachesLibrary := false
-	reachesLibCaches := false
-	for _, target := range targets {
-		normTarget := normalizeConsentPath(target)
-		if normTarget == "" {
-			continue
-		}
-		if pathEqualsOrWithinNormalized(g.normLibrary, normTarget) {
-			reachesLibrary = true
-			reachesLibCaches = true
-			break
-		}
-		if pathEqualsOrWithinNormalized(g.normLibCaches, normTarget) || pathEqualsOrWithinNormalized(normTarget, g.normLibCaches) {
-			reachesLibCaches = true
-		}
-	}
-
-	if reachesLibrary {
-		appendUnique("Containers", "Group Containers", "Photos", "com.apple.Music")
-	} else if reachesLibCaches {
-		appendUnique("com.apple.Music")
-	}
-	return out
+	return append(slices.Clone(baseIgnores), consentDuLibraryMasks...)
 }

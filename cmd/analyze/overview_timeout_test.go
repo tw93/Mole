@@ -35,6 +35,7 @@ func useSlowDu(t *testing.T, folderLimit, overviewLimit time.Duration) string {
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("MOLE_HAS_FDA", "1")
 	target := filepath.Join(home, "Library")
 	if err := os.Mkdir(target, 0o755); err != nil {
 		t.Fatal(err)
@@ -58,6 +59,28 @@ func TestOverviewMeasurementStillHasADeadline(t *testing.T) {
 
 	if _, err := measureOverviewSize(context.Background(), target); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("overview err = %v; want its own deadline", err)
+	}
+}
+
+// A du stopped by the deadline has listed some operands but no total. The last
+// folder it printed must not pass for the size of the whole row.
+func TestTimedOutMultiOperandDuReportsNoSize(t *testing.T) {
+	target := useSlowDu(t, 10*time.Second, 500*time.Millisecond)
+	t.Setenv("MOLE_HAS_FDA", "0")
+	stub := filepath.Join(t.TempDir(), "du")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf '4\\tfirst\\n'\nexec sleep 10\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	useDuStub(t, stub)
+	for _, name := range []string{"Logs", "Application Support"} {
+		if err := os.Mkdir(filepath.Join(target, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	size, err := measureOverviewSize(context.Background(), target)
+	if size != 0 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("size = %d, err = %v; want no size and the deadline", size, err)
 	}
 }
 
@@ -102,6 +125,7 @@ func TestQuittingKillsARunningOverviewDu(t *testing.T) {
 	useDuStub(t, stub)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("MOLE_HAS_FDA", "1")
 	target := filepath.Join(home, "Library")
 	if err := os.Mkdir(target, 0o755); err != nil {
 		t.Fatal(err)

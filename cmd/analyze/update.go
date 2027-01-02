@@ -603,6 +603,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						delete(m.oldDownloadsSize, path)
 					}
 				}
+				for path := range m.partialOverviewSize {
+					if pathTouchesRemoved(path, removedPaths) {
+						delete(m.partialOverviewSize, path)
+					}
+				}
 				for i := range m.history {
 					if !pathIsWithin(m.path, m.history[i].Path) {
 						continue
@@ -773,6 +778,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				m.overviewSizeCache[msg.Path] = msg.Size
 			}
+		} else if msg.Size > 0 && isPermissionFailure(msg.Err) {
+			// Measuring again cannot recover these bytes without more access, so
+			// Back keeps the row.
+			if m.partialOverviewSize == nil {
+				m.partialOverviewSize = make(map[string]int64)
+			}
+			m.partialOverviewSize[msg.Path] = msg.Size
 		}
 
 		if m.inOverviewMode() {
@@ -1047,6 +1059,7 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 			m.overviewSizeCache = make(map[string]int64)
 			m.oldDownloadsSize = nil
+			m.partialOverviewSize = nil
 			m.overviewScanningSet = make(map[string]*scanPublication)
 			m.hydrateOverviewEntries() // Reset sizes to pending
 			m.selected = 0
@@ -1068,7 +1081,7 @@ func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cancelBackgroundCacheWrites([]string{m.path})
 		invalidateCacheTree(m.path)
 		delete(m.cache, m.path)
-		for _, sizes := range []map[string]int64{m.overviewSizeCache, m.oldDownloadsSize} {
+		for _, sizes := range []map[string]int64{m.overviewSizeCache, m.oldDownloadsSize, m.partialOverviewSize} {
 			for path := range sizes {
 				if pathTouchesRemoved(path, []string{m.path}) {
 					delete(sizes, path)
