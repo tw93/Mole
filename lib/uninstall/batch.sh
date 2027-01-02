@@ -788,13 +788,11 @@ remove_login_item() {
     if [[ -n "$clean_name" ]]; then
         # Skip AppleScript during tests to avoid permission dialogs
         if [[ "${MOLE_TEST_MODE:-0}" != "1" && "${MOLE_TEST_NO_AUTH:-0}" != "1" ]]; then
-            # Escape double quotes and backslashes for AppleScript
-            local escaped_name=""
-            mole_applescript_escape escaped_name "$clean_name"
-
             local login_item_rc=0 deleted_count=""
             deleted_count=$(
-                run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" osascript 2> /dev/null <<- EOF
+                run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" osascript - "$clean_name" 2> /dev/null <<- 'EOF'
+				on run argv
+				set targetName to item 1 of argv
 				set deletedCount to 0
 				tell application "System Events"
 				    try
@@ -803,7 +801,7 @@ remove_login_item() {
 				        repeat with i from itemCount to 1 by -1
 				            try
 				                set itemName to name of login item i
-				                if itemName is "$escaped_name" then
+				                if itemName is targetName then
 				                    delete login item i
 				                    set deletedCount to deletedCount + 1
 				                end if
@@ -812,6 +810,7 @@ remove_login_item() {
 				    end try
 				end tell
 				return deletedCount
+				end run
 			EOF
             ) || login_item_rc=$?
             mole_rc_timeout_or_signal "$login_item_rc" && return "$login_item_rc"

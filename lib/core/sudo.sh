@@ -131,13 +131,12 @@ request_sudo_access() {
 
         # Display native macOS password dialog. prompt_msg can carry on-disk
         # app display names (batch uninstall builds it from ${sudo_apps[*]}),
-        # so escape backslashes and double quotes before embedding it in the
-        # AppleScript string literal, or an app named with an embedded quote
-        # could break out and run `do shell script`.
-        local escaped_msg=""
-        mole_applescript_escape escaped_msg "$prompt_msg"
+        # so it is an argument, never script text that could run
+        # `do shell script`.
         local password
-        password=$(osascript -e "display dialog \"$escaped_msg\" default answer \"\" with title \"Mole\" with icon caution with hidden answer" -e 'text returned of result' 2> /dev/null)
+        password=$(osascript -e 'on run argv' \
+            -e 'display dialog (item 1 of argv) default answer "" with title "Mole" with icon caution with hidden answer' \
+            -e 'text returned of result' -e 'end run' -- "$prompt_msg" 2> /dev/null)
 
         if [[ -z "$password" ]]; then
             # User cancelled the dialog

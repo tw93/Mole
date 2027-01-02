@@ -158,9 +158,10 @@ pkill() { echo "pkill $*" >> "$HOME/name-trace"; return 0; }
 run_with_timeout() { shift; "$@"; }
 sleep() { :; }
 osascript() {
-	if [[ "$2" == 'tell application id "com.example.events" to quit' ]]; then
+	[[ "${*: -2}" == '-- com.example.events' ]] || return 1
+	if [[ "$4" == 'tell application id (item 1 of argv) to quit' ]]; then
 		: > "$HOME/quit"
-	elif [[ "$2" == 'application id "com.example.events" is running' ]]; then
+	elif [[ "$4" == 'application id (item 1 of argv) is running' ]]; then
 		[[ -e "$HOME/quit" ]] && echo false || echo true
 	else
 		return 1
