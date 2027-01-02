@@ -19,7 +19,7 @@ const (
 
 // isCleanableDir marks paths safe to delete manually (not handled by mo clean).
 func isCleanableDir(path string) bool {
-	if path == "" {
+	if path == "" || currentConsentGate().isBlocked(path) {
 		return false
 	}
 
@@ -50,6 +50,9 @@ func isCleanableDir(path string) bool {
 // signature and names Cargo or Swift Package Manager as its writer, the rule
 // mole_cachedir_tag_proves_build_output applies in lib/clean/purge_shared.sh.
 func hasBuildToolCacheDirTag(path string) bool {
+	if path == "" || currentConsentGate().isBlocked(path) {
+		return false
+	}
 	tagPath := filepath.Join(path, cacheDirTagFileName)
 	info, err := os.Lstat(tagPath)
 	if err != nil || !info.Mode().IsRegular() {

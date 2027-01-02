@@ -36,6 +36,41 @@ clear_screen() { printf '\033[2J\033[H'; }
 hide_cursor() { [[ -t 1 ]] && printf '\033[?25l' >&2 || true; }
 show_cursor() { [[ -t 1 ]] && printf '\033[?25h' >&2 || true; }
 
+# Columns of the terminal window: COLUMNS when it is a plain width of up to four
+# digits, else what stty reads, else nothing. Captured with stderr discarded,
+# the macOS tput answers 80 whatever the window is, so it cannot be asked.
+mole_window_columns() {
+    local columns="${COLUMNS:-}" width='^[1-9][0-9]{0,3}$'
+    if ! [[ "$columns" =~ $width ]] && { [[ -t 0 ]] || [[ -t 2 ]]; }; then
+        columns=$(stty size < /dev/tty 2> /dev/null | awk '{print $2}')
+    fi
+    if [[ "$columns" =~ $width ]]; then
+        echo "$columns"
+    fi
+}
+
+# Columns to lay a menu out for: a usable COLUMNS, else tput's answer, or the
+# window plus $1 when that is less, so a window that holds the usual layout
+# draws it unchanged.
+mole_menu_columns() {
+    local columns window
+    window=$(mole_window_columns)
+    if [[ -n "$window" && "${COLUMNS:-}" == "$window" ]]; then
+        echo "$window"
+        return
+    fi
+    # tput reads COLUMNS itself, so one rejected above must not reach it.
+    columns=$(
+        unset COLUMNS
+        tput cols 2> /dev/null || echo 80
+    )
+    [[ "$columns" =~ ^[0-9]+$ ]] || columns=80
+    if [[ -n "$window" ]] && ((window + ${1:-0} < columns)); then
+        columns=$((window + ${1:-0}))
+    fi
+    echo "$columns"
+}
+
 # OSC 7501 program status. Callers supply protocol constants only. A report
 # replaces the previous record, so include the program name on every write.
 mole_report_program_status() {
@@ -386,7 +421,9 @@ truncate_by_display_width() {
 truncate_middle_by_display_width() {
     local str="$1"
     local max_width="$2"
-    if (($(get_display_width "$str") <= max_width)); then
+    local str_width=0
+    _mole_get_display_width_into str_width "$str"
+    if ((str_width <= max_width)); then
         printf '%s\n' "$str"
         return
     fi
@@ -417,9 +454,30 @@ truncate_middle_by_display_width() {
     printf '%s…%s\n' "$head" "$tail"
 }
 
+# Cut a row that would read the same as the others given after it: drop the
+# start it shares with the closest of them, back to a "/" or a space but no
+# further than the cut's head can show.
+mole_recut_menu_row() {
+    local LC_ALL=en_US.UTF-8
+    local max_width="$1" row="$2" other k=0 same
+    for other in "${@:3}"; do
+        while [[ -n "${row:k:1}" && "${row:0:k+1}" == "${other:0:k+1}" ]]; do k=$((k + 1)); done
+    done
+    # Characters of shared text the head still has room for, two columns each
+    # in a row that may hold wide ones.
+    local keep=$(((max_width - 1) / 3 - 4))
+    [[ "$row" != *[![:ascii:]]* ]] || keep=$((keep / 2))
+    same=$k
+    while ((k > 0 && same - k < keep)) && [[ "${row:k-1:1}" != [/\ ] ]]; do k=$((k - 1)); done
+    truncate_middle_by_display_width "…${row:k}" "$max_width"
+}
+
 # Read single keyboard input
 read_key() {
     local key rest read_status
+    # Text input takes one byte per read in every Bash and locale; the menu puts
+    # characters back together, and no UTF-8 byte then reads as a control.
+    [[ "${MOLE_READ_KEY_FORCE_CHAR:-}" != "1" ]] || local LC_ALL=C
     if [[ "${1:-}" == "1" ]]; then
         # Bash 3.2 returns 1 for both EOF and timeout; elapsed shell time
         # distinguishes an idle tick from immediate EOF. ESC reads stay below.

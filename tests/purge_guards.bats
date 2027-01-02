@@ -2162,6 +2162,33 @@ SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "purge keeps a Terragrunt cache that holds local Terraform state or its backups" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+purge_artifact_in_use() { return 1; }
+purge_artifact_launch_agent_protected() { return 1; }
+for state in terraform.tfstate terraform.tfstate.backup terraform.tfstate.1700000000.backup errored.tfstate \
+    prod.tfstate.bak PROD.TFSTATE terraform.tfstate.d/dev/terraform.tfstate \
+    .terraform/terraform.tfstate.d/dev/terraform.tfstate; do
+    project="$HOME/www/${state//\//-}"
+    cache="$project/.terragrunt-cache"
+    module="$cache/hash/source"
+    mkdir -p "$module/.terraform/providers" "$module/terraform.tfstate.d/dev" "$module/.terraform/terraform.tfstate.d/dev"
+    touch "$project/terragrunt.hcl" "$module/.terraform/terraform.tfstate" \
+        "$module/.terraform/terraform.tfstate.backup" "$module/.terraform/providers/plugin"
+    # The backend record alone is written again by init.
+    rc=0
+    is_protected_purge_artifact "$cache" || rc=$?
+    [[ $rc -eq 1 ]] || { echo "provider cache refused: $rc"; exit 1; }
+    touch "$module/$state"
+    is_protected_purge_artifact "$cache" || { echo "offered: $state"; exit 1; }
+    [[ "$PURGE_PROTECTION_UNVERIFIED" == false ]] || exit 1
+done
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "is_protected_purge_artifact checks node_modules authored content and newer edits in one find walk" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'SCRIPT'
 set -euo pipefail
@@ -2201,6 +2228,10 @@ find_calls=$(wc -l < "$find_log" | tr -d ' ')
 [[ "$find_calls" -eq 1 ]] || { echo "expected 1 merged find walk for symlinked path, got $find_calls"; cat "$find_log"; exit 1; }
 
 # Authored content nested inside build caches must still be caught.
+touch -t 202401010000 "$proj/node_modules/.cache/nested/errored.tfstate"
+is_protected_purge_artifact "$proj/node_modules" || { echo "missed a state file in .cache"; exit 1; }
+rm -f "$proj/node_modules/.cache/nested/errored.tfstate"
+
 touch -t 202401010000 "$proj/node_modules/.vite/sol-keypair.json"
 : > "$find_log"
 rc=0

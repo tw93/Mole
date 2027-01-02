@@ -734,3 +734,14 @@ func TestAuxFallbackRejectsMalformedColumnsAfterValidRow(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkParseProcessOutputStrict(b *testing.B) {
+	raw := strings.Repeat("  123     1 S     0.0  0.1   1024 /usr/bin/worker\n", 240) +
+		strings.Repeat("  456    10 S+    1.5  0.2   4096 /Applications/Example App.app/Contents/MacOS/Example App Helper (Renderer)\n", 60)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := parseProcessOutputStrict(raw); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

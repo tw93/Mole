@@ -221,26 +221,98 @@ EOF
     [[ "$output" == *"future-stamp-refreshed recent-stamp-kept"* ]] || return 1
 }
 
+@test "warm workers check multiple apps and collect eligible rows in discovery order" {
+    local i id
+    for i in {0..32}; do
+        id="org.example.App$i"
+        if [[ $i -eq 8 ]]; then id=com.apple.Safari; fi
+        create_test_app_bundle "$HOME/Applications/App$i.app" "$id" "App$i"
+    done
+    run /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+uninstall_print_app_search_dirs() { printf '%s\n' "$HOME/Applications"; }
+# One slot makes every launch observable. At eight apps per job, 33 need five jobs.
+get_optimal_parallel_jobs() { printf '1\n'; }
+workers=0
+mole_wait_for_any_worker() {
+    workers=$((workers + 1))
+    results_dir="$metadata_worker_output_dir"
+    printf -v "$1" '%s' "$2"
+    wait "$2"
+}
+cache_source="$HOME/cache"
+discovered_file="$HOME/discovered"
+cached_rows_file="$HOME/cached"
+uncached_rows_file="$HOME/uncached"
+scan_raw_file="$HOME/rows"
+app_data_tuples=() metadata_worker_outputs=() metadata_worker_pids=()
+: > "$uncached_rows_file"
+for i in {0..32}; do
+    app="$HOME/Applications/App$i.app"
+    printf '%s|123|4|0|0|org.example.Stale|App%s|%s\n' "$app" "$i" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" >> "$cache_source"
+    printf '%s|App%s|123\n' "$app" "$i" >> "$discovered_file"
+    [[ $i -eq 8 ]] || printf '%s|App%s|org.example.App%s|123|4\n' "$app" "$i" "$i" >> "$HOME/expected"
+done
+_scan_partition_cache
+diff -u "$HOME/expected" "$scan_raw_file" || exit 1
+[[ $workers -eq 5 ]] || { echo "workers=$workers for 33 apps"; exit 1; }
+[[ ! -e "$results_dir" ]] || { echo "warm results left behind"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "warm metadata cleanup removes a partial batch after 128 results" {
+    run /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/uninstall.sh"
+dir=$(create_temp_dir)
+metadata_worker_output_dir="$dir"
+metadata_worker_pids=() metadata_worker_outputs=()
+for i in {0..129}; do
+    metadata_worker_outputs+=("$dir/warm.$i")
+    : > "$dir/warm.$i"
+done
+removals=0
+rm() { removals=$((removals + 1)); command rm "$@"; }
+_scan_stop_metadata_workers
+[[ ! -d "$dir" ]] || exit 1
+[[ $removals -eq 2 ]] || { echo "rm calls=$removals for 130 results"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "uninstall scan TERM drains warm workers and removes their temporary results" {
     run /bin/bash <<'EOF'
 set -euo pipefail
 export TMPDIR="$HOME/tmp/"
 mkdir -p "$TMPDIR"
 source "$PROJECT_ROOT/bin/uninstall.sh"
+# Exercise the scan's own cleanup without the process-wide fallback.
+trap - EXIT
 uninstall_print_app_search_dirs() { printf '%s\n' "$HOME/Applications"; }
 pkg_receipt_nonstandard_app_paths() { return 0; }
 start_uninstall_metadata_refresh() { :; }
 get_optimal_parallel_jobs() { printf '2\n'; }
 mkdir -p "$MOLE_UNINSTALL_META_CACHE_DIR"
-for name in First Second Next; do
+for name in {1..17}; do
     app="$HOME/Applications/$name.app"
     mkdir -p "$app/Contents"
     printf '%s|%s|4|1000000000|1000000000|com.example.App|%s|%s\n' \
         "$app" "$(get_file_mtime "$app")" "$name" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" >> "$MOLE_UNINSTALL_META_CACHE_FILE"
 done
-uninstall_resolve_eligible_bundle_id() { sleep 0.2; printf 'com.example.App\n'; }
+uninstall_resolve_eligible_bundle_id() {
+    [[ ! -s "$metadata_worker_output_dir/warm.0" ]] || sleep 0.2
+    printf 'com.example.App\n'
+}
 mole_wait_for_any_worker() {
     shift
+    # Interrupt after a worker has written its first result.
+    for _ in {1..100}; do
+        [[ ! -s "$metadata_worker_output_dir/warm.0" ]] || break
+        sleep 0.01
+    done
+    [[ -s "$metadata_worker_output_dir/warm.0" ]] || exit 1
     printf '%s\n' "$@" > "$HOME/warm-pids"
     [[ -d "$metadata_worker_output_dir" ]] || return 1
     printf '%s\n' "$metadata_worker_output_dir" > "$HOME/warm-dir"
@@ -734,7 +806,7 @@ EOF
 		/bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$SRC_PATH"
-[[ "$MOLE_UNINSTALL_META_CACHE_FILE" == */uninstall_app_metadata_v6 ]]
+[[ "$MOLE_UNINSTALL_META_CACHE_FILE" == */uninstall_app_metadata_v7 ]]
 EOF
 
 	[ "$status" -eq 0 ]
@@ -1086,12 +1158,12 @@ EOF
 }
 
 @test "receipt discovery survives its first candidate on /bin/bash 3.2 (#1354)" {
-	# The seen_apps dedup loop ran over "${seen_apps[@]}" while the array
+	# An earlier dedupe loop ran over "${seen_apps[@]}" while the array
 	# was still empty for the first candidate; bash 3.2 under set -u
 	# aborts that expansion, the scan subshell died, and the uninstall
 	# spinner span forever. The candidate prefixes are fixed system paths,
 	# so the harness rewrites them into the test HOME (same pattern as
-	# sourceable_uninstall_sh) and leaves the loop under test untouched.
+	# sourceable_uninstall_sh) and leaves the scan untouched.
 	local mock_bin="$HOME/mock-pkgutil"
 	mkdir -p "$mock_bin" "$HOME/usr-local/Example.app/Contents"
 	cat > "$mock_bin/pkgutil" << MOCK
@@ -1337,6 +1409,212 @@ EOF
 	[[ "$output" == *"AFTER=[$HOME/usr-local/New.app]"* ]] || return 1
 }
 
+@test "cold receipt listings overlap and merge every app exactly once" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/cache" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+run_with_timeout() { shift; "$@"; }
+pkgutil() {
+    if [[ $1 == --pkgs ]]; then
+        printf '%s\n' com.apple.ignore com.example.{1..9}
+        return
+    fi
+    [[ $1 == --files && $2 == com.example.[1-9] ]] || return 1
+    local n=${2##*.} attempt
+    printf '%s\n' "$n" >> "$HOME/listed"
+    if [[ $n == 1 ]]; then
+        # Require overlap without asserting a machine-dependent speedup.
+        for ((attempt = 0; attempt < 150; attempt++)); do
+            [[ ! -f "$HOME/second" ]] || break
+            sleep 0.02
+        done
+        [[ -f "$HOME/second" ]] || return 1
+    elif [[ $n == 2 ]]; then
+        : > "$HOME/second"
+    fi
+    printf 'opt/example/Shared.app/Contents/X\nopt/example/App%s.app' "$n"
+}
+pkg_receipt_nonstandard_app_paths --require-complete > /dev/null
+sort "$HOME/listed"
+sed 1d "$HOME/cache"
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	local expected
+	expected=$(printf '%s\n' {1..9} /opt/example/App{1..9}.app /opt/example/Shared.app)
+	[ "$output" = "$expected" ]
+}
+
+@test "a late receipt failure rejects all strict results and leaves no cache" {
+	mkdir -p "$HOME/usr-local/Shared.app"
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_test.sh"
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/cache" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_test.sh"
+run_with_timeout() { shift; "$@"; }
+pkgutil() {
+    if [[ $1 == --pkgs ]]; then
+        printf '%s\n' com.example.{1..8}
+        return
+    fi
+    printf '%s\n' "${HOME#/}/usr-local/Shared.app/Contents/X"
+    [[ "$2" != com.example.7 ]] || return "$failure"
+}
+for failure in 1 124 130; do
+    rc=0
+    pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/paths" || rc=$?
+    [[ ! -s "$HOME/paths" && ! -e "$HOME/cache" ]] || exit 1
+    printf '%s\n' "$rc"
+done
+# A signal also cancels a best-effort inventory.
+rc=0
+pkg_receipt_nonstandard_app_paths > "$HOME/paths" || rc=$?
+[[ $rc == 130 && ! -s "$HOME/paths" && ! -e "$HOME/cache" ]] || exit 1
+# Inventory can still show the discovered app, but cannot certify the scan.
+failure=1
+pkg_receipt_nonstandard_app_paths
+[[ ! -e "$HOME/cache" ]] || exit 1
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[ "$output" = $'2\n124\n130\n'"$HOME/usr-local/Shared.app" ]
+}
+
+@test "a receipt reader stops when its collector exits even if the owner is alive" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+pkg_ids=(com.example.one)
+readers=4 scan_deadline=0 require_complete=1 owner_pid=$$
+pkgutil() { : > "$HOME/listed"; }
+# Reap a short-lived process so the two liveness checks disagree.
+true &
+collector_pid=$!
+wait "$collector_pid"
+rc=0
+(_mole_pkg_receipt_worker 0) > /dev/null || rc=$?
+[[ $rc == 143 && ! -e "$HOME/listed" ]]
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "a receipt worker closing its pipe early cannot certify a scan" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/cache" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+run_with_timeout() { shift; "$@"; }
+pkgutil() {
+    if [[ "$1" == --pkgs ]]; then printf '%s\n' com.example.{1..4}; fi
+}
+_mole_pkg_receipt_worker() {
+    if [[ $1 == 2 ]]; then
+        printf '%s\n' "$HOME"
+        return 1
+    fi
+    printf '\0%d\n' 0
+}
+rc=0
+pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/paths" || rc=$?
+[[ ! -s "$HOME/paths" && ! -e "$HOME/cache" ]] || exit 1
+pkg_receipt_nonstandard_app_paths > "$HOME/partial"
+[[ ! -s "$HOME/partial" && ! -e "$HOME/cache" ]] || exit 1
+printf 'RC=%s\n' "$rc"
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[ "$output" = "RC=2" ]
+}
+
+@test "interrupting a receipt scan cannot cache a partial answer on Bash 3.2" {
+	mkdir -p "$HOME/bin"
+	cat > "$HOME/bin/pkgutil" << 'MOCK'
+#!/bin/bash
+case "$1" in
+    --pkgs) printf 'com.example.%s\n' {1..8} ;;
+    --files)
+        : > "$MARKER"
+        sleep 1
+        printf 'opt/example/Shared.app/Contents/X\n'
+        ;;
+esac
+MOCK
+	chmod +x "$HOME/bin/pkgutil"
+
+	cat > "$HOME/scan.sh" << 'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+# Model the batch trap, which returns from the interrupted helper, and
+# a caller that only records the signal and relies on the scan's status.
+caught=0
+trap 'caught=1; return 130' INT
+trap 'caught=1' TERM
+rc=0
+pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/out" || rc=$?
+[[ ! -s "$HOME/out" && ! -e "$HOME/cache" ]] || exit 1
+printf '%s %s\n' "$caught" "$rc"
+SH
+
+	# Use a separate session so the signal can never reach the test runner.
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$HOME/bin:$PATH" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/cache" python3 - << 'PY'
+import os, pathlib, signal, subprocess, time
+home = pathlib.Path.home()
+for sig in (signal.SIGINT, signal.SIGTERM):
+    # A reader from the previous run may still be finishing its last listing.
+    marker = home / sig.name
+    env = dict(os.environ, MARKER=str(marker))
+    with subprocess.Popen(["/bin/bash", home / "scan.sh"], env=env, start_new_session=True) as scan:
+        deadline = time.monotonic() + 10
+        while not marker.exists():
+            if scan.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("receipt listing did not start")
+            time.sleep(0.01)
+        os.killpg(scan.pid, sig)
+        if scan.wait(timeout=10):
+            raise RuntimeError(f"receipt scan returned {scan.returncode} on {sig.name}")
+PY
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[ "$output" = $'1 130\n1 143' ] || { echo "$output"; return 1; }
+}
+
+@test "receipt scan cancellation and failures take precedence over timeouts in any reader order" {
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/cache" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+run_with_timeout() { shift; "$@"; }
+pkgutil() {
+    case "$1" in
+        --pkgs) printf 'com.example.%s\n' 1 2 ;;
+        --files)
+            if [[ "$2" == com.example.1 ]]; then return "$first"; fi
+            return "$second"
+            ;;
+    esac
+}
+for pair in 124:1 1:124 1:130 130:1; do
+    first=${pair%:*}
+    second=${pair#*:}
+    rc=0
+    pkg_receipt_nonstandard_app_paths --require-complete || rc=$?
+    [[ ! -e "$HOME/cache" ]] || exit 1
+    printf '%s\n' "$rc"
+done
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[ "$output" = $'2\n2\n130\n130' ]
+}
+
 @test "an incomplete receipt scan is not cached for a complete caller" {
 	# The list scan tolerates a failed listing, but its partial answer must not
 	# be stored where the uninstall guard reads a hit as a complete answer.
@@ -1379,6 +1657,160 @@ EOF
 	}
 	[[ "$output" == *"PARTIAL=[]"* ]] || return 1
 	[[ "$output" == *"COMPLETE=[$HOME/usr-local/Shared.app]"* ]] || return 1
+}
+
+@test "a receipt filter that fails is not read as a receipt without apps" {
+	local mock_bin="$HOME/mock-pkgutil-filter"
+	mkdir -p "$mock_bin" "$HOME/usr-local/Shared.app/Contents"
+	cat > "$mock_bin/pkgutil" << MOCK
+#!/bin/bash
+case "\$1" in
+    --pkgs) printf 'com.example.shared\n' ;;
+    --files) printf '%s\n' "${HOME#/}/usr-local/Shared.app/Contents/Info.plist" ;;
+esac
+MOCK
+	chmod +x "$mock_bin/pkgutil"
+
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|/usr/bin/awk|/usr/bin/false|' \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_filter_test.sh"
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		PATH="$mock_bin:/usr/bin:/bin" \
+		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/receipt-cache-filter" \
+		/bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_filter_test.sh"
+rc=0
+pkg_receipt_nonstandard_app_paths --require-complete || rc=$?
+pkg_receipt_nonstandard_app_paths
+cached=no
+[[ -e "$MOLE_PKG_RECEIPT_CACHE_FILE" ]] && cached=yes
+printf 'RC=%s CACHED=%s\n' "$rc" "$cached"
+EOF
+
+	[ "$status" -eq 0 ] || {
+		echo "$output"
+		return 1
+	}
+	[[ "$output" == "RC=2 CACHED=no" ]] || { echo "$output"; return 1; }
+}
+
+@test "a complete receipt scan does not depend on temporary files" {
+	# Bash 3.2 writes a here-string to a temporary file. When the disk is full
+	# that read comes back empty, which must not pass for "no apps".
+	local mock_bin="$HOME/mock-pkgutil-full-disk"
+	mkdir -p "$mock_bin" "$HOME/usr-local/Shared.app/Contents"
+	cat > "$mock_bin/pkgutil" << MOCK
+#!/bin/bash
+case "\$1" in
+    --pkgs) printf 'com.example.shared\n' ;;
+    --files) printf '%s\n' "${HOME#/}/usr-local/Shared.app/Contents/Info.plist" ;;
+esac
+MOCK
+	chmod +x "$mock_bin/pkgutil"
+
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_full_disk_test.sh"
+
+	cat > "$HOME/full-disk-scan.sh" << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_full_disk_test.sh"
+# No file may grow past zero bytes, as on a full disk.
+trap '' XFSZ
+ulimit -f 0
+pkg_receipt_nonstandard_app_paths --require-complete
+EOF
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" \
+		PATH="$mock_bin:/usr/bin:/bin" MOLE_PKG_RECEIPT_CACHE_DISABLE=1 \
+		/bin/bash --noprofile --norc "$HOME/full-disk-scan.sh"
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == "$HOME/usr-local/Shared.app" ]] || { echo "$output"; return 1; }
+}
+
+@test "a receipt list cut short by a full disk is neither cached nor returned as complete" {
+	local mock_bin="$HOME/mock-pkgutil-short-write" i
+	mkdir -p "$mock_bin"
+	# Over 1 KB of paths, so the list outgrows the limit below but its header fits.
+	for i in {10..69}; do
+		mkdir -p "$HOME/usr-local/Shared-$i.app/Contents"
+	done
+	cat > "$mock_bin/pkgutil" << MOCK
+#!/bin/bash
+case "\$1" in
+    --pkgs) printf 'com.example.shared\n' ;;
+    --files) printf '${HOME#/}/usr-local/Shared-%s.app/Contents/Info.plist\n' {10..69} ;;
+esac
+MOCK
+	chmod +x "$mock_bin/pkgutil"
+
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_short_write_test.sh"
+
+	cat > "$HOME/short-write-scan.sh" << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_short_write_test.sh"
+export MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/short-write-cache"
+count_apps() { pkg_receipt_nonstandard_app_paths --require-complete | grep -c 'Shared-'; }
+trap '' XFSZ
+(ulimit -f 1; echo "scan during=$(count_apps)")
+echo "scan after=$(count_apps)"
+[[ -s "$MOLE_PKG_RECEIPT_CACHE_FILE" ]] || exit 1
+rc=0
+(ulimit -f 1; pkg_receipt_nonstandard_app_paths --require-complete > "$HOME/short-answer") || rc=$?
+echo "cut answer rc=$rc"
+EOF
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$mock_bin:/usr/bin:/bin" \
+		/bin/bash --noprofile --norc "$HOME/short-write-scan.sh"
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"scan during=60"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"scan after=60"* ]] || { echo "$output"; return 1; }
+	[[ "$output" == *"cut answer rc=2"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a receipt scan finds every app with more receipts than file descriptors" {
+	# Bash 3.2 closes a process substitution only when the function returns, so
+	# one per receipt runs out of descriptors and drops the remaining apps.
+	local mock_bin="$HOME/mock-pkgutil-many" i
+	mkdir -p "$mock_bin"
+	for i in {10..89}; do
+		mkdir -p "$HOME/usr-local/Many-$i.app"
+	done
+	cat > "$mock_bin/pkgutil" << MOCK
+#!/bin/bash
+case "\$1" in
+    --pkgs) printf 'com.example.%s\n' {10..89} ;;
+    --files) printf '${HOME#/}/usr-local/Many-%s.app\n' "\${2##*.}" ;;
+esac
+MOCK
+	chmod +x "$mock_bin/pkgutil"
+
+	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
+		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
+		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_many_test.sh"
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" PATH="$mock_bin:/usr/bin:/bin" \
+		MOLE_PKG_RECEIPT_CACHE_DISABLE=1 MOLE_PKG_RECEIPT_SCAN_TIMEOUT=60 \
+		/bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$HOME/pkg_receipts_many_test.sh"
+ulimit -n 64
+pkg_receipt_nonstandard_app_paths --require-complete | grep -c 'Many-'
+EOF
+
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == 80 ]] || { echo "$output"; return 1; }
 }
 
 @test "a receipt app missing during the scan returns to the cached complete answer" {
@@ -1436,7 +1868,9 @@ case "\$1" in
             com.example.shared) printf '%s\n' "${HOME#/}/usr-local/Shared.app/Contents/Info.plist" ;;
             com.example.other)
                 [[ -e "$timeout_flag" ]] && exit 124
-                printf '%s\n' "${HOME#/}/usr-local/Other.app/Contents/Info.plist"
+                # Shared.app belongs to both packages and must be listed once.
+                printf '%s\n' "${HOME#/}/usr-local/Other.app/Contents/Info.plist" \
+                    "${HOME#/}/usr-local/Shared.app/Contents/Info.plist"
                 ;;
         esac
         ;;
@@ -1485,9 +1919,10 @@ EOF
 	[[ "$output" == *"CACHE=[$both]"* ]] || { echo "$output"; return 1; }
 }
 
-@test "a fingerprinted receipt cache from the leaking build is not read" {
-	# A nightly whose seen-set leaked across calls could write
-	# pkg_receipt_apps_v1 with a valid fingerprint and missing apps.
+@test "fingerprinted receipt caches from builds that could lose an app are not read" {
+	# A nightly whose seen-set leaked across calls (v1) and builds that took a
+	# failed read for "no apps" (v2) could write a valid fingerprint over a
+	# list with missing apps.
 	local mock_bin="$HOME/mock-pkgutil-poisoned"
 	mkdir -p "$mock_bin" "$HOME/usr-local/Shared.app/Contents"
 	cat > "$mock_bin/pkgutil" << MOCK
@@ -1509,12 +1944,14 @@ MOCK
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$HOME/pkg_receipts_poisoned_test.sh"
-old="$HOME/.cache/mole/pkg_receipt_apps_v1"
-MOLE_PKG_RECEIPT_CACHE_FILE="$old" pkg_receipt_nonstandard_app_paths --require-complete > /dev/null
-# Keep only the valid fingerprint header, as the leaking build wrote it.
-header=$(head -n 1 "$old")
-[[ "$header" == "#receipts:"* ]] || exit 1
-printf '%s\n' "$header" > "$old"
+for version in v1 v2; do
+    old="$HOME/.cache/mole/pkg_receipt_apps_$version"
+    MOLE_PKG_RECEIPT_CACHE_FILE="$old" pkg_receipt_nonstandard_app_paths --require-complete > /dev/null
+    # Keep only the valid fingerprint header, as those builds wrote it.
+    header=$(head -n 1 "$old")
+    [[ "$header" == "#receipts:"* ]] || exit 1
+    printf '%s\n' "$header" > "$old"
+done
 answer=$(pkg_receipt_nonstandard_app_paths --require-complete)
 printf 'ANSWER=[%s]\n' "$answer"
 EOF
@@ -2074,4 +2511,182 @@ EOF
 	[[ "$output" == *"|$apps_root/ColdA.app|ColdA|com.example.ColdA|"* ]] || { echo "$output"; return 1; }
 	[[ "$output" == *"|$apps_root/ColdB.app|ColdB|com.example.ColdB|"* ]] || { echo "$output"; return 1; }
 	[[ "$output" == *"|$apps_root/ColdC.app|ColdC|com.example.ColdC|"* ]] || { echo "$output"; return 1; }
+}
+
+@test "metadata refresh probes contained iOS-on-Mac WrappedBundle and Wrapper app activity dates" {
+	src="$HOME/uninstall_source.sh"
+	sourceable_uninstall_sh "$src"
+
+	cat > "$HOME/refresh-wrapped.sh" << 'EOF'
+set -euo pipefail
+source "$SRC_PATH"
+trap - EXIT INT TERM
+disown() { :; }
+get_path_size_kb() { printf '128\n'; }
+
+apps_root="$HOME/Applications"
+null_outer="$apps_root/NullOuter.app"
+older_outer="$apps_root/OlderOuter.app"
+newer_outer="$apps_root/NewerOuter.app"
+plain_wrapper="$apps_root/PlainWrapper.app"
+
+mkdir -p \
+	"$null_outer/Wrapper/InnerNull.app" \
+	"$older_outer/Wrapper/InnerNewer.app" \
+	"$newer_outer/Wrapper/InnerOlder.app" \
+	"$plain_wrapper/Wrapper/InnerPlain.app"
+ln -s "Wrapper/InnerNull.app" "$null_outer/WrappedBundle"
+ln -s "Wrapper/InnerNewer.app" "$older_outer/WrappedBundle"
+ln -s "Wrapper/InnerOlder.app" "$newer_outer/WrappedBundle"
+printf '<plist><dict><key>CFBundleIdentifier</key><string>com.example.plain</string></dict></plist>\n' \
+	> "$plain_wrapper/Wrapper/InnerPlain.app/Info.plist"
+
+epoch_mid=$("$_DATE_CMD" -j -f "%Y-%m-%d %H:%M:%S %z" "2026-06-15 12:00:00 +0000" "+%s")
+epoch_new=$("$_DATE_CMD" -j -f "%Y-%m-%d %H:%M:%S %z" "2026-12-20 08:30:00 +0000" "+%s")
+
+mkdir -p "$HOME/bin"
+cat > "$HOME/bin/mdls" << SHIM
+#!/bin/bash
+target="\${4:-}"
+case "\$target" in
+	"$null_outer") printf '(null)\n' ;;
+	"$null_outer/Wrapper/InnerNull.app") printf '2026-12-20 08:30:00 +0000\n' ;;
+	"$older_outer") printf '2025-02-01 00:00:00 +0000\n' ;;
+	"$older_outer/Wrapper/InnerNewer.app") printf '2026-12-20 08:30:00 +0000\n' ;;
+	"$newer_outer") printf '2026-12-20 08:30:00 +0000\n' ;;
+	"$newer_outer/Wrapper/InnerOlder.app") printf '2025-02-01 00:00:00 +0000\n' ;;
+	"$plain_wrapper") printf '(null)\n' ;;
+	"$plain_wrapper/Wrapper/InnerPlain.app") printf '2026-06-15 12:00:00 +0000\n' ;;
+	*) printf '(null)\n' ;;
+esac
+SHIM
+chmod +x "$HOME/bin/mdls"
+export PATH="$HOME/bin:$PATH"
+
+refresh_input="$HOME/refresh.in"
+for app in "$null_outer" "$older_outer" "$newer_outer" "$plain_wrapper"; do
+	printf '%s|1000|%s|%s|%s\n' "$app" "com.example.test" "${app##*/}" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" >> "$refresh_input"
+done
+
+start_uninstall_metadata_refresh "$refresh_input"
+wait "$!"
+
+grep -qF "${null_outer}|1000|128|${epoch_new}|" "$MOLE_UNINSTALL_META_CACHE_FILE" || {
+	echo "null_outer missing inner epoch $epoch_new"
+	cat "$MOLE_UNINSTALL_META_CACHE_FILE"
+	exit 1
+}
+grep -qF "${older_outer}|1000|128|${epoch_new}|" "$MOLE_UNINSTALL_META_CACHE_FILE" || {
+	echo "older_outer did not pick newer inner epoch $epoch_new"
+	cat "$MOLE_UNINSTALL_META_CACHE_FILE"
+	exit 1
+}
+grep -qF "${newer_outer}|1000|128|${epoch_new}|" "$MOLE_UNINSTALL_META_CACHE_FILE" || {
+	echo "newer_outer regressed older inner epoch over $epoch_new"
+	cat "$MOLE_UNINSTALL_META_CACHE_FILE"
+	exit 1
+}
+grep -qF "${plain_wrapper}|1000|128|${epoch_mid}|" "$MOLE_UNINSTALL_META_CACHE_FILE" || {
+	echo "plain_wrapper missing Wrapper app epoch $epoch_mid"
+	cat "$MOLE_UNINSTALL_META_CACHE_FILE"
+	exit 1
+}
+printf 'wrapped-activity-epochs-ok\n'
+EOF
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" SRC_PATH="$src" MOLE_TEST_NO_AUTH=1 \
+		MOLE_UNINSTALL_REFRESH_MDLS_TIMEOUT_SEC=3 \
+		/bin/bash --noprofile --norc "$HOME/refresh-wrapped.sh"
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"wrapped-activity-epochs-ok"* ]] || { echo "$output"; return 1; }
+}
+
+@test "metadata refresh refuses escaping WrappedBundle and Wrapper symlinks" {
+	src="$HOME/uninstall_source.sh"
+	sourceable_uninstall_sh "$src"
+
+	cat > "$HOME/refresh-escape.sh" << 'EOF'
+set -euo pipefail
+source "$SRC_PATH"
+trap - EXIT INT TERM
+disown() { :; }
+get_path_size_kb() { printf '64\n'; }
+
+outside_app="$HOME/Outside.app"
+outside_wrapper_dir="$HOME/OutsideWrapper"
+mkdir -p "$outside_app" "$outside_wrapper_dir/Stolen.app"
+
+apps_root="$HOME/Applications"
+rel_escape="$apps_root/RelEscape.app"
+abs_escape="$apps_root/AbsEscape.app"
+two_hop_escape="$apps_root/TwoHopEscape.app"
+wrapper_dir_link="$apps_root/WrapperDirLink.app"
+inner_link_escape="$apps_root/InnerLinkEscape.app"
+subfolder_escape="$apps_root/SubfolderEscape.app"
+
+mkdir -p \
+	"$rel_escape/Wrapper" \
+	"$abs_escape/Wrapper" \
+	"$two_hop_escape/Wrapper" \
+	"$wrapper_dir_link" \
+	"$inner_link_escape/Wrapper" \
+	"$subfolder_escape/Wrapper" \
+	"$subfolder_escape/Contents/Helpers/Helper.app"
+
+ln -s "../../Outside.app" "$rel_escape/WrappedBundle"
+ln -s "$outside_app" "$abs_escape/WrappedBundle"
+ln -s "$outside_app" "$two_hop_escape/Wrapper/Hop.app"
+ln -s "Wrapper/Hop.app" "$two_hop_escape/WrappedBundle"
+ln -s "$outside_wrapper_dir" "$wrapper_dir_link/Wrapper"
+ln -s "Wrapper/Stolen.app" "$wrapper_dir_link/WrappedBundle"
+ln -s "$outside_app" "$inner_link_escape/Wrapper/Linked.app"
+ln -s "Contents/Helpers/Helper.app" "$subfolder_escape/WrappedBundle"
+
+mdls_log="$HOME/mdls.log"
+: > "$mdls_log"
+mkdir -p "$HOME/bin"
+cat > "$HOME/bin/mdls" << SHIM
+#!/bin/bash
+target="\${4:-}"
+printf '%s\n' "\$target" >> "$mdls_log"
+case "\$target" in
+	*"/Outside.app" | *"/Stolen.app" | *"/Helper.app" | *"/Hop.app" | *"/Linked.app")
+		printf '2026-12-25 10:00:00 +0000\n'
+		;;
+	*)
+		printf '(null)\n'
+		;;
+esac
+SHIM
+chmod +x "$HOME/bin/mdls"
+export PATH="$HOME/bin:$PATH"
+
+refresh_input="$HOME/refresh-escape.in"
+for app in "$rel_escape" "$abs_escape" "$two_hop_escape" "$wrapper_dir_link" "$inner_link_escape" "$subfolder_escape"; do
+	printf '%s|1000|%s|%s|%s\n' "$app" "com.example.escape" "${app##*/}" "$MOLE_UNINSTALL_LANGUAGE_SIGNATURE" >> "$refresh_input"
+done
+
+start_uninstall_metadata_refresh "$refresh_input"
+wait "$!"
+
+while IFS='|' read -r cached_path _ _ cached_epoch _; do
+	[[ "$cached_epoch" == "0" ]] || {
+		echo "escaped symlink borrowed epoch for $cached_path: $cached_epoch"
+		cat "$MOLE_UNINSTALL_META_CACHE_FILE"
+		exit 1
+	}
+done < "$MOLE_UNINSTALL_META_CACHE_FILE"
+
+if grep -E '/Outside\.app|/Stolen\.app|/Helper\.app|/Hop\.app|/Linked\.app' "$mdls_log"; then
+	echo "mdls probed an escaping symlink target"
+	exit 1
+fi
+printf 'wrapped-escape-refused\n'
+EOF
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" SRC_PATH="$src" MOLE_TEST_NO_AUTH=1 \
+		MOLE_UNINSTALL_REFRESH_MDLS_TIMEOUT_SEC=3 \
+		/bin/bash --noprofile --norc "$HOME/refresh-escape.sh"
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"wrapped-escape-refused"* ]] || { echo "$output"; return 1; }
 }

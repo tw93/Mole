@@ -28,11 +28,7 @@ func statusDiagnosisLine(m MetricsSnapshot) string {
 		return "Memory pressure high"
 	}
 	if disk, ok := rootDisk(m.Disks); ok && diskIsCritical(disk) {
-		free := uint64(0)
-		if disk.Total > disk.Used {
-			free = disk.Total - disk.Used
-		}
-		return fmt.Sprintf("Disk low, %s free", humanBytesShort(free))
+		return fmt.Sprintf("Disk low, %s free", humanBytesShort(immediatelyFreeBytes(disk)))
 	}
 	for _, battery := range m.Batteries {
 		if batteryReportsService(battery.Health) {

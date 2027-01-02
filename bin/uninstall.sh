@@ -107,7 +107,7 @@ files_cleaned=0
 total_size_cleaned=0
 
 readonly MOLE_UNINSTALL_META_CACHE_DIR="$HOME/.cache/mole"
-readonly MOLE_UNINSTALL_META_CACHE_FILE="$MOLE_UNINSTALL_META_CACHE_DIR/uninstall_app_metadata_v6"
+readonly MOLE_UNINSTALL_META_CACHE_FILE="$MOLE_UNINSTALL_META_CACHE_DIR/uninstall_app_metadata_v7"
 readonly MOLE_UNINSTALL_META_CACHE_LOCK="${MOLE_UNINSTALL_META_CACHE_FILE}.lock"
 readonly MOLE_UNINSTALL_META_REFRESH_TTL=604800 # 7 days
 readonly MOLE_UNINSTALL_EPOCH_FLOOR=978307200
@@ -115,6 +115,7 @@ readonly MOLE_UNINSTALL_EPOCH_FLOOR=978307200
 # cold Spotlight.
 readonly MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC="${MOLE_UNINSTALL_INLINE_MDLS_DISPLAY_TIMEOUT_SEC:-0.04}"
 readonly MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC="${MOLE_UNINSTALL_INLINE_MDLS_SIZE_TIMEOUT_SEC:-0.04}"
+readonly MOLE_UNINSTALL_REFRESH_MDLS_TIMEOUT_SEC="${MOLE_UNINSTALL_REFRESH_MDLS_TIMEOUT_SEC:-0.2}"
 # Bounded inline du fallback for cold rows whose quick mdls probe missed
 # (new apps are often not yet Spotlight-indexed). Only enabled when the
 # cold-row count is small so a fully cold first scan keeps the fast path.
@@ -534,6 +535,73 @@ uninstall_persist_cache_file() {
     }
 }
 
+# Resolve the contained Wrapper/<Inner>.app bundle of an iOS/iPadOS-on-Mac
+# wrapper ($app_path/WrappedBundle -> Wrapper/<Inner>.app, or the unique
+# Wrapper/<Inner>.app directory when Contents/ is absent). Confines the
+# physical target strictly inside $app_path/Wrapper/ so an escaping symlink
+# never borrows another app's Spotlight metadata.
+uninstall_contained_wrapped_bundle_path() {
+    local app_path="$1"
+    [[ -n "$app_path" && -d "$app_path" ]] || return 1
+    local wrapper_dir="$app_path/Wrapper"
+    [[ -d "$wrapper_dir" && ! -L "$wrapper_dir" ]] || return 1
+
+    local app_phys="" wrapper_phys=""
+    app_phys=$(cd -P -- "$app_path" 2> /dev/null && pwd -P) || return 1
+    wrapper_phys=$(cd -P -- "$wrapper_dir" 2> /dev/null && pwd -P) || return 1
+    [[ -n "$app_phys" && "$wrapper_phys" == "$app_phys/Wrapper" ]] || return 1
+
+    local wrapped_link="$app_path/WrappedBundle"
+    if [[ -L "$wrapped_link" || -e "$wrapped_link" ]]; then
+        local target_phys=""
+        target_phys=$(cd -P -- "$wrapped_link" 2> /dev/null && pwd -P) || return 1
+        [[ -n "$target_phys" && "${target_phys%/*}" == "$wrapper_phys" && "$target_phys" == *.[aA][pP][pP] ]] || return 1
+        local inner_path="$wrapper_dir/${target_phys##*/}"
+        [[ -d "$inner_path" && ! -L "$inner_path" ]] || return 1
+        printf '%s\n' "$inner_path"
+        return 0
+    fi
+
+    [[ ! -e "$app_path/Contents" && ! -L "$app_path/Contents" ]] || return 1
+    local candidate="" found="" cand_phys=""
+    for candidate in "$wrapper_dir"/*.[aA][pP][pP]; do
+        [[ -e "$candidate" || -L "$candidate" ]] || continue
+        [[ -d "$candidate" && ! -L "$candidate" ]] || return 1
+        cand_phys=$(cd -P -- "$candidate" 2> /dev/null && pwd -P) || return 1
+        [[ -n "$cand_phys" && "${cand_phys%/*}" == "$wrapper_phys" ]] || return 1
+        [[ -z "$found" ]] || return 1
+        found="$candidate"
+    done
+    [[ -n "$found" ]] || return 1
+    printf '%s\n' "$found"
+}
+
+_uninstall_mdls_last_used_epoch() {
+    local target_path="$1"
+    local metadata_date="" epoch=0
+    metadata_date=$(run_with_timeout "$MOLE_UNINSTALL_REFRESH_MDLS_TIMEOUT_SEC" mdls -name kMDItemLastUsedDate -raw "$target_path" 2> /dev/null || true) # 0.2s default: per-app probe in tight scan loop, see lib/core/timeouts.sh
+    if [[ "$metadata_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ [+-][0-9]{4}$ ]]; then
+        epoch=$("$_DATE_CMD" -j -f "%Y-%m-%d %H:%M:%S %z" "$metadata_date" "+%s" 2> /dev/null || echo "0")
+    fi
+    if [[ ! "$epoch" =~ ^[0-9]+$ || $epoch -le 0 || $epoch -lt $MOLE_UNINSTALL_EPOCH_FLOOR ]]; then
+        epoch=0
+    fi
+    printf '%s\n' "$epoch"
+}
+
+uninstall_probe_last_used_epoch() {
+    local app_path="$1"
+    local last_used_epoch=0 wrapped_path="" wrapped_epoch=0
+    last_used_epoch=$(_uninstall_mdls_last_used_epoch "$app_path")
+    if wrapped_path=$(uninstall_contained_wrapped_bundle_path "$app_path"); then
+        wrapped_epoch=$(_uninstall_mdls_last_used_epoch "$wrapped_path")
+        if [[ "$wrapped_epoch" =~ ^[0-9]+$ && $wrapped_epoch -gt $last_used_epoch ]]; then
+            last_used_epoch="$wrapped_epoch"
+        fi
+    fi
+    printf '%s\n' "$last_used_epoch"
+}
+
 start_uninstall_metadata_refresh() {
     local refresh_file="$1"
     [[ ! -s "$refresh_file" ]] && {
@@ -590,15 +658,8 @@ start_uninstall_metadata_refresh() {
             # take the terminal away from the foreground prompt (#1222).
             (
                 local last_used_epoch=0
-                local metadata_date
-                metadata_date=$(run_with_timeout 0.2 mdls -name kMDItemLastUsedDate -raw "$app_path" 2> /dev/null || echo "") # 0.2s: per-app probe in tight scan loop, see lib/core/timeouts.sh
-                if [[ "$metadata_date" != "(null)" && -n "$metadata_date" ]]; then
-                    last_used_epoch=$("$_DATE_CMD" -j -f "%Y-%m-%d %H:%M:%S %z" "$metadata_date" "+%s" 2> /dev/null || echo "0")
-                fi
-
-                if [[ ! "$last_used_epoch" =~ ^[0-9]+$ || $last_used_epoch -le 0 || $last_used_epoch -lt $MOLE_UNINSTALL_EPOCH_FLOOR ]]; then
-                    last_used_epoch=0
-                fi
+                last_used_epoch=$(uninstall_probe_last_used_epoch "$app_path")
+                [[ "$last_used_epoch" =~ ^[0-9]+$ ]] || last_used_epoch=0
 
                 local size_kb=0
                 if ! mole_sizing_would_ask_for_app_data "$app_path"; then
@@ -824,6 +885,11 @@ uninstall_resolve_bundle_id() {
     local bundle_id=""
     local plist="$app_path/Contents/Info.plist"
     mole_is_playcover_app "$app_path" && plist="$app_path/Info.plist"
+    # Without this an iPhone or iPad app had no id, and its data was not listed.
+    if [[ ! -e "$app_path/Contents" ]]; then
+        local wrapped_plist=""
+        wrapped_plist=$(mole_ios_wrapper_info_plist "$app_path") && plist="$wrapped_plist"
+    fi
 
     fallback_bundle_id="${fallback_bundle_id//|/-}"
     fallback_bundle_id="${fallback_bundle_id//[$'\t\r\n']/}"
@@ -1114,12 +1180,15 @@ _scan_stop_metadata_workers() {
         done
     fi
     metadata_worker_pids=()
-    if [[ ${#metadata_worker_outputs[@]} -gt 0 ]]; then
-        local metadata_output
-        for metadata_output in "${metadata_worker_outputs[@]}"; do
-            rm -f "$metadata_output" # SAFE: exact per-worker scan scratch path
-        done
-    fi
+    _scan_remove_metadata_outputs
+}
+
+# Called after all workers have exited, including on interruption.
+_scan_remove_metadata_outputs() {
+    local start
+    for ((start = 0; start < ${#metadata_worker_outputs[@]}; start += 128)); do
+        rm -f "${metadata_worker_outputs[@]:start:128}" # SAFE: exact scratch files in the private scan directory
+    done
     metadata_worker_outputs=()
     if [[ -n "${metadata_worker_output_dir:-}" ]]; then
         rmdir "$metadata_worker_output_dir" 2> /dev/null || true
@@ -1300,26 +1369,33 @@ _scan_partition_cache() {
         fi
 
         local completed_pid="" worker_slot warm_rc=0
-        warm_idx=0
-        while [[ $warm_idx -lt ${#_warm_rows_app[@]} ]]; do
-            local warm_output="${metadata_worker_output_dir}/warm.${#metadata_worker_outputs[@]}"
-            metadata_worker_outputs+=("$warm_output")
-            local _warm_pre_path="${_warm_resolved_plist_path[$warm_idx]:-}"
-            local _warm_pre_id="${_warm_resolved_bundle_id[$warm_idx]:-}"
+        local warm_count=${#_warm_rows_app[@]} warm_job warm_output
+        for ((warm_idx = 0; warm_idx < warm_count; warm_idx++)); do
+            metadata_worker_outputs+=("$metadata_worker_output_dir/warm.$warm_idx")
+        done
+
+        # Aim for four jobs per slot, with at most eight apps per job.
+        # Interleave rows so adjacent slow lookups land in different jobs.
+        local warm_jobs=$((max_parallel * 4))
+        if ((warm_count > warm_jobs * 8)); then
+            warm_jobs=$(((warm_count + 7) / 8))
+        fi
+        for ((warm_job = 0; warm_job < warm_jobs && warm_job < warm_count; warm_job++)); do
             (
                 umask 077
-                _MOLE_PREFETCHED_PLIST_BUNDLE_PATH="$_warm_pre_path" \
-                    _MOLE_PREFETCHED_PLIST_BUNDLE_ID="$_warm_pre_id" \
-                    use_cached_scan_metadata \
-                    "${_warm_rows_app[$warm_idx]}" \
-                    "${_warm_rows_mtime[$warm_idx]}" \
-                    "${_warm_rows_bundle[$warm_idx]}" \
-                    "${_warm_rows_display[$warm_idx]}" \
-                    "${_warm_rows_size[$warm_idx]}" \
-                    "$warm_output" || true
+                for ((warm_idx = warm_job; warm_idx < warm_count; warm_idx += warm_jobs)); do
+                    _MOLE_PREFETCHED_PLIST_BUNDLE_PATH="${_warm_resolved_plist_path[$warm_idx]:-}" \
+                        _MOLE_PREFETCHED_PLIST_BUNDLE_ID="${_warm_resolved_bundle_id[$warm_idx]:-}" \
+                        use_cached_scan_metadata \
+                        "${_warm_rows_app[$warm_idx]}" \
+                        "${_warm_rows_mtime[$warm_idx]}" \
+                        "${_warm_rows_bundle[$warm_idx]}" \
+                        "${_warm_rows_display[$warm_idx]}" \
+                        "${_warm_rows_size[$warm_idx]}" \
+                        "${metadata_worker_outputs[$warm_idx]}" || true
+                done
             ) < /dev/null &
             metadata_worker_pids+=("$!")
-            warm_idx=$((warm_idx + 1))
             if [[ ${#metadata_worker_pids[@]} -ge $max_parallel ]]; then
                 warm_rc=0
                 mole_wait_for_any_worker completed_pid "${metadata_worker_pids[@]}" || warm_rc=$?
@@ -1346,6 +1422,7 @@ _scan_partition_cache() {
             done
         fi
         metadata_worker_pids=()
+        # Read results in discovery order regardless of which job finished first.
         if [[ ${#metadata_worker_outputs[@]} -gt 0 ]]; then
             for warm_output in "${metadata_worker_outputs[@]}"; do
                 if [[ $warm_rc -lt 128 && -f "$warm_output" ]]; then
@@ -1354,14 +1431,9 @@ _scan_partition_cache() {
                         printf '%s\n' "$cached_scan_row"
                     done < "$warm_output" >> "$scan_raw_file"
                 fi
-                rm -f "$warm_output" # SAFE: exact per-worker scan scratch path above
             done
         fi
-        metadata_worker_outputs=()
-        if [[ -n "${metadata_worker_output_dir:-}" ]]; then
-            rmdir "$metadata_worker_output_dir" 2> /dev/null || true
-            metadata_worker_output_dir=""
-        fi
+        _scan_remove_metadata_outputs
         [[ $warm_rc -lt 128 ]] || return "$warm_rc"
 
         local uncached_app_path uncached_app_name uncached_app_mtime uncached_bundle_id uncached_display_name

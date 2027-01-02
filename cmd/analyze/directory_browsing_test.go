@@ -75,6 +75,42 @@ func TestDirectoryRefreshKeepsSelectedPathVisible(t *testing.T) {
 	}
 }
 
+func TestBackAfterChildRefreshConfirmsMeasuredSize(t *testing.T) {
+	m := rescanTree(t, 1)
+	press := func(key tea.KeyPressMsg) {
+		t.Helper()
+		next, cmd := m.Update(key)
+		m = next.(model)
+		if !m.scanning {
+			return
+		}
+		start := extractLiveScanStartMsg(t, cmd)
+		if start.err != nil {
+			t.Fatal(start.err)
+		}
+		next, _ = m.Update(start)
+		for event := range start.events {
+			next, _ = next.Update(event)
+		}
+		m = next.(model)
+	}
+
+	press(tea.KeyPressMsg{Code: tea.KeyEnter})
+	before := m.totalSize
+	// Adding a file changes the child's mtime, but not the parent's.
+	writeFileWithSize(t, filepath.Join(m.path, "added"), 8<<20)
+	press(tea.KeyPressMsg{Code: 'r', Text: "r"})
+	if m.totalSize <= before {
+		t.Fatal("refresh missed the new file")
+	}
+	want := "Move to Trash: dir-00, " + humanizeBytes(m.totalSize)
+	press(tea.KeyPressMsg{Code: tea.KeyLeft})
+	press(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, want) {
+		t.Fatalf("want %q after Back, got:\n%s", want, view)
+	}
+}
+
 func TestDirectoryNavigationExpandsWarmedSummary(t *testing.T) {
 	home := scanHome(t)
 	t.Setenv("HOME", home)

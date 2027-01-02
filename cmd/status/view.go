@@ -574,20 +574,17 @@ func formatDiskLineWidth(label string, d DiskStatus, barWidth int) string {
 }
 
 func diskUsageText(d DiskStatus) string {
-	used := humanBytesShort(d.Used)
-	free := uint64(0)
-	if d.Total > d.Used {
-		free = d.Total - d.Used
+	return fmt.Sprintf("%s used, %s free", humanBytesShort(d.Used), humanBytesShort(immediatelyFreeBytes(d)))
+}
+
+// immediatelyFreeBytes leaves purgeable space out of the free figure. Finder's
+// corrected used value includes purgeable APFS space in the corresponding free
+// value; the Disk card's meta line reports purgeable space separately.
+func immediatelyFreeBytes(d DiskStatus) uint64 {
+	if d.Total <= d.Used || d.Total-d.Used <= d.Purgeable {
+		return 0
 	}
-	// Finder's corrected used value includes purgeable APFS space in the
-	// corresponding free value. Keep the main status line for immediately
-	// free space; the meta line below reports purgeable space separately.
-	if free > d.Purgeable {
-		free -= d.Purgeable
-	} else {
-		free = 0
-	}
-	return fmt.Sprintf("%s used, %s free", used, humanBytesShort(free))
+	return d.Total - d.Used - d.Purgeable
 }
 
 func formatDiskMetaLine(d DiskStatus) string {

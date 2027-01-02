@@ -9,7 +9,7 @@ import (
 )
 
 func TestOldDownloadsCountsHardlinksOnce(t *testing.T) {
-	for _, mode := range []string{"independent", "hardlinks", "hiddenfirst", "recent"} {
+	for _, mode := range []string{"independent", "hardlinks", "mixed", "hiddenfirst", "recent"} {
 		t.Run(mode, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
@@ -40,6 +40,14 @@ func TestOldDownloadsCountsHardlinksOnce(t *testing.T) {
 				}
 			case "hardlinks":
 				must(os.Link(first, second))
+			case "mixed":
+				must(os.Mkdir(second, 0700))
+				must(os.Link(first, filepath.Join(second, "alias")))
+				// The folder still contributes its independent file.
+				const extra = 64 << 10
+				must(os.WriteFile(filepath.Join(second, "extra"), make([]byte, extra), 0600))
+				must(os.Chtimes(second, old, old))
+				expected += extra
 			case "hiddenfirst":
 				must(os.Link(first, filepath.Join(dir, ".alias")))
 			}
