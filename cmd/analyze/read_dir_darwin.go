@@ -197,6 +197,9 @@ func vtypeToFileMode(objType uint32) (fs.FileMode, bool) {
 }
 
 func readScanDirStdlib(root string) ([]scanDirEntry, error) {
+	if currentConsentGate().isBlocked(root) {
+		return nil, &os.PathError{Op: "open", Path: root, Err: fs.ErrPermission}
+	}
 	children, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
@@ -257,6 +260,9 @@ func getScanDirBulk(fd int, list attrList, buf []byte, options uintptr) (uintptr
 }
 
 func readScanDirWithBulk(root string, sortByName bool, readBulk func(int, attrList, []byte, uintptr) (uintptr, unix.Errno)) ([]scanDirEntry, error) {
+	if currentConsentGate().isBlocked(root) {
+		return nil, &os.PathError{Op: "open", Path: root, Err: fs.ErrPermission}
+	}
 	fd, err := openScanDir(root)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: root, Err: err}

@@ -533,3 +533,35 @@ EOF
     [[ "$output" != *"drive-shortcut"* ]] || { echo "CloudStorage symlink admitted in cache discovery: $output"; return 1; }
     [[ "$output" != *"icloud-shortcut"* ]] || { echo "iCloud symlink admitted in cache discovery: $output"; return 1; }
 }
+
+@test "default project roots skip a link into cloud storage unless explicitly configured" {
+    local home
+    home=$(mktemp -d "$(cd "$BATS_TEST_TMPDIR" && pwd -P)/cloud-link.XXXXXX")
+    run env HOME="$home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+cloud="$HOME/Library/CloudStorage/Provider"
+mkdir -p "$cloud/dist" "$HOME/Code/dist"
+touch "$cloud/package.json" "$HOME/Code/package.json"
+ln -s "$cloud" "$HOME/Projects"
+source "$PROJECT_ROOT/lib/clean/project.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+source "$PROJECT_ROOT/lib/clean/hints.sh"
+
+# First run persists discovered roots. An empty config uses the defaults directly.
+grep '^~/' "$PURGE_CONFIG_FILE"
+printf '# use defaults\n' > "$PURGE_CONFIG_FILE"
+load_purge_config
+for root in "${PURGE_SEARCH_PATHS[@]}"; do
+    [[ ! -d "$root" ]] || printf 'purge=%s\n' "${root##*/}"
+done
+discover_project_cache_roots | while IFS= read -r root; do printf 'cache=%s\n' "${root##*/}"; done
+probe_project_artifact_hints
+printf 'hints=%s\n' "${PROJECT_ARTIFACT_HINT_EXAMPLES[*]}"
+
+printf '%s\n' '~/Projects' > "$PURGE_CONFIG_FILE"
+load_purge_config
+[[ "${PURGE_SEARCH_PATHS[*]}" == "$cloud" ]] || exit 1
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == $'~/Code\npurge=Code\ncache=Code\nhints=~/Code/dist' ]] || { echo "$output"; return 1; }
+}

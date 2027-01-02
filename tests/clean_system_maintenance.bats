@@ -3582,3 +3582,109 @@ BASH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"RC=130 PREFIX_CALLS=2 CANCEL=130"* ]] || { echo "$output"; return 1; }
 }
+
+@test "clean_browser_code_sign_clones covers Tabbit, Tabbit Browser, Qianwen and Aside with idle and bundle guards" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc <<'BASH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+
+clone_root="$HOME/browser-clone-sweep/X"
+rm -rf "$clone_root" # SAFE: test-owned fixture directory
+calls="$HOME/browser-clone-sweep-calls"
+: > "$calls"
+
+make_clone() {
+    local id="$1" app="$2" suffix="$3"
+    local dir="$clone_root/$id.code_sign_clone/code_sign_clone.$suffix"
+    local bundle="$dir/$app.app"
+    mkdir -p "$bundle/Contents/MacOS"
+    printf 'fixture executable' > "$bundle/Contents/MacOS/$app"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $id" "$bundle/Contents/Info.plist" > /dev/null
+    /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string $app" "$bundle/Contents/Info.plist" > /dev/null
+    printf '%s\n' "$dir"
+}
+
+tabbit=$(make_clone "com.tabbit-ai.Tabbit" "Tabbit" "1TaB2c")
+tabbit_browser=$(make_clone "com.tab-browser.Tabbit" "Tabbit Browser" "2TbR3d")
+qianwen=$(make_clone "com.alibaba.tongyi" "Qianwen" "3QwN4e")
+aside=$(make_clone "at.studio.AsideBrowser" "Aside" "4AsD5f")
+
+_mole_browser_clone_root() { printf '%s\n' "$clone_root"; }
+system_cleanup_budget_reached() { return 1; }
+PROCESS_TABLE="/sbin/launchd"
+HANDLE_RC=1
+HANDLE_OUTPUT=""
+run_with_timeout() {
+    shift
+    case "$1" in
+        /bin/ps)
+            printf '%s\n' "$PROCESS_TABLE"
+            return 0
+            ;;
+        /usr/sbin/lsof)
+            printf '%s' "$HANDLE_OUTPUT"
+            return "$HANDLE_RC"
+            ;;
+        *) "$@" ;;
+    esac
+}
+safe_remove() {
+    [[ "$2" == true && "$3" == unknown ]] || return 1
+    [[ "$5" == "${1%/*}" && -n "$6" && -n "$7" ]] || return 1
+    "$_MOLE_SAFE_REMOVE_FINAL_GUARD" "$1" || return 1
+    printf '%s\n' "$1" >> "$calls"
+    return 0
+}
+
+# 1. Running main executable, helper, or localized app bundle retains all clones.
+code_sign_cleaned=0
+for active_line in \
+    "/Applications/Tabbit.app/Contents/MacOS/Tabbit" \
+    "Tabbit Helper (Renderer)" \
+    "/Applications/Tabbit Browser.app/Contents/MacOS/Tabbit Browser" \
+    "Tabbit Browser Helper (GPU)" \
+    "/Applications/Qianwen.app/Contents/MacOS/Qianwen" \
+    "/Applications/M-eM-^SM-^BM-iM-^WM-:.app/Contents/MacOS/Qianwen" \
+    "Qianwen Helper (Renderer)" \
+    "/Applications/Aside.app/Contents/MacOS/Aside" \
+    "Aside Helper (Renderer)"; do
+    PROCESS_TABLE=$'/sbin/launchd\n'"$active_line"
+    clean_browser_code_sign_clones
+done
+[[ ! -s "$calls" && "$code_sign_cleaned" -eq 0 ]] || {
+    echo "cleaned while browser active: $(cat "$calls")"
+    exit 1
+}
+
+# 2. Snapshot guards enforce exact bundle name, CFBundleIdentifier, CFBundleExecutable, and closed lsof.
+PROCESS_TABLE="/sbin/launchd"
+HANDLE_RC=0
+! _mole_browser_clone_snapshot "$aside" || { echo "accepted open lsof handle"; exit 1; }
+HANDLE_RC=1
+
+bad_exe=$(make_clone "at.studio.AsideBrowser" "Aside" "5AsD6g")
+/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable Other" "$bad_exe/Aside.app/Contents/Info.plist"
+! _mole_browser_clone_snapshot "$bad_exe" || { echo "accepted mismatched executable"; exit 1; }
+rm -rf "$bad_exe" # SAFE: test-owned fixture directory
+
+bad_id=$(make_clone "com.alibaba.tongyi" "Qianwen" "6QwN7h")
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.other.app" "$bad_id/Qianwen.app/Contents/Info.plist"
+! _mole_browser_clone_snapshot "$bad_id" || { echo "accepted mismatched bundle id"; exit 1; }
+rm -rf "$bad_id" # SAFE: test-owned fixture directory
+
+bad_bundle=$(make_clone "com.tabbit-ai.Tabbit" "Tabbit" "7TaB8j")
+mv "$bad_bundle/Tabbit.app" "$bad_bundle/Other.app"
+! _mole_browser_clone_snapshot "$bad_bundle" || { echo "accepted mismatched bundle folder"; exit 1; }
+rm -rf "$bad_bundle" # SAFE: test-owned fixture directory
+
+# 3. Idle run cleans all four valid clones.
+clean_browser_code_sign_clones
+[[ "$code_sign_cleaned" -eq 4 ]] || { echo "expected 4 cleaned, got $code_sign_cleaned"; exit 1; }
+for expected in "$tabbit" "$tabbit_browser" "$qianwen" "$aside"; do
+    grep -Fxq "$expected" "$calls" || { echo "missing $expected"; exit 1; }
+done
+rm -rf "$clone_root" "$calls" # SAFE: test-owned fixture paths
+BASH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

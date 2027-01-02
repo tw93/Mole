@@ -334,7 +334,9 @@ discover_project_cache_roots() {
     if [[ "$configured" == "false" ]]; then
         for root in "${MOLE_PURGE_DEFAULT_SEARCH_PATHS[@]}"; do
             mole_purge_agent_root_redirected "$root" && continue
-            [[ -d "$root" ]] && roots+=("$(mole_resolve_path_case_only "$root")")
+            [[ -d "$root" ]] || continue
+            mole_path_in_home_sync_folder "$root" && continue
+            roots+=("$(mole_resolve_path_case_only "$root")")
         done
 
         local _indicator_tmp

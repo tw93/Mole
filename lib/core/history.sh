@@ -942,9 +942,13 @@ history_render_text() {
             if [[ "${HISTORY_SESSION_AMBIGUOUS[$idx]}" == 1 ]]; then
                 count_text+=", legacy run attribution uncertain"
             fi
-            [[ -z "$ended" ]] && ended="not ended"
+            if [[ -n "$ended" ]]; then
+                ended="ended $ended"
+            else
+                ended="not ended"
+            fi
             printf '  %-10s %s, %s items, %s\n' "$command" "$started" "$items" "$size"
-            printf '             %s, ended %s\n' "$count_text" "$ended"
+            printf '             %s, %s\n' "$count_text" "$ended"
             idx=$((idx - 1))
         done
     fi

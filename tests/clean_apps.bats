@@ -16,6 +16,89 @@ teardown_file() {
     mole_test_teardown_home
 }
 
+run_claude_leftovers() {
+    local fixture="$HOME/desktop-$1"
+    mkdir -p "$fixture"
+    run env HOME="$fixture" PROJECT_ROOT="$PROJECT_ROOT" APP_STATE="$1" MOLE_DRY_RUN=1 NO_COLOR=1 \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+_MOLE_BUNDLE_RESOLVER_APP_ROOTS=("$HOME/Applications")
+note_activity() { :; }
+run_with_timeout() {
+    shift
+    case "$1" in
+        lsappinfo) return 0 ;;
+        mdfind)
+            if [[ "$APP_STATE" == unknown ]]; then return 124; fi
+            if [[ "$*" == *com.apple.finder* ]]; then
+                echo /System/Library/CoreServices/Finder.app
+            elif [[ "$APP_STATE" == installed ]]; then
+                echo "$HOME/Applications/.staged/Renamed.app"
+            elif [[ "$APP_STATE" == indexed ]]; then
+                echo "$HOME/Applications/Renamed.app"
+            fi
+            ;;
+        /usr/bin/find)
+            [[ "$APP_STATE" != indexed ]] || return 130
+            command "$@"
+            ;;
+        *) command "$@" ;;
+    esac
+}
+ps() { printf '%s\n' 'PID PPID COMM ARGS' '1 0 launchd /sbin/launchd'; }
+pgrep() { return 1; }
+local_fixture="$HOME/Library/Preferences/com.anthropic.claudefordesktop.plist"
+mkdir -p "${local_fixture%/*}" "$HOME/.claude"
+printf 'desktop\n' > "$local_fixture"
+printf 'independent\n' > "$HOME/.claude/settings.json"
+if [[ "$APP_STATE" == installed || "$APP_STATE" == indexed ]]; then
+    app="$HOME/Applications/Renamed.app/Contents"
+    mkdir -p "$app/MacOS"
+    /usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string com.anthropic.ClaudeForDesktop' \
+        -c 'Add :CFBundlePackageType string APPL' -c 'Add :CFBundleExecutable string Desktop' "$app/Info.plist" >/dev/null
+    printf '#!/bin/bash\nexit 0\n' > "$app/MacOS/Desktop"
+    chmod +x "$app/MacOS/Desktop"
+    mkdir -p "$HOME/Applications/.staged"
+    cp -R "${app%/Contents}" "$HOME/Applications/.staged/"
+fi
+_MOLE_CLAUDE_REVIEW_ROOTS=()
+_MOLE_CLAUDE_APP="" _MOLE_CLAUDE_ROOT_STAMP=""
+prepare_claude_desktop_cleanup
+report_claude_desktop_leftovers
+if [[ "$APP_STATE" == installed || "$APP_STATE" == indexed ]]; then
+    [[ -n "$_MOLE_CLAUDE_APP" ]] || exit 1
+else
+    prepare_clean_preview_file
+    mkdir -p "$HOME/Library/Caches"
+    touch -t 202001010000 "$local_fixture"
+    clean_orphaned_app_data
+    [[ "$files_cleaned:$total_items:$total_size_cleaned:$whitelist_skipped_count" == 0:0:0:0 ]] || exit 1
+    [[ ! -s "$CLEAN_PREVIEW_LEDGER_FILE" ]] || exit 1
+fi
+[[ "$(cat "$local_fixture")" == desktop && "$(cat "$HOME/.claude/settings.json")" == independent ]]
+EOF
+}
+
+@test "Claude Desktop installed bundle suppresses leftovers review (#2794)" {
+    local state
+    for state in installed indexed; do
+        run_claude_leftovers "$state"
+        [[ "$status" -eq 0 && "$output" != *"Review only"* ]] || { echo "$output"; return 1; }
+    done
+}
+
+@test "Claude Desktop removed lists existing exact paths without cleanup (#2794)" {
+    run_claude_leftovers removed
+    [[ "$status" -eq 0 && "$output" == *"Claude Desktop leftovers · Review only"* ]] || return 1
+    [[ "$(printf '%s\n' "$output" | sed -n '/^    ~/p')" == '    ~/Library/Preferences/com.anthropic.claudefordesktop.plist' ]]
+}
+
+@test "Claude Desktop unknown status suppresses review and cleanup (#2794)" {
+    run_claude_leftovers unknown
+    [[ "$status" -eq 0 && "$output" != *"Review only"* ]]
+}
+
 @test "clean_ds_store_tree reports dry-run summary" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" DRY_RUN=true NO_COLOR= /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail

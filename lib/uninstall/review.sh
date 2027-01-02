@@ -107,7 +107,9 @@ _uninstall_data_preselect_holdback() {
 # behind had every other cleaner report the app's leftovers (2026-11-27, a
 # Gemini uninstall kept nine such paths). Name-matched folders
 # (`Application Support/Code`, a dot folder in the home) stay unselected: the
-# name can be shared, and they are where tools keep user-made content. A dot
+# name can be shared, and they are where tools keep user-made content. Feishu's
+# and Lark's data folders are selected (maintainer 2026-12-31): the bundle id
+# alone gives their name and no other app writes them. A dot
 # after the id is never taken as ownership, since it does not tell another
 # product from a subordinate domain.
 _uninstall_own_identifier_data() {
@@ -129,6 +131,11 @@ _uninstall_own_identifier_data() {
         /var/folders/*/*/C | /var/folders/*/*/T | /private/var/folders/*/*/C | /private/var/folders/*/*/T)
             # `*` crosses `/` in a case pattern: hold the folder to its depth.
             [[ "$parent" =~ ^(/private)?/var/folders/[^/]+/[^/]+/[CT]$ ]] || return 1
+            # Only the main app's exact WebKit service directories are discovered.
+            local helper
+            for helper in "${UNINSTALL_WEBKIT_HELPERS[@]}"; do
+                [[ "$leaf" == "$helper+$id" ]] && return 0
+            done
             ;;
         *) return 1 ;;
     esac
@@ -136,6 +143,13 @@ _uninstall_own_identifier_data() {
     mole_ascii_lowercase key "$key"
     mole_ascii_lowercase own "$id"
     [[ "$key" == "$own" ]] && return 0
+    if [[ "$parent" == "$HOME/Library/Application Support" ]]; then
+        if candidate=$(mole_lark_data_folder "$id"); then
+            mole_ascii_lowercase lowered "$candidate"
+            [[ "$key" == "$lowered" ]] && return 0
+        fi
+        [[ "$own" == "com.electron.lark" && "$key" == "com.electron.lark.font_workaround" ]] && return 0
+    fi
     while IFS= read -r candidate; do
         [[ -n "$candidate" ]] || continue
         mole_ascii_lowercase lowered "$candidate"
@@ -271,6 +285,7 @@ _uninstall_choose_personal_data() {
     # Unlike app selection, Enter on an empty data selection must keep everything.
     local _MOLE_MENU_KEEP_EMPTY=true
     local _MOLE_MENU_SELECT_ALL=true
+    local _MOLE_MENU_CUT_ROWS=true
     paginated_multi_select "Personal data to remove" "${labels[@]}" || rc=$?
     mole_rc_timeout_or_signal "$rc" && return "$rc"
     if [[ $rc -ne 0 ]]; then

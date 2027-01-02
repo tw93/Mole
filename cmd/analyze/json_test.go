@@ -92,7 +92,7 @@ func TestJSONLargeFilesKeepWalkResultsWhenSpotlightFindsSparseFiles(t *testing.T
 	queried := false
 	spotlightQueryRunner = func(context.Context, string, string) ([]byte, error) {
 		queried = true
-		return []byte(strings.Join(matches, "\n") + "\n"), nil
+		return []byte(strings.Join(matches, "\x00") + "\x00"), nil
 	}
 
 	got, err := performScanForJSONE(root, false)

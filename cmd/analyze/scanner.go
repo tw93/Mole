@@ -26,7 +26,7 @@ import (
 )
 
 var spotlightQueryRunner = func(ctx context.Context, root, query string) ([]byte, error) {
-	return exec.CommandContext(ctx, "/usr/bin/mdfind", "-onlyin", root, query).Output()
+	return exec.CommandContext(ctx, "/usr/bin/mdfind", "-0", "-onlyin", root, query).Output()
 }
 
 // scanFailures retains only the first failure, even for a large unreadable tree,
@@ -297,6 +297,10 @@ func scanPathConcurrentWithLimiter(ctx context.Context, root string, filesScanne
 	if err := ctx.Err(); err != nil {
 		return scanResult{}, err
 	}
+	gate := currentConsentGate()
+	if gate.isBlocked(root) {
+		return scanResult{}, &os.PathError{Op: "open", Path: root, Err: fs.ErrPermission}
+	}
 	directory, err := readDirectoryVersion(root)
 	if err != nil {
 		return scanResult{}, err
@@ -403,6 +407,20 @@ scanChildren:
 			break
 		}
 		fullPath := filepath.Join(root, child.Name())
+		if gate.isBlocked(fullPath) {
+			noteFailure(fs.ErrPermission)
+			if child.IsDir() {
+				atomic.AddInt64(dirsScanned, 1)
+				recordEntry(dirEntry{
+					Name:  child.Name(),
+					Path:  fullPath,
+					Size:  0,
+					State: scanUnavailable,
+					IsDir: true,
+				})
+			}
+			continue
+		}
 
 		// Skip symlinks to avoid following unexpected targets.
 		if child.Type()&fs.ModeSymlink != 0 {
@@ -656,6 +674,9 @@ func scanSubdirWithCacheSink(ctx context.Context, root string, onLargeFile func(
 	if ctx.Err() != nil {
 		return scanResult{}
 	}
+	if currentConsentGate().isBlocked(root) {
+		return scanResult{State: scanUnavailable}
+	}
 	if cachePolicy == scanCacheReuse {
 		if cached, ok := loadCachedSubdirResult(ctx, root, onLargeFile); ok {
 			if ctx.Err() != nil {
@@ -741,6 +762,7 @@ func calculateDirSizeFastResultWithLimiter(ctx context.Context, root string, lim
 	defer cancel()
 
 	rootDevice := scanDeviceOf(root)
+	gate := currentConsentGate()
 	concurrency := min(runtime.NumCPU()*cpuMultiplier, maxWorkers)
 	sem := make(chan struct{}, concurrency)
 	var seen *sync.Map
@@ -762,6 +784,10 @@ func calculateDirSizeFastResultWithLimiter(ctx context.Context, root string, lim
 		if currentPath != nil && filesScanned != nil && atomic.LoadInt64(filesScanned)%int64(batchUpdateSize) == 0 {
 			currentPath.Store(dirPath)
 		}
+		if gate.isBlocked(dirPath) {
+			failures.record(&os.PathError{Op: "open", Path: dirPath, Err: fs.ErrPermission})
+			return
+		}
 
 		entries, err := readFoldedDir(dirPath)
 		if err != nil {
@@ -780,6 +806,10 @@ func calculateDirSizeFastResultWithLimiter(ctx context.Context, root string, lim
 				subDir := filepath.Join(dirPath, entry.Name())
 				if dirsScanned != nil {
 					atomic.AddInt64(dirsScanned, 1)
+				}
+				if gate.isBlocked(subDir) {
+					failures.record(&os.PathError{Op: "open", Path: subDir, Err: fs.ErrPermission})
+					continue
 				}
 				if rootDevice.isScanEntryMountPoint(subDir, entry) {
 					continue
@@ -863,6 +893,10 @@ func findLargeFilesWithSpotlight(ctx context.Context, root string, minSize int64
 	if err := validatePath(root); err != nil {
 		return nil, nil
 	}
+	gate := currentConsentGate()
+	if gate.isBlocked(root) {
+		return nil, nil
+	}
 
 	// Validate minSize is reasonable (non-negative and not excessively large).
 	if minSize < 0 || minSize > 1<<50 { // 1 PB max
@@ -883,15 +917,21 @@ func findLargeFilesWithSpotlight(ctx context.Context, root string, minSize int64
 	h := &largeFileHeap{}
 	heap.Init(h)
 
-	for line := range strings.Lines(strings.TrimSpace(string(output))) {
+	// Spaces and newlines are legal in a filename. Only a NUL from
+	// mdfind -0 ends a complete path.
+	for len(output) > 0 {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		// strings.Lines keeps the terminator; a path with it never stats.
-		line = strings.TrimSuffix(line, "\n")
-		if line == "" {
+		record, rest, ok := bytes.Cut(output, []byte{0})
+		if !ok {
+			break
+		}
+		output = rest
+		if len(record) == 0 {
 			continue
 		}
+		line := string(record)
 
 		// Filter code files first (cheap).
 		if shouldSkipFileForLargeTracking(line) {
@@ -900,6 +940,9 @@ func findLargeFilesWithSpotlight(ctx context.Context, root string, minSize int64
 
 		// Filter folded directories (cheap string check).
 		if isInFoldedDir(line) {
+			continue
+		}
+		if gate.isBlocked(line) {
 			continue
 		}
 
@@ -974,6 +1017,10 @@ func measureOverviewSizeWithPublication(ctx context.Context, path string, public
 	if !filepath.IsAbs(path) {
 		return 0, fmt.Errorf("path must be absolute: %s", path)
 	}
+	gate := currentConsentGate()
+	if gate.isBlocked(path) {
+		return 0, &os.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+	}
 
 	if _, err := os.Stat(path); err != nil {
 		return 0, fmt.Errorf("cannot access path: %v", err)
@@ -1000,10 +1047,12 @@ func measureOverviewSizeWithPublication(ctx context.Context, path string, public
 	}
 	size, err := getDirectorySizeFromDuWithExcludeAndIgnores(ctx, path, excludePath, duIgnoreNames, overviewDuTimeout)
 	if err != nil && (size == 0 || errors.Is(err, syscall.E2BIG)) && ctx.Err() == nil {
-		size, err = getDirectoryLogicalSizeWithExclude(ctx, path, excludePath, ignoreNames)
+		if errors.Is(err, syscall.E2BIG) || !errors.Is(err, fs.ErrPermission) {
+			size, err = getDirectoryLogicalSizeWithExclude(ctx, path, excludePath, ignoreNames)
+		}
 	}
 	if overviewMeasurementStorable(size, err) {
-		filtered := excludePath != "" || len(ignoreNames) > 0
+		filtered := excludePath != "" || len(ignoreNames) > 0 || gate.reachesBlocked(path)
 		store := func() error { return storeOverviewSnapshot(path, size, err != nil, filtered) }
 		if publication != nil {
 			if storeErr := publication.commit(store); errors.Is(storeErr, context.Canceled) || errors.Is(storeErr, context.DeadlineExceeded) {
@@ -1063,6 +1112,25 @@ func duDiagnosticReason(stderr []byte) string {
 func runDuTargets(ctx context.Context, labelPath string, targets []string, ignoreNames []string, timeout time.Duration) (int64, error) {
 	if len(targets) == 0 {
 		return 0, nil
+	}
+	gate := currentConsentGate()
+	var blockedErr error
+	if !gate.granted {
+		filteredTargets := make([]string, 0, len(targets))
+		for _, target := range targets {
+			if gate.isBlocked(target) {
+				if blockedErr == nil {
+					blockedErr = &os.PathError{Op: "open", Path: target, Err: fs.ErrPermission}
+				}
+				continue
+			}
+			filteredTargets = append(filteredTargets, target)
+		}
+		targets = filteredTargets
+		if len(targets) == 0 {
+			return 0, blockedErr
+		}
+		ignoreNames = gate.duIgnoreNamesForTargets(targets, ignoreNames)
 	}
 	if len(targets) == 1 {
 		if _, err := os.Lstat(targets[0]); err != nil {
@@ -1135,28 +1203,35 @@ func runDuTargets(ctx context.Context, labelPath string, targets []string, ignor
 	}
 	// Nonzero exits may still carry useful bytes for readable descendants.
 	// Keep both the bytes and the failure; do not trigger another full walk.
+	if runErr == nil && blockedErr != nil {
+		runErr = blockedErr
+	}
 	if runErr != nil {
 		return kb * 1024, fmt.Errorf("du incomplete for %s: %w", labelPath, runErr)
 	}
 	return kb * 1024, nil
 }
 
-func getDirectoriesSizeFromDu(ctx context.Context, labelPath string, targets []string, timeout time.Duration) (int64, error) {
+func validateDuTargets(labelPath string, targets []string) error {
 	if err := validatePath(labelPath); err != nil {
-		return 0, err
+		return err
 	}
 	for _, target := range targets {
 		if err := validatePath(target); err != nil {
-			return 0, err
+			return err
 		}
 	}
-	return runDuTargets(ctx, labelPath, targets, nil, timeout)
+	return nil
 }
 
 func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path string, excludePath string, ignoreNames []string, timeout time.Duration) (int64, error) {
 	// Validate paths.
 	if err := validatePath(path); err != nil {
 		return 0, err
+	}
+	gate := currentConsentGate()
+	if gate.isBlocked(path) {
+		return 0, &os.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
 	}
 	if excludePath != "" {
 		if err := validatePath(excludePath); err != nil {
@@ -1178,12 +1253,26 @@ func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path strin
 		if filepath.Dir(filepath.Clean(excludePath)) == filepath.Clean(path) {
 			return getDirectorySizeFromDuSkippingImmediateChild(ctx, path, excludePath, runDuSize)
 		}
+		if gate.isBlocked(excludePath) {
+			return 0, &os.PathError{Op: "open", Path: excludePath, Err: fs.ErrPermission}
+		}
 
-		totalSize, err := runDuSize(path)
+		var totalSize int64
+		var err error
+		if gate.hasExpandedDuDescendant(path) {
+			totalSize, err = getDirectorySizeFromDuExpandingConsent(ctx, path, "", runDuSize, gate)
+		} else {
+			totalSize, err = runDuSize(path)
+		}
 		if err != nil {
 			return 0, err
 		}
-		excludeSize, err := runDuSize(excludePath)
+		var excludeSize int64
+		if gate.hasExpandedDuDescendant(excludePath) {
+			excludeSize, err = getDirectorySizeFromDuExpandingConsent(ctx, excludePath, "", runDuSize, gate)
+		} else {
+			excludeSize, err = runDuSize(excludePath)
+		}
 		if err != nil {
 			if !os.IsNotExist(err) {
 				return 0, err
@@ -1194,6 +1283,10 @@ func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path strin
 			excludeSize = 0
 		}
 		return totalSize - excludeSize, nil
+	}
+
+	if gate.hasExpandedDuDescendant(path) {
+		return getDirectorySizeFromDuExpandingConsent(ctx, path, "", runDuSize, gate)
 	}
 
 	// Library needs one traversal so cross-directory hardlinks count once.
@@ -1272,6 +1365,9 @@ func validateDuIgnoreName(name string) error {
 }
 
 func overviewIgnoreNamesForPath(path string) []string {
+	if currentConsentGate().isBlocked(path) {
+		return nil
+	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		return nil
@@ -1302,38 +1398,72 @@ func getDirectorySizeFromDuSkippingImmediateChild(ctx context.Context, path stri
 		return 0, fmt.Errorf("exclude path is not an immediate child: %s", excludePath)
 	}
 
-	entries, err := os.ReadDir(path)
-	if err != nil {
-		return 0, err
+	return getDirectorySizeFromDuExpandingConsent(ctx, path, excludePath, runDuSize, currentConsentGate())
+}
+
+func getDirectorySizeFromDuExpandingConsent(ctx context.Context, path string, excludePath string, runDuSize func(...string) (int64, error), gate consentGate) (int64, error) {
+	path = filepath.Clean(path)
+	if excludePath != "" {
+		excludePath = filepath.Clean(excludePath)
+	}
+	if gate.isBlocked(path) {
+		return 0, &os.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
 	}
 
 	var total int64
 	var failures scanFailures
-	if info, err := os.Lstat(path); err == nil {
-		total = getActualFileSize(path, info)
-	} else {
-		failures.record(err)
-	}
-
 	// du -x stays on the device of its own operand, so a child that is itself
 	// a mount point would be measured as the whole mounted volume. A single
 	// du over path would never enter it; skip it here to match.
 	rootDevice := scanDeviceOf(path)
+	var operands []string
 
-	operands := make([]string, 0, len(entries))
-	for _, entry := range entries {
+	var collect func(dirPath string, topLevel bool) error
+	collect = func(dirPath string, topLevel bool) error {
 		if ctx.Err() != nil {
-			return total, ctx.Err()
+			return ctx.Err()
 		}
-		fullPath := filepath.Join(path, entry.Name())
-		if filepath.Clean(fullPath) == excludePath {
-			continue
+		entries, err := os.ReadDir(dirPath)
+		if err != nil {
+			if topLevel {
+				return err
+			}
+			failures.record(err)
+			return nil
 		}
+		if info, err := os.Lstat(dirPath); err == nil {
+			total += getActualFileSize(dirPath, info)
+		} else {
+			failures.record(err)
+		}
+		for _, entry := range entries {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			fullPath := filepath.Join(dirPath, entry.Name())
+			if excludePath != "" && filepath.Clean(fullPath) == excludePath {
+				continue
+			}
+			if gate.isBlocked(fullPath) {
+				failures.record(&os.PathError{Op: "open", Path: fullPath, Err: fs.ErrPermission})
+				continue
+			}
+			if entry.IsDir() && rootDevice.isMountPoint(fullPath, entry) {
+				continue
+			}
+			if entry.IsDir() && gate.hasExpandedDuDescendant(fullPath) {
+				if err := collect(fullPath, false); err != nil {
+					return err
+				}
+				continue
+			}
+			operands = append(operands, fullPath)
+		}
+		return nil
+	}
 
-		if entry.IsDir() && rootDevice.isMountPoint(fullPath, entry) {
-			continue
-		}
-		operands = append(operands, fullPath)
+	if err := collect(path, true); err != nil {
+		return total, err
 	}
 
 	// Independent du processes cannot deduplicate links between children,
@@ -1348,13 +1478,27 @@ func getDirectorySizeFromDuSkippingImmediateChild(ctx context.Context, path stri
 }
 
 func getDirectoryLogicalSizeWithExclude(ctx context.Context, path string, excludePath string, ignoreNames []string) (int64, error) {
+	return walkDirectorySize(ctx, path, excludePath, ignoreNames, new(sync.Map))
+}
+
+func walkDirectorySize(ctx context.Context, path string, excludePath string, ignoreNames []string, seen *sync.Map) (int64, error) {
+	gate := currentConsentGate()
+	if gate.isBlocked(path) {
+		return 0, &os.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+	}
 	var total int64
 	var failures scanFailures
 	rootDevice := scanDeviceOf(path)
-	var seen sync.Map
 	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if p != path && gate.isBlocked(p) {
+			failures.record(&os.PathError{Op: "open", Path: p, Err: fs.ErrPermission})
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if err != nil {
 			failures.record(err)
@@ -1381,7 +1525,7 @@ func getDirectoryLogicalSizeWithExclude(ctx context.Context, path string, exclud
 			failures.record(err)
 			return nil
 		}
-		size, _ := countableFileSize(p, info, &seen)
+		size, _ := countableFileSize(p, info, seen)
 		total += size
 		return nil
 	})
@@ -1485,6 +1629,9 @@ type scanDevice struct {
 }
 
 func scanDeviceOf(root string) scanDevice {
+	if currentConsentGate().isBlocked(root) {
+		return scanDevice{}
+	}
 	info, err := os.Stat(root)
 	if err != nil {
 		return scanDevice{}

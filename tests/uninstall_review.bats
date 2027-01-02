@@ -382,6 +382,80 @@ SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "personal-data rows are cut to the window and search still reads the whole path" {
+    run env HOME="$HOME/narrow-picker" PROJECT_ROOT="$PROJECT_ROOT" KEYS="$BATS_TEST_TMPDIR/keys" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/ui/menu_paginated.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+enter_alt_screen() { :; }
+leave_alt_screen() { :; }
+stty() { :; }
+export MOLE_MANAGED_ALT_SCREEN=1 COLUMNS=60
+read_key() {
+    local first
+    first=$(head -n 1 "$KEYS")
+    tail -n +2 "$KEYS" > "$KEYS.rest" && mv "$KEYS.rest" "$KEYS"
+    # QUIT once the keys run out, so a broken search fails instead of waiting.
+    printf '%s\n' "${first:-QUIT}"
+}
+_uninstall_apply_data_selection() { :; }
+recent="$HOME/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/com.example.app.sfl3"
+_review_personal_paths=("$HOME/Library/Containers/com.example.app" "$recent")
+_review_selected_paths=()
+# The searched word sits in the part of the row that the cut removes.
+printf '%s\n' CHAR:/ CHAR:l CHAR:s CHAR:s CHAR:h CHAR:a CHAR:r CHAR:e CHAR:d ENTER SPACE ENTER > "$KEYS"
+_uninstall_choose_personal_data <<< '' 2> "$KEYS.screen"
+[[ "${_review_selected_paths[*]-}" == "$recent" ]] || { echo "picked: ${_review_selected_paths[*]-}"; exit 1; }
+rows=0
+while IFS= read -r line; do
+    [[ "$line" == *Library/* ]] || continue
+    rows=$((rows + 1))
+    [[ $(get_display_width "$line") -le 60 ]] || { echo "wider than the window: $line"; exit 1; }
+done < <(LC_ALL=C sed $'s/\033\\[[0-9;?]*[A-Za-z]//g; s/\r//g' "$KEYS.screen")
+[[ $rows -gt 0 ]] || exit 1
+grep -q 'com.example.app.sfl3' "$KEYS.screen" || exit 1
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "personal-data paths that cut to the same text are told apart" {
+    run env HOME="$HOME/twin-picker" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/ui/menu_paginated.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+enter_alt_screen() { :; }
+leave_alt_screen() { :; }
+stty() { :; }
+export MOLE_MANAGED_ALT_SCREEN=1
+read_key() { echo QUIT; }
+support="$HOME/Library/Application Support"
+host="NativeMessagingHosts/com.example.desktop.integration.json"
+_review_personal_paths=("$support/Google/Chrome/$host" "$support/Google/Chrome Beta/$host" "$support/Microsoft Edge/$host"
+    "$support/Example/Profile/default.sqlite" "$HOME/Library/Application Scripts/Example/Profile/default.sqlite")
+_review_selected_paths=()
+for width in 40 60 80; do
+    export COLUMNS=$width
+    screen=$(_uninstall_choose_personal_data <<< '' 2>&1)
+    rows=$(printf '%s\n' "$screen" | LC_ALL=C sed $'s/\033\\[[0-9;?]*[A-Za-z]//g; s/\r//g' | sed -n 's/^.*○ //p')
+    [[ $(printf '%s\n' "$rows" | grep -c .) -eq 5 && $(printf '%s\n' "$rows" | sort -u | grep -c .) -eq 5 ]] ||
+        { printf 'at %s columns:\n%s\n' "$width" "$rows"; exit 1; }
+    [[ $width -ne 80 || ("$rows" == *"Chrome/"* && "$rows" == *"Beta/"* && "$rows" == *"Microsoft Edge/"*) ]] ||
+        { printf 'browser folder cut out:\n%s\n' "$rows"; exit 1; }
+    while IFS= read -r row; do
+        [[ $(get_display_width "$row") -le $((width - 4)) ]] || { echo "wider than $width: $row"; exit 1; }
+    done <<< "$rows"
+done
+# Nothing in a row is evaluated, a tab included.
+export COLUMNS=40
+row=$'one row that is wider than the window\tand\tBASH_VERSINFO[$(touch "$HOME/evaluated")]'
+(_MOLE_MENU_CUT_ROWS=true paginated_multi_select "Rows" "$row" "$row" <<< '') > /dev/null 2>&1 || true
+[[ ! -e "$HOME/evaluated" ]] || { echo "a row was evaluated"; exit 1; }
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "configuration hints only inspect absent paths from successful non-dry removals" {
     run env HOME="$HOME/config-batch" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
 set -euo pipefail
@@ -495,6 +569,26 @@ SH
     [[ "$data_part" == *"Application Support/Example"* ]] || { echo "$output"; return 1; }
     [[ "$confirmed" != *"Personal data kept"* ]] || { echo "$output"; return 1; }
     [[ "$confirmed" == *"Remove 1 app, "*", including personal data"* ]] || { echo "$output"; return 1; }
+}
+
+@test "uninstall preselects only exact app-specific WebKit helpers in Darwin roots" {
+    source "$PROJECT_ROOT/lib/core/common.sh"
+    source "$PROJECT_ROOT/lib/uninstall/review.sh"
+    local id="app.hatoba.desktop" root helper path
+    for root in /var/folders/z8/abc/C /private/var/folders/z8/abc/T; do
+        for helper in GPU Networking WebContent; do
+            path="$root/com.apple.WebKit.$helper+$id"
+            _uninstall_own_identifier_data "$path" "$id" || return 1
+            # Keep these in the data review so --keep-data can still retain them.
+            ! _uninstall_disposable_leftover "$path" || return 1
+            ! _uninstall_own_identifier_data "$path.beta" "$id" || return 1
+            ! _uninstall_own_identifier_data "$path" app.hatoba.other || return 1
+        done
+        ! _uninstall_own_identifier_data "$root/com.apple.WebKit.Other+$id" "$id" || return 1
+        ! _uninstall_own_identifier_data "$root/com.apple.WebKit.GPU" "$id" || return 1
+        ! _uninstall_own_identifier_data "$root/sub/C/com.apple.WebKit.GPU+$id" "$id" || return 1
+    done
+    ! _uninstall_own_identifier_data "$HOME/Library/WebKit/com.apple.WebKit.GPU+$id" "$id" || return 1
 }
 
 @test "a default uninstall starts with the app's own identifier data selected and nothing matched by name" {
@@ -707,6 +801,55 @@ with_data_run=$(review 1 2>&1)
 selected="${with_data_run##*SELECTED:}"
 grep -Fxq -- "$channel" <<< "$selected" || { echo "$with_data_run"; exit 1; }
 [[ -d "$app" && -d "$own" && -d "$channel" ]] || exit 1
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "a default uninstall of Feishu selects its LarkShell data and --keep-data keeps it" {
+    run env HOME="$HOME/feishu-review" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/ui/menu_paginated.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+support="$HOME/Library/Application Support"
+own_check() { _uninstall_own_identifier_data "$1" "$2" ""; }
+own_check "$support/LarkInternational" com.larksuite.larkApp || exit 1
+own_check "$support/LarkShell-ka-acme1" com.dancesuite.dance.ka.acme1.mac || exit 1
+! own_check "$support/LarkShell" com.larksuite.larkApp || exit 1
+! own_check "$support/LarkShell-ka-acme1" com.electron.lark || exit 1
+! own_check "$support/LarkShell/sdk_storage" com.electron.lark || exit 1
+! own_check "$HOME/Library/WebKit/LarkShell" com.electron.lark || exit 1
+id="com.electron.lark"
+app="$HOME/Applications/Feishu.app"
+data=("$support/LarkShell" "$support/$id.font_workaround")
+cache="$HOME/Library/Caches/LarkShell"
+mkdir -p "$app" "$cache" "${data[@]}" "$support/LarkInternational"
+encoded=$(find_app_files "$id" Feishu "$app" | base64 | tr -d '\n')
+running_apps=() sudo_apps=() brew_cask_apps=() leftover_notes=()
+get_path_size_kb() { printf '10\n'; }
+calculate_total_size() { if [[ -n "$1" ]]; then printf '1\n'; else printf '0\n'; fi; }
+drain_pending_input() { :; }
+paginated_multi_select() { return 9; }
+review() {
+    app_details=("Feishu|$app|$id|12|$encoded||true|false|false|||||none||||")
+    total_estimated_size=12
+    MOLE_UNINSTALL_WITH_DATA="$1" MOLE_DRY_RUN=1 MOLE_TEST_MODE=1 _batch_preview_and_confirm <<< ''
+    IFS='|' read -r _ _ _ _ result _ <<< "${app_details[0]}"
+    printf 'SELECTED:\n'
+    decode_file_list "$result" Feishu
+}
+default_run=$(review own 2>&1)
+selected="${default_run##*SELECTED:}"
+for path in "${data[@]}" "$cache"; do
+    grep -Fxq -- "$path" <<< "$selected" || { echo "not selected: $path"; echo "$default_run"; exit 1; }
+done
+[[ "$selected" != *LarkInternational* ]] || exit 1
+[[ "${default_run%%SELECTED:*}" == *"Personal data to remove"*LarkShell* ]] || { echo "$default_run"; exit 1; }
+kept_run=$(review 0 2>&1)
+selected="${kept_run##*SELECTED:}"
+for path in "${data[@]}"; do
+    ! grep -Fxq -- "$path" <<< "$selected" || { echo "kept run selected: $path"; exit 1; }
+done
 SH
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }

@@ -498,9 +498,10 @@ opt_quarantine_cleanup() {
         return 0
     fi
 
+    # Protection keeps every row, so "already clean" would be a guess.
     if should_protect_path "$quarantine_db"; then
-        opt_msg "Quarantine database already clean"
-        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_UNCHANGED"
+        opt_msg "Quarantine cleanup skipped, database is protected"
+        optimize_task_result "$MOLE_OPTIMIZE_OUTCOME_SKIPPED"
         return 0
     fi
 
@@ -943,6 +944,9 @@ opt_spotlight_index_optimize() {
                 probe_failed=$((probe_failed + 1))
             elif [[ $test_duration -gt $slow_threshold ]]; then
                 slow_count=$((slow_count + 1))
+            else
+                # A rebuild needs two slow probes, so a fast one settles it.
+                break
             fi
             if [[ "$probe" == "1" ]]; then
                 sleep 1

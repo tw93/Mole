@@ -2592,8 +2592,10 @@ source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 
 matched_query=""
+# One probe can carry several names of one selector, joined with |.
 pgrep() {
-    [[ "$*" == "$matched_query" ]]
+    printf x >> "$HOME/codex-probes"
+    [[ "$1" == "${matched_query%% *}" && "|$2|" == *"|${matched_query#* }|"* ]]
 }
 
 for matched_query in "-x Codex" "-f /Codex.app/" "-x ChatGPT" "-f /ChatGPT.app/"; do
@@ -2602,8 +2604,10 @@ done
 
 matched_query="-x unrelated"
 state=0
+: > "$HOME/codex-probes"
 codex_desktop_process_state || state=$?
 [[ "$state" -eq 1 ]] || exit 1
+[[ "$(cat "$HOME/codex-probes")" == "xx" ]] || exit 1
 printf 'CODEX_DESKTOP_ALIASES_OK\n'
 EOF
 
@@ -2648,7 +2652,7 @@ set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
 _MOLE_COMPLETE_LSOF_MODE=direct
-pgrep() { [[ "$1" == "-x" && "$2" == "ChatGPT" ]]; }
+pgrep() { [[ "$1" == "-x" && "|$2|" == *"|ChatGPT|"* ]]; }
 lsof() { return 1; }
 run_with_timeout() { shift; "$@"; }
 is_path_whitelisted() { return 1; }
@@ -3144,7 +3148,7 @@ EOF
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
 source "$PROJECT_ROOT/lib/clean/dev.sh"
-pgrep() { [[ "$1" == "-x" && "$2" == "Codex" ]]; }
+pgrep() { [[ "$1" == "-x" && "|$2|" == *"|Codex|"* ]]; }
 is_path_whitelisted() { return 1; }
 safe_clean() { echo "SAFE_CLEAN:$2|$1"; }
 note_activity() { :; }
@@ -7638,4 +7642,61 @@ source "$PROJECT_ROOT/tests/helpers/common.bash"
 [[ "$(corepack)" == fixture ]]
 EOF
     [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
+}
+
+@test "node-gyp macOS and XDG caches are cleaned once by clean_dev_frontend and skipped by clean_user_essentials" {
+    local test_home="$HOME/node-gyp-home"
+    rm -rf "$test_home" # SAFE: test-owned directory under fixture HOME
+    mkdir -p \
+        "$test_home/Library/Caches/node-gyp/22.14.0/include/node" \
+        "$test_home/.cache/node-gyp/20.11.0/include/node" \
+        "$test_home/Library/Caches/ordinary-cache"
+    printf 'headers-mac\n' > "$test_home/Library/Caches/node-gyp/22.14.0/include/node/node.h"
+    printf 'headers-xdg\n' > "$test_home/.cache/node-gyp/20.11.0/include/node/node.h"
+    printf 'ordinary\n' > "$test_home/Library/Caches/ordinary-cache/item.bin"
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+
+DRY_RUN=false
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+_MOLE_COMPLETE_LSOF_MODE=direct
+lsof() { return 1; }
+_mole_user_cache_owner_process_state() { return 1; }
+_user_cache_root_held_by_singleton() { return 1; }
+clean_application_support_logs() { :; }
+_clean_user_log_directory() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+clean_dev_typescript() { :; }
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+
+clean_user_essentials < /dev/null
+[[ -f "$HOME/Library/Caches/node-gyp/22.14.0/include/node/node.h" ]] || {
+    echo "clean_user_essentials swept ~/Library/Caches/node-gyp"
+    exit 1
+}
+[[ ! -e "$HOME/Library/Caches/ordinary-cache" ]] || {
+    echo "clean_user_essentials did not sweep ordinary-cache"
+    exit 1
+}
+
+clean_dev_frontend < /dev/null
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ ! -e "$test_home/Library/Caches/node-gyp/22.14.0" ] || { echo "macOS node-gyp cache remained"; return 1; }
+    [ ! -e "$test_home/.cache/node-gyp/20.11.0" ] || { echo "XDG node-gyp cache remained"; return 1; }
+    local row_count
+    row_count=$(printf '%s\n' "$output" | grep -c "node-gyp cache" || true)
+    [ "$row_count" -eq 1 ] || { echo "expected 1 node-gyp cache row, got $row_count: $output"; return 1; }
+    rm -rf "$test_home" # SAFE: test-owned directory under fixture HOME
 }

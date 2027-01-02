@@ -1187,6 +1187,98 @@ EOF
     rm -rf "$test_home"
 }
 
+@test "Android Studio Local History survives cleanup under a default and a custom whitelist" {
+    run env HOME="$HOME/android-history" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+google="$HOME/Library/Caches/Google"
+mkdir -p "$HOME/.config/mole"
+for mode in default custom; do
+    if [[ "$mode" == custom ]]; then
+        printf '%s\n' "$HOME/.cache/custom" > "$HOME/.config/mole/whitelist"
+    fi
+    load_mole_whitelist "$HOME"
+    for studio in "$google/AndroidStudio2025.1" "$google/AndroidStudioPreview2026.1"; do
+        for path in "$studio/LocalHistory" "$studio/LocalHistory/changes.storageData" \
+            "$studio/caches" "$studio/caches/records.dat" "$studio" "$google"; do
+            is_path_whitelisted "$path" || { echo "$mode exposed $path"; exit 1; }
+        done
+        ! is_path_whitelisted "$studio/index" || { echo "$mode kept the index"; exit 1; }
+    done
+    ! is_path_whitelisted "$google/Chrome/Default/Cache" || exit 1
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "the user cache sweep keeps JetBrains Local History even with a custom whitelist" {
+    # A saved custom whitelist replaces the default JetBrains row, so only app
+    # protection keeps the folder that holds Local History.
+    local fixture="$HOME/jetbrains-sweep-home"
+    local ide="$fixture/Library/Caches/JetBrains/GoLand2025.2"
+    mkdir -p "$fixture/.config/mole" "$ide/LocalHistory" "$ide/caches" \
+        "$fixture/Library/Caches/com.example.disposable"
+    printf 'history\n' > "$ide/LocalHistory/changes.storageData"
+    printf 'records\n' > "$ide/caches/records.dat"
+    printf 'cache\n' > "$fixture/Library/Caches/com.example.disposable/data"
+    printf '%s\n' "$fixture/.cache/keep-my-own-thing/*" > "$fixture/.config/mole/whitelist"
+
+    run env -u DENO_DIR HOME="$fixture" PROJECT_ROOT="$PROJECT_ROOT" \
+        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+ps() { printf '  PID  PPID COMM ARGS\n'; }
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+clean_user_essentials
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -f "$ide/LocalHistory/changes.storageData" ] || { echo "$output"; return 1; }
+    [ -f "$ide/caches/records.dat" ] || { echo "$output"; return 1; }
+    [ ! -e "$fixture/Library/Caches/com.example.disposable/data" ] || { echo "$output"; return 1; }
+    rm -rf "$fixture"
+}
+
+@test "Android Studio indexes stay while any of its channels runs or cannot be checked" {
+    run env HOME="$HOME/android-running" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+index="$HOME/Library/Caches/Google/AndroidStudio2026.1/index"
+mkdir -p "$index"
+note_activity() { :; }
+mole_defer_cleanup_family() { echo "DEFER:$1"; }
+safe_clean() { echo "CLEAN:$1"; }
+running=""
+pgrep() {
+    [[ "$running" != unknown ]] || return 3
+    # Without -a, pgrep leaves out its own ancestors: Mole run from the
+    # terminal inside Android Studio would read it as idle.
+    [[ " $* " == *" -a "* ]] || return 1
+    local pattern="${*: -1}"
+    [[ "$running" =~ $pattern ]] && echo 42
+}
+clean() {
+    _dev_safe_clean_owner_absent_cache _android_studio_process_state "Android Studio" \
+        ~/Library/Caches/Google/AndroidStudio*/* "Android Studio cache"
+}
+running="/Applications/Android Studio.app/Contents/MacOS/studio"; echo "stable $(clean)"
+running="/Applications/Android Studio Preview.app/Contents/MacOS/studio"; echo "preview $(clean)"
+running=unknown; echo "unknown $(clean)"
+running="/Applications/Other.app/Contents/MacOS/other"; echo "idle $(clean)"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"stable DEFER:Android Studio"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"preview DEFER:Android Studio"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"unknown "*"process state unknown"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"idle CLEAN:"*"/AndroidStudio2026.1/index"* ]] || { echo "$output"; return 1; }
+    [[ "$(grep -c 'CLEAN:' <<< "$output")" -eq 1 ]] || { echo "$output"; return 1; }
+}
+
 @test "the user cache sweep keeps Buzz models and plugins even with a custom whitelist" {
     # Buzz keeps downloaded Whisper models, installed plugins and the user's
     # presentation CSS under ~/Library/Caches/Buzz, the folder its FAQ points
@@ -1341,6 +1433,48 @@ EOF
     [[ "$output" == *"Trash · removed 1 item, 1 could not be removed"* ]] || return 1
     [[ -e "$HOME/.Trash/two.tmp" ]] || return 1
     [[ ! -e "$HOME/.Trash/one.tmp" ]]
+}
+
+@test "clean_trash adds emptied items and their size to the run total" {
+    local test_home
+    test_home=$(mktemp -d "$HOME/trash-totals.XXXXXX")
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+DRY_RUN=false
+note_activity() { :; }
+fill_trash() {
+    mkdir -p "$HOME/.Trash"
+    local name
+    for name in a b; do
+        dd if=/dev/urandom of="$HOME/.Trash/$name" bs=4096 count=4 2> /dev/null
+    done
+    files_cleaned=0 total_size_cleaned=0 total_items=0
+}
+
+fill_trash
+clean_trash
+echo "emptied=$files_cleaned:$total_size_cleaned:$total_items"
+
+# Ctrl-C on the second item keeps the first one in the total.
+fill_trash
+removals=0
+safe_remove() {
+    removals=$((removals + 1))
+    [[ $removals -eq 1 ]] || return 130
+    rm -f "$1"
+}
+rc=0
+clean_trash || rc=$?
+echo "interrupted=$files_cleaned:$total_size_cleaned:$total_items rc=$rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"emptied=2:32:1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"interrupted=1:16:1 rc=130"* ]] || { echo "$output"; return 1; }
 }
 
 @test "clean_trash removes input-method leftovers already in Trash (#1517)" {
@@ -4982,6 +5116,61 @@ EOF
         [ -d "$review_home/custom-fvm/versions/3.44.0" ]
 }
 
+@test "large files names Feishu data only once the app that writes it is gone, without deleting" {
+    local review_home="$HOME/large-review-feishu"
+    local support="$review_home/Library/Application Support"
+    mkdir -p "$support/LarkShell/sdk_storage" "$support/LarkInternational" \
+        "$support/LarkShell-ka-acme1" "$support/LarkShell-ka-a b" "$support/LarkShell-ka-a.b" "$review_home/elsewhere"
+    ln -s "$review_home/elsewhere" "$support/LarkShell-ka-linked"
+
+    local installed
+    for installed in none com.electron.lark com.larksuite.larkApp com.dancesuite.dance.ka.acme1.mac signal; do
+        run env INSTALLED="$installed" HOME="$review_home" PROJECT_ROOT="$PROJECT_ROOT" \
+            /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+docker() { return 1; }
+defaults() { return 1; }
+du() { printf '2097152 %s\n' "${2:-/tmp}"; }
+format_path_link() { printf '%s' "$1"; }
+run_with_timeout() {
+    shift
+    "$@"
+}
+bundle_has_installed_app() {
+    [[ "$INSTALLED" != signal ]] || return 130
+    [[ "$1" == "$INSTALLED" ]]
+}
+check_large_file_candidates
+EOF
+        if [[ "$installed" == signal ]]; then
+            [ "$status" -eq 130 ] || { echo "$output"; return 1; }
+            continue
+        fi
+        [ "$status" -eq 0 ] || { echo "$installed: $output"; return 1; }
+        local folder id shown
+        while IFS='|' read -r folder id; do
+            shown=false
+            grep -Eq "leftover data.*Application Support/$folder( |\$)" <<< "$(printf '%s' "$output" | sed $'s/\033\\[[0-9;]*m//g')" && shown=true
+            if [[ " $id " == *" $installed "* ]]; then
+                [[ "$shown" == false ]] || { echo "$installed still shows $folder: $output"; return 1; }
+            else
+                [[ "$shown" == true ]] || { echo "$installed hides $folder: $output"; return 1; }
+            fi
+        done << 'EOF'
+LarkShell|com.electron.lark
+LarkInternational|com.larksuite.larkApp
+LarkShell-ka-acme1|com.dancesuite.dance.ka.acme1.mac
+EOF
+        [[ "$output" != *"ka-linked"* && "$output" != *"ka-a b"* && "$output" != *"ka-a.b"* ]] || { echo "$output"; return 1; }
+    done
+    [ -d "$support/LarkShell/sdk_storage" ] && [ -d "$support/LarkInternational" ]
+}
+
 @test "large files shows where each row is and closes with how to look inside" {
     local review_home="$HOME/large-review-short-path"
     mkdir -p "$review_home/Library/Application Support/MobileSync/Backup/00008150-DEVICE" "$review_home/.gradle/caches"
@@ -6833,4 +7022,102 @@ EOF
     [[ "$output" == *"RC=130 CALLS=1 CANCEL=130"* ]] || { echo "$output"; return 1; }
     [[ "$output" != *"Application Support logs/caches"* ]] || { echo "$output"; return 1; }
     rm -rf "$test_home"
+}
+
+@test "SwiftUI dropped-file copies survive top-level and container cache sweeps under default and custom whitelists" {
+    local test_home="$HOME/swiftui-drag-home"
+    rm -rf "$test_home" # SAFE: test-owned directory under fixture HOME
+    local top_drag="$test_home/Library/Caches/com.apple.SwiftUI.Drag-550E8400-E29B-41D4-A716-446655440000"
+    local top_ordinary="$test_home/Library/Caches/com.example.ordinary"
+    local box_root="$test_home/Library/Containers/com.example.sandbox"
+    local box_drag="$box_root/Data/Library/Caches/com.apple.SwiftUI.Drag-660E8400-E29B-41D4-A716-446655440000"
+    local box_ordinary="$box_root/Data/Library/Caches/com.example.sandbox"
+    local grp_root="$test_home/Library/Group Containers/group.com.example.shared"
+    local grp_lib_drag="$grp_root/Library/Caches/com.apple.SwiftUI.Drag-770E8400-E29B-41D4-A716-446655440000"
+    local grp_direct_drag="$grp_root/Caches/com.apple.SwiftUI.Drag-880E8400-E29B-41D4-A716-446655440000"
+    local grp_ordinary="$grp_root/Library/Caches/ordinary.tmp"
+
+    mkdir -p "$top_drag" "$top_ordinary" "$box_drag" "$box_ordinary" \
+        "$grp_lib_drag" "$grp_direct_drag" "$test_home/.config/mole"
+    printf 'only-copy-video\n' > "$top_drag/Movie.mov"
+    printf 'cache\n' > "$top_ordinary/blob.bin"
+    printf 'only-copy-pdf\n' > "$box_drag/Report.pdf"
+    printf 'box-cache\n' > "$box_ordinary/cache.db"
+    printf 'only-copy-photo\n' > "$grp_lib_drag/Photo.heic"
+    printf 'only-copy-note\n' > "$grp_direct_drag/Note.txt"
+    printf 'grp-cache\n' > "$grp_ordinary"
+    printf '%s\n' "$test_home/.cache/keep-custom/*" > "$test_home/.config/mole/whitelist"
+    mole_test_fake_command lsof 'exit 1'
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+
+top_drag="$HOME/Library/Caches/com.apple.SwiftUI.Drag-550E8400-E29B-41D4-A716-446655440000"
+top_ordinary="$HOME/Library/Caches/com.example.ordinary"
+box_root="$HOME/Library/Containers/com.example.sandbox"
+box_drag="$box_root/Data/Library/Caches/com.apple.SwiftUI.Drag-660E8400-E29B-41D4-A716-446655440000"
+box_ordinary="$box_root/Data/Library/Caches/com.example.sandbox"
+grp_root="$HOME/Library/Group Containers/group.com.example.shared"
+grp_lib_drag="$grp_root/Library/Caches/com.apple.SwiftUI.Drag-770E8400-E29B-41D4-A716-446655440000"
+grp_direct_drag="$grp_root/Caches/com.apple.SwiftUI.Drag-880E8400-E29B-41D4-A716-446655440000"
+
+load_mole_whitelist
+is_path_whitelisted "$top_drag" || { echo "top_drag not whitelisted"; exit 1; }
+is_path_whitelisted "$top_drag/Movie.mov" || { echo "top_drag child not whitelisted"; exit 1; }
+! is_path_whitelisted "$top_ordinary" || { echo "ordinary cache falsely whitelisted"; exit 1; }
+! is_path_whitelisted "$box_root" || { echo "container root falsely whitelisted"; exit 1; }
+
+for protected_target in "$top_drag" "$top_drag/Movie.mov" \
+    "$box_drag" "$box_drag/Report.pdf" \
+    "$grp_lib_drag" "$grp_lib_drag/Photo.heic" \
+    "$grp_direct_drag" "$grp_direct_drag/Note.txt"; do
+    should_protect_path "$protected_target" || { echo "unprotected: $protected_target"; exit 1; }
+done
+! should_protect_path "$top_ordinary" || { echo "top_ordinary falsely protected"; exit 1; }
+! should_protect_path "$box_ordinary" || { echo "box_ordinary falsely protected"; exit 1; }
+! MOLE_UNINSTALL_MODE=1 should_protect_path "$box_root" || { echo "container root blocked in uninstall mode"; exit 1; }
+
+DRY_RUN=false
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+_MOLE_COMPLETE_LSOF_MODE=direct
+lsof() { return 1; }
+_mole_user_cache_owner_process_state() { return 1; }
+_user_cache_root_held_by_singleton() { return 1; }
+clean_application_support_logs() { :; }
+_clean_user_log_directory() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+
+clean_user_essentials < /dev/null
+
+total_size=0
+total_size_partial=false
+cleaned_count=0
+found_any=false
+precise_size_used=0
+precise_size_limit=50
+_MOLE_CLEAN_SECTION_DEADLINE=$((SECONDS + 30))
+scan_file=$(create_temp_file)
+process_container_cache "$box_root" "$scan_file" < /dev/null
+rm -f -- "$scan_file" # SAFE: test-owned temp file
+clean_group_container_caches < /dev/null
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -f "$top_drag/Movie.mov" ] || { echo "top-level drag copy deleted"; return 1; }
+    [ -f "$box_drag/Report.pdf" ] || { echo "container drag copy deleted"; return 1; }
+    [ -f "$grp_lib_drag/Photo.heic" ] || { echo "group Library/Caches drag copy deleted"; return 1; }
+    [ -f "$grp_direct_drag/Note.txt" ] || { echo "group Caches drag copy deleted"; return 1; }
+    [ ! -e "$top_ordinary" ] || { echo "ordinary top-level cache not cleaned"; return 1; }
+    [ ! -e "$box_ordinary" ] || { echo "ordinary container cache not cleaned"; return 1; }
+    [ ! -e "$grp_ordinary" ] || { echo "ordinary group container cache not cleaned"; return 1; }
+    rm -rf "$test_home" # SAFE: test-owned directory under fixture HOME
 }

@@ -316,7 +316,7 @@ func TestSpotlightLargeFilesStopAtMountPoints(t *testing.T) {
 
 	originalRunner := spotlightQueryRunner
 	spotlightQueryRunner = func(_ context.Context, _, _ string) ([]byte, error) {
-		return []byte(localBig + "\n" + fx.mountedBig + "\n"), nil
+		return []byte(localBig + "\x00" + fx.mountedBig + "\x00"), nil
 	}
 	t.Cleanup(func() { spotlightQueryRunner = originalRunner })
 

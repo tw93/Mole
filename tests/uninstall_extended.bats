@@ -1323,13 +1323,13 @@ result=$(cat "$apps_file")
     printf 'stale v5 display name leaked:\n%s\n' "$result" >&2
     exit 1
 }
-[[ "$MOLE_UNINSTALL_META_CACHE_FILE" == */uninstall_app_metadata_v6 ]] || {
-    printf 'expected v6 cache path, got: %s\n' "$MOLE_UNINSTALL_META_CACHE_FILE" >&2
+[[ "$MOLE_UNINSTALL_META_CACHE_FILE" == */uninstall_app_metadata_v7 ]] || {
+    printf 'expected v7 cache path, got: %s\n' "$MOLE_UNINSTALL_META_CACHE_FILE" >&2
     exit 1
 }
-cached_v6=$(cat "$MOLE_UNINSTALL_META_CACHE_FILE")
-[[ "$cached_v6" == *"|LocalizedUpgradeName|"* ]] || {
-    printf 'v6 cache missing refreshed name:\n%s\n' "$cached_v6" >&2
+cached_v7=$(cat "$MOLE_UNINSTALL_META_CACHE_FILE")
+[[ "$cached_v7" == *"|LocalizedUpgradeName|"* ]] || {
+    printf 'v7 cache missing refreshed name:\n%s\n' "$cached_v7" >&2
     exit 1
 }
 EOF
@@ -1538,6 +1538,7 @@ apps_data=("1700000000|$HOME/Applications/TraceApp.app|TraceApp|com.example.Trac
 selected_apps=()
 
 _mole_get_display_width_into() { printf -v "$1" '%s' "${#2}"; }
+mole_menu_columns() { echo 80; }
 _mole_format_app_display_into() {
     printf 'format\n' >> "$trace_file"
     printf -v "$1" '%s' "$2"
@@ -1563,6 +1564,8 @@ actual=$(cat "$trace_file")
 INNER
 
     [ "$status" -eq 0 ]
+    # A helper the script forgot to load only shows up as a diagnostic.
+    [ -z "$output" ] || { echo "$output"; return 1; }
 }
 
 @test "select_apps_for_uninstall keeps menu line width within 80 columns for Yesterday items (#1573)" {
@@ -3859,6 +3862,165 @@ SCRIPT
 
 @test "batch scan debug reports failed sibling evidence without claiming a sibling exists" {
     assert_sibling_scan_debug_reason 2 "Could not rule out other copies of bundle id com.example.shared (scan exit 2)"
+}
+
+@test "multi-app preview shares one complete scan and keeps each sibling fingerprint live" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+apps="$HOME/Applications"
+_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$apps")
+_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/Volumes"
+make_app() {
+    mkdir -p "$1/Contents"
+    printf '<plist><dict><key>CFBundleIdentifier</key><string>%s</string></dict></plist>\n' "$2" > "$1/Contents/Info.plist"
+}
+make_app "$apps/First.app" com.example.family
+make_app "$apps/Second.app" com.example.FAMILY.helper
+make_app "$apps/Third.app" com.example.third
+make_app "$HOME/Volumes/Drive/Third Beta.app" com.other.product
+make_app "$HOME/Receipts/Copy.app" com.example.third
+pkg_receipt_nonstandard_app_paths() {
+    echo scan >> "$HOME/scans"
+    echo "$HOME/Receipts/Copy.app"
+}
+is_homebrew_available() { return 1; }
+get_brew_cask_name() { return 1; }
+official_uninstaller_vendor() { return 1; }
+_uninstall_app_running_by_executable() { return 1; }
+get_path_size_kb() { echo 1; }
+discover_login_item_helper_bundle_ids() { :; }
+has_sensitive_data() { return 1; }
+find_app_files() { return 99; }
+selected_apps=("0|$apps/First.app|First|com.example.family|0|Never"
+    "0|$apps/Second.app|Second|com.example.FAMILY.helper|0|Never"
+    "0|$apps/Third.app|Third|com.example.third|0|Never")
+running_apps=() sudo_apps=() brew_cask_apps=() blocked_apps=() manual_removal_apps=()
+app_details=() leftover_notes=() total_estimated_size=0
+_batch_scan_app_details
+[[ ${#app_details[@]} -eq 3 ]] || exit 1
+[[ "$(cat "$HOME/scans")" == scan ]] || exit 2
+for row in "${app_details[@]}"; do
+    IFS='|' read -r _ app id _ _ _ _ _ _ _ _ _ _ guard _ original encoded _ <<< "$row"
+    [[ "$id" == unknown && "$guard" == guard_login && -n "$encoded" ]] || exit 3
+    uninstall_live_bundle_has_other_install "$original" "$app" || exit 4
+    [[ "$(_uninstall_decode_live_sibling_fingerprint "$encoded")" == "$_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT" ]] || exit 5
+done
+[[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 2 ]] || exit 6
+make_app "$apps/New.app" com.example.third
+uninstall_live_bundle_has_other_install com.example.third "$apps/Third.app" || exit 7
+[[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 3 ]] || exit 8
+SH
+    [ "$status" -eq 0 ] || { echo "exit $status: $output"; return 1; }
+}
+
+@test "preview retries a timeout and a partial scan with a hit before reusing any results" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME")
+_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+selected_apps=(one two three four)
+is_homebrew_available() { return 1; }
+pkg_receipt_nonstandard_app_paths() { :; }
+other="$HOME/Other.app"
+mkdir -p "$other/Contents"
+printf '%s\n' '<plist><dict><key>CFBundleIdentifier</key><string>com.example.two</string></dict></plist>' > "$other/Contents/Info.plist"
+attempt=0
+_uninstall_materialize_complete_find0() {
+    attempt=$((attempt + 1))
+    [[ $attempt -ne 1 ]] || return 124
+    printf '%s\0' "$other" > "$1"
+    [[ $attempt -ne 2 ]] || return "$MOLE_UNINSTALL_SCAN_PARTIAL"
+}
+_batch_scan_app_details_impl() {
+    for target in "${selected_apps[@]}"; do
+        rc=0
+        _uninstall_preview_has_other_install "com.example.$target" "$HOME/$target.app" || rc=$?
+        printf '%s %s %s\n' "$target" "$attempt" "$rc"
+    done
+}
+_batch_scan_app_details
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = $'one 1 3\ntwo 2 0\nthree 3 1\nfour 3 1' ]
+}
+
+@test "preview checks JetBrains selectors again and propagates interruptions" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+_MOLE_UNINSTALL_LIVE_APP_ROOTS=()
+_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+selected_apps=(one two)
+is_homebrew_available() { return 1; }
+other="$HOME/Receipt.app"
+mkdir -p "$other/Contents"
+printf '%s\n' '<plist><dict><key>CFBundleIdentifier</key><string>COM.JETBRAINS.other</string></dict></plist>' > "$other/Contents/Info.plist"
+pkg_receipt_nonstandard_app_paths() { echo scan >> "$HOME/scans"; echo "$other"; }
+mole_uninstall_jetbrains_selector() { echo Shared2026.1; return "$fixture_selector_rc"; }
+_batch_scan_app_details_impl() {
+    rc=0
+    _uninstall_preview_has_other_install com.example.first "$HOME/First.app" || rc=$?
+    [[ $rc -eq 1 ]] || exit 1
+    fixture_selector_rc=0
+    _uninstall_preview_has_other_install com.jetbrains.ide "$HOME/IDE.app" || exit 2
+    [[ "${_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[0]}" == "$other" ]] || exit 3
+    [[ "$(cat "$HOME/scans")" == scan ]] || exit 4
+    fixture_selector_rc=143
+    rc=0
+    _uninstall_preview_has_other_install com.jetbrains.ide "$HOME/IDE.app" || rc=$?
+    [[ $rc -eq 143 && -z "$_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT" ]] || exit 5
+    [[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 0 ]] || exit 6
+    rc=0
+    _uninstall_preview_has_other_install com.example.next "$HOME/Next.app" || rc=$?
+    [[ $rc -eq 1 && "$(cat "$HOME/scans")" == $'scan\nscan' ]] || exit 7
+}
+_batch_scan_app_details
+SH
+    [ "$status" -eq 0 ] || { echo "exit $status: $output"; return 1; }
+}
+
+@test "preview rechecks missing IDs and treats unverifiable receipts and timeouts as unknown" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Apps")
+_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+selected_apps=(one two three four five)
+is_homebrew_available() { return 1; }
+noid="$HOME/Apps/NoId.app"
+receipt="$HOME/Other.app/Contents/Info.plist"
+mkdir -p "$noid/Contents" "${receipt%/*}"
+printf '%s\n' '<plist><dict/></plist>' > "$noid/Contents/Info.plist"
+printf '%s\n' '<plist><dict><key>CFBundleIdentifier</key><string>com.example.other</string></dict></plist>' > "$receipt"
+pkg_receipt_nonstandard_app_paths() { echo scan >> "$HOME/scans"; echo "$HOME/Other.app"; }
+_batch_scan_app_details_impl() {
+    rc=0
+    _uninstall_preview_has_other_install com.example.first "$HOME/First.app" || rc=$?
+    [[ $rc -eq 1 ]] || exit 1
+    printf '%s\n' '<plist><dict><key>CFBundleIdentifier</key><string>com.example.late.helper</string></dict></plist>' > "$noid/Contents/Info.plist"
+    _uninstall_preview_has_other_install com.example.late "$HOME/Late.app" || exit 2
+    [[ "${_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[0]}" == "$noid" && "$(cat "$HOME/scans")" == scan ]] || exit 3
+    mv "$receipt" "$receipt.saved"
+    rc=0
+    _uninstall_preview_has_other_install com.example.other "$HOME/Copy.app" || rc=$?
+    [[ $rc -eq 2 ]] || exit 4
+    mv "$receipt.saved" "$receipt"
+    _uninstall_preview_has_other_install com.example.late "$HOME/Late.app" || exit 5
+    [[ "$(cat "$HOME/scans")" == $'scan\nscan' ]] || exit 6
+    _uninstall_live_sibling_record() { return 124; }
+    rc=0
+    _uninstall_preview_has_other_install com.example.late "$HOME/Late.app" || rc=$?
+    [[ $rc -eq $MOLE_UNINSTALL_SCAN_PARTIAL ]] || exit 7
+}
+_batch_scan_app_details
+SH
+    [ "$status" -eq 0 ] || { echo "exit $status: $output"; return 1; }
 }
 
 @test "sibling scan diagnostics distinguish receipt and root failures without changing verdicts" {

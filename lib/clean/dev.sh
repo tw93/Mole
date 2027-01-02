@@ -250,6 +250,13 @@ bun_process_state() {
     mole_pgrep_any -x bun -x bunx
 }
 
+# Its folder is named after the product, not a bundle id, so the live-cache
+# guard cannot place it. Preview channels install as "Android Studio Preview.app".
+# Mole can be run from its own terminal, so ancestors count.
+_android_studio_process_state() {
+    mole_pgrep_any -a -f '/Android Studio[^/]*[.]app/'
+}
+
 # Direct cleanup of a cache whose owner command is unavailable. A running or
 # unknown owner keeps it; a guard stop is routine and does not end the step.
 _dev_safe_clean_owner_absent_cache() {
@@ -2430,7 +2437,7 @@ clean_dev_typescript() {
 clean_dev_frontend() {
     clean_dev_typescript
     safe_clean ~/.cache/electron/* "Electron cache"
-    safe_clean ~/.cache/node-gyp/* "node-gyp cache"
+    safe_clean "$HOME/Library/Caches/node-gyp"/* "$HOME/.cache/node-gyp"/* "node-gyp cache"
     safe_clean ~/.node-gyp/* "node-gyp build cache"
     safe_clean ~/.turbo/cache/* "Turbo cache"
     safe_clean ~/.vite/cache/* "Vite cache"
@@ -4024,7 +4031,8 @@ clean_dev_mobile() {
         "Simulator runtime cache" \
         ~/Library/Developer/CoreSimulator/Profiles/Runtimes/*/Contents/Resources/RuntimeRoot/System/Library/Caches/* \
         "Simulator runtime cache" || return 0
-    safe_clean ~/Library/Caches/Google/AndroidStudio*/* "Android Studio cache"
+    _dev_safe_clean_owner_absent_cache _android_studio_process_state "Android Studio" \
+        ~/Library/Caches/Google/AndroidStudio*/* "Android Studio cache" || return $?
     # safe_clean ~/Library/Caches/CocoaPods/* "CocoaPods cache"
     # safe_clean ~/.cache/flutter/* "Flutter cache"
     safe_clean ~/.android/build-cache/* "Android build cache"
@@ -4759,6 +4767,16 @@ claude_desktop_running() {
         -f "/Claude.app/"
 }
 
+# Preserve the named Electron process check, then recheck the installation
+# in both halves of the existing guarded developer-cache cleanup.
+_claude_electron_cache_running() {
+    local rc=0
+    _mole_named_app_cache_running || rc=$?
+    [[ $rc -eq 1 ]] || return "$rc"
+    _mole_claude_desktop_can_clean || return 2
+    return 1
+}
+
 claude_desktop_sdk_version() {
     local claude_support="$1"
     local sdk_file="$claude_support/claude-code-vm/.sdk-version"
@@ -4838,7 +4856,13 @@ _claude_desktop_delete_guard_allows() {
     local planned_target
     if [[ ${#_MOLE_VERSIONED_AGENT_CLEANUP_TARGETS[@]} -gt 0 ]]; then
         for planned_target in "${_MOLE_VERSIONED_AGENT_CLEANUP_TARGETS[@]}"; do
-            [[ "$planned_target" == "$target" ]] && return 0
+            if [[ "$planned_target" == "$target" ]]; then
+                if [[ -z "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]] || _mole_claude_desktop_can_clean; then
+                    return 0
+                fi
+                _MOLE_CLEAN_GUARD_REASON="installation changed"
+                return 1
+            fi
         done
     fi
 
@@ -4876,6 +4900,10 @@ _claude_desktop_safe_clean_guarded() {
         return 0
     fi
 
+    if [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]]; then
+        local _MOLE_CLAUDE_PREVIOUS_FINAL_GUARD="${_MOLE_SAFE_REMOVE_FINAL_GUARD:-}"
+        local _MOLE_SAFE_REMOVE_FINAL_GUARD=_mole_claude_desktop_final_guard
+    fi
     local guarded_rc=0
     safe_clean_guarded _claude_desktop_delete_guard_allows "$@" || guarded_rc=$?
     if [[ $guarded_rc -eq 75 ]]; then
@@ -4898,6 +4926,9 @@ clean_claude_desktop_bundled_versions() {
     local keep_previous="$1"
     local claude_support="$HOME/Library/Application Support/Claude"
     [[ -d "$claude_support" ]] || return 0
+    if [[ -n "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]]; then
+        _mole_claude_desktop_can_clean || return 0
+    fi
     _MOLE_CLAUDE_DESKTOP_GUARD_CLI_ROOT=""
     _MOLE_CLAUDE_DESKTOP_GUARD_VM_ROOT=""
 
@@ -5840,23 +5871,7 @@ clean_dev_api_tools() {
 }
 
 codex_desktop_process_state() {
-    command -v pgrep > /dev/null 2>&1 || return 2
-
-    local mode pattern probe_status
-    while IFS='|' read -r mode pattern; do
-        if pgrep "$mode" "$pattern" > /dev/null 2>&1; then
-            return 0
-        else
-            probe_status=$?
-            [[ $probe_status -eq 1 ]] || return 2
-        fi
-    done << 'EOF'
--x|Codex
--x|ChatGPT
--f|/Codex.app/
--f|/ChatGPT.app/
-EOF
-    return 1
+    mole_pgrep_any -x Codex -x ChatGPT -f /Codex.app/ -f /ChatGPT.app/
 }
 
 codex_runtime_process_state() {
@@ -7664,14 +7679,23 @@ clean_dev_misc() {
     fi
     # Claude (Electron)
     if [[ -d ~/Library/Application\ Support/Claude ]]; then
-        mole_safe_clean_app_cache "Claude" \
-            ~/Library/Application\ Support/Claude/Cache/* \
-            ~/Library/Application\ Support/Claude/Code\ Cache/* \
-            ~/Library/Application\ Support/Claude/GPUCache/* \
-            ~/Library/Application\ Support/Claude/DawnGraphiteCache/* \
-            ~/Library/Application\ Support/Claude/DawnWebGPUCache/* \
-            ~/Library/Application\ Support/Claude/sentry/* \
+        local -a claude_cache_targets=(
+            ~/Library/Application\ Support/Claude/Cache/*
+            ~/Library/Application\ Support/Claude/Code\ Cache/*
+            ~/Library/Application\ Support/Claude/GPUCache/*
+            ~/Library/Application\ Support/Claude/DawnGraphiteCache/*
+            ~/Library/Application\ Support/Claude/DawnWebGPUCache/*
+            ~/Library/Application\ Support/Claude/sentry/*
             "Claude cache"
+        )
+        if [[ -z "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]]; then
+            mole_safe_clean_app_cache "Claude" "${claude_cache_targets[@]}"
+        elif _mole_claude_desktop_can_clean; then
+            local _MOLE_NAMED_APP_CACHE_PATTERN=Claude claude_cache_rc=0
+            _dev_safe_clean_process_guarded _claude_electron_cache_running "Claude" "Claude cache" \
+                "${claude_cache_targets[@]}" || claude_cache_rc=$?
+            [[ $claude_cache_rc -le 1 ]] || return "$claude_cache_rc"
+        fi
     fi
     # Qoder (VS Code fork, Electron)
     if [[ -d ~/Library/Application\ Support/Qoder ]]; then
