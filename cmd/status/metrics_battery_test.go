@@ -379,6 +379,13 @@ func TestCollectThermalReadsBatteryPackWhenTopLevelHasNoTemperature(t *testing.T
 	}
 }
 
+func TestParseAppleSmartBatteryThermalReadsColdBattery(t *testing.T) {
+	thermal := parseAppleSmartBatteryThermal(`  | |   "Temperature" = 750`)
+	if thermal.BatteryTemp != 7.5 {
+		t.Fatalf("expected 7.5°C, got %v", thermal.BatteryTemp)
+	}
+}
+
 func TestCollectThermalSkipsBatteryPackWhenTopLevelHasTemperature(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("battery thermal collection is darwin-only")
