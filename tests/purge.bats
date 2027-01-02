@@ -728,6 +728,54 @@ rc=2 ok=false"* ]]
     [ "${lines[1]}" = "kept" ]
 }
 
+@test "node_modules ignores the files pnpm writes after its install record (#2827)" {
+    local record=202601010000 later=202601010001 name dir edit
+    # Brackets are glob characters to find -path.
+    for name in 'pnpm[1]' npm; do
+        dir="$HOME/$name/node_modules"
+        mkdir -p "$dir/.bin/store" "$dir/.pnpm/a@1.0.0/node_modules/a" "$dir/a/.bin"
+        echo '{}' > "$HOME/$name/package.json"
+        touch -t 202501010000 "$dir/.pnpm/a@1.0.0/node_modules/a/index.js"
+    done
+    touch "$HOME/pnpm[1]/pnpm-lock.yaml" "$HOME/npm/package-lock.json"
+    touch -t "$record" "$HOME/pnpm[1]/node_modules/.modules.yaml" "$HOME/npm/node_modules/.package-lock.json"
+    dir="$HOME/pnpm[1]/node_modules"
+    printf '%s\n' '#!/bin/sh' 'exec node  "$basedir/../a/index.js" "$@"' > "$dir/.bin/a"
+    chmod +x "$dir/.bin/a"
+    touch -t "$later" "$dir/.pnpm/lock.yaml" "$dir/.pnpm-workspace-state-v1.json" "$dir/.bin/a"
+    purge_run 'mole_purge_refusal "$HOME/pnpm[1]/node_modules"; mole_purge_refusal "$HOME/npm/node_modules"'
+    [ "$output" = $'ok\nok' ] || { echo "install: $output"; return 1; }
+
+    # Anything else newer than the record is still an edit: a package file, the
+    # user's own program or notes in .bin, a shim elsewhere, a file named like
+    # a cache.
+    for edit in .pnpm/a@1.0.0/node_modules/a/index.js .pnpm/lock.yaml.bak .bin/local-migrate .bin/log-args .bin/notes.txt \
+        .bin/store/a a/.bin/a a/.pnpm-workspace-state-v1.json .vite; do
+        if [[ "$edit" == */a || "$edit" == .bin/notes.txt ]]; then
+            cp "$dir/.bin/a" "$dir/$edit"
+            [[ "$edit" == */a ]] || chmod -x "$dir/$edit"
+        elif [[ "$edit" == .bin/local-migrate ]]; then
+            printf '%s\n' '#!/bin/sh' 'psql "$@" < "$basedir/saved.sql"' > "$dir/$edit"
+            chmod +x "$dir/$edit"
+        elif [[ "$edit" == .bin/log-args ]]; then
+            printf '%s\n' '#!/bin/sh' 'exec >> "$basedir"/args.log && echo "$@"' > "$dir/$edit"
+            chmod +x "$dir/$edit"
+        else
+            echo mine > "$dir/$edit"
+            chmod +x "$dir/$edit"
+        fi
+        touch -t "$later" "$dir/$edit"
+        purge_run 'mole_purge_refusal "$HOME/pnpm[1]/node_modules"'
+        [ "$output" = "no lockfile record, or changed after install" ] || { echo "$edit: $output"; return 1; }
+        rm "$dir/$edit"
+    done
+    # npm links its .bin entries, so a newer regular file there is not its own.
+    cp "$dir/.bin/a" "$HOME/npm/node_modules/.bin/a"
+    touch -t "$later" "$HOME/npm/node_modules/.bin/a"
+    purge_run 'mole_purge_refusal "$HOME/npm/node_modules"'
+    [ "$output" = "no lockfile record, or changed after install" ] || { echo "npm: $output"; return 1; }
+}
+
 @test "mole_purge_load_roots skips home-root cloud sync folders during auto-discovery" {
     local d
     for d in Dropbox OneDrive MEGA Nextcloud "Nutstore Files" pCloudDrive; do
