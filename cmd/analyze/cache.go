@@ -48,12 +48,14 @@ import (
 // v18: other overview rows also keep filtered sizes separate from full browses.
 // v19: full Home scans use directory results instead of size-only overview snapshots.
 // v20: media, Photos, iMovie, and other-app container libraries stay closed without Full Disk Access.
-const cacheSchemaVersion = 20
+// v21: measurements record whether Full Disk Access was missing when they were taken.
+const cacheSchemaVersion = 21
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`
 	Partial       bool      `json:"partial,omitempty"`
 	Filtered      bool      `json:"filtered,omitempty"`
+	WithoutAccess bool      `json:"without_access,omitempty"`
 	Updated       time.Time `json:"updated"`
 	SchemaVersion int       `json:"schema_version"`
 }
@@ -206,6 +208,9 @@ func loadStoredOverviewMeasurement(path string) (int64, scanState, error) {
 		return 0, scanComplete, fmt.Errorf("snapshot cache unavailable")
 	}
 	if snapshot, ok := overviewSnapshotCache[path]; ok && snapshot.Size > 0 {
+		if snapshot.WithoutAccess && currentConsentGate().granted {
+			return 0, scanComplete, fmt.Errorf("snapshot predates Full Disk Access")
+		}
 		if stampWithin(time.Now(), snapshot.Updated, overviewCacheTTL) {
 			if snapshot.Partial {
 				return snapshot.Size, scanPartial, nil
@@ -224,13 +229,14 @@ func storeOverviewSize(path string, size int64) error {
 // storeOverviewMeasurement records a size; partial marks one that is missing
 // only folders the terminal is not allowed to read.
 func storeOverviewMeasurement(path string, size int64, partial bool) error {
-	return storeOverviewSnapshot(path, size, partial, false)
+	return storeOverviewSnapshot(path, size, partial, false, !currentConsentGate().granted)
 }
 
 // storeOverviewSnapshot records an overview size together with whether overview
 // exclusion rules (such as skipping ~/Library for Home or CloudStorage/Mobile
-// Documents for ~/Library) applied when measuring it.
-func storeOverviewSnapshot(path string, size int64, partial, filtered bool) error {
+// Documents for ~/Library) applied when measuring it, and whether Full Disk
+// Access was missing.
+func storeOverviewSnapshot(path string, size int64, partial, filtered, withoutAccess bool) error {
 	if path == "" || size <= 0 {
 		return fmt.Errorf("invalid overview size")
 	}
@@ -241,7 +247,7 @@ func storeOverviewSnapshot(path string, size int64, partial, filtered bool) erro
 		// while the recorded value still stands; the timestamp is only refreshed
 		// often enough to keep a live entry from aging out.
 		if existing, ok := overviewSnapshotCache[path]; ok && existing.Size == size && existing.Partial == partial &&
-			existing.Filtered == filtered &&
+			existing.Filtered == filtered && existing.WithoutAccess == withoutAccess &&
 			stampWithin(time.Now(), existing.Updated, overviewCacheTTL/overviewRefreshDivisor) {
 			return false
 		}
@@ -249,6 +255,7 @@ func storeOverviewSnapshot(path string, size int64, partial, filtered bool) erro
 			Size:          size,
 			Partial:       partial,
 			Filtered:      filtered,
+			WithoutAccess: withoutAccess,
 			Updated:       time.Now(),
 			SchemaVersion: cacheSchemaVersion,
 		}
@@ -778,6 +785,10 @@ func loadDirectoryCache(path string) (*cacheEntry, directoryVersion, error) {
 		}
 		return nil, directoryVersion{}, err
 	}
+	// Granting access changes no mtime, so nothing below would notice it.
+	if entry.WithoutAccess && currentConsentGate().granted {
+		return nil, directoryVersion{}, fmt.Errorf("cache expired: Full Disk Access was granted")
+	}
 	if entry.DirectoryID != current.directoryIdentity {
 		return nil, directoryVersion{}, fmt.Errorf("cache expired: directory identity changed")
 	}
@@ -872,6 +883,7 @@ func saveCacheToDiskWithOptions(publication *scanPublication, path string, resul
 		ScanTime:               time.Now(),
 		NeedsRefresh:           needsRefresh,
 		HasOverviewIgnoredDirs: result.hasOverviewIgnoredDirs,
+		WithoutAccess:          result.withoutAccess,
 		SchemaVersion:          cacheSchemaVersion,
 	}
 

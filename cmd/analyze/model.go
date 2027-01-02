@@ -105,6 +105,8 @@ type scanResult struct {
 	TotalFiles int64
 	// The overview omits these direct children even when a bounded browse listing drops them.
 	hasOverviewIgnoredDirs bool
+	// withoutAccess is true when the scan started without Full Disk Access.
+	withoutAccess bool
 	// hasSharedFiles means this tree encountered a hardlink or a fully
 	// shared clone. Its size depends on identities tracked by this scan,
 	// which a directory cache cannot replay for sibling directories.
@@ -132,6 +134,8 @@ type cacheEntry struct {
 	ScanTime               time.Time
 	NeedsRefresh           bool
 	HasOverviewIgnoredDirs bool
+	// WithoutAccess marks a scan that ran without Full Disk Access.
+	WithoutAccess bool
 	// SchemaVersion guards against reusing cache written by an older binary
 	// with different sizing semantics. Entries not at cacheSchemaVersion are
 	// rejected on load. Old caches decode this as 0.
@@ -265,6 +269,7 @@ type model struct {
 	largeOffset         int
 	overviewSizeCache   map[string]int64
 	oldDownloadsSize    map[string]int64 // Old Downloads' 90-day size, never the whole folder's
+	partialOverviewSize map[string]int64 // Sizes missing only folders the terminal may not read
 	overviewScanning    bool
 	overviewScanningSet map[string]*scanPublication // Track active measurements by identity
 	cachePublications   map[string]*scanPublication
@@ -389,6 +394,10 @@ func (m *model) fillMeasuredOverviewRows() {
 		if size, ok := m.measuredOverviewSize(entry.Path); ok {
 			entry.Size = size
 			entry.State = scanComplete
+		} else if size, ok := m.partialOverviewSize[entry.Path]; ok && !currentConsentGate().granted {
+			// Once access is granted the row stays pending and is measured again.
+			entry.Size = size
+			entry.State = scanPartial
 		}
 	}
 }

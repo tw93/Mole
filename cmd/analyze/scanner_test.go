@@ -201,6 +201,7 @@ func TestGetDirectorySizeFromDuSkippingImmediateChildDoesNotMeasureExcludedPath(
 func TestGetDirectorySizeFromDuMeasuresUserLibraryInOneTraversal(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("MOLE_HAS_FDA", "1")
 	library := filepath.Join(home, "Library")
 	writeFileWithSize(t, filepath.Join(library, "Application Support", "state.dat"), 4096)
 	writeFileWithSize(t, filepath.Join(library, "Caches", "cache.dat"), 8192)
