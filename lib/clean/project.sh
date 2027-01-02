@@ -109,6 +109,8 @@ discover_project_dirs() {
     for path in "${DEFAULT_PURGE_SEARCH_PATHS[@]}"; do
         mole_purge_agent_root_redirected "$path" && continue
         if [[ -d "$path" ]]; then
+            # A built-in name like ~/Projects can itself link into a sync folder.
+            mole_path_in_home_sync_folder "$path" && continue
             # Resolve to canonical casing to avoid duplicates on
             # case-insensitive filesystems (macOS APFS).
             discovered+=("$(mole_purge_resolve_path_case "$path")")
@@ -231,7 +233,7 @@ load_purge_config() {
         return "$config_status"
     fi
 
-    local line existing_path already_found
+    local line existing_path already_found path
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
         # mole_purge_read_paths_config already folds case variants to the
@@ -249,14 +251,9 @@ load_purge_config() {
         PURGE_SEARCH_PATHS+=("$line")
     done <<< "$config_paths"
 
-    if [[ ${#PURGE_SEARCH_PATHS[@]} -eq 0 ]]; then
-        # A file the user kept with no active paths asks for the defaults, as
-        # its template and `mo purge --paths` say; discovery would replace it.
-        if [[ $config_state -eq 0 ]]; then
-            PURGE_SEARCH_PATHS=("${DEFAULT_PURGE_SEARCH_PATHS[@]}")
-            return 0
-        fi
-
+    # A file the user kept with no active paths asks for the defaults, as its
+    # template and `mo purge --paths` say; discovery would replace it.
+    if [[ ${#PURGE_SEARCH_PATHS[@]} -eq 0 && $config_state -eq 1 ]]; then
         if [[ -t 1 ]] && [[ -z "${_PURGE_DISCOVERY_SILENT:-}" ]]; then
             echo -e "${GRAY}First run: discovering project directories...${NC}" >&2
         fi
@@ -283,9 +280,14 @@ load_purge_config() {
             else
                 warn_purge_config_write_failure
             fi
-        else
-            PURGE_SEARCH_PATHS=("${DEFAULT_PURGE_SEARCH_PATHS[@]}")
         fi
+    fi
+
+    if [[ ${#PURGE_SEARCH_PATHS[@]} -eq 0 ]]; then
+        for path in "${DEFAULT_PURGE_SEARCH_PATHS[@]}"; do
+            [[ -d "$path" ]] && mole_path_in_home_sync_folder "$path" && continue
+            PURGE_SEARCH_PATHS+=("$path")
+        done
     fi
 }
 
@@ -3335,7 +3337,7 @@ clean_project_artifacts() {
         return 0
     }
 
-    for path in "${PURGE_SEARCH_PATHS[@]}"; do
+    for path in "${PURGE_SEARCH_PATHS[@]+"${PURGE_SEARCH_PATHS[@]}"}"; do
         _reap_purge_scans false || scan_interrupt_status=$?
         [[ $scan_interrupt_status -ge 128 ]] && break
         if [[ -d "$path" ]]; then

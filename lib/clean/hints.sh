@@ -456,6 +456,7 @@ probe_project_artifact_hints() {
         if [[ "$configured_roots" == true ]]; then
             root=$(mole_purge_resolve_path_case "$root")
         else
+            mole_path_in_home_sync_folder "$root" && continue
             root=$(mole_resolve_path_case_only "$root")
         fi
         # In-place spinner text swap per root: a multi-second walk with a
