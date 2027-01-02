@@ -202,7 +202,11 @@ func newModel(path string, isOverview bool) model {
 	currentPath.Store("")
 	var diskFreeBytes int64
 	var stat syscall.Statfs_t
-	if err := syscall.Statfs(path, &stat); err == nil {
+	statPath := path
+	if !isOverview && currentConsentGate().isBlocked(statPath) {
+		statPath = "/"
+	}
+	if err := syscall.Statfs(statPath, &stat); err == nil {
 		diskFreeBytes = int64(stat.Bavail) * int64(stat.Bsize)
 	}
 

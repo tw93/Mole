@@ -53,6 +53,7 @@ func TestCreateInsightEntries(t *testing.T) {
 func TestCreateInsightEntriesIncludesOrbStackData(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("MOLE_HAS_FDA", "1")
 
 	orbstackData := filepath.Join(home, "Library", "Group Containers", "HUAQ24HBR6.dev.orbstack", "data")
 	if err := os.MkdirAll(orbstackData, 0755); err != nil {

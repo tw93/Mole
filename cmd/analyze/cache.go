@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,7 +47,8 @@ import (
 // v17: folded directories include their file counts in TotalFiles.
 // v18: other overview rows also keep filtered sizes separate from full browses.
 // v19: full Home scans use directory results instead of size-only overview snapshots.
-const cacheSchemaVersion = 19
+// v20: media, Photos, iMovie, and other-app container libraries stay closed without Full Disk Access.
+const cacheSchemaVersion = 20
 
 type overviewSizeSnapshot struct {
 	Size          int64     `json:"size"`
@@ -727,6 +729,9 @@ type directoryVersion struct {
 }
 
 func readDirectoryVersion(path string) (directoryVersion, error) {
+	if currentConsentGate().isBlocked(path) {
+		return directoryVersion{}, &os.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return directoryVersion{}, err
@@ -759,6 +764,9 @@ func (v directoryVersion) changed(path string) bool {
 }
 
 func loadDirectoryCache(path string) (*cacheEntry, directoryVersion, error) {
+	if currentConsentGate().isBlocked(path) {
+		return nil, directoryVersion{}, &os.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+	}
 	entry, err := loadRawCacheFromDisk(path)
 	if err != nil {
 		return nil, directoryVersion{}, err
@@ -957,10 +965,12 @@ func invalidateCacheAncestry(paths []string) {
 // sizes. See #812.
 func invalidateCacheTree(path string) {
 	paths := []string{path}
-	if children, err := os.ReadDir(path); err == nil {
-		for _, child := range children {
-			if child.IsDir() {
-				paths = append(paths, filepath.Join(path, child.Name()))
+	if !currentConsentGate().isBlocked(path) {
+		if children, err := os.ReadDir(path); err == nil {
+			for _, child := range children {
+				if child.IsDir() {
+					paths = append(paths, filepath.Join(path, child.Name()))
+				}
 			}
 		}
 	}
