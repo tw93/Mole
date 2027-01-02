@@ -58,6 +58,48 @@ func TestPerformScanForJSONIncludesAllEntriesAndLargeFiles(t *testing.T) {
 	}
 }
 
+func TestAnalyzeBreaksTopFilesTiesByFullPath(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The larger file wins on size. The nested file reaches the live scan
+	// after the root files fill the list, but wins their tie on full path.
+	want := []string{filepath.Join(root, "z.bin"), filepath.Join(root, "a", "z.bin")}
+	for i := range maxLargeFiles {
+		want = append(want, filepath.Join(root, fmt.Sprintf("part-%02d.bin", i)))
+	}
+	data := make([]byte, 2*largeFileWarmupMinSize)
+	for i, path := range want {
+		if i > 0 {
+			data = data[:largeFileWarmupMinSize]
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := performDirectoryScanForJSON(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := completeListing(t, newModel(root, false))
+	for source, files := range map[string][]jsonFileEntry{
+		"JSON": result.LargeFiles,
+		"TUI":  jsonFileEntriesFromFileEntries(m.largeFiles),
+	} {
+		if len(files) != maxLargeFiles {
+			t.Fatalf("%s returned %d large files, want %d", source, len(files), maxLargeFiles)
+		}
+		for i, file := range files {
+			if file.Path != want[i] {
+				t.Errorf("%s row %d = %q, want %q", source, i, file.Path, want[i])
+				break
+			}
+		}
+	}
+}
+
 func TestPerformScanForJSONCountsFilesInsideFoldedDirectories(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"top", "node_modules/pkg/a", "src/b", "src/.venv/lib/c"} {

@@ -363,6 +363,7 @@ Source: Mole CLI (Windows) `bb4f2353` (#2033). `Get-TreeItemsNoFollow` attaches 
 | CLI-SYNC-44 | Identify the largest memory user independently of CPU rank (I-59) | Implemented in source | Following Mole CLI (macOS) `1634b745` and Mole CLI (Linux) `4f2760d5`, Mole CLI (Windows) uses the full process sample in `cmd/status/metrics.go` for the memory pressure message. The CPU list and JSON stay unchanged. See [I-59](docs/incidents.md#incidents). |
 | CLI-SYNC-45 | Remeasure parent folders after a refresh in Analyze (I-60) | Implemented in source | Following Mole CLI (Linux) `bfb46eb9` (#2842), Mole CLI (Windows) refreshes parent listings on Back and drops cached ancestors in `cmd/analyze/update.go`. Windows keeps this cache in memory only. See [I-60](docs/incidents.md#incidents). |
 | CLI-SYNC-46 | Match equivalent Unicode names in Analyze (I-62) | Implemented in source | Following Mole CLI (macOS) `1d3c4803` (#2775) and Mole CLI (Linux) `4f2760d5`, Mole CLI (Windows) normalizes only comparison text in `cmd/analyze/model.go`. Both path separators keep cross-folder queries on the full displayed path. See [I-62](docs/incidents.md#incidents). |
+| CLI-SYNC-47 | Keep equally sized entries in a consistent order in Analyze (I-64) | Implemented in source | Mole CLI (Windows) `3739b507` uses full paths to break ties both when choosing which rows to keep and when sorting them, as in Mole CLI (macOS) `8aeddbbe` and Mole CLI (Linux) at `f924c031`. See [I-64](docs/incidents.md#incidents). |
 
 ## Verification and delivery
 
