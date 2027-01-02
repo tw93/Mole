@@ -389,6 +389,34 @@ func TestValidateTrashTargetAllowsChildrenOfOtherUserHomes(t *testing.T) {
 	}
 }
 
+func TestMountPointsAreNotTrashTargets(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "volume-link")
+	if err := os.Symlink("/System/Volumes/Data", link); err != nil {
+		t.Fatal(err)
+	}
+	parentLink := filepath.Join(dir, "volumes")
+	if err := os.Symlink("/System/Volumes", parentLink); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		"/":                              true,
+		"/system/volumes/data":           true,
+		parentLink + "/Data":             true,
+		"/.nofollow/System/Volumes/Data": true,
+		"/System/Volumes/Data":           true,
+		"/System/Volumes/Data/":          true,
+		"/usr":                           false,
+		dir:                              false,
+		link:                             false,
+		dir + "/absent":                  false,
+	} {
+		if got := isMountPointPath(path); got != want {
+			t.Errorf("isMountPointPath(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
 func TestValidateTrashTargetRejectsSymlinkToCriticalRoot(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

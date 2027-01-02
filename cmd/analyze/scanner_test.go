@@ -46,6 +46,14 @@ func TestMergeSpotlightMatchesKeepsBothSourcesWithinLimit(t *testing.T) {
 		t.Fatalf("expected the current size once, ahead of the smaller file: %+v", got)
 	}
 
+	// Spotlight returns the decomposed spelling of a composed name.
+	composed := fileEntry{Name: "caf\u00e9", Path: "/caf\u00e9", Size: 2 << 20}
+	decomposed := fileEntry{Name: "cafe\u0301", Path: "/cafe\u0301", Size: 150 << 20}
+	got = mergeSpotlightMatches([]fileEntry{composed}, []fileEntry{decomposed})
+	if want := (fileEntry{Name: composed.Name, Path: composed.Path, Size: decomposed.Size}); !reflect.DeepEqual(got, []fileEntry{want}) {
+		t.Fatalf("an accented name must be listed once under its walked path: %+v", got)
+	}
+
 	var full []fileEntry
 	for i := range maxLargeFiles {
 		full = append(full, fileEntry{Path: fmt.Sprintf("/match-%02d", i), Size: 150 << 20})
@@ -53,6 +61,33 @@ func TestMergeSpotlightMatchesKeepsBothSourcesWithinLimit(t *testing.T) {
 	got = mergeSpotlightMatches([]fileEntry{walked}, full)
 	if !reflect.DeepEqual(got, full) {
 		t.Fatalf("merged results should keep the largest %d: %+v", maxLargeFiles, got)
+	}
+}
+
+func TestSpotlightPreservesFilenameBytes(t *testing.T) {
+	root := t.TempDir()
+	if isInFoldedDir(root) {
+		t.Skipf("Spotlight ignores folded directory %s", root)
+	}
+	prefix := filepath.Join(root, "video")
+	multiline := prefix + "\ntake.mov"
+	padded := prefix + " "
+	writeFileWithSize(t, prefix, 16384)
+	writeFileWithSize(t, multiline, 8192)
+	writeFileWithSize(t, padded, 4096)
+
+	original := spotlightQueryRunner
+	t.Cleanup(func() { spotlightQueryRunner = original })
+	spotlightQueryRunner = func(context.Context, string, string) ([]byte, error) {
+		// The incomplete final record also names an existing file.
+		return []byte(multiline + "\x00" + padded + "\x00" + prefix), nil
+	}
+	got, err := findLargeFilesWithSpotlight(t.Context(), root, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Path != multiline || got[1].Path != padded {
+		t.Fatalf("got %+v, want %q and %q", got, multiline, padded)
 	}
 }
 
@@ -77,7 +112,7 @@ func TestSpotlightSkipsHardlinksAlreadyCountedByWalk(t *testing.T) {
 	original := spotlightQueryRunner
 	t.Cleanup(func() { spotlightQueryRunner = original })
 	spotlightQueryRunner = func(context.Context, string, string) ([]byte, error) {
-		return []byte(link + "\n" + other + "\n"), nil
+		return []byte(link + "\x00" + other + "\x00"), nil
 	}
 	got, err := findLargeFilesWithSpotlight(context.Background(), root, 1, &seen)
 	if err != nil {

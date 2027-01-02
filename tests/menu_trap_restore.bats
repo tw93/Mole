@@ -229,6 +229,9 @@ leave_alt_screen() { :; }
 stty() { :; }
 tput() { if [[ "$1" == cols ]]; then echo "$COLUMNS"; else echo "$LINES"; fi; }
 read_key() { echo QUIT; }
+# Keep the trace out of the rendered controls, even inside command substitutions.
+exec 3>&1
+awk() { printf '%s\n' "${FUNCNAME[*]}" >&3; command awk "$@"; }
 items=()
 for ((i=0; i<40; i++)); do items+=("App $i"); done
 MOLE_MENU_META_SIZEKB=1
@@ -255,10 +258,12 @@ for columns in browse_cols:
 for columns in search_cols:
     case_lines.append(f'search\t{columns}\t-\t-')
 
-env = dict(os.environ, LC_ALL='C')
+# Exercise the color codes even when running this file directly without a TTY.
+env = dict(os.environ, LC_ALL='C', MOLE_TEST_NO_AUTH='1', NO_COLOR='')
 result = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-c', script],
                         input='\n'.join(case_lines) + '\n',
                         env=env, capture_output=True, text=True, check=True)
+assert 'render_controls' not in result.stdout, 'footer width measurement spawned awk'
 ansi = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 chunks = re.split(r'===CASE:(browse|search):(\d+):([^:]+):([^=]+)===\n', result.stderr)
 cases = 0
@@ -283,6 +288,9 @@ for idx in range(1, len(chunks), 5):
             assert '/ Search' in footer, (columns, controls)
         if columns == 54:
             assert 'S ' not in footer and 'O ' not in footer and 'h/l Page' not in footer, controls
+        if columns == 67 and mode == 'size' and select_all == 'false':
+            # Exactly fits only when all three arrows count as one cell each.
+            assert '↑↓' in footer and 'O ' in footer, controls
         if columns == 120:
             for key in ('↑↓', 'S ', 'O ', '/ Search', 'h/l Page'):
                 assert key in footer, (key, controls)

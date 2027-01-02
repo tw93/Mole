@@ -304,7 +304,7 @@ func moveToTrashViaFinder(absPath string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), trashTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "osascript", "-e", script)
+	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", script)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
@@ -326,7 +326,28 @@ func validateTrashTarget(path string) error {
 	if resolvedPath, err := filepath.EvalSymlinks(path); err == nil && isProtectedAnalyzeDeletePath(resolvedPath) {
 		return fmt.Errorf("protected path cannot be deleted: %s", path)
 	}
+	if isMountPointPath(path) {
+		return fmt.Errorf("mount point cannot be deleted: %s", path)
+	}
 	return nil
+}
+
+// isMountPointPath reports whether path is itself where a volume is mounted, as
+// a row of `mo analyze /Volumes` is. macOS refuses to trash one, after which the
+// Finder fallback would act on the whole volume. Comparing the items, not their
+// names, covers every spelling; a link to a volume is its own item and stays
+// deletable.
+func isMountPointPath(path string) bool {
+	var fs unix.Statfs_t
+	if err := unix.Statfs(path, &fs); err != nil {
+		return false
+	}
+	item, err := os.Lstat(filepath.Clean(path))
+	if err != nil {
+		return false
+	}
+	mount, err := os.Lstat(unix.ByteSliceToString(fs.Mntonname[:]))
+	return err == nil && os.SameFile(item, mount)
 }
 
 func isProtectedAnalyzeDeletePath(path string) bool {

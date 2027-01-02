@@ -2162,6 +2162,33 @@ SCRIPT
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "purge keeps a Terragrunt cache that holds local Terraform state or its backups" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+purge_artifact_in_use() { return 1; }
+purge_artifact_launch_agent_protected() { return 1; }
+for state in terraform.tfstate terraform.tfstate.backup terraform.tfstate.1700000000.backup errored.tfstate \
+    prod.tfstate.bak PROD.TFSTATE terraform.tfstate.d/dev/terraform.tfstate \
+    .terraform/terraform.tfstate.d/dev/terraform.tfstate; do
+    project="$HOME/www/${state//\//-}"
+    cache="$project/.terragrunt-cache"
+    module="$cache/hash/source"
+    mkdir -p "$module/.terraform/providers" "$module/terraform.tfstate.d/dev" "$module/.terraform/terraform.tfstate.d/dev"
+    touch "$project/terragrunt.hcl" "$module/.terraform/terraform.tfstate" \
+        "$module/.terraform/terraform.tfstate.backup" "$module/.terraform/providers/plugin"
+    # The backend record alone is written again by init.
+    rc=0
+    is_protected_purge_artifact "$cache" || rc=$?
+    [[ $rc -eq 1 ]] || { echo "provider cache refused: $rc"; exit 1; }
+    touch "$module/$state"
+    is_protected_purge_artifact "$cache" || { echo "offered: $state"; exit 1; }
+    [[ "$PURGE_PROTECTION_UNVERIFIED" == false ]] || exit 1
+done
+SCRIPT
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
 @test "is_protected_purge_artifact checks node_modules authored content and newer edits in one find walk" {
     run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'SCRIPT'
 set -euo pipefail
@@ -2201,6 +2228,10 @@ find_calls=$(wc -l < "$find_log" | tr -d ' ')
 [[ "$find_calls" -eq 1 ]] || { echo "expected 1 merged find walk for symlinked path, got $find_calls"; cat "$find_log"; exit 1; }
 
 # Authored content nested inside build caches must still be caught.
+touch -t 202401010000 "$proj/node_modules/.cache/nested/errored.tfstate"
+is_protected_purge_artifact "$proj/node_modules" || { echo "missed a state file in .cache"; exit 1; }
+rm -f "$proj/node_modules/.cache/nested/errored.tfstate"
+
 touch -t 202401010000 "$proj/node_modules/.vite/sol-keypair.json"
 : > "$find_log"
 rc=0
@@ -2318,6 +2349,37 @@ SCRIPT
     wait "$holder" 2> /dev/null || true
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [ "$output" = $'active=0\nother/active=1\nidle=1' ] || { echo "$output"; return 1; }
+}
+
+@test "purge anchors relative project arguments below a non-ASCII parent" {
+    # lsof spells the parent \xHH in the C locale while pgrep prints the
+    # argument raw, so the joined path never matched the project.
+    local root="$BATS_TEST_TMPDIR/项目 é" suffix="$$"
+    root="${root// /-}"
+    mkdir -p "$root/tools" "$root/active-$suffix" "$root/idle-$suffix" "$root/other/active-$suffix" "$root/目录-$suffix"
+    (cd "$root" && exec /usr/bin/perl -e 'sleep 20' "active-$suffix/server.py") &
+    local holder=$!
+    (cd "$root/tools" && exec /usr/bin/perl -e 'sleep 20' "../目录-$suffix/server.py") &
+    local second=$!
+    sleep 0.2
+    run env ROOT="$root" SUFFIX="$suffix" HOLDERS="$holder,$second" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash <<'SCRIPT'
+set -euo pipefail
+export LC_ALL=C LANG=C
+source "$PROJECT_ROOT/lib/clean/project.sh"
+root=$(cd "$ROOT" && pwd -P)
+for locale in C en_US.UTF-8; do
+    _PURGE_OPEN_SNAPSHOT=$(LC_ALL="$locale" /usr/sbin/lsof -a -p "$HOLDERS" -d cwd -Fpfn 2> /dev/null)
+    for project in active 目录 other/active idle; do
+        rc=0
+        purge_node_project_running "$root/$project-$SUFFIX" || rc=$?
+        echo "$locale:$project=$rc"
+    done
+done
+SCRIPT
+    kill "$holder" "$second" 2> /dev/null || true
+    wait "$holder" "$second" 2> /dev/null || true
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = $'C:active=0\nC:目录=0\nC:other/active=1\nC:idle=1\nen_US.UTF-8:active=0\nen_US.UTF-8:目录=0\nen_US.UTF-8:other/active=1\nen_US.UTF-8:idle=1' ] || { echo "$output"; return 1; }
 }
 
 @test "purge relative argument check reads only the current user's processes" {
