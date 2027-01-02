@@ -209,6 +209,72 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "bundle_has_installed_app ignores valid Info.plist files without CFBundleIdentifier (#2872)" {
+    make_app "$FAKE_APPS/Alpha.app" "com.example.alpha"
+    mkdir -p "$FAKE_APPS/NoID.app/Contents"
+    cat > "$FAKE_APPS/NoID.app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleName</key><string>NoID</string></dict></plist>
+PLIST
+    make_app "$FAKE_APPS/Gamma.app" "com.example.gamma"
+
+    run env FAKE_APPS="$FAKE_APPS" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<EOF
+$(prelude)
+rc=0
+bundle_has_installed_app "com.example.alpha" || rc=\$?
+printf 'ALPHA=%s\n' "\$rc"
+rc=0
+bundle_has_installed_app "com.example.gamma" || rc=\$?
+printf 'GAMMA=%s\n' "\$rc"
+rc=0
+bundle_has_installed_app "com.ghost.app" || rc=\$?
+printf 'GHOST=%s\n' "\$rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"ALPHA=0"* ]] || return 1
+    [[ "$output" == *"GAMMA=0"* ]] || return 1
+    [[ "$output" == *"GHOST=1"* ]] || return 1
+}
+
+@test "bundle_has_installed_app handles an app root containing only valid ID-less plists (#2872)" {
+    mkdir -p "$FAKE_APPS/OnlyNoID.app/Contents"
+    cat > "$FAKE_APPS/OnlyNoID.app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleName</key><string>OnlyNoID</string></dict></plist>
+PLIST
+
+    run env FAKE_APPS="$FAKE_APPS" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<EOF
+$(prelude)
+rc=0
+bundle_has_installed_app "com.ghost.app" || rc=\$?
+printf 'GHOST=%s\n' "\$rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"GHOST=1"* ]] || return 1
+}
+
+@test "bundle_has_installed_app stays unknown when a corrupt plist sits beside a valid ID-less plist (#2872)" {
+    make_app "$FAKE_APPS/Alpha.app" "com.example.alpha"
+    mkdir -p "$FAKE_APPS/NoID.app/Contents" "$FAKE_APPS/Broken.app/Contents"
+    cat > "$FAKE_APPS/NoID.app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleName</key><string>NoID</string></dict></plist>
+PLIST
+    printf 'not a plist' > "$FAKE_APPS/Broken.app/Contents/Info.plist"
+
+    run env FAKE_APPS="$FAKE_APPS" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<EOF
+$(prelude)
+bundle_has_installed_app "com.ghost.app"
+EOF
+
+    [ "$status" -eq 0 ]
+}
+
 @test "bundle_has_installed_app finds parent app via .helper suffix (issue #753)" {
     make_app "$FAKE_APPS/AlDente Pro.app" "com.apphousekitchen.aldente-pro"
 

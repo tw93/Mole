@@ -230,14 +230,19 @@ func collectProcessesWithPS() (processSample, error) {
 }
 
 func parseProcessOutputStrict(raw string) ([]ProcessInfo, error) {
-	rows := strings.Split(strings.TrimSpace(raw), "\n")
-	if len(rows) == 0 || (len(rows) == 1 && rows[0] == "") {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
 		return nil, fmt.Errorf("empty ps process table")
 	}
 
-	procs := make([]ProcessInfo, 0, len(rows))
-	for _, row := range rows {
-		fields := strings.Fields(row)
+	procs := make([]ProcessInfo, 0, strings.Count(raw, "\n")+1)
+	// Reuse the field buffer across rows, including commands with spaces.
+	fields := make([]string, 0, 7)
+	for row := range strings.SplitSeq(raw, "\n") {
+		fields = fields[:0]
+		for field := range strings.FieldsSeq(row) {
+			fields = append(fields, field)
+		}
 		if len(fields) < 7 || !isProcessStateToken(fields[2]) {
 			return nil, fmt.Errorf("unexpected ps process row")
 		}

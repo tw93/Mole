@@ -1247,8 +1247,21 @@ clean_dingtalk() {
 # AI assistants.
 clean_ai_apps() {
     safe_clean ~/Library/Caches/com.openai.chat/* "ChatGPT cache"
-    safe_clean ~/Library/Caches/com.anthropic.claudefordesktop/* "Claude desktop cache"
-    safe_clean ~/Library/Logs/Claude/* "Claude logs"
+    if [[ -z "${_MOLE_CLAUDE_REVIEW_ROOTS[0]:-}" ]]; then
+        safe_clean ~/Library/Caches/com.anthropic.claudefordesktop/* "Claude desktop cache"
+        safe_clean ~/Library/Logs/Claude/* "Claude logs"
+    elif _mole_claude_desktop_can_clean; then
+        local _MOLE_CLAUDE_PREVIOUS_FINAL_GUARD="${_MOLE_SAFE_REMOVE_FINAL_GUARD:-}" claude_rc=0
+        _MOLE_SAFE_REMOVE_FINAL_GUARD=_mole_claude_desktop_final_guard \
+            safe_clean_guarded _mole_claude_desktop_can_clean \
+            ~/Library/Caches/com.anthropic.claudefordesktop/* "Claude desktop cache" || claude_rc=$?
+        mole_rc_timeout_or_signal "$claude_rc" && return "$claude_rc"
+        claude_rc=0
+        _MOLE_SAFE_REMOVE_FINAL_GUARD=_mole_claude_desktop_final_guard \
+            safe_clean_guarded _mole_claude_desktop_can_clean \
+            ~/Library/Logs/Claude/* "Claude logs" || claude_rc=$?
+        mole_rc_timeout_or_signal "$claude_rc" && return "$claude_rc"
+    fi
     safe_clean ~/Library/Caches/com.lmstudio.lmstudio/* "LM Studio cache"
     # LM Studio <=0.3.5 used ~/.cache/lm-studio as its complete home directory,
     # including models, presets, chats, and runtime state. LM Studio moved new

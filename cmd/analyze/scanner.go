@@ -26,7 +26,7 @@ import (
 )
 
 var spotlightQueryRunner = func(ctx context.Context, root, query string) ([]byte, error) {
-	return exec.CommandContext(ctx, "/usr/bin/mdfind", "-onlyin", root, query).Output()
+	return exec.CommandContext(ctx, "/usr/bin/mdfind", "-0", "-onlyin", root, query).Output()
 }
 
 // scanFailures retains only the first failure, even for a large unreadable tree,
@@ -883,15 +883,21 @@ func findLargeFilesWithSpotlight(ctx context.Context, root string, minSize int64
 	h := &largeFileHeap{}
 	heap.Init(h)
 
-	for line := range strings.Lines(strings.TrimSpace(string(output))) {
+	// Spaces and newlines are legal in a filename. Only a NUL from
+	// mdfind -0 ends a complete path.
+	for len(output) > 0 {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		// strings.Lines keeps the terminator; a path with it never stats.
-		line = strings.TrimSuffix(line, "\n")
-		if line == "" {
+		record, rest, ok := bytes.Cut(output, []byte{0})
+		if !ok {
+			break
+		}
+		output = rest
+		if len(record) == 0 {
 			continue
 		}
+		line := string(record)
 
 		// Filter code files first (cheap).
 		if shouldSkipFileForLargeTracking(line) {
@@ -1141,16 +1147,16 @@ func runDuTargets(ctx context.Context, labelPath string, targets []string, ignor
 	return kb * 1024, nil
 }
 
-func getDirectoriesSizeFromDu(ctx context.Context, labelPath string, targets []string, timeout time.Duration) (int64, error) {
+func validateDuTargets(labelPath string, targets []string) error {
 	if err := validatePath(labelPath); err != nil {
-		return 0, err
+		return err
 	}
 	for _, target := range targets {
 		if err := validatePath(target); err != nil {
-			return 0, err
+			return err
 		}
 	}
-	return runDuTargets(ctx, labelPath, targets, nil, timeout)
+	return nil
 }
 
 func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path string, excludePath string, ignoreNames []string, timeout time.Duration) (int64, error) {
@@ -1348,10 +1354,13 @@ func getDirectorySizeFromDuSkippingImmediateChild(ctx context.Context, path stri
 }
 
 func getDirectoryLogicalSizeWithExclude(ctx context.Context, path string, excludePath string, ignoreNames []string) (int64, error) {
+	return walkDirectorySize(ctx, path, excludePath, ignoreNames, new(sync.Map))
+}
+
+func walkDirectorySize(ctx context.Context, path string, excludePath string, ignoreNames []string, seen *sync.Map) (int64, error) {
 	var total int64
 	var failures scanFailures
 	rootDevice := scanDeviceOf(path)
-	var seen sync.Map
 	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -1381,7 +1390,7 @@ func getDirectoryLogicalSizeWithExclude(ctx context.Context, path string, exclud
 			failures.record(err)
 			return nil
 		}
-		size, _ := countableFileSize(p, info, &seen)
+		size, _ := countableFileSize(p, info, seen)
 		total += size
 		return nil
 	})

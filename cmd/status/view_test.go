@@ -1284,6 +1284,16 @@ func TestStatusDiagnosisLineDoesNotNameUnknownMemoryProcess(t *testing.T) {
 	}
 }
 
+func TestStatusDiagnosisLineExcludesPurgeableFromFree(t *testing.T) {
+	// Finder counts 25G as free here, and 20G of that is purgeable.
+	disk := DiskStatus{Mount: "/", Total: 500 << 30, Used: 475 << 30, UsedPercent: 95, Purgeable: 20 << 30}
+
+	got := statusDiagnosisLine(MetricsSnapshot{Disks: []DiskStatus{disk}})
+	if got != "Disk low, 5G free" {
+		t.Fatalf("statusDiagnosisLine() = %q, want the free space the Disk card shows", got)
+	}
+}
+
 func TestStatusDiagnosisLineFallsBackToAllClear(t *testing.T) {
 	m := MetricsSnapshot{
 		CPU:            CPUStatus{Usage: 10},

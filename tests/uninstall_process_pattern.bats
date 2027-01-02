@@ -142,6 +142,38 @@ EOF
 	}
 }
 
+@test "force_kill_app quits an iPhone or iPad app only by its bundle id" {
+	# Every Flutter app ships its executable as Runner, so a kill by that name
+	# would reach another open app.
+	local app="$HOME/Applications/My Events.app"
+	mkdir -p "$app/Wrapper/Runner.app"
+	make_app_fixture "$HOME/fixture.app" 'Runner' 'com.example.events'
+	mv "$HOME/fixture.app/Contents/Info.plist" "$app/Wrapper/Runner.app/Info.plist"
+
+	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0 /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+pgrep() { echo "pgrep $*" >> "$HOME/name-trace"; return 0; }
+pkill() { echo "pkill $*" >> "$HOME/name-trace"; return 0; }
+run_with_timeout() { shift; "$@"; }
+sleep() { :; }
+osascript() {
+	if [[ "$2" == 'tell application id "com.example.events" to quit' ]]; then
+		: > "$HOME/quit"
+	elif [[ "$2" == 'application id "com.example.events" is running' ]]; then
+		[[ -e "$HOME/quit" ]] && echo false || echo true
+	else
+		return 1
+	fi
+}
+force_kill_app "My Events" "$HOME/Applications/My Events.app" || exit 11
+[[ -e "$HOME/quit" ]] || exit 12
+[[ ! -e "$HOME/name-trace" ]] || { cat "$HOME/name-trace"; exit 13; }
+EOF
+
+	[ "$status" -eq 0 ] || { echo "status=$status"; echo "$output"; return 1; }
+}
+
 @test "uninstall preview probes the executable name as a literal" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail

@@ -318,6 +318,39 @@ EOF
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
+@test "mole_pgrep_any reuses only a not-running answer, and never an inherited one" {
+    run env PROJECT_ROOT="$PROJECT_ROOT" _MOLE_PREVIEW_IDLE_PROBES=$'\n-x Browser\n' \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+pgrep_rc=0
+pgrep() { printf x >> "$HOME/reuse-calls"; return "$pgrep_rc"; }
+ask() {
+    local rc=0
+    : > "$HOME/reuse-calls"
+    mole_pgrep_any "$@" || rc=$?
+    printf '%s:%s ' "$rc" "$(wc -c < "$HOME/reuse-calls" | tr -d ' ')"
+}
+ask -x Browser
+_MOLE_PREVIEW_IDLE_PROBES=$'\n'
+ask -x Browser
+pgrep_rc=3
+ask -x Browser
+ask -x Browser
+pgrep_rc=1
+ask -x Browser
+pgrep_rc=0
+ask -x Browser
+ask -x "Browser Helper"
+ask -f Browser
+EOF
+
+    # Inherited: asked. Running and unknown: asked every time. Not running:
+    # asked once, then reused for that exact question only.
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = "0:1 0:1 2:1 2:1 1:1 1:0 0:1 0:1 " ] || { echo "$output"; return 1; }
+}
+
 @test "xcode_build_tooling_process_state reports reliable no-match" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -949,6 +982,32 @@ EOF
 
     result=$(HOME="$HOME" /bin/bash --noprofile --norc -c "source '$PROJECT_ROOT/lib/core/common.sh'; should_protect_data 'com.example.RegularApp' && echo 'protected' || echo 'not-protected'")
     [ "$result" = "not-protected" ]
+}
+
+@test "should_protect_path keeps a protected product's folders as the product spells them" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF2'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+for name in Backblaze BackblazeGUIInstaller Dropbox Tailscale ZeroTier NordVPN ExpressVPN \
+    ProtonVPN Surfshark Windscribe "Mullvad VPN" NekoRay nekoray WireGuard; do
+    for root in "$HOME/Library/Logs" "$HOME/Library/Caches" "/Library/Logs"; do
+        should_protect_path "$root/$name" || { echo "exposed: $root/$name"; exit 1; }
+        should_protect_path "$root/$name/inner.log" || { echo "exposed: $root/$name/inner.log"; exit 1; }
+    done
+done
+for path in "/Library/Backblaze.bzpkg" "/Library/Application Support/ZeroTier/One"; do
+    should_protect_path "$path" || { echo "exposed: $path"; exit 1; }
+done
+# A project that lives in Dropbox, is named after one of them, or both, stays
+# purgeable, and so does what Xcode built from it.
+for path in "$HOME/Dropbox/app/node_modules" "$HOME/Library/CloudStorage/Dropbox/app/node_modules" \
+    "$HOME/Library/CloudStorage/Dropbox/Tailscale-tools/node_modules" \
+    "$HOME/Library/Developer/Xcode/DerivedData/MullvadVPN-abcd" \
+    "$HOME/www/Tailscale-tools/node_modules" "$HOME/Library/Caches/Ordinary"; do
+    ! should_protect_path "$path" || { echo "kept: $path"; exit 1; }
+done
+EOF2
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "protected bundle alternation matches exactly what each pattern matches alone" {

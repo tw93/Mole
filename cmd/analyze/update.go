@@ -185,6 +185,45 @@ func (m *model) noteLiveCursorMove() {
 	}
 }
 
+// Bubble Tea builds a view after every update. Apply ready events in order
+// without waiting for more, and yield regularly so keys and ticks get a turn.
+func (m model) updateLiveScan(msg liveScanEventMsg) (tea.Model, tea.Cmd) {
+	const batchLimit = 32
+	for n := 1; ; n++ {
+		if !m.isCurrentLiveScan(msg.id, msg.path) {
+			return m, nil
+		}
+		switch msg.kind {
+		case liveScanChildProgress:
+			m.applyLiveChildProgress(msg.entry)
+		case liveScanChildDone:
+			m.applyLiveChildUpdate(msg.entry, msg.result)
+		case liveScanComplete:
+			m.finishLiveScan(msg.result)
+			return m, nil
+		case liveScanFailed:
+			m.applyLiveChildUpdate(msg.entry, scanResult{State: scanUnavailable})
+			// End the batch before another child overwrites the failure status.
+			m.status = fmt.Sprintf("Scan failed: %v", msg.err)
+			return m, waitLiveScanEventCmd(m.liveScanEvents)
+		default:
+			return m, waitLiveScanEventCmd(m.liveScanEvents)
+		}
+		if n == batchLimit {
+			return m, waitLiveScanEventCmd(m.liveScanEvents)
+		}
+		select {
+		case next, ok := <-m.liveScanEvents:
+			if !ok {
+				return m, nil
+			}
+			msg = next
+		default:
+			return m, waitLiveScanEventCmd(m.liveScanEvents)
+		}
+	}
+}
+
 func (m *model) applyLiveChildProgress(entry dirEntry) {
 	m.applyLiveChildSize(entry, false, scanResult{})
 }
@@ -715,26 +754,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.clampEntrySelection()
 		return m, waitLiveScanEventCmd(msg.events)
 	case liveScanEventMsg:
-		if !m.isCurrentLiveScan(msg.id, msg.path) {
-			return m, nil
-		}
-		switch msg.kind {
-		case liveScanChildProgress:
-			m.applyLiveChildProgress(msg.entry)
-			return m, waitLiveScanEventCmd(m.liveScanEvents)
-		case liveScanChildDone:
-			m.applyLiveChildUpdate(msg.entry, msg.result)
-			return m, waitLiveScanEventCmd(m.liveScanEvents)
-		case liveScanComplete:
-			m.finishLiveScan(msg.result)
-			return m, nil
-		case liveScanFailed:
-			m.applyLiveChildUpdate(msg.entry, scanResult{State: scanUnavailable})
-			m.status = fmt.Sprintf("Scan failed: %v", msg.err)
-			return m, waitLiveScanEventCmd(m.liveScanEvents)
-		default:
-			return m, waitLiveScanEventCmd(m.liveScanEvents)
-		}
+		return m.updateLiveScan(msg)
 	case overviewSizeMsg:
 		if m.overviewScanningSet[msg.Path] != msg.publication {
 			return m, nil
