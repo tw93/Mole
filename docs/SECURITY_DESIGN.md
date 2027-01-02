@@ -206,11 +206,10 @@ permanently; `mo uninstall --permanent` opts out of Trash, and
 `mo analyze` always uses Trash.
 
 The `trash` and `osascript` calls use a 30-second timeout (`trashTimeout`)
-so a hung Finder can't wedge the binary, and the Finder path escapes both
-`\\` and `"` in the path before substituting into the AppleScript
-literal. Defense in depth: `validateTrashTarget` (which wraps
-`validatePath`) runs on the raw path and again on the resolved absolute path
-before any of the three routes, so even if escape logic missed a case, a
+so a hung Finder can't wedge the binary, and the Finder fallback passes the
+path to `osascript` as an argument, never as script text. Defense in depth:
+`validateTrashTarget` (which wraps `validatePath`) runs on the raw path and
+again on the resolved absolute path before any of the three routes, so a
 path containing `..` or null bytes is rejected before it reaches Finder.
 
 ## Layer 5: Test mode + dry run + property tests

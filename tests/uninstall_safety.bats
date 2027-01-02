@@ -292,7 +292,9 @@ run_with_timeout() {
 	case "$1" in
 		launchctl) return 0 ;;
 		osascript)
-			cat > /dev/null
+			# The name is an argument, so no quote in it can end a string.
+			[[ "$2" == - && "$3" == 'Gone "Two"' ]] || return 98
+			! grep -F Gone || return 99
 			printf '1\n'
 			;;
 		*) return 97 ;;
@@ -303,7 +305,7 @@ export MOLE_CURRENT_COMMAND=uninstall
 rm -f "$OPERATIONS_LOG_FILE"
 unload_launch_plist "$HOME/Library/LaunchAgents/com.example.foo.plist" false "" com.example.foo
 bootout_login_item_helpers "com.example.foo.LoginHelper"
-remove_login_item "Gone.app" com.example.gone
+remove_login_item 'Gone "Two".app' com.example.gone
 remove_apps_from_dock "/Applications/Gone.app|com.example.gone"
 cat "$OPERATIONS_LOG_FILE"
 EOF
@@ -314,7 +316,7 @@ EOF
 	}
 	[[ "$output" == *"[uninstall] REMOVED $HOME/Library/LaunchAgents/com.example.foo.plist (launchctl unload)"* ]] || return 1
 	[[ "$output" == *"[uninstall] REMOVED gui/$(id -u)/com.example.foo.LoginHelper (launchctl bootout)"* ]] || return 1
-	[[ "$output" == *"[uninstall] REMOVED Gone (login item)"* ]] || return 1
+	[[ "$output" == *"[uninstall] REMOVED Gone \"Two\" (login item)"* ]] || return 1
 	[[ "$output" == *"[uninstall] REMOVED /Applications/Gone.app (dock entry)"* ]] || return 1
 }
 

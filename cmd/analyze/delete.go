@@ -295,16 +295,16 @@ func ensureOwnedTrashDirectory(path string, create bool) error {
 
 // moveToTrashViaFinder remains as a last fallback for unusual volume layouts.
 func moveToTrashViaFinder(absPath string) error {
-	// Escape path for AppleScript (handle quotes and backslashes).
-	escapedPath := strings.ReplaceAll(absPath, "\\", "\\\\")
-	escapedPath = strings.ReplaceAll(escapedPath, "\"", "\\\"")
-
-	script := fmt.Sprintf(`tell application "Finder" to delete POSIX file "%s"`, escapedPath)
+	// The path is an argument, never script text.
+	const script = `on run argv
+	set target to POSIX file (item 1 of argv)
+	tell application "Finder" to delete target
+end run`
 
 	ctx, cancel := context.WithTimeout(context.Background(), trashTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", script)
+	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-e", script, absPath)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
