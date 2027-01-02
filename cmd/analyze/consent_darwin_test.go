@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -162,8 +163,8 @@ func TestConsentGateClosesMediaPhotosAndContainersWithoutFullDiskAccess(t *testi
 	// Photos, Caches/com.apple.Music, Containers, and Group Containers closed.
 	libraryPath := filepath.Join(home, "Library")
 	libDuSize, err := measureOverviewSize(context.Background(), libraryPath)
-	if err != nil {
-		t.Fatalf("Library overview without FDA: %v", err)
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("Library overview without FDA: err=%v, want fs.ErrPermission for the closed folders", err)
 	}
 	if libDuSize < 2*payloadBytes || libDuSize >= 3*payloadBytes {
 		t.Fatalf("Library overview without FDA = %d, want [%d, %d) (Example + Homebrew only)", libDuSize, 2*payloadBytes, 3*payloadBytes)
@@ -507,5 +508,238 @@ func TestConsentGateGuardsCleanableRenderJsonAndCachePaths(t *testing.T) {
 	invalidateCacheTree(closedMusic)
 	if _, err := os.Stat(cachePath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("invalidateCacheTree(closedMusic) left cache file behind: %v", err)
+	}
+}
+
+// Only the exact closed folders are left out of the User Library row. Folders
+// that share their names elsewhere, such as a simulator's data/Containers,
+// count, and du never receives a closed folder or one that contains it.
+func TestUserLibraryOverviewWithoutAccessSkipsOnlyClosedFolders(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		fallback bool
+	}{{"du", false}, {"argument-limit-fallback", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("MOLE_HAS_FDA", "0")
+			resetOverviewSnapshotForTest()
+			t.Cleanup(resetOverviewSnapshotForTest)
+			library := filepath.Join(home, "Library")
+
+			const payload = 1024 * 1024
+			for _, rel := range []string{
+				"Developer/CoreSimulator/Devices/A/data/Containers/Data/app.bin",
+				"Developer/CoreSimulator/Devices/A/data/Library/Photos/photo.bin",
+				"Application Support/Example/Group Containers/state.bin",
+				"Caches/Example/com.apple.Music/cache.bin",
+				"top.bin",
+			} {
+				writeFileWithSize(t, filepath.Join(library, rel), payload)
+			}
+			// One file linked from two operands still counts once.
+			if err := os.Link(filepath.Join(library, "top.bin"), filepath.Join(library, "Caches", "Example", "linked.bin")); err != nil {
+				t.Fatal(err)
+			}
+			for _, rel := range []string{"Containers", "Group Containers", "Photos", "Caches/com.apple.Music", "Mobile Documents", "CloudStorage"} {
+				writeFileWithSize(t, filepath.Join(library, rel, "closed.bin"), 8*payload)
+			}
+
+			log := filepath.Join(t.TempDir(), "operands")
+			stub := filepath.Join(t.TempDir(), "du")
+			script := "#!/bin/sh\nfor arg; do printf '%s\\n' \"$arg\" >> \"$MOLE_TEST_DU_OPERANDS\"; done\nexec /usr/bin/du \"$@\"\n"
+			if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("MOLE_TEST_DU_OPERANDS", log)
+			if tc.fallback {
+				t.Setenv("MOLE_TEST_ENV_LIMIT", strings.Repeat("x", 2*1024*1024))
+			}
+			useDuStub(t, stub)
+
+			size, err := measureOverviewSize(context.Background(), library)
+			if !isPermissionFailure(err) {
+				t.Fatalf("err = %v, want only a permission failure so the row reads as partial", err)
+			}
+			if size < 5*payload || size >= 6*payload {
+				t.Fatalf("User Library = %d, want the five open files once (%d)", size, 5*payload)
+			}
+			if _, state, err := loadStoredOverviewMeasurement(library); err != nil || state != scanPartial {
+				t.Fatalf("stored state = %s, err = %v, want partial", state, err)
+			}
+
+			operands, err := os.ReadFile(log)
+			if tc.fallback {
+				if err == nil {
+					t.Fatalf("du ran with %q, want the argument limit to stop it", operands)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			closed := []string{"Containers", "Group Containers", "Photos", "Caches/com.apple.Music"}
+			for operand := range strings.Lines(string(operands)) {
+				operand = strings.TrimSuffix(operand, "\n")
+				for _, rel := range closed {
+					folder := filepath.Join(library, rel)
+					if operand == folder || strings.HasPrefix(operand, folder+"/") || strings.HasPrefix(folder, operand+"/") {
+						t.Errorf("du received %q, which is or contains the closed %s", operand, rel)
+					}
+				}
+			}
+		})
+	}
+}
+
+// du cannot skip one exact path, so it refuses a folder that still contains a
+// closed one instead of walking into it.
+func TestRunDuTargetsRefusesParentsOfClosedFolders(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MOLE_HAS_FDA", "0")
+	library := filepath.Join(home, "Library")
+	writeFileWithSize(t, filepath.Join(library, "Containers", "app", "closed.bin"), 1024*1024)
+	logs := filepath.Join(library, "Logs")
+	writeFileWithSize(t, filepath.Join(logs, "open.bin"), 64*1024)
+
+	size, err := runDuTargets(context.Background(), library, []string{library, logs}, nil, duTimeout)
+	if !errors.Is(err, fs.ErrPermission) || size < 64*1024 || size >= 1024*1024 {
+		t.Fatalf("size = %d, err = %v, want only Logs and fs.ErrPermission", size, err)
+	}
+}
+
+// du counts a link as the link, so a folder moved to another disk and linked
+// back is neither walked nor mistaken for the parent of a closed one, and
+// neither is a plain file with that name.
+func TestLinksAndFilesNamedLikeClosedParentsCountAsThemselves(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+	disk := t.TempDir()
+	for _, name := range []string{"Music", "Library"} {
+		writeFileWithSize(t, filepath.Join(disk, name, "CloudStorage", "open.bin"), 1024*1024)
+		if err := os.Symlink(filepath.Join(disk, name), filepath.Join(home, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFileWithSize(t, filepath.Join(home, "Movies"), 64*1024)
+
+	for _, access := range []string{"1", "0"} {
+		t.Setenv("MOLE_HAS_FDA", access)
+		if size, err := measureOverviewSize(context.Background(), home); err != nil || size < 64*1024 || size >= 1024*1024 {
+			t.Errorf("access=%s: Home = %d, err = %v, want the Movies file alone and no failure", access, size, err)
+		}
+		if size, err := measureOverviewSize(context.Background(), filepath.Join(home, "Library")); err != nil || size != 0 {
+			t.Errorf("access=%s: linked Library = %d, err = %v, want only the link", access, size, err)
+		}
+		if names := overviewIgnoreNamesForPath(filepath.Join(home, "Library")); names != nil {
+			t.Errorf("access=%s: the target of a linked Library was listed: %q", access, names)
+		}
+	}
+}
+
+// Granting access changes no mtime, so what was measured without it must be
+// measured again instead of standing until the cache expires.
+func TestGrantingFullDiskAccessRemeasuresCachedSizes(t *testing.T) {
+	home := scanHome(t)
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+	library := filepath.Join(home, "Library")
+	writeFileWithSize(t, filepath.Join(library, "Logs", "open.bin"), 64*1024)
+	writeFileWithSize(t, filepath.Join(library, "Containers", "app", "closed.bin"), 1024*1024)
+
+	liveScan := func() scanResult {
+		t.Helper()
+		m := newModel(library, false)
+		start, ok := m.scanFreshCmd(library)().(liveScanStartMsg)
+		if !ok {
+			t.Fatal("live scan did not start")
+		}
+		return drainLiveScanToResultMsg(t, start).result
+	}
+	scan := func() scanResult {
+		t.Helper()
+		var files, dirs, bytes int64
+		current := &atomic.Value{}
+		current.Store("")
+		result, err := scanPathConcurrentWithOptions(context.Background(), library, &files, &dirs, &bytes, current, false, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	save := func(result scanResult) {
+		t.Helper()
+		if err := saveCacheToDisk(library, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Setenv("MOLE_HAS_FDA", "0")
+	_, _ = measureOverviewSize(context.Background(), library)
+	// A listing is written after its scan, when access may already be back.
+	for name, closed := range map[string]scanResult{"live": liveScan(), "walk": scan()} {
+		t.Setenv("MOLE_HAS_FDA", "1")
+		save(closed)
+		if _, err := loadCacheFromDisk(library); err == nil {
+			t.Errorf("%s listing scanned without access passes for a full one", name)
+		}
+		t.Setenv("MOLE_HAS_FDA", "0")
+	}
+	if _, err := loadStoredOverviewSize(library); err != nil {
+		t.Fatalf("overview size was not reused without access: %v", err)
+	}
+	if _, err := loadCacheFromDisk(library); err != nil {
+		t.Fatalf("listing was not reused without access: %v", err)
+	}
+
+	t.Setenv("MOLE_HAS_FDA", "1")
+	if size, err := loadStoredOverviewSize(library); err == nil {
+		t.Errorf("overview still shows %d measured without access", size)
+	}
+	if entry, err := loadCacheFromDisk(library); err == nil {
+		t.Errorf("listing still shows %d scanned without access", entry.TotalSize)
+	}
+	if _, err := loadStaleCacheFromDisk(library); err == nil {
+		t.Error("first paint still uses the listing scanned without access")
+	}
+
+	// A complete listing taken without access is not reused either, or the
+	// overview would store its size as measured with access.
+	logs := filepath.Join(library, "Logs")
+	if err := saveCacheToDisk(logs, scanResult{State: scanComplete, TotalSize: 64 * 1024, TotalFiles: 1, withoutAccess: true}); err != nil {
+		t.Fatal(err)
+	}
+	if size, _, err := loadOverviewCachedMeasurement(logs); err == nil {
+		t.Errorf("overview took %d from a listing scanned without access", size)
+	}
+
+	// The same size measured again with access replaces the old record.
+	if err := storeOverviewSnapshot(logs, 64*1024, false, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeOverviewSize(logs, 64*1024); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadStoredOverviewSize(logs); err != nil {
+		t.Errorf("an unchanged size measured with access is not reused: %v", err)
+	}
+
+	// A size measured with access stays usable whether or not access remains.
+	if _, err := measureOverviewSize(context.Background(), library); err != nil {
+		t.Fatal(err)
+	}
+	save(scan())
+	for _, access := range []string{"1", "0"} {
+		t.Setenv("MOLE_HAS_FDA", access)
+		if size, err := loadStoredOverviewSize(library); err != nil || size < 1024*1024 {
+			t.Errorf("access=%s: overview size = %d, err = %v, want the full size", access, size, err)
+		}
+		if entry, err := loadCacheFromDisk(library); err != nil || entry.TotalSize < 1024*1024 {
+			t.Errorf("access=%s: listing err = %v, want the full scan", access, err)
+		}
 	}
 }

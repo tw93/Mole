@@ -280,6 +280,7 @@ func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, 
 		transientFailure:       transient,
 		hasSharedFiles:         hasSharedFile,
 		hasOverviewIgnoredDirs: hasOverviewIgnoredDirs,
+		withoutAccess:          !gate.granted,
 	}, targets, nil
 }
 
@@ -425,6 +426,7 @@ func runLiveScan(
 		TotalSize:              totalSize.Load(),
 		TotalFiles:             totalFiles.Load(),
 		hasOverviewIgnoredDirs: initial.hasOverviewIgnoredDirs,
+		withoutAccess:          initial.withoutAccess,
 		hasSharedFiles:         hasSharedFiles.Load(),
 		transientFailure:       transient.Load(),
 	}
