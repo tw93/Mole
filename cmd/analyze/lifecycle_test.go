@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestBackDropsChildSelectionBeforeDelete(t *testing.T) {
@@ -19,8 +21,8 @@ func TestBackDropsChildSelectionBeforeDelete(t *testing.T) {
 		history: []historyEntry{{directory: scanDirectoryInfo(parent), Path: parent, Entries: []dirEntry{{Name: "child", Path: child, IsDir: true}}}},
 	}
 	next, _ := m.Update(keyRunes(" "))
-	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyBackspace})
-	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyDelete})
+	next, _ = next.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	next, _ = next.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
 	got := next.(model)
 	if len(got.multiSelected) != 0 || !got.deleteConfirm || got.deleteTarget == nil || got.deleteTarget.Path != child {
 		t.Fatalf("parent prompt: selection %v, target %v", got.multiSelected, got.deleteTarget)
@@ -32,7 +34,7 @@ func TestTopFilesRoundTripClearsBothSelections(t *testing.T) {
 	next, _ := m.Update(keyRunes(" "))
 	next, _ = next.Update(keyRunes("t"))
 	next, _ = next.Update(keyRunes(" "))
-	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	next, _ = next.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 	got := next.(model)
 	if got.showLargeFiles || len(got.multiSelected)+len(got.largeMultiSelected) != 0 {
 		t.Fatalf("selection survived view change: %v, %v", got.multiSelected, got.largeMultiSelected)
@@ -54,19 +56,19 @@ func TestDeleteRequiresCurrentRows(t *testing.T) {
 			selected["unknown"] = true
 			m.multiSelected = selected
 		}
-		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+		next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
 		if next.(model).deleteConfirm {
 			t.Errorf("top=%v: opened confirmation without a visible target", top)
 		}
 		selected["visible"] = true
-		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+		next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
 		got := next.(model)
 		if !got.deleteConfirm || got.deleteTarget == nil || got.deleteTarget.Path != "visible" ||
 			len(got.multiSelected)+len(got.largeMultiSelected) != 1 {
 			t.Errorf("top=%v: prompt retained hidden rows: %v %v", top, got.multiSelected, got.largeMultiSelected)
 		}
 		got.entries, got.largeFiles = nil, nil
-		next, cmd := got.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		next, cmd := got.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if cmd != nil || next.(model).deleting {
 			t.Errorf("top=%v: confirmation dispatched after the target disappeared", top)
 		}
@@ -87,18 +89,18 @@ func TestConfirmRequiresSameVisibleSelection(t *testing.T) {
 		} else {
 			m.multiSelected = selected
 		}
-		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDelete})
+		next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
 		prompt := next.(model)
 		if len(prompt.deletePaths) != 2 || prompt.deletePaths[0] != "a" || prompt.deletePaths[1] != "c" {
 			t.Fatalf("top=%v: prompt paths %v", top, prompt.deletePaths)
 		}
 		// Inspect the command without executing any filesystem operation.
-		next, cmd := prompt.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		next, cmd := prompt.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if cmd == nil || !next.(model).deleting {
 			t.Errorf("top=%v: unchanged selection did not dispatch", top)
 		}
 		prompt.entries, prompt.largeFiles = prompt.entries[:2], prompt.largeFiles[:2]
-		next, cmd = prompt.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		next, cmd = prompt.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if cmd != nil || next.(model).deleting {
 			t.Errorf("top=%v: dispatched a subset after the second target vanished", top)
 		}
@@ -120,7 +122,7 @@ func TestFailedScanDropsPreviousListing(t *testing.T) {
 			var msg tea.Msg
 			switch action {
 			case "enter":
-				msg = tea.KeyMsg{Type: tea.KeyEnter}
+				msg = tea.KeyPressMsg{Code: tea.KeyEnter}
 			case "refresh":
 				msg = keyRunes("r")
 			case "post-delete":
@@ -138,10 +140,10 @@ func TestFailedScanDropsPreviousListing(t *testing.T) {
 				len(got.entries)+len(got.entriesAll)+len(got.largeFiles)+len(got.largeFilesAll) != 0 {
 				t.Error("failed listing retained rows, totals or cache")
 			}
-			if !strings.Contains(got.View(), "Scan failed") {
+			if !strings.Contains(got.View().Content, "Scan failed") {
 				t.Error("failed scan was not explained")
 			}
-			next, _ = got.Update(tea.KeyMsg{Type: tea.KeyDelete})
+			next, _ = got.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
 			if next.(model).deleteConfirm {
 				t.Error("stale row still actionable")
 			}
@@ -159,7 +161,7 @@ func TestResizeKeepsSelectionsInViewport(t *testing.T) {
 }
 
 func TestDeletingIgnoresHiddenActions(t *testing.T) {
-	keys := []tea.KeyMsg{{Type: tea.KeyDown}, {Type: tea.KeyDelete}, {Type: tea.KeyEnter}, {Type: tea.KeyEsc}, keyRunes("r"), keyRunes(" "), keyRunes("o")}
+	keys := []tea.KeyPressMsg{{Code: tea.KeyDown}, {Code: tea.KeyDelete}, {Code: tea.KeyEnter}, {Code: tea.KeyEsc}, keyRunes("r"), keyRunes(" "), keyRunes("o")}
 	for _, key := range keys {
 		t.Run(key.String(), func(t *testing.T) {
 			m := newModel(t.TempDir(), false)
@@ -176,7 +178,7 @@ func TestDeletingIgnoresHiddenActions(t *testing.T) {
 }
 
 func TestDeletingKeepsQuitKeys(t *testing.T) {
-	for _, key := range []tea.KeyMsg{keyRunes("q"), keyRunes("Q"), {Type: tea.KeyCtrlC}} {
+	for _, key := range []tea.KeyPressMsg{keyRunes("q"), keyRunes("Q"), {Code: 'c', Mod: tea.ModCtrl}} {
 		m := model{deleting: true}
 		_, cmd := m.Update(key)
 		if cmd == nil {
@@ -185,6 +187,72 @@ func TestDeletingKeepsQuitKeys(t *testing.T) {
 		if _, ok := cmd().(tea.QuitMsg); !ok {
 			t.Fatalf("%s did not return QuitMsg", key.String())
 		}
+	}
+}
+
+func TestModifiedKeyTextDoesNotTriggerPlainShortcut(t *testing.T) {
+	m := model{
+		path:       `C:\p`,
+		entriesAll: []dirEntry{{Name: "a", Path: `C:\p\a`, Size: 1}, {Name: "b", Path: `C:\p\b`, Size: 1}},
+	}
+	m.entries = m.entriesAll
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'q', Text: "q", Mod: tea.ModAlt})
+	if cmd != nil {
+		t.Fatal("Alt+q must not act as q")
+	}
+	_, cmd = m.Update(tea.KeyReleaseMsg{Code: 'q', Text: "q"})
+	if cmd != nil {
+		t.Fatal("a key release must not act as a press")
+	}
+
+	m.entryFiltering = true
+	_, cmd = m.Update(tea.KeyPressMsg{Code: 'c', Text: "c", Mod: tea.ModCtrl})
+	if cmd == nil {
+		t.Fatal("Ctrl+C must quit during filter input")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("Ctrl+C did not return QuitMsg")
+	}
+}
+
+func TestKittyKeyboardShortcutsThroughBubbleTea(t *testing.T) {
+	// Kitty CSI u: Alt+j with associated text, j release, j press, Ctrl+C.
+	// Only the unmodified press should move the cursor.
+	const input = "\x1b[106;3:1;106u\x1b[106;1:3u\x1b[106;1:1;106u\x1b[99;5u"
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	fixture := model{
+		path:       `C:\p`,
+		entriesAll: []dirEntry{{Name: "a", Path: `C:\p\a`, Size: 1}, {Name: "b", Path: `C:\p\b`, Size: 1}},
+	}
+	fixture.entries = fixture.entriesAll
+	var modified, released bool
+	p := tea.NewProgram(fixture,
+		tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithoutRenderer(),
+		tea.WithInput(strings.NewReader(input)), tea.WithOutput(io.Discard),
+		tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
+			switch key := msg.(type) {
+			case initializeMsg:
+				return nil
+			case tea.KeyPressMsg:
+				if key.Mod == tea.ModAlt && key.Text == "j" {
+					modified = true
+				}
+			case tea.KeyReleaseMsg:
+				released = key.Code == 'j'
+			}
+			return msg
+		}),
+	)
+	final, err := p.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !modified || !released {
+		t.Fatalf("missing Kitty events: Alt+j with text=%v, j release=%v", modified, released)
+	}
+	if got := final.(model).selected; got != 1 {
+		t.Fatalf("selected row %d, want 1 after j and Ctrl+C", got)
 	}
 }
 

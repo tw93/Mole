@@ -68,10 +68,10 @@ func TestDirectoryRowsStayAlignedBeyondTwoDigitIndexes(t *testing.T) {
 			short := m
 			short.entries = m.entries[:2]
 			short.offset = 0
-			rowWidth := ansi.StringWidth(rowContaining(ansi.Strip(short.View()), short.entries[0].Name))
+			rowWidth := ansi.StringWidth(rowContaining(ansi.Strip(short.View().Content), short.entries[0].Name))
 			for _, offset := range []int{98, 998, 9998} {
 				m.offset = offset
-				view := ansi.Strip(m.View())
+				view := ansi.Strip(m.View().Content)
 				first := rowContaining(view, m.entries[offset].Name)
 				second := rowContaining(view, m.entries[offset+1].Name)
 				firstPrefix, _, firstOK := strings.Cut(first, "  |  ")

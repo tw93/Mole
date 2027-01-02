@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -299,6 +300,47 @@ func TestParseArgsJSONFlagBeforePath(t *testing.T) {
 	}
 }
 
+func TestParseArgsAcceptsFlagsAfterPaths(t *testing.T) {
+	cases := []struct {
+		name     string
+		args     []string
+		wantJSON bool
+		wantPath string
+		wantArgs []string
+	}{
+		{name: "flag after path", args: []string{`D:\`, "--json"}, wantJSON: true, wantArgs: []string{`D:\`}},
+		{name: "flag before path", args: []string{"--json", `D:\`}, wantJSON: true, wantArgs: []string{`D:\`}},
+		{name: "double dash keeps literal flag name", args: []string{`D:\`, "--", "--json"}, wantJSON: false, wantArgs: []string{`D:\`, "--json"}},
+		{name: "double dash keeps leading dash path", args: []string{"--json", "--", "-dash"}, wantJSON: true, wantArgs: []string{"-dash"}},
+		{name: "legacy -path value -- does not terminate flags", args: []string{"-path", "--", `D:\`, "--json"}, wantJSON: true, wantPath: "--", wantArgs: []string{`D:\`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			opts, code, keepGoing := parseArgs(tc.args, &stdout, &stderr)
+			if !keepGoing || code != 0 {
+				t.Fatalf("parseArgs(%v) = (%d, %v), stderr=%q", tc.args, code, keepGoing, stderr.String())
+			}
+			if opts.jsonMode != tc.wantJSON || opts.path != tc.wantPath || !slices.Equal(opts.args, tc.wantArgs) {
+				t.Fatalf("parseArgs(%v) = %#v, want json=%v path=%q args=%v", tc.args, opts, tc.wantJSON, tc.wantPath, tc.wantArgs)
+			}
+		})
+	}
+
+	var stdout, stderr bytes.Buffer
+	_, code, keepGoing := parseArgs([]string{`D:\`, "--help"}, &stdout, &stderr)
+	if keepGoing || code != 0 || !strings.Contains(stdout.String(), "--json") {
+		t.Fatalf("help after path: code=%d keepGoing=%v stdout=%q", code, keepGoing, stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	_, code, keepGoing = parseArgs([]string{`D:\`, "--bogus"}, &stdout, &stderr)
+	if keepGoing || code != 1 || stdout.Len() != 0 || stderr.Len() == 0 {
+		t.Fatalf("unknown flag after path: code=%d keepGoing=%v stderr=%q", code, keepGoing, stderr.String())
+	}
+}
+
 func TestParseArgsHelpAndUnknownFlag(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	_, code, keepGoing := parseArgs([]string{"--help"}, &stdout, &stderr)
@@ -425,7 +467,7 @@ func TestOverviewViewTotalCountsNestedRowsOnce(t *testing.T) {
 	if got.totalSize != 1000 {
 		t.Fatalf("total = %d, want the drive's 1000", got.totalSize)
 	}
-	if view := stripANSI(got.View()); !strings.Contains(view, "100.0%") || !strings.Contains(view, "30.0%") {
+	if view := stripANSI(got.View().Content); !strings.Contains(view, "100.0%") || !strings.Contains(view, "30.0%") {
 		t.Fatalf("Home is 30%% of the drive, got:\n%s", view)
 	}
 }

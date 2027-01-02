@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func (m *model) scheduleOverviewScans() tea.Cmd {
@@ -131,6 +131,45 @@ func (m model) isCurrentLiveScan(id int64, path string) bool {
 func (m *model) noteLiveCursorMove() {
 	if m.scanning && !m.showLargeFiles && m.liveSortMode == liveSortFreezeOnMove {
 		m.autoSortLiveEntries = false
+	}
+}
+
+// Bubble Tea builds a view after every update. Apply ready events in order
+// without waiting for more, and yield regularly so keys and ticks get a turn.
+func (m model) updateLiveScan(msg liveScanEventMsg) (tea.Model, tea.Cmd) {
+	const batchLimit = 32
+	for n := 1; ; n++ {
+		if !m.isCurrentLiveScan(msg.id, msg.path) {
+			return m, nil
+		}
+		switch msg.kind {
+		case liveScanChildProgress:
+			m.applyLiveChildProgress(msg.entry)
+		case liveScanChildDone:
+			m.applyLiveChildUpdate(msg.entry, msg.result)
+		case liveScanComplete:
+			m.finishLiveScan(msg.result)
+			return m, nil
+		case liveScanFailed:
+			m.applyLiveChildUpdate(msg.entry, scanResult{State: scanUnavailable})
+			// End the batch before another child overwrites the failure status.
+			m.status = fmt.Sprintf("Scan failed: %v", msg.err)
+			return m, waitLiveScanEventCmd(m.liveScanEvents)
+		default:
+			return m, waitLiveScanEventCmd(m.liveScanEvents)
+		}
+		if n == batchLimit {
+			return m, waitLiveScanEventCmd(m.liveScanEvents)
+		}
+		select {
+		case next, ok := <-m.liveScanEvents:
+			if !ok {
+				return m, nil
+			}
+			msg = next
+		default:
+			return m, waitLiveScanEventCmd(m.liveScanEvents)
+		}
 	}
 }
 
@@ -306,8 +345,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = tea.Batch(m.scanCmd(m.path), m.startTick())
 		}
 		return m, cmd
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.updateKey(msg)
+	case tea.PasteMsg:
+		if m.deleting || m.deleteConfirm {
+			return m, nil
+		}
+		switch {
+		case m.largeFiltering:
+			m.appendLargeFilterText(msg.Content)
+		case m.entryFiltering:
+			m.appendEntryFilterText(msg.Content)
+		}
+		return m, nil
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
@@ -439,26 +489,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.clampEntrySelection()
 		return m, waitLiveScanEventCmd(msg.events)
 	case liveScanEventMsg:
-		if !m.isCurrentLiveScan(msg.id, msg.path) {
-			return m, nil
-		}
-		switch msg.kind {
-		case liveScanChildProgress:
-			m.applyLiveChildProgress(msg.entry)
-			return m, waitLiveScanEventCmd(m.liveScanEvents)
-		case liveScanChildDone:
-			m.applyLiveChildUpdate(msg.entry, msg.result)
-			return m, waitLiveScanEventCmd(m.liveScanEvents)
-		case liveScanComplete:
-			m.finishLiveScan(msg.result)
-			return m, nil
-		case liveScanFailed:
-			m.applyLiveChildUpdate(msg.entry, scanResult{State: scanUnavailable})
-			m.status = fmt.Sprintf("Scan failed: %v", msg.err)
-			return m, waitLiveScanEventCmd(m.liveScanEvents)
-		default:
-			return m, waitLiveScanEventCmd(m.liveScanEvents)
-		}
+		return m.updateLiveScan(msg)
 	case overviewSizeMsg:
 		if m.overviewScanningSet[msg.Path] != msg.publication {
 			return m, nil
@@ -610,11 +641,17 @@ func (m *model) visibleDeleteTargets() (*dirEntry, []string) {
 	return first, paths
 }
 
-func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	// Enhanced keyboards can attach printable text to a modified key.
+	// A shortcut still needs to match the actual modifiers.
+	if msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModMeta|tea.ModHyper|tea.ModSuper) != 0 {
+		key = msg.Keystroke()
+	}
 	// The busy view hides navigation and confirmation. Do not let queued keys
 	// move its selection or dispatch another deletion behind that view.
 	if m.deleting {
-		switch msg.String() {
+		switch key {
 		case "q", "Q", "ctrl+c":
 			return m, tea.Quit
 		default:
@@ -623,7 +660,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	// Delete confirm flow.
 	if m.deleteConfirm {
-		switch msg.String() {
+		switch key {
 		case "enter":
 			if _, fits := m.recyclePrompt(); !fits {
 				return m, nil
@@ -671,7 +708,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateEntryFilterInput(msg)
 	}
 
-	switch msg.String() {
+	switch key {
 	case "q", "Q", "ctrl+c":
 		return m, tea.Quit
 	case "esc":
@@ -722,7 +759,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "pgup", "pgdown":
 		direction := 1
-		if msg.Type == tea.KeyPgUp {
+		if key == "pgup" {
 			direction = -1
 		}
 		rows := max(m.listViewport(m.showLargeFiles)/2, 1)
@@ -950,7 +987,7 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.status = fmt.Sprintf("Previewing %s...", selected.Name)
 			}
 		}
-	case " ":
+	case "space":
 		if m.scanning {
 			m.status = "Selection is available after the scan finishes"
 			return m, nil
@@ -1025,10 +1062,11 @@ func (m model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // and action keys are intentionally swallowed so they edit the query instead of
 // moving the cursor or deleting files. Changing the query clears any
 // multi-selection so an action can never touch a row hidden by the filter.
-func (m model) updateLargeFilterInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.Type {
-	case tea.KeyCtrlC:
+func (m model) updateLargeFilterInput(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if msg.Keystroke() == "ctrl+c" {
 		return m, tea.Quit
+	}
+	switch msg.Code {
 	case tea.KeyEsc:
 		m.resetLargeFilter()
 		m.clampLargeSelection()
@@ -1050,28 +1088,31 @@ func (m model) updateLargeFilterInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeySpace:
-		m.largeFilter += " "
-		m.largeMultiSelected = make(map[string]bool)
-		m.applyLargeFilter()
-		return m, nil
-	case tea.KeyRunes:
-		m.largeFilter += string(msg.Runes)
-		m.largeMultiSelected = make(map[string]bool)
-		m.applyLargeFilter()
-		return m, nil
+		m.appendLargeFilterText(" ")
 	default:
-		return m, nil
+		m.appendLargeFilterText(msg.Text)
 	}
+	return m, nil
+}
+
+func (m *model) appendLargeFilterText(text string) {
+	if text == "" {
+		return
+	}
+	m.largeFilter += text
+	m.largeMultiSelected = make(map[string]bool)
+	m.applyLargeFilter()
 }
 
 // updateEntryFilterInput is the directory-view counterpart to
 // updateLargeFilterInput: it edits the drill-down filter query live, applies on
 // Enter, clears on Esc, and clears multi-selection on any query change so an
 // action can never touch a row hidden by the filter.
-func (m model) updateEntryFilterInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.Type {
-	case tea.KeyCtrlC:
+func (m model) updateEntryFilterInput(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if msg.Keystroke() == "ctrl+c" {
 		return m, tea.Quit
+	}
+	switch msg.Code {
 	case tea.KeyEsc:
 		m.resetEntryFilter()
 		m.clampEntrySelection()
@@ -1093,18 +1134,20 @@ func (m model) updateEntryFilterInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeySpace:
-		m.entryFilter += " "
-		m.multiSelected = make(map[string]bool)
-		m.applyEntryFilter()
-		return m, nil
-	case tea.KeyRunes:
-		m.entryFilter += string(msg.Runes)
-		m.multiSelected = make(map[string]bool)
-		m.applyEntryFilter()
-		return m, nil
+		m.appendEntryFilterText(" ")
 	default:
-		return m, nil
+		m.appendEntryFilterText(msg.Text)
 	}
+	return m, nil
+}
+
+func (m *model) appendEntryFilterText(text string) {
+	if text == "" {
+		return
+	}
+	m.entryFilter += text
+	m.multiSelected = make(map[string]bool)
+	m.applyEntryFilter()
 }
 
 func (m model) goBack() (tea.Model, tea.Cmd) {

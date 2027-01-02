@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestShouldUseJSONOutput_ForceFlag(t *testing.T) {
@@ -458,27 +458,27 @@ func TestStatusBodyCacheMatchesUncachedViews(t *testing.T) {
 				bodyCache:     &statusBodyCache{},
 			}
 
-			_ = cached.View()
+			_ = cached.View().Content
 			if !cached.bodyCache.valid {
 				t.Fatal("expected bodyCache to populate on first render")
 			}
 
 			cached.animFrame++
-			second := cached.View()
+			second := cached.View().Content
 
 			uncached := cached
 			uncached.bodyCache = nil
-			want := uncached.View()
+			want := uncached.View().Content
 			if second != want {
 				t.Fatalf("cached animation frame drifted from uncached render:\nwant:\n%s\ngot:\n%s", want, second)
 			}
 
-			updated, _ := cached.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+			updated, _ := cached.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
 			m2 := updated.(model)
-			gotAfterC := m2.View()
+			gotAfterC := m2.View().Content
 			uncached2 := m2
 			uncached2.bodyCache = nil
-			if gotAfterC != uncached2.View() {
+			if gotAfterC != uncached2.View().Content {
 				t.Fatal("cached view after cpuCores cycle differed from uncached view")
 			}
 
@@ -487,10 +487,10 @@ func TestStatusBodyCacheMatchesUncachedViews(t *testing.T) {
 			metrics2.CPU.Usage = 67.5
 			updated2, _ := m2.Update(collectionResult{mode: collectionFast, data: metrics2})
 			m3 := updated2.(model)
-			gotAfterCollect := m3.View()
+			gotAfterCollect := m3.View().Content
 			uncached3 := m3
 			uncached3.bodyCache = nil
-			if gotAfterCollect != uncached3.View() {
+			if gotAfterCollect != uncached3.View().Content {
 				t.Fatal("cached view after collectionResult differed from uncached view")
 			}
 		})
@@ -516,7 +516,7 @@ func TestStatusHiddenCatPausesAnimationAndDropsStaleGen(t *testing.T) {
 		t.Fatalf("expected animFrame to stay 0, got %d", nextModel.(model).animFrame)
 	}
 
-	shownModel, showCmd := nextModel.(model).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+	shownModel, showCmd := nextModel.(model).Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
 	shown := shownModel.(model)
 	if shown.catHidden {
 		t.Fatal("expected catHidden to become false")
@@ -548,12 +548,12 @@ func BenchmarkStatusViewAnimTick(b *testing.B) {
 			metricsRev:    1,
 			bodyCache:     &statusBodyCache{},
 		}
-		_ = m.View()
+		_ = m.View().Content
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			m.animFrame = i
-			_ = m.View()
+			_ = m.View().Content
 		}
 	})
 	b.Run("uncached", func(b *testing.B) {
@@ -570,7 +570,7 @@ func BenchmarkStatusViewAnimTick(b *testing.B) {
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			m.animFrame = i
-			_ = m.View()
+			_ = m.View().Content
 		}
 	})
 }

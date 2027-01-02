@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func main() {
@@ -35,7 +35,7 @@ func main() {
 		return
 	}
 
-	p := tea.NewProgram(newModel(target, isOverview), tea.WithAltScreen())
+	p := tea.NewProgram(newModel(target, isOverview))
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "analyzer error: %v\n", err)
 		os.Exit(1)

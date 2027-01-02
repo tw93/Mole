@@ -3,12 +3,12 @@ package main
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func escKey(t *testing.T, m model) (model, tea.Cmd) {
 	t.Helper()
-	updated, cmd := m.updateKey(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, cmd := m.updateKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	got, ok := updated.(model)
 	if !ok {
 		t.Fatalf("expected model, got %T", updated)

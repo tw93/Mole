@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // recycleItem moves one absolute path to the Recycle Bin and says what the

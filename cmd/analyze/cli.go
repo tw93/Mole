@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const usageText = `Usage: mo analyze [OPTIONS] [PATH]
@@ -34,9 +35,8 @@ type cliOptions struct {
 
 // parseArgs applies Mole's CLI conventions to the flag package: help goes to
 // stdout and exits 0, and an unknown flag goes to stderr and exits 1. It
-// returns the parsed options, the exit code and whether main should run. Like
-// the macOS analyzer, flags must come before PATH: parsing stops at the first
-// positional argument.
+// returns the parsed options, the exit code and whether main should run. Flags
+// may appear on either side of PATH; a literal -- ends flag parsing.
 func parseArgs(args []string, stdout, stderr io.Writer) (cliOptions, int, bool) {
 	flags := flag.NewFlagSet("mo analyze", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -44,7 +44,7 @@ func parseArgs(args []string, stdout, stderr io.Writer) (cliOptions, int, bool) 
 	pathFlag := flags.String("path", "", "Path to analyze")
 	jsonFlag := flags.Bool("json", false, "output analysis as JSON instead of TUI")
 
-	err := flags.Parse(args)
+	paths, err := parseInterspersed(flags, args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
 		_, _ = fmt.Fprint(stdout, usageText)
@@ -54,7 +54,53 @@ func parseArgs(args []string, stdout, stderr io.Writer) (cliOptions, int, bool) 
 		_, _ = fmt.Fprintln(stderr, "Use 'mo analyze --help' for usage information")
 		return cliOptions{}, 1, false
 	}
-	return cliOptions{path: *pathFlag, jsonMode: *jsonFlag, args: flags.Args()}, 0, true
+	return cliOptions{path: *pathFlag, jsonMode: *jsonFlag, args: paths}, 0, true
+}
+
+// parseInterspersed accepts flags on either side of a path, so
+// `mo analyze D:\ --json` means the same as `mo analyze --json D:\`. The flag
+// package stops at the first positional; this parses, takes that positional,
+// and parses the rest again. A literal -- ends flags, while a flag value equal
+// to -- (such as `-path --`) does not.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var paths []string
+	rest := args
+	for {
+		if err := fs.Parse(rest); err != nil {
+			return nil, err
+		}
+		remaining := fs.Args()
+		consumed := len(rest) - len(remaining)
+		if endedAtFlagTerminator(fs, rest[:consumed]) {
+			return append(paths, remaining...), nil
+		}
+		if len(remaining) == 0 {
+			return paths, nil
+		}
+		paths = append(paths, remaining[0])
+		rest = remaining[1:]
+	}
+}
+
+func endedAtFlagTerminator(fs *flag.FlagSet, consumed []string) bool {
+	for i := 0; i < len(consumed); i++ {
+		arg := consumed[i]
+		if arg == "--" {
+			return i == len(consumed)-1
+		}
+		name := strings.TrimLeft(arg, "-")
+		if name == "" || strings.Contains(name, "=") {
+			continue
+		}
+		f := fs.Lookup(name)
+		if f == nil {
+			continue
+		}
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
+			i++
+		}
+	}
+	return false
 }
 
 // resolveScanTarget decides which scan an invocation asks for: no target means
