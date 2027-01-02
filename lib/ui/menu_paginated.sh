@@ -572,9 +572,24 @@ paginated_multi_select() {
         if [[ -n "$filter_text" ]]; then
             local marker=""
             [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]] && marker="_"
-            local counts="(${#view_indices[@]}/$total_items; $selected_count selected)"
+            local visible_count=${#view_indices[@]}
+            local page_current=$((top_index / items_per_page + 1))
+            local page_total=$(((visible_count + items_per_page - 1) / items_per_page))
             local cols
             cols=$(mole_menu_columns)
+            local base_counts="(${visible_count}/$total_items; $selected_count selected"
+            local page_frag=""
+            if ((page_total > 1)); then
+                page_frag=" | $page_current/$page_total page)"
+            else
+                page_frag=")"
+            fi
+            # Reserve room for "/ Search: " (10), two spaces (2) and at least "..." (3).
+            if ((10 + 2 + 3 + ${#base_counts} + ${#page_frag} <= cols)); then
+                local counts="${base_counts}${page_frag}"
+            else
+                local counts="${base_counts})"
+            fi
             local query_width=$((cols - ${#counts} - ${#marker} - 12))
             ((query_width < 1)) && query_width=1
             # Keep the newest characters of a long query visible while typing.
@@ -599,7 +614,23 @@ paginated_multi_select() {
         elif [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
             printf '%b' "\r\033[2K${YELLOW}/ Search: _ ${NC}${GRAY}(type to search)${NC}\n" >&2
         else
-            printf "\r\033[2K${PURPLE_BOLD}%s${NC}  ${GRAY}%d/%d selected${NC}\n" "${title}" "$selected_count" "$total_items" >&2
+            local visible_count=${#view_indices[@]}
+            local page_current=$((top_index / items_per_page + 1))
+            local page_total=$(((visible_count + items_per_page - 1) / items_per_page))
+            local cols
+            cols=$(mole_menu_columns)
+            local counts="${selected_count}/${total_items} selected"
+            local page_frag=""
+            if ((page_total > 1)); then
+                page_frag=" | ${page_current}/${page_total} page"
+            fi
+            local base_len
+            _mole_get_display_width_into base_len "${title}  ${counts}"
+            if ((base_len + ${#page_frag} <= cols)); then
+                printf "\r\033[2K${PURPLE_BOLD}%s${NC}  ${GRAY}%s%s${NC}\n" "${title}" "$counts" "$page_frag" >&2
+            else
+                printf "\r\033[2K${PURPLE_BOLD}%s${NC}  ${GRAY}%s${NC}\n" "${title}" "$counts" >&2
+            fi
         fi
     }
 
