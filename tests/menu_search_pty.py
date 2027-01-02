@@ -157,19 +157,42 @@ def check_paging():
             os.setsid()
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
+        # Measure just the redraws, excluding the initial menu setup.
+        probes = Path(home, 'probes')
+        trace = r'''
+unset COLUMNS
+stty() {
+    if [[ "${1:-}" == size ]]; then echo size >> "$HOME/probes"; fi
+    command stty "$@"
+}
+tput() {
+    if [[ "${1:-}" == cols ]]; then echo cols >> "$HOME/probes"; fi
+    command tput "$@"
+}
+'''
         process = subprocess.Popen(
-            ["/bin/bash", "--noprofile", "--norc", "-c", child_script],
+            ["/bin/bash", "--noprofile", "--norc", "-c", trace + child_script],
             stdin=slave, stdout=slave, stderr=slave, env=env,
             preexec_fn=own_terminal)
         output = b''
         try:
-            output = read_until(master, output, b'selected', 10)
+            output = read_until(master, output, b'\x1b[J', 10)
             assert b' | 1/' in output, ('missing first-page marker', output[-500:])
-            mark = len(output)
             os.write(master, b'\x1b[C')  # RIGHT arrow -> next page
-            output = read_until(master, output[mark:], b'selected', 5)
+            output = read_until(master, b'', b'\x1b[J', 5)
             assert b' | 2/' in output, ('missing second-page marker', output[-500:])
-            print('PASS: paging advances 1/N -> 2/N')
+            # A taller, narrower window fits more rows but fewer hints.
+            for rows, cols, key, page, hint in (
+                    (16, 40, b'\x1b[D', b' | 1/4 page', False),
+                    (12, 120, b'\x1b[C', b' | 2/6 page', True)):
+                probes.write_text('')
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, bytes([rows, 0, cols, 0, 0, 0, 0, 0]))
+                os.write(master, key)
+                output = read_until(master, b'', b'\x1b[J', 5)
+                assert page in output and (b'h/l Page' in output) == hint, output
+                calls = probes.read_text().splitlines()
+                assert calls.count('size') == 1 and calls.count('cols') <= 1, calls
+            print('PASS: paging uses fresh terminal dimensions once per redraw')
         finally:
             if process.poll() is None:
                 try:
