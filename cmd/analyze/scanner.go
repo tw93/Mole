@@ -21,10 +21,12 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 var spotlightQueryRunner = func(ctx context.Context, root, query string) ([]byte, error) {
-	return exec.CommandContext(ctx, "mdfind", "-onlyin", root, query).Output()
+	return exec.CommandContext(ctx, "/usr/bin/mdfind", "-0", "-onlyin", root, query).Output()
 }
 
 // scanFailures retains only the first failure, even for a large unreadable tree,
@@ -726,7 +728,7 @@ func shouldSkipFileForLargeTracking(path string) bool {
 }
 
 // calculateDirSizeFastResultWithLimiter performs concurrent dir sizing using
-// readScanDir (getattrlistbulk on Darwin) while sharing limiter.seen for
+// readFoldedDir (getattrlistbulk on Darwin) while sharing limiter.seen for
 // hardlink and APFS clone deduplication.
 func calculateDirSizeFastResultWithLimiter(ctx context.Context, root string, limiter *scanLimiter, filesScanned, dirsScanned, bytesScanned *int64, currentPath *atomic.Value) (foldedDirResult, error) {
 	var total atomic.Int64
@@ -761,7 +763,7 @@ func calculateDirSizeFastResultWithLimiter(ctx context.Context, root string, lim
 			currentPath.Store(dirPath)
 		}
 
-		entries, err := readScanDir(dirPath)
+		entries, err := readFoldedDir(dirPath)
 		if err != nil {
 			failures.record(err)
 			return
@@ -794,7 +796,12 @@ func calculateDirSizeFastResultWithLimiter(ctx context.Context, root string, lim
 					walk(subDir)
 				}
 			} else {
-				size, attribution, _, err := entry.countableSize(filepath.Join(dirPath, entry.Name()), seen)
+				// Folded files have no rows. Only the metadata fallback needs a path.
+				var path string
+				if !entry.bulkOK {
+					path = filepath.Join(dirPath, entry.Name())
+				}
+				size, attribution, _, err := entry.countableSize(path, seen)
 				failures.record(err)
 				if err == nil {
 					if attribution != fileSizeIndependent {
@@ -836,10 +843,13 @@ func calculateDirSizeFastResultWithLimiter(ctx context.Context, root string, lim
 
 // Each input has at most maxLargeFiles entries. The walk can reuse a cached
 // subtree, so prefer the fresh stat for a path returned by both sources.
+// Spotlight spells an accented name decomposed whatever the disk stores, so
+// paths are compared composed and the walked spelling stays.
 func mergeSpotlightMatches(walked, matches []fileEntry) []fileEntry {
 	for _, match := range matches {
-		if i := slices.IndexFunc(walked, func(f fileEntry) bool { return f.Path == match.Path }); i >= 0 {
-			walked[i] = match
+		path := norm.NFC.String(match.Path)
+		if i := slices.IndexFunc(walked, func(f fileEntry) bool { return norm.NFC.String(f.Path) == path }); i >= 0 {
+			walked[i].Size = match.Size
 		} else {
 			walked = append(walked, match)
 		}
@@ -873,15 +883,21 @@ func findLargeFilesWithSpotlight(ctx context.Context, root string, minSize int64
 	h := &largeFileHeap{}
 	heap.Init(h)
 
-	for line := range strings.Lines(strings.TrimSpace(string(output))) {
+	// Spaces and newlines are legal in a filename. Only a NUL from
+	// mdfind -0 ends a complete path.
+	for len(output) > 0 {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		// strings.Lines keeps the terminator; a path with it never stats.
-		line = strings.TrimSuffix(line, "\n")
-		if line == "" {
+		record, rest, ok := bytes.Cut(output, []byte{0})
+		if !ok {
+			break
+		}
+		output = rest
+		if len(record) == 0 {
 			continue
 		}
+		line := string(record)
 
 		// Filter code files first (cheap).
 		if shouldSkipFileForLargeTracking(line) {
@@ -1194,8 +1210,7 @@ func getDirectorySizeFromDuWithExcludeAndIgnores(ctx context.Context, path strin
 // one diagnostic and every one is a permission denial. macOS strerror text is
 // not localized, so matching the suffix is stable.
 func exitStatusCode(err error) int {
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode()
 	}
 	return -1

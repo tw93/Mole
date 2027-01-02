@@ -223,6 +223,72 @@ EOF
     [[ "$output" == $'baseline=1\nvite-caches=1\nnested-vite-dir=0\nlook-alike-name=0\npackage-edit=0' ]] || { echo "$output"; return 1; }
 }
 
+@test "purge node_modules ignores the files pnpm writes after its install record" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/clean/project.sh"
+purge_artifact_in_use() { return 1; }
+purge_node_project_running() { return 1; }
+
+# Runs the full guard, then the node_modules check on its own walk.
+report_protection() {
+    local full=0 alone=0
+    is_protected_purge_artifact "$artifact" || full=$?
+    _PURGE_NODE_MODULES_NEWER_CLEAN=""
+    _PURGE_NODE_MODULES_NEWER_DIRTY=""
+    purge_node_modules_is_protected "$artifact" || alone=$?
+    printf '%s=%s,%s\n' "$1" "$full" "$alone"
+}
+install_project() {
+    artifact="$1/node_modules"
+    package="$artifact/.pnpm/example@1.0.0/node_modules/example"
+    mkdir -p "$package" "$artifact/.bin"
+    touch "$1/package.json" "$1/$2"
+    touch -t 202001010000 "$package/index.js"
+    touch -t 202001020000 "$artifact/$3"
+}
+after_record() { mkdir -p "$(dirname "$1")" && touch -t 202001020001 "$1"; }
+shim() { after_record "$1" && chmod +x "$1"; }
+
+# Brackets are glob characters to find -path.
+install_project "$HOME/www/pnpm[1]" pnpm-lock.yaml .modules.yaml
+# pnpm 9 writes the first two, pnpm 10 all three, pnpm 12 the first and last.
+after_record "$artifact/.pnpm/lock.yaml"
+shim "$artifact/.bin/example"
+after_record "$artifact/.pnpm-workspace-state-v1.json"
+report_protection install
+for edit in "$package/index.js" "$artifact/.pnpm/lock.yaml.bak" "$artifact/.bin/store/example/index.js" \
+    "$artifact/example/.bin/example" "$artifact/example/.pnpm-workspace-state-v1.json"; do
+    shim "$edit"
+    report_protection "${edit#"$artifact/"}"
+    touch -t 202001010000 "$edit"
+done
+after_record "$artifact/.bin/notes.txt"
+report_protection .bin/notes.txt
+touch -t 202001010000 "$artifact/.bin/notes.txt"
+report_protection restored
+
+# npm links its .bin entries, so a newer regular file there is not its own.
+install_project "$HOME/www/npm" package-lock.json .package-lock.json
+report_protection npm-install
+shim "$artifact/.bin/example"
+report_protection npm-bin
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local expected='install=1,1
+.pnpm/example@1.0.0/node_modules/example/index.js=0,0
+.pnpm/lock.yaml.bak=0,0
+.bin/store/example/index.js=0,0
+example/.bin/example=0,0
+example/.pnpm-workspace-state-v1.json=0,0
+.bin/notes.txt=0,0
+restored=1,1
+npm-install=1,1
+npm-bin=0,0'
+    [[ "$output" == "$expected" ]] || { echo "$output"; return 1; }
+}
+
 @test "mole_purge_is_cloud_synced_path matches only exact cloud roots and descendants" {
 	run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
@@ -798,6 +864,71 @@ EOF
 
 	[[ "$status" -eq 0 ]] || return 1
 	[ "$output" = "$HOME/.t3/worktrees" ] || return 1
+}
+
+@test "agent checkout roots reach purge and project caches without exposing neighbouring app data" {
+    run env HOME="$HOME/checkouts-$BATS_TEST_NUMBER" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+roots=(".cursor/worktrees" ".local/share/opencode/worktree" ".paradev/worktrees" ".superset/worktrees")
+for root in "${roots[@]}"; do
+    mkdir -p "$HOME/$root/project/topic/target" "$HOME/${root%/*}/sessions/project/build"
+    touch "$HOME/$root/project/topic/Cargo.toml" "$HOME/${root%/*}/sessions/project/package.json"
+done
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+source "$PROJECT_ROOT/lib/clean/project.sh"
+discover_project_dirs > "$HOME/discovered"
+discover_project_cache_roots > "$HOME/caches"
+for list in discovered caches; do
+    for root in "${roots[@]}"; do
+        grep -Fxq "$HOME/$root" "$HOME/$list" || { echo "$list missed $root"; exit 1; }
+    done
+    [[ $(wc -l < "$HOME/$list") -eq 4 ]] || { cat "$HOME/$list"; exit 1; }
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "agent checkout roots skip linked containers, linked parents and a migrated Superset alias" {
+    run env HOME="$HOME/checkouts-$BATS_TEST_NUMBER" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME/.paradev/worktrees/example" "$HOME/.cursor" "$HOME/.state/share/opencode/worktree"
+ln -s "$HOME/.paradev" "$HOME/.superset"
+ln -s "$HOME/.state" "$HOME/.local"
+ln -s "$HOME/.state/share" "$HOME/.cursor/worktrees"
+source "$PROJECT_ROOT/lib/clean/project.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+for root in "${DEFAULT_PURGE_SEARCH_PATHS[@]}"; do
+    case "$root" in
+        "$HOME"/.cursor/* | "$HOME"/.local/* | "$HOME"/.superset/*) echo "$root"; exit 1 ;;
+    esac
+done
+[[ "$(discover_project_dirs)" == "$HOME/.paradev/worktrees" ]] || exit 1
+[[ "$(discover_project_cache_roots)" == "$HOME/.paradev/worktrees" ]] || exit 1
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "a linked agent folder listed in purge_paths is still searched" {
+    run env HOME="$HOME/linked" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+mkdir -p "$HOME/dot/cursor/worktrees/app/topic/target" "$HOME/Projects/other/target" "$HOME/.config/mole"
+HOME=$(cd "$HOME" && pwd -P)
+ln -s "$HOME/dot/cursor" "$HOME/.cursor"
+printf '%s\n' '~/.cursor/worktrees' > "$HOME/.config/mole/purge_paths"
+source "$PROJECT_ROOT/lib/clean/project.sh"
+source "$PROJECT_ROOT/lib/clean/caches.sh"
+source "$PROJECT_ROOT/lib/clean/hints.sh"
+real="$HOME/dot/cursor/worktrees"
+[[ "${PURGE_SEARCH_PATHS[*]}" == "$real" ]] || { echo "purge: ${PURGE_SEARCH_PATHS[*]}"; exit 2; }
+[[ "$(discover_project_cache_roots)" == "$real" ]] || { discover_project_cache_roots; exit 3; }
+hint_is_local_dir() { printf '%s\n' "$1" >> "$HOME/hint-probed"; return 1; }
+probe_project_artifact_hints
+[[ "$(cat "$HOME/hint-probed")" == "$HOME/.cursor/worktrees" ]] || exit 4
+scan_purge_targets() { printf '%s\n' "$1" >> "$HOME/scanned"; }
+MOLE_DRY_RUN=1 clean_project_artifacts < /dev/null
+[[ "$(sort -u "$HOME/scanned")" == "$real" ]] || exit 5
+EOF
+    [ "$status" -eq 0 ] || { echo "$status $output"; return 1; }
 }
 
 @test "discover_project_dirs still ignores unlisted dot directories" {
@@ -3362,14 +3493,20 @@ set -euo pipefail
 
 protected="$HOME/www/protected/node_modules"
 unprotected="$HOME/www/unprotected/node_modules"
-mkdir -p "$protected" "$unprotected" "$HOME/.config/mole" "$HOME/.cache/mole"
+# Stored decomposed, as Foundation writes it, and typed composed in the list.
+decomposed="$HOME/www/"$'cafe\xcc\x81'"/node_modules"
+composed="$HOME/www/"$'caf\xc3\xa9'"/node_modules"
+mkdir -p "$protected" "$unprotected" "$decomposed" "$HOME/.config/mole" "$HOME/.cache/mole"
+printf 'keep\n' > "$decomposed/keep.js"
+touch "${decomposed%/*}/package.json"
+touch -t 202001010101 "$decomposed/keep.js" "$decomposed" "${decomposed%/*}/package.json" "${decomposed%/*}"
 printf 'keep\n' > "$protected/keep.js"
 printf 'remove\n' > "$unprotected/remove.js"
 touch "$HOME/www/protected/package.json" "$HOME/www/unprotected/package.json"
 touch -t 202001010101 \
     "$protected/keep.js" "$protected" "$HOME/www/protected/package.json" "$HOME/www/protected" \
     "$unprotected/remove.js" "$unprotected" "$HOME/www/unprotected/package.json" "$HOME/www/unprotected"
-printf '%s\n' "$protected" > "$HOME/.config/mole/whitelist"
+printf '%s\n' "$protected" "$composed" > "$HOME/.config/mole/whitelist"
 
 export MOLE_SKIP_MAIN=1
 export MOLE_TEST_NO_AUTH=1
@@ -3377,7 +3514,7 @@ source "$PROJECT_ROOT/bin/purge.sh"
 purge_node_modules_is_protected() { return 1; }
 PURGE_SEARCH_PATHS=("$HOME/www")
 scan_purge_targets() {
-    printf '%s\n' "$protected" "$unprotected" > "$2"
+    printf '%s\n' "$protected" "$unprotected" "$decomposed" > "$2"
 }
 get_dir_size_kb() {
     [[ "$1" == "$protected" ]] && touch "$HOME/unexpected-protected-size"
@@ -3400,6 +3537,7 @@ done
 [[ "$protected_loaded" == "true" ]] || exit 1
 [[ ! -e "$HOME/unexpected-protected-size" ]] || exit 1
 [[ -d "$protected" ]] || exit 1
+[[ -d "$decomposed" ]] || { echo "LOST_DECOMPOSED"; exit 1; }
 [[ ! -e "$unprotected" ]] || exit 1
 EOF
 

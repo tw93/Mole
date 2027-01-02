@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -85,6 +86,7 @@ type MetricsSnapshot struct {
 	Sensors               []SensorReading    `json:"sensors"`
 	Bluetooth             []BluetoothDevice  `json:"bluetooth"`
 	TopProcesses          []ProcessInfo      `json:"top_processes"`
+	topMemoryProcess      ProcessInfo        // Named by the memory pressure diagnosis; not part of the JSON contract.
 	ProcessCollectedAt    *time.Time         `json:"process_collected_at,omitempty"`
 	ProcessStale          *bool              `json:"process_stale,omitempty"`
 	ZombieCount           *int               `json:"zombie_count,omitempty"`
@@ -101,6 +103,8 @@ type HardwareInfo struct {
 	DiskSize    string `json:"disk_size"`    // 512GB
 	OSVersion   string `json:"os_version"`   // macOS Sonoma 14.5
 	RefreshRate string `json:"refresh_rate"` // 120Hz / 60Hz
+
+	readFailed bool // A command failed and its field kept the previous value.
 }
 
 type DiskIOStatus struct {
@@ -340,6 +344,9 @@ func NewCollector(options ProcessWatchOptions) *Collector {
 		readGPUUsage:     readGPUUsage,
 	}
 	c.primeNetworkCounters(time.Now())
+	// A one-shot run collects once, so its disk rates need a baseline here. A
+	// probe that panics loses this sample only, as in a collection.
+	_ = collectConcurrently(func() error { c.collectDiskIO(); return nil })
 	return c
 }
 
@@ -418,8 +425,8 @@ func (c *Collector) collectFast(includeProcesses bool) (MetricsSnapshot, error) 
 		func() (err error) { collected.cpuStats, err = collectCPUFast(); return },
 		func() (err error) { collected.memStats, err = collectMemoryFast(); return },
 		func() (err error) { collected.diskStats, err = collectDisksFast(); return },
-		func() (err error) { collected.diskIO = c.collectDiskIO(now); return nil },
-		func() (err error) { collected.netStats = c.collectNetwork(now); return nil },
+		func() (err error) { collected.diskIO = c.collectDiskIO(); return nil },
+		func() (err error) { collected.netStats = c.collectNetwork(time.Now()); return nil },
 	}
 	if includeProcesses {
 		tasks = append(tasks, func() error { return collectProcessesInto(&collected, c.processNameNeeds()) })
@@ -511,16 +518,25 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			return
 		},
 
-		func() (err error) { collected.diskIO = c.collectDiskIO(now); return nil },
-		func() (err error) { collected.netStats = c.collectNetworkFull(now); return nil },
+		func() (err error) { collected.diskIO = c.collectDiskIO(); return nil },
+		func() (err error) { collected.netStats = c.collectNetworkFull(); return nil },
 		func() error {
 			collected.proxyStats = collectProxy()
 			next.proxy = collected.proxyStats
 			return nil
 		},
 		func() error {
-			collected.batteryStats, _ = collectBatteriesWithProfiler(sb, fastProfiler)
-			next.batteries = slices.Clone(collected.batteryStats)
+			batteries, err := collectBatteriesWithProfiler(sb, fastProfiler)
+			if err != nil && !errors.Is(err, errNoBattery) {
+				// One slow pmset must not turn a laptop into "No battery".
+				if len(next.batteries) == 0 {
+					return err
+				}
+				collected.batteryStats = slices.Clone(next.batteries)
+				return nil
+			}
+			collected.batteryStats = batteries
+			next.batteries = slices.Clone(batteries)
 			return nil
 		},
 		func() error {
@@ -567,7 +583,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 	hwDone := false
 	if needHW {
 		tasks = append(tasks, func() error {
-			hwStatic = collectHardwareStaticWithProfilers(dp, fastProfiler)
+			hwStatic = collectHardwareStaticWithProfilers(dp, fastProfiler, c.cachedHW)
 			hwDone = true
 			return nil
 		})
@@ -587,7 +603,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 			freshHW.DiskSize = c.cachedHW.DiskSize
 		}
 		c.cachedHW = freshHW
-		if memOK && diskOK {
+		if memOK && diskOK && !freshHW.readFailed {
 			c.lastHWAt = now
 		}
 		c.hasStatic = true
@@ -607,6 +623,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 func (c *Collector) processNameNeeds() processNameNeeds {
 	return processNameNeeds{
 		top:            topProcessLimit,
+		topMemory:      true,
 		watch:          c.processWatch.Enabled,
 		watchThreshold: c.processWatch.CPUThreshold,
 	}
@@ -636,6 +653,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 		hostInfo.Uptime,
 	)
 	var topProcs []ProcessInfo
+	var topMemoryProc ProcessInfo
 	var processCollectedAt *time.Time
 	var processStale *bool
 	var zombieCount *int
@@ -643,6 +661,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 	var zombieParentsComplete *bool
 	if collected.hasProcesses {
 		topProcs = topProcesses(collected.allProcs, topProcessLimit)
+		topMemoryProc = topMemoryProcess(collected.allProcs)
 		processTime := now
 		stale := false
 		processCollectedAt = &processTime
@@ -696,6 +715,7 @@ func (c *Collector) snapshotFromMetrics(now time.Time, hostInfo *host.InfoStat, 
 		Sensors:               collected.sensorStats,
 		Bluetooth:             collected.btStats,
 		TopProcesses:          topProcs,
+		topMemoryProcess:      topMemoryProc,
 		ProcessCollectedAt:    processCollectedAt,
 		ProcessStale:          processStale,
 		ZombieCount:           zombieCount,
@@ -752,6 +772,14 @@ func (c *Collector) applyEnrichment(snapshot *MetricsSnapshot, preserveLiveProce
 				snapshot.Thermal.SystemPower = watts
 			}
 		}
+		// Reading either takes under a millisecond, so a watched snapshot does
+		// not repeat one value until the next full refresh.
+		if len(snapshot.GPU) > 0 && snapshot.GPU[0].Usage >= 0 && c.readGPUUsage != nil {
+			if usage := c.readGPUUsage(); usage >= 0 {
+				snapshot.GPU[0].Usage = usage
+			}
+		}
+		c.applyFans(&snapshot.Thermal)
 		snapshot.HealthScore, snapshot.HealthScoreMsg = calculateHealthScore(
 			snapshot.CPU,
 			snapshot.Memory,

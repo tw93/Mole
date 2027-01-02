@@ -459,6 +459,209 @@ _update_print_verified_success() {
     fi
 }
 
+_update_release_checksums_url() {
+    local tag="$1"
+    printf 'https://github.com/tw93/mole/releases/download/%s/SHA256SUMS\n' "$tag"
+}
+
+# A stop asked for from outside: HUP, INT or TERM. A gh that crashed or was
+# killed at launch (137, 134) is a gh that cannot answer, not a Ctrl-C.
+_update_rc_interrupt() {
+    case "$1" in 129 | 130 | 143) return 0 ;; *) return 1 ;; esac
+}
+
+# Last non-empty line of gh's stderr in file $1, for a message: no "Error:"
+# label, no URL query (bundle links carry a signature there), no control
+# characters, and backslashes doubled because log_error prints with echo -e.
+_update_gh_error_line() {
+    local line
+    line=$(LC_ALL=C awk 'NF { line = $0 } END { print line }' "$1" 2> /dev/null |
+        LC_ALL=C sed -E 's/^Error: //; s/\?[^"[:space:])]*//g' || true)
+    line=$(mole_terminal_safe_text "$line")
+    printf '%s' "${line//\\/\\\\}"
+}
+
+# Verify the build-provenance attestation of release file $1. Returns:
+#   0 - verified
+#   1 - verification failed: no attestation covers the file, or its signature
+#       or workflow does not match
+#   2 - unavailable: gh is missing, not signed in, or too old to have the
+#       attestation command; the caller falls back to checksums alone
+#   3 - gh could not finish the check, so the file is neither good nor bad
+#   128 and up - interrupted
+# _UPDATE_ATTESTATION_DETAIL carries gh's error line for 1 and 3, and which of
+# the three causes applies for 2. gh exits 1 for a mismatch and for a dead
+# network alike, so only its message tells 1 from 3; an unknown message counts
+# as a failure, and both abort the update.
+_update_verify_release_attestation() {
+    local file="$1"
+    _UPDATE_ATTESTATION_DETAIL="missing"
+    command -v gh > /dev/null 2>&1 || return 2
+
+    # Interruptible, because with a timeout binary installed Ctrl-C would
+    # otherwise wait out the whole budget.
+    local gh_rc=0
+    run_with_interruptible_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" \
+        gh auth status > /dev/null 2>&1 || gh_rc=$?
+    _update_rc_interrupt "$gh_rc" && return "$gh_rc"
+    _UPDATE_ATTESTATION_DETAIL="signed_out"
+    [[ $gh_rc -eq 0 ]] || return 2
+
+    # gh older than 2.48 answers 1 here. A probe that did not finish proves
+    # nothing, so the verification below still runs and decides.
+    run_with_interruptible_timeout "$MOLE_TIMEOUT_PKG_LIST_SEC" \
+        gh attestation --help > /dev/null 2>&1 || gh_rc=$?
+    _update_rc_interrupt "$gh_rc" && return "$gh_rc"
+    _UPDATE_ATTESTATION_DETAIL="no_subcommand"
+    [[ $gh_rc -ne 1 && $gh_rc -lt 128 ]] || return 2
+
+    _UPDATE_ATTESTATION_DETAIL=""
+    local gh_stderr
+    gh_stderr=$(mktemp_file "gh_attestation") || return 3
+    gh_rc=0
+    run_with_interruptible_timeout "$MOLE_TIMEOUT_RELEASE_VERIFY_SEC" \
+        gh attestation verify "$file" \
+        --repo tw93/Mole \
+        --deny-self-hosted-runners \
+        > /dev/null 2> "$gh_stderr" || gh_rc=$?
+    _UPDATE_ATTESTATION_DETAIL=$(_update_gh_error_line "$gh_stderr")
+    rm -f "$gh_stderr" # SAFE: exact mktemp-created stderr file.
+    [[ $gh_rc -ne 0 ]] || return 0
+    _update_rc_interrupt "$gh_rc" && return "$gh_rc"
+    if [[ $gh_rc -ge 128 ]]; then
+        _UPDATE_ATTESTATION_DETAIL="gh was stopped before it finished"
+        return 3
+    fi
+    if mole_rc_timeout "$gh_rc"; then
+        _UPDATE_ATTESTATION_DETAIL="gh did not finish within ${MOLE_TIMEOUT_RELEASE_VERIFY_SEC} seconds"
+        return 3
+    fi
+    case "$_UPDATE_ATTESTATION_DETAIL" in
+        *"HTTP 401"* | *"HTTP 403"* | *"HTTP 429"* | *"HTTP 5"[0-9][0-9]* | *"status code 5"* | \
+            *"dial tcp"* | *"no such host"* | *"connection re"* | *"TLS handshake"* | \
+            *"imeout"* | *"deadline exceeded"* | *"EOF"* | *"failed to fetch bundle"* | \
+            *"igstore verifier"* | *"verifier is not available"* | *"trusted root"* | *"TUF"*)
+            return 3
+            ;;
+    esac
+    return 1
+}
+
+_update_calculate_sha256() {
+    local file="$1"
+    if command -v shasum > /dev/null 2>&1; then
+        shasum -a 256 "$file" | awk '{print $1; exit}'
+        return
+    fi
+    if command -v sha256sum > /dev/null 2>&1; then
+        sha256sum "$file" | awk '{print $1; exit}'
+        return
+    fi
+    return 1
+}
+
+_update_download_file() {
+    local url="$1"
+    local output_file="$2"
+    if command -v curl > /dev/null 2>&1; then
+        curl_download_with_retry "$url" "$output_file"
+        return
+    fi
+    if command -v wget > /dev/null 2>&1; then
+        wget --timeout=10 --tries=3 -qO "$output_file" "$url"
+        return
+    fi
+    return 1
+}
+
+# Verify a downloaded release install.sh against the release's SHA256SUMS and
+# GitHub Actions build-provenance attestation before chmod/sudo/execution.
+_update_verify_release_installer() {
+    local tag="$1"
+    local installer_file="$2"
+    local checksums_url checksums_file expected actual attestation_status=0
+    checksums_url=$(_update_release_checksums_url "$tag")
+    checksums_file="$(mktemp_file)" || {
+        log_error "Update verification failed: unable to create temporary checksums file"
+        echo -e "${ICON_REVIEW} Check that ${MOLE_RESOLVED_TMPDIR:-${TMPDIR:-/tmp}} is writable and has free space, then try again with: ${GRAY}mo update${NC}"
+        return 1
+    }
+
+    if ! _update_download_file "$checksums_url" "$checksums_file" > /dev/null 2>&1; then
+        rm -f "$checksums_file" # SAFE: exact mktemp-created checksums file.
+        log_error "Could not download release SHA256SUMS for ${tag}; aborting unverified update"
+        echo -e "${ICON_REVIEW} Check that github.com is reachable, then try again with: ${GRAY}mo update${NC}"
+        return 1
+    fi
+
+    local _UPDATE_ATTESTATION_DETAIL="" attestation_detail
+    _update_verify_release_attestation "$checksums_file" || attestation_status=$?
+    attestation_detail="${_UPDATE_ATTESTATION_DETAIL:+: $_UPDATE_ATTESTATION_DETAIL}"
+    case "$attestation_status" in
+        0) ;;
+        2)
+            if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+                rm -f "$checksums_file" # SAFE: exact mktemp-created checksums file.
+                case "$_UPDATE_ATTESTATION_DETAIL" in
+                    signed_out)
+                        log_error "MOLE_REQUIRE_ATTESTATION=1 is set, but gh could not confirm a GitHub sign-in"
+                        echo -e "${ICON_REVIEW} Sign in with ${GRAY}gh auth login${NC}, then try again with: ${GRAY}mo update${NC}"
+                        ;;
+                    no_subcommand)
+                        log_error "MOLE_REQUIRE_ATTESTATION=1 is set, but this gh is too old to check attestations"
+                        echo -e "${ICON_REVIEW} Upgrade gh with ${GRAY}brew upgrade gh${NC}, then try again with: ${GRAY}mo update${NC}"
+                        ;;
+                    *)
+                        log_error "MOLE_REQUIRE_ATTESTATION=1 is set, but gh is not installed"
+                        echo -e "${ICON_REVIEW} Install and sign in with ${GRAY}brew install gh && gh auth login${NC}, then try again with: ${GRAY}mo update${NC}"
+                        ;;
+                esac
+                return 1
+            fi
+            ;;
+        3)
+            rm -f "$checksums_file" # SAFE: exact mktemp-created checksums file.
+            log_error "Could not check the release attestation for install.sh (${tag})${attestation_detail}"
+            echo -e "${ICON_REVIEW} Check that github.com and sigstore.dev are reachable and gh is up to date, then try again with: ${GRAY}mo update${NC}"
+            return 1
+            ;;
+        *)
+            rm -f "$checksums_file" # SAFE: exact mktemp-created checksums file.
+            _update_rc_interrupt "$attestation_status" && return "$attestation_status"
+            log_error "Release attestation verification failed for install.sh (${tag})${attestation_detail}"
+            echo -e "${ICON_REVIEW} Nothing was installed. Report it at https://github.com/tw93/mole/issues"
+            return 1
+            ;;
+    esac
+
+    expected=$(awk '$2 == "install.sh" { print $1; found = 1; exit } END { exit found ? 0 : 1 }' "$checksums_file" 2> /dev/null || true)
+    rm -f "$checksums_file" # SAFE: exact mktemp-created checksums file.
+
+    if [[ -z "$expected" ]]; then
+        if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+            log_error "Release SHA256SUMS for ${tag} does not include install.sh; aborting because MOLE_REQUIRE_ATTESTATION=1"
+            echo -e "${ICON_REVIEW} Nothing was installed. Report it at https://github.com/tw93/mole/issues"
+            return 1
+        fi
+        # Releases published before install.sh joined SHA256SUMS still passed
+        # SHA256SUMS download and attestation checks above.
+        return 0
+    fi
+
+    actual=$(_update_calculate_sha256 "$installer_file" 2> /dev/null || true)
+    if [[ -z "$actual" ]]; then
+        log_error "Could not calculate the checksum of install.sh (${tag}); aborting update"
+        echo -e "${ICON_REVIEW} Check that ${GRAY}shasum --version${NC} runs, then try again with: ${GRAY}mo update${NC}"
+        return 1
+    fi
+    if [[ "$expected" != "$actual" ]]; then
+        log_error "Checksum verification failed for install.sh (${tag}); aborting update"
+        echo -e "${ICON_REVIEW} Try ${GRAY}mo update${NC} again on another network. If it repeats, report it at https://github.com/tw93/mole/issues"
+        return 1
+    fi
+    return 0
+}
+
 # Last-resort self-heal for a failed staged install. The staged path runs
 # through local bootstrap code (temp file, registry, exec) that is frozen on
 # the user's machine, which is exactly what a broken installed version cannot
@@ -476,20 +679,31 @@ _update_self_heal_reinstall() {
     local expected_commit="${7:-}"
     local install_commit=""
     local install_receipt=""
+
+    if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+        log_error "MOLE_REQUIRE_ATTESTATION=1 set; refusing unverified self-heal reinstall"
+        return 1
+    fi
+
     install_receipt=$(_update_new_install_receipt heal)
 
+    local heal_ref="main"
     if [[ "$expected_commit" =~ ^[0-9a-f]{40}$ ]]; then
         install_commit="$expected_commit"
+        if [[ "$update_ref" == "main" ]]; then
+            heal_ref="$expected_commit"
+        fi
     fi
 
     echo "Retrying with a direct reinstall from GitHub..."
 
+    local heal_url="https://raw.githubusercontent.com/tw93/mole/${heal_ref}/install.sh"
     local heal_output=""
     if command -v curl > /dev/null 2>&1; then
         heal_output=$(
             set -o pipefail
             curl -fsSL --connect-timeout 10 --max-time 60 \
-                "https://raw.githubusercontent.com/tw93/mole/main/install.sh" |
+                "$heal_url" |
                 MOLE_ASSUME_SUDO_AUTH="$assume_sudo" MOLE_VERSION="$update_ref" \
                     MOLE_INSTALL_COMMIT="$install_commit" MOLE_INSTALL_RECEIPT="$install_receipt" \
                     bash -s -- --prefix "$install_dir" --config "$config_dir" 2>&1
@@ -501,7 +715,7 @@ _update_self_heal_reinstall() {
         heal_output=$(
             set -o pipefail
             wget --timeout=10 --tries=3 -qO- \
-                "https://raw.githubusercontent.com/tw93/mole/main/install.sh" |
+                "$heal_url" |
                 MOLE_ASSUME_SUDO_AUTH="$assume_sudo" MOLE_VERSION="$update_ref" \
                     MOLE_INSTALL_COMMIT="$install_commit" MOLE_INSTALL_RECEIPT="$install_receipt" \
                     bash -s -- --prefix "$install_dir" --config "$config_dir" 2>&1
@@ -1310,6 +1524,11 @@ update_mole() (
     local repair_reason=""
 
     if [[ "$nightly_update" == "true" ]]; then
+        if [[ "${MOLE_REQUIRE_ATTESTATION:-0}" == "1" ]]; then
+            log_error "MOLE_REQUIRE_ATTESTATION=1 requires a signed stable release; refusing nightly update"
+            echo -e "${ICON_REVIEW} Install the signed stable release instead with: ${GRAY}mo update${NC}"
+            exit 1
+        fi
         latest="main"
         download_label="Downloading nightly installer..."
         install_label="Installing nightly update..."
@@ -1401,6 +1620,8 @@ update_mole() (
     local installer_ref="main"
     if [[ "$nightly_update" != "true" ]]; then
         installer_ref="V${latest#V}"
+    elif [[ "$latest_commit" =~ ^[0-9a-f]{40}$ ]]; then
+        installer_ref="$latest_commit"
     fi
     local installer_url="https://raw.githubusercontent.com/tw93/mole/${installer_ref}/install.sh"
     local tmp_installer
@@ -1446,6 +1667,22 @@ update_mole() (
     fi
 
     if [[ -t 1 ]]; then stop_inline_spinner; fi
+
+    if [[ "$nightly_update" != "true" ]]; then
+        local verify_rc=0
+        _update_verify_release_installer "$installer_ref" "$tmp_installer" || verify_rc=$?
+        if [[ $verify_rc -ne 0 ]]; then
+            rm -f "$tmp_installer"
+            # Ctrl-C during the gh check reaches gh alone when it holds the
+            # terminal, so its status is the only sign of the interrupt.
+            if _update_rc_interrupt "$verify_rc"; then
+                echo ""
+                exit 130
+            fi
+            exit 1
+        fi
+    fi
+
     chmod +x "$tmp_installer"
 
     local requires_sudo="false"

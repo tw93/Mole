@@ -100,6 +100,45 @@ done
 [[ -n "\$url" ]] && printf '%s\n' "\$url" >> "\$CURL_URL_LOG"
 
 if [[ -n "\$out" ]]; then
+	if [[ "\$url" == *"SHA256SUMS" ]]; then
+		installer_tmp="\$(mktemp)"
+		cat > "\$installer_tmp" <<'INSTALLER'
+#!/usr/bin/env bash
+printf '%s\n' "\$*" > "\$INSTALLER_ARGS_LOG"
+printf '%s\n' "\${MOLE_VERSION:-}" > "\$INSTALLER_VERSION_LOG"
+if [[ -n "\${INSTALLER_SUDO_AUTH_LOG:-}" ]]; then
+	printf '%s\n' "\${MOLE_ASSUME_SUDO_AUTH:-}" > "\$INSTALLER_SUDO_AUTH_LOG"
+fi
+prefix=""
+config=""
+while [[ \$# -gt 0 ]]; do
+	case "\$1" in
+		--prefix) prefix="\$2"; shift 2 ;;
+		--config) config="\$2"; shift 2 ;;
+		*) shift ;;
+	esac
+done
+# A handed-over sudo session means root would write regardless of the
+# directory's mode bits; emulate that by unlocking the prefix the test
+# made read-only to trigger the sudo path in the first place.
+if [[ "\${MOLE_ASSUME_SUDO_AUTH:-0}" == "1" ]]; then
+	chmod u+w "\$prefix" 2>/dev/null || true
+fi
+mkdir -p "\$prefix" "\$config/bin"
+printf '#!/bin/bash\necho "Mole version %s"\n' "\${MOLE_VERSION#V}" > "\$prefix/mole.next"
+printf '#!/bin/bash\nexit 0\n' > "\$config/bin/analyze-go"
+cp "\$config/bin/analyze-go" "\$config/bin/status-go"
+chmod +x "\$prefix/mole.next" "\$config/bin/analyze-go" "\$config/bin/status-go"
+mv "\$prefix/mole.next" "\$prefix/mole"
+printf 'CHANNEL=stable\nINSTALL_RECEIPT=%s\n' "\${MOLE_INSTALL_RECEIPT:-}" > "\$config/install_channel"
+rm -f "\$config/.helper_install_incomplete"
+echo "Updated to latest version, \${MOLE_VERSION#V}"
+INSTALLER
+		hash="\$(shasum -a 256 "\$installer_tmp" | awk '{print \$1}')"
+		rm -f "\$installer_tmp"
+		printf '%s  install.sh\n' "\$hash" > "\$out"
+		exit 0
+	fi
 	if [[ -n "\${CURL_TRANSIENT_FAILURES:-}" && -n "\${CURL_ATTEMPT_LOG:-}" ]]; then
 		attempt=0
 		[[ -f "\$CURL_ATTEMPT_LOG" ]] && attempt=\$(cat "\$CURL_ATTEMPT_LOG")
@@ -783,7 +822,8 @@ INNER
 	[ "$status" -eq 0 ] || return 1
 	[ -f "$installer_args_log" ] || return 1
 	[ "$(cat "$installer_commit_log")" = "$latest_commit" ] || return 1
-	grep -q 'raw.githubusercontent.com/tw93/mole/main/install.sh' "$curl_url_log" || return 1
+	grep -q "raw.githubusercontent.com/tw93/mole/${latest_commit}/install.sh" "$curl_url_log" || return 1
+	! grep -q 'raw.githubusercontent.com/tw93/mole/main/install.sh' "$curl_url_log" || return 1
 }
 
 @test "mo update --nightly --force reinstalls even when the installed commit is current" {
@@ -816,7 +856,8 @@ INNER
 	grep -q -- "--prefix" "$installer_args_log"
 	[ "$(cat "$installer_version_log")" = "main" ]
 	[ "$(cat "$installer_commit_log")" = "$latest_commit" ] || return 1
-	grep -q "raw.githubusercontent.com/tw93/mole/main/install.sh" "$curl_url_log"
+	grep -q "raw.githubusercontent.com/tw93/mole/${latest_commit}/install.sh" "$curl_url_log"
+	run ! grep -q "raw.githubusercontent.com/tw93/mole/main/install.sh" "$curl_url_log"
 }
 
 @test "mo update tells installer to reuse sudo after parent authentication" {
@@ -1331,6 +1372,18 @@ done
 [[ -n "\$url" ]] && printf '%s\n' "\$url" >> "\$CURL_URL_LOG"
 
 if [[ -n "\$out" ]]; then
+	if [[ "\$url" == *"SHA256SUMS" ]]; then
+		installer_tmp="\$(mktemp)"
+		cat > "\$installer_tmp" <<'INSTALLER'
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "\$INSTALLER_ARGS_LOG"
+exit 1
+INSTALLER
+		hash="\$(shasum -a 256 "\$installer_tmp" | awk '{print \$1}')"
+		rm -f "\$installer_tmp"
+		printf '%s  install.sh\n' "\$hash" > "\$out"
+		exit 0
+	fi
 	cat > "\$out" <<'INSTALLER'
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "\$INSTALLER_ARGS_LOG"
@@ -1573,7 +1626,7 @@ if [[ "\$url" == *"api.github.com/repos/tw93/mole/commits/main"* ]]; then
 	exit 0
 fi
 
-if [[ "\$url" == *"/main/install.sh"* ]]; then
+if [[ "\$url" == *"/${latest_commit}/install.sh"* ]]; then
 cat <<'HEAL'
 #!/usr/bin/env bash
 prefix=""
@@ -2785,4 +2838,272 @@ EOF
 	[ ! -e "$HOME/ran" ]
 	[ ! -e "$HOME/auth-check" ]
 	[ ! -e "$HOME/heal" ]
+}
+
+@test "mo update verifies install.sh against SHA256SUMS before acquiring sudo and aborts on tamper" {
+	touch "$HOME/mole"
+	run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_ENTRY_SCRIPT="$HOME/mole" /bin/bash <<'EOF'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/update.sh"
+VERSION=1.0.0
+SCRIPT_DIR="$HOME"
+resolve_latest_stable_version() { echo 2.0.0; }
+get_install_channel() { echo stable; }
+_update_verify_release_attestation() { return 2; }
+curl() {
+    local out="" url=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -o) out="$2"; shift 2 ;;
+            http*://*) url="$1"; shift ;;
+            *) shift ;;
+        esac
+    done
+    case "$url" in
+        */V2.0.0/install.sh) printf '#!/bin/bash\ntouch "$HOME/ran"\n' > "$out" ;;
+        */V2.0.0/SHA256SUMS) printf '%064d  install.sh\n' 0 > "$out" ;;
+        *) return 22 ;;
+    esac
+}
+update_install_requires_sudo() { touch "$HOME/sudo-checked"; return 0; }
+request_sudo_access() { touch "$HOME/sudo-prompted"; return 0; }
+_update_self_heal_reinstall() { touch "$HOME/heal"; return 1; }
+update_mole
+EOF
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"Checksum verification failed for install.sh"* ]] || return 1
+	[ ! -e "$HOME/sudo-checked" ]
+	[ ! -e "$HOME/sudo-prompted" ]
+	[ ! -e "$HOME/ran" ]
+	[ ! -e "$HOME/heal" ]
+}
+
+# A gh that answers the way real releases do: GH_AUTH_RC and GH_HELP_RC set the
+# exit codes, GH_VERIFY_ERROR is printed by a failing verification.
+write_gh_stub() {
+	mkdir -p "$HOME/gh-bin"
+	cat > "$HOME/gh-bin/gh" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "$HOME/gh.trace"
+case "$1 ${2:-}" in
+	"auth status") exit "${GH_AUTH_RC:-0}" ;;
+	"attestation --help") exit "${GH_HELP_RC:-0}" ;;
+	"attestation verify")
+		[[ -n "${GH_VERIFY_ERROR:-}" ]] || exit 0
+		printf '\n%s\n' "$GH_VERIFY_ERROR" >&2
+		exit 1
+		;;
+esac
+exit 1
+STUB
+	chmod +x "$HOME/gh-bin/gh"
+}
+
+@test "attestation check tells a failed verification from one gh could not finish" {
+	write_gh_stub
+	run env PROJECT_ROOT="$PROJECT_ROOT" PATH="$HOME/gh-bin:/usr/bin:/bin" /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/update.sh"
+printf 'sums\n' > "$HOME/sums"
+expect() {
+    local want="$1" detail="$2" rc=0
+    _UPDATE_ATTESTATION_DETAIL=""
+    _update_verify_release_attestation "$HOME/sums" || rc=$?
+    [[ "$rc" == "$want" && "$_UPDATE_ATTESTATION_DETAIL" == "$detail" ]] || {
+        printf 'want %s [%s], got %s [%s]\n' "$want" "$detail" "$rc" "$_UPDATE_ATTESTATION_DETAIL"
+        exit 1
+    }
+}
+expect 0 ""
+grep -Fxq "attestation verify $HOME/sums --repo tw93/Mole --deny-self-hosted-runners" "$HOME/gh.trace" || exit 1
+(PATH=/usr/bin:/bin expect 2 missing)
+export GH_AUTH_RC=1
+expect 2 signed_out
+export GH_AUTH_RC=0 GH_HELP_RC=1
+: > "$HOME/gh.trace"
+expect 2 no_subcommand
+! grep -q 'attestation verify' "$HOME/gh.trace" || exit 1
+export GH_HELP_RC=0 GH_VERIFY_ERROR
+# What gh prints for a changed file, a file from another repository and another
+# workflow's file. Text gh has not been seen to print counts as a failure too.
+GH_VERIFY_ERROR='Error: HTTP 404: Not Found (https://api.github.com/repos/tw93/Mole/attestations/sha256:453e?per_page=30&predicate_type=x)'
+expect 1 'HTTP 404: Not Found (https://api.github.com/repos/tw93/Mole/attestations/sha256:453e)'
+GH_VERIFY_ERROR='Error: no attestations found'
+expect 1 'no attestations found'
+GH_VERIFY_ERROR='Error: verifying with issuer "sigstore.dev"'
+expect 1 'verifying with issuer "sigstore.dev"'
+GH_VERIFY_ERROR='Error: something new'
+expect 1 'something new'
+# GitHub, the bundle store or Sigstore out of reach, and gh 2.48 and 2.49,
+# which cannot read the current trust root.
+GH_VERIFY_ERROR='Error: HTTP 403: API rate limit exceeded'
+expect 3 'HTTP 403: API rate limit exceeded'
+GH_VERIFY_ERROR='Error: request to fetch bundle from URL failed: Get "https://store.example/a.sn?sig=SECRET&se=1": proxyconnect tcp: dial tcp 127.0.0.1:1: connect: connection refused'
+expect 3 'request to fetch bundle from URL failed: Get "https://store.example/a.sn": proxyconnect tcp: dial tcp 127.0.0.1:1: connect: connection refused'
+GH_VERIFY_ERROR='error creating Sigstore verifier: no valid Sigstore verifiers could be initialized'
+expect 3 "$GH_VERIFY_ERROR"
+GH_VERIFY_ERROR='failed to create Public Good Sigstore verifier: failed to get trusted root: unsupported tlog public key type: PKIX_ED25519'
+expect 3 "$GH_VERIFY_ERROR"
+FORCED_RC=124
+run_with_interruptible_timeout() {
+    shift
+    [[ "$2 $3" != "attestation verify" ]] || return "$FORCED_RC"
+    "$@"
+}
+expect 3 "gh did not finish within 60 seconds"
+FORCED_RC=130
+rc=0
+_update_verify_release_attestation "$HOME/sums" || rc=$?
+[[ $rc -eq 130 ]] || { echo "interrupt read as $rc"; exit 1; }
+run_with_interruptible_timeout() { shift; "$@"; }
+# A gh killed at launch cannot answer; that is no Ctrl-C.
+GH_AUTH_RC=137
+expect 2 signed_out
+GH_AUTH_RC=0 GH_HELP_RC=137
+expect 2 no_subcommand
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "update verification refusals name the cause and the next step" {
+	write_gh_stub
+	run env PROJECT_ROOT="$PROJECT_ROOT" PATH="$HOME/gh-bin:/usr/bin:/bin" /bin/bash <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/update.sh"
+printf 'installer\n' > "$HOME/installer"
+good=$(shasum -a 256 "$HOME/installer" | awk '{print $1}')
+sums="$good  install.sh"
+_update_download_file() { [[ -n "$sums" ]] && printf '%s\n' "$sums" > "$2"; }
+# Two lines, in order, and nothing else: the cause, then what to run.
+refuses() {
+    local cause="$1" next="$2" out="" rc=0
+    out=$(_update_verify_release_installer V2.0.0 "$HOME/installer" 2>&1) || rc=$?
+    out=$(printf '%s\n' "$out" | sed $'s/\033\\[[0-9;]*m//g')
+    [[ $rc -eq 1 && "$out" == "$ICON_ERROR $cause"$'\n'"$ICON_REVIEW $next" ]] || {
+        printf 'rc=%s, expected:\n%s\n%s\ngot:\n%s\n' "$rc" "$cause" "$next" "$out"
+        exit 1
+    }
+}
+report='https://github.com/tw93/mole/issues'
+_update_verify_release_installer V2.0.0 "$HOME/installer" || { echo "a good installer was refused"; exit 1; }
+
+export GH_VERIFY_ERROR='Error: no attestations found'
+refuses 'Release attestation verification failed for install.sh (V2.0.0): no attestations found' \
+    "Nothing was installed. Report it at $report"
+GH_VERIFY_ERROR='Error: HTTP 502: Bad Gateway'
+refuses 'Could not check the release attestation for install.sh (V2.0.0): HTTP 502: Bad Gateway' \
+    'Check that github.com and sigstore.dev are reachable and gh is up to date, then try again with: mo update'
+GH_VERIFY_ERROR=""
+
+export MOLE_REQUIRE_ATTESTATION=1 GH_AUTH_RC=1 GH_HELP_RC=0
+refuses 'MOLE_REQUIRE_ATTESTATION=1 is set, but gh could not confirm a GitHub sign-in' \
+    'Sign in with gh auth login, then try again with: mo update'
+GH_AUTH_RC=0 GH_HELP_RC=1
+refuses 'MOLE_REQUIRE_ATTESTATION=1 is set, but this gh is too old to check attestations' \
+    'Upgrade gh with brew upgrade gh, then try again with: mo update'
+(
+    PATH=/usr/bin:/bin
+    refuses 'MOLE_REQUIRE_ATTESTATION=1 is set, but gh is not installed' \
+        'Install and sign in with brew install gh && gh auth login, then try again with: mo update'
+)
+GH_HELP_RC=0
+sums="$good  analyze-darwin-arm64"
+refuses 'Release SHA256SUMS for V2.0.0 does not include install.sh; aborting because MOLE_REQUIRE_ATTESTATION=1' \
+    "Nothing was installed. Report it at $report"
+unset MOLE_REQUIRE_ATTESTATION
+
+# Without the opt-in, a gh that cannot check leaves the checksum in charge.
+GH_HELP_RC=1
+sums="$good  install.sh"
+_update_verify_release_installer V2.0.0 "$HOME/installer" || { echo "an old gh blocked a good installer"; exit 1; }
+sums="$(printf '%064d' 0)  install.sh"
+refuses 'Checksum verification failed for install.sh (V2.0.0); aborting update' \
+    "Try mo update again on another network. If it repeats, report it at $report"
+sums=""
+refuses 'Could not download release SHA256SUMS for V2.0.0; aborting unverified update' \
+    'Check that github.com is reachable, then try again with: mo update'
+sums="$good  install.sh"
+_update_calculate_sha256() { return 1; }
+refuses 'Could not calculate the checksum of install.sh (V2.0.0); aborting update' \
+    'Check that shasum --version runs, then try again with: mo update'
+mktemp_file() { return 1; }
+MOLE_RESOLVED_TMPDIR=/scratch
+refuses 'Update verification failed: unable to create temporary checksums file' \
+    'Check that /scratch is writable and has free space, then try again with: mo update'
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "mo update exits 130 without installing when the attestation check is interrupted" {
+	touch "$HOME/mole"
+	run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_ENTRY_SCRIPT="$HOME/mole" /bin/bash <<'EOF'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/update.sh"
+VERSION=1.0.0
+SCRIPT_DIR="$HOME"
+resolve_latest_stable_version() { echo 2.0.0; }
+get_install_channel() { echo stable; }
+_update_verify_release_attestation() { return 130; }
+curl_download_with_retry() { printf '#!/bin/bash\ntouch "$HOME/ran"\n' > "$2"; }
+update_install_requires_sudo() { touch "$HOME/sudo-checked"; return 0; }
+_update_self_heal_reinstall() { touch "$HOME/heal"; return 1; }
+update_mole
+EOF
+	[ "$status" -eq 130 ] || { echo "$status $output"; return 1; }
+	[[ "$output" != *"verification failed"* ]] || return 1
+	[ ! -e "$HOME/ran" ]
+	[ ! -e "$HOME/sudo-checked" ]
+	[ ! -e "$HOME/heal" ]
+}
+
+@test "mo update fails closed under MOLE_REQUIRE_ATTESTATION=1 for nightly, unattested stable, and self-heal" {
+	touch "$HOME/mole"
+	run env PROJECT_ROOT="$PROJECT_ROOT" MOLE_ENTRY_SCRIPT="$HOME/mole" MOLE_REQUIRE_ATTESTATION=1 /bin/bash <<'EOF'
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/update.sh"
+VERSION=1.0.0
+SCRIPT_DIR="$HOME"
+# Nightly update must refuse immediately.
+if ( update_mole false true ); then echo "NIGHTLY_ALLOWED"; exit 1; fi
+# Self-heal must refuse immediately.
+if _update_self_heal_reinstall 0 main "$HOME" "$HOME" "$HOME/mole" "nightly" ""; then
+    echo "SELF_HEAL_ALLOWED"; exit 1
+fi
+# Stable update must refuse when SHA256SUMS lacks an install.sh entry.
+resolve_latest_stable_version() { echo 2.0.0; }
+get_install_channel() { echo stable; }
+_update_verify_release_attestation() { return 0; }
+curl() {
+    local out="" url=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -o) out="$2"; shift 2 ;;
+            http*://*) url="$1"; shift ;;
+            *) shift ;;
+        esac
+    done
+    case "$url" in
+        */V2.0.0/install.sh) printf '#!/bin/bash\ntouch "$HOME/ran"\n' > "$out" ;;
+        */V2.0.0/SHA256SUMS) printf '%064d  analyze-darwin-arm64\n' 0 > "$out" ;;
+        *) return 22 ;;
+    esac
+}
+if ( update_mole false false ); then echo "MISSING_HASH_ALLOWED"; exit 1; fi
+[ ! -e "$HOME/ran" ]
+EOF
+	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
+	[[ "$output" == *"refusing nightly update"* ]] || return 1
+	[[ "$output" == *"Install the signed stable release instead with: "*"mo update"* ]] || return 1
+	[[ "$output" == *"refusing unverified self-heal"* ]] || return 1
+	[[ "$output" == *"does not include install.sh"* ]] || return 1
+}
+
+@test "release workflow packages and attests deterministic source tarball and install.sh" {
+	# shellcheck disable=SC2016 # Match literal ${TAG} in release.yml.
+	grep -q 'bin/mole-source-\${TAG}.tar.gz' "$PROJECT_ROOT/.github/workflows/release.yml"
+	grep -q 'cp src/install.sh bin/install.sh' "$PROJECT_ROOT/.github/workflows/release.yml"
+	grep -q 'bin/mole-source-\*\.tar\.gz' "$PROJECT_ROOT/.github/workflows/release.yml"
+	grep -q 'bin/install.sh' "$PROJECT_ROOT/.github/workflows/release.yml"
 }

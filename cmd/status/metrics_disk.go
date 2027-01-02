@@ -49,6 +49,7 @@ var skipDiskFSTypes = map[string]bool{
 var (
 	diskPartitionsFunc = disk.Partitions
 	diskUsageFunc      = disk.Usage
+	diskIOCountersFunc = disk.IOCounters
 )
 
 const (
@@ -514,12 +515,12 @@ func correctDiskTotalBytesWithProbe(rawTotal uint64, probe *diskPlistProbe) uint
 // purgeable bytes Finder counts as free, for an APFS volume. It accounts for
 // purgeable caches and APFS local snapshots that statfs incorrectly counts as
 // "used". Uses a three-tier fallback:
-//  1. Finder via osascript (startup disk only), exact match with macOS Finder
+//  1. the free space Finder shows, read through osascript (startup disk only)
 //  2. diskutil APFSContainerFree, corrects APFS snapshot space
 //  3. statfs free space against the reported total
 func correctAPFSDiskUsageWithProbe(mountpoint string, total, rawUsed, rawFree uint64, probe *diskPlistProbe) (used uint64, usedPercent float64, purgeable uint64) {
-	// Tier 1: Finder via osascript (startup disk at "/" only).
-	if mountpoint == "/" && commandExists("osascript") {
+	// Tier 1: the free space Finder shows (startup disk at "/" only).
+	if mountpoint == "/" && commandExists(osascriptBinary) {
 		if finderFree, finderTotal, err := getFinderStartupDiskFreeBytes(); err == nil &&
 			finderTotal > 0 && finderFree <= finderTotal {
 			used = finderTotal - finderFree
@@ -566,14 +567,26 @@ func authPromptsDisabled() bool {
 	return os.Getenv("MOLE_TEST_MODE") == "1" || os.Getenv("MOLE_TEST_NO_AUTH") == "1"
 }
 
-// getFinderStartupDiskFreeBytes queries Finder via osascript for the startup
-// disk free space. Finder's value includes purgeable caches and APFS snapshots,
-// matching the "X GB of Y GB used" display. Results are cached for 2 minutes.
+// osascriptBinary is absolute, so a same-named tool on PATH never answers for
+// macOS.
+const osascriptBinary = "/usr/bin/osascript"
+
+// startupDiskCapacityScript prints "free, total" for the startup disk. It reads
+// the volume itself: asking Finder needs the Automation permission, and macOS
+// holds that query until the user answers the prompt.
+const startupDiskCapacityScript = `ObjC.import("Foundation");
+const keys = ["NSURLVolumeAvailableCapacityForImportantUsageKey", "NSURLVolumeTotalCapacityKey"];
+const values = $.NSURL.fileURLWithPath("/").resourceValuesForKeysError($(keys), null);
+keys.map(key => ObjC.unwrap(values.objectForKey(key))).join(", ");`
+
+// getFinderStartupDiskFreeBytes returns the startup disk free space Finder
+// shows. The value includes purgeable caches and APFS snapshots, matching the
+// "X GB of Y GB used" display. Results are cached for 2 minutes.
 func getFinderStartupDiskFreeBytes() (free, total uint64, err error) {
-	// An Apple event to Finder can raise a TCC Automation prompt, so test and
-	// no-auth runs fall through to the diskutil and statfs tiers instead.
+	// Test and no-auth runs never start osascript; the diskutil and statfs
+	// tiers answer instead.
 	if authPromptsDisabled() {
-		return 0, 0, errors.New("finder query disabled in test mode")
+		return 0, 0, errors.New("startup disk query disabled in test mode")
 	}
 
 	finderDiskCacheMu.Lock()
@@ -581,7 +594,7 @@ func getFinderStartupDiskFreeBytes() (free, total uint64, err error) {
 
 	if !finderDiskCachedAt.IsZero() && time.Since(finderDiskCachedAt) < diskCacheTTL {
 		if finderDiskTotal == 0 {
-			return 0, 0, errors.New("previous Finder query failed")
+			return 0, 0, errors.New("previous startup disk query failed")
 		}
 		return finderDiskFree, finderDiskTotal, nil
 	}
@@ -589,17 +602,16 @@ func getFinderStartupDiskFreeBytes() (free, total uint64, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// Single call returns both values as a comma-separated pair.
-	out, err := runCmd(ctx, "osascript", "-e",
-		`tell application "Finder" to return {free space of startup disk, capacity of startup disk}`)
+	out, err := runCmd(ctx, osascriptBinary, "-l", "JavaScript", "-e", startupDiskCapacityScript)
+	// Without two good numbers, back off for the full TTL and drop the expired
+	// sample. macOS exits 0 even when it has no figure to give.
+	finderDiskFree, finderDiskTotal = 0, 0
+	finderDiskCachedAt = time.Now()
 	if err != nil {
-		// Back off for the full TTL without giving an expired sample a new timestamp.
-		finderDiskFree, finderDiskTotal = 0, 0
-		finderDiskCachedAt = time.Now()
 		return 0, 0, err
 	}
 
-	// Output format: "3.2489E+11, 4.9438E+11" or "324892202048, 494384795648"
+	// Output format: "324892202048, 494384795648"
 	parts := strings.SplitN(strings.TrimSpace(out), ",", 2)
 	if len(parts) != 2 {
 		return 0, 0, fmt.Errorf("unexpected osascript output: %q", out)
@@ -613,7 +625,6 @@ func getFinderStartupDiskFreeBytes() (free, total uint64, err error) {
 
 	finderDiskFree = uint64(freeF)
 	finderDiskTotal = uint64(totalF)
-	finderDiskCachedAt = time.Now()
 	return finderDiskFree, finderDiskTotal, nil
 }
 
@@ -685,12 +696,14 @@ func uint64AbsDiff(a, b uint64) uint64 {
 	return b - a
 }
 
-func (c *Collector) collectDiskIO(now time.Time) DiskIOStatus {
-	counters, err := disk.IOCounters()
+func (c *Collector) collectDiskIO() DiskIOStatus {
+	counters, err := diskIOCountersFunc()
 	if err != nil {
 		return DiskIOStatus{}
 	}
-	return c.diskIORates(now, counters)
+	// Time the read itself: a full collection gets here after the CPU sample,
+	// and a start-of-collection stamp would shrink the first window.
+	return c.diskIORates(time.Now(), counters)
 }
 
 func (c *Collector) diskIORates(now time.Time, counters map[string]disk.IOCountersStat) DiskIOStatus {

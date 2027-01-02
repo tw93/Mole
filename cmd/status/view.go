@@ -974,6 +974,7 @@ func isPoweredByAC(statusLower string) bool {
 	return statusLower == "charging" ||
 		statusLower == "charged" ||
 		statusLower == "ac" ||
+		statusLower == "finishing charge" ||
 		strings.Contains(statusLower, "ac attached")
 }
 
@@ -986,6 +987,8 @@ func formatBatteryStatus(status string) string {
 	switch lower {
 	case "ac":
 		return "AC"
+	case "ac attached":
+		return "AC attached"
 	case "charged":
 		return "Charged"
 	case "charging":

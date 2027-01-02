@@ -277,8 +277,18 @@ run_with_timeout() {
         "$MO_TIMEOUT_PERL_BIN" -e '
             use strict;
             use warnings;
-            use POSIX qw(:sys_wait_h setpgid tcgetpgrp tcsetpgrp);
-            use Time::HiRes qw(time sleep);
+            use Time::HiRes ();
+
+            # Loading POSIX costs more than many of the commands we time.
+            # With no terminal to hand off, macOS can use the built-in
+            # setpgrp (calls setpgid) and the Darwin WNOHANG value from sys/wait.h.
+            my $tty_fd = -t STDIN ? fileno(STDIN) : undef;
+            my $darwin_probe = $^O eq "darwin" && !defined $tty_fd;
+            unless ($darwin_probe) {
+                require POSIX;
+                POSIX->import(qw(:sys_wait_h setpgid tcgetpgrp tcsetpgrp));
+            }
+            my $nohang = $darwin_probe ? 1 : POSIX::WNOHANG();
 
             my $duration = 0 + shift @ARGV;
             $duration = 1 if $duration <= 0;
@@ -292,7 +302,6 @@ run_with_timeout() {
             # dead process group. Mole then no longer owns the terminal and the
             # next prompt read stops on SIGTTIN (issue #1222/#1218).
             my $my_pgrp = getpgrp();
-            my $tty_fd = -t STDIN ? fileno(STDIN) : undef;
             my $original_pgrp;
             if (defined $tty_fd) {
                 $original_pgrp = tcgetpgrp($tty_fd);
@@ -310,9 +319,12 @@ run_with_timeout() {
                 # terminal so nested sudo inside the wrapped command can reuse
                 # the cached credential. setsid() would detach the tty and break
                 # brew cask uninstall scripts that call sudo (issue #1003).
-                # setpgid returns 0 on success (falsy in Perl), so it must not be
-                # guarded with `or exit`; a rare failure only degrades group-kill.
-                setpgid(0, 0);
+                # setpgid returns 0 on success. Never treat it as a Boolean.
+                if ($darwin_probe) {
+                    setpgrp(0, 0);
+                } else {
+                    setpgid(0, 0);
+                }
                 exec @ARGV;
                 exit 127;
             }
@@ -332,7 +344,11 @@ run_with_timeout() {
             # to read, however, so hand the terminal to the child while it runs.
             # Without this, nested sudo prints Password: and then stops on
             # SIGTTIN until the timeout expires (issue #1201).
-            setpgid($pid, $pid);
+            if ($darwin_probe) {
+                setpgrp($pid, $pid);
+            } else {
+                setpgid($pid, $pid);
+            }
             my $tty_handed_off = 0;
             if (defined $tty_fd && defined $original_pgrp) {
                 local $SIG{TTOU} = "IGNORE";
@@ -356,11 +372,11 @@ run_with_timeout() {
                 my $sent = kill "TERM", -$pid;
                 kill "TERM", $pid unless $sent;
 
-                my $grace_deadline = time() + 2;
-                while (time() < $grace_deadline) {
-                    my $result = waitpid($pid, WNOHANG);
+                my $grace_deadline = Time::HiRes::time() + 2;
+                while (Time::HiRes::time() < $grace_deadline) {
+                    my $result = waitpid($pid, $nohang);
                     return if $result == $pid || $result == -1;
-                    sleep 0.1;
+                    Time::HiRes::sleep(0.1);
                 }
 
                 $sent = kill "KILL", -$pid;
@@ -368,16 +384,23 @@ run_with_timeout() {
                 waitpid($pid, 0);
             };
 
-            my $deadline = time() + $duration;
+            my $deadline = Time::HiRes::time() + $duration;
             # Short metadata probes should not each pay a 100ms polling wait.
             # Back off to the existing cadence for long-running commands.
             my $poll_interval = 0.01;
 
             while (1) {
-                my $result = waitpid($pid, WNOHANG);
+                my $result = waitpid($pid, $nohang);
                 if ($result == $pid) {
                     my $status = $?;
                     $restore_tty->();
+                    if ($darwin_probe) {
+                        # Perl puts the exit code in the high byte of $?.
+                        # The low seven bits are the signal, or 127 for a stop.
+                        my $signal = $status & 127;
+                        exit 1 if $signal == 127;
+                        exit($signal ? 128 + $signal : $status >> 8);
+                    }
                     if (WIFEXITED($status)) {
                         exit WEXITSTATUS($status);
                     }
@@ -397,13 +420,13 @@ run_with_timeout() {
                     exit $status;
                 }
 
-                if (time() >= $deadline) {
+                if (Time::HiRes::time() >= $deadline) {
                     $terminate_child->();
                     $restore_tty->();
                     exit 124;
                 }
 
-                sleep $poll_interval;
+                Time::HiRes::sleep($poll_interval);
                 $poll_interval *= 2;
                 $poll_interval = 0.1 if $poll_interval > 0.1;
             }

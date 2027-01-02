@@ -824,6 +824,11 @@ uninstall_resolve_bundle_id() {
     local bundle_id=""
     local plist="$app_path/Contents/Info.plist"
     mole_is_playcover_app "$app_path" && plist="$app_path/Info.plist"
+    # Without this an iPhone or iPad app had no id, and its data was not listed.
+    if [[ ! -e "$app_path/Contents" ]]; then
+        local wrapped_plist=""
+        wrapped_plist=$(mole_ios_wrapper_info_plist "$app_path") && plist="$wrapped_plist"
+    fi
 
     fallback_bundle_id="${fallback_bundle_id//|/-}"
     fallback_bundle_id="${fallback_bundle_id//[$'\t\r\n']/}"
@@ -1114,12 +1119,15 @@ _scan_stop_metadata_workers() {
         done
     fi
     metadata_worker_pids=()
-    if [[ ${#metadata_worker_outputs[@]} -gt 0 ]]; then
-        local metadata_output
-        for metadata_output in "${metadata_worker_outputs[@]}"; do
-            rm -f "$metadata_output" # SAFE: exact per-worker scan scratch path
-        done
-    fi
+    _scan_remove_metadata_outputs
+}
+
+# Called after all workers have exited, including on interruption.
+_scan_remove_metadata_outputs() {
+    local start
+    for ((start = 0; start < ${#metadata_worker_outputs[@]}; start += 128)); do
+        rm -f "${metadata_worker_outputs[@]:start:128}" # SAFE: exact scratch files in the private scan directory
+    done
     metadata_worker_outputs=()
     if [[ -n "${metadata_worker_output_dir:-}" ]]; then
         rmdir "$metadata_worker_output_dir" 2> /dev/null || true
@@ -1300,26 +1308,33 @@ _scan_partition_cache() {
         fi
 
         local completed_pid="" worker_slot warm_rc=0
-        warm_idx=0
-        while [[ $warm_idx -lt ${#_warm_rows_app[@]} ]]; do
-            local warm_output="${metadata_worker_output_dir}/warm.${#metadata_worker_outputs[@]}"
-            metadata_worker_outputs+=("$warm_output")
-            local _warm_pre_path="${_warm_resolved_plist_path[$warm_idx]:-}"
-            local _warm_pre_id="${_warm_resolved_bundle_id[$warm_idx]:-}"
+        local warm_count=${#_warm_rows_app[@]} warm_job warm_output
+        for ((warm_idx = 0; warm_idx < warm_count; warm_idx++)); do
+            metadata_worker_outputs+=("$metadata_worker_output_dir/warm.$warm_idx")
+        done
+
+        # Aim for four jobs per slot, with at most eight apps per job.
+        # Interleave rows so adjacent slow lookups land in different jobs.
+        local warm_jobs=$((max_parallel * 4))
+        if ((warm_count > warm_jobs * 8)); then
+            warm_jobs=$(((warm_count + 7) / 8))
+        fi
+        for ((warm_job = 0; warm_job < warm_jobs && warm_job < warm_count; warm_job++)); do
             (
                 umask 077
-                _MOLE_PREFETCHED_PLIST_BUNDLE_PATH="$_warm_pre_path" \
-                    _MOLE_PREFETCHED_PLIST_BUNDLE_ID="$_warm_pre_id" \
-                    use_cached_scan_metadata \
-                    "${_warm_rows_app[$warm_idx]}" \
-                    "${_warm_rows_mtime[$warm_idx]}" \
-                    "${_warm_rows_bundle[$warm_idx]}" \
-                    "${_warm_rows_display[$warm_idx]}" \
-                    "${_warm_rows_size[$warm_idx]}" \
-                    "$warm_output" || true
+                for ((warm_idx = warm_job; warm_idx < warm_count; warm_idx += warm_jobs)); do
+                    _MOLE_PREFETCHED_PLIST_BUNDLE_PATH="${_warm_resolved_plist_path[$warm_idx]:-}" \
+                        _MOLE_PREFETCHED_PLIST_BUNDLE_ID="${_warm_resolved_bundle_id[$warm_idx]:-}" \
+                        use_cached_scan_metadata \
+                        "${_warm_rows_app[$warm_idx]}" \
+                        "${_warm_rows_mtime[$warm_idx]}" \
+                        "${_warm_rows_bundle[$warm_idx]}" \
+                        "${_warm_rows_display[$warm_idx]}" \
+                        "${_warm_rows_size[$warm_idx]}" \
+                        "${metadata_worker_outputs[$warm_idx]}" || true
+                done
             ) < /dev/null &
             metadata_worker_pids+=("$!")
-            warm_idx=$((warm_idx + 1))
             if [[ ${#metadata_worker_pids[@]} -ge $max_parallel ]]; then
                 warm_rc=0
                 mole_wait_for_any_worker completed_pid "${metadata_worker_pids[@]}" || warm_rc=$?
@@ -1346,6 +1361,7 @@ _scan_partition_cache() {
             done
         fi
         metadata_worker_pids=()
+        # Read results in discovery order regardless of which job finished first.
         if [[ ${#metadata_worker_outputs[@]} -gt 0 ]]; then
             for warm_output in "${metadata_worker_outputs[@]}"; do
                 if [[ $warm_rc -lt 128 && -f "$warm_output" ]]; then
@@ -1354,14 +1370,9 @@ _scan_partition_cache() {
                         printf '%s\n' "$cached_scan_row"
                     done < "$warm_output" >> "$scan_raw_file"
                 fi
-                rm -f "$warm_output" # SAFE: exact per-worker scan scratch path above
             done
         fi
-        metadata_worker_outputs=()
-        if [[ -n "${metadata_worker_output_dir:-}" ]]; then
-            rmdir "$metadata_worker_output_dir" 2> /dev/null || true
-            metadata_worker_output_dir=""
-        fi
+        _scan_remove_metadata_outputs
         [[ $warm_rc -lt 128 ]] || return "$warm_rc"
 
         local uncached_app_path uncached_app_name uncached_app_mtime uncached_bundle_id uncached_display_name

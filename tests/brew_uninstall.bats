@@ -214,6 +214,20 @@ EOF
     [ "$status" -eq 0 ]
 }
 
+@test "brew info runs without downloading install counts" {
+    run env -u HOMEBREW_NO_ANALYTICS HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/brew.sh"
+
+brew() { printf '%s no_analytics=%s\n' "$*" "${HOMEBREW_NO_ANALYTICS:-}"; }
+_mole_brew_cask_info slack
+EOF
+
+    [ "$status" -eq 0 ]
+    [ "$output" = "info --cask slack no_analytics=1" ]
+}
+
 @test "brew uninstall preserves an interrupted app size probe" {
     mkdir -p "$HOME/Applications/Probe.app"
 
@@ -1125,6 +1139,104 @@ SCRIPT
     [ "$output" = 'rc=143 token=' ]
 }
 
+# Homebrew moves the app to its target and links the staged path to it. The
+# fixture targets stand in for wherever that was; /Applications stays untouched.
+@test "a cask whose staged links lead elsewhere does not claim a same-name app" {
+    # LC_ALL=C fixes the order the links are read in.
+    run env LC_ALL=C HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" FIXTURE="$BATS_TEST_TMPDIR" \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/brew.sh"
+
+caskroom="$FIXTURE/Caskroom"
+export apps="$FIXTURE/apps" # brew runs in a child bash
+stage() { # token, path under the version folder, installed app
+    mkdir -p "$(dirname "$caskroom/$1/1.0/$2")" "$3"
+    ln -s "$3" "$caskroom/$1/1.0/$2"
+}
+stage telegram-desktop Telegram.app "$apps/Telegram Desktop.app"
+stage moved Moved.app "$apps/Moved.app"
+stage home Home.app "$FIXTURE/Users/alice/Applications/Home.app"
+stage nested nested-mac/Nested.app "$apps/Nested.app"
+stage tool "Super Tool.app" "$apps/Super Tool.app"
+stage owned Owned.app "$apps/Owned.app"
+# The link with the app's name leads elsewhere, the renamed one leads to it and
+# is read after it.
+stage suite Suite.app "$apps/Suite Legacy.app"
+stage suite ZZ-Release.app "$apps/Suite.app"
+stage listed Listed-Release.app "$apps/Listed.app"
+# A link inside the other install is not a staged one, although it can be
+# reached through the staged link.
+stage through Through.app "$apps/Through Legacy.app"
+mkdir -p "$apps/Through.app"
+ln -s "$apps/Through.app" "$apps/Through Legacy.app/Through.app"
+mkdir -p "$caskroom/copied/1.0/Copied.app" "$apps/Copied.app"
+
+brew() {
+    case "$*" in
+        "list --cask") printf '%s\n' copied home listed moved nested owned suite telegram-desktop through tool ;;
+        "info --cask telegram-desktop") printf '==> Apps\nTelegram.app -> Telegram Desktop.app\n' ;;
+        "info --cask moved") printf '==> Apps\nMoved.app\n' ;;
+        "info --cask home") printf '==> Apps\nHome.app -> /Users/alice/Applications/Home.app\n' ;;
+        "info --cask nested") printf '==> Apps\nNested.app\n' ;;
+        "info --cask tool") printf '==> Apps\nSuper Tool.app\n' ;;
+        "info --cask owned") printf '==> Apps\nOwned.app -> %s\n' "$apps/Owned.app" ;;
+        "info --cask suite") printf '==> Apps\nZZ-Release.app -> %s\n' "$apps/Suite.app" ;;
+        "info --cask through") printf '==> Apps\nThrough.app -> %s\n' "$apps/Through.app" ;;
+        "info --cask listed") printf '==> Apps\nListed-Release.app -> %s\n' "$apps/Listed.app" ;;
+        "info --cask copied") printf '==> Apps\nCopied.app -> %s\n' "$apps/Copied.app" ;;
+        *) return 99 ;;
+    esac
+}
+export -f brew
+_mole_brew_caskroom_roots() { printf '%s\n' "$caskroom"; }
+_extract_cask_token_from_path() {
+    [[ "$1" == "$caskroom/"* ]] || return 1
+    local rel="${1#"$caskroom/"}"
+    printf '%s\n' "${rel%%/*}"
+}
+no_owner() { # detector and its arguments
+    local out="" rc=0
+    out=$("$@") || rc=$?
+    [[ $rc -eq 1 && -z "$out" ]] || { echo "want no owner, rc=$rc out=$out: $*"; exit 1; }
+}
+claims() { # token, app
+    local out="" rc=0
+    out=$(get_brew_cask_name "$2") || rc=$?
+    [[ $rc -eq 0 && "$out" == "$1" ]] || { echo "want $1, rc=$rc out=$out: $2"; exit 1; }
+}
+
+for app in Telegram Moved Home; do
+    no_owner _detect_cask_via_caskroom_search "$app.app" "/Applications/$app.app"
+done
+for app in Moved Home Nested Tool; do
+    no_owner _detect_cask_via_brew_list "/Applications/$app.app" "$app.app"
+done
+
+no_owner _detect_cask_via_brew_list "$apps/Through.app" Through.app
+
+claims owned "$apps/Owned.app"
+claims suite "$apps/Suite.app"
+claims listed "$apps/Listed.app"
+claims copied "$apps/Copied.app" # no staged link at all
+
+# Inherited glob settings must not hide the links.
+for setting in 'set -f' 'shopt -s failglob' 'GLOBIGNORE=*'; do
+    (
+        eval "$setting"
+        no_owner _detect_cask_via_brew_list /Applications/Moved.app Moved.app
+        claims owned "$apps/Owned.app"
+    ) || { echo "with $setting"; exit 1; }
+done
+EOF
+
+    [ "$status" -eq 0 ] || {
+        echo "$output"
+        return 1
+    }
+}
+
 
 @test "batch brew inspection shares inventories but final installed probe is fresh" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
@@ -1279,15 +1391,30 @@ brew() {
     block_beta=$(printf '==> beta (Beta): 2.0\nBeta.app (App)\n')
     block_gamma=$(printf '==> gamma: 3.0\n%s\n' "$HOME/Applications/Gamma.app")
     case "$*" in
-        "list --cask") printf '%s\n' alpha beta gamma unrelated ;;
+        "list --cask") printf '%s\n' alpha beta gamma unrelated; return 0 ;;
+    esac
+    if [[ "$BREW_INFO_MODE" == untrusted && "$*" == *beta* ]]; then
+        printf '%s\n' "Error: Refusing to load cask user/tap/beta from untrusted tap user/tap." >&2
+        return 1
+    fi
+    case "$*" in
         "info --cask alpha") printf '%s\n' "$block_alpha" ;;
         "info --cask beta") printf '%s\n' "$block_beta" ;;
         "info --cask gamma") printf '%s\n' "$block_gamma" ;;
         "info --cask "*)
             case "$BREW_INFO_MODE" in
                 split) printf '%s\n\n%s\n\n%s\n' "$block_alpha" "$block_beta" "$block_gamma" ;;
+                # Homebrew titles a cask outside homebrew/cask as user/tap/token.
+                tapped) printf '%s\n\n%s\n\n%s\n' "$block_alpha" "${block_beta/==> /==> user/tap/}" "${block_gamma/==> /==> user/tap/}" ;;
+                untrusted) printf '%s\n\n%s\n' "$block_alpha" "$block_gamma" ;;
                 unordered) printf '%s\n\n%s\n\n%s\n' "$block_beta" "$block_alpha" "$block_gamma" ;;
                 failed) printf '%s\n' "$block_alpha"; return 1 ;;
+                refuses-other)
+                    # Stop a scan that would ask forever.
+                    [[ $(grep -c . "$HOME/brew-calls") -lt 10 ]] || return 130
+                    printf '%s\n' "Error: Refusing to load cask user/tap/other from untrusted tap user/tap." >&2
+                    return 1
+                    ;;
                 timeout) return 124 ;;
                 signal) return 130 ;;
             esac
@@ -1330,9 +1457,33 @@ list_mode_info_calls() {
     [[ "$output" == *'"name": "Plain", "bundle_id": "com.example.plain", "source": "App"'* ]]
 }
 
+@test "uninstall --list keeps one brew info call when a cask comes from a third-party tap" {
+    run_list_mode_brew_case tapped
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"rc=0"* ]] || return 1
+    [[ "$(list_mode_info_calls)" -eq 1 ]] || { cat "$HOME/brew-calls"; return 1; }
+    grep -qx 'info --cask alpha beta gamma' "$HOME/brew-calls" || return 1
+    [[ "$output" == *'"name": "Alpha", "bundle_id": "com.example.alpha", "source": "Homebrew", "uninstall_name": "alpha"'* ]] || return 1
+    [[ "$output" == *'"name": "Gamma", "bundle_id": "com.example.gamma", "source": "Homebrew", "uninstall_name": "gamma"'* ]] || return 1
+    # Beta's path appears only in Alpha's block, so the split must stay exact.
+    [[ "$output" == *'"name": "Beta", "bundle_id": "com.example.beta", "source": "App"'* ]]
+}
+
+@test "uninstall --list asks again for the other casks when Homebrew refuses an untrusted one" {
+    run_list_mode_brew_case untrusted
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"rc=0"* ]] || return 1
+    # Homebrew already answered for the refused cask, so it is not asked alone.
+    [[ "$(grep '^info --cask' "$HOME/brew-calls")" == "info --cask alpha beta gamma"$'\n'"info --cask alpha gamma" ]] ||
+        { cat "$HOME/brew-calls"; return 1; }
+    [[ "$output" == *'"name": "Alpha", "bundle_id": "com.example.alpha", "source": "Homebrew", "uninstall_name": "alpha"'* ]] || return 1
+    [[ "$output" == *'"name": "Gamma", "bundle_id": "com.example.gamma", "source": "Homebrew", "uninstall_name": "gamma"'* ]] || return 1
+    [[ "$output" == *'"name": "Beta", "bundle_id": "com.example.beta", "source": "App"'* ]]
+}
+
 @test "uninstall --list falls back to per-token brew info when the batch cannot be split" {
     local mode
-    for mode in unordered failed; do
+    for mode in unordered failed refuses-other; do
         run_list_mode_brew_case "$mode"
         [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
         [[ "$(list_mode_info_calls)" -eq 4 ]] || { echo "$mode"; cat "$HOME/brew-calls"; return 1; }
@@ -1454,12 +1605,13 @@ INNER
     [[ "$output" == *'"bundle_id": "com.example.beta.copy", "source": "App"'* ]] || { printf '%s\n' "$output"; return 1; }
 }
 
-@test "a failed or timed-out per-token brew info is asked again, not reused" {
+@test "a failed or timed-out per-token brew info is asked again, a remembered refusal is not" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc << 'BASH'
 set -euo pipefail
 source "$PROJECT_ROOT/bin/uninstall.sh"
 _MOLE_BREW_BATCH_INFO_DIR="$HOME/info"
-mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR/ok" "$_MOLE_BREW_BATCH_INFO_DIR/timeout"
+mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR/ok" "$_MOLE_BREW_BATCH_INFO_DIR/timeout" "$_MOLE_BREW_BATCH_INFO_DIR/refused"
+: > "$_MOLE_BREW_BATCH_INFO_DIR/refused/denied"
 _MOLE_BREW_BATCH_INFO_READY=1
 _mole_brew_probe() {
     shift 3
@@ -1470,18 +1622,20 @@ _mole_brew_probe() {
         *) printf '==> %s: 1.0\n' "$1" ;;
     esac
 }
-for token in broken broken slow slow fine fine; do
+for token in broken broken slow slow fine fine denied; do
     rc=0
     _mole_brew_cask_info "$token" > /dev/null || rc=$?
     printf '%s=%s\n' "$token" "$rc"
 done
 printf 'broken_calls=%s slow_calls=%s fine_calls=%s\n' \
     "$(grep -cx broken "$HOME/calls")" "$(grep -cx slow "$HOME/calls")" "$(grep -cx fine "$HOME/calls")"
+grep -qx denied "$HOME/calls" || echo "denied_not_asked"
 [[ ! -e "$_MOLE_BREW_BATCH_INFO_DIR/ok/broken" && ! -e "$_MOLE_BREW_BATCH_INFO_DIR/ok/slow" ]] && echo "no_failed_entries"
 BASH
 
     [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
     [[ "$output" == *"broken=1"* && "$output" == *"slow=124"* && "$output" == *"fine=0"* ]] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == *"denied=1"$'\n'* && "$output" == *"denied_not_asked"* ]] || { printf '%s\n' "$output"; return 1; }
     [[ "$output" == *"broken_calls=2 slow_calls=2 fine_calls=1"* ]] || { printf '%s\n' "$output"; return 1; }
     [[ "$output" == *"no_failed_entries"* ]] || { printf '%s\n' "$output"; return 1; }
 }

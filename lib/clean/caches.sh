@@ -333,6 +333,7 @@ discover_project_cache_roots() {
 
     if [[ "$configured" == "false" ]]; then
         for root in "${MOLE_PURGE_DEFAULT_SEARCH_PATHS[@]}"; do
+            mole_purge_agent_root_redirected "$root" && continue
             [[ -d "$root" ]] && roots+=("$(mole_resolve_path_case_only "$root")")
         done
 
@@ -710,9 +711,52 @@ _project_cache_path_is_ascii() {
     [[ "$1" != *[![:print:]]* ]]
 }
 
+# Next.js 16 stores development compilations separately. Limit discovery to
+# versioned Turbopack directories, leaving the rest of .next/dev alone.
+_project_cache_list_next_children() {
+    local next_dir="$1" children_file="$2" deadline="${3:-}"
+    _project_cache_list_next_build_children "$@" || return $?
+
+    local dev="$next_dir/dev"
+    [[ ! -L "$next_dir" && ! -L "$dev" && -d "$dev" ]] || return 0
+    local list_timeout dev_file rc=0
+    list_timeout=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_QUICK_DETECT_SEC" "${4:-$deadline}") || return 0
+    dev_file=$(create_temp_file) || return 0
+    run_with_timeout "$list_timeout" "$FIND_BSD" -P -E -s "$dev" -maxdepth 3 -mount \
+        ! -type d -prune -o -flags +dataless -prune -o \
+        -depth 1 ! -name cache -prune -o -depth 2 ! -name turbopack -prune -o \
+        -depth 3 -regex '.*/v[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{8}' -print0 \
+        < /dev/null > "$dev_file" 2> /dev/null || rc=$?
+    # Discard a partial dev result without losing the production candidates.
+    if [[ $rc -eq 0 ]]; then
+        if [[ -s "$dev_file" && ! -e "$dev/lock" && ! -L "$dev/lock" ]]; then
+            cat "$dev_file" >> "$children_file" || return 1
+        fi
+    else
+        debug_log "Keeping Next.js development cache, listing incomplete (status $rc): $dev"
+    fi
+    rm -f "$dev_file" # SAFE: exact scratch file created by create_temp_file above
+    mole_rc_signal "$rc" && return "$rc"
+    return 0
+}
+
+# Keep the entire database if it is live, recently written, linked or has
+# content outside the layout produced by Turbopack. Check again at removal.
+_project_cache_turbopack_idle() {
+    local path="$1" dev="${1%/cache/turbopack/*}" found="" rc=0
+    [[ ! -L "${dev%/dev}" && ! -L "$dev" && ! -L "$dev/cache" && ! -L "$dev/cache/turbopack" ]] || return 1
+    [[ -d "$path" && ! -L "$path" && -f "$path/CURRENT" && ! -L "$path/CURRENT" ]] || return 1
+    [[ ! -e "$dev/lock" && ! -L "$dev/lock" ]] || return 1
+    found=$(run_with_timeout "$MOLE_TIMEOUT_MEDIUM_PROBE_SEC" "$FIND_BSD" -P -E "$path" \
+        -mindepth 1 -maxdepth 1 "(" ! -type f -o -flags +dataless -o ! -mtime +7 \
+        -o ! -regex '.*/(CURRENT|LOG|[0-9]{8}\.(sst|meta|del))' ")" -print -quit 2> /dev/null) || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 && -z "$found" && ! -e "$dev/lock" && ! -L "$dev/lock" ]]
+}
+
 # Both the Git index and the cleanup pass need the visible children of .next/cache.
 # A shell glob would open the cache even if the initial walk had pruned it.
-_project_cache_list_next_children() {
+_project_cache_list_next_build_children() {
     local next_dir="$1"
     local children_file="$2"
     local deadline="${3:-}"
@@ -996,6 +1040,9 @@ _project_cache_final_guard() {
             return "$outer_rc"
         fi
     fi
+    if [[ "$path" == */.next/dev/cache/turbopack/* ]]; then
+        _project_cache_turbopack_idle "$path" || return $?
+    fi
     _mole_path_matches_identity "$path" "$parent" "$parent_id" "$target_id" || return 1
     _MOLE_SAFE_CLEAN_SKIP_PATH=""
     _MOLE_SAFE_CLEAN_BOUND_PATH="$path"
@@ -1106,6 +1153,7 @@ _project_cache_clean_queued_rows() {
 _project_cache_clean_repository_rows() {
     local matches_file="$1"
     local next_children_file="$2"
+    local dev_deadline=$((SECONDS + MOLE_TIMEOUT_HINT_SCAN_SEC))
 
     local -a queued_row_keys=() queued_row_paths=()
     local record_root=""
@@ -1114,7 +1162,7 @@ _project_cache_clean_repository_rows() {
         [[ -n "$record_root" && -n "$cache_dir" ]] || continue
         case "${cache_dir##*/}" in
             ".next")
-                _project_cache_list_next_children "$cache_dir" "$next_children_file" || return $?
+                _project_cache_list_next_children "$cache_dir" "$next_children_file" "" "$dev_deadline" || return $?
                 local -a next_children=()
                 local next_child
                 while IFS= read -r -d '' next_child; do

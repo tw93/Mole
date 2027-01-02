@@ -21,7 +21,7 @@ func statusDiagnosisLine(m MetricsSnapshot) string {
 	}
 	if m.Memory.Pressure == "warn" || m.Memory.Pressure == "critical" || m.Memory.UsedPercent > memHighThreshold {
 		if processSnapshotFresh(m.ProcessStale) {
-			if proc, ok := leadingMemoryProcess(m.TopProcesses); ok && proc.Memory > 0 {
+			if proc := m.topMemoryProcess; proc.Name != "" && proc.Memory > 0 {
 				return fmt.Sprintf("%s memory pressure", shorten(proc.Name, 18))
 			}
 		}
@@ -68,16 +68,6 @@ func leadingCPUProcess(procs []ProcessInfo, threshold float64) (ProcessInfo, boo
 		return ProcessInfo{}, false
 	}
 	return best, true
-}
-
-func leadingMemoryProcess(procs []ProcessInfo) (ProcessInfo, bool) {
-	var best ProcessInfo
-	for i, proc := range procs {
-		if i == 0 || proc.Memory > best.Memory {
-			best = proc
-		}
-	}
-	return best, len(procs) > 0
 }
 
 func rootDisk(disks []DiskStatus) (DiskStatus, bool) {

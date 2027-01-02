@@ -355,6 +355,96 @@ check_find_delete_cancellation() {
     [[ "$output" == *"resolves into a critical system path"* ]] || return 1
 }
 
+@test "a linked parent folder cannot hide a live cache or a transfer in progress" {
+    run env HOME="$TEST_DIR/linked-home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+caches="$HOME/Library/Caches"
+mkdir -p "$caches/com.example.live" "$caches/com.example.idle" "$HOME/Downloads"
+touch "$HOME/Downloads/movie.crdownload" "$HOME/Downloads/done.zip"
+ln -s "$caches" "$HOME/cache-link"
+ln -s "$HOME/Downloads" "$HOME/downloads-link"
+_mole_user_cache_owner_process_state() { [[ "$1" == com.example.live ]]; }
+_mole_paths_have_open_handle() { [[ "$1" == *movie.crdownload ]]; }
+verdict() { if validate_path_for_deletion "$1"; then echo "$2=ok"; else echo "$2=$_MOLE_VALIDATION_REASON"; fi; }
+verdict "$HOME/cache-link/com.example.live" live
+verdict "$HOME/cache-link/com.example.idle" idle
+verdict "$HOME/downloads-link/movie.crdownload" transfer
+verdict "$HOME/downloads-link/done.zip" finished
+
+# The owner starts after validation: the last check before rm asks again.
+validate_path_for_deletion() { return 0; }
+rc=0
+safe_remove "$HOME/cache-link/com.example.live" true || rc=$?
+[[ $rc -ne 0 && -d "$caches/com.example.live" ]] || { echo "sink removed a live cache"; exit 1; }
+safe_remove "$HOME/cache-link/com.example.idle" true
+[[ ! -d "$caches/com.example.idle" ]] || { echo "sink kept an idle cache"; exit 1; }
+
+# The link is pointed at a protected folder after validation.
+mkdir -p "$HOME/Library/Keychains/item"
+ln -s "$HOME/Library/Keychains" "$HOME/moved-link"
+rc=0
+safe_remove "$HOME/moved-link/item" true || rc=$?
+[[ $rc -ne 0 && -d "$HOME/Library/Keychains/item" ]] || { echo "sink followed the link into Keychains"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"live=live user cache"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"idle=ok"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"transfer=active or unknown download"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"finished=ok"* ]] || { echo "$output"; return 1; }
+}
+
+@test "the clean preview leaves out what a linked parent folder keeps in the real run" {
+    run env HOME="$TEST_DIR/linked-preview" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+caches="$HOME/Library/Caches"
+mkdir -p "$caches/com.example.live" "$caches/com.example.idle"
+ln -s "$caches" "$HOME/cache-link"
+_mole_user_cache_owner_process_state() { [[ "$1" == com.example.live ]]; }
+_mole_paths_have_open_handle() { return 1; }
+for name in live idle; do
+    if record_dry_run_cleanup_target "$HOME/cache-link/com.example.$name" 4 1 true; then
+        echo "$name=listed"
+    else
+        echo "$name=left out"
+    fi
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"live=left out"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"idle=listed"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a folder that is not there yet under a linked parent is not an unresolved link" {
+    mkdir -p "$TEST_DIR/real-parent" "$TEST_DIR/Library/Keychains"
+    ln -s "$TEST_DIR/real-parent" "$TEST_DIR/parent-link"
+    ln -s "$TEST_DIR/Library" "$TEST_DIR/library-link"
+    ln -s "$TEST_DIR/nowhere" "$TEST_DIR/dangling-link"
+    run validate_path_for_deletion "$TEST_DIR/parent-link/gone/deeper/item"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    # Where the missing folder would land is still judged.
+    run validate_path_for_deletion "$TEST_DIR/library-link/Keychains/gone/item"
+    [ "$status" -eq 1 ] || return 1
+    run validate_path_for_deletion "$TEST_DIR/dangling-link/gone/item"
+    [ "$status" -eq 1 ] || return 1
+    [[ "$output" == *"cannot resolve a linked parent folder"* ]]
+}
+
+@test "validate_path_for_deletion refuses a linked parent folder it cannot resolve" {
+    mkdir -p "$TEST_DIR/locked/sub"
+    ln -s "$TEST_DIR/locked" "$TEST_DIR/locked-link"
+    chmod 000 "$TEST_DIR/locked"
+    run validate_path_for_deletion "$TEST_DIR/locked-link/item"
+    local direct_status=$status direct_output=$output
+    run validate_path_for_deletion "$TEST_DIR/locked-link/sub/item"
+    chmod 755 "$TEST_DIR/locked"
+    [ "$direct_status" -eq 1 ] || return 1
+    [[ "$direct_output" == *"cannot resolve a linked parent folder"* ]] || { echo "$direct_output"; return 1; }
+    [ "$status" -eq 1 ] || return 1
+    [[ "$output" == *"cannot resolve a linked parent folder"* ]]
+}
+
 @test "validate_path_for_deletion rejects a target whose ancestor symlink redirects into protected user data" {
     local protected_home="$TEST_DIR/home"
     mkdir -p "$protected_home/Library/Keychains"
@@ -3971,6 +4061,76 @@ SCRIPT
     [[ -e "$target_dir/old.log" ]]
 }
 
+@test "privileged paths are checked against every parent with one stat" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SCRIPT'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+counting_stat() {
+    echo stat >> "$HOME/stat-calls"
+    if [[ -z "${FAKE_LINE:-}" ]]; then
+        /usr/bin/stat "$@"
+        return
+    fi
+    # Every parent is root-owned and 0755, except the one FAKE_LINE replaces.
+    shift
+    local parent
+    for parent in "$@"; do
+        if [[ "$parent" != "$FAKE_PARENT" ]]; then
+            echo "0 755 Directory"
+        elif [[ "$FAKE_LINE" != missing ]]; then
+            echo "$FAKE_LINE"
+        fi
+    done
+}
+STAT_BSD=counting_stat
+check() {
+    : > "$HOME/stat-calls"
+    if _mole_privileged_path_has_mutable_ancestor "$1"; then
+        printf '%s mutable\n' "$2"
+    else
+        printf '%s immutable calls=%s\n' "$2" "$(grep -c stat "$HOME/stat-calls")"
+    fi
+}
+check /private/var/db/item system
+check /var/db/item link
+check var/db/item relative
+mkdir -p "$HOME/locked"
+chmod 0555 "$HOME/locked"
+FAKE_PARENT=/ FAKE_LINE="0 755 Directory" check "$HOME/locked/item" writable
+check /private/tmp/item sticky
+check /private/var/db/no-such-folder/item unreadable
+FAKE_PARENT=/private/var FAKE_LINE="0 755 Directory" check /private/var/db/item fake
+FAKE_PARENT=/private/var FAKE_LINE="501 755 Directory" check /private/var/db/item owner
+FAKE_PARENT=/private/var FAKE_LINE="0 775 Directory" check /private/var/db/item group
+FAKE_PARENT=/ FAKE_LINE="0 757 Directory" check /private/var/db/item root
+FAKE_PARENT=/private/var FAKE_LINE="0 755 Symbolic Link" check /private/var/db/item swapped
+FAKE_PARENT=/private/var/db FAKE_LINE="garbage" check /private/var/db/item garbage
+FAKE_PARENT=/private/var/db FAKE_LINE="missing" check /private/var/db/item missing
+STAT_BSD=/usr/bin/stat
+(
+    ulimit -f 0
+    _mole_privileged_path_has_mutable_ancestor /private/var/db/item || echo "full disk immutable"
+)
+SCRIPT
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local expected="system immutable calls=1
+link mutable
+relative mutable
+writable mutable
+sticky mutable
+unreadable mutable
+fake immutable calls=1
+owner mutable
+group mutable
+root mutable
+swapped mutable
+garbage mutable
+missing mutable
+full disk immutable"
+    [[ "$output" == "$expected" ]] || { echo "$output"; return 1; }
+}
+
 @test "safe_sudo_find_delete treats a user-owned 0555 parent as mutable" {
     local target_dir="$TEST_DIR/sudo-owner-mutable-parent"
     local script="$TEST_DIR/sudo-owner-mutable-parent-test.sh"
@@ -4344,9 +4504,10 @@ EOF
 
 @test "cache owner probe attributes a rewritten argv by the executable ps reports" {
     # Helpers can rewrite argv so no bundle path is left in the args column.
-    # `ps -o comm=` as the last column still names the full executable, which
-    # is what the owner probe attributes by; a pid missing from that read keeps
-    # the argv heuristic, which stays busy for a line it cannot place.
+    # Under a header wider than the path, ps still names the full executable in
+    # comm, which is what the owner probe attributes by; a table without that
+    # column keeps the argv heuristic, which stays busy for a line it cannot
+    # place.
     local case_home="$HOME/rewritten-argv"
     local apps="$case_home/Applications"
     local name id
@@ -4363,45 +4524,174 @@ APPS
     local origin_helper="$apps/Brave Origin Nightly.app/Contents/MacOS/Brave Origin Nightly Helper"
     local nightly="$apps/Brave Browser Nightly.app/Contents/MacOS/Brave Browser Nightly"
     local console="$apps/Autodesk Fusion.app/Contents/MacOS/AcCoreConsole"
+    printf '  PID  PPID %01100d ARGS\n  801     1 %-1100s Brave Origin Nightly Helper --type=renderer\n' \
+        0 "$origin_helper" > "$case_home/rewritten-table"
     printf '  PID  PPID COMM ARGS\n  801     1 %s Brave Origin Nightly Helper --type=renderer\n' \
-        "${origin_helper:0:16}" > "$case_home/rewritten-table"
-    printf '  801 %s\n' "$origin_helper" > "$case_home/rewritten-exe"
-    : > "$case_home/rewritten-exe-missing"
-    printf '  PID  PPID COMM ARGS\n  802     1 %s Brave Browser Nightly --restore\n' \
-        "${nightly:0:16}" > "$case_home/owner-table"
-    printf '  802 %s\n' "$nightly" > "$case_home/owner-exe"
-    printf '  PID  PPID COMM ARGS\n  803     1 %s AcCoreConsole --vendor autodesk\n' \
-        "${console:0:16}" > "$case_home/helper-table"
-    printf '  803 %s\n' "$console" > "$case_home/helper-exe"
+        "${origin_helper:0:16}" > "$case_home/rewritten-table-no-path"
+    printf '  PID  PPID %01100d ARGS\n  802     1 %-1100s Brave Browser Nightly --restore\n' \
+        0 "$nightly" > "$case_home/owner-table"
+    printf '  PID  PPID %01100d ARGS\n  803     1 %-1100s AcCoreConsole --vendor autodesk\n' \
+        0 "$console" > "$case_home/helper-table"
 
     run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/file_ops.sh"
-ps() {
-    case "$*" in
-        *comm=*) cat "$HOME/$EXE" ;;
-        *) cat "$HOME/$TABLE" ;;
-    esac
-}
+ps() { cat "$HOME/$TABLE"; }
 probe() {
     local state=0
     _mole_reset_process_snapshot
     TABLE="$1"
-    EXE="$2"
-    _mole_user_cache_owner_process_state "$3" || state=$?
-    printf '%s/%s %s=%s\n' "$1" "$2" "$3" "$state"
+    _mole_user_cache_owner_process_state "$2" || state=$?
+    printf '%s %s=%s\n' "$1" "$2" "$state"
 }
-probe rewritten-table rewritten-exe com.brave.Browser.nightly
-probe rewritten-table rewritten-exe-missing com.brave.Browser.nightly
-probe owner-table owner-exe com.brave.Browser.nightly
-probe helper-table helper-exe com.autodesk.AcCoreConsole
+probe rewritten-table com.brave.Browser.nightly
+probe rewritten-table-no-path com.brave.Browser.nightly
+probe owner-table com.brave.Browser.nightly
+probe helper-table com.autodesk.AcCoreConsole
 EOF
 
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    [[ "$output" == *"rewritten-table/rewritten-exe com.brave.Browser.nightly=1"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"rewritten-table/rewritten-exe-missing com.brave.Browser.nightly=0"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"owner-table/owner-exe com.brave.Browser.nightly=0"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"helper-table/helper-exe com.autodesk.AcCoreConsole=0"* ]]
+    [[ "$output" == *"rewritten-table com.brave.Browser.nightly=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"rewritten-table-no-path com.brave.Browser.nightly=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"owner-table com.brave.Browser.nightly=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"helper-table com.autodesk.AcCoreConsole=0"* ]]
+}
+
+# Most apps put neither their vendor nor their full id on the process line, so
+# the token match alone called a running Ghostty or VS Code idle.
+@test "cache owner probe finds a running app by its bundle id when the line names no vendor" {
+    local case_home="$HOME/plain-app-lines"
+    local apps="$case_home/Applications"
+    local name id
+    rm -rf "$case_home"
+    while IFS='|' read -r name id; do
+        mkdir -p "$apps/$name/Contents/MacOS"
+        [[ -z "$id" ]] || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $id" \
+            "$apps/$name/Contents/Info.plist" > /dev/null
+    done <<'APPS'
+Ghostty.app|com.mitchellh.ghostty
+Visual Studio Code.app|com.microsoft.VSCode
+Visual Studio Code.app/Contents/Frameworks/Code Helper.app|com.github.Electron.helper
+Terminal Host.app|com.example.TerminalHost
+Damaged.app|
+APPS
+    printf 'not a plist' > "$apps/Damaged.app/Contents/Info.plist"
+    # An unreadable bundle must not hide the ones after it, and the process
+    # that hosts Mole itself is still a running app.
+    {
+        printf '  PID  PPID %01100d ARGS\n' 0
+        printf '%s     1 %-1100s %s\n' \
+            '  810' "$apps/Damaged.app/Contents/MacOS/Damaged" damaged \
+            '  811' "$apps/Ghostty.app/Contents/MacOS/ghostty" ghostty \
+            '  812' "$apps/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper" code \
+            ' SELF' "$apps/Terminal Host.app/Contents/MacOS/host" host
+    } > "$case_home/table"
+    run env HOME="$case_home" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+ps() {
+    local self
+    printf -v self '%5d' "$$"
+    sed "s/ SELF/$self/" "$HOME/table"
+}
+probe() {
+    local state=0
+    _mole_user_cache_owner_process_state "$1" || state=$?
+    printf '%s=%s\n' "$1" "$state"
+}
+probe com.mitchellh.ghostty
+probe com.microsoft.VSCode
+probe com.github.electron.helper
+probe com.example.TerminalHost
+probe com.mitchellh.ghostty.nightly
+probe com.example.Idle
+
+# The app went to the Trash while a helper of it still runs: its leftovers are
+# no longer a running app's.
+mv "$HOME/Applications/Ghostty.app" "$HOME/Ghostty-trashed.app"
+_MOLE_USER_CACHE_OWNER_STATE_CACHE=""
+printf 'trashed '; probe com.mitchellh.ghostty
+
+# A bundle that will not answer leaves the others unknown, once.
+mv "$HOME/Ghostty-trashed.app" "$HOME/Applications/Ghostty.app"
+_MOLE_USER_CACHE_OWNER_STATE_CACHE=""
+run_with_timeout() { echo asked >> "$HOME/stalls"; return 124; }
+printf 'stalled '; probe com.mitchellh.ghostty
+printf 'stalled '; probe com.example.Idle
+echo "stalls=$(grep -c asked "$HOME/stalls")"
+
+# A read that never ran is no answer either, and Ctrl-C during it ends the run.
+_MOLE_USER_CACHE_OWNER_STATE_CACHE="" _MOLE_RUNNING_APP_IDS_SRC=""
+run_with_timeout() { return 127; }
+printf 'unread '; probe com.mitchellh.ghostty
+_MOLE_USER_CACHE_OWNER_STATE_CACHE="" _MOLE_RUNNING_APP_IDS_SRC=""
+export MOLE_CURRENT_COMMAND=clean
+run_with_timeout() { return 130; }
+printf 'interrupted '; probe com.mitchellh.ghostty
+echo "cancel=${MOLE_CLEAN_CANCEL_STATUS:-0}"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.mitchellh.ghostty=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.microsoft.VSCode=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.github.electron.helper=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.example.TerminalHost=0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.mitchellh.ghostty.nightly=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"com.example.Idle=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"trashed com.mitchellh.ghostty=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"stalled com.mitchellh.ghostty=2"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"stalled com.example.Idle=2"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"stalls=1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"unread com.mitchellh.ghostty=2"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"interrupted com.mitchellh.ghostty=2"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"cancel=130"* ]] || { echo "$output"; return 1; }
+}
+
+# The table asks ps for a comm column as wide as its header and cuts it by
+# bytes, so this one goes through the real ps, with a path that has spaces and
+# multibyte letters.
+@test "process table reads the whole executable path beside argv in one ps call" {
+    local app="$HOME/富途 牛牛.app"
+    local executable="$app/Contents/MacOS/牛牛 Helper"
+    mkdir -p "${executable%/*}"
+    ln -s /bin/sleep "$executable"
+    "$executable" 60 3>&- &
+    local helper_pid=$!
+
+    # LC_ALL=C is what mo clean and mo uninstall export.
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" APP="$app" EXECUTABLE="$executable" \
+        LC_ALL=C /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    _mole_reset_process_snapshot
+    _mole_load_process_table
+    [[ "$_MOLE_PROCESS_TABLE" != *"$EXECUTABLE"* ]] || break
+    sleep 0.1
+done
+line=$(LC_ALL=C grep -F -- "$EXECUTABLE" <<< "$_MOLE_PROCESS_TABLE")
+[[ "$line" == *" $EXECUTABLE 60"$'\037'"$EXECUTABLE" ]] && echo LINE=whole
+[[ $'\n'"$_MOLE_RUNNING_APP_BUNDLES"$'\n' == *$'\n'"$APP"$'\n'* ]] && echo BUNDLE=listed
+
+# Cut by characters, which only a UTF-8 caller could do, the bundle list would
+# swallow the first row. An app started with a blank before its path still
+# counts as running.
+LC_ALL=en_US.UTF-8
+ps() {
+    LC_ALL=C printf '  PID  PPID %01100d ARGS\n  801     1 %-1100s first row\n  802     1 %-1100s last row\n' \
+        0 /bin/sh " $EXECUTABLE"
+}
+_mole_reset_process_snapshot
+_mole_load_process_table
+[[ "$_MOLE_RUNNING_APP_BUNDLES" == "$APP" ]] && echo BUNDLES=exact
+[[ "$_MOLE_PROCESS_TABLE" == "/bin/sh "*" first row"$'\037'"/bin/sh"$'\n'* ]] && echo FIRST=kept
+EOF
+    kill "$helper_pid" 2> /dev/null || true
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"LINE=whole"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"BUNDLE=listed"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"BUNDLES=exact"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"FIRST=kept"* ]] || { echo "$output"; return 1; }
 }
 
 @test "cache owner probes reuse one process table snapshot" {
@@ -4420,17 +4710,14 @@ first_state=0
 _mole_user_cache_owner_process_state "com.example.First" || first_state=$?
 second_state=0
 _mole_user_cache_owner_process_state "com.example.Second" || second_state=$?
-# One snapshot is one table read plus one executable-path read.
-table_calls=$(grep -c 'pid,ppid,comm,args' "$ps_calls" || true)
-exe_calls=$(grep -c 'pid=,comm=' "$ps_calls" || true)
-call_count="${table_calls}+${exe_calls}"
+call_count=$(grep -c . "$ps_calls" || true)
 command rm -f "$ps_calls"
 printf 'FIRST=%s SECOND=%s CALLS=%s STATE=%s\n' \
 	"$first_state" "$second_state" "$call_count" "$_MOLE_PROCESS_TABLE_STATE"
 EOF
 
 	[ "$status" -eq 0 ] || return 1
-	[[ "$output" == "FIRST=0 SECOND=1 CALLS=1+1 STATE=ok" ]] || return 1
+	[[ "$output" == "FIRST=0 SECOND=1 CALLS=1 STATE=ok" ]] || return 1
 }
 
 @test "safe_remove refreshes process evidence at the final deletion boundary" {
@@ -4510,13 +4797,21 @@ ps() { return 1; }
 state=0
 _mole_user_cache_owner_process_state "com.example.SampleApp" || state=$?
 printf 'UNREADABLE=%s\n' "$state"
+_mole_reset_process_snapshot
+# The Application Support sweep calls the probe with pipefail off.
+set +o pipefail
+ps() { printf '  PID  PPID COMM ARGS\n  701     1 /bin/sh sh\n'; return 1; }
+state=0
+_mole_user_cache_owner_process_state "com.example.SampleApp" || state=$?
+printf 'CUT_SHORT=%s\n' "$state"
 EOF
 
     [ "$status" -eq 0 ] || {
         echo "$output"
         return 1
     }
-    [[ "$output" == *"UNREADABLE=2"* ]]
+    [[ "$output" == *"UNREADABLE=2"* ]] || return 1
+    [[ "$output" == *"CUT_SHORT=2"* ]]
 }
 
 @test "SQLite handle timeout keeps the file without cancelling later cleanup (#1595)" {

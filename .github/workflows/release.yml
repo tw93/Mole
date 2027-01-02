@@ -105,6 +105,20 @@ jobs:
           pattern: binaries-*
           merge-multiple: true
 
+      - name: Checkout tagged source for release archive
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: src
+          persist-credentials: false
+
+      - name: Package deterministic source archive and installer
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git -C src archive --format=tar --prefix="Mole-${TAG}/" HEAD | gzip -n > "bin/mole-source-${TAG}.tar.gz"
+          cp src/install.sh bin/install.sh
+
       - name: Display structure of downloaded files
         run: ls -R bin/
 
@@ -126,10 +140,12 @@ jobs:
             bin/analyze-darwin-*
             bin/status-darwin-*
             bin/binaries-darwin-*.tar.gz
+            bin/mole-source-*.tar.gz
+            bin/install.sh
             bin/SHA256SUMS
 
       - name: Create Release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         if: startsWith(github.ref, 'refs/tags/')
         with:
           name: ${{ github.ref_name }}
@@ -297,9 +313,12 @@ jobs:
       - name: Verify formula updates
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_GITHUB_API_TOKEN }}
+          VERSION: ${{ steps.tag_version.outputs.version }}
+          TAG: ${{ steps.tag_version.outputs.tag }}
+          CORE_STATUS: ${{ steps.official_core.outputs.core_status }}
+          PR_NUMBER: ${{ steps.official_core.outputs.pr_number }}
+          PR_URL: ${{ steps.official_core.outputs.pr_url }}
         run: |
-          CORE_STATUS="${{ steps.official_core.outputs.core_status }}"
-          PR_NUMBER="${{ steps.official_core.outputs.pr_number }}"
           if [[ "$CORE_STATUS" == "pr-open" ]]; then
             PR_STATE=$(gh api "repos/Homebrew/homebrew-core/pulls/${PR_NUMBER}" --jq '.state')
             if [[ "$PR_STATE" != "open" ]]; then
@@ -312,6 +331,6 @@ jobs:
           fi
 
           echo "✓ Homebrew Core formula update verified"
-          echo "  Version: ${{ steps.tag_version.outputs.version }}"
-          echo "  Tag: ${{ steps.tag_version.outputs.tag }}"
-          echo "  Official core: ${{ steps.official_core.outputs.pr_url }}"
+          echo "  Version: ${VERSION}"
+          echo "  Tag: ${TAG}"
+          echo "  Official core: ${PR_URL}"

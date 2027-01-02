@@ -119,6 +119,31 @@ func TestAssembleProcessSampleNamesOnlyWhatASnapshotUses(t *testing.T) {
 	}
 }
 
+func TestAssembleProcessSampleNamesTheLargestMemoryUser(t *testing.T) {
+	own := map[int32]ProcessInfo{
+		10: {PID: 10, PPID: 1, CPU: 9, Memory: 0.4},
+		11: {PID: 11, PPID: 1, CPU: 8, Memory: 0.6},
+		12: {PID: 12, PPID: 1, CPU: 0, Memory: 45},
+	}
+	ps := &fakePS{rows: map[int]ProcessInfo{
+		10: psRow(10, 1, "S", 9, 0.4, "Terminal"),
+		11: psRow(11, 1, "S", 8, 0.6, "WindowServer"),
+		12: psRow(12, 1, "S", 0, 45, "com.docker.virtualization"),
+	}}
+	src := fakeOwnSource{pids: []int32{10, 11, 12}, own: own}
+
+	procs, err := assembleProcessSample(src, processNameNeeds{top: 2, topMemory: true}, ps.run)
+	if err != nil {
+		t.Fatalf("assembleProcessSample() error = %v", err)
+	}
+	if len(ps.calls) != 1 {
+		t.Fatalf("ps calls = %v, want one", ps.calls)
+	}
+	if got := topMemoryProcess(procs).Name; got != "com.docker.virtualization" {
+		t.Fatalf("largest memory user = %q, want the idle Docker VM", got)
+	}
+}
+
 func TestAssembleProcessSampleNamesEveryWatchCandidate(t *testing.T) {
 	own := map[int32]ProcessInfo{}
 	ps := &fakePS{rows: map[int]ProcessInfo{}}

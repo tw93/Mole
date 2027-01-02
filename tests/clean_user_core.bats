@@ -1187,6 +1187,98 @@ EOF
     rm -rf "$test_home"
 }
 
+@test "Android Studio Local History survives cleanup under a default and a custom whitelist" {
+    run env HOME="$HOME/android-history" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+google="$HOME/Library/Caches/Google"
+mkdir -p "$HOME/.config/mole"
+for mode in default custom; do
+    if [[ "$mode" == custom ]]; then
+        printf '%s\n' "$HOME/.cache/custom" > "$HOME/.config/mole/whitelist"
+    fi
+    load_mole_whitelist "$HOME"
+    for studio in "$google/AndroidStudio2025.1" "$google/AndroidStudioPreview2026.1"; do
+        for path in "$studio/LocalHistory" "$studio/LocalHistory/changes.storageData" \
+            "$studio/caches" "$studio/caches/records.dat" "$studio" "$google"; do
+            is_path_whitelisted "$path" || { echo "$mode exposed $path"; exit 1; }
+        done
+        ! is_path_whitelisted "$studio/index" || { echo "$mode kept the index"; exit 1; }
+    done
+    ! is_path_whitelisted "$google/Chrome/Default/Cache" || exit 1
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "the user cache sweep keeps JetBrains Local History even with a custom whitelist" {
+    # A saved custom whitelist replaces the default JetBrains row, so only app
+    # protection keeps the folder that holds Local History.
+    local fixture="$HOME/jetbrains-sweep-home"
+    local ide="$fixture/Library/Caches/JetBrains/GoLand2025.2"
+    mkdir -p "$fixture/.config/mole" "$ide/LocalHistory" "$ide/caches" \
+        "$fixture/Library/Caches/com.example.disposable"
+    printf 'history\n' > "$ide/LocalHistory/changes.storageData"
+    printf 'records\n' > "$ide/caches/records.dat"
+    printf 'cache\n' > "$fixture/Library/Caches/com.example.disposable/data"
+    printf '%s\n' "$fixture/.cache/keep-my-own-thing/*" > "$fixture/.config/mole/whitelist"
+
+    run env -u DENO_DIR HOME="$fixture" PROJECT_ROOT="$PROJECT_ROOT" \
+        MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+ps() { printf '  PID  PPID COMM ARGS\n'; }
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+clean_user_essentials
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -f "$ide/LocalHistory/changes.storageData" ] || { echo "$output"; return 1; }
+    [ -f "$ide/caches/records.dat" ] || { echo "$output"; return 1; }
+    [ ! -e "$fixture/Library/Caches/com.example.disposable/data" ] || { echo "$output"; return 1; }
+    rm -rf "$fixture"
+}
+
+@test "Android Studio indexes stay while any of its channels runs or cannot be checked" {
+    run env HOME="$HOME/android-running" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/dev.sh"
+index="$HOME/Library/Caches/Google/AndroidStudio2026.1/index"
+mkdir -p "$index"
+note_activity() { :; }
+mole_defer_cleanup_family() { echo "DEFER:$1"; }
+safe_clean() { echo "CLEAN:$1"; }
+running=""
+pgrep() {
+    [[ "$running" != unknown ]] || return 3
+    # Without -a, pgrep leaves out its own ancestors: Mole run from the
+    # terminal inside Android Studio would read it as idle.
+    [[ " $* " == *" -a "* ]] || return 1
+    local pattern="${*: -1}"
+    [[ "$running" =~ $pattern ]] && echo 42
+}
+clean() {
+    _dev_safe_clean_owner_absent_cache _android_studio_process_state "Android Studio" \
+        ~/Library/Caches/Google/AndroidStudio*/* "Android Studio cache"
+}
+running="/Applications/Android Studio.app/Contents/MacOS/studio"; echo "stable $(clean)"
+running="/Applications/Android Studio Preview.app/Contents/MacOS/studio"; echo "preview $(clean)"
+running=unknown; echo "unknown $(clean)"
+running="/Applications/Other.app/Contents/MacOS/other"; echo "idle $(clean)"
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"stable DEFER:Android Studio"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"preview DEFER:Android Studio"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"unknown "*"process state unknown"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"idle CLEAN:"*"/AndroidStudio2026.1/index"* ]] || { echo "$output"; return 1; }
+    [[ "$(grep -c 'CLEAN:' <<< "$output")" -eq 1 ]] || { echo "$output"; return 1; }
+}
+
 @test "the user cache sweep keeps Buzz models and plugins even with a custom whitelist" {
     # Buzz keeps downloaded Whisper models, installed plugins and the user's
     # presentation CSS under ~/Library/Caches/Buzz, the folder its FAQ points
@@ -1341,6 +1433,48 @@ EOF
     [[ "$output" == *"Trash · removed 1 item, 1 could not be removed"* ]] || return 1
     [[ -e "$HOME/.Trash/two.tmp" ]] || return 1
     [[ ! -e "$HOME/.Trash/one.tmp" ]]
+}
+
+@test "clean_trash adds emptied items and their size to the run total" {
+    local test_home
+    test_home=$(mktemp -d "$HOME/trash-totals.XXXXXX")
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_CURRENT_COMMAND=clean \
+        /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+DRY_RUN=false
+note_activity() { :; }
+fill_trash() {
+    mkdir -p "$HOME/.Trash"
+    local name
+    for name in a b; do
+        dd if=/dev/urandom of="$HOME/.Trash/$name" bs=4096 count=4 2> /dev/null
+    done
+    files_cleaned=0 total_size_cleaned=0 total_items=0
+}
+
+fill_trash
+clean_trash
+echo "emptied=$files_cleaned:$total_size_cleaned:$total_items"
+
+# Ctrl-C on the second item keeps the first one in the total.
+fill_trash
+removals=0
+safe_remove() {
+    removals=$((removals + 1))
+    [[ $removals -eq 1 ]] || return 130
+    rm -f "$1"
+}
+rc=0
+clean_trash || rc=$?
+echo "interrupted=$files_cleaned:$total_size_cleaned:$total_items rc=$rc"
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"emptied=2:32:1"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"interrupted=1:16:1 rc=130"* ]] || { echo "$output"; return 1; }
 }
 
 @test "clean_trash removes input-method leftovers already in Trash (#1517)" {
@@ -4589,6 +4723,122 @@ EOF
         [ -d "$review_home/.gradle/caches/modules-2" ]
 }
 
+@test "large files reviews only Final Cut Pro and iMovie event renders in real and dry runs" {
+    local root="$HOME/render-review"
+    run env HOME="$root" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+lib="$HOME/Movies/Short Film.fcpbundle"
+event="$lib/First edit"
+imovie="$HOME/Movies/iMovie Library.imovielibrary"
+render="Render Files/High Quality Media"
+mkdir -p "$event/$render" "$event/Original Media" "$event/Transcoded Media/High Quality Media" \
+    "$event/Transcoded Media/Proxy Media" "$lib/Small/$render" "$lib/No marker/$render" \
+    "$imovie/Trip/$render" "$imovie/Trip/Original Media" "$imovie/Mismatch/$render" \
+    "$imovie/Linked/Render Files" "$imovie/Trip/Nested/$render" "$lib/Mismatch/$render" \
+    "$HOME/Movies/Other.fcpbundle/Event/$render" "$HOME/elsewhere/$render" "$lib/Linked"
+touch "$lib/CurrentVersion.flexolibrary" "$event/CurrentVersion.fcpevent" "$lib/Small/CurrentVersion.fcpevent" \
+    "$imovie/CurrentVersion.flexolibrary" "$imovie/Trip/CurrentVersion.imovieevent" "$imovie/Trip/$render/edit.mov" \
+    "$imovie/Linked/CurrentVersion.imovieevent" "$imovie/Trip/Nested/CurrentVersion.imovieevent" \
+    "$imovie/Mismatch/CurrentVersion.fcpevent" "$lib/Mismatch/CurrentVersion.imovieevent" \
+    "$HOME/Movies/Other.fcpbundle/Event/CurrentVersion.fcpevent" "$HOME/elsewhere/CurrentVersion.fcpevent" \
+    "$lib/Linked/CurrentVersion.fcpevent" "$event/$render/only-copy.mov"
+ln -s "$HOME/elsewhere" "$imovie/Linked/$render"
+ln -s "$HOME/elsewhere" "$lib/Linked event"
+ln -s "$HOME/elsewhere/Render Files" "$lib/Linked/Render Files"
+ln -s "$lib" "$HOME/Movies/Alias.fcpbundle"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+mole_network_volume_mounted() { return 0; }
+docker() { return 1; }
+safe_clean() { echo "UNEXPECTED_CLEAN"; }
+safe_remove() { echo "UNEXPECTED_REMOVE"; }
+record_dry_run_cleanup_target() { echo "UNEXPECTED_PREVIEW"; }
+run_with_timeout() {
+    shift
+    if [[ "$1" == du ]]; then
+        local path="${!#}"
+        [[ "$path" != "$HOME/Movies/"* ]] || printf '%s\n' "$path" >> "$HOME/measured"
+        if [[ "$path" == "$lib/Small/$render" ]]; then
+            printf '32\t%s\n' "$path"
+        else
+            printf '2097152\t%s\n' "$path"
+        fi
+        return 0
+    fi
+    "$@"
+}
+for DRY_RUN in true false; do
+    check_large_file_candidates
+    [[ -f "$event/$render/only-copy.mov" && -f "$imovie/Trip/$render/edit.mov" ]] || exit 1
+done
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local expected="Movies/Short Film.fcpbundle/First edit/Render Files/High Quality Media"
+    [[ "$(grep -c 'Final Cut Pro render files.*2[.]15GB.*First edit/Render Files/High Quality Media' <<< "$output")" == 2 ]] || { echo "$output"; return 1; }
+    [[ "$(grep -c 'iMovie render files.*2[.]15GB.*Trip/Render Files/High Quality Media' <<< "$output")" == 2 ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"UNEXPECTED_"* && "$output" != *"Small/Render Files"* ]] || return 1
+    [[ "$(grep -Fxc "$root/$expected" "$root/measured")" == 2 ]] || return 1
+    [[ "$(grep -Fxc "$root/Movies/iMovie Library.imovielibrary/Trip/Render Files/High Quality Media" "$root/measured")" == 2 ]] || return 1
+    [[ "$(grep -c '/Small/Render Files/High Quality Media$' "$root/measured")" == 2 ]] || return 1
+    [[ "$(wc -l < "$root/measured")" -eq 6 ]]
+}
+
+@test "large files discards incomplete Final Cut Pro scans and preserves interruption" {
+    local mode
+    for mode in partial-list partial-size timed-out interrupted; do
+        run env HOME="$HOME/fcp-$mode" PROJECT_ROOT="$PROJECT_ROOT" MODE="$mode" /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+event="$HOME/Movies/Project.fcpbundle/Event"
+mkdir -p "$event/Render Files/High Quality Media" "$HOME/.m2/repository"
+touch "$event/../CurrentVersion.flexolibrary" "$event/CurrentVersion.fcpevent"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+mole_network_volume_mounted() { return 0; }
+docker() { return 1; }
+run_with_timeout() {
+    shift
+    if [[ "$1" == "$FIND_BSD" && " $* " == *" $HOME/Movies "* ]]; then
+        echo 'listed' >> "$HOME/probes"
+        printf '%s\0' "$event"
+        [[ "$MODE" != partial-list ]] || return 1
+        return 0
+    fi
+    if [[ "$1" == du ]]; then
+        printf '2097152\t%s\n' "${!#}"
+        if [[ "${!#}" == "$event/Render Files/High Quality Media" ]]; then
+            echo 'measured' >> "$HOME/probes"
+            case "$MODE" in
+                partial-size) return 1 ;;
+                timed-out) return 124 ;;
+                interrupted) return 130 ;;
+            esac
+        fi
+        return 0
+    fi
+    "$@"
+}
+check_large_file_candidates
+EOF
+        [[ "$output" != *"Final Cut Pro render files"* ]] || return 1
+        if [[ "$mode" == interrupted ]]; then
+            [ "$status" -eq 130 ] || { echo "$output"; return 1; }
+            [[ "$output" != *"Maven local repository"* ]] || return 1
+        else
+            [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+            [[ "$output" == *"Maven local repository"* ]] || return 1
+        fi
+        local trace=listed
+        [[ "$mode" == partial-list ]] || trace+=$'\nmeasured'
+        [[ "$(cat "$HOME/fcp-$mode/probes")" == "$trace" ]] || return 1
+    done
+}
+
 @test "large files reports large E5RT caches without deleting or following links (#1631)" {
     local review_home
     review_home=$(mktemp -d "$HOME/e5rt-review.XXXXXX")
@@ -4864,6 +5114,61 @@ EOF
     # Report only: both SDK folders must still exist afterwards.
     [ -d "$review_home/fvm/versions/3.47.5" ] &&
         [ -d "$review_home/custom-fvm/versions/3.44.0" ]
+}
+
+@test "large files names Feishu data only once the app that writes it is gone, without deleting" {
+    local review_home="$HOME/large-review-feishu"
+    local support="$review_home/Library/Application Support"
+    mkdir -p "$support/LarkShell/sdk_storage" "$support/LarkInternational" \
+        "$support/LarkShell-ka-acme1" "$support/LarkShell-ka-a b" "$support/LarkShell-ka-a.b" "$review_home/elsewhere"
+    ln -s "$review_home/elsewhere" "$support/LarkShell-ka-linked"
+
+    local installed
+    for installed in none com.electron.lark com.larksuite.larkApp com.dancesuite.dance.ka.acme1.mac signal; do
+        run env INSTALLED="$installed" HOME="$review_home" PROJECT_ROOT="$PROJECT_ROOT" \
+            /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+docker() { return 1; }
+defaults() { return 1; }
+du() { printf '2097152 %s\n' "${2:-/tmp}"; }
+format_path_link() { printf '%s' "$1"; }
+run_with_timeout() {
+    shift
+    "$@"
+}
+bundle_has_installed_app() {
+    [[ "$INSTALLED" != signal ]] || return 130
+    [[ "$1" == "$INSTALLED" ]]
+}
+check_large_file_candidates
+EOF
+        if [[ "$installed" == signal ]]; then
+            [ "$status" -eq 130 ] || { echo "$output"; return 1; }
+            continue
+        fi
+        [ "$status" -eq 0 ] || { echo "$installed: $output"; return 1; }
+        local folder id shown
+        while IFS='|' read -r folder id; do
+            shown=false
+            grep -Eq "leftover data.*Application Support/$folder( |\$)" <<< "$(printf '%s' "$output" | sed $'s/\033\\[[0-9;]*m//g')" && shown=true
+            if [[ " $id " == *" $installed "* ]]; then
+                [[ "$shown" == false ]] || { echo "$installed still shows $folder: $output"; return 1; }
+            else
+                [[ "$shown" == true ]] || { echo "$installed hides $folder: $output"; return 1; }
+            fi
+        done << 'EOF'
+LarkShell|com.electron.lark
+LarkInternational|com.larksuite.larkApp
+LarkShell-ka-acme1|com.dancesuite.dance.ka.acme1.mac
+EOF
+        [[ "$output" != *"ka-linked"* && "$output" != *"ka-a b"* && "$output" != *"ka-a.b"* ]] || { echo "$output"; return 1; }
+    done
+    [ -d "$support/LarkShell/sdk_storage" ] && [ -d "$support/LarkInternational" ]
 }
 
 @test "large files shows where each row is and closes with how to look inside" {
@@ -6319,6 +6624,42 @@ EOF
     [[ "$output" == *"SIGNAL=130||"* ]] || { echo "$output"; return 1; }
     [[ "$output" == *"FINAL_SOCK=1"* ]] || { echo "$output"; return 1; }
     rm -rf "$sock_home"
+}
+
+@test "_large_prefetch_measure splits a pnpm store and counts what one du counts" {
+    local store="$HOME/split pnpm/store"
+    mkdir -p "$store/v3/files/00" "$store/v3/files/ff/nested" "$store/v3/tmp" "$store/v10/files/0a" "$store/v10/index/0b"
+    # More folders than one du gets, so the total adds up several of them.
+    local folder file kb=4
+    for folder in {100..179}; do
+        mkdir "$store/v3/files/$folder"
+        printf 'data' > "$store/v3/files/$folder/file"
+    done
+    for file in v3/files/00/a v3/files/ff/nested/b v3/files/loose v3/tmp/c "v10/files/0a/d e" v10/index/0b/f v10/index.db top; do
+        dd if=/dev/zero of="$store/$file" bs=1024 count=$kb 2> /dev/null
+        kb=$((kb * 2))
+    done
+
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" STORE="$store" /bin/bash --noprofile --norc << 'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/clean/user.sh"
+run_with_timeout() {
+    printf 'ran=%s\n' "$2" >&2
+    shift
+    "$@"
+}
+total_kb() { du -skP "$STORE" | awk '{print $1}'; }
+split=$(_large_prefetch_measure 15 "$STORE")
+[[ "$split" == "$(total_kb)" ]] || { echo "split=$split"; exit 1; }
+# pnpm's global virtual store can hard-link its own files.
+mkdir -p "$STORE/v10/links/pkg"
+ln "$STORE/v10/files/0a/d e" "$STORE/v10/links/pkg/d e"
+linked=$(_large_prefetch_measure 15 "$STORE")
+[[ "${linked%%[[:space:]]*}" == "$(total_kb)" ]] || { echo "linked=$linked"; exit 1; }
+EOF
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == "ran=/bin/bash"$'\n'"ran=du" ]] || { echo "$output"; return 1; }
 }
 
 @test "_large_prefetch_queue_rows schedules pnpm stores first and queues stale JetBrains dirs" {

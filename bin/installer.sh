@@ -1,6 +1,6 @@
 #!/bin/bash
 # Mole - Installer command
-# Find and remove installer files - .dmg, .pkg, .mpkg, .iso, .xip, .zip
+# Find and remove installer files - .dmg, .pkg, .mpkg, .iso, .xip, .zip, .ipsw
 
 set -euo pipefail
 
@@ -167,8 +167,9 @@ is_installer_zip() {
     if [[ $rc -eq 0 ]]; then
         duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_SHORT_QUERY_SEC" "$deadline") || rc=$?
         if [[ $rc -eq 0 ]]; then
+            # shellcheck disable=SC2016 # $0 is the current archive entry in awk.
             run_with_timeout "$duration" awk -v cap="$MAX_ZIP_ENTRIES" '
-                NR <= cap && /\.(app|pkg|dmg|xip)(\/|$)/ { found=1 }
+                NR <= cap && tolower($0) ~ /\.(app|pkg|dmg|xip)(\/|$)/ { found=1 }
                 END { exit found ? 0 : 1 }
             ' "$listing" || rc=$?
         fi
@@ -179,6 +180,32 @@ is_installer_zip() {
     return "$rc"
 }
 
+# A downloaded restore image is a ZIP, but Restore.plist can appear thousands
+# of entries in. Check both manifests without extracting a multi-GB disk image.
+is_installer_restore_image() {
+    local path="$1" name="${1##*/}" allocation duration rc=0
+    [[ "${path%/*}" == "$HOME/Downloads" && ! -L "$HOME/Downloads" ]] || return 1
+    [[ ! -L "$path" && -f "$path" && -O "$path" && -r "$path" ]] || return 1
+    [[ "$name" =~ ^(UniversalMac|iPhone|iPad|iPod|AppleTV)[a-zA-Z0-9,._]*_[0-9]+[.][0-9]+([.][0-9]+)?_[0-9]+[A-Z][0-9]+[a-z]?_Restore[.][iI][pP][sS][wW]$ ]] || return 1
+    # Skip shared files and sparse downloads even if the ZIP directory exists.
+    allocation=$(installer_file_stat "$path" '%z %b %l' "${2:-}") || return $?
+    [[ "$allocation" =~ ^([0-9]+)\ ([0-9]+)\ 1$ ]] || return 1
+    ((BASH_REMATCH[2] * 512 >= BASH_REMATCH[1])) || return 1
+    duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_SHORT_QUERY_SEC" "${2:-}") || return $?
+    # Info-ZIP interprets wildcards in parent names. Use only the checked
+    # basename and let grep drain the whole listing so failures propagate.
+    # shellcheck disable=SC2016 # Positional arguments belong to the bounded shell.
+    run_with_timeout "$duration" /bin/bash --noprofile --norc -c '
+        set -eo pipefail
+        unset UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT
+        CDPATH="" cd -- "$1"
+        /usr/bin/unzip -Z -1 "$2" | /usr/bin/grep -E "^[^/]+[.]dmg([.]aea)?$"
+        exec /usr/bin/unzip -tqq "$2" BuildManifest.plist Restore.plist
+    ' _ "$HOME/Downloads" "$name" < /dev/null > /dev/null 2>&1 || rc=$?
+    mole_rc_timeout_or_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 ]]
+}
+
 handle_candidate_file() {
     local file="$1"
 
@@ -187,10 +214,14 @@ handle_candidate_file() {
         *.[dD][mM][gG] | *.[pP][kK][gG] | *.[mM][pP][kK][gG] | *.[iI][sS][oO] | *.[xX][iI][pP])
             printf '%s\0' "$file"
             ;;
-        *.[zZ][iI][pP])
+        *.[zZ][iI][pP] | *.[iI][pP][sS][wW])
             [[ -r "$file" ]] || return 0
             local zip_rc=0
-            is_installer_zip "$file" "${2:-}" 2> /dev/null || zip_rc=$?
+            if [[ "$file" == *.[iI][pP][sS][wW] ]]; then
+                is_installer_restore_image "$file" "${2:-}" || zip_rc=$?
+            else
+                is_installer_zip "$file" "${2:-}" 2> /dev/null || zip_rc=$?
+            fi
             case "$zip_rc" in
                 0) printf '%s\0' "$file" ;;
                 1) return 0 ;;
@@ -234,11 +265,11 @@ scan_installers_in_path() {
         local -a scan_command=()
         if command -v fd > /dev/null 2>&1; then
             scan_command=(fd --show-errors --print0 --no-ignore --hidden --type f --max-depth "$max_depth"
-                -e dmg -e pkg -e mpkg -e iso -e xip -e zip . "$path")
+                -e dmg -e pkg -e mpkg -e iso -e xip -e zip -e ipsw . "$path")
         else
             scan_command=(find -H "$path" -maxdepth "$max_depth" -type f
                 \( -iname '*.dmg' -o -iname '*.pkg' -o -iname '*.mpkg'
-                -o -iname '*.iso' -o -iname '*.xip' -o -iname '*.zip' \) -print0)
+                -o -iname '*.iso' -o -iname '*.xip' -o -iname '*.zip' -o -iname '*.ipsw' \) -print0)
         fi
         # Redirect only the producer's diagnostics; the timeout supervisor owns
         # its stderr, including debug traces. exec preserves the producer status.
@@ -340,6 +371,18 @@ installer_display_text() {
     printf '%s' "$text"
 }
 
+# Set $1 to the terminal's column count. stty first: inside $(...) with stderr
+# discarded, macOS tput answers 80 whatever the window is. Without a terminal on
+# both ends the files are listed, not drawn, and tput's answer stays.
+installer_terminal_width_into() {
+    local cols=""
+    if [[ -t 0 && -t 1 ]]; then
+        cols=$(stty size < /dev/tty 2> /dev/null | awk '{print $2}') || cols=""
+    fi
+    [[ "$cols" =~ ^[0-9]+$ && $cols -gt 0 ]] || cols=$(tput cols 2> /dev/null || echo 80)
+    printf -v "$1" '%s' "$cols"
+}
+
 # Format installer display with alignment - similar to purge command
 format_installer_display() {
     local filename="$1"
@@ -350,16 +393,25 @@ format_installer_display() {
     filename=$(installer_display_text "$filename")
     source=$(installer_display_text "$source")
 
-    local fixed_width=24 # Reserve for size and source
+    # Marker and space 5, separator 3, source 10, and the size: 8 or longer.
+    local size_width=${#size_str}
+    [[ $size_width -lt 8 ]] && size_width=8
+    local fixed_width=$((18 + size_width))
     local available_width=$((terminal_width - fixed_width))
 
-    # Bounds check: 20-40 chars for filename
-    [[ $available_width -lt 20 ]] && available_width=20
+    # At most 40 for the filename. The floor keeps rows inside 36 columns.
+    local min_width=$((36 - fixed_width))
+    [[ $available_width -lt $min_width ]] && available_width=$min_width
     [[ $available_width -gt 40 ]] && available_width=40
 
-    # Truncate filename if needed
+    # Truncate filename if needed. Under 20 columns an end cut can drop all
+    # that tells two builds apart, so cut the middle there.
     local truncated_name
-    truncated_name=$(truncate_by_display_width "$filename" "$available_width")
+    if [[ $available_width -lt 20 ]]; then
+        truncated_name=$(truncate_middle_by_display_width "$filename" "$available_width")
+    else
+        truncated_name=$(truncate_by_display_width "$filename" "$available_width")
+    fi
     local current_width
     current_width=$(get_display_width "$truncated_name")
 
@@ -443,7 +495,7 @@ collect_installers() {
 
     # Use one terminal width for every row in this scan.
     local terminal_width
-    terminal_width=$(tput cols 2> /dev/null || echo 80)
+    installer_terminal_width_into terminal_width
 
     # Process each installer
     for file in "${all_files[@]}"; do
@@ -619,14 +671,33 @@ select_installers() {
         selected_human=$(bytes_to_human "$selected_size")
 
         # Show position indicator if scrolling is needed
-        local scroll_indicator=""
+        local position="" scroll_indicator=""
         if [[ $total_items -gt $items_per_page ]]; then
             local current_pos=$((top_index + cursor_pos + 1))
-            scroll_indicator=" ${GRAY}[${current_pos}/${total_items}]${NC}"
+            position=" [${current_pos}/${total_items}]"
+            scroll_indicator=" ${GRAY}${position# }${NC}"
         fi
 
-        printf "${PURPLE_BOLD}Select Installers to Remove${NC}%s ${GRAY}· ${selected_human}, ${selected_count} selected${NC}\n" "$scroll_indicator"
-        printf "%s\n" "$clear_line"
+        local title="Select Installers to Remove"
+        local totals="${selected_human}, ${selected_count} selected"
+        local terminal_width
+        installer_terminal_width_into terminal_width
+        # A wrapped header pushes the frame off the screen. When it is too
+        # wide, the totals take the blank row, so the list keeps its place,
+        # and the position goes with them if the title leaves it no room.
+        if ((${#title} + ${#position} + 3 + ${#totals} > terminal_width)); then
+            if ((${#title} + ${#position} > terminal_width)); then
+                totals="${position# } ${totals}"
+                scroll_indicator=""
+            fi
+            # Only huge totals are still too wide: "selected" becomes "sel".
+            ((${#totals} > terminal_width)) && totals="${totals%ected}"
+            printf "%s${PURPLE_BOLD}${title}${NC}%s\n" "$clear_line" "$scroll_indicator"
+            printf "%s${GRAY}${totals}${NC}\n" "$clear_line"
+        else
+            printf "%s${PURPLE_BOLD}${title}${NC}%s ${GRAY}· ${totals}${NC}\n" "$clear_line" "$scroll_indicator"
+            printf "%s\n" "$clear_line"
+        fi
 
         # Calculate visible range
         local end_index=$((top_index + visible_count))
@@ -828,6 +899,57 @@ build_installer_delete_plan() {
     [[ ${#INSTALLER_DELETE_PATHS[@]} -gt 0 ]]
 }
 
+# Is the image open? 0 = in use, 1 = idle, 2 = could not tell. A plain lsof
+# sees only the user's own processes, which is where restores and virtual
+# machines run. mo installer never asks for a password, so requiring root's
+# processes too would refuse every image.
+_installer_restore_image_open() {
+    local records="" rc=0
+    records=$(MO_DEBUG=0 run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" \
+        /usr/sbin/lsof -F n -- "$1" 2>&1 < /dev/null) || rc=$?
+    mole_rc_signal "$rc" && return "$rc"
+    [[ $rc -eq 0 || $'\n'"$records" == *$'\nn'* ]] && return 0
+    [[ $rc -eq 1 && -z "$records" ]] && return 1
+    return 2
+}
+
+_installer_restore_image_idle() {
+    if [[ -n "$_MOLE_INSTALLER_OUTER_GUARD" ]]; then
+        [[ "$_MOLE_INSTALLER_OUTER_GUARD" != _installer_restore_image_idle ]] || return 1
+        declare -F "$_MOLE_INSTALLER_OUTER_GUARD" > /dev/null || return 1
+        "$_MOLE_INSTALLER_OUTER_GUARD" "$@" || return $?
+    fi
+    [[ ! -L "$HOME/Downloads" && ! -L "$1" && -f "$1" && -O "$1" ]] || return 1
+    local rc=0
+    _installer_restore_image_open "$1" || rc=$?
+    [[ $rc -eq 1 ]] && return 0
+    mole_rc_signal "$rc" && return "$rc"
+    if [[ $rc -eq 0 ]]; then
+        _MOLE_INSTALLER_FAILURE_REASON="image in use, finish the restore and retry mo installer"
+    else
+        _MOLE_INSTALLER_FAILURE_REASON="could not check image use, retry mo installer"
+    fi
+    return 1
+}
+
+_installer_delete_confirmed() {
+    if [[ "$1" == *.[iI][pP][sS][wW] ]]; then
+        # Check the selected archive again after confirmation. A restore can
+        # start during sizing, so repeat the handle probe at the final unlink.
+        local _MOLE_INSTALLER_OUTER_GUARD="" rc=0
+        is_installer_restore_image "$1" || rc=$?
+        if [[ $rc -ne 0 ]]; then
+            mole_rc_signal "$rc" && return "$rc"
+            _MOLE_INSTALLER_FAILURE_REASON="restore archive check failed, check the download before retrying"
+            return 1
+        fi
+        _installer_restore_image_idle "$1" || return $?
+        _MOLE_INSTALLER_OUTER_GUARD="${_MOLE_SAFE_REMOVE_FINAL_GUARD:-}"
+        local _MOLE_SAFE_REMOVE_FINAL_GUARD=_installer_restore_image_idle
+    fi
+    mole_delete "$1" false "$2"
+}
+
 execute_installer_delete_plan() {
     local plan_index
     for ((plan_index = 0; plan_index < ${#INSTALLER_DELETE_PATHS[@]}; plan_index++)); do
@@ -870,7 +992,8 @@ execute_installer_delete_plan() {
             continue
         fi
 
-        if mole_delete "$file_path" false "$planned_identity"; then
+        local _MOLE_INSTALLER_FAILURE_REASON="delete failed"
+        if _installer_delete_confirmed "$file_path" "$planned_identity"; then
             if [[ "${MOLE_DRY_RUN:-0}" == "1" ]] || [[ ! -e "$file_path" && ! -L "$file_path" ]]; then
                 # Other names may still reference these blocks after removal.
                 if [[ $link_count -eq 1 ]]; then
@@ -882,7 +1005,7 @@ execute_installer_delete_plan() {
             fi
         else
             local delete_rc=$?
-            record_installer_delete_failure "$file_path" "delete failed"
+            record_installer_delete_failure "$file_path" "$_MOLE_INSTALLER_FAILURE_REASON"
             if mole_rc_timeout_or_signal "$delete_rc"; then
                 return "$delete_rc"
             fi

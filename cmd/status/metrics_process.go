@@ -40,10 +40,12 @@ func collectProcesses(needs processNameNeeds) (processSample, error) {
 
 // processNameNeeds says which processes a sample must name. A name is the
 // costly part of a ps row, and a snapshot only uses a few: the top list, the
-// CPU watcher's candidates and the parents of zombies. Every other process
+// largest memory user, the CPU watcher's candidates and the parents of zombies.
+// Every other process
 // still counts for ranking, zombie totals and the watcher, unnamed.
 type processNameNeeds struct {
 	top            int
+	topMemory      bool
 	watch          bool
 	watchThreshold float64
 }
@@ -57,6 +59,9 @@ func (n processNameNeeds) unnamedPIDs(rows []ProcessInfo, zombieParents []int) [
 	need := make(map[int]bool)
 	for _, proc := range topProcesses(rows, n.top) {
 		need[proc.PID] = true
+	}
+	if n.topMemory {
+		need[topMemoryProcess(rows).PID] = true
 	}
 	for _, proc := range rows {
 		if n.watch && proc.CPU >= n.watchThreshold {
@@ -225,14 +230,19 @@ func collectProcessesWithPS() (processSample, error) {
 }
 
 func parseProcessOutputStrict(raw string) ([]ProcessInfo, error) {
-	rows := strings.Split(strings.TrimSpace(raw), "\n")
-	if len(rows) == 0 || (len(rows) == 1 && rows[0] == "") {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
 		return nil, fmt.Errorf("empty ps process table")
 	}
 
-	procs := make([]ProcessInfo, 0, len(rows))
-	for _, row := range rows {
-		fields := strings.Fields(row)
+	procs := make([]ProcessInfo, 0, strings.Count(raw, "\n")+1)
+	// Reuse the field buffer across rows, including commands with spaces.
+	fields := make([]string, 0, 7)
+	for row := range strings.SplitSeq(raw, "\n") {
+		fields = fields[:0]
+		for field := range strings.FieldsSeq(row) {
+			fields = append(fields, field)
+		}
 		if len(fields) < 7 || !isProcessStateToken(fields[2]) {
 			return nil, fmt.Errorf("unexpected ps process row")
 		}
@@ -419,6 +429,18 @@ func topProcesses(processes []ProcessInfo, limit int) []ProcessInfo {
 			top = top[:limit-1]
 		}
 		top = slices.Insert(top, pos, *proc)
+	}
+	return top
+}
+
+// topMemoryProcess returns the process holding the most memory, which is often
+// idle and so missing from the CPU-ranked top list.
+func topMemoryProcess(processes []ProcessInfo) ProcessInfo {
+	var top ProcessInfo
+	for _, proc := range processes {
+		if proc.Memory > top.Memory {
+			top = proc
+		}
 	}
 	return top
 }

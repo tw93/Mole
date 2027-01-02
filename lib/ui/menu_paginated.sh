@@ -95,6 +95,7 @@ paginated_multi_select() {
     local sort_reverse="${MOLE_MENU_SORT_REVERSE:-false}"
     local filter_text="" # Filter keyword
     local filter_text_lower=""
+    local filter_pending="" filter_char=""
     local ignore_initial_enter="${MOLE_MENU_IGNORE_INITIAL_ENTER:-false}"
     # Only callers that opt in get A; selecting every app to remove in one key
     # is not a shortcut the app selector should offer.
@@ -184,7 +185,9 @@ paginated_multi_select() {
     # Index mappings
     local -a orig_indices=()
     local -a view_indices=()
+    local -a filter_targets=()
     local -a filter_targets_lower=()
+    local -a filter_targets_composed=()
     local has_ascii_lowercase=false
     declare -f mole_ascii_lowercase > /dev/null 2>&1 && has_ascii_lowercase=true
     local i
@@ -197,6 +200,7 @@ paginated_multi_select() {
         else
             filter_target="${items[i]}"
         fi
+        filter_targets[i]="$filter_target"
         local filter_target_lower
         # Runs once per item before the first draw; skip the per-item fork
         # when base.sh is loaded. Both produce the bytes LC_ALL=C tr does.
@@ -207,6 +211,38 @@ paginated_multi_select() {
         fi
         filter_targets_lower[i]="$filter_target_lower"
     done
+
+    # A row that wraps throws off the cursor addressing. Callers whose rows have
+    # no layout of their own ask for a cut, made after the search targets above
+    # took the whole text.
+    if [[ "${_MOLE_MENU_CUT_ROWS:-false}" == true ]]; then
+        local window_width
+        window_width=$(mole_window_columns)
+        if [[ -n "$window_width" ]]; then
+            # The cursor and checkbox take 4 columns.
+            local room=$((window_width - 4)) row_width keyed="" row full at
+            for ((i = 0; i < total_items; i++)); do
+                _mole_get_display_width_into row_width "${items[i]}"
+                ((row_width > room)) || continue
+                row=$(truncate_middle_by_display_width "${items[i]}" "$room")
+                keyed+="$row"$'\t'"${items[i]}"$'\t'"$i"$'\n'
+                items[i]="$row"
+            done
+            # Two paths must not be left reading as the same row. Sorted, the
+            # closest twin of a row is its neighbor; a blank line ends the list.
+            local last_row="" last_full="" last_at="" before="" after
+            while IFS=$'\t' read -r row full at; do
+                # A tab in a row shifts the fields, and an array index is
+                # evaluated as arithmetic.
+                [[ "$at" != *[!0-9]* ]] || continue
+                after=""
+                [[ "$row" != "$last_row" ]] || after="$full"
+                [[ -z "$before$after" ]] || items[last_at]=$(mole_recut_menu_row "$room" "$last_full" "$before" "$after")
+                before="${after:+$last_full}"
+                last_row="$row" last_full="$full" last_at="$at"
+            done <<< "$(printf '%s' "$keyed" | LC_ALL=C sort)"$'\n'
+        fi
+    fi
 
     local -a selected=()
     local selected_count=0 # Cache selection count to avoid O(n) loops on every draw
@@ -298,16 +334,16 @@ paginated_multi_select() {
     fi
     hide_cursor
 
-    # Helper functions
-    _strip_ansi_len() {
-        local text="$1"
-        local stripped
-        stripped=$(printf "%s" "$text" | LC_ALL=C awk '{gsub(/\033\[[0-9;]*[A-Za-z]/,""); print}' || true)
-        [[ -z "$stripped" ]] && stripped="$text"
-        # These controls use ASCII and single-cell arrows. Count UTF-8
-        # characters even when the caller (including slim) uses LC_ALL=C.
+    # render_controls uses only GRAY and NC around ASCII and single-cell
+    # arrows. Count the arrows as characters even when the caller sets LC_ALL=C.
+    _control_width_into() {
+        local stripped="$2"
         local LC_ALL=en_US.UTF-8
-        printf "%d" "${#stripped}"
+        if [[ -n "$GRAY" ]]; then
+            stripped="${stripped//"$GRAY"/}"
+            stripped="${stripped//"$NC"/}"
+        fi
+        printf -v "$1" '%d' "${#stripped}"
     }
 
     # Print footer lines wrapping only at separators
@@ -316,9 +352,8 @@ paginated_multi_select() {
         shift
         local -a segs=("$@")
 
-        local cols="${COLUMNS:-}"
-        [[ -z "$cols" ]] && cols=$(tput cols 2> /dev/null || echo 80)
-        [[ "$cols" =~ ^[0-9]+$ ]] || cols=80
+        local cols
+        cols=$(mole_menu_columns)
 
         local line="" s candidate
         local clear_line=$'\r\033[2K'
@@ -329,8 +364,7 @@ paginated_multi_select() {
                 candidate="$line${sep}${s}"
             fi
             local candidate_len
-            candidate_len=$(_strip_ansi_len "$candidate")
-            [[ -z "$candidate_len" ]] && candidate_len=0
+            _control_width_into candidate_len "$candidate"
             if [[ -n "$line" ]] && ((candidate_len > cols)); then
                 printf "%s%s\n" "$clear_line" "$line" >&2
                 line="$s"
@@ -407,14 +441,42 @@ paginated_multi_select() {
         sort_cache_key="$requested_key"
     }
 
+    # A folder can keep an accented or Korean character as two code points while
+    # the keyboard sends one. Only a non-ASCII search pays for this, once. Line
+    # by line, so a name that is not UTF-8 keeps its bytes and spoils no other.
+    # If perl fails or returns another number of lines, the stored names stay
+    # for this menu, so a narrowed list never changes the names it is read by.
+    compose_filter_targets() {
+        [[ ${#filter_targets_composed[@]} -eq 0 ]] || return 0
+        local text name lower
+        local -a names=()
+        if text=$(printf '%s\n' "${filter_targets[@]}" | /usr/bin/perl -C0 -MUnicode::Normalize=NFC \
+            -pe 'if (utf8::decode(my $n = $_)) { $_ = NFC($n); utf8::encode($_) }' 2> /dev/null); then
+            while IFS= read -r name; do
+                mole_ascii_lowercase lower "$name"
+                names+=("$lower")
+            done <<< "$text"
+        fi
+        [[ ${#names[@]} -eq $total_items ]] || names=("${filter_targets_lower[@]}")
+        filter_targets_composed=("${names[@]}")
+    }
+
     # Rebuild the view_indices applying filter over cached sort order
     rebuild_view() {
         ensure_sorted_indices
 
         if [[ -n "$filter_text_lower" ]]; then
+            local composed=false
+            if [[ "$filter_text_lower" == *[![:ascii:]]* ]]; then
+                composed=true
+                compose_filter_targets
+            fi
+            # A list narrowed without the composed names cannot seed a search
+            # that reads them.
             local -a source_indices=()
             if [[ "$filter_cache_key" == "$sort_cache_key" &&
                 "$filter_text_lower" == "$filter_cache_text_lower"* &&
+                ($composed == false || "$filter_cache_text_lower" == *[![:ascii:]]*) &&
                 ${#filter_cache_indices[@]} -gt 0 ]]; then
                 source_indices=("${filter_cache_indices[@]}")
             else
@@ -430,11 +492,13 @@ paginated_multi_select() {
             local -a filter_words=()
             IFS=$' \t' read -r -a filter_words <<< "$filter_text_lower"
             view_indices=()
-            local id word matched
+            local id word matched haystack
             for id in "${source_indices[@]}"; do
                 matched=true
+                haystack="${filter_targets_lower[id]:-}"
+                [[ $composed == false ]] || haystack+=$'\n'"${filter_targets_composed[id]:-}"
                 for word in "${filter_words[@]+"${filter_words[@]}"}"; do
-                    if [[ "${filter_targets_lower[id]:-}" != *"$word"* ]]; then
+                    if [[ "$haystack" != *"$word"* ]]; then
                         matched=false
                         break
                     fi
@@ -508,37 +572,129 @@ paginated_multi_select() {
         if [[ -n "$filter_text" ]]; then
             local marker=""
             [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]] && marker="_"
-            local counts="(${#view_indices[@]}/$total_items; $selected_count selected)"
-            local cols="${COLUMNS:-$(tput cols 2> /dev/null || echo 80)}"
-            [[ "$cols" =~ ^[0-9]+$ ]] || cols=80
+            local visible_count=${#view_indices[@]}
+            local page_current=$((top_index / items_per_page + 1))
+            local page_total=$(((visible_count + items_per_page - 1) / items_per_page))
+            local cols
+            cols=$(mole_menu_columns)
+            local base_counts="(${visible_count}/$total_items; $selected_count selected"
+            local page_frag=""
+            if ((page_total > 1)); then
+                page_frag=" | $page_current/$page_total page)"
+            else
+                page_frag=")"
+            fi
+            # Reserve room for "/ Search: " (10), two spaces (2) and at least "..." (3).
+            if ((10 + 2 + 3 + ${#base_counts} + ${#page_frag} <= cols)); then
+                local counts="${base_counts}${page_frag}"
+            else
+                local counts="${base_counts})"
+            fi
             local query_width=$((cols - ${#counts} - ${#marker} - 12))
             ((query_width < 1)) && query_width=1
             # Keep the newest characters of a long query visible while typing.
             local query_display="$filter_text" query_len
-            query_len=$(get_display_width "$query_display")
+            _mole_get_display_width_into query_len "$query_display"
             if ((query_len > query_width)); then
-                query_display="${query_display:$((query_len - query_width + 3))}"
-                while [[ -n "$query_display" ]] && (($(get_display_width "$query_display") + 3 > query_width)); do
-                    query_display="${query_display:1}"
+                # Count back from the end, once, keeping what fits beside the
+                # "...". In characters, not bytes, under the callers' LC_ALL=C.
+                local LC_ALL=en_US.UTF-8
+                local start=${#query_display} used=0 char_width
+                while ((start > 0)); do
+                    _mole_get_display_width_into char_width "${query_display:start-1:1}"
+                    # VS16 alone has no width but widens the character before it.
+                    [[ "${query_display:start-1:1}" != $'\xef\xb8\x8f' ]] || char_width=1
+                    ((used + char_width + 3 <= query_width)) || break
+                    used=$((used + char_width))
+                    start=$((start - 1))
                 done
-                query_display="...$query_display"
+                query_display="...${query_display:start}"
             fi
             printf "\r\033[2K${YELLOW}/ Search: %s%s${NC}  ${GRAY}%s${NC}\n" "$query_display" "$marker" "$counts" >&2
         elif [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
             printf '%b' "\r\033[2K${YELLOW}/ Search: _ ${NC}${GRAY}(type to search)${NC}\n" >&2
         else
-            printf "\r\033[2K${PURPLE_BOLD}%s${NC}  ${GRAY}%d/%d selected${NC}\n" "${title}" "$selected_count" "$total_items" >&2
+            local visible_count=${#view_indices[@]}
+            local page_current=$((top_index / items_per_page + 1))
+            local page_total=$(((visible_count + items_per_page - 1) / items_per_page))
+            local cols
+            cols=$(mole_menu_columns)
+            local counts="${selected_count}/${total_items} selected"
+            local page_frag=""
+            if ((page_total > 1)); then
+                page_frag=" | ${page_current}/${page_total} page"
+            fi
+            local base_len
+            _mole_get_display_width_into base_len "${title}  ${counts}"
+            if ((base_len + ${#page_frag} <= cols)); then
+                printf "\r\033[2K${PURPLE_BOLD}%s${NC}  ${GRAY}%s%s${NC}\n" "${title}" "$counts" "$page_frag" >&2
+            else
+                printf "\r\033[2K${PURPLE_BOLD}%s${NC}  ${GRAY}%s${NC}\n" "${title}" "$counts" >&2
+            fi
         fi
+    }
+
+    # read_key hands over one byte, so a non-ASCII character waits in
+    # filter_pending until all of it is in. Sets filter_char to the finished
+    # character, or to nothing for invalid sequences and C1 controls.
+    take_filter_byte() {
+        local LC_ALL=C code lead second need=2
+        filter_char=""
+        if [[ "$1" == [[:print:]] ]]; then
+            filter_pending=""
+            filter_char="$1"
+            return 0
+        fi
+        # Bash 3.2 reports bytes above 127 as negative numbers.
+        printf -v code '%d' "'$1"
+        code=$((code & 255))
+        if ((code >= 0xC0)); then
+            filter_pending="$1"
+            return 0
+        fi
+        if ((code < 0x80)) || [[ -z "$filter_pending" ]]; then
+            filter_pending=""
+            return 0
+        fi
+        filter_pending+="$1"
+        printf -v lead '%d' "'$filter_pending"
+        lead=$((lead & 255))
+        ((lead < 0xE0)) || need=3
+        ((lead < 0xF0)) || need=4
+        ((${#filter_pending} >= need)) || return 0
+        # The second byte's range rules out overlong forms, surrogates, code
+        # points past U+10FFFF and, after C2, the C1 controls.
+        printf -v second '%d' "'${filter_pending:1:1}"
+        second=$((second & 255))
+        if ((lead >= 0xC2 && lead <= 0xF4)) &&
+            ((second >= (lead == 0xC2 || lead == 0xE0 ? 0xA0 : lead == 0xF0 ? 0x90 : 0x80))) &&
+            ((second <= (lead == 0xED ? 0x9F : lead == 0xF4 ? 0x8F : 0xBF))); then
+            filter_char="$filter_pending"
+        fi
+        filter_pending=""
+    }
+
+    # Drop the last character of the variable named $1: its continuation bytes
+    # and then its first byte.
+    drop_last_char() {
+        local LC_ALL=C _value="${!1}" _code
+        while [[ -n "$_value" ]]; do
+            printf -v _code '%d' "'${_value:${#_value}-1}"
+            _value="${_value%?}"
+            (((_code & 0xC0) == 0x80)) || break
+        done
+        printf -v "$1" '%s' "$_value"
     }
 
     # Handle filter character input (reduces code duplication)
     # Returns 0 if character was handled, 1 if not in filter mode
     handle_filter_char() {
-        local char="$1"
         if [[ -z "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
             return 1
         fi
-        if [[ "$char" =~ ^[[:print:]]$ ]]; then
+        take_filter_byte "$1"
+        local char="$filter_char"
+        if [[ -n "$char" ]]; then
             local char_lower
             char_lower=$(printf "%s" "$char" | LC_ALL=C tr '[:upper:]' '[:lower:]')
             filter_text+="$char"
@@ -583,9 +739,8 @@ paginated_multi_select() {
         local order_ctrl="${GRAY}O ${reverse_arrow}${NC}"
         local filter_ctrl="${GRAY}/ Search${NC}"
 
-        local term_width="${COLUMNS:-}"
-        [[ -z "$term_width" ]] && term_width=$(tput cols 2> /dev/null || echo 80)
-        [[ "$term_width" =~ ^[0-9]+$ ]] || term_width=80
+        local term_width
+        term_width=$(mole_menu_columns)
         local -a controls=() optional_controls=()
         if [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
             local -a _segs_filter=("${GRAY}Enter Apply${NC}" "${GRAY}Backspace${NC}" "${GRAY}Ctrl+U Clear${NC}" "${GRAY}Esc Clear${NC}")
@@ -608,14 +763,15 @@ paginated_multi_select() {
         fi
 
         # Drop only hint text, in priority order. The key handlers stay active.
-        local optional joined control
+        local optional joined control joined_len
         local -a kept=()
         for optional in "${optional_controls[@]}"; do
             joined=""
             for control in "${controls[@]}"; do
                 joined+="${joined:+$sep}$control"
             done
-            [[ $(_strip_ansi_len "$joined") -gt $term_width ]] || break
+            _control_width_into joined_len "$joined"
+            ((joined_len > term_width)) || break
             kept=()
             for control in "${controls[@]}"; do
                 [[ "$control" == "$optional" ]] || kept+=("$control")
@@ -701,6 +857,9 @@ paginated_multi_select() {
                 continue
             fi
         fi
+
+        # Any other key, "/" included, ends a half-typed character.
+        [[ "$key" == CHAR:[!/]* ]] || filter_pending=""
 
         case "$key" in
             "QUIT")
@@ -997,8 +1156,8 @@ paginated_multi_select() {
                 ;;
             "DELETE")
                 if [[ -n "$filter_text" ]]; then
-                    filter_text="${filter_text%?}"
-                    filter_text_lower="${filter_text_lower%?}"
+                    drop_last_char filter_text
+                    drop_last_char filter_text_lower
                     if [[ -z "$filter_text" ]]; then
                         filter_text_lower=""
                     fi
