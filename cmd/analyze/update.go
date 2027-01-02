@@ -14,6 +14,53 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
+// Prefetch uses the overview's normal requests, separate from the directory
+// cache writer. Back can keep their progress, including the filtered Home and
+// Library measurements that a full directory listing cannot supply.
+func newOverviewPrefetch(entries []dirEntry) *overviewPrefetch {
+	var paths []string
+	for _, entry := range entries {
+		if isOldDownloadsOverviewPath(entry.Path) {
+			continue
+		}
+		if size, err := loadStoredOverviewSize(entry.Path); err == nil && size > 0 {
+			continue
+		}
+		paths = append(paths, entry.Path)
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &overviewPrefetch{paths: paths, ctx: ctx, timer: time.AfterFunc(30*time.Second, cancel)}
+}
+
+func (m *model) refillPrefetch() tea.Cmd {
+	p := m.prefetch
+	if p == nil || p.ctx.Err() != nil {
+		return nil
+	}
+	var cmds []tea.Cmd
+	for len(p.paths) > 0 && len(m.overviewScanningSet) < maxConcurrentOverview {
+		path := p.paths[0]
+		p.paths = p.paths[1:]
+		if m.overviewScanningSet[path] == nil && m.overviewSizeCache[path] == 0 {
+			cmds = append(cmds, m.startOverviewScan(p.ctx, path, -1))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m *model) startOverviewScan(parent context.Context, path string, index int) tea.Cmd {
+	ctx, cancel := context.WithCancel(parent)
+	publication := newScanPublication(ctx, cancel)
+	if m.overviewScanningSet == nil {
+		m.overviewScanningSet = make(map[string]*scanPublication)
+	}
+	m.overviewScanningSet[path] = publication
+	return scanOverviewPathCmd(path, index, publication)
+}
+
 func (m *model) scheduleOverviewScans() tea.Cmd {
 	if !m.inOverviewMode() {
 		return nil
@@ -46,14 +93,7 @@ func (m *model) scheduleOverviewScans() tea.Cmd {
 	var cmds []tea.Cmd
 	for _, idx := range pendingIndices {
 		entry := m.entries[idx]
-		ctx, cancel := context.WithCancel(context.Background())
-		publication := newScanPublication(ctx, cancel)
-		if m.overviewScanningSet == nil {
-			m.overviewScanningSet = make(map[string]*scanPublication)
-		}
-		m.overviewScanningSet[entry.Path] = publication
-		cmd := scanOverviewPathCmd(entry.Path, idx, publication)
-		cmds = append(cmds, cmd)
+		cmds = append(cmds, m.startOverviewScan(context.Background(), entry.Path, idx))
 	}
 
 	m.overviewScanning = true
@@ -331,6 +371,22 @@ func (m *model) applyScanFailure(err error) {
 	m.scanState = scanUnavailable
 }
 
+// A complete, unfiltered directory result supersedes its speculative scan.
+// Reject a late message as well as canceling the write to disk.
+func (m *model) publishDirectorySize(publication *scanPublication) {
+	if job := m.overviewScanningSet[m.path]; job != nil {
+		job.cancel()
+		delete(m.overviewScanningSet, m.path)
+	}
+	if m.overviewSizeCache == nil {
+		m.overviewSizeCache = make(map[string]int64)
+	}
+	m.overviewSizeCache[m.path] = m.totalSize
+	go func(path string, size int64) {
+		_ = publication.commit(func() error { return storeOverviewSize(path, size) })
+	}(m.path, m.totalSize)
+}
+
 func (m *model) finishLiveScan(result scanResult) {
 	pinFirstRow := m.liveSortMode == liveSortFreezeOnMove && m.autoSortLiveEntries
 	m.scanning = false
@@ -381,13 +437,7 @@ func (m *model) finishLiveScan(result scanResult) {
 	result.LargeFiles = cached.LargeFiles
 	publication := m.newBackgroundCacheWrite(context.Background(), m.path)
 	if result.canPopulateOverviewSize(m.path) {
-		if m.overviewSizeCache == nil {
-			m.overviewSizeCache = make(map[string]int64)
-		}
-		m.overviewSizeCache[m.path] = m.totalSize
-		go func(path string, size int64) {
-			_ = publication.commit(func() error { return storeOverviewSize(path, size) })
-		}(m.path, m.totalSize)
+		m.publishDirectorySize(publication)
 	}
 	go func(path string, scan scanResult) {
 		_ = saveCacheToDiskWithOptions(publication, path, scan, false)
@@ -468,9 +518,14 @@ func (m *model) selectEntryPath(path string) {
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	active := len(m.overviewScanningSet)
 	updated, cmd := m.update(msg)
 	next := updated.(model)
 	_, initializing := msg.(initializeMsg)
+	// A completed scan, a directory result or an invalidation can free a slot.
+	if next.prefetch != nil && (initializing || len(next.overviewScanningSet) < active) {
+		cmd = tea.Batch(cmd, next.refillPrefetch())
+	}
 	if initializing || next.path != m.path || (next.liveScanID != 0 && next.liveScanID != m.liveScanID) {
 		if metadataCmd := next.refreshSimulatorMetadata(); metadataCmd != nil {
 			cmd = tea.Batch(cmd, metadataCmd)
@@ -678,14 +733,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.selectEntryPath(selectedPath)
 		m.putCache(m.path, historyEntryFromScanResult(m.path, result, m.cache[m.path], msg.stale))
 		if !msg.stale && result.canPopulateOverviewSize(m.path) {
-			if m.overviewSizeCache == nil {
-				m.overviewSizeCache = make(map[string]int64)
-			}
-			m.overviewSizeCache[m.path] = m.totalSize
-			publication := m.newBackgroundCacheWrite(context.Background(), m.path)
-			go func(path string, size int64) {
-				_ = publication.commit(func() error { return storeOverviewSize(path, size) })
-			}(m.path, m.totalSize)
+			m.publishDirectorySize(m.newBackgroundCacheWrite(context.Background(), m.path))
 		}
 
 		if msg.stale {
@@ -765,6 +813,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		delete(m.overviewScanningSet, msg.Path)
+		// If Back raced the background timeout, let the foreground scheduler
+		// retry the still-pending row with its normal budget.
+		if msg.Err != nil && msg.publication != nil && msg.publication.ctx.Err() != nil {
+			return m, m.scheduleOverviewScans()
+		}
 
 		if msg.Err == nil {
 			if isOldDownloadsOverviewPath(msg.Path) {
@@ -1629,6 +1682,18 @@ func (m *model) switchToOverviewMode() tea.Cmd {
 	m.selected = 0
 	m.offset = 0
 	m.hydrateOverviewEntries()
+	if m.prefetch != nil {
+		// A row may have disappeared or gained a cached size since launch.
+		// Only requests for still-pending rows belong to the foreground.
+		m.prefetch.timer.Stop()
+		m.prefetch = nil
+		for path, job := range m.overviewScanningSet {
+			if !slices.ContainsFunc(m.entries, func(e dirEntry) bool { return e.Path == path && e.Size < 0 }) {
+				job.cancel()
+				delete(m.overviewScanningSet, path)
+			}
+		}
+	}
 	m.snapshotProbeID++
 	cmd := m.scheduleOverviewScans()
 	if cmd == nil {
@@ -1778,6 +1843,14 @@ func (m *model) stopMeasurementsForExit() {
 }
 
 func (m *model) cancelOverviewScans(removedPaths []string) {
+	if p := m.prefetch; p != nil {
+		if len(removedPaths) == 0 {
+			p.timer.Stop()
+			m.prefetch = nil
+		} else {
+			p.paths = slices.DeleteFunc(p.paths, func(path string) bool { return pathTouchesRemoved(path, removedPaths) })
+		}
+	}
 	for path, publication := range m.overviewScanningSet {
 		if len(removedPaths) == 0 || pathTouchesRemoved(path, removedPaths) {
 			publication.cancel()

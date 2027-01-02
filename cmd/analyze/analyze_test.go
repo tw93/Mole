@@ -5442,6 +5442,124 @@ func TestDeleteCancelsOverviewPublicationBeforeInvalidation(t *testing.T) {
 	}
 }
 
+func TestBackKeepsOverviewPrefetch(t *testing.T) {
+	home := scanHome(t)
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+	library := filepath.Join(home, "Library")
+	writeFileWithSize(t, filepath.Join(library, "local"), 8192)
+	writeFileWithSize(t, filepath.Join(library, "CloudStorage", "remote"), 65536)
+	for _, row := range createOverviewEntries() {
+		if row.Path != library {
+			if err := storeOverviewSize(row.Path, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	m := newModel(library, false)
+	m.prefetch = newOverviewPrefetch(createOverviewEntries())
+	defer m.stopMeasurementsForExit()
+	// Hold the command until after Back. A second scan would replace its identity.
+	started, cmd := m.Update(initializeMsg{})
+	m = started.(model)
+	job := m.overviewScanningSet[library]
+	if job == nil || len(m.overviewScanningSet) != 1 {
+		t.Fatal("expected only the uncached Library scan")
+	}
+	batch := cmd().(tea.BatchMsg)
+	// Saving the full listing must leave the filtered measurement alive.
+	m.finishLiveScan(scanResult{TotalSize: 8192 + 65536, TotalFiles: 2})
+	if m.cachePublications[library] == nil || m.overviewSizeCache[library] != 0 {
+		t.Fatal("full Library listing supplied a filtered size")
+	}
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	m = next.(model)
+	if !m.inOverviewMode() || m.prefetch != nil || m.overviewScanningSet[library] != job || job.ctx.Err() != nil {
+		t.Fatal("Back restarted or canceled the running Library scan")
+	}
+	msg := batch[len(batch)-1]().(overviewSizeMsg)
+	next, _ = m.Update(msg)
+	m = next.(model)
+	if msg.Err != nil || msg.Size <= 0 || msg.Size >= 65536 || m.overviewSizeCache[library] != msg.Size || m.overviewScanning || hasPendingOverviewEntries(m.entries) {
+		t.Fatalf("overview did not use the filtered result: %+v", msg)
+	}
+}
+
+func TestBackDropsPrefetchForReadyAndMissingRows(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	resetOverviewSnapshotForTest()
+	t.Cleanup(resetOverviewSnapshotForTest)
+	m := newModel(home, false)
+	defer m.stopMeasurementsForExit()
+	missing := filepath.Join(home, "gone")
+	m.prefetch = newOverviewPrefetch([]dirEntry{{Path: home}, {Path: missing}})
+	m.refillPrefetch()
+	ready, gone := m.overviewScanningSet[home], m.overviewScanningSet[missing]
+	// Every remaining row acquired a size while the directory was open.
+	for _, row := range createOverviewEntries() {
+		if err := storeOverviewSize(row.Path, 4096); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.switchToOverviewMode()
+	if ready.ctx.Err() == nil || gone.ctx.Err() == nil || m.overviewScanning || len(m.overviewScanningSet) != 0 {
+		t.Fatal("Back kept a scan with no pending row")
+	}
+	next, _ := m.Update(overviewSizeMsg{Path: home, Size: 1234, publication: ready})
+	if next.(model).overviewSizeCache[home] != 4096 {
+		t.Fatal("late prefetch replaced a cached size")
+	}
+}
+
+func TestBackRetriesExpiredPrefetch(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	m := newModel(home, false)
+	defer m.stopMeasurementsForExit()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.startOverviewScan(ctx, home, -1)
+	old := m.overviewScanningSet[home]
+	cancel()
+	m.switchToOverviewMode()
+	// The timeout won the race with Back, but its message was still queued.
+	next, _ := m.Update(overviewSizeMsg{Path: home, publication: old, Err: context.Canceled})
+	m = next.(model)
+	if job := m.overviewScanningSet[home]; job == nil || job == old || job.ctx.Err() != nil {
+		t.Fatal("expired prefetch left Home unavailable")
+	}
+}
+
+func TestPrefetchRefillsAndSkipsInvalidatedRows(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	m := newModel(filepath.Join(home, "1"), false)
+	defer m.stopMeasurementsForExit()
+	var rows []dirEntry
+	for i := range maxConcurrentOverview + 3 {
+		rows = append(rows, dirEntry{Path: filepath.Join(home, fmt.Sprint(i))})
+	}
+	m.prefetch = newOverviewPrefetch(rows)
+	m.refillPrefetch()
+	if len(m.overviewScanningSet) != maxConcurrentOverview || len(m.prefetch.paths) != 3 {
+		t.Fatal("wrong background scan budget")
+	}
+	skipped, last := rows[maxConcurrentOverview].Path, rows[maxConcurrentOverview+1].Path
+	m.cancelOverviewScans([]string{skipped})
+	first := rows[0].Path
+	next, _ := m.Update(overviewSizeMsg{Path: first, Size: 1, publication: m.overviewScanningSet[first]})
+	m = next.(model)
+	if m.overviewScanningSet[skipped] != nil || m.overviewScanningSet[last] == nil || len(m.overviewScanningSet) != maxConcurrentOverview {
+		t.Fatal("prefetch did not refill the free slot with the next valid row")
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
+	m = next.(model)
+	if m.overviewScanningSet[m.path] != nil || m.overviewScanningSet[rows[len(rows)-1].Path] == nil {
+		t.Fatal("refresh did not free the canceled slot for the next row")
+	}
+}
+
 func TestPrefetchHonorsSelectiveCacheWriteCancellation(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -5451,22 +5569,24 @@ func TestPrefetchHonorsSelectiveCacheWriteCancellation(t *testing.T) {
 	writeFileWithSize(t, filepath.Join(root, "file"), 8192)
 	writeFileWithSize(t, filepath.Join(sibling, "file"), 4096)
 	m := newModel(root, false)
-	old := m.newBackgroundCacheWrite(context.Background(), root)
-	other := m.newBackgroundCacheWrite(context.Background(), sibling)
-	jobs := map[string]*scanPublication{root: old, sibling: other}
-	m.cancelBackgroundCacheWrites([]string{filepath.Join(root, "file")})
+	m.prefetch = newOverviewPrefetch([]dirEntry{{Path: root}, {Path: sibling}})
+	defer m.cancelOverviewScans(nil)
+	batch := m.refillPrefetch()().(tea.BatchMsg)
+	old, other := m.overviewScanningSet[root], m.overviewScanningSet[sibling]
+	m.cancelOverviewScans([]string{filepath.Join(root, "file")})
 	invalidateCacheAncestry([]string{filepath.Join(root, "file")})
-	prefetchOverviewCache(context.Background(), jobs)
+	for _, cmd := range batch {
+		cmd()
+	}
 	if _, err := loadStoredOverviewSize(root); err == nil {
 		t.Fatal("canceled prefetch restored a snapshot")
 	}
 	if size, err := loadStoredOverviewSize(sibling); err != nil || size <= 0 {
 		t.Fatalf("unrelated prefetch lost: %d, %v", size, err)
 	}
-	if old.ctx.Err() == nil || other.ctx.Err() != nil || m.cachePublications[sibling] != other {
+	if old.ctx.Err() == nil || other.ctx.Err() != nil || m.overviewScanningSet[sibling] != other {
 		t.Fatal("wrong prefetch cancellation boundary")
 	}
-	m.cancelBackgroundCacheWrites(nil)
 }
 
 func TestCompletedScanCacheWritesRemainCancelable(t *testing.T) {
@@ -5479,6 +5599,9 @@ func TestCompletedScanCacheWritesRemainCancelable(t *testing.T) {
 			root := filepath.Join(home, "project")
 			writeFileWithSize(t, filepath.Join(root, "file"), 4096)
 			m := newModel(root, false)
+			defer m.stopMeasurementsForExit()
+			m.startOverviewScan(context.Background(), root, -1)
+			old := m.overviewScanningSet[root]
 			result := scanResult{TotalSize: 4096, TotalFiles: 1, Entries: []dirEntry{{Name: "file", Path: filepath.Join(root, "file"), Size: 4096}}}
 			if live {
 				m.finishLiveScan(result)
@@ -5486,6 +5609,11 @@ func TestCompletedScanCacheWritesRemainCancelable(t *testing.T) {
 				_ = m.scanCmd(root)
 				updated, _ := m.Update(scanResultMsg{id: m.liveScanID, path: root, result: result})
 				m = updated.(model)
+			}
+			next, _ := m.Update(overviewSizeMsg{Path: root, Size: 1234, publication: old})
+			m = next.(model)
+			if old.ctx.Err() == nil || m.overviewSizeCache[root] != result.TotalSize {
+				t.Fatal("late overview scan superseded a complete directory result")
 			}
 			publication := m.cachePublications[root]
 			if publication == nil {

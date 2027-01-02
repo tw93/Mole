@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -175,13 +174,9 @@ func resolveScanTargets(envPath string, args []string, isJSON bool) ([]string, b
 func runTUIMode(path string, isOverview bool) {
 	m := newModel(path, isOverview)
 	defer m.cancelBackgroundCacheWrites(nil)
-	// Warm overview cache only when the user opens a specific directory.
-	// Overview mode already schedules the same measurements for the foreground UI;
-	// running the prefetcher there doubles the du/io workload on cold start.
+	// The overview already schedules its own measurements on direct entry.
 	if !isOverview {
-		prefetchCtx, prefetchCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer prefetchCancel()
-		m.startOverviewPrefetch(prefetchCtx)
+		m.prefetch = newOverviewPrefetch(createOverviewEntries())
 	}
 
 	p := tea.NewProgram(m)

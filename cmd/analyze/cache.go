@@ -1014,47 +1014,6 @@ func removeOverviewSnapshots(paths ...string) {
 	})
 }
 
-// Register background writers before starting them. Workers receive a separate
-// immutable map, so only the model's event loop mutates its publication registry.
-func (m *model) startOverviewPrefetch(ctx context.Context) {
-	jobs := make(map[string]*scanPublication)
-	for _, entry := range createOverviewEntries() {
-		if isOldDownloadsOverviewPath(entry.Path) {
-			continue
-		}
-		if size, err := loadStoredOverviewSize(entry.Path); err == nil && size > 0 {
-			continue
-		}
-		jobs[entry.Path] = m.newBackgroundCacheWrite(ctx, entry.Path)
-	}
-	go prefetchOverviewCache(ctx, jobs)
-}
-
-func prefetchOverviewCache(ctx context.Context, jobs map[string]*scanPublication) {
-	sem := make(chan struct{}, maxConcurrentOverview)
-	var wg sync.WaitGroup
-	for path, publication := range jobs {
-		select {
-		case <-ctx.Done():
-			wg.Wait()
-			return
-		default:
-		}
-
-		wg.Go(func() {
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				return
-			}
-
-			_, _ = measureOverviewSizeWithPublication(publication.ctx, path, publication)
-		})
-	}
-	wg.Wait()
-}
-
 func (m *model) newBackgroundCacheWrite(ctx context.Context, path string) *scanPublication {
 	if m.cachePublications == nil {
 		m.cachePublications = make(map[string]*scanPublication)

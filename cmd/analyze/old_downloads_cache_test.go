@@ -95,15 +95,15 @@ func TestOverviewPrefetchSkipsOldDownloads(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Register the actual jobs without letting the workers scan system roots.
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	// Register the actual jobs without dispatching commands for system roots.
 	var m model
-	m.startOverviewPrefetch(ctx)
-	if m.cachePublications[home] == nil {
+	defer m.cancelOverviewScans(nil)
+	m.prefetch = newOverviewPrefetch(createOverviewEntries())
+	m.refillPrefetch()
+	if m.overviewScanningSet[home] == nil {
 		t.Fatal("ordinary overview prefetch was not scheduled")
 	}
-	if m.cachePublications[downloads] != nil {
+	if m.overviewScanningSet[downloads] != nil || slices.Contains(m.prefetch.paths, downloads) {
 		t.Error("Old Downloads was scheduled for a whole-folder prefetch")
 	}
 }
