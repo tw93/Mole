@@ -25,15 +25,25 @@ _mole_browser_clones_idle() {
                 *"/Brave Origin"*".app/"* | *"/Brave Origin"*".app.bundle/"* | \
                 *"/Microsoft Edge"*".app/"* | *"/Microsoft Edge"*".app.bundle/"* | \
                 *"/ego lite.app/"* | *"/ego lite.app.bundle/"* | \
+                *"/Tabbit.app/"* | *"/Tabbit.app.bundle/"* | \
+                *"/Tabbit Browser.app/"* | *"/Tabbit Browser.app.bundle/"* | \
+                *"/Qianwen.app/"* | *"/Qianwen.app.bundle/"* | \
+                *"/Aside.app/"* | *"/Aside.app.bundle/"* | \
                 *"/com.google.Chrome"*".code_sign_clone/"* | *"/org.chromium.Chromium.code_sign_clone/"* | \
                 *"/net.imput.helium.code_sign_clone/"* | *"/com.brave.Browser"*".code_sign_clone/"* | \
                 *"/com.microsoft.edgemac.code_sign_clone/"* | *"/com.citrolabs.ego.lite.code_sign_clone/"* | \
+                *"/com.tabbit-ai.Tabbit.code_sign_clone/"* | *"/com.tab-browser.Tabbit.code_sign_clone/"* | \
+                *"/com.alibaba.tongyi.code_sign_clone/"* | *"/at.studio.AsideBrowser.code_sign_clone/"* | \
                 "Google Chrome"* | "Chromium" | *"/Google Chrome" | *"/Chromium" | \
                 "Helium" | "Helium Helper"* | *"/Helium" | \
                 "Brave Browser"* | "Brave Origin"* | *"/Brave Browser" | *"/Brave Origin" | \
                 *"/Contents/MacOS/Brave Browser"* | *"/Contents/MacOS/Brave Origin"* | \
                 "Microsoft Edge"* | *"/Microsoft Edge" | *"/Contents/MacOS/Microsoft Edge"* | \
-                "ego lite" | "ego Helper"* | *"/ego lite" | *"/Contents/MacOS/ego lite"*) return 1 ;;
+                "ego lite" | "ego Helper"* | *"/ego lite" | *"/Contents/MacOS/ego lite"* | \
+                "Tabbit" | "Tabbit Helper"* | *"/Tabbit" | *"/Contents/MacOS/Tabbit"* | \
+                "Tabbit Browser"* | *"/Tabbit Browser" | \
+                "Qianwen" | "Qianwen Helper"* | *"/Qianwen" | *"/Contents/MacOS/Qianwen"* | \
+                "Aside" | "Aside Helper"* | *"/Aside" | *"/Contents/MacOS/Aside"*) return 1 ;;
         esac
     done <<< "$output"
 }
@@ -66,6 +76,13 @@ _mole_browser_clone_snapshot() {
         # BrowserClonePolicy.browsers.
         com.microsoft.edgemac.code_sign_clone) app="Microsoft Edge" ;;
         com.citrolabs.ego.lite.code_sign_clone) app="ego lite" ;;
+        # Standalone Chromium browsers from the 2026-12-31 diagnostic sweep
+        # (Aside 2.15 GB, Tabbit / Tabbit Browser, Qianwen). Mole Mac parity:
+        # BrowserClonePolicy.browsers.
+        com.tabbit-ai.Tabbit.code_sign_clone) app="Tabbit" ;;
+        com.tab-browser.Tabbit.code_sign_clone) app="Tabbit Browser" ;;
+        com.alibaba.tongyi.code_sign_clone) app="Qianwen" ;;
+        at.studio.AsideBrowser.code_sign_clone) app="Aside" ;;
         *) return 1 ;;
     esac
     [[ "${rest#*/}" =~ ^code_sign_clone\.[A-Za-z0-9]{6}$ ]] || return 1
@@ -124,7 +141,8 @@ clean_browser_code_sign_clones() {
     for id in com.google.Chrome com.google.Chrome.beta com.google.Chrome.dev com.google.Chrome.canary org.chromium.Chromium net.imput.helium \
         com.brave.Browser com.brave.Browser.beta com.brave.Browser.nightly \
         com.brave.Browser.origin com.brave.Browser.origin.beta com.brave.Browser.origin.nightly \
-        com.microsoft.edgemac com.citrolabs.ego.lite; do
+        com.microsoft.edgemac com.citrolabs.ego.lite \
+        com.tabbit-ai.Tabbit com.tab-browser.Tabbit com.alibaba.tongyi at.studio.AsideBrowser; do
         for path in "$root/$id.code_sign_clone"/code_sign_clone.*; do
             [[ -d "$path" && ! -L "$path" ]] || continue
             system_cleanup_budget_reached "$deadline" && return 0
