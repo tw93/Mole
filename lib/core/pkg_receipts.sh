@@ -12,22 +12,32 @@ readonly MOLE_PKG_RECEIPTS_LOADED=1
 # Take every fourth receipt so all workers share the same deadline and
 # no worker needs to buffer a file listing. pkg_ids is local to the scan.
 _mole_pkg_receipt_worker() {
-    local i pkg_id rc=0
+    local i=$1 n rc=0 batch_size=8
+    # With the deadline disabled there is no interruptible timeout wrapper.
+    [[ $scan_deadline -gt 0 ]] || batch_size=1
     trap 'printf "\0%d\n" 143; exit 143' TERM
-    for ((i = $1; i < ${#pkg_ids[@]}; i += readers)); do
-        # A native timeout may finish after Ctrl-C. Do not start another
-        # listing if the collector has already gone away.
+    while ((i < ${#pkg_ids[@]})); do
+        # Do not start another batch if the collector has already gone away.
         kill -0 "$collector_pid" 2> /dev/null || return 143
         kill -0 "$owner_pid" 2> /dev/null || return 143
-        pkg_id=${pkg_ids[i]}
-        local -a list_receipt_files=(pkgutil --files "$pkg_id")
+        # pkgutil runs repeated --files commands in order. Bound each batch
+        # so the worker still checks cancellation and the shared deadline.
+        local -a list_receipt_files=(pkgutil)
+        for ((n = 0; n < batch_size && i < ${#pkg_ids[@]}; n++)); do
+            list_receipt_files+=(--files "${pkg_ids[i]}")
+            i=$((i + readers))
+        done
         if [[ $scan_deadline -gt 0 ]]; then
             local remaining=$((scan_deadline - SECONDS))
             if [[ $remaining -le 0 ]]; then
                 rc=124
                 break
             fi
-            if declare -f run_with_timeout > /dev/null 2>&1; then
+            # Native timeout binaries put pkgutil in a separate process group,
+            # so it could keep reading the rest of a batch after Ctrl-C.
+            if ((n > 1)) && declare -f run_with_interruptible_timeout > /dev/null 2>&1; then
+                list_receipt_files=(run_with_interruptible_timeout "$remaining" "${list_receipt_files[@]}")
+            elif declare -f run_with_timeout > /dev/null 2>&1; then
                 list_receipt_files=(run_with_timeout "$remaining" "${list_receipt_files[@]}")
             fi
         fi

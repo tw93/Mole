@@ -1414,14 +1414,27 @@ EOF
 		MOLE_PKG_RECEIPT_CACHE_FILE="$HOME/cache" /bin/bash --noprofile --norc << 'EOF'
 set -euo pipefail
 source "$PROJECT_ROOT/lib/core/common.sh"
-run_with_timeout() { shift; "$@"; }
+MO_TIMEOUT_BIN=gtimeout
+run_with_timeout() {
+    shift
+    # Multi-receipt calls must stay interruptible even with gtimeout installed.
+    if [[ $2 == --files && $# -gt 3 && -n "$MO_TIMEOUT_BIN" ]]; then return 1; fi
+    "$@"
+}
 pkgutil() {
     if [[ $1 == --pkgs ]]; then
         printf '%s\n' com.apple.ignore com.example.{1..9}
         return
     fi
-    [[ $1 == --files && $2 == com.example.[1-9] ]] || return 1
-    local n=${2##*.} attempt
+    while (( $# )); do
+        [[ $# -ge 2 && $1 == --files && $2 == com.example.[1-9] ]] || return 1
+        list_receipt "${2##*.}" || return 1
+        shift 2
+        (( $# == 0 )) || printf '\n\n'
+    done
+}
+list_receipt() {
+    local n=$1 attempt
     printf '%s\n' "$n" >> "$HOME/listed"
     if [[ $n == 1 ]]; then
         # Require overlap without asserting a machine-dependent speedup.
@@ -1447,7 +1460,7 @@ EOF
 }
 
 @test "a late receipt failure rejects all strict results and leaves no cache" {
-	mkdir -p "$HOME/usr-local/Shared.app"
+	mkdir -p "$HOME/usr-local/First.app" "$HOME/usr-local/Last.app"
 	sed -e "s|/usr/local/|$HOME/usr-local/|g" \
 		-e 's|MOLE_PKG_RECEIPTS_LOADED|MOLE_PKG_RECEIPTS_TEST_LOADED|g' \
 		"$PROJECT_ROOT/lib/core/pkg_receipts.sh" > "$HOME/pkg_receipts_test.sh"
@@ -1460,11 +1473,22 @@ source "$HOME/pkg_receipts_test.sh"
 run_with_timeout() { shift; "$@"; }
 pkgutil() {
     if [[ $1 == --pkgs ]]; then
-        printf '%s\n' com.example.{1..8}
+        printf '%s\n' com.example.{1..43}
         return
     fi
-    printf '%s\n' "${HOME#/}/usr-local/Shared.app/Contents/X"
-    [[ "$2" != com.example.7 ]] || return "$failure"
+    # Reader 3 has already returned one batch when it gets 35, 39 and 43.
+    # pkgutil can print both valid listings and fail the middle command.
+    local rc=0
+    while (( $# )); do
+        [[ $# -ge 2 && $1 == --files ]] || return 1
+        case "$2" in
+            com.example.3|com.example.35) printf '%s\n' "${HOME#/}/usr-local/First.app/Contents/X" ;;
+            com.example.39) rc=$failure ;;
+            com.example.43) printf '%s\n' "${HOME#/}/usr-local/Last.app/Contents/X" ;;
+        esac
+        shift 2
+    done
+    return "$rc"
 }
 for failure in 1 124 130; do
     rc=0
@@ -1476,14 +1500,16 @@ done
 rc=0
 pkg_receipt_nonstandard_app_paths > "$HOME/paths" || rc=$?
 [[ $rc == 130 && ! -s "$HOME/paths" && ! -e "$HOME/cache" ]] || exit 1
-# Inventory can still show the discovered app, but cannot certify the scan.
+# Inventory can still show both apps, but cannot certify the scan.
 failure=1
 pkg_receipt_nonstandard_app_paths
 [[ ! -e "$HOME/cache" ]] || exit 1
 EOF
 
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
-	[ "$output" = $'2\n124\n130\n'"$HOME/usr-local/Shared.app" ]
+	local expected
+	expected=$(printf '%s\n' 2 124 130 "$HOME/usr-local/First.app" "$HOME/usr-local/Last.app")
+	[ "$output" = "$expected" ]
 }
 
 @test "a receipt reader stops when its collector exits even if the owner is alive" {
@@ -1540,6 +1566,9 @@ EOF
 case "$1" in
     --pkgs) printf 'com.example.%s\n' {1..8} ;;
     --files)
+        # Interrupt after the first listing, while the second is pending.
+        printf 'opt/example/First.app/Contents/X\n'
+        [[ $3 == --files ]] || exit 1
         : > "$MARKER"
         sleep 1
         printf 'opt/example/Shared.app/Contents/X\n'
@@ -1786,11 +1815,18 @@ EOF
 	for i in {10..89}; do
 		mkdir -p "$HOME/usr-local/Many-$i.app"
 	done
-	cat > "$mock_bin/pkgutil" << MOCK
+	cat > "$mock_bin/pkgutil" << 'MOCK'
 #!/bin/bash
-case "\$1" in
+case "$1" in
     --pkgs) printf 'com.example.%s\n' {10..89} ;;
-    --files) printf '${HOME#/}/usr-local/Many-%s.app\n' "\${2##*.}" ;;
+    --files)
+        echo "$(( $# / 2 ))" >> "$HOME/batches"
+        while (( $# )); do
+            [[ $# -ge 2 && $1 == --files ]] || exit 1
+            printf '%s/usr-local/Many-%s.app\n' "${HOME#/}" "${2##*.}"
+            shift 2
+        done
+        ;;
 esac
 MOCK
 	chmod +x "$mock_bin/pkgutil"
@@ -1811,6 +1847,8 @@ EOF
 
 	[ "$status" -eq 0 ] || { echo "$output"; return 1; }
 	[[ "$output" == 80 ]] || { echo "$output"; return 1; }
+	# Four readers take 20 receipts each, in two full batches and a tail.
+	awk '$1 == 8 { full++ } $1 == 4 { tails++ } END { exit !(NR == 12 && full == 8 && tails == 4) }' "$HOME/batches"
 }
 
 @test "a receipt app missing during the scan returns to the cached complete answer" {
