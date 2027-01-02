@@ -2225,6 +2225,9 @@ func TestLiveScanChildUpdateUpdatesRowTotalAndCache(t *testing.T) {
 
 	updated, _ := m.Update(start)
 	liveModel := updated.(model)
+	// Deliver the child alone. A buffered final snapshot could otherwise
+	// fill in the row even if the child update missed it.
+	liveModel.liveScanEvents = make(chan liveScanEventMsg)
 
 	deadline := time.After(5 * time.Second)
 	for {

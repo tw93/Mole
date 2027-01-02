@@ -18,6 +18,56 @@ func liveUpdateFixture(n int) model {
 	return m
 }
 
+func TestLiveScanBatchesReadyChildren(t *testing.T) {
+	m := liveUpdateFixture(2)
+	m.liveScanID = 1
+	events := make(chan liveScanEventMsg, 3)
+	first, second := m.entries[0], m.entries[1]
+	first.Size = 10
+	events <- liveScanEventMsg{id: 1, path: m.path, kind: liveScanChildProgress, entry: first}
+	first.Size = 20
+	events <- liveScanEventMsg{id: 1, path: m.path, kind: liveScanChildDone, entry: first, result: scanResult{TotalFiles: 2}}
+	second.Size = 30
+	events <- liveScanEventMsg{id: 1, path: m.path, kind: liveScanChildDone, entry: second, result: scanResult{TotalFiles: 1}}
+
+	next, wait := m.Update(liveScanStartMsg{id: 1, path: m.path, entries: m.entries, events: events})
+	next, wait = next.Update(wait())
+	m = next.(model)
+	if m.totalSize != 50 || m.totalFiles != 3 || m.entries[0].Size != 20 || m.entries[1].Size != 30 {
+		t.Fatalf("after one update: %d bytes, %d files, rows %v", m.totalSize, m.totalFiles, m.entries)
+	}
+	if wait == nil || !m.scanning {
+		t.Fatal("the scan stopped when the ready events ran out")
+	}
+}
+
+func TestLiveScanYieldsWithQueuedChildren(t *testing.T) {
+	m := liveUpdateFixture(100)
+	m.liveScanID = 1
+	events := make(chan liveScanEventMsg, len(m.entries))
+	m.liveScanEvents = events
+	for _, entry := range m.entries {
+		entry.Size = 1
+		events <- liveScanEventMsg{id: 1, path: m.path, kind: liveScanChildDone, entry: entry}
+	}
+	close(events)
+
+	next, wait := m.Update(<-events)
+	if got := next.(model).totalSize; got <= 1 || got >= 100 {
+		t.Fatalf("handled %d of 100 ready children before yielding", got)
+	}
+	for wait != nil {
+		msg := wait()
+		if msg == nil {
+			break
+		}
+		next, wait = next.Update(msg)
+	}
+	if got := next.(model).totalSize; got != 100 {
+		t.Fatalf("handled %d of 100 children across updates", got)
+	}
+}
+
 func TestLiveUpdatesSortOnceAtTick(t *testing.T) {
 	m := liveUpdateFixture(3)
 	first, second, last := m.entriesAll[0], m.entriesAll[1], m.entriesAll[2]

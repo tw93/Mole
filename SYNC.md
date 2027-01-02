@@ -7,6 +7,12 @@ Mole CLI (Linux) re-implements Mole's product values and safety contracts for Li
 
 Each row names the source (branch, commit or entry), the Linux status (`Pending`, `Implemented`, `Intentional difference` or `Not applicable`) with a reason, and the verification. Only a published `V*-linux` release proves `Released`.
 
+## 2027-01-02: Analyze live scans
+
+| Contract | Source | Status | Verification |
+|---|---|---|---|
+| Analyze applies ready child results together before building the next view | Mole CLI (macOS) `624283be` (#2862) | Implemented in `cmd/analyze/update.go`. Mole CLI (Linux) handles up to 32 events per update, leaving time for keys and ticks. | `TestLiveScanBatchesReadyChildren` and `TestLiveScanYieldsWithQueuedChildren`. |
+
 ## 2026-12-30: Analyze cursor and filters, Status memory and disk readings
 
 | Contract | Source | Status | Verification |
