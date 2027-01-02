@@ -2,6 +2,10 @@
 
 This is the handoff record for the `windows` branch of `tw93/Mole`, not the paid Windows app or the macOS CLI. Read [AGENTS.md](../AGENTS.md) and the area rules in `.claude/rules/` for current policy and [development pitfalls](development-pitfalls.md) for reusable lessons. Git history retains individual edits; this file records completed batches and their delivery boundaries. Recheck live state before resuming work.
 
+## 2027-01-02 Analyze ordering for equal sizes
+
+[CLI-SYNC-47](../SYNC.md) and [I-64](incidents.md#incidents) cover `3739b507`. On macOS, running the Windows branch's Go scanner against 40 folders with one 1 MiB file each produced 12 different Top Files sets in 12 JSON scans on both V1.48.0-windows and `910136e8`. After the fix, repeated scans and terminal refreshes agreed on the same 20 files. Enlarging the last file moved it to the top. Go tests, race detection, vet, lint and Windows amd64 and arm64 cross-builds passed. Native Windows tests remain for CI.
+
 ## 2027-01-01 Analyze Recycle Bin review of large folders
 
 [I-63](incidents.md#incidents) covers `4ab0891`. On Windows 11 x64, `a9f7736b` refused a 109,925-entry game folder after 10.0 s. With the fix, the two review passes finished in 4.5 s and 4.2 s on an NVMe SSD; the folder was not recycled in that measurement. The opt-in real Recycle Bin integration test passed on a one-file fixture. Recycling a folder of that size end to end, hard disk timing, ARM64 execution and release delivery remain unverified.
