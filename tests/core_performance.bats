@@ -17,6 +17,34 @@ setup() {
     source "$PROJECT_ROOT/lib/core/base.sh"
 }
 
+@test "Perl timeout backend skips POSIX for non-terminal macOS probes" {
+    [[ "$(uname -s)" == Darwin && -x /usr/bin/perl ]] || skip "macOS Perl required"
+    run /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+export MO_TIMEOUT_INITIALIZED=1 MO_TIMEOUT_BIN="" MO_TIMEOUT_PERL_BIN=/usr/bin/perl
+source "$PROJECT_ROOT/lib/core/timeout.sh"
+
+# Catch module loads without imposing a wall-clock threshold on CI.
+printf '%s\n' 'die "unexpected POSIX load";' > "$BATS_TEST_TMPDIR/POSIX.pm"
+export PERL5LIB="$BATS_TEST_TMPDIR"
+rc=0
+run_with_timeout 5 /usr/bin/perl -e '
+    exit 1 unless getpgrp() == $$;
+    print "ran\n";
+    exit 42;
+' < /dev/null || rc=$?
+[[ $rc -eq 42 ]] || exit 1
+rc=0
+run_with_timeout 5 /bin/sh -c 'kill -TERM "$$"' < /dev/null || rc=$?
+[[ $rc -eq 143 ]] || exit 1
+rc=0
+run_with_timeout 0.2 /bin/sleep 5 < /dev/null || rc=$?
+[[ $rc -eq 124 ]]
+EOF
+    [ "$status" -eq 0 ] || { printf '%s\n' "$output"; return 1; }
+    [[ "$output" == "ran" ]]
+}
+
 @test "Perl timeout backend backs off short polls and preserves command status" {
     [[ -x /usr/bin/perl ]] || skip "Perl fallback unavailable"
     run /bin/bash --noprofile --norc <<'EOF'

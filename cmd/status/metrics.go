@@ -426,7 +426,7 @@ func (c *Collector) collectFast(includeProcesses bool) (MetricsSnapshot, error) 
 		func() (err error) { collected.memStats, err = collectMemoryFast(); return },
 		func() (err error) { collected.diskStats, err = collectDisksFast(); return },
 		func() (err error) { collected.diskIO = c.collectDiskIO(); return nil },
-		func() (err error) { collected.netStats = c.collectNetwork(now); return nil },
+		func() (err error) { collected.netStats = c.collectNetwork(time.Now()); return nil },
 	}
 	if includeProcesses {
 		tasks = append(tasks, func() error { return collectProcessesInto(&collected, c.processNameNeeds()) })
@@ -519,7 +519,7 @@ func (c *Collector) collectFull() (MetricsSnapshot, error) {
 		},
 
 		func() (err error) { collected.diskIO = c.collectDiskIO(); return nil },
-		func() (err error) { collected.netStats = c.collectNetworkFull(now); return nil },
+		func() (err error) { collected.netStats = c.collectNetworkFull(); return nil },
 		func() error {
 			collected.proxyStats = collectProxy()
 			next.proxy = collected.proxyStats
@@ -772,6 +772,14 @@ func (c *Collector) applyEnrichment(snapshot *MetricsSnapshot, preserveLiveProce
 				snapshot.Thermal.SystemPower = watts
 			}
 		}
+		// Reading either takes under a millisecond, so a watched snapshot does
+		// not repeat one value until the next full refresh.
+		if len(snapshot.GPU) > 0 && snapshot.GPU[0].Usage >= 0 && c.readGPUUsage != nil {
+			if usage := c.readGPUUsage(); usage >= 0 {
+				snapshot.GPU[0].Usage = usage
+			}
+		}
+		c.applyFans(&snapshot.Thermal)
 		snapshot.HealthScore, snapshot.HealthScoreMsg = calculateHealthScore(
 			snapshot.CPU,
 			snapshot.Memory,

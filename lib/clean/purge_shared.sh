@@ -52,6 +52,37 @@ readonly MOLE_PURGE_TARGETS=(
     ".build"            # Swift Package Manager
 )
 
+# A default agent folder reached through a link is skipped: Superset may
+# migrate ~/.superset to ~/.paradev, which has its own entry. A folder the
+# user listed in purge_paths is followed like any other listed folder.
+mole_purge_agent_root_redirected() {
+    local path="${1%/}" relative
+    [[ "$path" == "$HOME"/.*/* ]] || return 1
+    relative=${path#"$HOME/"}
+    if declare -F mole_ascii_lowercase > /dev/null; then
+        mole_ascii_lowercase relative "$relative"
+    fi
+    case "$relative" in
+        .cursor/worktrees | .paradev/worktrees | .superset/worktrees)
+            [[ -L "${path%/*}" || -L "$path" ]]
+            ;;
+        .local/share/opencode/worktree)
+            [[ -L "$HOME/.local" || -L "$HOME/.local/share" || -L "${path%/*}" || -L "$path" ]]
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# Use the same fixed directories for purge, project caches and Large files.
+MOLE_AGENT_WORKTREE_ROOTS=("$HOME/.codex/worktrees" "$HOME/.t3/worktrees")
+for _mole_root in "$HOME/.cursor/worktrees" "$HOME/.paradev/worktrees" "$HOME/.superset/worktrees" "$HOME/.local/share/opencode/worktree"; do
+    if ! mole_purge_agent_root_redirected "$_mole_root" && [[ -d "$_mole_root" ]]; then
+        MOLE_AGENT_WORKTREE_ROOTS+=("$_mole_root")
+    fi
+done
+unset _mole_root
+readonly MOLE_AGENT_WORKTREE_ROOTS
+
 readonly MOLE_PURGE_DEFAULT_SEARCH_PATHS=(
     "$HOME/www"
     "$HOME/dev"
@@ -74,9 +105,8 @@ readonly MOLE_PURGE_DEFAULT_SEARCH_PATHS=(
     # the exact containers keeps the checkouts inside them in scope for
     # rebuildable-artifact cleanup without widening discovery to dot
     # directories in general. The worktrees themselves are never removed.
-    "$HOME/.codex/worktrees"
     "$HOME/.claude/worktrees"
-    "$HOME/.t3/worktrees"
+    "${MOLE_AGENT_WORKTREE_ROOTS[@]}"
 )
 
 readonly MOLE_PURGE_MONOREPO_INDICATORS=(

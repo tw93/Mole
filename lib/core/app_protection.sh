@@ -170,6 +170,9 @@ official_uninstaller_vendor() {
     local app_path="${3:-}"
     local normalized_bundle normalized_name normalized_path
     normalized_bundle=$(printf '%s' "$bundle_id" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+    # The vendor's Mac uninstaller does not cover its iPhone or iPad app, which
+    # cannot install the daemons and extensions these id rules are about.
+    mole_ios_wrapper_info_plist "$app_path" > /dev/null && normalized_bundle=""
     normalized_name=$(printf '%s' "$display_name" | LC_ALL=C tr '[:upper:]' '[:lower:]')
     normalized_path=$(basename "${app_path:-}")
     normalized_path="${normalized_path%.[aA][pP][pP]}"
@@ -1331,6 +1334,14 @@ _mole_spelling_whitelisted() {
 }
 
 _mole_uninstall_lower() {
+    # bin/uninstall.sh exports LC_ALL=C, where only ASCII letters change.
+    # Avoid starting tr for every name in a shared folder.
+    if [[ "${LC_ALL:-}" == C ]]; then
+        local lowered
+        mole_ascii_lowercase lowered "${1:-}"
+        printf '%s' "$lowered"
+        return
+    fi
     printf '%s' "${1:-}" | /usr/bin/tr '[:upper:]' '[:lower:]'
 }
 
@@ -1545,9 +1556,17 @@ find_vendor_nested_app_paths() {
             fi
 
             child_base="${candidate##*/}"
+            # The result is one path per line: a newline in a name splits it,
+            # and a name that is only a newline leaves the vendor folder itself.
+            [[ "$child_base" != *$'\n'* ]] || continue
             child_lower=$(_mole_uninstall_lower "$child_base")
-            if _mole_uninstall_name_variant_matches "$child_lower" \
-                "$app_lower" "$nospace_lower" "$hyphen_lower" "$underscore_lower" "$product_variant"; then
+            # A name that failed to lowercase would equal an empty variant.
+            [[ -n "$child_lower" ]] || continue
+            # Whole names only: a longer name can belong to a sibling product
+            # ("MAMP PRO" beside "MAMP"), even after that product was removed.
+            if [[ "$child_lower" == "$app_lower" || "$child_lower" == "$nospace_lower" ||
+                "$child_lower" == "$hyphen_lower" || "$child_lower" == "$underscore_lower" ||
+                "$child_lower" == "$product_variant" ]]; then
                 matched_paths+=("$candidate")
             fi
         done < "$scan_file"
@@ -1760,7 +1779,8 @@ _mole_uninstall_embedded_bundle_ids() {
     fi
 
     local -a embedded_ids=()
-    local info bundle_root bundle_name ext embedded_id
+    local info bundle_root bundle_name ext embedded_id own_helper_only own_lower id_lower
+    mole_ascii_lowercase own_lower "$primary_bundle_id"
     while IFS= read -r -d '' info; do
         scanned=$((scanned + 1))
         [[ $scanned -le $max_info_plists ]] || break
@@ -1771,12 +1791,16 @@ _mole_uninstall_embedded_bundle_ids() {
         # Extensions are ASCII; an unexpected byte only fails the match below.
         mole_ascii_lowercase ext "${bundle_name##*.}"
 
+        # A helper app anywhere else (Electron keeps them in Frameworks) counts
+        # only under the app's own <bundle id>.helper name: an app may embed
+        # another product whole.
+        own_helper_only=false
         case "$ext" in
             xpc | appex) ;;
             app)
                 case "$bundle_root" in
                     "$app_path/Contents/Library/LoginItems/"* | "$app_path/Contents/Preferences/"*) ;;
-                    *) continue ;;
+                    *) own_helper_only=true ;;
                 esac
                 ;;
             *) continue ;;
@@ -1785,6 +1809,10 @@ _mole_uninstall_embedded_bundle_ids() {
         embedded_id=$(plutil -extract CFBundleIdentifier raw "$info" 2> /dev/null || true)
         mole_is_reverse_dns_bundle_id "$embedded_id" || continue
         [[ "$embedded_id" == "$primary_bundle_id" ]] && continue
+        if [[ "$own_helper_only" == true ]]; then
+            mole_ascii_lowercase id_lower "$embedded_id"
+            [[ "$id_lower" == "$own_lower.helper" || "$id_lower" == "$own_lower.helper."* ]] || continue
+        fi
         # Shared framework services are not owned by every app that embeds them.
         case "$embedded_id" in
             org.sparkle-project.*)
@@ -1815,6 +1843,21 @@ mole_is_playcover_app() {
     [[ -d "$app_path" && ! -L "$app_path" ]] || return 1
     [[ -f "$app_path/Info.plist" && ! -L "$app_path/Info.plist" ]] || return 1
     [[ ! -e "$app_path/Contents" && ! -L "$app_path/Contents" ]]
+}
+
+# Print the Info.plist of an iPhone or iPad app from the App Store. The bundle
+# has no Contents/; the real app sits at Wrapper/<name>.app (#1339). Two wrapped
+# apps would leave the identity ambiguous, so that shape stays unknown.
+mole_ios_wrapper_info_plist() {
+    local app_path="$1" wrapped="" found=""
+    [[ -n "$app_path" && ! -e "$app_path/Contents" && ! -L "$app_path/Contents" ]] || return 1
+    for wrapped in "$app_path"/Wrapper/*.[aA][pP][pP]/Info.plist; do
+        [[ -f "$wrapped" ]] || continue
+        [[ -z "$found" ]] || return 1
+        found="$wrapped"
+    done
+    [[ -n "$found" ]] || return 1
+    printf '%s\n' "$found"
 }
 
 # Prints the installed bundle a PlayCover launcher alias points at. Only a real
@@ -2112,6 +2155,26 @@ _MOLE_RAYCAST_FOLDER_NAMES=(
     -o -iname "com.raycast.shared"
 )
 
+# The folder under Application Support and Caches that a Feishu or Lark build
+# keeps its data in, worked out from its exact bundle id: Feishu writes
+# LarkShell, the international Lark writes LarkInternational, and a company's
+# private build com.dancesuite.dance.ka.<company>.mac writes
+# LarkShell-ka-<company>. The Mac App Store builds use their containers.
+# Mole Mac parity: RemnantScanner.larkDataFolder.
+mole_lark_data_folder() {
+    case "$1" in
+        com.electron.lark) printf 'LarkShell\n' ;;
+        com.larksuite.larkApp) printf 'LarkInternational\n' ;;
+        com.dancesuite.dance.ka.*.mac)
+            local company="${1#com.dancesuite.dance.ka.}"
+            company="${company%.mac}"
+            [[ "$company" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || return 1
+            printf 'LarkShell-ka-%s\n' "$company"
+            ;;
+        *) return 1 ;;
+    esac
+}
+
 find_app_files() {
     local bundle_id="$1"
     local app_name="$2"
@@ -2247,16 +2310,41 @@ find_app_files() {
         for release_channel in nightly beta alpha dev canary preview insider edge stable release rc lts; do
             user_patterns+=("$HOME/Library/Application Support/$bundle_id.$release_channel")
         done
-        # The per-user Darwin cache root holds a folder named by the exact
-        # bundle id too. An unresolved root skips this one path, a signal stops.
-        local darwin_cache_root="" darwin_cache_rc=0
-        darwin_cache_root=$(mole_darwin_user_cache_root 2> /dev/null) || darwin_cache_rc=$?
-        if mole_rc_signal "$darwin_cache_rc" 2> /dev/null; then
-            return "$darwin_cache_rc"
-        fi
-        if [[ $darwin_cache_rc -eq 0 && -n "$darwin_cache_root" ]]; then
-            user_patterns+=("$darwin_cache_root/$bundle_id")
-        fi
+    fi
+
+    # A bundle claiming WebKit's own identifier cannot own a shared service root.
+    local darwin_id
+    mole_ascii_lowercase darwin_id "$bundle_id"
+    if [[ "$bundle_id_valid" == true && "$darwin_id" != com.apple.webkit && "$darwin_id" != com.apple.webkit.* ]]; then
+        # Darwin keeps both the bundle directory and app-specific WebKit
+        # directories in C and T. Resolve each independently, never via TMPDIR.
+        local darwin_cache_root=""
+        local darwin_kind darwin_root darwin_rc darwin_leaf darwin_path helper
+        local -a darwin_leaves=("$bundle_id")
+        for helper in "${UNINSTALL_WEBKIT_HELPERS[@]}"; do
+            darwin_leaves+=("$helper+$bundle_id")
+        done
+        for darwin_kind in C T; do
+            darwin_rc=0
+            if [[ "$darwin_kind" == C ]]; then
+                darwin_root=$(mole_darwin_user_cache_root) || darwin_rc=$?
+            else
+                darwin_root=$(_mole_darwin_user_temp_dir) || darwin_rc=$?
+            fi
+            if mole_rc_signal "$darwin_rc"; then
+                rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
+                return "$darwin_rc"
+            fi
+            darwin_root="${darwin_root%/}"
+            [[ $darwin_rc -eq 0 && "$darwin_root" == /*/"$darwin_kind" &&
+                ! -L "$darwin_root" && -d "$darwin_root" && -O "$darwin_root" ]] || continue
+            [[ "$darwin_kind" != C ]] || darwin_cache_root="$darwin_root"
+            for darwin_leaf in "${darwin_leaves[@]}"; do
+                darwin_path="$darwin_root/$darwin_leaf"
+                [[ ! -L "$darwin_path" && -d "$darwin_path" && -O "$darwin_path" ]] || continue
+                user_patterns+=("$darwin_path")
+            done
+        done
     fi
 
     # Exact product leaves only; framework parents belong to many apps.
@@ -2478,12 +2566,13 @@ find_app_files() {
         local nsurlsession_dl="$HOME/Library/Caches/com.apple.nsurlsessiond/Downloads/$bundle_id"
         [[ -d "$nsurlsession_dl" ]] && files_to_clean+=("$nsurlsession_dl")
 
-        # Group Containers (special handling)
+        # Keep the validated bundle ID filter case-insensitive so Bash still
+        # decides case and dot boundaries, even with nocasematch enabled.
         if [[ -d ~/Library/Group\ Containers ]]; then
             discovery_scan_rc=0
             _mole_uninstall_materialize_find0 "$discovery_scan_file" \
                 "$HOME/Library/Group Containers" -maxdepth 1 -type d \
-                -print0 || discovery_scan_rc=$?
+                -iname "*$bundle_id*" -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
@@ -2510,7 +2599,8 @@ find_app_files() {
             [[ -d "$derived_root" ]] || continue
             discovery_scan_rc=0
             _mole_uninstall_materialize_find0 "$discovery_scan_file" \
-                "$derived_root" -maxdepth 1 -type d -print0 || discovery_scan_rc=$?
+                "$derived_root" -maxdepth 1 -type d \
+                -iname "*$bundle_id*" -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
@@ -2531,11 +2621,13 @@ find_app_files() {
         done
     fi
 
-    # UUID container names carry no app identity; their owner metadata does.
+    # Match only the UUID shape here. The ownership check still validates
+    # the hex digits and reads the container's owner from its metadata.
     if [[ "$bundle_id_valid" == true && -d "$HOME/Library/Containers" ]]; then
         discovery_scan_rc=0
         _mole_uninstall_materialize_find0 "$discovery_scan_file" \
-            "$HOME/Library/Containers" -mindepth 1 -maxdepth 1 -type d -print0 || discovery_scan_rc=$?
+            "$HOME/Library/Containers" -mindepth 1 -maxdepth 1 -type d \
+            -name '????????-????-????-????-????????????' -print0 || discovery_scan_rc=$?
         if [[ $discovery_scan_rc -ne 0 ]]; then
             rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
             return "$discovery_scan_rc"
@@ -2616,6 +2708,12 @@ find_app_files() {
         fi
         while IFS= read -r embedded_id; do
             [[ -n "$embedded_id" ]] || continue
+            # The helper keeps a shader cache beside the app's in the user's
+            # Darwin cache root; the prefix keeps a shared service's out.
+            if [[ -n "${darwin_cache_root:-}" && "$embedded_id" == "$bundle_id".* &&
+                -e "$darwin_cache_root/$embedded_id" && ! -L "$darwin_cache_root/$embedded_id" ]]; then
+                files_to_clean+=("$darwin_cache_root/$embedded_id")
+            fi
             for embedded_candidate in \
                 "$HOME/Library/Application Scripts/$embedded_id" \
                 "$HOME/Library/Application Support/FileProvider/$embedded_id" \
@@ -2705,18 +2803,19 @@ find_app_files() {
     #
     # MOLE_UNINSTALL_SIBLING_SURVIVES=1 skips the whole heuristic section
     # below (through Raycast). The batch uninstall sibling guard sets it when
-    # another install sharing this bundle id stays on disk: several of these
-    # blocks match by a substring of the app name, so the demoted bundle id
-    # alone does not stop them, and every path they collect is a toolchain
-    # cache the surviving install still uses.
+    # another install sharing this bundle id stays on disk, because every path
+    # these blocks collect is a toolchain cache the surviving install still uses.
+    #
+    # Each block keys on the product's own bundle id, never on a word in the app
+    # name: DockerBar, Godots or a PyCharm helper carry the word, and the folders
+    # here belong to Docker, Godot and PyCharm.
     local collect_toolchain_leftovers=true
     if [[ "${MOLE_UNINSTALL_SIBLING_SURVIVES:-0}" == "1" ]]; then
         collect_toolchain_leftovers=false
     fi
 
     # 1. DevEco-Studio (Huawei)
-    if [[ "$collect_toolchain_leftovers" == "true" ]] &&
-        { [[ "$app_name" =~ DevEco|deveco ]] || [[ "$bundle_id" =~ huawei.*deveco ]]; }; then
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == com.huawei.devecostudio.* ]]; then
         # Skipped: ~/DevEcoStudioProjects, ~/HarmonyOS, ~/Huawei (project
         # source); ~/DevEco-Studio (IDE config + license state); ~/Library/
         # Application Support/Huawei, ~/Library/Huawei, ~/.huawei, ~/.ohos
@@ -2729,8 +2828,9 @@ find_app_files() {
     fi
 
     # 2. Android Studio (Google)
+    # Preview builds share the id; some of their files carry an -EAP suffix.
     if [[ "$collect_toolchain_leftovers" == "true" ]] &&
-        { [[ "$app_name" =~ Android.*Studio|android.*studio ]] || [[ "$bundle_id" =~ google.*android.*studio|jetbrains.*android ]]; }; then
+        [[ "$bundle_id" == "com.google.android.studio" || "$bundle_id" == "com.google.android.studio-EAP" ]]; then
         # Skipped: ~/AndroidStudioProjects (project source), ~/Library/Android
         # (SDK installs, multi-GB), ~/.android root (debug.keystore signing
         # key, adbkey device pairing, avd/ images). Only sweep regenerable
@@ -2776,8 +2876,9 @@ find_app_files() {
     fi
 
     # 4. JetBrains (IDE settings)
-    if [[ "$collect_toolchain_leftovers" == "true" ]] &&
-        { [[ "$bundle_id" =~ jetbrains ]] || [[ "$app_name" =~ IntelliJ|PyCharm|WebStorm|GoLand|RubyMine|PhpStorm|CLion|DataGrip|Rider ]]; }; then
+    local selector_bundle_id
+    mole_ascii_lowercase selector_bundle_id "$bundle_id"
+    if [[ "$collect_toolchain_leftovers" == "true" && "$selector_bundle_id" == com.jetbrains.* ]]; then
         for base in ~/Library/Application\ Support/JetBrains ~/Library/Caches/JetBrains ~/Library/Logs/JetBrains; do
             [[ -d "$base" ]] || continue
             discovery_scan_rc=0
@@ -2794,8 +2895,6 @@ find_app_files() {
         done
     fi
 
-    local selector_bundle_id
-    mole_ascii_lowercase selector_bundle_id "$bundle_id"
     if [[ "$collect_toolchain_leftovers" == true && "$selector_bundle_id" == com.jetbrains.* && -n "$app_path" ]]; then
         local selector="" selector_rc=0
         if [[ "$app_path" == "${_MOLE_UNINSTALL_SELECTOR_APP:-}" ]]; then
@@ -2821,8 +2920,11 @@ find_app_files() {
     # Unity and Epic roots hold shared engines, assets and licence state.
     # An app uninstall cannot claim them; exact per-app caches above remain.
     # 5. Godot
-    if [[ "$collect_toolchain_leftovers" == "true" ]]; then
-        [[ "$app_name" =~ Godot|godot ]] && [[ -d ~/Library/Application\ Support/Godot ]] && files_to_clean+=("$HOME/Library/Application Support/Godot")
+    # The .NET build (Godot_mono.app) shares the id and this folder. It also
+    # holds app_userdata/<Game>, the saves of every game made with Godot, so
+    # _uninstall_data_preselect_holdback never starts with it selected.
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == "org.godotengine.godot" ]]; then
+        [[ -d "$HOME/Library/Application Support/Godot" ]] && files_to_clean+=("$HOME/Library/Application Support/Godot")
     fi
 
     # 6. Tools
@@ -2830,23 +2932,18 @@ find_app_files() {
     # ("Visual Studio Code") or bundle id ("com.microsoft.VSCode"). The folder is
     # named "Code" (stable) or "Code - Insiders". Cover both channels explicitly
     # so uninstall removes them. Issue #850.
-    if [[ "$bundle_id" =~ microsoft.*[vV][sS][cC]ode ]]; then
-        [[ -d "$HOME/Library/Caches/com.microsoft.VSCode.ShipIt" ]] && files_to_clean+=("$HOME/Library/Caches/com.microsoft.VSCode.ShipIt")
-        [[ -d "$HOME/Library/Caches/com.microsoft.VSCodeInsiders.ShipIt" ]] && files_to_clean+=("$HOME/Library/Caches/com.microsoft.VSCodeInsiders.ShipIt")
-        if [[ "$bundle_id" =~ [iI]nsiders ]]; then
-            [[ -d "$HOME/.vscode-insiders" ]] && files_to_clean+=("$HOME/.vscode-insiders")
-            [[ -d "$HOME/Library/Application Support/Code - Insiders" ]] && files_to_clean+=("$HOME/Library/Application Support/Code - Insiders")
-            [[ -d "$HOME/Library/Caches/com.microsoft.VSCodeInsiders" ]] && files_to_clean+=("$HOME/Library/Caches/com.microsoft.VSCodeInsiders")
-        else
-            [[ -d "$HOME/.vscode" ]] && files_to_clean+=("$HOME/.vscode")
-            [[ -d "$HOME/Library/Application Support/Code" ]] && files_to_clean+=("$HOME/Library/Application Support/Code")
-            [[ -d "$HOME/Library/Caches/com.microsoft.VSCode" ]] && files_to_clean+=("$HOME/Library/Caches/com.microsoft.VSCode")
-        fi
+    # The per-id cache and ShipIt folders come from the bundle-id patterns above.
+    if [[ "$bundle_id" == "com.microsoft.VSCodeInsiders" ]]; then
+        [[ -d "$HOME/.vscode-insiders" ]] && files_to_clean+=("$HOME/.vscode-insiders")
+        [[ -d "$HOME/Library/Application Support/Code - Insiders" ]] && files_to_clean+=("$HOME/Library/Application Support/Code - Insiders")
+    elif [[ "$bundle_id" == "com.microsoft.VSCode" ]]; then
+        [[ -d "$HOME/.vscode" ]] && files_to_clean+=("$HOME/.vscode")
+        [[ -d "$HOME/Library/Application Support/Code" ]] && files_to_clean+=("$HOME/Library/Application Support/Code")
     fi
     # Docker: ~/.docker holds config.json (Docker Hub auth tokens), contexts/
     # (kubeconfig-style endpoints, possibly with credentials), and cli-plugins.
     # Only sweep regenerable cache subtrees, never the whole tree.
-    if [[ "$collect_toolchain_leftovers" == "true" ]] && [[ "$app_name" =~ Docker ]]; then
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == "com.docker.docker" ]]; then
         for d in ~/.docker/buildx ~/.docker/scan; do
             [[ -d "$d" ]] && files_to_clean+=("$d")
         done
@@ -2854,14 +2951,14 @@ find_app_files() {
 
     # 6.1 Maestro Studio
     if [[ "$collect_toolchain_leftovers" == "true" ]] &&
-        { [[ "$bundle_id" == "com.maestro.studio" ]] || [[ "$lowercase_name" =~ maestro[[:space:]]*studio ]]; }; then
+        [[ "$bundle_id" == "com.maestro.studio" || "$lowercase_nospace" == "maestrostudio" ]]; then
         [[ -d ~/.mobiledev ]] && files_to_clean+=("$HOME/.mobiledev")
     fi
 
     # Anki's profile directory (Anki2) contains decks, media, and backups.
-    # Only collect the launcher-managed support files here.
-    if [[ "$collect_toolchain_leftovers" == "true" ]] &&
-        { [[ "$bundle_id" == "net.ankiweb.anki" ]] || [[ "$app_name" == "Anki" ]]; }; then
+    # Only collect the launcher-managed support files here. The launcher that
+    # writes them is net.ankiweb.launcher; the app is net.ankiweb.anki.
+    if [[ "$collect_toolchain_leftovers" == "true" && "$bundle_id" == net.ankiweb.* ]]; then
         [[ -d "$HOME/Library/Application Support/AnkiProgramFiles" ]] && files_to_clean+=("$HOME/Library/Application Support/AnkiProgramFiles")
     fi
 
@@ -2875,6 +2972,21 @@ find_app_files() {
         for claude_3p_dir in "$HOME/Library/Application Support/Claude-3p" "$HOME/Library/Logs/Claude-3p"; do
             [[ -d "$claude_3p_dir" && ! -L "$claude_3p_dir" ]] && files_to_clean+=("$claude_3p_dir")
         done
+    fi
+
+    # Feishu and Lark name their data after the code name, not the app or its
+    # bundle id, so a 3.3 GB folder outlived every uninstall. The font folder
+    # is Feishu's alone.
+    if [[ "$collect_toolchain_leftovers" == "true" ]]; then
+        local lark_folder lark_dir
+        if lark_folder=$(mole_lark_data_folder "$bundle_id"); then
+            for lark_dir in "$HOME/Library/Application Support/$lark_folder" \
+                "$HOME/Library/Caches/$lark_folder" \
+                "$HOME/Library/Application Support/com.electron.lark.font_workaround"; do
+                [[ "$lark_dir" != *.font_workaround || "$bundle_id" == "com.electron.lark" ]] || continue
+                [[ -d "$lark_dir" && ! -L "$lark_dir" ]] && files_to_clean+=("$lark_dir")
+            done
+        fi
     fi
 
     # Antigravity keeps its extensions in ~/.antigravity. The name patterns
@@ -2926,14 +3038,17 @@ find_app_files() {
             done < "$discovery_scan_file"
         fi
 
-        # VSCode extension storage, named by extension id rather than by app.
-        # Raycast v2 (com.raycast-x.macos) is a separate app (#1202).
+        # VSCode extension storage, named <publisher>.<extension>: Raycast's own
+        # publisher and the Raycast extension its developers use. A name that
+        # only contains the word is another publisher's, and Raycast v2
+        # (com.raycast-x.macos) is a separate app (#1202).
         local vscode_global="$HOME/Library/Application Support/Code/User/globalStorage"
         if [[ -d "$vscode_global" ]]; then
             discovery_scan_rc=0
             _mole_uninstall_materialize_find0 "$discovery_scan_file" \
-                "$vscode_global" -maxdepth 1 -type d -iname "*raycast*" \
-                ! -iname "*raycast-x*" -print0 || discovery_scan_rc=$?
+                "$vscode_global" -maxdepth 1 -type d \
+                \( -iname "raycast.*" -o -iname "tonka3000.raycast" \) \
+                -print0 || discovery_scan_rc=$?
             if [[ $discovery_scan_rc -ne 0 ]]; then
                 rm -f -- "$discovery_scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
                 return "$discovery_scan_rc"
@@ -3108,6 +3223,83 @@ get_diagnostic_report_paths_for_app() {
         printf '%s\n' "$f"
     done < "$scan_file"
     rm -f -- "$scan_file" 2> /dev/null || true # SAFE: exact tracked temp file created above
+    return 0
+}
+
+# Print the installed files of privileged helpers an app declares.
+#
+# SMJobBless requires the app to list each helper's exact label under
+# SMPrivilegedExecutables, and installs it at two fixed paths. The label
+# need not share the app's bundle id or name (TG Pro installs
+# com.tunabellysoftware.TGFanHelper), so bundle-id and name matching miss it.
+# Exact paths only, and the caller keeps system files review-only.
+# Usage: _mole_uninstall_declared_helper_files <app_path> [library_root]
+_mole_uninstall_declared_helper_files() {
+    local app_info="${1:-}/Contents/Info.plist"
+    local library_root="${2:-/Library}"
+    [[ -n "${1:-}" && -f "$app_info" ]] || return 0
+
+    local labels="" label helper_path
+    labels=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        /usr/bin/plutil -extract SMPrivilegedExecutables raw "$app_info" 2> /dev/null) || return 0
+    while IFS= read -r label; do
+        # Reverse-DNS only, which also rejects slashes, "..", globs and blanks.
+        mole_is_reverse_dns_bundle_id "$label" || continue
+        # Any case: the system volume is usually case-insensitive.
+        [[ "$label" == [Cc][Oo][Mm].[Aa][Pp][Pp][Ll][Ee].* ]] && continue
+        for helper_path in "$library_root/LaunchDaemons/$label.plist" \
+            "$library_root/PrivilegedHelperTools/$label"; do
+            if [[ -e "$helper_path" || -L "$helper_path" ]]; then
+                printf '%s\n' "$helper_path"
+            fi
+        done
+    done <<< "$labels"
+    return 0
+}
+
+# Print the system launch jobs that name the app as their owner.
+#
+# A job can state its app in AssociatedBundleIdentifiers under a label that
+# shares nothing with the bundle id or the app name (Zoom, us.zoom.xos, installs
+# us.zoom.updater.plist), so label matching misses it. A job that also names
+# another app is not this app's alone and is left out.
+# Exact ids only, and the caller keeps system files review-only.
+# Usage: _mole_uninstall_associated_launch_jobs <bundle_id> [library_root]
+_mole_uninstall_associated_launch_jobs() {
+    local bundle_id="${1:-}" library_root="${2:-/Library}"
+    mole_is_reverse_dns_bundle_id "$bundle_id" || return 0
+
+    local plist
+    local -a plists=()
+    for plist in "$library_root/LaunchAgents"/*.plist "$library_root/LaunchDaemons"/*.plist; do
+        [[ -f "$plist" && "${plist##*/}" != [Cc][Oo][Mm].[Aa][Pp][Pp][Ll][Ee].* ]] && plists+=("$plist")
+    done
+    [[ ${#plists[@]} -gt 0 ]] || return 0
+
+    # One grep finds the few jobs that mention the id, so plutil runs only on
+    # those. Both plist formats store an ASCII id as plain bytes.
+    local mentions="" owners="" line owner owned
+    mentions=$(LC_ALL=C run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+        /usr/bin/grep -liF -- "$bundle_id" "${plists[@]}" 2> /dev/null) || true
+    mole_ascii_lowercase bundle_id "$bundle_id"
+    while IFS= read -r plist; do
+        [[ -f "$plist" ]] || continue
+        owners=$(run_with_timeout "$MOLE_TIMEOUT_QUICK_DETECT_SEC" \
+            /usr/bin/plutil -extract AssociatedBundleIdentifiers xml1 -o - "$plist" 2> /dev/null) || continue
+        owned=false
+        # The value is one id or a list of them.
+        while IFS= read -r line; do
+            [[ "$line" == *"<string>"*"</string>"* ]] || continue
+            owner="${line#*<string>}"
+            mole_ascii_lowercase owner "${owner%%</string>*}"
+            if [[ "$owner" != "$bundle_id" ]]; then
+                owned=false
+                break
+            fi
+            owned=true
+        done <<< "$owners"
+        [[ "$owned" == true ]] && printf '%s\n' "$plist"
+    done <<< "$mentions"
     return 0
 }
 
@@ -3309,6 +3501,20 @@ find_app_system_files() {
                 fi
             done < "$system_scan_file"
         fi
+    fi
+
+    # Helpers the app declares, and launch jobs that name the app, under a label
+    # unrelated to its bundle id or name. The sibling guard passes "unknown"
+    # while another copy survives, and that copy still needs its helper, so a
+    # demoted id skips this lookup too.
+    if mole_is_reverse_dns_bundle_id "$bundle_id"; then
+        local declared_file
+        while IFS= read -r declared_file; do
+            [[ -n "$declared_file" ]] && system_files+=("$declared_file")
+        done < <(
+            _mole_uninstall_declared_helper_files "$app_path"
+            _mole_uninstall_associated_launch_jobs "$bundle_id"
+        )
     fi
 
     # Some vendors name privileged helpers after the product rather than the
@@ -3596,6 +3802,8 @@ force_kill_app() {
     # A flat PlayCover bundle keeps its plist at the root; falling back to the
     # display name there could match a different app with the same name.
     [[ -n "$app_path" ]] && mole_is_playcover_app "$app_path" && info_plist="$app_path/Info.plist"
+    local wrapped_plist=""
+    wrapped_plist=$(mole_ios_wrapper_info_plist "$app_path") && info_plist="$wrapped_plist"
     if [[ -n "$app_path" && -e "$info_plist" ]]; then
         # Targeted key reads (see the CFBundleExecutable note above): defaults
         # read parses the entire plist for one value.
@@ -3621,10 +3829,12 @@ force_kill_app() {
     esac
     # A shared runtime name such as Electron matches every unrenamed Electron
     # app, so name-based probes and kills would reach apps the user did not
-    # select. Only Apple Events addressed by bundle id stay exact: quit the app
-    # if it runs, and report it as possibly running when it does not exit.
-    if mole_is_shared_runtime_executable "$match_pattern"; then
-        debug_log "force_kill_app: no name-based kill for shared runtime executable '$match_pattern'"
+    # select. iPhone and iPad apps share names too: a Flutter one ships its
+    # executable as Runner by default. Only Apple Events addressed by bundle id stay exact:
+    # quit the app if it runs, and report it as possibly running when it does
+    # not exit.
+    if [[ -n "$wrapped_plist" ]] || mole_is_shared_runtime_executable "$match_pattern"; then
+        debug_log "force_kill_app: no name-based kill for '$match_pattern', whose name can belong to another app"
         [[ "${MOLE_TEST_MODE:-0}" == "1" || "${MOLE_TEST_NO_AUTH:-0}" == "1" ]] && return 0
         command -v osascript > /dev/null 2>&1 || return 1
         mole_is_reverse_dns_bundle_id "$bundle_id" || return 1
@@ -3632,9 +3842,14 @@ force_kill_app() {
         while true; do
             shared_rc=0
             shared_state=$(run_with_timeout "$MOLE_TIMEOUT_SHORT_QUERY_SEC" \
-                osascript -e "application id \"$bundle_id\" is running" 2> /dev/null < /dev/null) || shared_rc=$?
+                osascript -e "application id \"$bundle_id\" is running" 2>&1 < /dev/null) || shared_rc=$?
             [[ $shared_rc -ge 128 ]] && return "$shared_rc"
+            # The answer is the last line; a system warning can precede it.
+            shared_state="${shared_state##*$'\n'}"
             [[ $shared_rc -eq 0 && "$shared_state" == "false" ]] && return 0
+            # The uninstall already unregistered the bundle, so a closed app no
+            # longer resolves (-1728). A running one still does.
+            [[ $shared_rc -ne 0 && "$shared_state" == *"(-1728)"* ]] && return 0
             [[ $shared_rc -eq 0 && "$shared_state" == "true" ]] || return 1
             [[ $shared_wait -gt 0 ]] || return 1
             if [[ $shared_wait -eq 20 ]]; then

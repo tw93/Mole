@@ -443,6 +443,9 @@ probe_project_artifact_hints() {
             PROJECT_ARTIFACT_HINT_SCAN_SKIPPED=true
             break
         fi
+        if [[ "$configured_roots" == false ]] && mole_purge_agent_root_redirected "$root"; then
+            continue
+        fi
         root_probe_rc=0
         hint_is_local_dir "$root" "$list_timeout_seconds" "$skip_dataless" || root_probe_rc=$?
         if mole_rc_timeout "$root_probe_rc"; then

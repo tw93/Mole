@@ -861,6 +861,47 @@ assert all(s["run_id"] and s["ended_at"] for s in sessions), sessions
 '
 }
 
+@test "an interrupted purge ends its run with what it had removed" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" MOLE_SKIP_MAIN=1 MOLE_PURGE_YES=1 \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/purge.sh"
+purge_artifact_in_use() { return 1; }
+purge_node_modules_is_protected() { return 1; }
+for project in first second; do
+    mkdir -p "$HOME/www/$project/node_modules"
+    printf 'payload\n' > "$HOME/www/$project/node_modules/file"
+    touch "$HOME/www/$project/package.json"
+    touch -t 202001010101 "$HOME/www/$project/node_modules" "$HOME/www/$project/node_modules/file"
+done
+PURGE_SEARCH_PATHS=("$HOME/www")
+safe_remove() {
+    [[ ! -e "$HOME/removed-one" ]] || kill -TERM "$$"
+    touch "$HOME/removed-one"
+    rm -rf "$1"
+}
+start_purge
+perform_purge < /dev/null
+EOF
+    [[ "$status" -eq 130 ]] || { echo "$output"; return 1; }
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history --json
+    [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
+    printf '%s\n' "$output" | python3 -c '
+import json, sys
+session, = json.load(sys.stdin)["sessions"]
+assert session["command"] == "purge" and session["ended_at"], session
+assert session["items"] == 1 and session["size"] != "0B", session
+'
+}
+
+@test "mo history says not ended for a run without an end marker" {
+    printf '%s\n' '# ========== clean session started at 2026-05-24 10:00:00 ==========' \
+        > "$HOME/Library/Logs/mole/operations.log"
+    run env HOME="$HOME" "$PROJECT_ROOT/mole" history
+    [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"no file actions, not ended"* ]] || { echo "$output"; return 1; }
+}
+
 @test "mo history keeps sessions the log rotation moved to operations.log.old" {
     # Past 5 MB, rotate_log_once renames operations.log to operations.log.old
     # when the next command starts, even while another run is still writing.

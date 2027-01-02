@@ -1538,6 +1538,7 @@ apps_data=("1700000000|$HOME/Applications/TraceApp.app|TraceApp|com.example.Trac
 selected_apps=()
 
 _mole_get_display_width_into() { printf -v "$1" '%s' "${#2}"; }
+mole_menu_columns() { echo 80; }
 _mole_format_app_display_into() {
     printf 'format\n' >> "$trace_file"
     printf -v "$1" '%s' "$2"
@@ -1563,6 +1564,8 @@ actual=$(cat "$trace_file")
 INNER
 
     [ "$status" -eq 0 ]
+    # A helper the script forgot to load only shows up as a diagnostic.
+    [ -z "$output" ] || { echo "$output"; return 1; }
 }
 
 @test "select_apps_for_uninstall keeps menu line width within 80 columns for Yesterday items (#1573)" {
@@ -3052,9 +3055,10 @@ INNER
     [[ "$output" == *'"name": "Alpha", "bundle_id": "com.example.Alpha", "source": "App"'* ]] || return 1
     [[ "$output" == *'"name": "Gamma", "bundle_id": "com.example.Gamma", "source": "App"'* ]] || return 1
     [[ "$output" == *$'\n'"rc=0"$'\n'* ]] || return 1
-    # One `brew list --cask` and one Caskroom scan, not one per app row.
+    # One `brew list --cask` and one Caskroom scan, not one per app row. The
+    # second roots call is the staged-link check of the one claimed cask.
     [[ "$output" == *$'\n'"list_calls=1"$'\n'* ]] || return 1
-    [[ "${lines[${#lines[@]} - 1]}" == "room_scans=1" ]]
+    [[ "${lines[${#lines[@]} - 1]}" == "room_scans=2" ]]
 }
 
 @test "uninstall --list keeps rows as App when the Homebrew snapshot times out" {
@@ -3858,6 +3862,165 @@ SCRIPT
 
 @test "batch scan debug reports failed sibling evidence without claiming a sibling exists" {
     assert_sibling_scan_debug_reason 2 "Could not rule out other copies of bundle id com.example.shared (scan exit 2)"
+}
+
+@test "multi-app preview shares one complete scan and keeps each sibling fingerprint live" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+apps="$HOME/Applications"
+_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$apps")
+_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/Volumes"
+make_app() {
+    mkdir -p "$1/Contents"
+    printf '<plist><dict><key>CFBundleIdentifier</key><string>%s</string></dict></plist>\n' "$2" > "$1/Contents/Info.plist"
+}
+make_app "$apps/First.app" com.example.family
+make_app "$apps/Second.app" com.example.FAMILY.helper
+make_app "$apps/Third.app" com.example.third
+make_app "$HOME/Volumes/Drive/Third Beta.app" com.other.product
+make_app "$HOME/Receipts/Copy.app" com.example.third
+pkg_receipt_nonstandard_app_paths() {
+    echo scan >> "$HOME/scans"
+    echo "$HOME/Receipts/Copy.app"
+}
+is_homebrew_available() { return 1; }
+get_brew_cask_name() { return 1; }
+official_uninstaller_vendor() { return 1; }
+_uninstall_app_running_by_executable() { return 1; }
+get_path_size_kb() { echo 1; }
+discover_login_item_helper_bundle_ids() { :; }
+has_sensitive_data() { return 1; }
+find_app_files() { return 99; }
+selected_apps=("0|$apps/First.app|First|com.example.family|0|Never"
+    "0|$apps/Second.app|Second|com.example.FAMILY.helper|0|Never"
+    "0|$apps/Third.app|Third|com.example.third|0|Never")
+running_apps=() sudo_apps=() brew_cask_apps=() blocked_apps=() manual_removal_apps=()
+app_details=() leftover_notes=() total_estimated_size=0
+_batch_scan_app_details
+[[ ${#app_details[@]} -eq 3 ]] || exit 1
+[[ "$(cat "$HOME/scans")" == scan ]] || exit 2
+for row in "${app_details[@]}"; do
+    IFS='|' read -r _ app id _ _ _ _ _ _ _ _ _ _ guard _ original encoded _ <<< "$row"
+    [[ "$id" == unknown && "$guard" == guard_login && -n "$encoded" ]] || exit 3
+    uninstall_live_bundle_has_other_install "$original" "$app" || exit 4
+    [[ "$(_uninstall_decode_live_sibling_fingerprint "$encoded")" == "$_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT" ]] || exit 5
+done
+[[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 2 ]] || exit 6
+make_app "$apps/New.app" com.example.third
+uninstall_live_bundle_has_other_install com.example.third "$apps/Third.app" || exit 7
+[[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 3 ]] || exit 8
+SH
+    [ "$status" -eq 0 ] || { echo "exit $status: $output"; return 1; }
+}
+
+@test "preview retries a timeout and a partial scan with a hit before reusing any results" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME")
+_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+selected_apps=(one two three four)
+is_homebrew_available() { return 1; }
+pkg_receipt_nonstandard_app_paths() { :; }
+other="$HOME/Other.app"
+mkdir -p "$other/Contents"
+printf '%s\n' '<plist><dict><key>CFBundleIdentifier</key><string>com.example.two</string></dict></plist>' > "$other/Contents/Info.plist"
+attempt=0
+_uninstall_materialize_complete_find0() {
+    attempt=$((attempt + 1))
+    [[ $attempt -ne 1 ]] || return 124
+    printf '%s\0' "$other" > "$1"
+    [[ $attempt -ne 2 ]] || return "$MOLE_UNINSTALL_SCAN_PARTIAL"
+}
+_batch_scan_app_details_impl() {
+    for target in "${selected_apps[@]}"; do
+        rc=0
+        _uninstall_preview_has_other_install "com.example.$target" "$HOME/$target.app" || rc=$?
+        printf '%s %s %s\n' "$target" "$attempt" "$rc"
+    done
+}
+_batch_scan_app_details
+SH
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = $'one 1 3\ntwo 2 0\nthree 3 1\nfour 3 1' ]
+}
+
+@test "preview checks JetBrains selectors again and propagates interruptions" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+_MOLE_UNINSTALL_LIVE_APP_ROOTS=()
+_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+selected_apps=(one two)
+is_homebrew_available() { return 1; }
+other="$HOME/Receipt.app"
+mkdir -p "$other/Contents"
+printf '%s\n' '<plist><dict><key>CFBundleIdentifier</key><string>COM.JETBRAINS.other</string></dict></plist>' > "$other/Contents/Info.plist"
+pkg_receipt_nonstandard_app_paths() { echo scan >> "$HOME/scans"; echo "$other"; }
+mole_uninstall_jetbrains_selector() { echo Shared2026.1; return "$fixture_selector_rc"; }
+_batch_scan_app_details_impl() {
+    rc=0
+    _uninstall_preview_has_other_install com.example.first "$HOME/First.app" || rc=$?
+    [[ $rc -eq 1 ]] || exit 1
+    fixture_selector_rc=0
+    _uninstall_preview_has_other_install com.jetbrains.ide "$HOME/IDE.app" || exit 2
+    [[ "${_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[0]}" == "$other" ]] || exit 3
+    [[ "$(cat "$HOME/scans")" == scan ]] || exit 4
+    fixture_selector_rc=143
+    rc=0
+    _uninstall_preview_has_other_install com.jetbrains.ide "$HOME/IDE.app" || rc=$?
+    [[ $rc -eq 143 && -z "$_MOLE_UNINSTALL_LIVE_SIBLING_FINGERPRINT" ]] || exit 5
+    [[ ${#_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[@]} -eq 0 ]] || exit 6
+    rc=0
+    _uninstall_preview_has_other_install com.example.next "$HOME/Next.app" || rc=$?
+    [[ $rc -eq 1 && "$(cat "$HOME/scans")" == $'scan\nscan' ]] || exit 7
+}
+_batch_scan_app_details
+SH
+    [ "$status" -eq 0 ] || { echo "exit $status: $output"; return 1; }
+}
+
+@test "preview rechecks missing IDs and treats unverifiable receipts and timeouts as unknown" {
+    run env HOME="$HOME" PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'SH'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/uninstall/batch.sh"
+_MOLE_UNINSTALL_LIVE_APP_ROOTS=("$HOME/Apps")
+_MOLE_UNINSTALL_LIVE_VOLUMES_ROOT="$HOME/no-volumes"
+selected_apps=(one two three four five)
+is_homebrew_available() { return 1; }
+noid="$HOME/Apps/NoId.app"
+receipt="$HOME/Other.app/Contents/Info.plist"
+mkdir -p "$noid/Contents" "${receipt%/*}"
+printf '%s\n' '<plist><dict/></plist>' > "$noid/Contents/Info.plist"
+printf '%s\n' '<plist><dict><key>CFBundleIdentifier</key><string>com.example.other</string></dict></plist>' > "$receipt"
+pkg_receipt_nonstandard_app_paths() { echo scan >> "$HOME/scans"; echo "$HOME/Other.app"; }
+_batch_scan_app_details_impl() {
+    rc=0
+    _uninstall_preview_has_other_install com.example.first "$HOME/First.app" || rc=$?
+    [[ $rc -eq 1 ]] || exit 1
+    printf '%s\n' '<plist><dict><key>CFBundleIdentifier</key><string>com.example.late.helper</string></dict></plist>' > "$noid/Contents/Info.plist"
+    _uninstall_preview_has_other_install com.example.late "$HOME/Late.app" || exit 2
+    [[ "${_MOLE_UNINSTALL_LIVE_SIBLING_PATHS[0]}" == "$noid" && "$(cat "$HOME/scans")" == scan ]] || exit 3
+    mv "$receipt" "$receipt.saved"
+    rc=0
+    _uninstall_preview_has_other_install com.example.other "$HOME/Copy.app" || rc=$?
+    [[ $rc -eq 2 ]] || exit 4
+    mv "$receipt.saved" "$receipt"
+    _uninstall_preview_has_other_install com.example.late "$HOME/Late.app" || exit 5
+    [[ "$(cat "$HOME/scans")" == $'scan\nscan' ]] || exit 6
+    _uninstall_live_sibling_record() { return 124; }
+    rc=0
+    _uninstall_preview_has_other_install com.example.late "$HOME/Late.app" || rc=$?
+    [[ $rc -eq $MOLE_UNINSTALL_SCAN_PARTIAL ]] || exit 7
+}
+_batch_scan_app_details
+SH
+    [ "$status" -eq 0 ] || { echo "exit $status: $output"; return 1; }
 }
 
 @test "sibling scan diagnostics distinguish receipt and root failures without changing verdicts" {
@@ -4761,6 +4924,112 @@ EOF
     }
     [[ "$output" == *"Could not remove shell completion from $HOME/.zshrc"* ]] || return 1
     grep -Fq '# Mole shell completion' "$HOME/.zshrc" || return 1
+}
+
+@test "remove_mole keeps settings when a launcher cannot be removed" {
+    local shape iso stuck
+    for shape in mole unreadable-mole sudo-refused no-admin mo mo-link mo-to-mole mo-hard-link replaced-mole; do
+        iso="$BATS_TEST_TMPDIR/$shape"
+        mkdir -p "$iso/.local/bin" "$iso/.config/mole" "$iso/.cache/mole"
+        cp "$PROJECT_ROOT/mole" "$PROJECT_ROOT/mo" "$iso/.local/bin/"
+        [[ "$shape" != mo-link ]] || ln -sf mole "$iso/.local/bin/mo"
+        # mo can also be the mole of an install in another folder.
+        if [[ "$shape" == mo-to-mole || "$shape" == mo-hard-link ]]; then
+            mkdir -p "$iso/custom/bin"
+            mv "$iso/.local/bin/mole" "$iso/custom/bin/mole"
+            [[ "$shape" != mo-to-mole ]] || ln -sf "$iso/custom/bin/mole" "$iso/.local/bin/mo"
+            [[ "$shape" != mo-hard-link ]] || ln -f "$iso/custom/bin/mole" "$iso/.local/bin/mo"
+        fi
+        echo entry > "$iso/.config/mole/whitelist"
+        printf '# Mole shell completion\n' > "$iso/.zshrc"
+        [[ "$shape" != sudo-refused && "$shape" != no-admin ]] || chmod 555 "$iso/.local/bin"
+
+        run env -u MOLE_CONFIG_DIR -u SCRIPT_DIR HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" SHAPE="$shape" \
+            MOLE_TEST_MODE=1 MOLE_TEST_NO_AUTH=1 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/remove.sh"
+# Called around the confirmation, after the launchers were found.
+drain_pending_input() {
+    [[ "$SHAPE" != replaced-mole ]] || printf '#!/bin/sh\n' > "$HOME/.local/bin/mole"
+    # Discovery is over, so only the sudo stub below is reached from here.
+    [[ "$SHAPE" != sudo-refused ]] || MOLE_TEST_MODE=0 MOLE_TEST_NO_AUTH=0
+}
+sudo() {
+    printf '%s\n' "$*" >> "$HOME/sudo-calls"
+    return 1
+}
+rm() {
+    case "$SHAPE:${*: -1}" in
+        mole:"$HOME/.local/bin/mole" | mo:"$HOME/.local/bin/mo" | mo-*:"$HOME/.local/bin/mo") return 1 ;;
+        unreadable-mole:"$HOME/.local/bin/mole")
+            chmod 000 "${*: -1}"
+            return 1
+            ;;
+    esac
+    command rm "$@"
+}
+remove_mole false < <(printf '\n')
+EOF
+
+        chmod 755 "$iso/.local/bin"
+        stuck=mole
+        [[ "$shape" != mo-to-mole && "$shape" != mo-hard-link ]] || stuck=mo
+        case "$shape" in
+            mole | unreadable-mole | sudo-refused | no-admin | mo-to-mole | mo-hard-link)
+                [ "$status" -eq 1 ] || { echo "$shape: $output"; return 1; }
+                [ -f "$iso/.config/mole/whitelist" ] || { echo "$shape: $output"; return 1; }
+                [ -d "$iso/.cache/mole" ] || return 1
+                grep -Fq '# Mole shell completion' "$iso/.zshrc" || return 1
+                [[ "$output" == *"Could not remove $iso/.local/bin/$stuck"*"Mole was not fully removed"* ]] || return 1
+                if [[ "$shape" == sudo-refused ]]; then
+                    grep -qxF "rm -f $iso/.local/bin/mole" "$iso/sudo-calls" || return 1
+                elif [[ "$shape" == no-admin ]]; then
+                    [ ! -e "$iso/sudo-calls" ] || return 1
+                fi
+                ;;
+            mo | mo-link)
+                # Nothing is left to run, so the cleanup goes on.
+                [ "$status" -eq 1 ] || { echo "$shape: $output"; return 1; }
+                [ ! -e "$iso/.local/bin/mole" ] || return 1
+                [ -f "$iso/.Trash/mole-config/whitelist" ] || { echo "$shape: $output"; return 1; }
+                [ ! -e "$iso/.cache/mole" ] || return 1
+                ! grep -Fq '# Mole shell completion' "$iso/.zshrc" || return 1
+                [[ "$output" == *"Could not remove $iso/.local/bin/mo"*"uninstalled with some errors"* ]] || return 1
+                ;;
+            replaced-mole)
+                # Another program's file is not Mole, so it does not count.
+                [ "$status" -eq 0 ] || { echo "$shape: $output"; return 1; }
+                [ -f "$iso/.Trash/mole-config/whitelist" ] || { echo "$shape: $output"; return 1; }
+                [ -f "$iso/.local/bin/mole" ] || return 1
+                ;;
+        esac
+    done
+}
+
+@test "remove_mole keeps settings when Homebrew cannot uninstall Mole" {
+    local iso="$BATS_TEST_TMPDIR/brew-stuck"
+    mkdir -p "$iso/.config/mole"
+    echo entry > "$iso/.config/mole/whitelist"
+
+    run env -u MOLE_CONFIG_DIR -u SCRIPT_DIR HOME="$iso" PROJECT_ROOT="$PROJECT_ROOT" PATH="/usr/bin:/bin" \
+        MOLE_TEST_MODE=0 /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/lib/core/common.sh"
+source "$PROJECT_ROOT/lib/manage/remove.sh"
+drain_pending_input() { :; }
+# Real installs on this machine stay out of reach.
+_remove_is_mole_launcher() { return 1; }
+is_homebrew_install() { return 1; }
+brew() { return 1; }
+# Test mode skips Homebrew discovery, so it starts only once that has run.
+brew_mole_formula_installed() { MOLE_TEST_MODE=1; }
+remove_mole false < <(printf '\n')
+EOF
+
+    [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+    [ -f "$iso/.config/mole/whitelist" ] || { echo "$output"; return 1; }
+    [[ "$output" == *"Mole was not fully removed"* ]]
 }
 
 @test "batch preview display names are terminal-safe" {

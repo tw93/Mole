@@ -47,6 +47,20 @@ detect_mo() {
     fi
 }
 
+# One shell word for bash, zsh and fish. Plain paths stay as they are; %q is not
+# used because its $'...' form is not fish syntax.
+shell_quote() {
+    local value="$1" quote="'" escaped="'\\''"
+    case "$value" in
+        *[!A-Za-z0-9_@%+=:,./-]*) printf "'%s'" "${value//$quote/$escaped}" ;;
+        *) printf '%s' "$value" ;;
+    esac
+}
+
+xml_escape() {
+    printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
 write_raycast_script() {
     local target="$1"
     local title="$2"
@@ -54,8 +68,15 @@ write_raycast_script() {
     local mo_bin="$4"
     local subcommand="$5"
 
-    local cmd_for_applescript="${mo_bin//\\/\\\\}"
-    cmd_for_applescript="${cmd_for_applescript//\"/\\\"}"
+    # The terminal's shell parses the command again, so the path is quoted for
+    # that shell first, then for AppleScript, then for this file.
+    local mo_word mo_command mo_command_word applescript_word
+    mo_word=$(shell_quote "$mo_bin")
+    mo_command="${mo_word} ${subcommand}"
+    mo_command_word=$(shell_quote "$mo_command")
+    local command_for_applescript="${mo_command//\\/\\\\}"
+    command_for_applescript="${command_for_applescript//\"/\\\"}"
+    applescript_word=$(shell_quote "$command_for_applescript")
 
     cat > "$target" << EOF
 #!/bin/bash
@@ -79,9 +100,10 @@ set -euo pipefail
 echo "🐹 Running ${title}..."
 echo ""
 
-MO_BIN="${mo_bin}"
+MO_BIN=${mo_word}
 MO_SUBCOMMAND="${subcommand}"
-MO_BIN_ESCAPED="${cmd_for_applescript}"
+MO_COMMAND=${mo_command_word}
+MO_COMMAND_ESCAPED=${applescript_word}
 
 has_app() {
     local name="\$1"
@@ -131,7 +153,7 @@ launch_with_app() {
         Terminal)
             if command -v osascript >/dev/null 2>&1; then
                 osascript <<APPLESCRIPT
-set targetCommand to "\${MO_BIN_ESCAPED} \${MO_SUBCOMMAND}"
+set targetCommand to "\${MO_COMMAND_ESCAPED}"
 tell application "Terminal"
     do script targetCommand
     activate
@@ -143,7 +165,7 @@ APPLESCRIPT
         iTerm|iTerm2)
             if command -v osascript >/dev/null 2>&1; then
                 osascript <<APPLESCRIPT
-set targetCommand to "\${MO_BIN_ESCAPED} \${MO_SUBCOMMAND}"
+set targetCommand to "\${MO_COMMAND_ESCAPED}"
 tell application "iTerm2"
     activate
     try
@@ -167,49 +189,49 @@ APPLESCRIPT
             ;;
         Alacritty)
             if launcher_available "Alacritty" && command -v open >/dev/null 2>&1; then
-                open -na "Alacritty" --args -e /bin/zsh -lc "\"\${MO_BIN}\" \${MO_SUBCOMMAND}"
+                open -na "Alacritty" --args -e /bin/zsh -lc "\${MO_COMMAND}"
                 return \$?
             fi
             ;;
         Kitty)
             if has_bin "kitty"; then
-                kitty --hold /bin/zsh -lc "\"\${MO_BIN}\" \${MO_SUBCOMMAND}"
+                kitty --hold /bin/zsh -lc "\${MO_COMMAND}"
                 return \$?
             elif [[ -x "/Applications/kitty.app/Contents/MacOS/kitty" ]]; then
-                "/Applications/kitty.app/Contents/MacOS/kitty" --hold /bin/zsh -lc "\"\${MO_BIN}\" \${MO_SUBCOMMAND}"
+                "/Applications/kitty.app/Contents/MacOS/kitty" --hold /bin/zsh -lc "\${MO_COMMAND}"
                 return \$?
             fi
             ;;
         WezTerm)
             if has_bin "wezterm"; then
-                wezterm start -- /bin/zsh -lc "\"\${MO_BIN}\" \${MO_SUBCOMMAND}"
+                wezterm start -- /bin/zsh -lc "\${MO_COMMAND}"
                 return \$?
             elif [[ -x "/Applications/WezTerm.app/Contents/MacOS/wezterm" ]]; then
-                "/Applications/WezTerm.app/Contents/MacOS/wezterm" start -- /bin/zsh -lc "\"\${MO_BIN}\" \${MO_SUBCOMMAND}"
+                "/Applications/WezTerm.app/Contents/MacOS/wezterm" start -- /bin/zsh -lc "\${MO_COMMAND}"
                 return \$?
             fi
             ;;
         Ghostty)
             if launcher_available "Ghostty" && command -v open >/dev/null 2>&1; then
-                open -na "Ghostty" --args -e /bin/zsh -lc "\"\${MO_BIN}\" \${MO_SUBCOMMAND}; exec /bin/zsh -l"
+                open -na "Ghostty" --args -e /bin/zsh -lc "\${MO_COMMAND}; exec /bin/zsh -l"
                 return \$?
             fi
             ;;
         Hyper)
             if launcher_available "Hyper" && command -v open >/dev/null 2>&1; then
-                open -na "Hyper" --args /bin/zsh -lc "\"\${MO_BIN}\" \${MO_SUBCOMMAND}"
+                open -na "Hyper" --args /bin/zsh -lc "\${MO_COMMAND}"
                 return \$?
             fi
             ;;
         WindTerm)
             if launcher_available "WindTerm" && command -v open >/dev/null 2>&1; then
-                open -na "WindTerm" --args /bin/zsh -lc "\"\${MO_BIN}\" \${MO_SUBCOMMAND}"
+                open -na "WindTerm" --args /bin/zsh -lc "\${MO_COMMAND}"
                 return \$?
             fi
             ;;
         Warp)
             if launcher_available "Warp" && command -v open >/dev/null 2>&1; then
-                open -na "Warp" --args /bin/zsh -lc "\"\${MO_BIN}\" \${MO_SUBCOMMAND}"
+                open -na "Warp" --args /bin/zsh -lc "\${MO_COMMAND}"
                 return \$?
             fi
             ;;
@@ -237,7 +259,7 @@ fi
 
 echo "TERM environment variable not set and no launcher succeeded."
 echo "Run this manually:"
-echo "    \"\${MO_BIN}\" \${MO_SUBCOMMAND}"
+echo "    \${MO_COMMAND}"
 exit 1
 EOF
     chmod +x "$target"
@@ -308,7 +330,7 @@ create_alfred_workflow() {
         IFS="|" read -r subcommand title _ subtitle <<< "$entry"
         bundle="fun.tw93.mole.${subcommand}"
         keyword="${subcommand}"
-        command="\"${mo_bin}\" ${subcommand}"
+        command="$(xml_escape "$(shell_quote "$mo_bin") ${subcommand}")"
         local workflow_uid="user.workflow.$(uuid | LC_ALL=C tr '[:upper:]' '[:lower:]')"
         local input_uid
         local action_uid

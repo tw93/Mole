@@ -23,6 +23,13 @@ source "$SCRIPT_DIR/../lib/core/common.sh"
 # Restores cursor and clears temp files even when set -e aborts (#915).
 cleanup() {
     show_cursor 2> /dev/null || true
+    # Ctrl-C exits before perform_purge writes the end marker, as in bin/clean.sh.
+    if [[ "${_MOLE_OPLOG_RUN_COMMAND:-}" == "purge" ]]; then
+        local stats_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mole"
+        log_operation_session_end "purge" \
+            "$(cat "$stats_dir/purge_count" 2> /dev/null || echo "0")" \
+            "$(cat "$stats_dir/purge_stats" 2> /dev/null || echo "0")"
+    fi
     cleanup_temp_files
 }
 trap cleanup EXIT

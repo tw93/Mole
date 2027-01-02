@@ -821,10 +821,16 @@ func TestCorrectAPFSDiskUsageReportsFinderPurgeable(t *testing.T) {
 	})
 	finderDiskCachedAt = time.Time{}
 
-	commandExists = func(name string) bool { return name == "osascript" }
+	commandExists = func(name string) bool { return name == "/usr/bin/osascript" }
 	// Finder: 663.7 GB free of 1.8897 TB, i.e. statfs free (522.7 GB) plus
 	// 141 GB purgeable, matching the #1357 scenario.
 	runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name != "/usr/bin/osascript" {
+			t.Errorf("startup disk query ran %q, want the absolute system path", name)
+		}
+		if script := strings.Join(args, " "); strings.Contains(script, "tell application") {
+			t.Errorf("startup disk query sends an Apple event, which needs a permission: %s", script)
+		}
 		return "663700000000, 1889700000000", nil
 	}
 
@@ -844,6 +850,30 @@ func TestCorrectAPFSDiskUsageReportsFinderPurgeable(t *testing.T) {
 	}
 }
 
+// Runs the real script: it sends no Apple event, so it raises no prompt.
+func TestStartupDiskCapacityScriptReadsTheVolume(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the startup disk script is macOS-only")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := runCmd(ctx, osascriptBinary, "-l", "JavaScript", "-e", startupDiskCapacityScript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var free, total uint64
+	if _, err := fmt.Sscanf(out, "%d, %d", &free, &total); err != nil {
+		t.Fatalf("script printed %q: %v", out, err)
+	}
+	usage, err := disk.Usage("/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != usage.Total || free > total {
+		t.Fatalf("script read %d free of %d, want a total of %d", free, total, usage.Total)
+	}
+}
+
 func TestAPFSFinderFailureKeepsFallbackUntilRetry(t *testing.T) {
 	t.Setenv("MOLE_TEST_MODE", "")
 	t.Setenv("MOLE_TEST_NO_AUTH", "")
@@ -854,7 +884,7 @@ func TestAPFSFinderFailureKeepsFallbackUntilRetry(t *testing.T) {
 		finderDiskCachedAt, finderDiskFree, finderDiskTotal = oldAt, oldFree, oldTotal
 	})
 	finderDiskCachedAt = time.Time{}
-	commandExists = func(name string) bool { return name == "osascript" || name == "diskutil" }
+	commandExists = func(name string) bool { return name == "/usr/bin/osascript" || name == "diskutil" }
 	calls := 0
 	runCmd = func(_ context.Context, name string, _ ...string) (string, error) {
 		if name == "diskutil" {
@@ -863,6 +893,9 @@ func TestAPFSFinderFailureKeepsFallbackUntilRetry(t *testing.T) {
 		calls++
 		if calls == 2 {
 			return "", context.DeadlineExceeded
+		}
+		if calls == 4 {
+			return ", 100000000000", nil // macOS had no free figure.
 		}
 		return "40000000000, 100000000000", nil
 	}
@@ -879,7 +912,7 @@ func TestAPFSFinderFailureKeepsFallbackUntilRetry(t *testing.T) {
 	finderDiskCachedAt = time.Now().Add(-diskCacheTTL)
 	check(75e9, 0, 2) // Timeout falls back to diskutil.
 	check(75e9, 0, 2) // Backoff must not revive the expired sample.
-	commandExists = func(name string) bool { return name == "osascript" }
+	commandExists = func(name string) bool { return name == "/usr/bin/osascript" }
 	check(90e9, 0, 2) // Without diskutil, use raw statfs.
 	if _, _, err := getFinderStartupDiskFreeBytes(); err == nil {
 		t.Fatal("cached failure reported as a successful Finder reading")
@@ -887,6 +920,9 @@ func TestAPFSFinderFailureKeepsFallbackUntilRetry(t *testing.T) {
 	finderDiskCachedAt = time.Now().Add(-diskCacheTTL)
 	check(60e9, 30e9, 3)
 	check(60e9, 30e9, 3) // The new reading is cached again.
+	finderDiskCachedAt = time.Now().Add(-diskCacheTTL)
+	check(90e9, 0, 4)
+	check(90e9, 0, 4) // An answer without a figure backs off too.
 }
 
 func TestCorrectAPFSDiskUsageClampsPurgeableToZero(t *testing.T) {
@@ -911,7 +947,7 @@ func TestCorrectAPFSDiskUsageClampsPurgeableToZero(t *testing.T) {
 	})
 	finderDiskCachedAt = time.Time{}
 
-	commandExists = func(name string) bool { return name == "osascript" }
+	commandExists = func(name string) bool { return name == "/usr/bin/osascript" }
 	// Finder free below the statfs free means there is no purgeable space.
 	runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
 		return "500000000000, 1889700000000", nil
@@ -947,12 +983,12 @@ func TestCorrectAPFSDiskUsageSkipsFinderUnderTestMode(t *testing.T) {
 			})
 			finderDiskCachedAt = time.Time{}
 
-			commandExists = func(name string) bool { return name == "osascript" || name == "diskutil" }
+			commandExists = func(name string) bool { return name == "/usr/bin/osascript" || name == "diskutil" }
 			var ran []string
 			runCmd = func(ctx context.Context, name string, args ...string) (string, error) {
 				ran = append(ran, name)
 				switch name {
-				case "osascript":
+				case "/usr/bin/osascript":
 					return "663700000000, 1889700000000", nil
 				case "diskutil":
 					return "<dict><key>APFSContainerFree</key><integer>600000000000</integer></dict>", nil
@@ -966,8 +1002,8 @@ func TestCorrectAPFSDiskUsageSkipsFinderUnderTestMode(t *testing.T) {
 			used, _, purgeable := correctAPFSDiskUsage("/", total, rawUsed, rawFree)
 
 			for _, name := range ran {
-				if name == "osascript" {
-					t.Fatalf("%s=1 must not send Apple events to Finder, ran %v", env, ran)
+				if name == "/usr/bin/osascript" {
+					t.Fatalf("%s=1 must not start osascript, ran %v", env, ran)
 				}
 			}
 			// Positive trace: the diskutil tier answered instead.

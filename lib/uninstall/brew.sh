@@ -45,7 +45,8 @@ _mole_brew_probe() {
         export -f brew
     fi
 
-    HOMEBREW_NO_ENV_HINTS=1 run_with_timeout "$duration" \
+    # brew info downloads each cask's install counts, which no caller reads.
+    HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_ANALYTICS=1 run_with_timeout "$duration" \
         /bin/bash --noprofile --norc -c 'brew "$@"' mole-brew-probe "$@"
 }
 
@@ -114,8 +115,10 @@ _mole_brew_detection_list() {
 # token's block is stored in its own file, so an ownership check for one cask
 # never reads another cask's output. A chunk whose output does not split into
 # exactly its tokens' blocks in request order can be retried in smaller groups
-# within one inspection budget. A failed chunk leaves tokens to the per-token
-# probe; a signal cancels. A timed-out initial chunk marks its tokens unknown,
+# within one inspection budget. A chunk Homebrew refuses over one cask from an
+# untrusted tap is asked again without that cask, which counts as a failed
+# lookup. Any other failed chunk leaves its tokens to the per-token probe; a
+# signal cancels. A timed-out initial chunk marks its tokens unknown,
 # as a timed-out per-token probe would, which `--list` shows as no cask. The
 # uninstall scan passes --timeout-to-probe instead: there an unknown owner
 # aborts the whole batch, so a chunk that shared one budget across up to 16
@@ -169,7 +172,8 @@ _mole_brew_prefetch_cask_info() {
     fi
     [[ "${_MOLE_BREW_BATCH_LIST_READY:-0}" == 1 && "${_MOLE_BREW_BATCH_LIST_RC:-1}" -eq 0 ]] || return 0
     [[ -n "${_MOLE_BREW_BATCH_INFO_DIR:-}" && -d "$_MOLE_BREW_BATCH_INFO_DIR" ]] || return 0
-    mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR/ok" "$_MOLE_BREW_BATCH_INFO_DIR/timeout" || return 0
+    mkdir -p "$_MOLE_BREW_BATCH_INFO_DIR/ok" "$_MOLE_BREW_BATCH_INFO_DIR/timeout" \
+        "$_MOLE_BREW_BATCH_INFO_DIR/refused" || return 0
 
     local -a list_tokens=() list_lower=() bundle_names=() base_names=() lower_names=()
     local -a room_names=() room_tokens=() candidates=()
@@ -234,14 +238,14 @@ _mole_brew_prefetch_cask_info() {
     unset -f _mole_brew_add_info_candidate
 
     _MOLE_BREW_BATCH_INFO_READY=1
-    local start=0 total=${#candidates[@]} split_deadline=""
-    while [[ $start -lt $total ]]; do
+    local start=0 split_deadline="" error_file="$_MOLE_BREW_BATCH_INFO_DIR/error"
+    while [[ $start -lt ${#candidates[@]} ]]; do
         local -a chunk=("${candidates[@]:$start:$MOLE_BREW_INFO_CHUNK_SIZE}")
-        start=$((start + MOLE_BREW_INFO_CHUNK_SIZE))
+        start=$((start + ${#chunk[@]}))
         local duration="" info_rc=0 info_output=""
         duration=$(_mole_timeout_with_deadline "$MOLE_TIMEOUT_PKG_LIST_SEC" "${_MOLE_UNINSTALL_DISCOVERY_DEADLINE:-}") || info_rc=$?
         if [[ $info_rc -eq 0 ]]; then
-            info_output=$(_mole_brew_probe "$duration" info --cask "${chunk[@]}" 2> /dev/null) || info_rc=$?
+            info_output=$(_mole_brew_probe "$duration" info --cask "${chunk[@]}" 2> "$error_file") || info_rc=$?
         fi
         [[ $info_rc -lt 128 ]] || return "$info_rc"
         if mole_rc_timeout "$info_rc"; then
@@ -251,7 +255,23 @@ _mole_brew_prefetch_cask_info() {
             done
             continue
         fi
-        [[ $info_rc -eq 0 ]] || continue
+        if [[ $info_rc -ne 0 ]]; then
+            [[ "$(< "$error_file")" =~ "Refusing to load cask "[^[:space:]]+/([^/[:space:]]+)" from untrusted tap " ]] || continue
+            local refused="${BASH_REMATCH[1]}"
+            local -a rest=()
+            for token in "${chunk[@]}"; do
+                if [[ "$token" == "$refused" ]]; then
+                    : > "$_MOLE_BREW_BATCH_INFO_DIR/refused/$token" || return 1
+                else
+                    rest+=("$token")
+                fi
+            done
+            # A name outside this chunk must not queue the same chunk forever.
+            if [[ ${#rest[@]} -ge 2 && ${#rest[@]} -lt ${#chunk[@]} ]]; then
+                candidates+=("${rest[@]}")
+            fi
+            continue
+        fi
 
         local store_rc=0
         _mole_brew_store_info_chunk "$info_output" "${chunk[@]}" || store_rc=$?
@@ -286,14 +306,16 @@ _mole_brew_prefetch_cask_info() {
     return 0
 }
 
-# `brew info --cask <token>` for the ownership checks: a prefetched slice
-# when list mode stored one, otherwise a fresh bounded probe.
+# `brew info --cask <token>` for the ownership checks: what the prefetch
+# learned (a stored slice, a timeout or an untrusted-tap refusal, which
+# Homebrew would repeat), otherwise a fresh bounded probe.
 _mole_brew_cask_info() {
     local token="$1"
     if [[ "${_MOLE_BREW_BATCH_INFO_READY:-0}" == 1 ]] && _mole_brew_info_token_is_storable "$token"; then
         if [[ -e "$_MOLE_BREW_BATCH_INFO_DIR/timeout/$token" ]]; then
             return 124
         fi
+        [[ ! -e "$_MOLE_BREW_BATCH_INFO_DIR/refused/$token" ]] || return 1
         if [[ -f "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token" ]]; then
             cat -- "$_MOLE_BREW_BATCH_INFO_DIR/ok/$token"
             return
@@ -364,6 +386,28 @@ _extract_cask_token_from_path() {
 
     return 1
 }
+
+# Homebrew leaves a link at an app's staged path, pointing where it put the
+# app. When cask $1 has such app links and none leads to app $2, its copy is a
+# different install, so neither a shared name nor $2's path inside a longer one
+# in `brew info` proves anything. The second pattern is for archives that keep
+# the app in a folder; a linked folder there can lead into an app, whose own
+# links were not staged. A subshell, so inherited glob settings cannot hide links.
+_mole_brew_staged_elsewhere() (
+    local token="$1" app_path="$2" room link elsewhere=1
+    local GLOBIGNORE=""
+    set +f
+    shopt -u failglob
+    while IFS= read -r room; do
+        [[ -n "$room" ]] || continue
+        for link in "$room/$token"/*/*.[aA][pP][pP] "$room/$token"/*/*/*.[aA][pP][pP]; do
+            [[ -L "$link" && ! -L "${link%/*}" ]] || continue
+            [[ "$link" -ef "$app_path" ]] && return 1
+            elsewhere=0
+        done
+    done < <(_mole_brew_caskroom_roots)
+    return "$elsewhere"
+)
 
 # Stage 1: Deterministic detection via fully resolved path
 # Fast, no false positives - follows all symlinks
@@ -467,6 +511,7 @@ _detect_cask_via_caskroom_search() {
             return 2
         fi
         if [[ -n "$app_path" ]]; then
+            ! _mole_brew_staged_elsewhere "${uniq[0]}" "$app_path" || return 1
             if grep -qF "$app_path" <<< "$info_output"; then
                 :
             elif [[ "$app_path" == "/Applications/$app_bundle_name" ]] && grep -qF "$app_bundle_name" <<< "$info_output"; then
@@ -575,6 +620,7 @@ _detect_cask_via_brew_list() {
     info_output=$(_mole_brew_cask_info "$cask_name" 2> /dev/null) || info_rc=$?
     mole_rc_timeout_or_signal "$info_rc" && return "$info_rc"
     [[ $info_rc -eq 0 ]] || return 2
+    ! _mole_brew_staged_elsewhere "$cask_name" "$app_path" || return 1
     if grep -qF "$app_path" <<< "$info_output"; then
         echo "$cask_name"
         return 0

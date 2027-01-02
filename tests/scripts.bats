@@ -497,6 +497,49 @@ tell application \"Terminal\"
 end tell" ]
 }
 
+@test "generated launchers run a binary whose path holds shell and XML characters" {
+    # shellcheck disable=SC2016 # Literal folder name, not an expansion.
+    local fake_bin="$HOME/a b\$(touch pwned)\`touch pwned\`\"q\" it's \\ & <t>"
+    local tools="$HOME/launcher-tools"
+    mkdir -p "$fake_bin" "$tools" "$HOME/alfred/workflows"
+    # shellcheck disable=SC2016 # Written into the stub, expanded when it runs.
+    printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$HOME/mo-calls"\n' > "$fake_bin/mo"
+    # shellcheck disable=SC2016 # Written into the stubs, expanded when they run.
+    printf '#!/bin/bash\nshift\nexec "$@"\n' > "$tools/kitty"
+    # shellcheck disable=SC2016 # Same.
+    printf '#!/bin/bash\ncat > "$HOME/terminal.applescript"\n' > "$tools/osascript"
+    chmod +x "$fake_bin/mo" "$tools/kitty" "$tools/osascript"
+    cd "$HOME" || return 1
+
+    run env ALFRED_PREFS_DIR="$HOME/alfred" TERM=dumb PATH="$fake_bin:/usr/bin:/bin" \
+        "$PROJECT_ROOT/scripts/setup-quick-launchers.sh"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local launcher="$HOME/Library/Application Support/Raycast/script-commands/mole-status.sh"
+
+    run env TERM=dumb MO_LAUNCHER_APP=Kitty PATH="$tools:/usr/bin:/bin" "$launcher"
+    [ "$status" -eq 0 ] || { echo "Kitty: $output"; return 1; }
+    [ "$(cat "$HOME/mo-calls")" = "status" ] || { echo "Kitty did not run mo"; return 1; }
+
+    # Terminal types the decoded AppleScript string into the login shell.
+    run env TERM=dumb MO_LAUNCHER_APP=Terminal PATH="$tools:/usr/bin:/bin" "$launcher"
+    [ "$status" -eq 0 ] || { echo "Terminal: $output"; return 1; }
+    local typed
+    typed=$(sed -n -e '1s/^set targetCommand to "\(.*\)"$/\1/' -e '1s/\\\(.\)/\1/gp' "$HOME/terminal.applescript")
+    run /bin/bash -c "$typed"
+    [ "$status" -eq 0 ] || { echo "typed <$typed>: $output"; return 1; }
+
+    local plist script
+    for plist in "$HOME/alfred/workflows"/*/info.plist; do
+        /usr/bin/plutil -lint -s "$plist" || return 1
+        script=$(/usr/bin/plutil -extract objects.1.config.script raw -o - "$plist")
+        run /bin/bash -c "$script"
+        [ "$status" -eq 0 ] || { echo "Alfred <$script>: $output"; return 1; }
+    done
+    [ "$(sort "$HOME/mo-calls" | uniq -c | tr -s ' \n' ' ')" = " 1 analyze 1 clean 1 optimize 3 status 1 uninstall " ] ||
+        { cat "$HOME/mo-calls"; return 1; }
+    [ ! -e "$HOME/pwned" ] || { echo "a substitution in the path ran"; return 1; }
+}
+
 @test "install.sh supports dev branch installs" {
     run env PROJECT_ROOT="$PROJECT_ROOT" /bin/bash --noprofile --norc <<'EOF'
 set -euo pipefail
