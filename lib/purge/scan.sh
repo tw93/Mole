@@ -345,7 +345,11 @@ mole_purge_has_authored() {
 
 # node_modules a package manager can put back: a lockfile beside it and the
 # manager's own install record inside, with no package edits after that record.
-# Ignore Finder view metadata when checking those edits. 0 = keep.
+# Ignore Finder view metadata when checking those edits, and what pnpm writes
+# after its own record: its current lockfile, the workspace state and the
+# shims directly in .bin, scripts where npm makes links (tw93/Mole#2827). Every
+# shim of pnpm 9 to 12 is executable and has a line that starts a program under
+# "$basedir with "$@"; another file there is the user's. 0 = keep.
 mole_purge_node_modules_kept() {
     local path="$1" project="${1%/*}" pair lock record marker="" out rc=0
     for pair in package-lock.json:.package-lock.json npm-shrinkwrap.json:.package-lock.json \
@@ -364,9 +368,17 @@ mole_purge_node_modules_kept() {
     vite_pat=$(printf '%s' "$path/.vite" | sed 's/[][*?\\]/\\&/g')
     vite_temp_pat=$(printf '%s' "$path/.vite-temp" | sed 's/[][*?\\]/\\&/g')
     vitest_pat=$(printf '%s' "$path/.vitest-cache" | sed 's/[][*?\\]/\\&/g')
+    local -a not_edit=()
+    if [[ "${marker##*/}" == .modules.yaml ]]; then
+        local top_pat="${cache_pat%.cache}"
+        # shellcheck disable=SC2016 # The shim's own text, not a variable here.
+        not_edit=(! -path "$top_pat.pnpm/lock.yaml" ! -path "$top_pat.pnpm-workspace-state-v1.json"
+            ! \( -perm -u+x -path "$top_pat.bin/*" ! -path "$top_pat.bin/*/*"
+            -exec grep -qE '^ *(exec [^<>|;&]*)?"\$basedir[^<>|;&]*"\$@"$' {} \; \))
+    fi
     out=$(mole_c timeout "$MOLE_PURGE_PROBE_TIMEOUT" find "$path" \
-        \( -path "$cache_pat" -o -path "$vite_pat" -o -path "$vite_temp_pat" -o -path "$vitest_pat" \) -prune -o \
-        -type f ! -name '.DS_Store' -newer "$marker" -print -quit 2> /dev/null) || rc=$?
+        -type d \( -path "$cache_pat" -o -path "$vite_pat" -o -path "$vite_temp_pat" -o -path "$vitest_pat" \) -prune -o \
+        -type f ! -name '.DS_Store' -newer "$marker" "${not_edit[@]}" -print -quit 2> /dev/null) || rc=$?
     [[ $rc -eq 0 ]] || return 0
     [[ -n "$out" ]]
 }

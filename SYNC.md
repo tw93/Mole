@@ -282,6 +282,10 @@ Mole CLI (Linux) implements the cross-process cache contract from Mole CLI (macO
 
 Mole CLI (Linux) also follows Mole CLI (macOS) [#2406](https://github.com/tw93/Mole/pull/2406) in taking the file lock before the in-process mutex. `TestOverviewReadWhileWriterWaitsForFileLock` checks that a reader gets the last complete snapshot while the writer waits and the new value after it finishes.
 
+## pnpm installs in purge
+
+Mole CLI (Linux) implements Mole CLI (macOS) [#2828](https://github.com/tw93/Mole/pull/2828) in `mole_purge_node_modules_kept`: the lockfile, workspace state and shims pnpm writes after `.modules.yaml` are not edits. It is stricter than `main` in `.bin`: only an executable script with a line that starts a program under `"$basedir` with `"$@"` counts as a shim, so other files the user put there keep the folder. `node_modules ignores the files pnpm writes after its install record (#2827)` in `tests/purge.bats` covers both sides.
+
 ## Status proxy credentials
 
 Mole CLI (Linux) implements the credential part of Mole CLI (macOS) [#2577](https://github.com/tw93/Mole/pull/2577) in `cmd/status/metrics_network.go`. When an unescaped `%` or `[` in the password makes `url.Parse` reject a proxy variable, `mo status --json` now reports only the host, as on `main`, instead of the whole value. `TestCollectProxyFromEnvNeverLeaksCredentialsOnParseFailure` fails on the previous code. The IPv6 part of #2577 is Not applicable: it is for hosts read from `scutil --proxy`, and nothing here calls `joinHostPort`.
