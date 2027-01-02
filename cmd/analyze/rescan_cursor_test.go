@@ -137,13 +137,14 @@ func TestOverviewFinalSortKeepsSelectedPath(t *testing.T) {
 		{Name: "Home", Path: `C:\Users\t`, Size: 100e9, IsDir: true},
 		{Name: "Program Files", Path: `C:\Program Files`, Size: 20e9, IsDir: true},
 		{Name: "Windows", Path: `C:\Windows`, Size: -1, IsDir: true},
+		{Name: "Cache", Path: `C:\Cache`, Size: 50e9, IsDir: true},
 	}}
 	publication := newScanPublication(t.Context(), nil)
 	m.overviewScanningSet = map[string]*scanPublication{`C:\Windows`: publication}
 
 	updated, _ := m.Update(overviewSizeMsg{Path: `C:\Windows`, Size: 50e9, publication: publication})
 	m = updated.(model)
-	if m.entries[1].Path != `C:\Windows` {
+	if m.entries[1].Path != `C:\Cache` || m.entries[2].Path != `C:\Windows` {
 		t.Fatalf("rows were not sorted: %#v", m.entries)
 	}
 	if got := m.selectedEntryPath(); got != `C:\Program Files` {

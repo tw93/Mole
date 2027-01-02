@@ -272,8 +272,14 @@ func TestWarmedDirectorySummaryRefreshesBeforeBrowsing(t *testing.T) {
 		}
 	}
 	m := completeListing(t, newModel(root, false))
-	if cached := m.cache[child]; !cached.NeedsRefresh || len(cached.Entries) > maxEntries {
+	cached := m.cache[child]
+	if !cached.NeedsRefresh || len(cached.Entries) != maxEntries {
 		t.Fatalf("recursive summary must stay bounded and refresh on entry: %+v", cached)
+	}
+	for i, entry := range cached.Entries {
+		if want := fmt.Sprintf("item-%02d", i); entry.Name != want {
+			t.Fatalf("summary row %d = %q, want %q", i, entry.Name, want)
+		}
 	}
 	next, cmd := m.enterSelectedDir()
 	m = next.(model)
@@ -284,6 +290,11 @@ func TestWarmedDirectorySummaryRefreshesBeforeBrowsing(t *testing.T) {
 	m = completeListing(t, m)
 	if len(m.entries) != 36 {
 		t.Fatalf("child listing kept only %d rows", len(m.entries))
+	}
+	for i, entry := range cached.Entries {
+		if m.entries[i].Path != entry.Path {
+			t.Fatalf("refresh changed row %d from %q to %q", i, entry.Name, m.entries[i].Name)
+		}
 	}
 	next, _ = m.goBack()
 	m = next.(model)

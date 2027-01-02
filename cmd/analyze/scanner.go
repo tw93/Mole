@@ -314,7 +314,7 @@ func scanPathConcurrentWithLimit(ctx context.Context, root string, entryLimit in
 				allEntries = append(allEntries, entry)
 			} else if entriesHeap.Len() < entryLimit {
 				heap.Push(entriesHeap, entry)
-			} else if entry.Size > (*entriesHeap)[0].Size {
+			} else if last := (*entriesHeap)[0]; sizePathBefore(entry.Size, entry.Path, last.Size, last.Path) {
 				heap.Pop(entriesHeap)
 				heap.Push(entriesHeap, entry)
 			}
@@ -323,16 +323,7 @@ func scanPathConcurrentWithLimit(ctx context.Context, root string, entryLimit in
 	go func() {
 		defer collectorWg.Done()
 		for file := range largeFileChan {
-			if largeFilesHeap.Len() < maxLargeFiles {
-				heap.Push(largeFilesHeap, file)
-				if largeFilesHeap.Len() == maxLargeFiles {
-					atomic.StoreInt64(&largeFileMinSize, (*largeFilesHeap)[0].Size)
-				}
-			} else if file.Size > (*largeFilesHeap)[0].Size {
-				heap.Pop(largeFilesHeap)
-				heap.Push(largeFilesHeap, file)
-				atomic.StoreInt64(&largeFileMinSize, (*largeFilesHeap)[0].Size)
-			}
+			pushLargeFile(largeFilesHeap, file, &largeFileMinSize)
 		}
 	}()
 

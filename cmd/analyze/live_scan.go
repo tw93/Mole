@@ -452,10 +452,10 @@ func collectLiveLargeFiles(initial []fileEntry, largeFileChan <-chan fileEntry, 
 	h := &largeFileHeap{}
 	heap.Init(h)
 	for _, file := range initial {
-		pushLiveLargeFile(h, file, largeFileMinSize)
+		pushLargeFile(h, file, largeFileMinSize)
 	}
 	for file := range largeFileChan {
-		pushLiveLargeFile(h, file, largeFileMinSize)
+		pushLargeFile(h, file, largeFileMinSize)
 	}
 	files := make([]fileEntry, h.Len())
 	for i := range slices.Backward(files) {
@@ -464,7 +464,7 @@ func collectLiveLargeFiles(initial []fileEntry, largeFileChan <-chan fileEntry, 
 	done <- files
 }
 
-func pushLiveLargeFile(h *largeFileHeap, file fileEntry, largeFileMinSize *int64) {
+func pushLargeFile(h *largeFileHeap, file fileEntry, largeFileMinSize *int64) {
 	if h.Len() < maxLargeFiles {
 		heap.Push(h, file)
 		if h.Len() == maxLargeFiles {
@@ -472,7 +472,7 @@ func pushLiveLargeFile(h *largeFileHeap, file fileEntry, largeFileMinSize *int64
 		}
 		return
 	}
-	if file.Size > (*h)[0].Size {
+	if last := (*h)[0]; sizePathBefore(file.Size, file.Path, last.Size, last.Path) {
 		heap.Pop(h)
 		heap.Push(h, file)
 		atomic.StoreInt64(largeFileMinSize, (*h)[0].Size)
@@ -491,14 +491,14 @@ func waitLiveScanEventCmd(events <-chan liveScanEventMsg) tea.Cmd {
 
 func sortDirEntriesBySize(entries []dirEntry) {
 	sort.SliceStable(entries, func(i, j int) bool {
-		return entries[i].Size > entries[j].Size
+		return sizePathBefore(entries[i].Size, entries[i].Path, entries[j].Size, entries[j].Path)
 	})
 }
 
 func topLargeFiles(files []fileEntry) []fileEntry {
 	if len(files) <= maxLargeFiles {
 		sort.SliceStable(files, func(i, j int) bool {
-			return files[i].Size > files[j].Size
+			return sizePathBefore(files[i].Size, files[i].Path, files[j].Size, files[j].Path)
 		})
 		return files
 	}
@@ -506,7 +506,7 @@ func topLargeFiles(files []fileEntry) []fileEntry {
 	heap.Init(h)
 	var minSize int64 = largeFileWarmupMinSize
 	for _, file := range files {
-		pushLiveLargeFile(h, file, &minSize)
+		pushLargeFile(h, file, &minSize)
 	}
 	top := make([]fileEntry, h.Len())
 	for i := range slices.Backward(top) {

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -300,9 +299,7 @@ func (m *model) sortOverviewEntriesBySize() {
 	if m.selected > 0 {
 		selectedPath = m.selectedEntryPath()
 	}
-	sort.SliceStable(m.entries, func(i, j int) bool {
-		return m.entries[i].Size > m.entries[j].Size
-	})
+	sortDirEntriesBySize(m.entries)
 	if selectedPath != "" {
 		m.selectEntryPath(selectedPath)
 	}
