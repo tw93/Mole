@@ -36,13 +36,13 @@ clear_screen() { printf '\033[2J\033[H'; }
 hide_cursor() { [[ -t 1 ]] && printf '\033[?25l' >&2 || true; }
 show_cursor() { [[ -t 1 ]] && printf '\033[?25h' >&2 || true; }
 
-# Columns of the terminal window: COLUMNS when it is a plain width of up to four
-# digits, else what stty reads, else nothing. Captured with stderr discarded,
-# the macOS tput answers 80 whatever the window is, so it cannot be asked.
+# A valid COLUMNS wins. On a terminal, use the width from the caller's
+# stty size ($1) or read it here. Without stderr, macOS tput reports 80
+# regardless of the window size.
 mole_window_columns() {
     local columns="${COLUMNS:-}" width='^[1-9][0-9]{0,3}$'
     if ! [[ "$columns" =~ $width ]] && { [[ -t 0 ]] || [[ -t 2 ]]; }; then
-        columns=$(stty size < /dev/tty 2> /dev/null | awk '{print $2}')
+        columns="${1:-$(stty size < /dev/tty 2> /dev/null | awk '{print $2}')}"
     fi
     if [[ "$columns" =~ $width ]]; then
         echo "$columns"
@@ -51,10 +51,10 @@ mole_window_columns() {
 
 # Columns to lay a menu out for: a usable COLUMNS, else tput's answer, or the
 # window plus $1 when that is less, so a window that holds the usual layout
-# draws it unchanged.
+# draws it unchanged. Pass the measured window width in $2 if available.
 mole_menu_columns() {
     local columns window
-    window=$(mole_window_columns)
+    window=$(mole_window_columns "${2:-}")
     if [[ -n "$window" && "${COLUMNS:-}" == "$window" ]]; then
         echo "$window"
         return

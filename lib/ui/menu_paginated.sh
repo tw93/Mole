@@ -39,7 +39,7 @@ _pm_get_terminal_height() {
 
 # Calculate dynamic items per page based on terminal height
 _pm_calculate_items_per_page() {
-    local term_height=$(_pm_get_terminal_height)
+    local term_height="${2:-$(_pm_get_terminal_height)}"
     # Header, two blank rows and a cursor row, plus the measured controls.
     local reserved=$((4 + ${1:-2}))
     local available=$((term_height - reserved))
@@ -348,12 +348,10 @@ paginated_multi_select() {
 
     # Print footer lines wrapping only at separators
     _print_wrapped_controls() {
-        local sep="$1"
-        shift
+        local cols sep="$2"
+        cols="${1:-$(mole_menu_columns)}"
+        shift 2
         local -a segs=("$@")
-
-        local cols
-        cols=$(mole_menu_columns)
 
         local line="" s candidate
         local clear_line=$'\r\033[2K'
@@ -576,7 +574,7 @@ paginated_multi_select() {
             local page_current=$((top_index / items_per_page + 1))
             local page_total=$(((visible_count + items_per_page - 1) / items_per_page))
             local cols
-            cols=$(mole_menu_columns)
+            cols="${1:-$(mole_menu_columns)}"
             local base_counts="(${visible_count}/$total_items; $selected_count selected"
             local page_frag=""
             if ((page_total > 1)); then
@@ -618,7 +616,7 @@ paginated_multi_select() {
             local page_current=$((top_index / items_per_page + 1))
             local page_total=$(((visible_count + items_per_page - 1) / items_per_page))
             local cols
-            cols=$(mole_menu_columns)
+            cols="${1:-$(mole_menu_columns)}"
             local counts="${selected_count}/${total_items} selected"
             local page_frag=""
             if ((page_total > 1)); then
@@ -740,7 +738,7 @@ paginated_multi_select() {
         local filter_ctrl="${GRAY}/ Search${NC}"
 
         local term_width
-        term_width=$(mole_menu_columns)
+        term_width="${1:-$(mole_menu_columns)}"
         local -a controls=() optional_controls=()
         if [[ -n "${MOLE_READ_KEY_FORCE_CHAR:-}" ]]; then
             local -a _segs_filter=("${GRAY}Enter Apply${NC}" "${GRAY}Backspace${NC}" "${GRAY}Ctrl+U Clear${NC}" "${GRAY}Esc Clear${NC}")
@@ -778,22 +776,30 @@ paginated_multi_select() {
             done
             controls=("${kept[@]}")
         done
-        _print_wrapped_controls "$sep" "${controls[@]}"
+        _print_wrapped_controls "${1:-}" "$sep" "${controls[@]}"
     }
 
     # Draw the complete menu
     draw_menu() {
         local controls control_line control_rows=0
-        controls=$(render_controls 2>&1)
+        # Share a successful size read for this redraw only. With redirected
+        # input the captured controls and the header can see different terminals.
+        local frame_cols="" frame_rows="" size
+        if [[ -t 0 ]] && size=$(stty size 2> /dev/null < /dev/tty); then
+            IFS=$' \t' read -r frame_rows frame_cols _ <<< "$size"
+            [[ "$frame_rows" =~ ^[1-9][0-9]{0,4}$ ]] || frame_rows=""
+            frame_cols=$(mole_menu_columns 0 "$frame_cols")
+        fi
+        controls=$(render_controls "$frame_cols" 2>&1)
         while IFS= read -r control_line; do
             control_rows=$((control_rows + 1))
         done <<< "$controls"
-        items_per_page=$(_pm_calculate_items_per_page "$control_rows")
+        items_per_page=$(_pm_calculate_items_per_page "$control_rows" "$frame_rows")
         local clear_line=$'\r\033[2K'
 
         printf "\033[H" >&2
 
-        draw_header
+        draw_header "$frame_cols"
 
         # Visible slice
         local visible_total=${#view_indices[@]}
