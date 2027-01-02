@@ -2437,7 +2437,7 @@ clean_dev_typescript() {
 clean_dev_frontend() {
     clean_dev_typescript
     safe_clean ~/.cache/electron/* "Electron cache"
-    safe_clean ~/.cache/node-gyp/* "node-gyp cache"
+    safe_clean "$HOME/Library/Caches/node-gyp"/* "$HOME/.cache/node-gyp"/* "node-gyp cache"
     safe_clean ~/.node-gyp/* "node-gyp build cache"
     safe_clean ~/.turbo/cache/* "Turbo cache"
     safe_clean ~/.vite/cache/* "Vite cache"

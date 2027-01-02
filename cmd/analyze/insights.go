@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,7 @@ func createInsightEntries() []dirEntry {
 	if home == "" {
 		return nil
 	}
+	gate := currentConsentGate()
 
 	var entries []dirEntry
 
@@ -69,18 +71,25 @@ func createInsightEntries() []dirEntry {
 		{"Gradle Cache", filepath.Join(home, ".gradle", "caches")},
 		{"CocoaPods Cache", filepath.Join(home, "Library", "Caches", "CocoaPods")},
 	}
-	if matches, err := filepath.Glob(filepath.Join(home, "Library", "Group Containers", "*dev.orbstack", "data")); err == nil {
-		for _, match := range matches {
-			if info, statErr := os.Stat(match); statErr == nil && info.IsDir() {
-				cleanablePaths = append(cleanablePaths, struct {
-					name string
-					path string
-				}{"OrbStack Data", match})
-				break
+	if !gate.isBlocked(filepath.Join(home, "Library", "Group Containers")) {
+		if matches, err := filepath.Glob(filepath.Join(home, "Library", "Group Containers", "*dev.orbstack", "data")); err == nil {
+			for _, match := range matches {
+				if !gate.isBlocked(match) {
+					if info, statErr := os.Stat(match); statErr == nil && info.IsDir() {
+						cleanablePaths = append(cleanablePaths, struct {
+							name string
+							path string
+						}{"OrbStack Data", match})
+						break
+					}
+				}
 			}
 		}
 	}
 	for _, c := range cleanablePaths {
+		if gate.isBlocked(c.path) {
+			continue
+		}
 		if info, err := os.Stat(c.path); err == nil && info.IsDir() {
 			entries = append(entries, dirEntry{
 				Name:  c.name,
@@ -119,6 +128,10 @@ func isOldDownloadsOverviewPath(path string) bool {
 // measureOldDownloads calculates total size of files in a directory
 // that haven't been modified in the given number of days.
 func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, error) {
+	gate := currentConsentGate()
+	if gate.isBlocked(dir) {
+		return 0, &os.PathError{Op: "open", Path: dir, Err: fs.ErrPermission}
+	}
 	ctx, cancel := context.WithTimeout(ctx, overviewDuTimeout)
 	defer cancel()
 	var failures scanFailures
@@ -143,6 +156,11 @@ func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, e
 		if strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
+		fullPath := filepath.Join(dir, entry.Name())
+		if gate.isBlocked(fullPath) {
+			failures.record(&os.PathError{Op: "open", Path: fullPath, Err: fs.ErrPermission})
+			continue
+		}
 
 		info, err := entry.Info()
 		if err != nil {
@@ -151,7 +169,6 @@ func measureOldDownloads(ctx context.Context, dir string, daysOld int) (int64, e
 		}
 
 		if info.ModTime().Before(cutoff) {
-			fullPath := filepath.Join(dir, entry.Name())
 			if entry.IsDir() {
 				// du -x on a mount point measures the mounted volume, which
 				// is not part of Downloads.

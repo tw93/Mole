@@ -7023,3 +7023,101 @@ EOF
     [[ "$output" != *"Application Support logs/caches"* ]] || { echo "$output"; return 1; }
     rm -rf "$test_home"
 }
+
+@test "SwiftUI dropped-file copies survive top-level and container cache sweeps under default and custom whitelists" {
+    local test_home="$HOME/swiftui-drag-home"
+    rm -rf "$test_home" # SAFE: test-owned directory under fixture HOME
+    local top_drag="$test_home/Library/Caches/com.apple.SwiftUI.Drag-550E8400-E29B-41D4-A716-446655440000"
+    local top_ordinary="$test_home/Library/Caches/com.example.ordinary"
+    local box_root="$test_home/Library/Containers/com.example.sandbox"
+    local box_drag="$box_root/Data/Library/Caches/com.apple.SwiftUI.Drag-660E8400-E29B-41D4-A716-446655440000"
+    local box_ordinary="$box_root/Data/Library/Caches/com.example.sandbox"
+    local grp_root="$test_home/Library/Group Containers/group.com.example.shared"
+    local grp_lib_drag="$grp_root/Library/Caches/com.apple.SwiftUI.Drag-770E8400-E29B-41D4-A716-446655440000"
+    local grp_direct_drag="$grp_root/Caches/com.apple.SwiftUI.Drag-880E8400-E29B-41D4-A716-446655440000"
+    local grp_ordinary="$grp_root/Library/Caches/ordinary.tmp"
+
+    mkdir -p "$top_drag" "$top_ordinary" "$box_drag" "$box_ordinary" \
+        "$grp_lib_drag" "$grp_direct_drag" "$test_home/.config/mole"
+    printf 'only-copy-video\n' > "$top_drag/Movie.mov"
+    printf 'cache\n' > "$top_ordinary/blob.bin"
+    printf 'only-copy-pdf\n' > "$box_drag/Report.pdf"
+    printf 'box-cache\n' > "$box_ordinary/cache.db"
+    printf 'only-copy-photo\n' > "$grp_lib_drag/Photo.heic"
+    printf 'only-copy-note\n' > "$grp_direct_drag/Note.txt"
+    printf 'grp-cache\n' > "$grp_ordinary"
+    printf '%s\n' "$test_home/.cache/keep-custom/*" > "$test_home/.config/mole/whitelist"
+    mole_test_fake_command lsof 'exit 1'
+
+    run env HOME="$test_home" PROJECT_ROOT="$PROJECT_ROOT" MOLE_TEST_NO_AUTH=1 \
+        /bin/bash --noprofile --norc <<'EOF'
+set -euo pipefail
+source "$PROJECT_ROOT/bin/clean.sh"
+
+top_drag="$HOME/Library/Caches/com.apple.SwiftUI.Drag-550E8400-E29B-41D4-A716-446655440000"
+top_ordinary="$HOME/Library/Caches/com.example.ordinary"
+box_root="$HOME/Library/Containers/com.example.sandbox"
+box_drag="$box_root/Data/Library/Caches/com.apple.SwiftUI.Drag-660E8400-E29B-41D4-A716-446655440000"
+box_ordinary="$box_root/Data/Library/Caches/com.example.sandbox"
+grp_root="$HOME/Library/Group Containers/group.com.example.shared"
+grp_lib_drag="$grp_root/Library/Caches/com.apple.SwiftUI.Drag-770E8400-E29B-41D4-A716-446655440000"
+grp_direct_drag="$grp_root/Caches/com.apple.SwiftUI.Drag-880E8400-E29B-41D4-A716-446655440000"
+
+load_mole_whitelist
+is_path_whitelisted "$top_drag" || { echo "top_drag not whitelisted"; exit 1; }
+is_path_whitelisted "$top_drag/Movie.mov" || { echo "top_drag child not whitelisted"; exit 1; }
+! is_path_whitelisted "$top_ordinary" || { echo "ordinary cache falsely whitelisted"; exit 1; }
+! is_path_whitelisted "$box_root" || { echo "container root falsely whitelisted"; exit 1; }
+
+for protected_target in "$top_drag" "$top_drag/Movie.mov" \
+    "$box_drag" "$box_drag/Report.pdf" \
+    "$grp_lib_drag" "$grp_lib_drag/Photo.heic" \
+    "$grp_direct_drag" "$grp_direct_drag/Note.txt"; do
+    should_protect_path "$protected_target" || { echo "unprotected: $protected_target"; exit 1; }
+done
+! should_protect_path "$top_ordinary" || { echo "top_ordinary falsely protected"; exit 1; }
+! should_protect_path "$box_ordinary" || { echo "box_ordinary falsely protected"; exit 1; }
+! MOLE_UNINSTALL_MODE=1 should_protect_path "$box_root" || { echo "container root blocked in uninstall mode"; exit 1; }
+
+DRY_RUN=false
+files_cleaned=0
+total_size_cleaned=0
+total_items=0
+_MOLE_COMPLETE_LSOF_MODE=direct
+lsof() { return 1; }
+_mole_user_cache_owner_process_state() { return 1; }
+_user_cache_root_held_by_singleton() { return 1; }
+clean_application_support_logs() { :; }
+_clean_user_log_directory() { :; }
+clean_trash() { :; }
+_clean_recent_items() { :; }
+_clean_mail_downloads() { :; }
+start_section_spinner() { :; }
+stop_section_spinner() { :; }
+note_activity() { :; }
+
+clean_user_essentials < /dev/null
+
+total_size=0
+total_size_partial=false
+cleaned_count=0
+found_any=false
+precise_size_used=0
+precise_size_limit=50
+_MOLE_CLEAN_SECTION_DEADLINE=$((SECONDS + 30))
+scan_file=$(create_temp_file)
+process_container_cache "$box_root" "$scan_file" < /dev/null
+rm -f -- "$scan_file" # SAFE: test-owned temp file
+clean_group_container_caches < /dev/null
+EOF
+
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -f "$top_drag/Movie.mov" ] || { echo "top-level drag copy deleted"; return 1; }
+    [ -f "$box_drag/Report.pdf" ] || { echo "container drag copy deleted"; return 1; }
+    [ -f "$grp_lib_drag/Photo.heic" ] || { echo "group Library/Caches drag copy deleted"; return 1; }
+    [ -f "$grp_direct_drag/Note.txt" ] || { echo "group Caches drag copy deleted"; return 1; }
+    [ ! -e "$top_ordinary" ] || { echo "ordinary top-level cache not cleaned"; return 1; }
+    [ ! -e "$box_ordinary" ] || { echo "ordinary container cache not cleaned"; return 1; }
+    [ ! -e "$grp_ordinary" ] || { echo "ordinary group container cache not cleaned"; return 1; }
+    rm -rf "$test_home" # SAFE: test-owned directory under fixture HOME
+}

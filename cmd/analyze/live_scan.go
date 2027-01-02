@@ -136,6 +136,10 @@ func startLiveScanCmd(id int64, path string, publication *scanPublication, files
 }
 
 func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, []liveScanTarget, error) {
+	gate := currentConsentGate()
+	if gate.isBlocked(root) {
+		return scanResult{}, nil, &os.PathError{Op: "open", Path: root, Err: fs.ErrPermission}
+	}
 	directory, err := readDirectoryVersion(root)
 	if err != nil {
 		return scanResult{}, nil, err
@@ -164,6 +168,19 @@ func readLiveScanInitialEntries(root string, limiter *scanLimiter) (scanResult, 
 	for i := range children {
 		child := &children[i]
 		fullPath := filepath.Join(root, child.Name())
+		if gate.isBlocked(fullPath) {
+			state = scanPartial
+			if child.IsDir() {
+				entries = append(entries, dirEntry{
+					Name:  child.Name(),
+					Path:  fullPath,
+					Size:  0,
+					State: scanUnavailable,
+					IsDir: true,
+				})
+			}
+			continue
+		}
 
 		if child.Type()&fs.ModeSymlink != 0 {
 			targetInfo, err := os.Stat(fullPath)
