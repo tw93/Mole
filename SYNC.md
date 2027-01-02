@@ -59,6 +59,10 @@ Mole CLI (Linux) implements Mole CLI (macOS) #2350 in `cmd/status/main.go`. `Tes
 
 Mole CLI (Linux) implements the behavior proposed for Mole CLI (macOS) in #2815. Refreshing a folder invalidates its parents' totals even when their modification times stay the same. `TestManualRefreshUpdatesParentSize` covers Back and the session cache. `TestInvalidateCacheTreeDropsChildSnapshotsInOneSave` covers the on-disk entries.
 
+## Terraform state in purge
+
+Mole CLI (Linux) implements Mole CLI (macOS) `128bdbf2` ([I-317](https://github.com/tw93/Mole/blob/main/docs/incidents.md)) in `mole_purge_has_authored`: a candidate holding a `*.tfstate*` file is never offered, except for the backend record in `.terraform/`. `a Terragrunt cache that holds local Terraform state is never offered or removed` in `tests/purge.bats` covers the listing and the removal.
+
 ## Analyze overview percentages
 
 Implemented in Mole CLI (Linux) following Mole CLI (macOS) `d6707e12` (#2694). The `mo analyze` percentages use the JSON total so that a row inside User Cache stays visible without adding its bytes twice. `TestOverviewPercentagesCountCoveredRowsOnce` passed on Debian 12 arm64 with Home at 60.0% of the total, up from 54.5%.
